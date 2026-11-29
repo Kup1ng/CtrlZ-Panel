@@ -11,6 +11,7 @@ deploy/bundles
 deploy/compose/.env*
 !deploy/compose/.env.example
 deploy/chrony/nts
+deploy/chrony/nts-mark
 **/node_modules
 **/.next
 *.exe

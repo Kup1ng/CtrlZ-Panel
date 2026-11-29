@@ -180,7 +180,7 @@ func TestNTSAlertEndsWhenChronyStartedAfterTheLeaf(t *testing.T) {
 	ca := newCA(t, now)
 	dir := t.TempDir()
 	al := &resolvingAlerts{}
-	n := &hubtrust.NTS{CA: ca, Dir: dir, Hosts: "hub.example.net", Now: func() time.Time { return now }, Alerts: al}
+	n := &hubtrust.NTS{CA: ca, Dir: dir, MarkDir: dir, Hosts: "hub.example.net", Now: func() time.Time { return now }, Alerts: al}
 	ctx := context.Background()
 	if _, err := n.Ensure(ctx); err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func TestALinkIsNotTheChronyStartMark(t *testing.T) {
 	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	dir := t.TempDir()
 	al := &resolvingAlerts{}
-	n := &hubtrust.NTS{CA: newCA(t, now), Dir: dir, Hosts: "hub.example.net", Now: func() time.Time { return now }, Alerts: al}
+	n := &hubtrust.NTS{CA: newCA(t, now), Dir: dir, MarkDir: dir, Hosts: "hub.example.net", Now: func() time.Time { return now }, Alerts: al}
 	ctx := context.Background()
 	if _, err := n.Ensure(ctx); err != nil {
 		t.Fatal(err)

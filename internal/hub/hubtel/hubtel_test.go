@@ -808,3 +808,44 @@ func TestUploadCountersFreePartOnly(t *testing.T) {
 	s.cancel()
 	testwait.Receive(t, done, 5*time.Second, "the stream ends")
 }
+
+// alertFailStore is a store whose alert inserts fail.
+type alertFailStore struct{ *fakeStore }
+
+func (alertFailStore) HubAlert(context.Context, string, store.HubAlertKind, map[string]string) error {
+	return errors.New("database down")
+}
+
+// HA-r1-2: a failed insert calls the note of the raise, once, and a raise with no note is as before.
+func TestAFailedInsertTellsTheCaller(t *testing.T) {
+	w := newWorld(t)
+	w.tel.cfg.Store = alertFailStore{w.fs}
+	failed := 0
+	w.tel.write(context.Background(), alertReq{severity: "warning", kind: store.HubAlertNodeClockSkew, failed: func() { failed++ }})
+	w.tel.write(context.Background(), alertReq{severity: "warning", kind: store.HubAlertNodeClockSkew})
+	if failed != 1 {
+		t.Fatalf("failed called %d times, want once", failed)
+	}
+}
+
+// HA-r1-2: a clock alert whose insert failed is raised again, no sooner than SkewReraise after it.
+// Fails if: the skew state keeps "alerted" after the writer's note, so the node's clock alert is never raised while the skew lasts.
+func TestAClockAlertWhoseInsertFailedIsRaisedAgain(t *testing.T) {
+	w := newWorld(t)
+	h := skewHarness{w, id(1)}
+	h.offer(5 * time.Second)
+	r, _ := h.queued()
+	if len(r) != 1 || r[0].failed == nil {
+		t.Fatalf("raises %v, want one with a note for a failed insert", r)
+	}
+	r[0].failed() // the writer could not insert it
+	h.offer(5 * time.Second)
+	if r, _ := h.queued(); len(r) != 0 {
+		t.Fatalf("raised again inside SkewReraise: %d", len(r))
+	}
+	w.clk.add(SkewReraise)
+	h.offer(5 * time.Second)
+	if r, _ := h.queued(); len(r) != 1 {
+		t.Fatalf("after SkewReraise: %d raises, want the second try", len(r))
+	}
+}

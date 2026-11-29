@@ -53,11 +53,13 @@ import (
 // command is made (round 18, admin-r18-13), and TestGoAndGitJudgeTheirCommandLine runs the plants.
 
 // execPrograms are the programs a Go file may start by name.
-// It is empty since round 18 (admin-r18-13): go and git can run any command their arguments or environment
+// It holds touch only (the chrony drop-in test, HA-r1-3). Since round 18 (admin-r18-13) go and git can run any command their arguments or environment
 // name (`git -c alias.x=!cmd x`, `go test -exec cmd`, GOFLAGS, GIT_SSH_COMMAND), so a file starts them through
 // toolcmd.Go and toolcmd.Git, which judge the verb, the flags and the environment by value, and expose no field
-// of the command to reassign. The map stays, empty, so that a program added here is a reviewed line.
-var execPrograms = map[string]string{}
+// of the command to reassign. A program added here is a reviewed line.
+var execPrograms = map[string]string{
+	"touch": "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
+}
 
 // execFromVariable are the files that start the host shell through a variable (found with LookPath), each with
 // the reason.
@@ -71,7 +73,6 @@ var execFromVariable = map[string]string{
 	"internal/lint/compose_test.go":             "runs scripts/gen-secrets.sh with the host shell",
 	"internal/lint/secretcanary_test.go":        "runs scripts/secret-canary.sh with the host shell",
 	"internal/lint/selectprofile_test.go":       "runs scripts/select-profile.sh in a scratch tree with the host shell",
-	"internal/hub/hubtrust/nts_dropin_test.go":  "runs the ExecStartPost script of deploy/chrony/ctrlz-nts-started.conf with the host shell",
 }
 
 // execSelf are the files that re-run the running test binary, named os.Args[0], in a child process (to read what

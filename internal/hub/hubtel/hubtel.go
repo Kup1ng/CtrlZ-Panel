@@ -198,7 +198,7 @@ type alertReq struct {
 	// the resolution that follows it reach the database in the order they were asked.
 	resolve bool
 	key     string
-	// failed is called by the writer when a resolution did not reach the database, so the caller asks for it again at its next look.
+	// failed is called by the writer when a resolution or a raise did not reach the database, so the caller asks for it again at its next look.
 	failed func()
 }
 
@@ -284,9 +284,9 @@ func (t *Telemetry) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 
 // raise queues an alert for the alert writer and says whether the queue took it. A full queue drops it: a caller that keeps state for
 // the alert sets that state only when this says true, so its next look asks again (the alert is keyed, so asking twice is one row).
-func (t *Telemetry) raise(sev string, kind store.HubAlertKind, params map[string]string) bool {
+func (t *Telemetry) raise(sev string, kind store.HubAlertKind, params map[string]string, failed func()) bool {
 	select {
-	case t.alerts <- alertReq{severity: sev, kind: kind, params: params}:
+	case t.alerts <- alertReq{severity: sev, kind: kind, params: params, failed: failed}:
 		return true
 	default:
 		return false
@@ -326,8 +326,13 @@ func (t *Telemetry) write(ctx context.Context, a alertReq) {
 	}
 	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
-	if err := t.cfg.Store.HubAlert(wctx, a.severity, a.kind, a.params); err != nil && t.cfg.Log != nil {
-		t.cfg.Log.Warn("hub alert not written")
+	if err := t.cfg.Store.HubAlert(wctx, a.severity, a.kind, a.params); err != nil {
+		if a.failed != nil && ctx.Err() == nil {
+			a.failed() // the caller's state says "raised": it clears it so the next look raises again
+		}
+		if t.cfg.Log != nil {
+			t.cfg.Log.Warn("hub alert not written")
+		}
 	}
 }
 
@@ -365,5 +370,13 @@ func (t *Telemetry) Resolve(kind store.HubAlertKind, key string, failed func()) 
 // Raise queues an alert for the telemetry pool's one alert writer. The failover loop and the revocation keeper raise through it,
 // so every alert insert of the hub goes through the one queue of 64 (5.7). It says whether the queue took the alert.
 func (t *Telemetry) Raise(sev string, kind store.HubAlertKind, params map[string]string) bool {
-	return t.raise(sev, kind, params)
+	return t.raise(sev, kind, params, nil)
+}
+
+// RaiseNoted is Raise for a caller that keeps state because the queue took the alert: when the writer's insert then fails (the
+// database blinked, the timeout ran out) failed is called once, from the writer goroutine, and the caller clears that state so its
+// next look raises again. Without it a raise lost after the queue took it would never be asked again while the condition lasts, and
+// the resolve that later finds no row would end nothing (HA-r1-2). The caller's own damping bounds how often it asks.
+func (t *Telemetry) RaiseNoted(sev string, kind store.HubAlertKind, params map[string]string, failed func()) bool {
+	return t.raise(sev, kind, params, failed)
 }

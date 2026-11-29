@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -127,7 +128,8 @@ type Deps struct {
 	HubHost string
 	// PublicDir is the volume hub_tls.spki is written to; empty writes nothing (tests).
 	PublicDir string
-	// NTSDir is the directory the panel host's chrony reads its NTS leaf from (deploy/chrony/nts, 7.10); empty writes nothing.
+	// NTSDir is the directory the panel host's chrony reads its NTS leaf from (deploy/chrony/nts, 7.10); empty writes nothing. The host's start
+	// mark is read from nts-mark beside it (mounted read-only: root opens the mark, so the hub must not be able to write where it is).
 	NTSDir     string
 	BundlesDir string
 	// DenyRootKeys are the key ids a production root must not hold; empty in lab builds and dev.
@@ -231,7 +233,7 @@ func Build(ctx context.Context, d Deps) (*Hub, error) {
 
 	h := &Hub{deps: d, CA: ca, CAs: cas, Leaf: leaf, Streams: hubnodes.NewRegistry(), nodeAddr: newAddrSet(), Roll: hubroll.New(hubroll.Config{Release: d.Release})}
 	if d.NTSDir != "" {
-		h.nts = &hubtrust.NTS{CA: ca, Dir: d.NTSDir, Hosts: d.HubHost, Now: d.Now, Alerts: d.Stores.Telemetry, Log: d.Log}
+		h.nts = &hubtrust.NTS{CA: ca, Dir: d.NTSDir, MarkDir: filepath.Join(filepath.Dir(d.NTSDir), "nts-mark"), Hosts: d.HubHost, Now: d.Now, Alerts: d.Stores.Telemetry, Log: d.Log}
 		// A leaf that cannot be written is the chrony service's problem, not the node port's: the nodes keep their own clocks
 		// meanwhile, so the hub starts and the next pass of the trust loop tries again.
 		h.ntsPass(ctx)

@@ -159,6 +159,27 @@ func TestABadLookEndsTheWait(t *testing.T) {
 	}
 }
 
+// HA-r1-1 and HA-r1-4: a failure note of an old resolution that arrives after the condition began again sets no wait and puts no old
+// state back. Fails if: failed sets the wait without looking at a Bad that came after the Good, so the end of the new run is held a
+// minute.
+func TestALateFailedNoteAfterABadSetsNoWait(t *testing.T) {
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	s := &sink{accept: true}
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve, func() time.Time { return now })
+	o.Bad("a")
+	o.Good("a") // the first resolution is queued
+	late := s.failed
+	o.Bad("a") // the condition returns before the writer has failed
+	late()     // the old resolution fails now
+	if !o.Raised("a") {
+		t.Fatal("the late note took the open state of the new run away")
+	}
+	o.Good("a") // the new run ends inside what would have been the wait
+	if len(s.calls) != 2 {
+		t.Fatalf("calls %v, the end of the new run must resolve at once", s.calls)
+	}
+}
+
 type failingResolver struct{ calls int }
 
 func (f *failingResolver) HubAlertResolve(context.Context, store.HubAlertKind, string) (int, error) {

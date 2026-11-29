@@ -18,8 +18,9 @@ type world struct {
 	beat      map[uuid.UUID]time.Time
 	raised    []map[string]string
 	resolve   []string
-	refuse    bool // the alert queue is full
-	notAccept bool // the hub does not take Control streams
+	failRaise func() // the writer-failed note of the latest raise taken
+	refuse    bool   // the alert queue is full
+	notAccept bool   // the hub does not take Control streams
 }
 
 func (w *world) Latest(n uuid.UUID) (*hubv1.Heartbeat, time.Time, bool) {
@@ -31,7 +32,7 @@ func (w *world) watch() *hubwatch.Watch {
 	return hubwatch.New(hubwatch.Config{
 		Nodes: func() []uuid.UUID { return w.nodes }, Beats: w, Now: func() time.Time { return w.now },
 		Accepting: func() bool { return !w.notAccept },
-		Raise: func(sev string, k store.HubAlertKind, p map[string]string) bool {
+		Raise: func(sev string, k store.HubAlertKind, p map[string]string, failed func()) bool {
 			if k != store.HubAlertNodeStreamLost || sev != "critical" {
 				panic("wrong alert")
 			}
@@ -39,6 +40,7 @@ func (w *world) watch() *hubwatch.Watch {
 				return false
 			}
 			w.raised = append(w.raised, p)
+			w.failRaise = failed
 			return true
 		},
 		Resolve: func(k store.HubAlertKind, key string, _ func()) bool { w.resolve = append(w.resolve, key); return true },
@@ -257,5 +259,31 @@ func TestAResolvedAlertIsNotRaisedAgainBeforeReraise(t *testing.T) {
 	w.step(wt, hubwatch.Reraise)
 	if len(w.raised) != 2 {
 		t.Fatalf("raised %d, want the second row after Reraise", len(w.raised))
+	}
+}
+
+// HA-r1-2: a raise the queue took and the writer then failed to insert is asked again once Reraise has passed, while the node stays
+// silent. Fails if: the watch keeps the node as raised after the writer's note, so no row ever exists for the dead node.
+func TestARaiseTheWriterFailedToInsertIsRaisedAgain(t *testing.T) {
+	a := id(1)
+	w := &world{now: time.Unix(1_800_000_000, 0), nodes: []uuid.UUID{a}, beat: map[uuid.UUID]time.Time{}}
+	wt := w.watch()
+	wt.Pass()
+	w.step(wt, 100*time.Second)
+	if len(w.raised) != 1 || w.failRaise == nil {
+		t.Fatalf("raised %d, note %v", len(w.raised), w.failRaise != nil)
+	}
+	w.failRaise() // the insert failed on the writer's goroutine
+	w.step(wt, 5*time.Second)
+	if len(w.raised) != 1 {
+		t.Fatalf("raised %d: the new try is held back for Reraise, not made at the next pass", len(w.raised))
+	}
+	w.step(wt, hubwatch.Reraise)
+	if len(w.raised) != 2 {
+		t.Fatalf("raised %d, want the second try after Reraise", len(w.raised))
+	}
+	w.step(wt, 5*time.Second)
+	if len(w.raised) != 2 {
+		t.Fatalf("raised %d: a raise that was written is not asked again", len(w.raised))
 	}
 }

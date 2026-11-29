@@ -175,11 +175,24 @@ func (t *Telemetry) skew(node uuid.UUID, h *hubv1.Heartbeat) {
 			return
 		}
 		// The key makes the alert one row while it is open, and names the row hub_alert_close ends when the node is back within the limit.
-		if t.raise("warning", store.HubAlertNodeClockSkew, map[string]string{"key": key, "node_id": key, "seconds": strconv.FormatInt(int64(d/time.Second), 10)}) {
+		// The state is set before the request goes out: the writer may fail it before this goroutine runs again, and its note must
+		// find the state to clear. A refused request puts it back. A failed insert clears only "alerted" and leaves the time of the
+		// raise, so the next try waits SkewReraise as every raise does (HA-r1-2).
+		t.mu.Lock()
+		prev := st.raised
+		st.alerted, st.raised = true, stamp{t: now}
+		t.mu.Unlock()
+		params := map[string]string{"key": key, "node_id": key, "seconds": strconv.FormatInt(int64(d/time.Second), 10)}
+		if t.raise("warning", store.HubAlertNodeClockSkew, params, func() {
 			t.mu.Lock()
-			st.alerted, st.raised = true, stamp{t: now}
+			st.alerted = false
 			t.mu.Unlock()
+		}) {
 			t.skewOpen.Bad(key)
+		} else {
+			t.mu.Lock()
+			st.alerted, st.raised = false, prev
+			t.mu.Unlock()
 		}
 	case clear:
 		t.skewOpen.Good(key)
@@ -253,5 +266,5 @@ func (t *Telemetry) quarantineWrite(ctx context.Context, r quarReq) {
 	}
 	t.raise("warning", store.HubAlertQuarantineTwoNodes, map[string]string{
 		"seq": strconv.FormatUint(r.seq, 10), "reason": r.reason, "nodes": strconv.Itoa(nodes),
-	})
+	}, nil)
 }

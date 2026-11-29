@@ -93,26 +93,36 @@ func (o *Open) waiting(key string) bool {
 }
 
 // failed is a resolution that was taken and did not reach the database: the state goes back as it was and the key waits RetryAfter.
+// Both happen under one lock, and only when no Bad has come since the Good that queued the resolution. A Bad means the condition has
+// begun again: the wait is over and a new resolution is owed when that run ends, so a late failure note of the old one must neither
+// set a wait over the new run nor put the old state back (HA-r1-1, HA-r1-4).
 func (o *Open) failed(key string, wasOpen bool) {
-	o.again(key, wasOpen)
-	if o.now == nil {
-		return
-	}
 	o.mu.Lock()
-	o.retryAt[key] = o.now().Add(RetryAfter)
-	o.mu.Unlock()
+	defer o.mu.Unlock()
+	if o.open[key] {
+		return // Good removes the key's open flag when it queues, so a set flag is a Bad that came after it
+	}
+	o.restore(key, wasOpen)
+	if o.now != nil {
+		o.retryAt[key] = o.now().Add(RetryAfter)
+	}
 }
 
 // again puts the state of key back as it was before Good, so the next Good asks for the resolution once more. A Bad that came in
 // between has set open already, and stays.
 func (o *Open) again(key string, wasOpen bool) {
 	o.mu.Lock()
+	o.restore(key, wasOpen)
+	o.mu.Unlock()
+}
+
+// restore is again for a caller that holds the lock.
+func (o *Open) restore(key string, wasOpen bool) {
 	if wasOpen {
 		o.open[key] = true
 	} else if !o.open[key] {
 		delete(o.looked, key)
 	}
-	o.mu.Unlock()
 }
 
 // Raised says whether this process raised the alert of key and has not resolved it since. It is the one case in which a caller that

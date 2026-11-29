@@ -14,6 +14,7 @@ package hubwatch
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,8 +51,9 @@ type Config struct {
 	Now   func() time.Time
 	// Accepting says whether the hub takes Control streams now; nil means it always does. While it does not, Pass does nothing.
 	Accepting func() bool
-	// Raise queues an alert on the telemetry pool and says whether the queue took it; Resolve queues the end of one. Either may be nil.
-	Raise   func(severity string, kind store.HubAlertKind, params map[string]string) bool
+	// Raise queues an alert on the telemetry pool and says whether the queue took it; failed is called once, from the alert writer, when
+	// the insert then failed. Resolve queues the end of one. Either may be nil.
+	Raise   func(severity string, kind store.HubAlertKind, params map[string]string, failed func()) bool
 	Resolve hubalert.Resolve
 }
 
@@ -65,12 +67,16 @@ type Watch struct {
 	silent map[uuid.UUID]bool      // nodes the alert was raised for and that have not been cleared since
 	good   map[uuid.UUID]time.Time // since when the node has been heard without a gap, for the nodes with an alert to end
 	raised map[uuid.UUID]time.Time // when the alert of the node was last queued
+
+	// lostMu guards lost: nodes whose queued raise the writer then failed to insert. The writer goroutine adds, Pass drains.
+	lostMu sync.Mutex
+	lost   map[uuid.UUID]bool
 }
 
 // New makes a Watch.
 func New(cfg Config) *Watch {
 	return &Watch{cfg: cfg, open: hubalert.NewOpen(store.HubAlertNodeStreamLost, cfg.Resolve, cfg.Now), since: make(map[uuid.UUID]time.Time), silent: make(map[uuid.UUID]bool),
-		good: make(map[uuid.UUID]time.Time), raised: make(map[uuid.UUID]time.Time)}
+		good: make(map[uuid.UUID]time.Time), raised: make(map[uuid.UUID]time.Time), lost: make(map[uuid.UUID]bool)}
 }
 
 // Run passes every Every until ctx ends.
@@ -92,6 +98,15 @@ func (w *Watch) Run(ctx context.Context) {
 // approved, gets the same grace as a node whose stream just dropped. A node that is no longer active has its open alert ended, so one
 // that was revoked while silent does not stay on the list.
 func (w *Watch) Pass() {
+	// A raise the queue took and the writer then failed to insert is forgotten here, so the node is raised again (HA-r1-2). It is
+	// done first and whatever the hub is doing, and in Pass because only Pass touches silent. The wait before the new raise is still
+	// Reraise, counted from the failed one, so a database that stays down is asked once in five minutes for each node.
+	w.lostMu.Lock()
+	for n := range w.lost {
+		delete(w.silent, n)
+	}
+	clear(w.lost)
+	w.lostMu.Unlock()
 	if a := w.cfg.Accepting; a != nil && !a() {
 		// Nothing can have been heard, so nothing is judged; the grace starts again when the hub does accept.
 		clear(w.since)
@@ -123,7 +138,7 @@ func (w *Watch) Pass() {
 			// Raised once, when the node is first found silent; the alert is one row while it is open (its key). A raise the queue
 			// refused is asked again at the next pass, and one more often than every Reraise is held back.
 			if !w.silent[n] && (w.raised[n].IsZero() || now.Sub(w.raised[n]) >= Reraise) {
-				if w.cfg.Raise == nil || w.cfg.Raise("critical", store.HubAlertNodeStreamLost, map[string]string{"key": id, "node": id}) {
+				if w.cfg.Raise == nil || w.cfg.Raise("critical", store.HubAlertNodeStreamLost, map[string]string{"key": id, "node": id}, func() { w.insertFailed(n) }) {
 					w.silent[n] = true
 					w.raised[n] = now
 				}
@@ -159,4 +174,12 @@ func (w *Watch) Pass() {
 			w.open.Good(key)
 		}
 	}
+}
+
+// insertFailed is the writer's note that the alert of n did not reach the database. It runs on the writer's goroutine, so it only
+// records the node; the next Pass acts on it.
+func (w *Watch) insertFailed(n uuid.UUID) {
+	w.lostMu.Lock()
+	w.lost[n] = true
+	w.lostMu.Unlock()
 }

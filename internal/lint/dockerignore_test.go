@@ -27,7 +27,7 @@ func TestDockerignoreKeepsSecretsAndBundlesOutOfTheContext(t *testing.T) {
 			index[line] = i
 		}
 	}
-	for _, want := range []string{"secrets", "**/secrets", "deploy/bundles", "deploy/compose/.env*", "deploy/chrony/nts"} {
+	for _, want := range []string{"secrets", "**/secrets", "deploy/bundles", "deploy/compose/.env*", "deploy/chrony/nts", "deploy/chrony/nts-mark"} {
 		if _, ok := index[want]; !ok {
 			t.Errorf(".dockerignore has no line %q: a Dockerfile COPY . . would carry it into a layer", want)
 		}

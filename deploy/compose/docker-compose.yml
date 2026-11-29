@@ -408,6 +408,8 @@ services:
       - ../../deploy/bundles:/var/lib/ctrlz/bundles:ro
       - artifacts:/var/lib/ctrlz/artifacts:ro
       - ../../deploy/chrony/nts:/var/lib/ctrlz/nts
+      # The host's chrony start mark, read-only: root's command writes it, and a directory the hub can write must never be one root opens (7.10, HA-r1-3).
+      - ../../deploy/chrony/nts-mark:/var/lib/ctrlz/nts-mark:ro
     healthcheck:
       <<: *go-health-8080
       test: ["CMD", "/usr/local/bin/ctrlz", "healthcheck", "http://127.0.0.1:7443/healthz"]

@@ -11,49 +11,61 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtrust"
 )
 
-// dropInScript reads the shell script of the ExecStartPost line of the chrony drop-in, as systemd hands it to sh (a "$$" is a "$").
-func dropInScript(t *testing.T) string {
+// dropInLine reads the ExecStartPost line of the chrony drop-in.
+func dropInLine(t *testing.T) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "chrony", "ctrlz-nts-started.conf"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range strings.Split(string(b), "\n") {
-		rest, ok := strings.CutPrefix(line, "ExecStartPost=-/bin/sh -c '")
-		if !ok {
-			continue
+		if rest, ok := strings.CutPrefix(line, "ExecStartPost="); ok {
+			return rest
 		}
-		script, tail, ok := strings.Cut(rest, "' sh ")
-		if !ok || !strings.HasSuffix(tail, "/"+hubtrust.NTSStartedFile) {
-			t.Fatalf("the ExecStartPost line is not the shape this test reads: %q", line)
-		}
-		return strings.ReplaceAll(strings.ReplaceAll(script, "$$", "$"), "/usr/bin/touch", "touch")
 	}
-	t.Fatal("no ExecStartPost line with /bin/sh in the drop-in")
+	t.Fatal("no ExecStartPost line in the drop-in")
 	return ""
 }
 
-func runDropIn(t *testing.T, script, mark string) {
-	t.Helper()
-	sh, err := exec.LookPath("sh")
+// HA-r1-3: the mark is made by a plain touch, with no shell, in a directory of its own that is not the NTS directory. A shell
+// redirection cannot make a name safe that someone else controls (it follows a link to a FIFO or a device), so the safety is in who can
+// write the directory, and the hub container gets it read-only.
+// Fails if: the line goes back to a shell, or the mark is put back in the directory the hub container writes.
+func TestDropInIsAPlainTouchInARootsDirectory(t *testing.T) {
+	line := dropInLine(t)
+	fields := strings.Fields(line)
+	if len(fields) != 3 || fields[0] != "-/usr/bin/touch" || fields[1] != "--" || filepath.Base(fields[2]) != hubtrust.NTSStartedFile {
+		t.Fatalf("the ExecStartPost line is not a plain touch of the mark: %q", line)
+	}
+	if strings.Contains(line, "sh ") || strings.ContainsAny(line, "$;<>|&") {
+		t.Fatalf("the ExecStartPost line runs a shell: %q", line)
+	}
+	if got := filepath.Base(filepath.Dir(fields[2])); got != "nts-mark" {
+		t.Fatalf("the mark is in %q, not in a directory of its own", got)
+	}
+	compose, err := os.ReadFile(filepath.Join("..", "..", "..", "deploy", "compose", "docker-compose.yml"))
 	if err != nil {
-		t.Skip("no sh on this host")
+		t.Fatal(err)
 	}
-	if _, err := exec.LookPath("touch"); err != nil {
-		t.Skip("no touch on this host")
-	}
-	if out, err := exec.Command(sh, "-c", script, "sh", filepath.ToSlash(mark)).CombinedOutput(); err != nil {
-		t.Fatalf("the drop-in command failed: %v: %s", err, out)
+	if !strings.Contains(string(compose), "../../deploy/chrony/nts-mark:/var/lib/ctrlz/nts-mark:ro") {
+		t.Fatal("the hub does not get the mark's directory read-only")
 	}
 }
 
-// HA-r2-1: GNU "touch --no-dereference" never creates a file, so a mark made with it alone is never there on a new host. The line the
-// host runs must create the mark when it is absent, and must only move the time of one that exists.
-// Fails if: the line is "touch --no-dereference" and nothing else, which exits 1 on an absent file and leaves the alert open for ever.
+// The command the host runs makes the mark when it is absent and moves its time when it is there.
 func TestDropInCreatesTheMarkAndMovesItsTime(t *testing.T) {
-	script := dropInScript(t)
+	_, err := exec.LookPath("touch")
+	if err != nil {
+		t.Skip("no touch on this host")
+	}
 	mark := filepath.Join(t.TempDir(), hubtrust.NTSStartedFile)
-	runDropIn(t, script, mark)
+	run := func() {
+		t.Helper()
+		if out, err := exec.Command("touch", "--", filepath.ToSlash(mark)).CombinedOutput(); err != nil {
+			t.Fatalf("touch failed: %v: %s", err, out)
+		}
+	}
+	run()
 	fi, err := os.Lstat(mark)
 	if err != nil || !fi.Mode().IsRegular() {
 		t.Fatalf("the mark was not made as a regular file: %v", err)
@@ -62,38 +74,31 @@ func TestDropInCreatesTheMarkAndMovesItsTime(t *testing.T) {
 	if err := os.Chtimes(mark, old, old); err != nil {
 		t.Fatal(err)
 	}
-	runDropIn(t, script, mark)
+	run()
 	fi, err = os.Lstat(mark)
 	if err != nil || !fi.ModTime().After(old.Add(30*time.Minute)) {
 		t.Fatalf("a start did not move the time of the mark: %v", err)
 	}
 }
 
-// A link planted at the name of the mark (the directory is one the hub container writes) must not let root's command make or change
-// a file elsewhere, whether the link points at a file that exists or at one that does not.
-func TestDropInFollowsNoLink(t *testing.T) {
-	script := dropInScript(t)
+// HA-r1-3: with no MarkDir the hub reads no mark: a name with no directory would be the working directory's.
+func TestNoMarkDirReadsNoMark(t *testing.T) {
 	dir := t.TempDir()
-	victim := filepath.Join(dir, "victim")
-	if err := os.WriteFile(victim, []byte("keep"), 0o644); err != nil {
+	t.Chdir(dir)
+	if err := os.WriteFile(filepath.Join(dir, hubtrust.NTSStartedFile), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	old := time.Now().Add(-time.Hour)
-	if err := os.Chtimes(victim, old, old); err != nil {
+	fresh := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, hubtrust.NTSStartedFile), fresh, fresh); err != nil {
 		t.Fatal(err)
 	}
-	absent := filepath.Join(dir, "absent")
-	for name, target := range map[string]string{"existing": victim, "dangling": absent} {
-		mark := filepath.Join(dir, name+hubtrust.NTSStartedFile)
-		if err := os.Symlink(target, mark); err != nil {
-			t.Skipf("no symlinks on this host: %v", err)
-		}
-		runDropIn(t, script, mark)
-		if fi, err := os.Stat(victim); err != nil || !fi.ModTime().Before(old.Add(time.Minute)) {
-			t.Fatalf("%s: the link's target was touched: %v", name, err)
-		}
-		if _, err := os.Lstat(absent); err == nil {
-			t.Fatalf("%s: the link's target was created", name)
-		}
+	al := &resolvingAlerts{}
+	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	n := &hubtrust.NTS{CA: newCA(t, now), Dir: dir, Hosts: "hub.example.net", Now: func() time.Time { return now }, Alerts: al}
+	if _, err := n.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if len(al.ended) != 0 {
+		t.Fatalf("a mark in the working directory ended the alert: %v", al.ended)
 	}
 }

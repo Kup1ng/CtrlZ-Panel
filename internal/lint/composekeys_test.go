@@ -152,7 +152,7 @@ func realComposeTables() composeTables {
 				"./postgres/watchdog.sh:/ctrlz-postgres/watchdog.sh:ro",
 			},
 			// P4 3.3: the hub writes hub_tls.spki to hub_public, admin reads it; both read the signed bundles and root.json.
-			"hub": {"hub_public:/var/lib/ctrlz/hub_public", "../../deploy/bundles:/var/lib/ctrlz/bundles:ro", "artifacts:/var/lib/ctrlz/artifacts:ro", composeNTSBind},
+			"hub": {"hub_public:/var/lib/ctrlz/hub_public", "../../deploy/bundles:/var/lib/ctrlz/bundles:ro", "artifacts:/var/lib/ctrlz/artifacts:ro", composeNTSBind, "../../deploy/chrony/nts-mark:/var/lib/ctrlz/nts-mark:ro"},
 			// P4 6.5: the compiler, which runs in the worker, writes the artifact store; the hub reads it.
 			"worker":       {"artifacts:/var/lib/ctrlz/artifacts"},
 			"admin":        {"hub_public:/var/lib/ctrlz/hub_public:ro", "../../deploy/bundles:/var/lib/ctrlz/bundles:ro"},

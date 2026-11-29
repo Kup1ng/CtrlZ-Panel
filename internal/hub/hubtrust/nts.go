@@ -40,7 +40,7 @@ const (
 	ntsOwedFile = ".nts-restart-owed"
 
 	// NTSStartedFile is touched by the host each time chrony starts (deploy/chrony/ctrlz-nts-started.conf, a systemd drop-in with
-	// ExecStartPost). chrony reads the leaf only at start, so a start newer than the leaf is the fact that it serves it. The hub cannot ask
+	// ExecStartPost) in the read-only directory MarkDir. chrony reads the leaf only at start, so a start newer than the leaf is the fact that it serves it. The hub cannot ask
 	// chrony itself: the host firewall refuses its container TCP 4460 on purpose (P6 9.5), and the hub sees no host process.
 	NTSStartedFile = ".chrony-started"
 
@@ -50,12 +50,15 @@ const (
 
 // NTS keeps the files current.
 type NTS struct {
-	CA     *hubpki.NodeCA
-	Dir    string
-	Hosts  string // CTRLZ_HUB_HOST: the names the nodes dial, which are the leaf's SANs
-	Now    func() time.Time
-	Alerts Alerter
-	Log    *slog.Logger // may be nil; it carries the one warning that a renewed key lost its group
+	CA  *hubpki.NodeCA
+	Dir string
+	// MarkDir holds the host's chrony start mark, a directory the hub reads and cannot write (mounted read-only: root's ExecStartPost
+	// opens the mark, so no directory the hub writes may hold it, HA-r1-3). Empty reads no mark and the alert is closed by hand.
+	MarkDir string
+	Hosts   string // CTRLZ_HUB_HOST: the names the nodes dial, which are the leaf's SANs
+	Now     func() time.Time
+	Alerts  Alerter
+	Log     *slog.Logger // may be nil; it carries the one warning that a renewed key lost its group
 
 	chgrp func(path string, uid, gid int) error // os.Chown unless a test says otherwise
 
@@ -159,9 +162,12 @@ func (n *NTS) chronyStarted() {
 	if _, err := os.Stat(filepath.Join(n.Dir, ntsOwedFile)); err == nil {
 		return
 	}
-	// Lstat and a regular file: the directory is one the hub itself writes, and the drop-in makes the mark without following a link, so
-	// a link at that name is not the host's mark.
-	mark, err := os.Lstat(filepath.Join(n.Dir, NTSStartedFile))
+	// A mark is read only from MarkDir, which the hub cannot write, and only as a regular file (Lstat): a link there is no mark. With no
+	// MarkDir nothing is read; a relative name would be the working directory's.
+	if n.MarkDir == "" {
+		return
+	}
+	mark, err := os.Lstat(filepath.Join(n.MarkDir, NTSStartedFile))
 	if err != nil || !mark.Mode().IsRegular() {
 		return
 	}

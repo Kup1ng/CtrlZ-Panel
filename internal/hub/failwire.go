@@ -59,6 +59,14 @@ func (h *Hub) raise(sev string, kind store.HubAlertKind, params map[string]strin
 	return h.tel.Raise(sev, kind, params)
 }
 
+// raiseNoted is raise for a caller that keeps state for a raise the queue took: failed tells it when the writer's insert then failed.
+func (h *Hub) raiseNoted(sev string, kind store.HubAlertKind, params map[string]string, failed func()) bool {
+	if h.tel == nil {
+		return true
+	}
+	return h.tel.RaiseNoted(sev, kind, params, failed)
+}
+
 // resolve ends the open alert of a kind and a key through the telemetry pool's writer, in order after the raise that opened it. It says
 // whether the request was taken: with no telemetry there is no alert to end, so it says yes and the caller keeps no state for it.
 func (h *Hub) resolve(kind store.HubAlertKind, key string, failed func()) bool {
@@ -77,7 +85,7 @@ func (h *Hub) wireFailover(d Deps) {
 	h.keeper = hubrev.New(h.ctl, keeperNodes{h}, d.Now, h.raise, d.Log)
 	h.keeper.SetResolve(h.resolve)
 	h.keeper.SetHead(h.view.Seq)
-	h.watch = hubwatch.New(hubwatch.Config{Nodes: keeperNodes{h}.Pending, Beats: h.trackers, Now: d.Now, Raise: h.raise, Resolve: h.resolve, Accepting: h.accepting})
+	h.watch = hubwatch.New(hubwatch.Config{Nodes: keeperNodes{h}.Pending, Beats: h.trackers, Now: d.Now, Raise: h.raiseNoted, Resolve: h.resolve, Accepting: h.accepting})
 	h.prober = hubprobe.New(hubprobe.Config{
 		Targets: h.fail.Targets,
 		Zone:    func() string { zone, _ := h.zones.get(d); return zone },
