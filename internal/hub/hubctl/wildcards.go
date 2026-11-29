@@ -47,6 +47,8 @@ type UploadedWildcards struct {
 	memo    map[string]chosen
 	alerted map[uuid.UUID]bool // certificates an unusable-wildcard alert stands for, cleared when the row works again
 	open    *hubalert.Open     // ends the alert of a certificate when it works again, ended, or is no longer an active row
+	// alertZone is the zone a certificate was found unusable for, so a certificate that stops being chosen for that zone ends its alert.
+	alertZone map[uuid.UUID]string
 }
 
 // Alerter raises an alert on the telemetry pool (the method hubtrust.Alerter has, so the same value serves).
@@ -74,7 +76,7 @@ type chosen struct {
 // NewUploadedWildcards builds it. keyPEM is the hub's wildcard_intake_key (PKCS #8 PEM, X25519); it is kept for the life of
 // the process, like the hub's other keys.
 func NewUploadedWildcards(rows WildcardRows, keyPEM []byte, now func() time.Time) *UploadedWildcards {
-	return &UploadedWildcards{rows: rows, key: keyPEM, now: now, roots: certcheck.EmbeddedRoots(), memo: make(map[string]chosen), alerted: make(map[uuid.UUID]bool)}
+	return &UploadedWildcards{rows: rows, key: keyPEM, now: now, roots: certcheck.EmbeddedRoots(), memo: make(map[string]chosen), alerted: make(map[uuid.UUID]bool), alertZone: make(map[uuid.UUID]string)}
 }
 
 // WithRoots replaces the public roots a chain must verify to. Only tests set it, with a root of their own.
@@ -142,6 +144,7 @@ func (u *UploadedWildcards) unusable(ctx context.Context, id uuid.UUID, zone, re
 	u.mu.Lock()
 	first := !u.alerted[id]
 	u.alerted[id] = true
+	u.alertZone[id] = zone
 	u.mu.Unlock()
 	if first {
 		u.open.Bad(id.String())
@@ -179,6 +182,7 @@ func (u *UploadedWildcards) forgetGone(rows []store.HubWildcardRow) {
 			if id, err := uuid.Parse(key); err == nil {
 				u.mu.Lock()
 				delete(u.alerted, id)
+				delete(u.alertZone, id)
 				u.mu.Unlock()
 			}
 		}
@@ -216,5 +220,33 @@ func (u *UploadedWildcards) choice(ctx context.Context, zone string, now time.Ti
 		}
 	}
 	u.mu.Unlock()
+	u.settleOthers(zone, rows, m)
 	return m, nil
+}
+
+// settleOthers ends the alert of every active row that Choose did not choose for zone, once the choice is fresh. Covering ends an
+// alert only for the row it reaches, so a certificate whose chain ended, or that an upload replaced while the old row stayed active,
+// would never be reached again and its alert would stay open for ever. A row the process raised for another zone is left to that
+// zone's own choice. A row no process has looked at yet is ended once, which closes what an earlier hub left open.
+func (u *UploadedWildcards) settleOthers(zone string, rows []store.HubWildcardRow, m chosen) {
+	if u.open == nil {
+		return
+	}
+	for _, r := range rows {
+		if m.found && r.ID == m.id {
+			continue
+		}
+		key := r.ID.String()
+		u.mu.Lock()
+		other := u.alertZone[r.ID] != zone && u.open.Raised(key)
+		u.mu.Unlock()
+		if other {
+			continue
+		}
+		u.mu.Lock()
+		delete(u.alerted, r.ID)
+		delete(u.alertZone, r.ID)
+		u.mu.Unlock()
+		u.open.Good(key)
+	}
 }

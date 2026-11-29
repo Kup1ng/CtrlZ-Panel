@@ -10,11 +10,13 @@ import (
 type sink struct {
 	calls  []string
 	accept bool
+	failed func() // the failure callback of the latest request taken
 }
 
-func (s *sink) resolve(_ store.HubAlertKind, key string) bool {
+func (s *sink) resolve(_ store.HubAlertKind, key string, failed func()) bool {
 	if s.accept {
 		s.calls = append(s.calls, key)
+		s.failed = failed
 	}
 	return s.accept
 }
@@ -69,4 +71,40 @@ func TestNilResolveFollowsNothing(t *testing.T) {
 	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, nil)
 	o.Bad("a")
 	o.Good("a")
+}
+
+// A request the queue took and the writer then failed to deliver is asked again at the next look, as a refused one is.
+func TestAFailedRequestIsAskedAgain(t *testing.T) {
+	s := &sink{accept: true}
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve)
+	o.Bad("a")
+	o.Good("a")
+	if len(s.calls) != 1 {
+		t.Fatalf("calls %v", s.calls)
+	}
+	o.Good("a") // taken and not yet failed: nothing more is asked
+	if len(s.calls) != 1 {
+		t.Fatalf("calls %v, a second look must wait for the answer", s.calls)
+	}
+	s.failed() // the writer could not reach the database
+	o.Good("a")
+	if len(s.calls) != 2 {
+		t.Fatalf("calls %v, the failed request must be asked again", s.calls)
+	}
+}
+
+// Only an alert this process raised may be ended by what it saw before.
+func TestRaisedIsOnlyWhatThisProcessOpened(t *testing.T) {
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, (&sink{accept: true}).resolve)
+	if o.Raised("a") {
+		t.Fatal("a key nobody opened is raised")
+	}
+	o.Bad("a")
+	if !o.Raised("a") {
+		t.Fatal("an open key is not raised")
+	}
+	o.Good("a")
+	if o.Raised("a") {
+		t.Fatal("a resolved key is still raised")
+	}
 }

@@ -17,8 +17,10 @@ import (
 )
 
 // Resolve queues the resolution of the open alert of a kind and a key. It says whether the request was taken; a request that was not
-// (a full queue) is asked again at the next look.
-type Resolve func(kind store.HubAlertKind, key string) bool
+// (a full queue) is asked again at the next look. A request that was taken and then failed to reach the database calls failed (once,
+// from the writer goroutine), so the next look asks again then too. A Resolve that ends the alert at once says false and does not
+// call it.
+type Resolve func(kind store.HubAlertKind, key string, failed func()) bool
 
 // Open follows the alerts of one kind.
 type Open struct {
@@ -58,17 +60,31 @@ func (o *Open) Good(key string) {
 		o.looked[key] = true
 	}
 	o.mu.Unlock()
-	if !need || o.resolve(o.kind, key) {
+	if !need || o.resolve(o.kind, key, func() { o.again(key, wasOpen) }) {
 		return
 	}
+	o.again(key, wasOpen)
+}
+
+// again puts the state of key back as it was before Good, so the next Good asks for the resolution once more. A Bad that came in
+// between has set open already, and stays.
+func (o *Open) again(key string, wasOpen bool) {
 	o.mu.Lock()
-	// Asked again at the next look. A Bad that came in between has set open already, and stays.
 	if wasOpen {
 		o.open[key] = true
 	} else if !o.open[key] {
 		delete(o.looked, key)
 	}
 	o.mu.Unlock()
+}
+
+// Raised says whether this process raised the alert of key and has not resolved it since. It is the one case in which a caller that
+// has not seen the condition end for itself may still end the alert on what it saw before; an alert an earlier process left open is
+// not raised by this one.
+func (o *Open) Raised(key string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.open[key]
 }
 
 // Keys are the keys this process believes have an open alert, for a caller that resolves those whose subject went away.
@@ -92,7 +108,7 @@ func Direct(a any) Resolve {
 	if !ok || r == nil {
 		return nil
 	}
-	return func(kind store.HubAlertKind, key string) bool {
+	return func(kind store.HubAlertKind, key string, _ func()) bool {
 		ctx, cancel := context.WithTimeout(context.Background(), directTimeout)
 		defer cancel()
 		_, err := r.HubAlertResolve(ctx, kind, key)

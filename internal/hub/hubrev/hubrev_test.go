@@ -28,6 +28,7 @@ type world struct {
 	heard   map[uuid.UUID]bool
 	members []uuid.UUID
 	alerts  []map[string]string
+	refuse  bool // the alert queue is full
 }
 
 func newWorld(nodes ...uuid.UUID) *world {
@@ -75,12 +76,16 @@ func (w *world) got(n uuid.UUID) []*policyv1.Revocation {
 	defer w.mu.Unlock()
 	return w.streams[n]
 }
-func (w *world) alert(_ string, k store.HubAlertKind, p map[string]string) {
+func (w *world) alert(_ string, k store.HubAlertKind, p map[string]string) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.refuse {
+		return false
+	}
 	if k == store.HubAlertRevocationPending {
 		w.alerts = append(w.alerts, p)
 	}
+	return true
 }
 
 func rev(seq uint64) hubview.Applied {
@@ -224,7 +229,7 @@ func TestTheRevocationAlertEndsWhenTheNodeCatchesUp(t *testing.T) {
 	w := newWorld(a, b)
 	var ended []string
 	k := hubrev.New(w, w, w.Now, w.alert, nil)
-	k.SetResolve(func(kind store.HubAlertKind, key string) bool {
+	k.SetResolve(func(kind store.HubAlertKind, key string, _ func()) bool {
 		if kind != store.HubAlertRevocationPending {
 			t.Errorf("resolve of %q", kind)
 		}
@@ -255,5 +260,65 @@ func TestTheRevocationAlertEndsWhenTheNodeCatchesUp(t *testing.T) {
 	k.Tick()
 	if len(ended) != 1 || ended[0] != a.String() {
 		t.Fatalf("the node caught up: %v, want one end for it", ended)
+	}
+}
+
+// HA-r1-8: a hub that has just started holds no Revocation an earlier hub sent, so a node that is still behind one must not have its
+// alert ended by the first look. Only a node that has applied the whole log the hub started on is ended.
+func TestAHubStartDoesNotEndTheAlertOfANodeStillBehind(t *testing.T) {
+	a, b := uid(1), uid(2)
+	w := newWorld(a, b)
+	var ended []string
+	k := hubrev.New(w, w, w.Now, w.alert, nil)
+	k.SetResolve(func(_ store.HubAlertKind, key string, _ func()) bool { ended = append(ended, key); return true })
+	k.SetHead(func() uint64 { return 9 }) // the log head the hub caught up to; an earlier hub sent a Revocation at or below it
+	w.mu.Lock()
+	w.applied[a], w.applied[b] = 5, 9 // a never applied the revocation, b is at the head
+	w.mu.Unlock()
+	k.Tick()
+	if len(ended) != 1 || ended[0] != b.String() {
+		t.Fatalf("first look ended %v, want only the node at the head", ended)
+	}
+	w.mu.Lock()
+	w.heard[a] = false // not heard from yet at all
+	w.mu.Unlock()
+	k.Tick()
+	if len(ended) != 1 {
+		t.Fatalf("a node not heard from was ended: %v", ended)
+	}
+	w.mu.Lock()
+	w.heard[a], w.applied[a] = true, 9
+	w.mu.Unlock()
+	k.Tick()
+	if len(ended) != 2 || ended[1] != a.String() {
+		t.Fatalf("a node that reached the head is ended: %v", ended)
+	}
+}
+
+// A full queue drops the alert, and the next Tick asks again; it is not marked as raised.
+func TestARefusedRevocationAlertIsAskedAgain(t *testing.T) {
+	a := uid(1)
+	w := newWorld(a)
+	k := hubrev.New(w, w, w.Now, w.alert, nil)
+	k.Add(rev(7))
+	w.advance(61 * time.Second)
+	w.mu.Lock()
+	w.refuse = true
+	w.mu.Unlock()
+	k.Tick()
+	w.mu.Lock()
+	w.refuse = false
+	n := len(w.alerts)
+	w.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d alerts while the queue refused", n)
+	}
+	k.Tick()
+	if len(w.alerts) != 1 {
+		t.Fatalf("%d alerts after the queue took it, want 1", len(w.alerts))
+	}
+	k.Tick()
+	if len(w.alerts) != 1 {
+		t.Fatalf("raised again: %d", len(w.alerts))
 	}
 }

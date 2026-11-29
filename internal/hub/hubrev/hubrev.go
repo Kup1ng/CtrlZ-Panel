@@ -80,11 +80,13 @@ type Keeper struct {
 	send  Sender
 	nodes Nodes
 	now   func() time.Time
-	alert func(sev string, kind store.HubAlertKind, params map[string]string)
+	alert func(sev string, kind store.HubAlertKind, params map[string]string) bool
 	// resolve ends the open alert of a node that is no longer behind; set by SetResolve, nil for none.
 	resolve hubalert.Resolve
 	open    *hubalert.Open
-	log     *slog.Logger
+	// head is the highest entry of the log the hub has applied (hubview.Seq), set by SetHead; nil reads as 0.
+	head func() uint64
+	log  *slog.Logger
 
 	mu      sync.Mutex
 	items   []*item
@@ -92,19 +94,37 @@ type Keeper struct {
 }
 
 // New makes a Keeper. alert may be nil.
-func New(send Sender, nodes Nodes, now func() time.Time, alert func(string, store.HubAlertKind, map[string]string), log *slog.Logger) *Keeper {
+func New(send Sender, nodes Nodes, now func() time.Time, alert func(string, store.HubAlertKind, map[string]string) bool, log *slog.Logger) *Keeper {
 	k := &Keeper{send: send, nodes: nodes, now: now, alert: alert, log: log}
-	k.open = hubalert.NewOpen(store.HubAlertRevocationPending, func(kind store.HubAlertKind, key string) bool {
+	k.open = hubalert.NewOpen(store.HubAlertRevocationPending, func(kind store.HubAlertKind, key string, failed func()) bool {
 		if k.resolve == nil {
 			return true
 		}
-		return k.resolve(kind, key)
+		return k.resolve(kind, key, failed)
 	})
 	return k
 }
 
 // SetResolve says where the end of a node's revocation-pending alert goes (the telemetry pool's queue). It is set once, before Tick runs.
 func (k *Keeper) SetResolve(r hubalert.Resolve) { k.resolve = r }
+
+// SetHead says where the highest applied entry of the log is read, for the first look after a start. The Keeper holds only the
+// Revocations it saw arrive live, so after a restart it cannot tell that a node is still behind one an earlier hub sent; it ends the
+// alert of such a node only when the node's applied_seq has reached the head, which no Revocation of the log is above.
+func (k *Keeper) SetHead(f func() uint64) { k.head = f }
+
+// caughtUp says whether the node has been heard and has applied everything the log held when it was asked.
+func (k *Keeper) caughtUp(n uuid.UUID) bool {
+	applied, heard := k.nodes.Applied(n)
+	if !heard {
+		return false
+	}
+	var head uint64
+	if k.head != nil {
+		head = k.head()
+	}
+	return applied >= head
+}
 
 func (k *Keeper) message(it *item, now time.Time) *hubv1.HubMessage {
 	return &hubv1.HubMessage{Body: &hubv1.HubMessage_Revocation{Revocation: &policyv1.Revocation{
@@ -216,9 +236,9 @@ func (k *Keeper) Tick() {
 				late[n] = true
 			}
 			if now.Sub(it.at) >= Behind && !it.alerted[n] {
-				it.alerted[n] = true
-				if k.alert != nil {
-					k.alert("warning", store.HubAlertRevocationPending, map[string]string{"key": n.String(), "node": n.String(), "rev_seq": strconv.FormatUint(it.seq, 10)})
+				// Marked only when the queue took the alert: a full queue drops it, and the next Tick asks again.
+				if k.alert == nil || k.alert("warning", store.HubAlertRevocationPending, map[string]string{"key": n.String(), "node": n.String(), "rev_seq": strconv.FormatUint(it.seq, 10)}) {
+					it.alerted[n] = true
 				}
 			}
 		}
@@ -230,13 +250,16 @@ func (k *Keeper) Tick() {
 		k.items[i] = nil
 	}
 	k.items = kept
-	// A node that is not late any more has caught up (or left the membership): its alert ends. The first look after a start resolves once, so
-	// an alert an earlier hub left open does not stay.
+	// A node that is not late any more has caught up (or left the membership): its alert ends. For an alert this process raised, being
+	// no longer late is the proof. For one an earlier hub left open the Keeper holds nothing (it is filled only by live entries), so
+	// the node must show it has applied the whole log it was started on before the alert ends once.
 	for _, n := range nodes {
-		if late[n] {
-			k.open.Bad(n.String())
-		} else {
-			k.open.Good(n.String())
+		id := n.String()
+		switch {
+		case late[n]:
+			k.open.Bad(id)
+		case k.open.Raised(id) || k.caughtUp(n):
+			k.open.Good(id)
 		}
 	}
 	member := make(map[string]bool, len(nodes))

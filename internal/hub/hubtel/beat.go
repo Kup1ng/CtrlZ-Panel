@@ -124,28 +124,65 @@ func (t *Telemetry) BeatPass(ctx context.Context) {
 	}
 }
 
-// skew raises the clock alert once when a node's clock differs from the hub's by more than SkewLimit, and again only after
-// the node was back within it (SC 18 item 6). The alert is resolved at that first Heartbeat back within the limit.
+// skewState is what the clock alert remembers of one node.
+type skewState struct {
+	over    bool  // the latest Heartbeat was off by more than SkewLimit
+	alerted bool  // this process queued the alert and has not ended it since
+	good    stamp // when the clock last came back within SkewLimit and has stayed there; zero while it is off
+	raised  stamp // when the alert was last queued
+}
+
+// skew raises the clock alert when a node's clock differs from the hub's by more than SkewLimit (SC 18 item 6). It ends the alert only
+// after the clock has stayed within the limit for SkewClearAfter, and raises again no sooner than SkewReraise after the last raise, so
+// a clock that jitters across the limit costs one alert row and one resolution in five minutes at most, not one pair for each
+// Heartbeat. A raise the queue refused is asked again at the next Heartbeat.
 func (t *Telemetry) skew(node uuid.UUID, h *hubv1.Heartbeat) {
-	d := t.cfg.Now().Sub(time.Unix(h.NodeTime, 0))
+	now := t.cfg.Now()
+	d := now.Sub(time.Unix(h.NodeTime, 0))
 	if d < 0 {
 		d = -d
 	}
 	over := d > SkewLimit
+	key := node.String()
 	t.mu.Lock()
-	was := t.skewed[node]
-	t.skewed[node] = over
+	st := t.skewed[node]
+	if st == nil {
+		st = &skewState{}
+		t.skewed[node] = st
+	}
+	was := st.over
+	st.over = over
+	raise, clear := false, false
+	if over {
+		st.good = stamp{}
+		raise = !st.alerted && (st.raised.t.IsZero() || now.Sub(st.raised.t) >= SkewReraise)
+	} else {
+		if st.good.t.IsZero() {
+			st.good = stamp{t: now}
+		}
+		clear = now.Sub(st.good.t) >= SkewClearAfter
+		if clear {
+			st.alerted = false
+		}
+	}
 	t.mu.Unlock()
 	switch {
 	case over:
-		t.skewOpen.Bad(node.String())
 		if !was {
 			t.dropBeatSkew.add()
-			// The key makes the alert one row while it is open, and names the row hub_alert_close ends when the node is back within the limit.
-			t.raise("warning", store.HubAlertNodeClockSkew, map[string]string{"key": node.String(), "node_id": node.String(), "seconds": strconv.FormatInt(int64(d/time.Second), 10)})
 		}
-	default:
-		t.skewOpen.Good(node.String())
+		if !raise {
+			return
+		}
+		// The key makes the alert one row while it is open, and names the row hub_alert_close ends when the node is back within the limit.
+		if t.raise("warning", store.HubAlertNodeClockSkew, map[string]string{"key": key, "node_id": key, "seconds": strconv.FormatInt(int64(d/time.Second), 10)}) {
+			t.mu.Lock()
+			st.alerted, st.raised = true, stamp{t: now}
+			t.mu.Unlock()
+			t.skewOpen.Bad(key)
+		}
+	case clear:
+		t.skewOpen.Good(key)
 	}
 }
 

@@ -224,17 +224,22 @@ func (s *streams) Broadcast(m *hubv1.HubMessage) {
 func (s *streams) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.out) }
 
 type alerts struct {
-	mu    sync.Mutex
-	by    map[store.HubAlertKind][]map[string]string
-	ended []string // "kind/key" of each resolution asked for, in order
+	refuse bool // the queue is full: raises are not taken
+	mu     sync.Mutex
+	by     map[store.HubAlertKind][]map[string]string
+	ended  []string // "kind/key" of each resolution asked for, in order
 }
 
-func (a *alerts) raise(_ string, k store.HubAlertKind, p map[string]string) {
+func (a *alerts) raise(_ string, k store.HubAlertKind, p map[string]string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.refuse {
+		return false
+	}
 	a.by[k] = append(a.by[k], p)
+	return true
 }
-func (a *alerts) resolve(k store.HubAlertKind, key string) bool {
+func (a *alerts) resolve(k store.HubAlertKind, key string, _ func()) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ended = append(a.ended, string(k)+"/"+key)
@@ -815,5 +820,72 @@ func TestTheNotCommittedAlertEndsWhenATickEnds(t *testing.T) {
 	})
 	if w.alerts.endedOf(store.HubAlertFailNotDecided, "hub") != before+1 {
 		t.Fatalf("the alert did not end once the tick ended: %v", w.alerts.ended)
+	}
+}
+
+func (a *alerts) setRefuse(v bool) { a.mu.Lock(); a.refuse = v; a.mu.Unlock() }
+
+// HA-r1-12: "cannot resolve" ends when a fresh Heartbeat shows a healthy path, not when the Heartbeats stop.
+func TestCannotResolveDoesNotEndOnSilence(t *testing.T) {
+	w := newWorld(t)
+	w.settled()
+	w.tick()
+	a := uid(nodeA).String()
+	bad := func(h *hubv1.Heartbeat) { h.Upstreams = []*hubv1.UpstreamHealth{{Id: id16(9), Healthy: false}} }
+	good := func(h *hubv1.Heartbeat) { h.Upstreams = []*hubv1.UpstreamHealth{{Id: id16(9), Healthy: true}} }
+	w.run(3*time.Second, func(int) { w.heartbeat(nodeA, nil, bad) })
+	before := w.alerts.endedOf(store.HubAlertNodeCannotResolve, a)
+	w.run(20*time.Second, nil) // the node stops sending Heartbeats: they are no longer fresh
+	if w.alerts.endedOf(store.HubAlertNodeCannotResolve, a) != before {
+		t.Fatalf("the alert ended on silence: %v", w.alerts.ended)
+	}
+	w.run(3*time.Second, func(int) { w.heartbeat(nodeA, nil, bad) })
+	if len(w.alerts.of(store.HubAlertNodeCannotResolve)) != 1 {
+		t.Fatal("a node that was silent and is still failing raised a second row")
+	}
+	w.run(3*time.Second, func(int) { w.heartbeat(nodeA, nil, good) })
+	if w.alerts.endedOf(store.HubAlertNodeCannotResolve, a) != before+1 {
+		t.Fatalf("a fresh healthy Heartbeat did not end it: %v", w.alerts.ended)
+	}
+}
+
+// HA-r1-3: an alert the queue refused is asked again at the next tick, for "cannot resolve" and for a withdrawal.
+func TestARefusedAlertIsAskedAgain(t *testing.T) {
+	w := newWorld(t)
+	w.settled()
+	w.tick()
+	bad := func(h *hubv1.Heartbeat) { h.Upstreams = []*hubv1.UpstreamHealth{{Id: id16(9), Healthy: false}} }
+	w.alerts.setRefuse(true)
+	w.run(3*time.Second, func(int) { w.heartbeat(nodeA, nil, bad) })
+	if len(w.alerts.of(store.HubAlertNodeCannotResolve)) != 0 {
+		t.Fatal("an alert got into a queue that refused it")
+	}
+	w.alerts.setRefuse(false)
+	w.run(3*time.Second, func(int) { w.heartbeat(nodeA, nil, bad) })
+	if len(w.alerts.of(store.HubAlertNodeCannotResolve)) != 1 {
+		t.Fatalf("cannot resolve not raised once the queue took it: %v", w.alerts.of(store.HubAlertNodeCannotResolve))
+	}
+
+	w.str.open[uid(nodeB)] = true
+	aDown := &hubv1.PeerProbe{NodeId: id16(nodeA), Known: true, Down: true}
+	w.alerts.setRefuse(true)
+	w.run(40*time.Second, func(i int) {
+		if i%5 == 0 {
+			w.round(nodeA, false)
+			w.round(nodeB, true)
+			w.heartbeat(nodeB, w.peerView(aDown), nil)
+		}
+	})
+	if len(w.alerts.of(store.HubAlertFailWithdrawal)) != 0 {
+		t.Fatal("a withdrawal alert got into a queue that refused it")
+	}
+	w.alerts.setRefuse(false)
+	w.run(3*time.Second, nil)
+	if got := w.alerts.of(store.HubAlertFailWithdrawal); len(got) != 1 || got[0]["key"] != uid(nodeA).String() {
+		t.Fatalf("the withdrawal alert was not asked for again while the node stays withdrawn: %v", got)
+	}
+	w.run(3*time.Second, nil)
+	if len(w.alerts.of(store.HubAlertFailWithdrawal)) != 1 {
+		t.Fatal("the withdrawal alert was raised twice")
 	}
 }

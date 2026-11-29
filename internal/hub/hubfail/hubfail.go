@@ -111,7 +111,8 @@ type Config struct {
 	Lease  Lease
 	Signer *hubsign.Signer
 	// Alert raises an alert on the telemetry pool; nil raises none.
-	Alert func(severity string, kind store.HubAlertKind, params map[string]string)
+	// It says whether the queue took the alert: one that did not is asked again by the caller's next look, where it keeps state for it.
+	Alert func(severity string, kind store.HubAlertKind, params map[string]string) bool
 	// Resolve ends the open alert of a kind and a key on the telemetry pool; nil ends none.
 	Resolve hubalert.Resolve
 	// Probing says whether the prober probes at all (it does not while no live zone is known); nil means it does.
@@ -174,6 +175,8 @@ type Loop struct {
 	// The ends of the alerts about a condition (hubalert): a withdrawal ends where the node's flag is cleared, whatever row cleared it.
 	withdrawn, withdrawnResolve, cannotOpen, notDecided *hubalert.Open
 	failAt                                              stamp
+	// pending holds a withdrawal alert the queue refused, by kind and node, until the queue takes it or the node's flag is cleared.
+	pending map[string]pendingAlert
 
 	// What the admin page shows (state.go): the table the latest event of this process signed, the drain of each node as the hub
 	// sees it, and the rows last written, so a row is written when it changes and not on every tick.
@@ -204,13 +207,14 @@ func New(cfg Config) *Loop {
 	if cfg.Tick <= 0 {
 		cfg.Tick = TickEvery
 	}
-	res := func(kind store.HubAlertKind, key string) bool {
+	res := func(kind store.HubAlertKind, key string, failed func()) bool {
 		if cfg.Resolve == nil {
 			return true
 		}
-		return cfg.Resolve(kind, key)
+		return cfg.Resolve(kind, key, failed)
 	}
 	return &Loop{
+		pending:   map[string]pendingAlert{},
 		withdrawn: hubalert.NewOpen(store.HubAlertFailWithdrawal, res), withdrawnResolve: hubalert.NewOpen(store.HubAlertFailWithdrawalResolve, res),
 		cannotOpen: hubalert.NewOpen(store.HubAlertNodeCannotResolve, res), notDecided: hubalert.NewOpen(store.HubAlertFailNotDecided, res),
 		cfg: cfg, round: map[uuid.UUID]stamp{}, entered: map[uuid.UUID]stamp{}, fed: map[uuid.UUID]stamp{},
@@ -318,10 +322,19 @@ func (l *Loop) Run(ctx context.Context) {
 	}
 }
 
-func (l *Loop) alert(sev string, kind store.HubAlertKind, params map[string]string) {
-	if l.cfg.Alert != nil {
-		l.cfg.Alert(sev, kind, params)
+// alert raises an alert and says whether it was taken; with no Alert configured nothing is raised and there is nothing to retry.
+func (l *Loop) alert(sev string, kind store.HubAlertKind, params map[string]string) bool {
+	if l.cfg.Alert == nil {
+		return true
 	}
+	return l.cfg.Alert(sev, kind, params)
+}
+
+// pendingAlert is a keyed alert the queue refused.
+type pendingAlert struct {
+	sev    string
+	kind   store.HubAlertKind
+	params map[string]string
 }
 
 func (l *Loop) reset() {
@@ -514,10 +527,10 @@ func (l *Loop) start(now time.Time, st store.HubFailState) bool {
 }
 
 func (l *Loop) notCommitted(now time.Time) {
-	if now.Sub(l.failAt.t) >= notCommittedEvery {
+	if now.Sub(l.failAt.t) >= notCommittedEvery && l.alert("critical", store.HubAlertFailNotDecided, map[string]string{"key": notDecidedKey}) {
+		// Marked only when the queue took it, so a refusal is asked again at the next tick and not a minute later.
 		l.failAt = stamp{now}
 		l.notDecided.Bad(notDecidedKey)
-		l.alert("critical", store.HubAlertFailNotDecided, map[string]string{"key": notDecidedKey})
 	}
 }
 
@@ -622,7 +635,11 @@ func (l *Loop) after(outs []zone.Output) {
 					l.withdrawnResolve.Bad(node)
 				}
 			}
-			l.alert(sev, kind, p)
+			if !l.alert(sev, kind, p) && p["key"] != "" {
+				// The end of this alert is read from the node's flag (withdrawals), so a refused raise is kept and asked again there for as
+				// long as the node stays withdrawn.
+				l.pending[string(kind)+"/"+p["key"]] = pendingAlert{sev: sev, kind: kind, params: p}
+			}
 		}
 	}
 }
@@ -722,8 +739,17 @@ func (l *Loop) withdrawals() {
 		if l.ev.Columns(zone.NodeID(t.ID)).Withdrawn {
 			continue
 		}
+		delete(l.pending, string(store.HubAlertFailWithdrawal)+"/"+id)
+		delete(l.pending, string(store.HubAlertFailWithdrawalResolve)+"/"+id)
 		l.withdrawn.Good(id)
 		l.withdrawnResolve.Good(id)
+	}
+	for k, a := range l.pending {
+		if !live[a.params["key"]] {
+			delete(l.pending, k)
+		} else if l.alert(a.sev, a.kind, a.params) {
+			delete(l.pending, k)
+		}
 	}
 	for _, o := range []*hubalert.Open{l.withdrawn, l.withdrawnResolve} {
 		for _, key := range o.Keys() {
@@ -739,27 +765,33 @@ func (l *Loop) withdrawals() {
 func (l *Loop) cannotResolve(now time.Time) {
 	for _, t := range l.Targets() {
 		hb, at, ok := l.cfg.Beats.Latest(t.ID)
-		bad := false
-		if ok && hb != nil && now.Sub(at) <= HeartbeatFresh && len(hb.Upstreams) > 0 {
-			bad = true
-			for _, u := range hb.Upstreams {
-				if u.Healthy {
-					bad = false
-					break
-				}
+		if !ok || hb == nil || now.Sub(at) > HeartbeatFresh {
+			// No fresh Heartbeat says nothing about the paths: the alert neither starts nor ends on silence (node_stream_lost is the
+			// alert for that), so an open one stays until a Heartbeat shows a healthy path.
+			continue
+		}
+		bad := len(hb.Upstreams) > 0
+		for _, u := range hb.Upstreams {
+			if u.Healthy {
+				bad = false
+				break
 			}
 		}
+		id := t.ID.String()
 		switch {
 		case bad && !l.cannot[t.ID]:
-			l.cannot[t.ID] = true
-			l.cannotOpen.Bad(t.ID.String())
-			l.alert("warning", store.HubAlertNodeCannotResolve, map[string]string{"key": t.ID.String(), "node": t.ID.String()})
+			// Marked only when the queue took the alert, so a refusal is asked again at the next tick.
+			if l.alert("warning", store.HubAlertNodeCannotResolve, map[string]string{"key": id, "node": id}) {
+				l.cannot[t.ID] = true
+				l.cannotOpen.Bad(id)
+			}
 		case !bad && l.cannot[t.ID]:
 			delete(l.cannot, t.ID)
-			l.cannotOpen.Good(t.ID.String())
+			l.cannotOpen.Good(id)
 		case !bad:
-			// The first look after a start: an alert an earlier hub left open for a node that is fine now is ended once.
-			l.cannotOpen.Good(t.ID.String())
+			// The first look after a start, at a fresh Heartbeat that shows a path: an alert an earlier hub left open for a node that is
+			// fine now is ended once.
+			l.cannotOpen.Good(id)
 		}
 	}
 }

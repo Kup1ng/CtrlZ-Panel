@@ -77,7 +77,14 @@ const (
 	// UploadIdle ends an upload stream that carried nothing for this long, so a stream nobody uses frees its slot (5.8).
 	UploadIdle = 15 * time.Minute
 
+	// SkewClearAfter is how long a node's clock must stay within SkewLimit before its clock alert ends, and SkewReraise the least time
+	// between two raises for one node: a clock that sits on the limit and jitters across it is one alert, not a row for each crossing.
+	SkewClearAfter = time.Minute
+	SkewReraise    = 5 * time.Minute
+
 	writeTimeout = 10 * time.Second
+	// resolveTimeout bounds one resolution in the alert writer (see write).
+	resolveTimeout = 3 * time.Second
 )
 
 // Store interfaces: each is what the pool it is given may be asked (5.7), so a component cannot reach another pool.
@@ -154,8 +161,8 @@ type Telemetry struct {
 
 	mu       sync.Mutex
 	lastBeat map[uuid.UUID]stamp // when each node's fields were last written
-	skewed   map[uuid.UUID]bool
-	skewOpen *hubalert.Open // the end of a clock alert: a node back within SkewLimit
+	skewed   map[uuid.UUID]*skewState
+	skewOpen *hubalert.Open // the end of a clock alert: a node within SkewLimit for SkewClearAfter
 	quar     map[uuid.UUID]*hourWindow
 	quarQ    quarQueue
 	batchAt  map[uuid.UUID]stamp // last accepted ActivityBatch of each node
@@ -185,6 +192,8 @@ type alertReq struct {
 	// the resolution that follows it reach the database in the order they were asked.
 	resolve bool
 	key     string
+	// failed is called by the writer when a resolution did not reach the database, so the caller asks for it again at its next look.
+	failed func()
 }
 
 // New makes a Telemetry. The store, the trackers and the clock are required; a nil Directory accepts no report that needs a
@@ -206,7 +215,7 @@ func New(cfg Config) *Telemetry {
 		cfg:      cfg,
 		alerts:   make(alertQ, 64),
 		lastBeat: make(map[uuid.UUID]stamp),
-		skewed:   make(map[uuid.UUID]bool),
+		skewed:   make(map[uuid.UUID]*skewState),
 		quar:     make(map[uuid.UUID]*hourWindow),
 		quarQ:    make(quarQueue, QuarantineQueue),
 		batchAt:  make(map[uuid.UUID]stamp),
@@ -267,11 +276,14 @@ func (t *Telemetry) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 	}
 }
 
-// raise queues an alert for the alert writer; a full queue drops it, and the cause that raised it repeats or is logged.
-func (t *Telemetry) raise(sev string, kind store.HubAlertKind, params map[string]string) {
+// raise queues an alert for the alert writer and says whether the queue took it. A full queue drops it: a caller that keeps state for
+// the alert sets that state only when this says true, so its next look asks again (the alert is keyed, so asking twice is one row).
+func (t *Telemetry) raise(sev string, kind store.HubAlertKind, params map[string]string) bool {
 	select {
 	case t.alerts <- alertReq{severity: sev, kind: kind, params: params}:
+		return true
 	default:
+		return false
 	}
 }
 
@@ -286,29 +298,25 @@ func (t *Telemetry) alertLoop(ctx context.Context) {
 	}
 }
 
-// write does one request of the alert writer: an insert, or the end of an open alert. The resolution is tried three times a second
-// apart, because the caller has already counted it as taken and a lost one leaves an alert open for a condition that is over.
+// write does one request of the alert writer: an insert, or the end of an open alert. A resolution is tried once, with a shorter
+// timeout than an insert: the writer is the one goroutine every raise waits behind, so a database that hangs must not hold it for
+// several tries. The caller is told when it failed (failed) and asks again at its next look, which costs the writer nothing until then.
 func (t *Telemetry) write(ctx context.Context, a alertReq) {
 	if a.resolve {
 		r, ok := t.cfg.Store.(store.HubAlertResolver)
 		if !ok {
 			return
 		}
-		for try := 0; try < 3; try++ {
-			wctx, cancel := context.WithTimeout(ctx, writeTimeout)
-			_, err := r.HubAlertResolve(wctx, a.kind, a.key)
-			cancel()
-			if err == nil {
-				return
+		wctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+		_, err := r.HubAlertResolve(wctx, a.kind, a.key)
+		cancel()
+		if err != nil {
+			if a.failed != nil && ctx.Err() == nil {
+				a.failed()
 			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(time.Second):
+			if t.cfg.Log != nil {
+				t.cfg.Log.Warn("hub alert not resolved")
 			}
-		}
-		if t.cfg.Log != nil {
-			t.cfg.Log.Warn("hub alert not resolved")
 		}
 		return
 	}
@@ -320,10 +328,10 @@ func (t *Telemetry) write(ctx context.Context, a alertReq) {
 }
 
 // Resolve queues the end of the open alert of a kind and a key (params.key) for the same writer, and says whether the queue took it.
-// A condition that is over calls it once; hubalert.Open asks again at the next look when it was refused.
-func (t *Telemetry) Resolve(kind store.HubAlertKind, key string) bool {
+// A condition that is over calls it once; hubalert.Open asks again at the next look when it was refused or when failed was called.
+func (t *Telemetry) Resolve(kind store.HubAlertKind, key string, failed func()) bool {
 	select {
-	case t.alerts <- alertReq{kind: kind, key: key, resolve: true}:
+	case t.alerts <- alertReq{kind: kind, key: key, resolve: true, failed: failed}:
 		return true
 	default:
 		return false
@@ -331,7 +339,7 @@ func (t *Telemetry) Resolve(kind store.HubAlertKind, key string) bool {
 }
 
 // Raise queues an alert for the telemetry pool's one alert writer. The failover loop and the revocation keeper raise through it,
-// so every alert insert of the hub goes through the one queue of 64 (5.7).
-func (t *Telemetry) Raise(sev string, kind store.HubAlertKind, params map[string]string) {
-	t.raise(sev, kind, params)
+// so every alert insert of the hub goes through the one queue of 64 (5.7). It says whether the queue took the alert.
+func (t *Telemetry) Raise(sev string, kind store.HubAlertKind, params map[string]string) bool {
+	return t.raise(sev, kind, params)
 }

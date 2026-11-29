@@ -49,20 +49,23 @@ func (h *Hub) logView(d Deps, signer *hubsign.Signer) (hubtel.Directory, hubctl.
 	return dir, eval
 }
 
-// raise sends an alert through the telemetry pool's writer, or drops it where there is none.
-func (h *Hub) raise(sev string, kind store.HubAlertKind, params map[string]string) {
-	if h.tel != nil {
-		h.tel.Raise(sev, kind, params)
+// raise sends an alert through the telemetry pool's writer, or drops it where there is none. It says whether the alert was taken:
+// with no telemetry there is nothing to raise, so it says yes and the caller keeps no retry for it. A caller whose alert was refused
+// (a full queue) leaves its state unset and asks again at its next look.
+func (h *Hub) raise(sev string, kind store.HubAlertKind, params map[string]string) bool {
+	if h.tel == nil {
+		return true
 	}
+	return h.tel.Raise(sev, kind, params)
 }
 
 // resolve ends the open alert of a kind and a key through the telemetry pool's writer, in order after the raise that opened it. It says
 // whether the request was taken: with no telemetry there is no alert to end, so it says yes and the caller keeps no state for it.
-func (h *Hub) resolve(kind store.HubAlertKind, key string) bool {
+func (h *Hub) resolve(kind store.HubAlertKind, key string, failed func()) bool {
 	if h.tel == nil {
 		return true
 	}
-	return h.tel.Resolve(kind, key)
+	return h.tel.Resolve(kind, key, failed)
 }
 
 // wireFailover connects the pieces that need the Control server, which is built after them.
@@ -73,7 +76,8 @@ func (h *Hub) wireFailover(d Deps) {
 	h.fail.SetSender(h.ctl)
 	h.keeper = hubrev.New(h.ctl, keeperNodes{h}, d.Now, h.raise, d.Log)
 	h.keeper.SetResolve(h.resolve)
-	h.watch = hubwatch.New(hubwatch.Config{Nodes: keeperNodes{h}.Pending, Beats: h.trackers, Now: d.Now, Raise: h.raise, Resolve: h.resolve})
+	h.keeper.SetHead(h.view.Seq)
+	h.watch = hubwatch.New(hubwatch.Config{Nodes: keeperNodes{h}.Pending, Beats: h.trackers, Now: d.Now, Raise: h.raise, Resolve: h.resolve, Accepting: h.accepting})
 	h.prober = hubprobe.New(hubprobe.Config{
 		Targets: h.fail.Targets,
 		Zone:    func() string { zone, _ := h.zones.get(d); return zone },

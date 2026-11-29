@@ -247,49 +247,124 @@ func TestSilentNodeLeavesTheTrackers(t *testing.T) {
 	}
 }
 
-func TestSkewAlertFiresOnceUntilTheClockIsBackAndThenResolves(t *testing.T) {
-	w := newWorld(t)
-	n := id(1)
-	offer := func(skew time.Duration) {
-		w.tel.Offer(n, &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: hb(w, func(h *hubv1.Heartbeat) { h.NodeTime = w.clk.now().Add(skew).Unix() })}})
-	}
-	// queued empties the writer's queue and returns what was asked of it, in order.
-	queued := func() (raises, resolves []alertReq) {
-		for {
-			select {
-			case a := <-w.tel.alerts:
-				if a.resolve {
-					resolves = append(resolves, a)
-				} else {
-					raises = append(raises, a)
-				}
-			default:
-				return
+// skewHarness offers Heartbeats of one node with a given clock error and returns what the alert writer was asked.
+type skewHarness struct {
+	w *world
+	n uuid.UUID
+}
+
+func (h skewHarness) offer(skew time.Duration) {
+	h.w.tel.Offer(h.n, &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: hb(h.w, func(b *hubv1.Heartbeat) { b.NodeTime = h.w.clk.now().Add(skew).Unix() })}})
+}
+
+// queued empties the writer's queue and returns what was asked of it, in order.
+func (h skewHarness) queued() (raises, resolves []alertReq) {
+	for {
+		select {
+		case a := <-h.w.tel.alerts:
+			if a.resolve {
+				resolves = append(resolves, a)
+			} else {
+				raises = append(raises, a)
 			}
+		default:
+			return
 		}
 	}
-	offer(2 * time.Second) // exactly the limit: no alert; the first look at the node asks for the end of any alert an earlier hub left
-	if r, e := queued(); len(r) != 0 || len(e) != 1 || e[0].kind != store.HubAlertNodeClockSkew || e[0].key != n.String() {
+}
+
+func TestSkewAlertFiresOnceAndEndsAfterAMinuteWithinTheLimit(t *testing.T) {
+	w := newWorld(t)
+	h := skewHarness{w, id(1)}
+	h.offer(2 * time.Second) // exactly the limit: no alert
+	if r, e := h.queued(); len(r) != 0 || len(e) != 0 {
 		t.Fatalf("first look: raises %v, resolves %v", r, e)
 	}
-	offer(3 * time.Second)
-	offer(4 * time.Second)
-	offer(-5 * time.Second)
-	r, e := queued()
+	h.offer(3 * time.Second)
+	h.offer(4 * time.Second)
+	h.offer(-5 * time.Second)
+	r, e := h.queued()
 	if len(r) != 1 || len(e) != 0 {
 		t.Fatalf("one alert for one stretch of skew, got %d raises and %d resolves", len(r), len(e))
 	}
-	if r[0].kind != store.HubAlertNodeClockSkew || r[0].params["node_id"] != n.String() || r[0].params["key"] != n.String() {
+	if r[0].kind != store.HubAlertNodeClockSkew || r[0].params["node_id"] != h.n.String() || r[0].params["key"] != h.n.String() {
 		t.Fatalf("alert: %+v", r[0])
 	}
-	offer(0) // the clock is back: the alert ends, once
-	offer(0)
-	if r, e := queued(); len(r) != 0 || len(e) != 1 || e[0].key != n.String() {
-		t.Fatalf("back within the limit: raises %v, resolves %v", r, e)
+	// HA-r1-2: a clock that jitters across the limit changes nothing: no resolution at the first good Heartbeat, no second raise.
+	for i := 0; i < 20; i++ {
+		w.clk.add(time.Second)
+		h.offer(0)
+		w.clk.add(time.Second)
+		h.offer(3 * time.Second)
 	}
-	offer(-3 * time.Second)
-	if r, e := queued(); len(r) != 1 || len(e) != 0 {
-		t.Fatalf("the alert fires again after the clock was right: %d raises, %d resolves", len(r), len(e))
+	if r, e := h.queued(); len(r) != 0 || len(e) != 0 {
+		t.Fatalf("a flapping clock: raises %d, resolves %d, want none", len(r), len(e))
+	}
+	// Within the limit for a minute: the alert ends, once.
+	h.offer(0)
+	w.clk.add(SkewClearAfter - time.Second)
+	h.offer(0)
+	if r, e := h.queued(); len(r) != 0 || len(e) != 0 {
+		t.Fatalf("a second before the minute: raises %v, resolves %v", r, e)
+	}
+	w.clk.add(time.Second)
+	h.offer(0)
+	h.offer(0)
+	if r, e := h.queued(); len(r) != 0 || len(e) != 1 || e[0].key != h.n.String() || e[0].kind != store.HubAlertNodeClockSkew {
+		t.Fatalf("a minute within the limit: raises %v, resolves %v", r, e)
+	}
+	// A new stretch of skew right after is held back until SkewReraise after the last raise, then raised.
+	h.offer(-3 * time.Second)
+	if r, e := h.queued(); len(r) != 0 || len(e) != 0 {
+		t.Fatalf("a raise inside SkewReraise: %d raises", len(r))
+	}
+	w.clk.add(SkewReraise)
+	h.offer(-3 * time.Second)
+	if r, e := h.queued(); len(r) != 1 || len(e) != 0 {
+		t.Fatalf("the alert fires again after SkewReraise: %d raises, %d resolves", len(r), len(e))
+	}
+}
+
+// HA-r1-3: a raise the full queue refused is asked again at the next Heartbeat, and is not remembered as raised.
+func TestARefusedSkewRaiseIsAskedAgain(t *testing.T) {
+	w := newWorld(t)
+	h := skewHarness{w, id(1)}
+	for i := 0; i < cap(w.tel.alerts); i++ {
+		w.tel.alerts <- alertReq{severity: "info", kind: store.HubAlertQuarantineTwoNodes}
+	}
+	h.offer(5 * time.Second)
+	if r, _ := h.queued(); len(r) != cap(w.tel.alerts) {
+		t.Fatalf("the clock alert got into a full queue: %d queued", len(r))
+	}
+	h.offer(5 * time.Second)
+	if r, e := h.queued(); len(r) != 1 || len(e) != 0 || r[0].kind != store.HubAlertNodeClockSkew {
+		t.Fatalf("the next Heartbeat asks again: raises %v, resolves %v", r, e)
+	}
+	h.offer(5 * time.Second)
+	if r, _ := h.queued(); len(r) != 0 {
+		t.Fatal("raised again after the queue took it")
+	}
+}
+
+// resolverStore is a store whose resolutions fail.
+type resolverStore struct{ *fakeStore }
+
+func (resolverStore) HubAlertResolve(context.Context, store.HubAlertKind, string) (int, error) {
+	return 0, errors.New("database down")
+}
+
+// HA-r1-13: one try for a resolution, and the caller is told it failed so it asks again at its next look.
+func TestAFailedResolutionIsOneTryAndTellsTheCaller(t *testing.T) {
+	w := newWorld(t)
+	w.tel.cfg.Store = resolverStore{w.fs}
+	failed := 0
+	started := time.Now()
+	w.tel.write(context.Background(), alertReq{kind: store.HubAlertNodeClockSkew, key: "k", resolve: true, failed: func() { failed++ }})
+	if failed != 1 {
+		t.Fatalf("failed called %d times, want once", failed)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatalf("a failing resolution held the writer for %v", time.Since(started))
 	}
 }
 

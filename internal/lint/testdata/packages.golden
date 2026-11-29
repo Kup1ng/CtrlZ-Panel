@@ -54,6 +54,7 @@ internal/domainapply
 internal/endpoints
 internal/httpx
 internal/hub
+internal/hub/hubalert
 internal/hub/hubctl
 internal/hub/hubenroll
 internal/hub/hubfail
@@ -70,6 +71,7 @@ internal/hub/hubtel
 internal/hub/hubtoken
 internal/hub/hubtrust
 internal/hub/hubview
+internal/hub/hubwatch
 internal/hub/hubxfer
 internal/intakeseal
 internal/iso3166

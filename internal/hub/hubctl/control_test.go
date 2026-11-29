@@ -12,8 +12,10 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"io"
+	"log/slog"
 	"math/big"
 	"net/netip"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -43,10 +45,22 @@ type peer struct {
 	in       chan *hubv1.NodeMessage
 	out      chan *hubv1.HubMessage
 	blockOut atomic.Bool
+	// deaf makes Recv ignore the context until release is closed: a reader that has not yet noticed the connection is gone, which is
+	// the order that made the closing line say ended.
+	deaf    atomic.Bool
+	release chan struct{}
 }
 
 func (p *peer) Context() context.Context { return p.ctx }
 func (p *peer) Recv() (*hubv1.NodeMessage, error) {
+	if p.deaf.Load() {
+		select {
+		case m := <-p.in:
+			return m, nil
+		case <-p.release:
+			return nil, io.EOF
+		}
+	}
 	select {
 	case m := <-p.in:
 		return m, nil
@@ -88,7 +102,7 @@ func newNode(t *testing.T) *node {
 	id := uuid.New()
 	ctx, cancel := context.WithCancel(hubnet.WithIdentity(context.Background(), hubnet.Identity{Node: true, NodeID: id, Cert: cert}))
 	t.Cleanup(cancel)
-	return &node{id: id, key: key, peer: &peer{ctx: ctx, cancel: cancel, in: make(chan *hubv1.NodeMessage, 16), out: make(chan *hubv1.HubMessage, 64)}}
+	return &node{id: id, key: key, peer: &peer{ctx: ctx, cancel: cancel, in: make(chan *hubv1.NodeMessage, 16), out: make(chan *hubv1.HubMessage, 64), release: make(chan struct{})}}
 }
 
 func (n *node) spki() []byte {
@@ -428,4 +442,44 @@ func TestAStreamWithoutHeartbeatsEnds(t *testing.T) {
 		t.Fatal("the stream ended right after a Heartbeat")
 	}
 	testwait.Receive(t, done, wait, "a stream that went silent after its Heartbeat ends")
+}
+
+// logSink is a log handler target that is safe to read while the server writes.
+type logSink struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *logSink) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
+func (l *logSink) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// HA-r1-5: a stream the node's side closes says node_closed, not ended (which means the hub ended it), and a stream the hub kills
+// says ended.
+func TestTheClosingLineSaysWhoEndedTheStream(t *testing.T) {
+	sink := &logSink{}
+	log := slog.New(slog.NewTextHandler(sink, nil))
+	w := newWorld(t, free{}, func(c *hubctl.Config) { c.Log = log })
+	n := newNode(t)
+	w.active(n)
+	done := w.open(n)
+	n.in <- heartbeat(0)
+	next(t, n)
+	n.deaf.Store(true)   // the reader is slower than the context: the end must not depend on which of them notices first
+	n.in <- heartbeat(0) // lets the blocked read return once so the next one is the deaf one
+	t.Cleanup(func() { close(n.release) })
+	n.cancel() // the node's connection breaks
+	testwait.Receive(t, done, wait, "the stream ends when the node's side breaks")
+	if out := sink.String(); !strings.Contains(out, "reason=node_closed") || strings.Contains(out, "reason=ended") {
+		t.Fatalf("closing line:\n%s", out)
+	}
+
+	// A node the hub finds revoked has its stream ended by the hub.
+	k := newNode(t)
+	w.st.reads[k.id] = store.HubConfigRead{Found: true, Status: "revoked", SPKI: k.spki()}
+	done = w.open(k)
+	k.in <- heartbeat(0)
+	testwait.Receive(t, done, wait, "the stream ends when the hub finds the node revoked")
+	if out := sink.String(); !strings.Contains(out, "reason=ended") {
+		t.Fatalf("a stream the hub killed does not say ended:\n%s", out)
+	}
 }

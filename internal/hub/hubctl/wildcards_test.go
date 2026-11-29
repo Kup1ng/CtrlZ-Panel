@@ -388,3 +388,32 @@ func TestTheUnusableWildcardAlertEndsWhenTheRowWorksOrGoes(t *testing.T) {
 		t.Fatalf("ended %v after the row went, want a second end", al.ended)
 	}
 }
+
+// HA-r1-6: a certificate whose chain ended while its row is still active is never chosen again, so Covering never reaches it to find
+// it working; its alert ends when it stops being the choice for its zone.
+func TestTheAlertOfACertificateThatIsNoLongerChosenEnds(t *testing.T) {
+	clk := &clock{t: time.Now()}
+	f := uploadedWildcard(t, "dns.example.test", clk.now())
+	bad := f.row
+	bad.SealedKey = f.seal(t, f.leafKey, intakeseal.Web)
+	al := &alertLog{}
+	rows := &wildRows{rows: []store.HubWildcardRow{bad}}
+	u := hubctl.NewUploadedWildcards(rows, f.hubKey, clk.now).WithRoots(f.roots).WithAlerts(al)
+	ctx := context.Background()
+	if _, _, _, _, err := u.Covering(ctx, "dns.example.test"); err == nil {
+		t.Fatal("the bad row raised no error")
+	}
+	if len(al.ended) != 0 {
+		t.Fatalf("ended while the row is chosen and unusable: %v", al.ended)
+	}
+	// The row stays active and its chain ends.
+	_, _, notAfter, _, _ := hubctl.NewUploadedWildcards(&wildRows{rows: []store.HubWildcardRow{f.row}}, f.hubKey, clk.now).WithRoots(f.roots).Covering(ctx, "dns.example.test")
+	clk.add(notAfter.Add(time.Minute).Sub(clk.now()))
+	if _, _, _, found, err := u.Covering(ctx, "dns.example.test"); found || err != nil {
+		t.Fatalf("after the end: found %v, %v", found, err)
+	}
+	want := "wildcard_unusable/" + bad.ID.String()
+	if len(al.ended) != 1 || al.ended[0] != want {
+		t.Fatalf("ended %v, want %s once", al.ended, want)
+	}
+}

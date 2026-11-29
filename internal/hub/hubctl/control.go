@@ -270,6 +270,12 @@ func (s *Server) Control(stream grpc.BidiStreamingServer[hubv1.NodeMessage, hubv
 	safego.Go(s.cfg.Log, unitCtl, func() { ss.readLoop(sctx, stream) })
 
 	ss.run(sctx)
+	// The stream's own context ends when the node's side breaks or closes the connection. run saw only sctx end, and the reader's
+	// error that names the cause races with this read, so the peer's end is recorded here, before cancel. A hub-side end (a kill, a
+	// full queue, an idle stream) cancels sctx alone, or has set its own reason first, and the first reason stands.
+	if ctx.Err() != nil {
+		ss.endWith(reasonNodeClosed)
+	}
 	cancel()
 	why := reasonEnded
 	if r := ss.why.Load(); r != nil {
