@@ -52,7 +52,8 @@ const (
 type NTS struct {
 	CA  *hubpki.NodeCA
 	Dir string
-	// MarkDir holds the host's chrony start mark, a directory the hub reads and cannot write (mounted read-only: ExecStartPost runs as root only through the "!" prefix, because the packaged unit's User= is _chrony;
+	// MarkDir holds the host's chrony start mark, a directory the hub reads and cannot write (mounted read-only: ExecStartPost runs as root only through the "!" prefix, which drops just User=, Group= and
+	// SupplementaryGroups= because the packaged unit's User= is _chrony; the unit's capability bounding set and sandbox still apply;
 	// so no directory the hub writes may hold the mark, HA-r1-3). Empty reads no mark and the alert is closed by hand.
 	MarkDir string
 	Hosts   string // CTRLZ_HUB_HOST: the names the nodes dial, which are the leaf's SANs

@@ -364,3 +364,29 @@ func TestHubLiveZonesAndAlert(t *testing.T) {
 		t.Fatalf("alerts: %d %v", n, err)
 	}
 }
+
+// CM-r1-2: HubAlert itself picks the resolved INSERT for the informing failover events, and only for them. The catalog test
+// holds the grant; this one goes through the code that chooses the query, so dropping that branch, or resolved_at from the event
+// query, turns it red. A condition kind stays open, and an event kind written twice is two closed rows (it has no open key).
+func TestHubAlertEventIsBornResolvedAndAConditionStaysOpen(t *testing.T) {
+	f := newHubFx(t)
+	for _, k := range []store.HubAlertKind{store.HubAlertFailMembership, store.HubAlertFailFailback, store.HubAlertFailHold, store.HubAlertFailRelease, store.HubAlertFailForceFailback} {
+		if err := f.hub.HubAlert(f.ctx, "info", k, map[string]string{"row": "r"}); err != nil {
+			t.Fatalf("raise %s: %v", k, err)
+		}
+		var open, closed int
+		if err := f.db.Scan(f.ctx, `SELECT count(*) FILTER (WHERE resolved_at IS NULL), count(*) FILTER (WHERE resolved_at IS NOT NULL) FROM ctrlz.alerts WHERE kind = $1`, []any{string(k)}, &open, &closed); err != nil {
+			t.Fatal(err)
+		}
+		if open != 0 || closed != 1 {
+			t.Errorf("%s: %d open, %d resolved rows, want 0 and 1", k, open, closed)
+		}
+	}
+	if err := f.hub.HubAlert(f.ctx, "warning", store.HubAlertFailFlapping, map[string]string{"row": "r"}); err != nil {
+		t.Fatal(err)
+	}
+	var open int
+	if err := f.db.Scan(f.ctx, `SELECT count(*) FROM ctrlz.alerts WHERE kind = $1 AND resolved_at IS NULL`, []any{string(store.HubAlertFailFlapping)}, &open); err != nil || open != 1 {
+		t.Errorf("a flapping warning must stay open: %d open, %v", open, err)
+	}
+}

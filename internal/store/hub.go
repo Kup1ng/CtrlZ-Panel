@@ -432,12 +432,13 @@ func (s *Store) HubAlert(ctx context.Context, severity string, kind HubAlertKind
 	if err != nil {
 		return err
 	}
-	q := qHubAlert
-	if HubAlertIsEvent(kind) {
-		q = qHubAlertEvent
-	}
 	return s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error {
-		_, err := g.tx.Exec(g.ctx, q, severity, string(kind), string(b))
+		// Two literal Exec calls and not a chosen variable: the SQL lint accepts only a constant at the call.
+		if HubAlertIsEvent(kind) {
+			_, err := g.tx.Exec(g.ctx, qHubAlertEvent, severity, string(kind), string(b))
+			return sanitize(err)
+		}
+		_, err := g.tx.Exec(g.ctx, qHubAlert, severity, string(kind), string(b))
 		return sanitize(err)
 	})
 }

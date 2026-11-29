@@ -82,7 +82,8 @@ func TestP4HubAlertClose(t *testing.T) {
 }
 
 // TestP4HubAlertEventIsBornResolved: the INSERT the hub uses for an event alert (store.qHubAlertEvent) is allowed by the hub's
-// table-level INSERT on alerts, with resolved_at in it, and leaves no open row. The hub still holds no UPDATE.
+// table-level INSERT on alerts, with resolved_at in it, and leaves no open row. The hub still holds no UPDATE. This is the grant only: that
+// Store.HubAlert picks this query for the event kinds is TestHubAlertEventIsBornResolvedAndAConditionStaysOpen in internal/store.
 func TestP4HubAlertEventIsBornResolved(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	want(t, "the hub inserts a resolved event", h.commitAs(h.super, "hub",
