@@ -147,7 +147,7 @@ func (n *NTS) settle(ctx context.Context) error {
 
 func (n *NTS) openAlert() *hubalert.Open {
 	if n.open == nil {
-		n.open = hubalert.NewOpen(store.HubAlertNTSLeafWritten, hubalert.Direct(n.Alerts))
+		n.open = hubalert.NewOpen(store.HubAlertNTSLeafWritten, hubalert.Direct(n.Alerts), n.Now)
 	}
 	return n.open
 }
@@ -159,8 +159,10 @@ func (n *NTS) chronyStarted() {
 	if _, err := os.Stat(filepath.Join(n.Dir, ntsOwedFile)); err == nil {
 		return
 	}
-	mark, err := os.Stat(filepath.Join(n.Dir, NTSStartedFile))
-	if err != nil {
+	// Lstat and a regular file: the directory is one the hub itself writes, and the drop-in makes the mark without following a link, so
+	// a link at that name is not the host's mark.
+	mark, err := os.Lstat(filepath.Join(n.Dir, NTSStartedFile))
+	if err != nil || !mark.Mode().IsRegular() {
 		return
 	}
 	cert, err := os.Stat(filepath.Join(n.Dir, NTSCertFile))

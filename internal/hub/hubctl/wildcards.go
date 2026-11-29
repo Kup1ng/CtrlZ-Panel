@@ -59,7 +59,7 @@ type Alerter interface {
 // WithAlerts sets where the unusable-wildcard alert goes. Without it the error alone is returned.
 func (u *UploadedWildcards) WithAlerts(a Alerter) *UploadedWildcards {
 	u.alerts = a
-	u.open = hubalert.NewOpen(store.HubAlertWildcardUnusable, hubalert.Direct(a))
+	u.open = hubalert.NewOpen(store.HubAlertWildcardUnusable, hubalert.Direct(a), u.now)
 	return u
 }
 

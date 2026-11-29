@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"sync"
@@ -365,6 +366,30 @@ func TestAFailedResolutionIsOneTryAndTellsTheCaller(t *testing.T) {
 	}
 	if time.Since(started) > time.Second {
 		t.Fatalf("a failing resolution held the writer for %v", time.Since(started))
+	}
+}
+
+// HA-r2-5: failed resolutions write one warning a minute, with the number left out, and the line holds no key or error text.
+// Fails if: write logs every failed resolution, so a database that refuses connections fills the journal.
+func TestFailedResolutionsWarnOncePerMinute(t *testing.T) {
+	w := newWorld(t)
+	w.tel.cfg.Store = resolverStore{w.fs}
+	var buf strings.Builder
+	w.tel.cfg.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	for i := 0; i < 50; i++ {
+		w.tel.write(context.Background(), alertReq{kind: store.HubAlertNodeClockSkew, key: "secret-key-text", resolve: true})
+	}
+	if n := strings.Count(buf.String(), "hub alert not resolved"); n != 1 {
+		t.Fatalf("%d lines for 50 failures inside a minute, want 1", n)
+	}
+	w.clk.add(time.Minute)
+	w.tel.write(context.Background(), alertReq{kind: store.HubAlertNodeClockSkew, key: "secret-key-text", resolve: true})
+	out := buf.String()
+	if n := strings.Count(out, "hub alert not resolved"); n != 2 || !strings.Contains(out, "left_out=49") {
+		t.Fatalf("after the minute: %q, want a second line saying 49 were left out", out)
+	}
+	if strings.Contains(out, "secret-key-text") || strings.Contains(out, "database down") {
+		t.Fatalf("the line carries a key or an error text: %q", out)
 	}
 }
 

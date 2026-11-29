@@ -64,6 +64,12 @@ var callbackSync = map[string]string{
 	"sync.OnceFunc":          "returns a function that runs the one given on the first call, on that caller's goroutine; nothing is started here",
 	"testing.TB.Cleanup":     "the interface form of the same: the test runs it when it ends, on its own goroutine",
 	"testing.common.Cleanup": "runs when the test ends, on the test's goroutine; the helper files that take a *testing.T are never part of a service (the method is promoted from the unexported common)",
+	// The hub's alert resolutions (hubalert.Resolve). The callback is only a note that a resolution failed; an implementation queues it with
+	// its request and the one real implementation, hubtel.Telemetry.Resolve, has it called by the alert writer, which is a safego goroutine.
+	// hubalert.Direct calls it on the caller's goroutine. None of the three places below starts a goroutine for it.
+	"?o.resolve":   "hubalert.Open hands the failure note to a hubalert.Resolve, which queues it for the alert writer (a safego goroutine) or calls it at once; it starts no goroutine",
+	"?cfg.Resolve": "hubfail passes the failure note on to the same hubalert.Resolve it was given",
+	"?k.resolve":   "hubrev passes the failure note on to the same hubalert.Resolve it was given",
 }
 
 // safegoDir is the one package that starts goroutines.

@@ -101,7 +101,7 @@ func New(send Sender, nodes Nodes, now func() time.Time, alert func(string, stor
 			return true
 		}
 		return k.resolve(kind, key, failed)
-	})
+	}, now)
 	return k
 }
 

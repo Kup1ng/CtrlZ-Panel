@@ -1,7 +1,10 @@
 package hubalert_test
 
 import (
+	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubalert"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -23,7 +26,7 @@ func (s *sink) resolve(_ store.HubAlertKind, key string, failed func()) bool {
 
 func TestFirstLookResolvesOnceAndABadOneResolvesOnTheWayBack(t *testing.T) {
 	s := &sink{accept: true}
-	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve)
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve, nil)
 
 	// A key never seen: an earlier process may have left its alert open, so the first good look resolves.
 	o.Good("a")
@@ -42,7 +45,7 @@ func TestFirstLookResolvesOnceAndABadOneResolvesOnTheWayBack(t *testing.T) {
 
 func TestARefusedRequestIsAskedAgain(t *testing.T) {
 	s := &sink{}
-	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve)
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve, nil)
 	o.Bad("a")
 	o.Good("a") // refused: the queue was full
 	s.accept = true
@@ -58,7 +61,7 @@ func TestARefusedRequestIsAskedAgain(t *testing.T) {
 
 func TestKeysAreTheOnesThatAreOpen(t *testing.T) {
 	s := &sink{accept: true}
-	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve)
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve, nil)
 	o.Bad("a")
 	o.Bad("b")
 	o.Good("a")
@@ -68,7 +71,7 @@ func TestKeysAreTheOnesThatAreOpen(t *testing.T) {
 }
 
 func TestNilResolveFollowsNothing(t *testing.T) {
-	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, nil)
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, nil, nil)
 	o.Bad("a")
 	o.Good("a")
 }
@@ -76,7 +79,7 @@ func TestNilResolveFollowsNothing(t *testing.T) {
 // A request the queue took and the writer then failed to deliver is asked again at the next look, as a refused one is.
 func TestAFailedRequestIsAskedAgain(t *testing.T) {
 	s := &sink{accept: true}
-	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve)
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve, nil)
 	o.Bad("a")
 	o.Good("a")
 	if len(s.calls) != 1 {
@@ -95,7 +98,7 @@ func TestAFailedRequestIsAskedAgain(t *testing.T) {
 
 // Only an alert this process raised may be ended by what it saw before.
 func TestRaisedIsOnlyWhatThisProcessOpened(t *testing.T) {
-	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, (&sink{accept: true}).resolve)
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, (&sink{accept: true}).resolve, nil)
 	if o.Raised("a") {
 		t.Fatal("a key nobody opened is raised")
 	}
@@ -106,5 +109,77 @@ func TestRaisedIsOnlyWhatThisProcessOpened(t *testing.T) {
 	o.Good("a")
 	if o.Raised("a") {
 		t.Fatal("a resolved key is still raised")
+	}
+}
+
+// HA-r2-2: a resolution that keeps failing is asked again once a minute, not at every look.
+// Fails if: failed puts the key back with no wait, so a hub role without the grant makes one try for each key at every pass.
+func TestAFailedResolutionWaitsBeforeTheNextTry(t *testing.T) {
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	s := &sink{accept: true}
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve, clock)
+	o.Bad("a")
+	o.Good("a")
+	s.failed()
+	for i := 0; i < 5; i++ { // five looks inside the wait
+		now = now.Add(5 * time.Second)
+		o.Good("a")
+	}
+	if len(s.calls) != 1 {
+		t.Fatalf("calls %v, the looks inside the wait must ask for nothing", s.calls)
+	}
+	if !o.Raised("a") {
+		t.Fatal("the wait lost the key: a caller that ends alerts of its open keys would never look again")
+	}
+	now = now.Add(hubalert.RetryAfter)
+	o.Good("a")
+	if len(s.calls) != 2 {
+		t.Fatalf("calls %v, the first look after the wait must ask again", s.calls)
+	}
+	s.failed() // fails again: the wait starts over
+	o.Good("a")
+	if len(s.calls) != 2 {
+		t.Fatalf("calls %v, a second failure waits again", s.calls)
+	}
+}
+
+// The condition coming back ends the wait: the resolution that follows its end is a new one.
+func TestABadLookEndsTheWait(t *testing.T) {
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	s := &sink{accept: true}
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve, func() time.Time { return now })
+	o.Bad("a")
+	o.Good("a")
+	s.failed()
+	o.Bad("a")
+	o.Good("a")
+	if len(s.calls) != 2 {
+		t.Fatalf("calls %v, a new bad run and its end must resolve at once", s.calls)
+	}
+}
+
+type failingResolver struct{ calls int }
+
+func (f *failingResolver) HubAlertResolve(context.Context, store.HubAlertKind, string) (int, error) {
+	f.calls++
+	return 0, errors.New("database down")
+}
+
+// Direct reports its failure through failed, so a component with no queue waits too.
+func TestDirectFailureWaits(t *testing.T) {
+	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	f := &failingResolver{}
+	o := hubalert.NewOpen(store.HubAlertNTSLeafWritten, hubalert.Direct(f), func() time.Time { return now })
+	o.Good("panel")
+	o.Good("panel")
+	o.Good("panel")
+	if f.calls != 1 {
+		t.Fatalf("%d tries inside the wait, want 1", f.calls)
+	}
+	now = now.Add(hubalert.RetryAfter)
+	o.Good("panel")
+	if f.calls != 2 {
+		t.Fatalf("%d tries after the wait, want 2", f.calls)
 	}
 }

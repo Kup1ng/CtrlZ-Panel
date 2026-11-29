@@ -215,8 +215,8 @@ func New(cfg Config) *Loop {
 	}
 	return &Loop{
 		pending:   map[string]pendingAlert{},
-		withdrawn: hubalert.NewOpen(store.HubAlertFailWithdrawal, res), withdrawnResolve: hubalert.NewOpen(store.HubAlertFailWithdrawalResolve, res),
-		cannotOpen: hubalert.NewOpen(store.HubAlertNodeCannotResolve, res), notDecided: hubalert.NewOpen(store.HubAlertFailNotDecided, res),
+		withdrawn: hubalert.NewOpen(store.HubAlertFailWithdrawal, res, cfg.Now), withdrawnResolve: hubalert.NewOpen(store.HubAlertFailWithdrawalResolve, res, cfg.Now),
+		cannotOpen: hubalert.NewOpen(store.HubAlertNodeCannotResolve, res, cfg.Now), notDecided: hubalert.NewOpen(store.HubAlertFailNotDecided, res, cfg.Now),
 		cfg: cfg, round: map[uuid.UUID]stamp{}, entered: map[uuid.UUID]stamp{}, fed: map[uuid.UUID]stamp{},
 		pvVer: map[uuid.UUID]uint64{}, pushedTo: map[uuid.UUID]stamp{}, cannot: map[uuid.UUID]bool{},
 		drains: map[uuid.UUID]*zone.Drain{}, drainSince: map[uuid.UUID]time.Time{}, drainFed: map[uuid.UUID]uint64{}, drainSeen: map[uuid.UUID]bool{}, written: map[uuid.UUID]store.HubNodeState{}, settled: map[uuid.UUID]settleWrite{},

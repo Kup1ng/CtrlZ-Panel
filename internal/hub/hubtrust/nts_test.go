@@ -223,3 +223,36 @@ func TestNTSAlertEndsWhenChronyStartedAfterTheLeaf(t *testing.T) {
 		t.Fatalf("ended %v, want one end of the NTS alert", al.ended)
 	}
 }
+
+// A link at the mark's name is not the host's mark, even when what it points at is newer than the leaf.
+func TestALinkIsNotTheChronyStartMark(t *testing.T) {
+	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	al := &resolvingAlerts{}
+	n := &hubtrust.NTS{CA: newCA(t, now), Dir: dir, Hosts: "hub.example.net", Now: func() time.Time { return now }, Alerts: al}
+	ctx := context.Background()
+	if _, err := n.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cert, err := os.Stat(filepath.Join(dir, hubtrust.NTSCertFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(target, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fresh := cert.ModTime().Add(time.Minute)
+	if err := os.Chtimes(target, fresh, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, hubtrust.NTSStartedFile)); err != nil {
+		t.Skipf("no symlinks on this host: %v", err)
+	}
+	if _, err := n.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(al.ended) != 0 {
+		t.Fatalf("a link ended the alert: %v", al.ended)
+	}
+}

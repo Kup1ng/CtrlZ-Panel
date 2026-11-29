@@ -28,6 +28,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubalert"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hublimit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -159,6 +160,11 @@ type Telemetry struct {
 
 	alerts alertQ
 
+	// The warning of a resolution that failed is written at most once a minute and says how many it left out (HA-r2-5). Only the alert
+	// writer touches these two, so they have no lock.
+	resolveWarned  stamp
+	resolveSkipped int
+
 	mu       sync.Mutex
 	lastBeat map[uuid.UUID]stamp // when each node's fields were last written
 	skewed   map[uuid.UUID]*skewState
@@ -222,7 +228,7 @@ func New(cfg Config) *Telemetry {
 		uploads:  newUploadSlots(),
 		counts:   hublimit.NewKeyed(1, 4, cfg.Now),
 	}
-	t.skewOpen = hubalert.NewOpen(store.HubAlertNodeClockSkew, t.Resolve)
+	t.skewOpen = hubalert.NewOpen(store.HubAlertNodeClockSkew, t.Resolve, cfg.Now)
 	t.act = newActivity(t)
 	t.out = newOutside(t)
 	return t
@@ -314,9 +320,7 @@ func (t *Telemetry) write(ctx context.Context, a alertReq) {
 			if a.failed != nil && ctx.Err() == nil {
 				a.failed()
 			}
-			if t.cfg.Log != nil {
-				t.cfg.Log.Warn("hub alert not resolved")
-			}
+			t.warnResolveFailed()
 		}
 		return
 	}
@@ -325,6 +329,26 @@ func (t *Telemetry) write(ctx context.Context, a alertReq) {
 	if err := t.cfg.Store.HubAlert(wctx, a.severity, a.kind, a.params); err != nil && t.cfg.Log != nil {
 		t.cfg.Log.Warn("hub alert not written")
 	}
+}
+
+// resolveWarnEvery is the least time between two warnings of a failed resolution.
+const resolveWarnEvery = time.Minute
+
+// warnResolveFailed writes the warning of a failed resolution once a minute with the number of the others since the last line. The
+// line carries no kind, key or error text: a database that refuses connections would otherwise fill the journal with copies of it,
+// one for each node and kind that asks (hubalert.RetryAfter bounds the asking, this bounds what is written when many keys fail together).
+func (t *Telemetry) warnResolveFailed() {
+	if t.cfg.Log == nil {
+		return
+	}
+	now := t.cfg.Now()
+	if !t.resolveWarned.t.IsZero() && now.Sub(t.resolveWarned.t) < resolveWarnEvery {
+		t.resolveSkipped++
+		return
+	}
+	t.cfg.Log.Warn("hub alert not resolved", logattr.Int("left_out", t.resolveSkipped))
+	t.resolveWarned.t = now
+	t.resolveSkipped = 0
 }
 
 // Resolve queues the end of the open alert of a kind and a key (params.key) for the same writer, and says whether the queue took it.

@@ -69,7 +69,7 @@ type Watch struct {
 
 // New makes a Watch.
 func New(cfg Config) *Watch {
-	return &Watch{cfg: cfg, open: hubalert.NewOpen(store.HubAlertNodeStreamLost, cfg.Resolve), since: make(map[uuid.UUID]time.Time), silent: make(map[uuid.UUID]bool),
+	return &Watch{cfg: cfg, open: hubalert.NewOpen(store.HubAlertNodeStreamLost, cfg.Resolve, cfg.Now), since: make(map[uuid.UUID]time.Time), silent: make(map[uuid.UUID]bool),
 		good: make(map[uuid.UUID]time.Time), raised: make(map[uuid.UUID]time.Time)}
 }
 

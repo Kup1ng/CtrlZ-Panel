@@ -18,30 +18,40 @@ import (
 
 // Resolve queues the resolution of the open alert of a kind and a key. It says whether the request was taken; a request that was not
 // (a full queue) is asked again at the next look. A request that was taken and then failed to reach the database calls failed (once,
-// from the writer goroutine), so the next look asks again then too. A Resolve that ends the alert at once says false and does not
-// call it.
+// from the writer goroutine), so the next look asks again then too. A Resolve that ends the alert at once reports a failure through
+// failed and says true.
 type Resolve func(kind store.HubAlertKind, key string, failed func()) bool
+
+// RetryAfter is how long a key waits after a resolution that failed before a look asks again. The failures that last (a hub role without
+// the grant, a migration not applied, a database that is down) would otherwise make every look of every key a try that holds the alert
+// writer for its timeout and writes a warning; a minute bounds both, and the alert of a condition that has ended is a minute late at worst.
+const RetryAfter = time.Minute
 
 // Open follows the alerts of one kind.
 type Open struct {
 	kind    store.HubAlertKind
 	resolve Resolve
+	now     func() time.Time // the caller's clock; nil means a failed resolution is asked again at the next look
 
-	mu     sync.Mutex
-	open   map[string]bool // raised by this process and not resolved since
-	looked map[string]bool // this process has resolved the key, or raised it, at least once
+	mu      sync.Mutex
+	open    map[string]bool      // raised by this process and not resolved since
+	looked  map[string]bool      // this process has resolved the key, or raised it, at least once
+	retryAt map[string]time.Time // no look asks for the key before this time: its last resolution failed
 }
 
-// NewOpen follows the alerts of kind. A nil resolve follows nothing: every call is then a no-op (a hub with no telemetry pool).
-func NewOpen(kind store.HubAlertKind, resolve Resolve) *Open {
-	return &Open{kind: kind, resolve: resolve, open: make(map[string]bool), looked: make(map[string]bool)}
+// NewOpen follows the alerts of kind. A nil resolve follows nothing: every call is then a no-op (a hub with no telemetry pool). now is
+// the caller's own clock (the hub reads no other) and spaces the tries after a failed resolution.
+func NewOpen(kind store.HubAlertKind, resolve Resolve, now func() time.Time) *Open {
+	return &Open{kind: kind, resolve: resolve, now: now, open: make(map[string]bool), looked: make(map[string]bool), retryAt: make(map[string]time.Time)}
 }
 
-// Bad says the condition holds for key, and that the caller has raised or is raising its alert.
+// Bad says the condition holds for key, and that the caller has raised or is raising its alert. The condition began again, so a wait
+// left by an earlier failure is over: the resolution that comes when it ends is a new one.
 func (o *Open) Bad(key string) {
 	o.mu.Lock()
 	o.open[key] = true
 	o.looked[key] = true
+	delete(o.retryAt, key)
 	o.mu.Unlock()
 }
 
@@ -55,15 +65,42 @@ func (o *Open) Good(key string) {
 	o.mu.Lock()
 	need := o.open[key] || !o.looked[key]
 	wasOpen := o.open[key]
+	if need && o.waiting(key) {
+		need = false // the last try failed a moment ago: the state stays as it is for the look that follows the wait
+	}
 	if need {
 		delete(o.open, key)
 		o.looked[key] = true
 	}
 	o.mu.Unlock()
-	if !need || o.resolve(o.kind, key, func() { o.again(key, wasOpen) }) {
+	if !need || o.resolve(o.kind, key, func() { o.failed(key, wasOpen) }) {
 		return
 	}
 	o.again(key, wasOpen)
+}
+
+// waiting says whether key is inside the wait that a failed resolution set. The caller holds the lock.
+func (o *Open) waiting(key string) bool {
+	at, ok := o.retryAt[key]
+	if !ok || o.now == nil {
+		return false
+	}
+	if o.now().Before(at) {
+		return true
+	}
+	delete(o.retryAt, key)
+	return false
+}
+
+// failed is a resolution that was taken and did not reach the database: the state goes back as it was and the key waits RetryAfter.
+func (o *Open) failed(key string, wasOpen bool) {
+	o.again(key, wasOpen)
+	if o.now == nil {
+		return
+	}
+	o.mu.Lock()
+	o.retryAt[key] = o.now().Add(RetryAfter)
+	o.mu.Unlock()
 }
 
 // again puts the state of key back as it was before Good, so the next Good asks for the resolution once more. A Bad that came in
@@ -102,16 +139,21 @@ func (o *Open) Keys() []string {
 const directTimeout = 5 * time.Second
 
 // Direct makes a Resolve that ends the alert at once on the store the caller already raises on, for a component that raises in its own
-// goroutine and has no queue. It is nil when a does not resolve (a test double that only raises), which follows nothing.
+// goroutine and has no queue. An error is reported through failed, as the queue's writer does, so the key waits before its next try. It is nil when a does not resolve (a test double that only raises), which follows nothing.
 func Direct(a any) Resolve {
 	r, ok := a.(store.HubAlertResolver)
 	if !ok || r == nil {
 		return nil
 	}
-	return func(kind store.HubAlertKind, key string, _ func()) bool {
+	return func(kind store.HubAlertKind, key string, failed func()) bool {
 		ctx, cancel := context.WithTimeout(context.Background(), directTimeout)
 		defer cancel()
-		_, err := r.HubAlertResolve(ctx, kind, key)
-		return err == nil
+		if _, err := r.HubAlertResolve(ctx, kind, key); err != nil {
+			if failed == nil {
+				return false
+			}
+			failed()
+		}
+		return true // taken: a failure was reported through failed, which is what the wait is for
 	}
 }

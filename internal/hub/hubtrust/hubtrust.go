@@ -329,7 +329,7 @@ func (c *CAs) invalid() *hubalert.Open {
 	c.amu.Lock()
 	defer c.amu.Unlock()
 	if c.invalidOpen == nil {
-		c.invalidOpen = hubalert.NewOpen(store.HubAlertZoneInvalid, hubalert.Direct(c.Alerts))
+		c.invalidOpen = hubalert.NewOpen(store.HubAlertZoneInvalid, hubalert.Direct(c.Alerts), c.Now)
 	}
 	return c.invalidOpen
 }
