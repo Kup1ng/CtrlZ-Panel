@@ -12974,9 +12974,9 @@ mutants:
     edits:
       - file: internal/lint/dockerexec_test.go
         old: |-
-          var execPrograms = map[string]string{}
+          var execPrograms = map[string]string{
         new: |-
-          var execPrograms = map[string]string{"docker": "x"}
+          var execPrograms = map[string]string{"docker": "x",
     must_fail:
       - pkg: ./internal/lint
         tests: [TestGoExecLintCanFail]

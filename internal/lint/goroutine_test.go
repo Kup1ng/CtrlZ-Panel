@@ -70,6 +70,9 @@ var callbackSync = map[string]string{
 	"?o.resolve":   "hubalert.Open hands the failure note to a hubalert.Resolve, which queues it for the alert writer (a safego goroutine) or calls it at once; it starts no goroutine",
 	"?cfg.Resolve": "hubfail passes the failure note on to the same hubalert.Resolve it was given",
 	"?k.resolve":   "hubrev passes the failure note on to the same hubalert.Resolve it was given",
+	// The hub watch raises node_stream_lost through hubtel.Telemetry.Raise, which queues the alert for the alert writer (a safego goroutine),
+	// and the insert-failed note is called there. Raise itself runs on the caller's goroutine and starts none.
+	"?w.cfg.Raise": "hubwatch hands the insert-failed note to hubtel.Telemetry.Raise, which queues it with the alert for the writer (a safego goroutine); it starts no goroutine",
 }
 
 // safegoDir is the one package that starts goroutines.
