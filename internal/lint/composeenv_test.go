@@ -475,11 +475,11 @@ func TestComposeRefusesAnEnvFromAnEarlierLayout(t *testing.T) {
 // NODE_HEAP_WEB with the default the Compose file carries. V8 sizes its heap from the machine's RAM, not
 // from the cgroup, so without the bound next-server grows until the kernel kills it (the measurements are in
 // the comment at web-panel).
-const composeWebNodeOptions = "--max-old-space-size=${NODE_HEAP_WEB:-180}"
+const composeWebNodeOptions = "--max-old-space-size=${NODE_HEAP_WEB:-150}"
 
-// webHeapMaxPercent is how much of the container limit the V8 old space may take: the rest holds the stack,
-// buffers, the native code and the mapped binary, none of which the heap bound counts.
-const webHeapMaxPercent = 75
+// webHeapMaxPercent is how much of the container limit the V8 old space may take: the rest holds the young
+// generation, native memory, buffers and the healthcheck's own node process, none of which the heap bound counts.
+const webHeapMaxPercent = 65
 
 // webHeapProblems checks the heap bound against the limit it sits under: in each web service (the default of
 // the Compose file) and in each profile (the numbers a host really runs with). The environment table above
@@ -547,10 +547,10 @@ func TestComposeWebHeapBound(t *testing.T) {
 		profiles map[string]map[string]string
 		want     string
 	}{
-		"a default bound over the limit":  {strings.Replace(good, "${NODE_HEAP_WEB:-180}", "${NODE_HEAP_WEB:-250}", 1), profiles, "web-panel: the default heap bound 250 MiB"},
-		"a limit lowered under the bound": {strings.Replace(good, "mem_limit: ${MEM_WEB:-256m}", "mem_limit: ${MEM_WEB:-128m}", 1), profiles, "web-panel: the default heap bound 180 MiB"},
-		"a service without the bound":     {strings.Replace(good, "      NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_WEB:-180}\n    user", "    user", 1), profiles, "web-panel: NODE_OPTIONS"},
-		"a profile whose limit shrank":    {good, map[string]map[string]string{"x.env": {"MEM_WEB": "128m", "NODE_HEAP_WEB": "180"}}, "x.env: NODE_HEAP_WEB=180 MiB is over 75%"},
+		"a default bound over the limit":  {strings.Replace(good, "${NODE_HEAP_WEB:-150}", "${NODE_HEAP_WEB:-250}", 1), profiles, "web-panel: the default heap bound 250 MiB"},
+		"a limit lowered under the bound": {strings.Replace(good, "mem_limit: ${MEM_WEB:-256m}", "mem_limit: ${MEM_WEB:-128m}", 1), profiles, "web-panel: the default heap bound 150 MiB"},
+		"a service without the bound":     {strings.Replace(good, "      NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_WEB:-150}\n    user", "    user", 1), profiles, "web-panel: NODE_OPTIONS"},
+		"a profile whose limit shrank":    {good, map[string]map[string]string{"x.env": {"MEM_WEB": "128m", "NODE_HEAP_WEB": "180"}}, "x.env: NODE_HEAP_WEB=180 MiB is over 65%"},
 		"a profile with no bound":         {good, map[string]map[string]string{"x.env": {"MEM_WEB": "256m"}}, "x.env: NODE_HEAP_WEB"},
 	} {
 		p := strings.Join(webHeapProblems(c.text, c.profiles), "\n")

@@ -517,7 +517,7 @@ services:
     # this service is recreated, and used by the Next.js app for connect-src.
     environment:
       CTRLZ_VERIFY_ORIGIN: ${CTRLZ_VERIFY_ORIGIN:-}
-      # The heap bound of both web services (the lint needs it on each, at most 75% of the limit below). Measured on
+      # The heap bound of both web services (the lint needs it on each, at most 65% of the limit below). Measured on
       # the test panel (D80, 2026-11-29), Node 26.13.1 next-server: V8 sizes its heap from the machine's RAM and
       # ignores the cgroup (heap_size_limit 262 MiB under a 128 MiB limit), so it never collected before the kernel
       # killed the process: at 128m the kernel log shows memcg OOM kills of next-server, web-panel restarted 8 times
@@ -525,10 +525,15 @@ services:
       # process holds about 50 MiB of cgroup memory (rss 95 MiB, heap 25 MiB); after 640 page loads, 20 at a time,
       # the cgroup peaked at 131 MiB (panel) and 117 MiB (admin), with the heap at 72 and 65 MiB used (rss 184
       # and 163 MiB: it counts the mapped binary, which the cgroup does not charge). So 128m was under the
-      # measured peak and 256m is twice it. The heap is bounded at 180 MiB, about 70% of 256m: V8 collects well before
-      # the cgroup limit, and the rest holds the stack, buffers and the native code that the heap does not count.
-      # With 256m and this bound the same burst peaked at 112 MiB (panel) and 100 MiB (admin), nothing killed.
-      NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_WEB:-180}
+      # measured peak and 256m is twice it. The bound counts only V8 old space, and the cgroup also holds the young
+      # generation (up to about 30 MiB), about 30 MiB of native memory and the healthcheck below, a second node that
+      # docker exec starts every 10 s with this NODE_OPTIONS (about 40 MiB while it runs). So the bound is 150 MiB,
+      # about 58% of 256m: bound plus those three stays under the limit, and the heap is twice the 72 MiB measured.
+      # The first run at 256m was a probe container without the healthcheck and with a bound of 180 MiB, where that
+      # sum could reach the limit. Pages that render large API data after login are not measured: after a rollout
+      # check RestartCount and the "max" counter of memory.events of both containers.
+      # A host whose .env sets MEM_WEB must set NODE_HEAP_WEB beside it (about 60% of it): the default is for 256m.
+      NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_WEB:-150}
     user: "65532:65532"
     # Next's standalone server writes nothing under its own folder at run time (images are unoptimised and
     # no page is cached on disk), so a read-only root holds with the one scratch directory below.
@@ -552,9 +557,9 @@ services:
     # Built the same way, with --build-arg APP=admin.
     image: ${CTRLZ_WEB_ADMIN_IMAGE:-ctrlz/web-admin:dev}
     pull_policy: never
-    # The heap bound of web-panel above, for the same reason.
+    # The heap bound of web-panel above, for the same reason (its comment explains the margin).
     environment:
-      NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_WEB:-180}
+      NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_WEB:-150}
     user: "65532:65532"
     # Next's standalone server writes nothing under its own folder at run time (images are unoptimised and
     # no page is cached on disk), so a read-only root holds with the one scratch directory below.
