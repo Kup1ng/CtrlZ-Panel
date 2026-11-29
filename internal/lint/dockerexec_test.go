@@ -61,6 +61,13 @@ var execPrograms = map[string]string{
 	"touch": "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
 }
 
+// execProgramFile narrows a program of execPrograms to the one file that may start it (HA-r1-2): touch is the drop-in test's
+// and nobody else's, so a later hub or node file that runs it with a path it was given still fails the lint. A program with no
+// entry here may be started by any file.
+var execProgramFile = map[string]string{
+	"touch": "internal/hub/hubtrust/nts_dropin_test.go",
+}
+
 // execFromVariable are the files that start the host shell through a variable (found with LookPath), each with
 // the reason.
 var execFromVariable = map[string]string{
@@ -222,6 +229,9 @@ func execProblems(path, src string) []string {
 					if _, ok := execPrograms[prog]; !ok {
 						out = append(out, pos(x)+"exec."+sel.Sel.Name+" starts "+strconv.Quote(prog)+", which is not on execPrograms (go and git go through toolcmd.Go and toolcmd.Git, a container runtime through deploy.Docker or deploy.DockerRun)")
 					}
+					if only, ok := execProgramFile[prog]; ok && path != only {
+						out = append(out, pos(x)+"exec."+sel.Sel.Name+" starts "+strconv.Quote(prog)+", which only "+only+" may start (execProgramFile)")
+					}
 					return true
 				}
 				if _, ok := execSelf[path]; ok && isOsArgs0(x.Args[idx], osNames) {
@@ -337,6 +347,8 @@ func TestGoExecLintCanFail(t *testing.T) {
 		{"a *exec.Cmd result type starts nothing", "x/a.go", "package x\nimport \"os/exec\"\nfunc f(c *exec.Cmd) *exec.Cmd { return c }\n", false},
 		{"a Cmd literal", "x/a.go", "package x\nimport \"os/exec\"\nvar c = &exec.Cmd{Path: \"/usr/bin/docker\"}\n", true},
 		{"os.StartProcess", "x/a.go", "package x\nimport \"os\"\nfunc f() { os.StartProcess(\"/usr/bin/docker\", nil, nil) }\n", true},
+		{"touch in the drop-in test", "internal/hub/hubtrust/nts_dropin_test.go", "package x\nimport \"os/exec\"\nfunc f() { exec.Command(\"touch\", \"--\", \"m\") }\n", false},
+		{"touch in any other file", "internal/hub/other.go", "package x\nimport \"os/exec\"\nfunc f(p string) { exec.Command(\"touch\", p) }\n", true},
 		{"a program nobody listed", "x/a.go", "package x\nimport \"os/exec\"\nfunc f() { exec.Command(\"curl\", \"x\") }\n", true},
 		{"go list by literal", "x/a.go", "package x\nimport \"os/exec\"\nfunc f() { exec.Command(\"go\", \"list\") }\n", true},
 		{"git with an alias that runs docker", "x/a.go", "package x\nimport \"os/exec\"\nfunc f() { exec.Command(\"git\", \"-c\", \"alias.r=!docker run alpine:3.20\", \"r\") }\n", true},

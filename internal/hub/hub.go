@@ -233,7 +233,7 @@ func Build(ctx context.Context, d Deps) (*Hub, error) {
 
 	h := &Hub{deps: d, CA: ca, CAs: cas, Leaf: leaf, Streams: hubnodes.NewRegistry(), nodeAddr: newAddrSet(), Roll: hubroll.New(hubroll.Config{Release: d.Release})}
 	if d.NTSDir != "" {
-		h.nts = &hubtrust.NTS{CA: ca, Dir: d.NTSDir, MarkDir: filepath.Join(filepath.Dir(d.NTSDir), "nts-mark"), Hosts: d.HubHost, Now: d.Now, Alerts: d.Stores.Telemetry, Log: d.Log}
+		h.nts = &hubtrust.NTS{CA: ca, Dir: d.NTSDir, MarkDir: ntsMarkDir(d.NTSDir), Hosts: d.HubHost, Now: d.Now, Alerts: d.Stores.Telemetry, Log: d.Log}
 		// A leaf that cannot be written is the chrony service's problem, not the node port's: the nodes keep their own clocks
 		// meanwhile, so the hub starts and the next pass of the trust loop tries again.
 		h.ntsPass(ctx)
@@ -447,4 +447,16 @@ func (h *Hub) ntsPass(ctx context.Context) {
 	if _, err := h.nts.Ensure(ctx); err != nil && h.deps.Log != nil {
 		h.deps.Log.Error("NTS leaf pass failed")
 	}
+}
+
+// ntsMarkDir is the directory of the chrony start mark: nts-mark beside the NTS directory, which the hub mounts read-only. The name is
+// cleaned first because filepath.Dir of "/x/nts/" is "/x/nts", which would put the mark inside the directory the hub can write. A
+// relative NTS directory gives no mark directory at all (the empty value makes the trust code read nothing): a relative name would be the
+// working directory's, and the alert then stays open, which fails closed.
+func ntsMarkDir(ntsDir string) string {
+	clean := filepath.Clean(ntsDir)
+	if !filepath.IsAbs(clean) {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(clean), "nts-mark")
 }
