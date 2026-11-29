@@ -1,0 +1,82 @@
+package catalogtest_test
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
+)
+
+// TestP4HubAlertClose: ctrlz_fn.hub_alert_close (0106), EXECUTE for the hub alone, the ten kinds the hub raises and no other, the
+// open row of one kind and one key. The key is text because three of the kinds are about the hub and not about a node.
+func TestP4HubAlertClose(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	alert := func(kind, key string) {
+		h.exec(`INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('warning', $1, jsonb_build_object('key', $2::text))`, kind, key)
+	}
+	open := func(kind, key string) int {
+		return h.one(`SELECT count(*) FROM ctrlz.alerts WHERE kind = $1 AND params ->> 'key' = $2 AND resolved_at IS NULL`, kind, key)
+	}
+	kinds := []string{"node_stream_lost", "node_clock_skew", "node_revocation_pending", "node_cannot_resolve", "failover_withdrawal",
+		"failover_withdrawal_resolve", "failover_event_not_committed", "zone_invalid", "wildcard_unusable", "nts_leaf_written"}
+	for _, k := range kinds {
+		alert(k, nodeC1)
+	}
+	alert("node_stream_lost", nodeC2)
+	alert("xray_down", nodeC1) // a kind of node_alert_close, not of this function
+	alert("something_else", nodeC1)
+	call := func(role, kind, key string) string {
+		got, code := h.texts(role, nil, fmt.Sprintf(`SELECT ctrlz_fn.hub_alert_close('%s', '%s')::text`, kind, key))
+		if code != "" {
+			return code
+		}
+		return got[0]
+	}
+	// h.texts rolls back, so the closing itself goes through commitAs and the rows are read after it.
+	closeAs := func(kind, key string) string {
+		return h.commitAs(h.super, "hub", fmt.Sprintf(`SELECT ctrlz_fn.hub_alert_close('%s', '%s')`, kind, key))
+	}
+	for _, k := range kinds {
+		if got := call("hub", k, nodeC1); got != "1" {
+			t.Errorf("the hub closes %s rows of %s, want 1", got, k)
+		}
+	}
+	for _, k := range []string{"xray_down", "something_else"} {
+		if got := call("hub", k, nodeC1); got != "0" {
+			t.Errorf("the hub closes %s rows of %s, which is not one of its kinds, want 0", got, k)
+		}
+	}
+	if got := call("hub", "node_stream_lost", "hub"); got != "0" {
+		t.Errorf("the hub closes %s rows of a key with none, want 0", got)
+	}
+	want(t, "the hub closes node_stream_lost of node 1", closeAs("node_stream_lost", nodeC1), "")
+	if open("node_stream_lost", nodeC1) != 0 {
+		t.Errorf("the alert is still open")
+	}
+	if open("node_stream_lost", nodeC2) != 1 || open("node_clock_skew", nodeC1) != 1 || open("xray_down", nodeC1) != 1 {
+		t.Errorf("an alert of another node or kind was closed")
+	}
+	if got := call("hub", "node_stream_lost", nodeC1); got != "0" {
+		t.Errorf("a second close touches %s rows, want 0", got)
+	}
+	// A closed alert is a row of its own: the condition may come back as a new open one, and a repeat of a raise while one is open
+	// is a no-op for the writer's ON CONFLICT DO NOTHING.
+	ins := `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('warning', 'node_stream_lost', jsonb_build_object('key', '` + nodeC1 + `'::text)) ON CONFLICT DO NOTHING`
+	want(t, "an open alert after the close, and the same one raised again while it is open", h.seq("hub", nil, ins, ins), "")
+	// The hub keeps INSERT only.
+	want(t, "the hub updates an alert", h.seq("hub", nil, `UPDATE ctrlz.alerts SET resolved_at = now()`), "42501")
+	// Nobody else calls it.
+	for _, r := range []string{"admin", "worker", "compiler", "tenant", "keytool", "domain_apply"} {
+		if got := call(r, "node_stream_lost", nodeC2); got != "42501" {
+			t.Errorf("%s calls hub_alert_close: %q, want 42501", r, got)
+		}
+	}
+	var acl string
+	if err := h.super.QueryRow(h.ctx, `SELECT coalesce(string_agg(DISTINCT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END, ','), '')
+		FROM pg_proc p, aclexplode(p.proacl) a WHERE p.proname = 'hub_alert_close' AND a.privilege_type = 'EXECUTE' AND a.grantee <> p.proowner`).Scan(&acl); err != nil {
+		t.Fatal(err)
+	}
+	if acl != "ctrlz_hub" {
+		t.Errorf("EXECUTE is held by %q, want the hub alone", acl)
+	}
+}
