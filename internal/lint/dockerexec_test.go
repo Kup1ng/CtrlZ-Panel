@@ -71,6 +71,7 @@ var execFromVariable = map[string]string{
 	"internal/lint/compose_test.go":             "runs scripts/gen-secrets.sh with the host shell",
 	"internal/lint/secretcanary_test.go":        "runs scripts/secret-canary.sh with the host shell",
 	"internal/lint/selectprofile_test.go":       "runs scripts/select-profile.sh in a scratch tree with the host shell",
+	"internal/hub/hubtrust/nts_dropin_test.go":  "runs the ExecStartPost script of deploy/chrony/ctrlz-nts-started.conf with the host shell",
 }
 
 // execSelf are the files that re-run the running test binary, named os.Args[0], in a child process (to read what
