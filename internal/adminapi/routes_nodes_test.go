@@ -652,8 +652,10 @@ func TestConfirmRefusesAnOutdatedNodeAndCopiesTheFreePair(t *testing.T) {
 	b, _ := r.admin(t)
 	r.seedRealNodes(t)
 	nodes := func() int { return r.count(t, `SELECT count(*) FROM ctrlz.nodes`) }
-	// A record is written once, so each version the host could report is a record of its own.
-	for i, v := range []string{"1.10.0", "", "dev", wire.MinFreeIPNodeVersion + "-rc1"} {
+	// A record is written once, so each version the host could report is a record of its own. No empty version is listed: Enroll
+	// refuses a request without one (hubenroll.printable) and node_enrollments_node_version_form refuses the row, so such a record
+	// cannot exist.
+	for i, v := range []string{"1.10.0", "1.10.9", "dev", wire.MinFreeIPNodeVersion + "-rc1"} {
 		id, fp := r.recordFree(t, fmt.Sprintf("outdated-%d", i), v, "10.0.0.5", fmt.Sprintf("93.184.217.%d", i+1), "10.0.0.6", fmt.Sprintf("93.184.217.%d", i+101), "", "")
 		b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "frankfurt"}).want(409, "node_outdated")
 		if nodes() != 2 {

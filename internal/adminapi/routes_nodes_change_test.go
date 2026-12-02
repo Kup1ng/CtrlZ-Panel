@@ -696,6 +696,12 @@ func TestPutNodeAddressesFreePair(t *testing.T) {
 
 	// Remove: both left out. The pair is gone and its address given up.
 	r.env.Exec(t, `UPDATE ctrlz.nodes SET role_held = false WHERE id = $1`, n)
+	// A fresh value: the view leaves a removed pair out (omitempty), and decoding into the old one would keep the fields of the set.
+	v = struct {
+		FreeBind string `json:"free_bind_ip"`
+		FreeAdv  string `json:"free_advertised_ip"`
+		Held     bool   `json:"role_held"`
+	}{}
 	b.put("/nodes/"+n+"/addresses", body(nil)).want(200, "").json(&v)
 	if v.FreeBind != "" || v.FreeAdv != "" || !v.Held {
 		t.Fatalf("after removing the pair: %+v", v)

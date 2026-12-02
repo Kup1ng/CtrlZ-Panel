@@ -636,19 +636,26 @@ func TestTwoRoleHoldsBeforeTheWriterTakesThemLeaveTheNewest(t *testing.T) {
 	w.srv.RoleHold(n.id, false, bytes32())
 	w.srv.RoleHold(n.id, true, nil)
 	close(gate)
-	var last *hubv1.RoleHold
-	for i := 0; i < 20; i++ {
-		select {
-		case m := <-n.out:
-			if rh := m.GetRoleHold(); rh != nil {
-				last = rh
+	// The first RoleHold the node hears after the gate opens must be the newest, the hold. The wait is for that message, with the test's
+	// own deadline, and not a quiet window.
+	heard := func() *hubv1.RoleHold {
+		for i := 0; i < 20; i++ {
+			if rh := next(t, n).GetRoleHold(); rh != nil {
+				return rh
 			}
-		case <-time.After(200 * time.Millisecond):
-			i = 20
 		}
+		t.Fatal("the node heard no RoleHold after the gate opened")
+		return nil
 	}
-	if last == nil || !last.GetHeld() {
-		t.Fatalf("the last RoleHold the node heard is %v, want the hold", last)
+	if first := heard(); !first.GetHeld() {
+		t.Fatalf("the first RoleHold the node heard is %v, want the hold", first)
+	}
+	// A probe change comes out next. An older clear left behind the hold would come before it, so it would not carry the probe's digest.
+	probe := bytes32()
+	probe[0] = 0xff
+	w.srv.RoleHold(n.id, false, probe)
+	if second := heard(); second.GetHeld() || string(second.GetRoleAddrsSha256()) != string(probe) {
+		t.Fatalf("after the hold the node heard %v, want only the probe clear", second)
 	}
 	n.cancel()
 	<-done

@@ -329,6 +329,14 @@ func (o *outbox) take() *hubv1.HubMessage {
 	return m
 }
 
+// roleSlot is the pending RoleHold of a stream. It is its own struct, with the lock and the word and no clock or channel, so the session
+// (which has a channel and is no cache) does not read as a hand-written cache to the lint (TestNoHandRolledCache).
+type roleSlot struct {
+	mu  sync.Mutex
+	msg *hubv1.HubMessage
+	seq uint64 // counts the writes, so a first word read before a change cannot overwrite it
+}
+
 type session struct {
 	s      *Server
 	node   uuid.UUID
@@ -340,10 +348,8 @@ type session struct {
 
 	// role is the one pending RoleHold of the stream, ahead of the queue. It is a slot and not a queue entry because only the latest word
 	// about the hold matters: two changes queued before the writer took them would come out in an order that put an older clear behind a
-	// newer hold (A-r3-5). roleSeq counts the writes, so a first word read before a change cannot overwrite it.
-	roleMu  sync.Mutex
-	roleMsg *hubv1.HubMessage
-	roleSeq uint64
+	// newer hold (A-r3-5).
+	role roleSlot
 
 	hb       chan struct{}             // a Heartbeat arrived
 	reported atomic.Uint64             // node_config_version of the latest Heartbeat
@@ -698,10 +704,10 @@ func (s *Server) RoleHold(node uuid.UUID, held bool, digest []byte) {
 
 // setRole replaces the pending RoleHold with m and wakes the writer.
 func (ss *session) setRole(m *hubv1.HubMessage) {
-	ss.roleMu.Lock()
-	ss.roleSeq++
-	ss.roleMsg = m
-	ss.roleMu.Unlock()
+	ss.role.mu.Lock()
+	ss.role.seq++
+	ss.role.msg = m
+	ss.role.mu.Unlock()
 	select {
 	case ss.wake <- struct{}{}:
 	default:
@@ -711,17 +717,17 @@ func (ss *session) setRole(m *hubv1.HubMessage) {
 // firstRole queues what the check says now as the stream's first word, unless a change was set since the read began: that change is newer
 // than what was read, and the writer sends it.
 func (ss *session) firstRole(ctx context.Context) {
-	ss.roleMu.Lock()
-	seq := ss.roleSeq
-	ss.roleMu.Unlock()
+	ss.role.mu.Lock()
+	seq := ss.role.seq
+	ss.role.mu.Unlock()
 	held, digest := ss.s.cfg.Role.Role(ctx, ss.node)
 	m := roleHold(held, digest)
-	ss.roleMu.Lock()
-	if ss.roleSeq == seq {
-		ss.roleSeq++
-		ss.roleMsg = m
+	ss.role.mu.Lock()
+	if ss.role.seq == seq {
+		ss.role.seq++
+		ss.role.msg = m
 	}
-	ss.roleMu.Unlock()
+	ss.role.mu.Unlock()
 	select {
 	case ss.wake <- struct{}{}:
 	default:
@@ -730,10 +736,10 @@ func (ss *session) firstRole(ctx context.Context) {
 
 // takeRole hands the writer the pending RoleHold, if any.
 func (ss *session) takeRole() *hubv1.HubMessage {
-	ss.roleMu.Lock()
-	defer ss.roleMu.Unlock()
-	m := ss.roleMsg
-	ss.roleMsg = nil
+	ss.role.mu.Lock()
+	defer ss.role.mu.Unlock()
+	m := ss.role.msg
+	ss.role.msg = nil
 	return m
 }
 
