@@ -1,0 +1,371 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/api/gen"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/endpoints"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Shared/netclass"
+)
+
+// The access routes of an Endpoint: Dynamic DNS hosts, Authorized IPs and Plain DNS claims (docs/specs/p3-endpoints.md 4, 5,
+// 9.2). A handler decodes and calls internal/endpoints; nothing here writes a table.
+
+// ---------------------------------------------------------------------------
+// Conversions.
+
+func authorizedOut(r store.AuthorizedRow) gen.AuthorizedIP {
+	return gen.AuthorizedIP{Id: openapi_types.UUID(r.ID), Cidr: r.CIDR.String(), Source: gen.AuthorizedIPSource(r.Source), CleanupOptIn: r.CleanupOptIn,
+		City: r.City, Isp: r.ISP, LastSeenAt: r.LastSeenAt, CreatedAt: r.CreatedAt, IsCurrent: r.IsCurrent}
+}
+
+func authorizedListOut(rows []store.AuthorizedRow) []gen.AuthorizedIP {
+	out := make([]gen.AuthorizedIP, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, authorizedOut(r))
+	}
+	return out
+}
+
+func ddnsOut(h store.DDNSHostRow) gen.DdnsHost {
+	ips := h.LastIPs
+	if ips == nil {
+		ips = []string{}
+	}
+	return gen.DdnsHost{Id: openapi_types.UUID(h.ID), Hostname: h.Hostname, LastResolvedAt: h.LastResolvedAt, LastIps: ips, LastError: h.LastError}
+}
+
+func claimOut(c store.ClaimRow) gen.IPClaim {
+	out := gen.IPClaim{Id: openapi_types.UUID(c.ID), Cidr: c.CIDR.String(), State: gen.IPClaimState(c.State), Source: gen.IPClaimSource(c.Source),
+		CreatedAt: c.CreatedAt, ProvenAt: c.ProvenAt, LastSeenAt: c.LastSeenAt, AutoDelete: c.AutoDelete}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// DDNS hosts.
+
+// ListDdnsHosts is GET /endpoints/{id}/ddns-hosts.
+func (s *Server) ListDdnsHosts(ctx context.Context, req gen.ListDdnsHostsRequestObject) (gen.ListDdnsHostsResponseObject, error) {
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListDdnsHosts200JSONResponse{Hosts: []gen.DdnsHost{}}
+	err = s.readTenant(ctx, pr.TenantID, func(tx store.Tx) error {
+		if _, ok, err := tx.EndpointGet(uuid.UUID(req.Id)); err != nil {
+			return err
+		} else if !ok {
+			return httpx.NotFound()
+		}
+		rows, err := tx.DDNSHostList(uuid.UUID(req.Id))
+		for _, h := range rows {
+			out.Hosts = append(out.Hosts, ddnsOut(h))
+		}
+		return err
+	})
+	return out, err
+}
+
+// CreateDdnsHost is POST /endpoints/{id}/ddns-hosts.
+func (s *Server) CreateDdnsHost(ctx context.Context, req gen.CreateDdnsHostRequestObject) (gen.CreateDdnsHostResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	h, err := s.ep.CreateDDNSHost(ctx, s.d.Store, pr.TenantID, epWrite(), uuid.UUID(req.Id), req.Body.Hostname)
+	if err != nil {
+		return nil, profileError(err)
+	}
+	return gen.CreateDdnsHost201JSONResponse(ddnsOut(h)), nil
+}
+
+// DeleteDdnsHost is POST /endpoints/{id}/ddns-hosts/{hid}:delete.
+func (s *Server) DeleteDdnsHost(ctx context.Context, req gen.DeleteDdnsHostRequestObject) (gen.DeleteDdnsHostResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.endpointAuth(ctx, pr, req.Body.LockPasswords)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ep.DeleteDDNSHost(ctx, s.d.Store, pr.TenantID, epWrite(), a, uuid.UUID(req.Id), uuid.UUID(req.Hid), httpx.ClientIPFrom(ctx)); err != nil {
+		return nil, profileError(err)
+	}
+	return gen.DeleteDdnsHost204Response{}, nil
+}
+
+// ---------------------------------------------------------------------------
+// Authorized IPs.
+
+// ListAuthorizedIps is GET /endpoints/{id}/authorized-ips.
+func (s *Server) ListAuthorizedIps(ctx context.Context, req gen.ListAuthorizedIpsRequestObject) (gen.ListAuthorizedIpsResponseObject, error) {
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cur, err := decodeOwnedCursor(req.Params.Cursor, pr.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	f := store.AuthorizedFilter{Endpoint: uuid.UUID(req.Id), Q: str(req.Params.Q), Current: httpx.ClientIPFrom(ctx), Limit: pageLimit(req.Params.Limit) + 1,
+		HasAfter: !cur.At.IsZero(), AfterAt: cur.At, AfterID: cur.ID}
+	out := gen.ListAuthorizedIps200JSONResponse{Items: []gen.AuthorizedIP{}}
+	err = s.snapshotTx(ctx, pr.TenantID, func(tx store.Tx) error {
+		if _, ok, err := tx.EndpointGet(f.Endpoint); err != nil {
+			return err
+		} else if !ok {
+			return httpx.NotFound()
+		}
+		rows, err := tx.AuthorizedList(f)
+		if err != nil {
+			return err
+		}
+		if len(rows) > f.Limit-1 {
+			rows = rows[:f.Limit-1]
+			c := encodeCursor(pr.TenantID, rows[len(rows)-1].CreatedAt, rows[len(rows)-1].ID)
+			out.NextCursor = &c
+		}
+		out.Items = authorizedListOut(rows)
+		return nil
+	})
+	return out, err
+}
+
+// AddAuthorizedIps is POST /endpoints/{id}/authorized-ips.
+func (s *Server) AddAuthorizedIps(ctx context.Context, req gen.AddAuthorizedIpsRequestObject) (gen.AddAuthorizedIpsResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.ep.AddAuthorized(ctx, s.d.Store, pr.TenantID, epWrite(), uuid.UUID(req.Id), req.Body.Cidrs, httpx.ClientIPFrom(ctx))
+	if err != nil {
+		return nil, profileError(err)
+	}
+	return gen.AddAuthorizedIps201JSONResponse{Items: authorizedListOut(rows)}, nil
+}
+
+// PatchAuthorizedIp is PATCH /endpoints/{id}/authorized-ips/{aid}.
+func (s *Server) PatchAuthorizedIp(ctx context.Context, req gen.PatchAuthorizedIpRequestObject) (gen.PatchAuthorizedIpResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.endpointAuth(ctx, pr, req.Body.LockPasswords)
+	if err != nil {
+		return nil, err
+	}
+	row, err := s.ep.SetCleanupOptIn(ctx, s.d.Store, pr.TenantID, epWrite(), a, uuid.UUID(req.Id), uuid.UUID(req.Aid), req.Body.CleanupOptIn, httpx.ClientIPFrom(ctx))
+	if err != nil {
+		return nil, profileError(err)
+	}
+	return gen.PatchAuthorizedIp200JSONResponse(authorizedOut(row)), nil
+}
+
+// DeleteAuthorizedIps is POST /endpoints/{id}/authorized-ips:delete.
+func (s *Server) DeleteAuthorizedIps(ctx context.Context, req gen.DeleteAuthorizedIpsRequestObject) (gen.DeleteAuthorizedIpsResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.endpointAuth(ctx, pr, req.Body.LockPasswords)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ep.DeleteAuthorized(ctx, s.d.Store, pr.TenantID, epWrite(), a, uuid.UUID(req.Id), uuidList(&req.Body.Ids), httpx.ClientIPFrom(ctx)); err != nil {
+		return nil, profileError(err)
+	}
+	return gen.DeleteAuthorizedIps204Response{}, nil
+}
+
+// ---------------------------------------------------------------------------
+// Plain DNS claims.
+
+// ListIpClaims is GET /endpoints/{id}/ip-claims.
+func (s *Server) ListIpClaims(ctx context.Context, req gen.ListIpClaimsRequestObject) (gen.ListIpClaimsResponseObject, error) {
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := gen.ListIpClaims200JSONResponse{Claims: []gen.IPClaim{}}
+	err = s.readTenant(ctx, pr.TenantID, func(tx store.Tx) error {
+		out.Claims = out.Claims[:0]
+		if _, ok, err := tx.EndpointGet(uuid.UUID(req.Id)); err != nil {
+			return err
+		} else if !ok {
+			return httpx.NotFound()
+		}
+		rows, err := tx.ClaimList(uuid.UUID(req.Id))
+		for _, c := range rows {
+			out.Claims = append(out.Claims, claimOut(c))
+		}
+		return err
+	})
+	return out, err
+}
+
+// SetIpClaimAutoDelete is PATCH /endpoints/{id}/ip-claims/{claim_id}: the toggle beside an address (owner answer 73).
+func (s *Server) SetIpClaimAutoDelete(ctx context.Context, req gen.SetIpClaimAutoDeleteRequestObject) (gen.SetIpClaimAutoDeleteResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.ep.SetAutoDelete(ctx, s.d.Store, pr.TenantID, epWrite(), uuid.UUID(req.Id), uuid.UUID(req.ClaimId), req.Body.AutoDelete)
+	if err != nil {
+		return nil, profileError(err)
+	}
+	return gen.SetIpClaimAutoDelete200JSONResponse(claimOut(c)), nil
+}
+
+// claimLinkURL is the address of a link: https://<claim host>/c/<value> (P3 7.5). The host is the claim host and never the panel
+// host, so a person who opens it from a dual-stack network reaches the IPv4 name.
+func (s *Server) claimLinkURL(value string) string {
+	return "https://" + s.d.ClaimHost + "/c/" + value
+}
+
+func (s *Server) claimLinkOut(l endpoints.LinkOut) gen.ClaimLink {
+	if !l.Has() {
+		return gen.ClaimLink{}
+	}
+	u := s.claimLinkURL(l.Value.Reveal())
+	at := l.CreatedAt
+	return gen.ClaimLink{Url: &u, CreatedAt: &at}
+}
+
+// GetClaimLink is GET /endpoints/{id}/claim-link: the one route that returns the value.
+func (s *Server) GetClaimLink(ctx context.Context, req gen.GetClaimLinkRequestObject) (gen.GetClaimLinkResponseObject, error) {
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l, err := s.ep.GetClaimLink(ctx, s.d.Store, pr.TenantID, uuid.UUID(req.Id))
+	if err != nil {
+		return nil, profileError(err)
+	}
+	return gen.GetClaimLink200JSONResponse(s.claimLinkOut(l)), nil
+}
+
+// RotateClaimLink is POST /endpoints/{id}/claim-link:rotate: the first link, or a new one that ends the old at once. Claims stay.
+func (s *Server) RotateClaimLink(ctx context.Context, req gen.RotateClaimLinkRequestObject) (gen.RotateClaimLinkResponseObject, error) {
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	l, err := s.ep.RotateClaimLink(ctx, s.d.Store, pr.TenantID, epWrite(), uuid.UUID(req.Id))
+	if err != nil {
+		return nil, profileError(err)
+	}
+	if err := s.writeTx(ctx, pr.TenantID, func(tx store.Tx) error {
+		return audit.Tenant(tx, pr.UserID, httpx.ClientIPFrom(ctx), audit.ClaimLinkRotate{EndpointID: uuid.UUID(req.Id)})
+	}); err != nil {
+		return nil, err
+	}
+	return gen.RotateClaimLink200JSONResponse(s.claimLinkOut(l)), nil
+}
+
+// PressClaimLink is POST /public/claim-link (P3 7.5). The pipeline has already judged the host, the transport and the cross-site
+// headers (httpx.ClaimGate), screened the tag and charged claim-link-value on the value's hash (linkKey). What is left is the source,
+// the lookup, and the two presses.
+func (s *Server) PressClaimLink(ctx context.Context, req gen.PressClaimLinkRequestObject) (gen.PressClaimLinkResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.NotFound()
+	}
+	_, canonical, ok := s.claimLinks.Screen(req.Body.Link)
+	if !ok {
+		return nil, httpx.NotFound()
+	}
+	// Step 3: an IPv6 source, or one of a class other than public, can never claim; the same 422 for every value tells a caller nothing
+	// of which values are live.
+	src := httpx.ClientIPFrom(ctx).Unmap()
+	switch {
+	case !src.IsValid():
+		return nil, httpx.NotFound()
+	case !src.Is4():
+		return nil, httpx.New(http.StatusUnprocessableEntity, httpx.CodeValidationFailed).WithFields(httpx.FieldError{Name: "/source", Code: endpoints.CodeUnsupportedFamily})
+	case !netclass.IsPublic(src):
+		return nil, httpx.New(http.StatusUnprocessableEntity, httpx.CodeValidationFailed).WithFields(httpx.FieldError{Name: "/source", Code: endpoints.CodeReservedRange})
+	}
+	info, found, err := s.ep.ClaimLinkLookup(ctx, s.d.Store, canonical)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		httpx.MarkLinkDead(ctx)
+		return nil, httpx.NotFound()
+	}
+	if info.TenantStatus != "active" {
+		return nil, httpx.NotFound()
+	}
+	if req.Body.Confirm == nil || !*req.Body.Confirm {
+		// The first press writes nothing: the account code and the address, for the page to show before the second.
+		return gen.PressClaimLink200JSONResponse{AccountCode: &info.AccountCode, Address: src.String()}, nil
+	}
+	// Step 7: how fast a leaked link, or two accounts behind one address, can move the claims of one Endpoint.
+	if ok, err := s.claimEndpoint.AllowKey(ctx, info.EndpointID.String()); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, httpx.New(http.StatusTooManyRequests, httpx.CodeRateLimited).WithRetry(time.Minute)
+	}
+	out, err := s.ep.PressClaimLink(ctx, s.d.Store, epWrite(), info, canonical, src)
+	if err != nil {
+		var e *endpoints.Error
+		if errors.As(err, &e) && e.Kind == endpoints.KindNotFound {
+			httpx.MarkLinkDead(ctx)
+		}
+		return nil, profileError(err)
+	}
+	legacy := []string{}
+	for _, a := range out.Legacy {
+		if a.IsValid() {
+			legacy = append(legacy, a.String())
+		}
+	}
+	oc := gen.ClaimLinkAnswerOutcome(out.Outcome)
+	return gen.PressClaimLink200JSONResponse{Address: out.Address.String(), Outcome: &oc, Legacy: &legacy}, nil
+}
+
+// ReleaseIpClaim is POST /endpoints/{id}/ip-claims/{claim_id}:release.
+func (s *Server) ReleaseIpClaim(ctx context.Context, req gen.ReleaseIpClaimRequestObject) (gen.ReleaseIpClaimResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	pr, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	a, err := s.endpointAuth(ctx, pr, req.Body.LockPasswords)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ep.ReleaseClaim(ctx, s.d.Store, pr.TenantID, epWrite(), a, uuid.UUID(req.Id), uuid.UUID(req.ClaimId)); err != nil {
+		return nil, profileError(err)
+	}
+	return gen.ReleaseIpClaim204Response{}, nil
+}
