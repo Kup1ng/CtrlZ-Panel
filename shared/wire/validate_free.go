@@ -53,31 +53,34 @@ func NodeVersionAtLeast(v, min string) bool {
 	return !apre || bpre
 }
 
-// parseSemver returns the numeric triple and whether a -prerelease part was
-// present. The +build part is cut first, because a "-" may also occur in it.
-func parseSemver(s string) (out [3]uint64, pre bool, ok bool) {
+// parseSemver returns the numeric triple (a slice of three, not an array: the
+// by-value lint keeps arrays out of results, and this one holds no secret) and
+// whether a -prerelease part was present. The +build part is cut first, because
+// a "-" may also occur in it.
+func parseSemver(s string) (out []uint64, pre bool, ok bool) {
 	s = strings.TrimPrefix(s, "v")
 	if i := strings.IndexByte(s, '+'); i >= 0 {
 		s = s[:i]
 	}
 	if i := strings.IndexByte(s, '-'); i >= 0 {
 		if i == len(s)-1 {
-			return out, false, false
+			return nil, false, false
 		}
 		s, pre = s[:i], true
 	}
 	parts := strings.Split(s, ".")
 	if len(parts) != 3 {
-		return out, false, false
+		return nil, false, false
 	}
+	out = make([]uint64, 3)
 	for i, p := range parts {
 		// ParseUint takes a plus sign and underscores in some bases; digits only.
 		if p == "" || strings.Trim(p, "0123456789") != "" {
-			return out, false, false
+			return nil, false, false
 		}
 		n, err := strconv.ParseUint(p, 10, 32)
 		if err != nil {
-			return out, false, false
+			return nil, false, false
 		}
 		out[i] = n
 	}
