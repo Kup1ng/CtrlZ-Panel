@@ -230,7 +230,7 @@ func TestE3PlainDNSIdentities(t *testing.T) {
 		}
 	}
 	release := func(ep, claim uuid.UUID) func(a endpoints.Auth) error {
-		return func(a endpoints.Auth) error { return f.env.ReleaseClaim(f.ctx, f.st, A, opts, a, ep, claim) }
+		return func(a endpoints.Auth) error { return f.env.ReleaseClaim(f.ctx, f.st, A, opts, a, ep, claim, nil) }
 	}
 	live := func(c uuid.UUID) func() bool {
 		return func() bool {

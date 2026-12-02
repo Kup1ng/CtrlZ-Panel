@@ -263,7 +263,7 @@ func TestE3WalkEveryOperationFiveAnswers(t *testing.T) {
 			ep := f.createWith(t, endpoints.CreateIn{ProfileID: L, LegacyDNS: true})
 			c := f.claimOf(t, ep.ID, "203.0.113.131/32")
 			return func(a endpoints.Auth) error {
-				return f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, a, ep.ID, c.ID)
+				return f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, a, ep.ID, c.ID, nil)
 			}
 		}},
 		{"hard to soft", func(t *testing.T, f *fx, L, U uuid.UUID) func(endpoints.Auth) error {

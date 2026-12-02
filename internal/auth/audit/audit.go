@@ -153,6 +153,12 @@ type (
 	ProfileUnlockFailed struct {
 		ProfileID uuid.UUID `json:"profile_id"`
 	}
+	// IPClaimRelease is the owner's delete of an address (P3 4.6, D82): the Endpoint and the claim. The address itself stays on the
+	// released claim row; an audit row holds only closed values, and a text of an address is not one.
+	IPClaimRelease struct {
+		EndpointID uuid.UUID `json:"endpoint_id"`
+		ClaimID    uuid.UUID `json:"claim_id"`
+	}
 	// APITokenCreate, APITokenUpdate and APITokenDelete are an API token made, edited or removed (P3 6.4): the token's row id, never
 	// the value, its prefix or its name.
 	APITokenCreate struct {
@@ -205,6 +211,7 @@ func (ProfileLockPasswordFailed) Action() string { return "profile.lock_password
 func (ShareLinkCreate) Action() string           { return "share_link.create" }
 func (ShareLinkRevoke) Action() string           { return "share_link.revoke" }
 func (ClaimLinkRotate) Action() string           { return "claim_link.rotate" }
+func (IPClaimRelease) Action() string            { return "ip_claim.release" }
 func (APITokenCreate) Action() string            { return "api_token.create" }
 func (APITokenUpdate) Action() string            { return "api_token.update" }
 func (APITokenDelete) Action() string            { return "api_token.delete" }
@@ -240,6 +247,7 @@ func (ProfileLockPasswordFailed) tenantEvent() {}
 func (ShareLinkCreate) tenantEvent()           {}
 func (ShareLinkRevoke) tenantEvent()           {}
 func (ClaimLinkRotate) tenantEvent()           {}
+func (IPClaimRelease) tenantEvent()            {}
 func (APITokenCreate) tenantEvent()            {}
 func (APITokenUpdate) tenantEvent()            {}
 func (APITokenDelete) tenantEvent()            {}

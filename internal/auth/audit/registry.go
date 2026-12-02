@@ -20,7 +20,7 @@ func TenantEvents() []TenantEvent {
 		PasskeyAdd{}, PasskeyRename{}, PasskeyDelete{}, PasskeyEnforce{}, PasskeyReview{}, PasskeyCloneSuspect{},
 		Register{}, TOTPLost{},
 		ProfileLock{}, ProfileUnlock{}, ProfileUnlockFailed{}, ProfileLockPasswordUsed{}, ProfileLockPasswordFailed{},
-		ShareLinkCreate{}, ShareLinkRevoke{}, ClaimLinkRotate{},
+		ShareLinkCreate{}, ShareLinkRevoke{}, ClaimLinkRotate{}, IPClaimRelease{},
 		APITokenCreate{}, APITokenUpdate{}, APITokenDelete{},
 	}
 }

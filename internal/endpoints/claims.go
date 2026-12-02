@@ -41,8 +41,9 @@ func errUnexpected() error {
 // ReleaseClaim releases a claim of the Endpoint (4.6 Routes): the delete button beside an address, a /32 or a range. The claim was a
 // Plain DNS identity, so its devices lose their filtering, and the lock passwords of 3.3 are asked for the profiles they lose: the
 // stack of the identity is read before and after, the claim being absent from the second. The mark is written for every release:
-// the function does not return the prior state and a mark is idempotent.
-func (e *Env) ReleaseClaim(ctx context.Context, st *store.Store, tenant uuid.UUID, opts store.TxOpts, a Auth, endpoint, claim uuid.UUID) error {
+// the function does not return the prior state and a mark is idempotent. record, when set, writes the audit row in the same transaction
+// (as RotateClaimLink does): a release that commits without its row, or a row for one that rolled back, would leave the trail wrong.
+func (e *Env) ReleaseClaim(ctx context.Context, st *store.Store, tenant uuid.UUID, opts store.TxOpts, a Auth, endpoint, claim uuid.UUID, record func(tx store.Tx) error) error {
 	return e.Run(ctx, st, tenant, opts, a, func(tx store.Tx, g *Guard) error {
 		if err := g.Begin(tx, []uuid.UUID{endpoint}); err != nil {
 			return err
@@ -78,6 +79,11 @@ func (e *Env) ReleaseClaim(ctx context.Context, st *store.Store, tenant uuid.UUI
 		}
 		if err := g.Check(tx, before, after); err != nil {
 			return err
+		}
+		if record != nil {
+			if err := record(tx); err != nil {
+				return err
+			}
 		}
 		return store.MarkDirty(tx, store.AggregateEndpointSet, tx.TenantID())
 	})

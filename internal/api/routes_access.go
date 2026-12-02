@@ -399,7 +399,10 @@ func (s *Server) ReleaseIpClaim(ctx context.Context, req gen.ReleaseIpClaimReque
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ep.ReleaseClaim(ctx, s.d.Store, pr.TenantID, epWrite(), a, uuid.UUID(req.Id), uuid.UUID(req.ClaimId)); err != nil {
+	record := func(tx store.Tx) error {
+		return audit.Tenant(tx, pr.UserID, httpx.ClientIPFrom(tx.Context()), audit.IPClaimRelease{EndpointID: uuid.UUID(req.Id), ClaimID: uuid.UUID(req.ClaimId)})
+	}
+	if err := s.ep.ReleaseClaim(ctx, s.d.Store, pr.TenantID, epWrite(), a, uuid.UUID(req.Id), uuid.UUID(req.ClaimId), record); err != nil {
 		return nil, profileError(err)
 	}
 	return gen.ReleaseIpClaim204Response{}, nil

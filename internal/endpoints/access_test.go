@@ -389,23 +389,23 @@ func TestClaimRelease(t *testing.T) {
 	ep := rows[0]
 	claim1 := f.seedClaim(t, f.A.Tenant, ep.ID, "203.0.113.30/32", "link")
 	v := &fakeVerifier{right: "pw"}
-	if err := f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v), ep.ID, claim1); refusal(t, err).Kind != endpoints.KindLocked {
+	if err := f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v), ep.ID, claim1, nil); refusal(t, err).Kind != endpoints.KindLocked {
 		t.Error("the last Plain DNS identity of a locked profile goes without its password")
 	}
 	f.exec(t, `DELETE FROM ctrlz.policy_outbox`)
-	if err := f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v, pw(locked, "pw")), ep.ID, claim1); err != nil {
+	if err := f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v, pw(locked, "pw")), ep.ID, claim1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := f.outbox(t, f.A.Tenant); n != 1 {
 		t.Errorf("a release marked %d times", n)
 	}
-	if err := f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v), ep.ID, claim1); refusal(t, err).Kind != endpoints.KindNotFound {
+	if err := f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v), ep.ID, claim1, nil); refusal(t, err).Kind != endpoints.KindNotFound {
 		t.Error("a claim that is released")
 	}
 	// A suspended claim is not released by its tenant.
 	claim2 := f.seedClaim(t, f.A.Tenant, ep.ID, "203.0.113.31/32", "link")
 	f.exec(t, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE id = $1`, claim2)
-	if err := f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v, pw(locked, "pw")), ep.ID, claim2); refusal(t, err).Kind != endpoints.KindIPSuspended {
+	if err := f.env.ReleaseClaim(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v, pw(locked, "pw")), ep.ID, claim2, nil); refusal(t, err).Kind != endpoints.KindIPSuspended {
 		t.Error("a suspended claim")
 	}
 }
