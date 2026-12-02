@@ -118,7 +118,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	dir, eval := h.logView(d, signer)
 	if d.Stores.Tel != nil {
 		h.tel = hubtel.New(hubtel.Config{
-			Trackers: tr, Store: d.Stores.Tel, Outside: d.Stores.Outside, Directory: dir, ProofKey: d.ProofKey, Now: d.Now, Log: d.Log,
+			Trackers: tr, Store: d.Stores.Tel, Outside: d.Stores.Outside, Directory: dir, Now: d.Now, Log: d.Log,
 		})
 		if intake == nil {
 			intake = h.tel
@@ -129,7 +129,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	h.ctl = hubctl.New(hubctl.Config{
 		Roll: h.Roll, Store: d.Stores.Stream, Decider: decider, Trackers: tr, Free: h.feed, Intake: intake, Now: d.Now, Log: d.Log,
 		Certs:     hubctl.NewCerts(h.CAs, wild, d.Now),
-		Config:    &hubctl.ConfigBuilder{ProofKey: d.ProofKey, Now: d.Now},
+		Config:    &hubctl.ConfigBuilder{Now: d.Now},
 		Accepting: h.accepting, Opened: h.opened, HeadSent: h.headSent,
 	})
 	h.wireFailover(d)

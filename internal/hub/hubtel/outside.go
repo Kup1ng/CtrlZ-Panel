@@ -2,7 +2,6 @@ package hubtel
 
 import (
 	"context"
-	"crypto/sha256"
 	"net/netip"
 	"sync"
 
@@ -10,7 +9,6 @@ import (
 
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
-	"github.com/Kup1ng/CtrlZ-Shared/identity"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hublimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -21,7 +19,6 @@ type wakeCh chan struct{}
 
 type outMsg struct {
 	learn *hubv1.LearnedIP
-	proof *hubv1.ProofObservation
 }
 
 type nodeQ struct {
@@ -142,8 +139,6 @@ func (o *outside) handle(ctx context.Context, node uuid.UUID, m outMsg) {
 	switch {
 	case m.learn != nil:
 		o.handleLearn(wctx, node, m.learn)
-	case m.proof != nil:
-		o.handleProof(wctx, node, m.proof)
 	}
 }
 
@@ -205,39 +200,4 @@ func protocolName(p commonv1.Protocol) string {
 		return "doq"
 	}
 	return ""
-}
-
-func (o *outside) handleProof(ctx context.Context, node uuid.UUID, p *hubv1.ProofObservation) {
-	t := o.t
-	src, ok := netip.AddrFromSlice(p.SourceIp)
-	name := protocolName(p.Protocol)
-	if !ok || name == "" || len(t.cfg.ProofKey) == 0 {
-		t.dropProofInvalid.add()
-		return
-	}
-	src = src.Unmap()
-	tn, ch, claim, found, err := t.cfg.Outside.HubProofLookup(ctx, p.Label)
-	if err != nil {
-		return
-	}
-	if !found {
-		t.dropProofInvalid.add()
-		return
-	}
-	code := sha256.Sum256([]byte(identity.ProofCode(t.cfg.ProofKey, p.Label, src)))
-	now := t.cfg.Now()
-	out, err := t.cfg.Outside.HubProofObserve(ctx, tn, store.HubProof{
-		Challenge: ch, Claim: claim, Source: src, Protocol: name, RIDHash: p.RidHash, CodeHash: code[:], Node: node,
-	}, func(ep uuid.UUID) bool { return t.cfg.Directory != nil && t.cfg.Directory.Allowed(ep, node, now) })
-	if err != nil {
-		return
-	}
-	switch out {
-	case store.ProofWritten:
-		t.wroteProof.add()
-	case store.ProofDenied:
-		t.dropPair.add()
-	default:
-		t.dropProofOld.add()
-	}
 }

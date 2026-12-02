@@ -16,11 +16,10 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
-// ConfigBuilder turns the rows of one node into its NodeConfig (p4-nodes 4.4). It holds the proof key, which the nodes get
-// only through this message and which no table stores.
+// ConfigBuilder turns the rows of one node into its NodeConfig (p4-nodes 4.4). It holds only the clock; D82 withdrew the proof key
+// that used to ride in this message (SC 3.5).
 type ConfigBuilder struct {
-	ProofKey []byte
-	Now      func() time.Time
+	Now func() time.Time
 }
 
 func ipBytes(a netip.Addr) []byte {
@@ -79,7 +78,7 @@ func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) 
 	c := &hubv1.NodeConfig{
 		DnsBindIp: ipBytes(r.DNSBind), DnsAdvertisedIp: ipBytes(r.DNSAdv),
 		ProxyBindIp: ipBytes(proxyBind), ProxyAdvertisedIp: ipBytes(proxyAdv),
-		Zones: b.Zones(r), Mode: modeOf(r.ResolveMode), ProofKey: b.ProofKey,
+		Zones: b.Zones(r), Mode: modeOf(r.ResolveMode),
 	}
 	for _, h := range []string{r.PanelHost, r.AdminHost} {
 		if h = strings.ToLower(h); h != "" {

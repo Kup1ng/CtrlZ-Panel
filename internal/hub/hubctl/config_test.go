@@ -53,7 +53,7 @@ func configRead(mode string) store.HubConfigRead {
 }
 
 func testBuilder() *ConfigBuilder {
-	return &ConfigBuilder{ProofKey: make([]byte, 32), Now: func() time.Time { return time.Unix(1_700_000_000, 0) }}
+	return &ConfigBuilder{Now: func() time.Time { return time.Unix(1_700_000_000, 0) }}
 }
 
 // T-028: a row of every mode, upstream kind and rule type becomes a NodeConfig the node's own validator accepts, and the

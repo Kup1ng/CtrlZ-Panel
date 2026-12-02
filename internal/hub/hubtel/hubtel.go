@@ -1,5 +1,5 @@
 // Package hubtel is the hub's intake of what nodes report (p4-nodes 5.3, 5.4, 5.7 L6 and L10, 5.8): the Heartbeat fields
-// written every 30 s, quarantine rows, the clock-skew alert, ReportActivity and its hourly write, ProofObservation,
+// written every 30 s, quarantine rows, the clock-skew alert, ReportActivity and its hourly write,
 // LearnedIP and the free part of UploadCounters.
 //
 // Rules this package keeps, each where it is cheapest to see:
@@ -10,7 +10,7 @@
 //     pair, or its previous pair within 24 h of a change, is dropped and counted. The pairs come from a Directory, which is
 //     the hub's log view (5.5); without one nothing is accepted.
 //   - A tenant write is in the tenant the store's own lookup gave for the row, never one a node sent.
-//   - What an outside party can cause (LearnedIP, ProofObservation) has a queue of 256 per node and is worked at 20 a second
+//   - What an outside party can cause (LearnedIP) has a queue of 256 per node and is worked at 20 a second
 //     per node at most; beyond that it is dropped and counted.
 package hubtel
 
@@ -109,8 +109,6 @@ type TelemetryStore interface {
 type OutsideStore interface {
 	HubEndpointTenants(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]uuid.UUID, error)
 	HubLearnIP(ctx context.Context, tenant uuid.UUID, in store.HubLearn) (store.HubLearnOutcome, error)
-	HubProofLookup(ctx context.Context, label string) (tenant, challenge, claim uuid.UUID, found bool, err error)
-	HubProofObserve(ctx context.Context, tenant uuid.UUID, in store.HubProof, allow func(endpoint uuid.UUID) bool) (store.HubProofOutcome, error)
 }
 
 // Directory is the hub's log view as the pair rule and the client cap need it (5.5).
@@ -128,10 +126,8 @@ type Config struct {
 	Store     TelemetryStore
 	Outside   OutsideStore
 	Directory Directory
-	// ProofKey derives the TXT code of a UDP proof (SC 3.5).
-	ProofKey []byte
-	Now      func() time.Time
-	Log      *slog.Logger
+	Now       func() time.Time
+	Log       *slog.Logger
 
 	// Tunables for tests; zero takes the values above.
 	BeatTick, ActivityTick time.Duration
@@ -150,13 +146,13 @@ type Telemetry struct {
 	cfg Config
 
 	// Drops, by cause (5.3, 5.4, 5.7). Every drop is counted, none is silent.
-	dropBeatSkew, dropQuarCap, dropQuarFull                          counter
-	dropBatchInvalid, dropBatchRate, dropBatchSize                   counter
-	dropPair, dropKeyCap, dropClientCap, dropNoRecord, dropNoTenant  counter
-	dropLearnProto, dropLearnRate, dropLearnCap                      counter
-	dropOutsideRate, dropOutsideFull, dropProofInvalid, dropProofOld counter
-	dropCountersPart, dropCountersItems, dropCountersRate            counter
-	wroteBeats, wroteActivity, wroteLearned, wroteProof, wroteFree   counter
+	dropBeatSkew, dropQuarCap, dropQuarFull                         counter
+	dropBatchInvalid, dropBatchRate, dropBatchSize                  counter
+	dropPair, dropKeyCap, dropClientCap, dropNoRecord, dropNoTenant counter
+	dropLearnProto, dropLearnRate, dropLearnCap                     counter
+	dropOutsideRate, dropOutsideFull                                counter
+	dropCountersPart, dropCountersItems, dropCountersRate           counter
+	wroteBeats, wroteActivity, wroteLearned, wroteFree              counter
 
 	alerts alertQ
 
@@ -260,10 +256,9 @@ func (t *Telemetry) Stats() Stats {
 		"drop_no_record": t.dropNoRecord.n.Load(), "drop_no_tenant": t.dropNoTenant.n.Load(),
 		"drop_learn_proto": t.dropLearnProto.n.Load(), "drop_learn_rate": t.dropLearnRate.n.Load(), "drop_learn_cap": t.dropLearnCap.n.Load(),
 		"drop_outside_rate": t.dropOutsideRate.n.Load(), "drop_outside_full": t.dropOutsideFull.n.Load(),
-		"drop_proof_invalid": t.dropProofInvalid.n.Load(), "drop_proof_old": t.dropProofOld.n.Load(),
 		"drop_counters_part": t.dropCountersPart.n.Load(), "drop_counters_items": t.dropCountersItems.n.Load(), "drop_counters_rate": t.dropCountersRate.n.Load(),
 		"wrote_beats": t.wroteBeats.n.Load(), "wrote_activity": t.wroteActivity.n.Load(), "wrote_learned": t.wroteLearned.n.Load(),
-		"wrote_proof": t.wroteProof.n.Load(), "wrote_free": t.wroteFree.n.Load(),
+		"wrote_free": t.wroteFree.n.Load(),
 	}
 }
 
@@ -277,8 +272,6 @@ func (t *Telemetry) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 		t.quarantineOffer(node, b.QuarantineReport)
 	case *hubv1.NodeMessage_LearnedIp:
 		t.out.offer(node, outMsg{learn: b.LearnedIp})
-	case *hubv1.NodeMessage_ProofObservation:
-		t.out.offer(node, outMsg{proof: b.ProofObservation})
 	}
 }
 

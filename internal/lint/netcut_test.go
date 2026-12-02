@@ -347,7 +347,6 @@ var netCutAllowed = map[string]string{
 	"internal/hub/hubfail/hubfail.go#(Loop).membership":               "reads the advertised addresses of the nodes of the latest membership to give the prober its targets; they are the operator's hosts, and no bucket is keyed on them",
 	"internal/hub/hubprobe/hubprobe.go#(Prober).dial":                 "joins a node's advertised address and a port to dial it; the probe's target, not a client",
 	"internal/hub/hubtel/outside.go#(outside).handleLearn":            "hands the source address a node learned to the store as a statement parameter; no bucket is keyed on it (the rate limit of 5.4 is per Endpoint, not per network)",
-	"internal/hub/hubtel/outside.go#(outside).handleProof":            "hands the source address of an observed proof to the store as a statement parameter; no bucket is keyed on it",
 	"internal/hub/node.go#(Hub).nodeHub":                              "builds the NodeHub server from its parts and hands the log view and the loop their stores; no client address is keyed here",
 	"internal/store/hubtel.go#SourceIPHash":                           "the hash of an Endpoint id and the masked text of an authorized prefix, which the node and the hub both derive to match a row; a name for a row, not a bucket",
 	"internal/hub/node.go#(nodeHub).Control":                          "a method of the NodeHub server that forwards to a service built in this package (a type that embeds shared/ types, which the checker does not resolve); it handles no client address",

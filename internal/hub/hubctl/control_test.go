@@ -160,7 +160,7 @@ func newWorld(t *testing.T, fr free, mod func(*hubctl.Config)) *world {
 	w.decider.ok.Store(true)
 	cfg := hubctl.Config{
 		Roll: w.roll, Store: w.st, Decider: w.decider, Certs: hubctl.NewCerts(zoneOnly{ca}, nil, time.Now),
-		Config: &hubctl.ConfigBuilder{ProofKey: make([]byte, 32), Now: time.Now}, Trackers: hubctl.NewTrackers(time.Now), Free: fr, Now: time.Now,
+		Config: &hubctl.ConfigBuilder{Now: time.Now}, Trackers: hubctl.NewTrackers(time.Now), Free: fr, Now: time.Now,
 		ServerTimeEvery: 30 * time.Millisecond, HeadEvery: 5 * time.Millisecond, ConfigEvery: 10 * time.Millisecond,
 		WriterHook: func(n uuid.UUID, m *hubv1.HubMessage) { w.wrote <- [2]any{n, m} },
 	}

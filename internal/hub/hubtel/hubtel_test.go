@@ -2,11 +2,9 @@ package hubtel
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"io"
 	"log/slog"
-	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +18,6 @@ import (
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 	telemetryv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/telemetry/v1"
-	"github.com/Kup1ng/CtrlZ-Shared/identity"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubnet"
@@ -70,15 +67,12 @@ type fakeStore struct {
 	writeErr []error
 	learned  []store.HubLearn
 	learnTn  []uuid.UUID
-	proofs   []store.HubProof
 	free     map[uint64]bool
 	freeN    int
-	label    map[string][3]uuid.UUID
-	claimEp  uuid.UUID
 }
 
 func newFake() *fakeStore {
-	return &fakeStore{tenants: map[uuid.UUID]uuid.UUID{}, quar: map[string]map[uuid.UUID]bool{}, free: map[uint64]bool{}, label: map[string][3]uuid.UUID{}}
+	return &fakeStore{tenants: map[uuid.UUID]uuid.UUID{}, quar: map[string]map[uuid.UUID]bool{}, free: map[uint64]bool{}}
 }
 
 func (f *fakeStore) HubAlert(_ context.Context, _ string, k store.HubAlertKind, _ map[string]string) error {
@@ -144,21 +138,6 @@ func (f *fakeStore) HubLearnIP(_ context.Context, tn uuid.UUID, in store.HubLear
 	f.learned, f.learnTn = append(f.learned, in), append(f.learnTn, tn)
 	return store.LearnWritten, nil
 }
-func (f *fakeStore) HubProofLookup(_ context.Context, label string) (uuid.UUID, uuid.UUID, uuid.UUID, bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	l, ok := f.label[label]
-	return l[0], l[1], l[2], ok, nil
-}
-func (f *fakeStore) HubProofObserve(_ context.Context, _ uuid.UUID, in store.HubProof, allow func(uuid.UUID) bool) (store.HubProofOutcome, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !allow(f.claimEp) {
-		return store.ProofDenied, nil
-	}
-	f.proofs = append(f.proofs, in)
-	return store.ProofWritten, nil
-}
 
 type world struct {
 	t   *testing.T
@@ -175,7 +154,7 @@ func newWorld(t *testing.T) *world {
 	fs := newFake()
 	dir := &fakeDir{pair: map[uuid.UUID][]uuid.UUID{}, cap: map[uuid.UUID]uint32{}}
 	tr := hubctl.NewTrackers(clk.now)
-	tel := New(Config{Trackers: tr, Store: fs, Outside: fs, Directory: dir, ProofKey: []byte("0123456789abcdef-proof-key"), Now: clk.now})
+	tel := New(Config{Trackers: tr, Store: fs, Outside: fs, Directory: dir, Now: clk.now})
 	return &world{t, clk, fs, dir, tel, tr}
 }
 
@@ -642,42 +621,6 @@ func TestOutsideMessagesAreBoundedPerNode(t *testing.T) {
 	w2.tel.Offer(id(2), learned(ep, commonv1.Protocol_PROTOCOL_DOH, 1))
 	if w2.tel.Stats()["drop_outside_full"] != 4 {
 		t.Fatal("one node's backlog filled another's queue")
-	}
-}
-
-func TestProofObservationUsesTheHubsOwnCodeAndThePairRule(t *testing.T) {
-	w := newWorld(t)
-	ep, claimEp := id(10), id(10)
-	w.fs.claimEp = claimEp
-	w.dir.pair[claimEp] = []uuid.UUID{id(1)}
-	label := "abcdefghijklmnopqrstuvwxyz"[:26]
-	tn, ch, claim := id(20), id(30), id(40)
-	w.fs.label[label] = [3]uuid.UUID{tn, ch, claim}
-	_ = ep
-	src := netip.MustParseAddr("198.51.100.7")
-	obs := &hubv1.NodeMessage{Body: &hubv1.NodeMessage_ProofObservation{ProofObservation: &hubv1.ProofObservation{
-		Label: label, SourceIp: src.AsSlice(), Protocol: commonv1.Protocol_PROTOCOL_UDP,
-	}}}
-	w.tel.Offer(id(3), obs) // outside the claim's Endpoint's pair
-	w.tel.Offer(id(1), obs)
-	w.tel.Drain(context.Background())
-	if len(w.fs.proofs) != 1 {
-		t.Fatalf("proofs written: %d (stats %v)", len(w.fs.proofs), w.tel.Stats())
-	}
-	p := w.fs.proofs[0]
-	want := sha256.Sum256([]byte(identity.ProofCode([]byte("0123456789abcdef-proof-key"), label, src)))
-	if string(p.CodeHash) != string(want[:]) || p.Protocol != "udp" || p.Challenge != ch || p.Claim != claim || p.Node != id(1) {
-		t.Fatalf("proof: %+v", p)
-	}
-	if w.tel.Stats()["drop_pair"] != 1 {
-		t.Fatalf("stats %v", w.tel.Stats())
-	}
-	// An unknown label is dropped and counted.
-	obs.GetProofObservation().Label = "zzzzzzzzzzzzzzzzzzzzzzzzzz"
-	w.tel.Offer(id(1), obs)
-	w.tel.Drain(context.Background())
-	if w.tel.Stats()["drop_proof_invalid"] != 1 {
-		t.Fatalf("stats %v", w.tel.Stats())
 	}
 }
 
