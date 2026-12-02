@@ -2,6 +2,7 @@ package wire
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
@@ -174,4 +175,82 @@ func FuzzValidateFreeAddrs(f *testing.F) {
 			t.Fatalf("one free address accepted alone: %x %x", fb, fa)
 		}
 	})
+}
+
+// S-r2-2: each refusal is named for the rule that fires. "::" and an advertised
+// "::1" are class refusals; a bind of "::1" is a documented embedding refusal
+// because ::/96 is an embedding prefix.
+func TestFreeAddrRefusalReason(t *testing.T) {
+	for name, tc := range map[string]struct {
+		f    func(*hubv1.NodeConfig)
+		want string
+	}{
+		"unspecified v6 bind":         {func(c *hubv1.NodeConfig) { c.FreeBindIp = make([]byte, 16) }, "free address class"},
+		"v6 loopback advertised":      {func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = netip.MustParseAddr("::1").AsSlice() }, "free address class"},
+		"v6 loopback bind":            {func(c *hubv1.NodeConfig) { c.FreeBindIp = netip.MustParseAddr("::1").AsSlice() }, "IPv4-embedding"},
+		"v4 loopback bind (lab host)": {func(c *hubv1.NodeConfig) { c.FreeBindIp = ip4(127, 0, 0, 1) }, ""},
+	} {
+		c := goodFreeConfig()
+		tc.f(c)
+		err := ValidateNodeConfig(c)
+		switch {
+		case tc.want == "" && err != nil:
+			t.Errorf("%s: %v", name, err)
+		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
+			t.Errorf("%s: error %v, want text %q", name, err, tc.want)
+		}
+	}
+}
+
+// S-r2-6: a NAT64, 6to4 or Teredo spelling of a node's own dns or proxy address
+// is that address on a translating network, so a free address equal to the
+// IPv4 it embeds is a second role on one address, in either direction.
+func TestFreeAddrAliasesEmbeddedForms(t *testing.T) {
+	nat64 := func(s string) []byte { return netip.MustParseAddr(s).AsSlice() }
+	for name, f := range map[string]func(*hubv1.NodeConfig){
+		"dns advertised NAT64 of free advertised": func(c *hubv1.NodeConfig) {
+			c.DnsAdvertisedIp = nat64("64:ff9b::c633:6403") // 198.51.100.3
+		},
+		"proxy advertised 6to4 of free advertised": func(c *hubv1.NodeConfig) {
+			c.ProxyAdvertisedIp = nat64("2002:c633:6403::1")
+		},
+		"dns bind NAT64 of free bind": func(c *hubv1.NodeConfig) {
+			c.DnsBindIp = nat64("64:ff9b::a00:3") // 10.0.0.3
+		},
+	} {
+		c := goodFreeConfig()
+		f(c)
+		if ValidateNodeConfig(c) == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func TestRoleAddrsChanged(t *testing.T) {
+	a, b := goodFreeConfig(), goodFreeConfig()
+	if RoleAddrsChanged(a, b) {
+		t.Error("equal configs reported as changed")
+	}
+	b.Zones = []string{"other.example.com"}
+	b.ProxyBindIp = ip4(10, 0, 0, 9)
+	if RoleAddrsChanged(a, b) {
+		t.Error("a change outside the four role addresses reported as changed")
+	}
+	for name, f := range map[string]func(*hubv1.NodeConfig){
+		"dns bind":       func(c *hubv1.NodeConfig) { c.DnsBindIp = ip4(10, 0, 0, 9) },
+		"dns advertised": func(c *hubv1.NodeConfig) { c.DnsAdvertisedIp = ip4(198, 51, 100, 9) },
+		"free bind":      func(c *hubv1.NodeConfig) { c.FreeBindIp = ip4(10, 0, 0, 9) },
+		"free advert.":   func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = ip4(198, 51, 100, 9) },
+		"free removed":   func(c *hubv1.NodeConfig) { c.FreeBindIp, c.FreeAdvertisedIp = nil, nil },
+		"spelling":       func(c *hubv1.NodeConfig) { c.DnsBindIp = mappedOf(10, 0, 0, 1) },
+	} {
+		n := goodFreeConfig()
+		f(n)
+		if !RoleAddrsChanged(goodFreeConfig(), n) {
+			t.Errorf("%s change not reported", name)
+		}
+	}
+	if !RoleAddrsChanged(nil, goodFreeConfig()) || !RoleAddrsChanged(goodFreeConfig(), nil) {
+		t.Error("a missing config must count as changed")
+	}
 }

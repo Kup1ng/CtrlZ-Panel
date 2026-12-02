@@ -1,6 +1,7 @@
 package wire
 
 import (
+	"bytes"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -109,15 +110,19 @@ func ValidateFreeAddrs(w string, freeBind, freeAdv, dnsBind, dnsAdv, proxyBind, 
 			return bad(reason.BadSection, w, "free address length")
 		}
 		a, _ := netip.AddrFromSlice(b)
-		if netclass.EmbedsIPv4(a) {
-			return bad(reason.BadSection, w, "free address is an IPv4-embedding IPv6 form")
-		}
-		// The refusals the node applies to DNS_IP (unspecified, multicast) plus the
-		// broadcast. A bind may be loopback or link-local on a lab host, so those two
-		// are refused for the advertised address only, which tenants and free users see.
+		// The class rule runs first so that "::" and an advertised "::1" are named
+		// for their class. The refusals the node applies to DNS_IP (unspecified,
+		// multicast) plus the broadcast. A bind may be loopback or link-local on a
+		// lab host, so those two are refused for the advertised address only, which
+		// tenants and free users see. An IPv6 loopback bind "::1" still fails on the
+		// next check, because ::/96 is an IPv4-embedding prefix: a lab host binds the
+		// free listener on 127.0.0.1 instead.
 		if a.IsUnspecified() || a.IsMulticast() || a == netip.AddrFrom4([4]byte{255, 255, 255, 255}) ||
 			(i == 1 && (a.IsLoopback() || a.IsLinkLocalUnicast())) {
 			return bad(reason.BadSection, w, "free address class (unspecified, multicast, broadcast, or loopback or link-local advertised)")
+		}
+		if netclass.EmbedsIPv4(a) {
+			return bad(reason.BadSection, w, "free address is an IPv4-embedding IPv6 form")
 		}
 		if i == 0 {
 			fb = a
@@ -125,9 +130,23 @@ func ValidateFreeAddrs(w string, freeBind, freeAdv, dnsBind, dnsAdv, proxyBind, 
 			fa = a
 		}
 	}
+	// A dns or proxy address may be spelled as an IPv6 form that embeds an IPv4
+	// address (NAT64, 6to4, Teredo). The free address never is, so comparing the
+	// embedded IPv4 addresses too closes the alias in both directions (S-r2-6).
 	same := func(a netip.Addr, b []byte) bool {
 		o, ok := netip.AddrFromSlice(b)
-		return ok && o.Unmap() == a
+		if !ok {
+			return false
+		}
+		if o.Unmap() == a {
+			return true
+		}
+		for _, e := range netclass.EmbeddedV4(o) {
+			if e == a {
+				return true
+			}
+		}
+		return false
 	}
 	if same(fb, dnsBind) || same(fb, proxyBind) {
 		return bad(reason.BadSection, w, "free_bind_ip equals a dns or proxy bind address")
@@ -156,4 +175,22 @@ func ValidateEnrollFreeAddrs(r *enrollv1.EnrollRequest) error {
 	}
 	return ValidateFreeAddrs("enroll_request", r.FreeBindIp, r.FreeAdvertisedIp,
 		r.DnsBindIp, r.DnsAdvertisedIp, r.ProxyBindIp, r.ProxyAdvertisedIp)
+}
+
+// RoleAddrsChanged reports whether next differs from prev in any of the four
+// addresses the role check is about: dns_bind_ip, dns_advertised_ip,
+// free_bind_ip and free_advertised_ip. A node that has applied next must hold
+// its Plain listeners until a RoleHold{held:false} arrives on a stream after it
+// (contract 5.2b, Role check, S-r2-4): a stored held=false was decided for the
+// addresses of prev and says nothing about next. The check is byte equality, so
+// a change of spelling counts as a change and fails closed. A nil prev (no
+// config applied yet) counts as changed.
+func RoleAddrsChanged(prev, next *hubv1.NodeConfig) bool {
+	if prev == nil || next == nil {
+		return true
+	}
+	return !bytes.Equal(prev.GetDnsBindIp(), next.GetDnsBindIp()) ||
+		!bytes.Equal(prev.GetDnsAdvertisedIp(), next.GetDnsAdvertisedIp()) ||
+		!bytes.Equal(prev.GetFreeBindIp(), next.GetFreeBindIp()) ||
+		!bytes.Equal(prev.GetFreeAdvertisedIp(), next.GetFreeAdvertisedIp())
 }

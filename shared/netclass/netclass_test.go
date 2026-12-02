@@ -45,3 +45,22 @@ func TestEmbedsIPv4(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedV4(t *testing.T) {
+	for s, want := range map[string][]string{
+		"5.160.0.3": nil, "2a00:1450::1": nil,
+		"::ffff:5.160.0.3": {"5.160.0.3"}, "64:ff9b::5a0:3": {"5.160.0.3"}, "2002:5a0:3::1": {"5.160.0.3"},
+		"2001:0:5a0:3::fa5f:fffb": {"5.160.0.3", "5.160.0.4"},
+	} {
+		got := EmbeddedV4(netip.MustParseAddr(s))
+		if len(got) != len(want) {
+			t.Errorf("EmbeddedV4(%s) = %v, want %v", s, got, want)
+			continue
+		}
+		for i := range got {
+			if got[i] != netip.MustParseAddr(want[i]) {
+				t.Errorf("EmbeddedV4(%s)[%d] = %v, want %v", s, i, got[i], want[i])
+			}
+		}
+	}
+}

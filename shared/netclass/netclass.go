@@ -126,6 +126,20 @@ func IsPublic(addr netip.Addr) bool { return ClassOf(addr) == Public }
 // useful to an attacker as one answering with 192.168.x.x.
 func RebindPrivate(addr netip.Addr) bool { return ClassOf(addr) != Public }
 
+// EmbeddedV4 returns the IPv4 addresses an IPv6 address stands for: the 4-in-6
+// form (::ffff:0:0/96) as its IPv4 address, and the NAT64, IPv4-compatible
+// (::/96), 6to4 and Teredo forms as embeddedV4 reads them. It returns nil for an
+// IPv4 address and for an IPv6 address that embeds none. A check that two node
+// addresses never alias one another (D82, contract 5.2b) compares these as well
+// as the address itself, because a NAT64 spelling of an IPv4 address reaches it
+// on a network that translates.
+func EmbeddedV4(addr netip.Addr) []netip.Addr {
+	if addr.Is4In6() {
+		return []netip.Addr{addr.Unmap()}
+	}
+	return embeddedV4(addr)
+}
+
 // EmbedsIPv4 reports whether addr is an IPv6 form that stands for an IPv4
 // address: IPv4-mapped ::ffff:0:0/96 and the four forms embeddedV4 knows. A
 // third address of a node (D82, contract 5.2b) is refused in these forms
@@ -134,8 +148,5 @@ func RebindPrivate(addr netip.Addr) bool { return ClassOf(addr) != Public }
 // no-role-change rule. addr is not unmapped first: a 4-in-6 value is the form
 // being refused.
 func EmbedsIPv4(addr netip.Addr) bool {
-	if addr.Is4In6() {
-		return true
-	}
-	return len(embeddedV4(addr)) != 0
+	return len(EmbeddedV4(addr)) != 0
 }

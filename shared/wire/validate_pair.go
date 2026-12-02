@@ -115,8 +115,9 @@ func ValidatePairTable(p *policyv1.PairTable) error {
 
 // validateFreeIPs checks NodeEntry.free_ip (D82, contract 5.2b): empty, or a
 // public address of either family that is not an IPv4-embedding form and
-// differs from every dns_ip, proxy_ip and other free_ip of the table. The role
-// of an address never changes, so no address may serve two roles.
+// differs from every dns_ip, proxy_ip and other free_ip of the table, also from
+// the IPv4 address a dns_ip or proxy_ip embeds. The role of an address never
+// changes, so no address may serve two roles.
 func validateFreeIPs(p *policyv1.PairTable) error {
 	const w = "pair_table"
 	taken := map[netip.Addr]bool{}
@@ -126,6 +127,12 @@ func validateFreeIPs(p *policyv1.PairTable) error {
 		for _, b := range [][]byte{n.GetDnsIp(), n.GetProxyIp()} {
 			if a, ok := netip.AddrFromSlice(b); ok {
 				taken[a.Unmap()] = true
+				// A NAT64, 6to4 or Teredo spelling of an IPv4 address is that address
+				// on a network that translates, so a free_ip equal to it is a second
+				// role on one address (S-r2-6).
+				for _, e := range netclass.EmbeddedV4(a) {
+					taken[e] = true
+				}
 			}
 		}
 	}

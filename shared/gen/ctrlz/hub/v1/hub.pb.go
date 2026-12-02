@@ -2419,6 +2419,14 @@ func (x *FreeDnsOff) GetVersion() uint64 {
 // free_bind_ip: a node with no third address has no second role to cross, and
 // a hub from before D82 never sends RoleHold, so holding such a node would
 // refuse all Plain DNS until the hub is upgraded (contract 5.2b, Role check).
+//
+// A stored held=false was decided for the four addresses of the NodeConfig
+// that was applied when it arrived. When the node applies a NodeConfig that
+// changes any of dns_bind_ip, dns_advertised_ip, free_bind_ip or
+// free_advertised_ip (wire.RoleAddrsChanged), it sets held=true on its own, at
+// once and on disk, and clears it only by a RoleHold{held:false} that arrives on
+// a stream after that config was applied. It never waits for the hub's
+// RoleHold{true}, which may be lost with the stream (S-r2-4).
 type RoleHold struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Held          bool                   `protobuf:"varint,1,opt,name=held,proto3" json:"held,omitempty"`
