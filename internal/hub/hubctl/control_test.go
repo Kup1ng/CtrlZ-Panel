@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"io"
 	"log/slog"
+	"math"
 	"math/big"
 	"net/netip"
 	"strings"
@@ -26,6 +27,7 @@ import (
 
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubnet"
@@ -481,5 +483,50 @@ func TestTheClosingLineSaysWhoEndedTheStream(t *testing.T) {
 	testwait.Receive(t, done, wait, "the stream ends when the hub finds the node revoked")
 	if out := sink.String(); !strings.Contains(out, "reason=ended") {
 		t.Fatalf("a stream the hub killed does not say ended:\n%s", out)
+	}
+}
+
+// freeOnState is the switch of a feed that has read it and found it on.
+type freeOnState struct{ on bool }
+
+func (f freeOnState) FreeOff() (uint64, bool) { return 0, !f.on }
+func (f freeOnState) FreeOn() bool            { return f.on }
+
+func heartbeatOf(version string) *hubv1.NodeMessage {
+	return &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: &hubv1.Heartbeat{
+		NodeTime: time.Now().Unix(), NodeVersion: version, BlobMajorMax: 1}}}
+}
+
+// SC 5.2b, Version re-check: with free DNS on, a first Heartbeat below the D82 version gets FreeDnsOff with the largest version before the
+// first ServerTime; a D82 node, and any node while the switch is off, gets none.
+func TestAnOutdatedNodeIsToldFreeDnsOffAtItsFirstHeartbeat(t *testing.T) {
+	for _, c := range []struct {
+		name, version string
+		on            bool
+		wantOff       bool
+	}{
+		{"pre-D82 build, switch on", "1.10.0", true, true},
+		{"no version, switch on", "", true, true},
+		{"D82 build, switch on", wire.MinFreeIPNodeVersion, true, false},
+		{"pre-D82 build, switch off", "1.10.0", false, false},
+	} {
+		w := newWorld(t, free{}, func(cfg *hubctl.Config) { cfg.Free = freeOnState{on: c.on} })
+		n := newNode(t)
+		w.active(n)
+		done := w.open(n)
+		n.in <- heartbeatOf(c.version)
+		m := next(t, n)
+		if c.wantOff {
+			if m.GetFreeDnsOff().GetVersion() != math.MaxUint64 {
+				t.Errorf("%s: the first message is %T, want FreeDnsOff with the largest version", c.name, m.Body)
+			}
+			if m = next(t, n); m.GetServerTime() == nil {
+				t.Errorf("%s: after FreeDnsOff the next is %T, want ServerTime", c.name, m.Body)
+			}
+		} else if m.GetServerTime() == nil {
+			t.Errorf("%s: the first message is %T, want ServerTime", c.name, m.Body)
+		}
+		n.cancel()
+		<-done
 	}
 }

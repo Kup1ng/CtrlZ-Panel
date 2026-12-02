@@ -4,10 +4,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base32"
-	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -102,56 +100,6 @@ func (l *claimLab) exec(sql string, args ...any) {
 	}
 }
 
-// hubSees plays the hub receiving a ProofObservation for a label: it finds the
-// tenant of the label (the hub_label policy), then writes the evidence inside
-// that tenant's transaction, as ctrlz_hub. It returns the TXT code the node
-// answered with, which the hub derived from proof_key. The WHERE clause is the
-// write-once rule the hub code will keep: an observed, consumed or expired
-// challenge is not written again.
-func (l *claimLab) hubSees(label, ip, protocol string) (code string) {
-	return l.hubSeesRID(label, ip, protocol, nil)
-}
-
-// hubSeesRID is hubSees with the identity the query arrived on: the RIDHash of a resolver id for an encrypted
-// protocol (P3 2.2 item 10), nil for udp and tcp.
-func (l *claimLab) hubSeesRID(label, ip, protocol string, rid []byte) (code string) {
-	l.t.Helper()
-	ctx := l.h.ctx
-	var tenant uuid.UUID
-	if err := l.hub.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(tx store.GlobalTx) error {
-		return tx.DB().QueryRow(tx.Context(), "SELECT tenant_id FROM ctrlz.ip_proof_challenges WHERE label = $1", label).Scan(&tenant)
-	}); err != nil {
-		l.t.Fatalf("hub: find label: %v", err)
-	}
-	code = proofCode(testProofKey, label, ip)
-	sum := sha256.Sum256([]byte(code))
-	var n int64
-	if err := l.hub.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
-		tag, err := tx.DB().Exec(tx.Context(), `UPDATE ctrlz.ip_proof_challenges
-SET observed_at = now(), observed_ip = $2, observed_protocol = $3, txt_code_hash = $4, observed_rid_hash = $5
-WHERE label = $1 AND observed_at IS NULL AND consumed_at IS NULL AND expires_at > now()`, label, ip, protocol, sum[:], rid)
-		n = tag.RowsAffected()
-		return err
-	}); err != nil {
-		l.t.Fatalf("hub: record observation: %v", err)
-	}
-	if n != 1 {
-		l.t.Fatalf("hub: the observation of %s changed %d rows", label, n)
-	}
-	return code
-}
-
-// age moves the unconsumed evidence of a claim into the past, as time passing
-// would: observed observedAgo ago, expiring expiresIn from now (negative:
-// already gone). Only a superuser can do this, which is the point of the grants.
-func (l *claimLab) age(claim uuid.UUID, observedAgo, expiresIn time.Duration) {
-	l.t.Helper()
-	l.exec(`UPDATE ctrlz.ip_proof_challenges
-SET observed_at = now() - $2::interval, expires_at = now() + $3::interval
-WHERE claim_id = $1 AND observed_at IS NOT NULL AND consumed_at IS NULL`,
-		claim, fmt.Sprintf("%d seconds", int(observedAgo.Seconds())), fmt.Sprintf("%d seconds", int(expiresIn.Seconds())))
-}
-
 func (l *claimLab) approve(claim uuid.UUID) {
 	l.exec("UPDATE ctrlz.ip_claims SET approved_by_admin = true WHERE id = $1", claim)
 }
@@ -180,17 +128,4 @@ func (l *claimLab) workerSets(who catalogtest.SeedIDs, claim uuid.UUID, sql stri
 	}); err != nil {
 		l.t.Fatalf("worker transition: %v", err)
 	}
-}
-
-// unconsumed counts the challenges of a claim that could still be spent: not
-// consumed, observed from inside the claim, not expired.
-func (l *claimLab) unconsumed(claim uuid.UUID) int {
-	l.t.Helper()
-	var n int
-	if err := l.h.super.QueryRow(l.h.ctx, `SELECT count(*) FROM ctrlz.ip_proof_challenges ch
-WHERE ch.claim_id = $1 AND ch.consumed_at IS NULL AND ch.observed_at IS NOT NULL AND ch.expires_at > now()
-  AND ch.observed_ip <<= (SELECT c.cidr FROM ctrlz.ip_claims c WHERE c.id = $1)`, claim).Scan(&n); err != nil {
-		l.t.Fatal(err)
-	}
-	return n
 }

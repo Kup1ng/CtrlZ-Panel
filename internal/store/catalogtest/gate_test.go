@@ -122,24 +122,24 @@ func (l *claimLab) await(result chan string) string {
 	}
 }
 
-// TestIPClaimTakeNeedsABatch (D1): the batch id comes from the caller's
+// TestIPClaimLinkNeedsABatch (D1): the batch id comes from the caller's
 // transaction, and a call without one is refused before it reads anything.
-func TestIPClaimTakeNeedsABatch(t *testing.T) {
+func TestIPClaimLinkNeedsABatch(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	bStr := h.B.Tenant.String()
 	var out string
 	h.inTx(h.super, "tenant", &bStr, func(tx pgx.Tx) {
-		if err := tx.QueryRow(h.ctx, "SELECT outcome FROM ctrlz_fn.ip_claim_take($1, NULL, NULL)", h.B.Claim).Scan(&out); err != nil {
+		if err := tx.QueryRow(h.ctx, "SELECT outcome FROM ctrlz_fn.ip_claim_link($1, '198.51.100.150'::inet, NULL)", h.B.Endpoint).Scan(&out); err != nil {
 			t.Fatal(err)
 		}
 	})
 	if out != "invalid_batch" {
-		t.Errorf("a take without a batch: %q, want invalid_batch", out)
+		t.Errorf("a press without a batch: %q, want invalid_batch", out)
 	}
 }
 
 // TestAuthMayWriteOnlyEndpointSetRows (D1): the policy that lets
-// ip_claim_take write a victim's row is as narrow as the function needs.
+// ip_claim_link write a victim's row is as narrow as the function needs.
 func TestAuthMayWriteOnlyEndpointSetRows(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	a, b := h.A.Tenant.String(), h.B.Tenant
@@ -275,7 +275,7 @@ func TestOTPCooldownHoldsUnderConcurrency(t *testing.T) {
 }
 
 // TestWorkerSweepsFilterOnExpiry (D11, B5): the worker can select the key and
-// expiry columns of the three proof and link tables, so a sweep can say which
+// expiry columns of the two link tables (ip_proof_challenges went with D82), so a sweep can say which
 // rows to delete, and never the token hashes.
 func TestWorkerSweepsFilterOnExpiry(t *testing.T) {
 	l := newClaimLab(t)
@@ -291,8 +291,6 @@ func TestWorkerSweepsFilterOnExpiry(t *testing.T) {
 	// The seed rows are alive: the filtered deletes touch none of them, and
 	// they succeed instead of failing with permission denied.
 	for _, q := range []string{
-		"DELETE FROM ctrlz.ip_proof_challenges WHERE expires_at < now() - interval '1 day'",
-		"DELETE FROM ctrlz.ip_proof_challenges WHERE consumed_at IS NOT NULL AND expires_at < now()",
 		"DELETE FROM ctrlz.setup_share_tokens WHERE expires_at < now() OR revoked_at IS NOT NULL",
 		"DELETE FROM ctrlz.profile_download_tokens WHERE expires_at < now()",
 	} {
@@ -301,13 +299,11 @@ func TestWorkerSweepsFilterOnExpiry(t *testing.T) {
 		}
 	}
 	// And they do delete what has expired.
-	l.exec("UPDATE ctrlz.ip_proof_challenges SET expires_at = now() - interval '2 days', created_at = now() - interval '2 days' WHERE tenant_id = $1", A.Tenant)
 	l.exec("UPDATE ctrlz.setup_share_tokens SET revoked_at = now() WHERE tenant_id = $1", A.Tenant)
 	l.exec("UPDATE ctrlz.profile_download_tokens SET expires_at = now() - interval '1 hour' WHERE tenant_id = $1", A.Tenant)
 	// The download link goes first: the seeded link was made through the share link (via_share_id), so deleting the
 	// share link deletes it as well.
 	for _, q := range []string{
-		"DELETE FROM ctrlz.ip_proof_challenges WHERE expires_at < now() - interval '1 day'",
 		"DELETE FROM ctrlz.profile_download_tokens WHERE expires_at < now()",
 		"DELETE FROM ctrlz.setup_share_tokens WHERE expires_at < now() OR revoked_at IS NOT NULL",
 	} {
@@ -319,7 +315,6 @@ func TestWorkerSweepsFilterOnExpiry(t *testing.T) {
 	for _, q := range []string{
 		"DELETE FROM ctrlz.setup_share_tokens WHERE token_hash IS NULL",
 		"DELETE FROM ctrlz.profile_download_tokens WHERE token_hash IS NULL",
-		"DELETE FROM ctrlz.ip_proof_challenges WHERE txt_code_hash IS NULL",
 	} {
 		if _, err := sweep(q); !errors.Is(err, store.ErrPermission) {
 			t.Errorf("%s: %v, want permission denied", q, err)
@@ -432,12 +427,12 @@ func TestShareLinkRevokedDoesNotResolve(t *testing.T) {
 func TestClaimsAreIPv4Only(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	a := h.A
-	code := h.try("", nil, "INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source) VALUES ($1, $2, '2001:db8::/32', 'pending_proof', 'manual')", a.Tenant, a.Endpoint)
+	code := h.try("", nil, "INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source) VALUES ($1, $2, '2001:db8::/32', 'released', 'manual')", a.Tenant, a.Endpoint)
 	if code != "23514" {
 		t.Errorf("an IPv6 claim: SQLSTATE %q, want 23514", code)
 	}
 	// And the CHECK is what refused it, not the exclusion constraint.
-	_, err := h.super.Exec(h.ctx, "INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source) VALUES ($1, $2, '2001:db8::/32', 'pending_proof', 'manual')", a.Tenant, a.Endpoint)
+	_, err := h.super.Exec(h.ctx, "INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source) VALUES ($1, $2, '2001:db8::/32', 'released', 'manual')", a.Tenant, a.Endpoint)
 	if pe := pgErr(err); pe == nil || pe.ConstraintName != "ip_claims_ipv4" {
 		t.Errorf("the constraint that refused the IPv6 claim: %v, want ip_claims_ipv4", err)
 	}

@@ -29,9 +29,6 @@ const (
 	enrollmentTTL = 15 * time.Minute
 	// addressWait is the fixed wait before a given-up address may go back to the provider (SC 8a.4).
 	addressWait = 30 * 24 * time.Hour
-	// reportWindow is how far back GET /nodes/{id}/reports looks when `from` is not given.
-	reportWindow = 30 * 24 * time.Hour
-	reportLimit  = 200
 	// keptLimit is the bound of the worker's list of kept rows (adminjobs.maxKeptListed).
 	keptLimit    = 500
 	givenUpLimit = 100
@@ -582,40 +579,19 @@ func (s *Server) ListAddressesGivenUp(ctx context.Context, _ gen.ListAddressesGi
 }
 
 // GetNodeReports is GET /nodes/{id}/reports (4.5): after a suspected compromise the admin reads what the node
-// reported that other people relied on, from the time of the suspicion. The report outlives the node row (the ids
-// of the trace carry no foreign key), so a removed node answers too, and nothing is cut without saying so.
+// reported that other people relied on. Since D82 no claim is taken on a node's observation (the nodes send no ProofObservation),
+// so `claims` is always empty and the report lists the learned rows the node_revoked job could not delete; `from` and `to` are
+// accepted and no longer bound anything. The report outlives the node row (the ids of the trace carry no foreign key), so a removed
+// node answers too.
 func (s *Server) GetNodeReports(ctx context.Context, req gen.GetNodeReportsRequestObject) (gen.GetNodeReportsResponseObject, error) {
-	from := s.now().Add(-reportWindow)
-	if req.Params.From != nil {
-		from = *req.Params.From
-	}
-	var until *time.Time
-	if req.Params.To != nil {
-		u := req.Params.To.UTC()
-		until = &u
-	}
 	out := gen.NodeReports{Claims: []gen.TakenClaim{}, KeptRows: []gen.KeptRow{}}
 	err := s.readGlobal(ctx, func(g store.GlobalTx) error {
-		// One more than a page is read, to know whether a page is all there is.
-		claims, err := g.NodeTakenClaims(req.Id, from.Unix(), until, reportLimit+1)
-		if err != nil {
-			return err
-		}
-		if len(claims) > reportLimit {
-			claims = claims[:reportLimit]
-			out.ClaimsTruncated = true
-		}
-		for _, c := range claims {
-			out.Claims = append(out.Claims, gen.TakenClaim{
-				TenantId: c.TenantID, EndpointId: c.EndpointID, ClaimId: c.ClaimID, Cidr: nodeadmin.PrefixText(c.CIDR), ConsumedAt: c.ConsumedAt.UTC(),
-			})
-		}
 		progress, err := g.NodeRevokedProgress(req.Id)
 		if err != nil {
 			return err
 		}
 		out.KeptRows, out.KeptTruncated = keptRows(progress, req.Id)
-		if len(out.Claims) > 0 || len(progress) > 0 {
+		if len(progress) > 0 {
 			return nil
 		}
 		// Nothing to show: an id that never was is not_found, a node whose row was removed is an empty report.

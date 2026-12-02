@@ -159,7 +159,7 @@ func TestPressMovesAnAddressBetweenTenants(t *testing.T) {
 	if _, err := f.env.GetClaimLink(f.ctx, f.st, f.B.Tenant, a.ID); refusal(t, err).Kind != endpoints.KindNotFound {
 		t.Error("B read A's link")
 	}
-	if _, err := f.env.RotateClaimLink(f.ctx, f.st, f.B.Tenant, opts, a.ID); refusal(t, err).Kind != endpoints.KindNotFound {
+	if _, err := f.env.RotateClaimLink(f.ctx, f.st, f.B.Tenant, opts, a.ID, nil); refusal(t, err).Kind != endpoints.KindNotFound {
 		t.Error("B rotated A's link")
 	}
 }
@@ -173,7 +173,7 @@ func TestRotationEndsTheOldValueAndKeepsTheClaims(t *testing.T) {
 	if _, err := f.press(t, old, "198.51.100.20"); err != nil {
 		t.Fatal(err)
 	}
-	l, err := f.env.RotateClaimLink(f.ctx, f.st, f.A.Tenant, opts, a.ID)
+	l, err := f.env.RotateClaimLink(f.ctx, f.st, f.A.Tenant, opts, a.ID, nil)
 	if err != nil || !l.Has() || l.Value.Reveal() == old {
 		t.Fatalf("rotate: %v", err)
 	}
@@ -321,5 +321,146 @@ VALUES ($1, $2, '198.51.103.0/24', 'active', 'admin', now(), 'admin', true)`, f.
 	}
 	if f.outbox(t, f.A.Tenant) != 1 || f.outbox(t, f.B.Tenant) != 0 {
 		t.Errorf("only the tenant swept is marked: A %d B %d", f.outbox(t, f.A.Tenant), f.outbox(t, f.B.Tenant))
+	}
+}
+
+// The limit release reads last_seen_at, which the hub writes once an hour at most: a claim seen 61 minutes ago may be in use and is
+// kept; one that nothing has queried for four hours is quiet and is released (A-r1-1, A-r1-9).
+func TestPressAtTheLimitKeepsAClaimSeenWithinThreeHours(t *testing.T) {
+	f := newFx(t)
+	f.withLinks(t)
+	a, aLink := f.plain(t, f.A.Tenant, f.A.Profile, "home")
+	f.exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 2 WHERE tenant_id = $1`, f.A.Tenant)
+	recent := f.seedClaim(t, f.A.Tenant, a.ID, "198.51.100.80/32", "link")
+	stale := f.seedClaim(t, f.A.Tenant, a.ID, "198.51.100.81/32", "link")
+	f.exec(t, `UPDATE ctrlz.ip_claims SET last_seen_at = now() - interval '61 minutes' WHERE id = $1`, recent)
+	f.exec(t, `UPDATE ctrlz.ip_claims SET last_seen_at = now() - interval '4 hours' WHERE id = $1`, stale)
+	if _, err := f.press(t, aLink, "198.51.100.82"); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE id = $1 AND state = 'active'`, recent) != 1 {
+		t.Error("a claim queried 61 minutes ago was released")
+	}
+	if f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE id = $1 AND state = 'released'`, stale) != 1 {
+		t.Error("a claim quiet for four hours was kept")
+	}
+	// Both live claims are now within three hours (the new one has no query yet but was pressed just now: it is NULL, which is quiet, so
+	// age it by a query), and a press from yet another address has nothing to release.
+	f.exec(t, `UPDATE ctrlz.ip_claims SET last_seen_at = now() - interval '2 hours' WHERE endpoint_id = $1 AND state = 'active'`, a.ID)
+	if _, err := f.press(t, aLink, "198.51.100.83"); refusal(t, err).Kind != endpoints.KindValidation {
+		t.Error("nothing is quiet, so the press is refused")
+	}
+}
+
+// A second address of the same hour is told as its own notice, and the same address again writes nothing more (A-r1-6, A-r1-13).
+func TestEachNewAddressOfTheHourIsAnnounced(t *testing.T) {
+	f := newFx(t)
+	f.withLinks(t)
+	_, aLink := f.plain(t, f.A.Tenant, f.A.Profile, "home")
+	f.exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 20 WHERE tenant_id = $1`, f.A.Tenant)
+	for _, ip := range []string{"198.51.100.90", "198.51.100.91", "198.51.100.90"} {
+		if _, err := f.press(t, aLink, ip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'ip_claim_linked'`, f.A.Tenant); n != 2 {
+		t.Errorf("%d notices for two addresses, want 2", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'ip_claim_linked' AND params ->> 'address' = '198.51.100.91'`, f.A.Tenant); n != 1 {
+		t.Error("the second address is not named by a notice")
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'ip_claim_linked'`, f.B.Tenant); n != 0 {
+		t.Error("the other tenant was told")
+	}
+}
+
+// The sweep also deletes released rows a month older than its cutoff, and nothing else: a live claim, a recent released row and
+// another tenant's rows stay or go by their own age (A-r1-11).
+func TestSweepDeletesOldReleasedRows(t *testing.T) {
+	f := newFx(t)
+	f.withLinks(t)
+	a, _ := f.plain(t, f.A.Tenant, f.A.Profile, "home")
+	b, _ := f.plain(t, f.B.Tenant, f.B.Profile, "office")
+	ins := func(tenant, ep uuid.UUID, cidr string, age string) uuid.UUID {
+		var id uuid.UUID
+		f.scan(t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source, updated_at)
+VALUES ($1, $2, $3::cidr, 'released', 'link', now(), 'link', now() - $4::interval) RETURNING id`, []any{tenant, ep, cidr, age}, &id)
+		return id
+	}
+	oldA := ins(f.A.Tenant, a.ID, "198.51.100.100/32", "40 days")
+	oldB := ins(f.B.Tenant, b.ID, "198.51.100.101/32", "40 days")
+	young := ins(f.A.Tenant, a.ID, "198.51.100.102/32", "3 days")
+	live := f.seedClaim(t, f.A.Tenant, a.ID, "198.51.100.103/32", "link")
+	w := f.db.Store(f.ctx, t, store.RoleWorker)
+	if err := w.WithGlobal(f.ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := g.ClaimsSweepAuto(time.Now(), store.SweepBatch, uuid.New())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		id   uuid.UUID
+		want int
+	}{{oldA, 0}, {oldB, 0}, {young, 1}, {live, 1}} {
+		if got := f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE id = $1`, c.id); got != c.want {
+			t.Errorf("row %s: %d, want %d", c.id, got, c.want)
+		}
+	}
+}
+
+// ctrlz-admin keys status counts the Endpoints per auth_mac line from claim_link_key and reads nothing else of the link (A-r1-4).
+func TestClaimLinkKeyCountsByLine(t *testing.T) {
+	f := newFx(t)
+	f.withLinks(t)
+	a, _ := f.plain(t, f.A.Tenant, f.A.Profile, "home")
+	_, _ = f.plain(t, f.B.Tenant, f.B.Profile, "office")
+	f.exec(t, `UPDATE ctrlz.endpoints SET claim_link_key = 9 WHERE id = $1`, a.ID)
+	adm := f.db.Store(f.ctx, t, store.RoleAdmin)
+	var got map[uint16]int
+	if err := adm.WithGlobal(f.ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		got, err = g.ClaimLinkKeyCounts()
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newest, _ := f.keys.Newest(keyring.DomainAuthMAC)
+	if newest == 9 || got[9] != 1 || got[newest] < 1 {
+		t.Errorf("counts %v, want 1 under line 9 and 1 under line %d", got, newest)
+	}
+}
+
+// Deleting an Endpoint takes its link claims and its admin range with it, marks the tenant's set once, and touches nothing of another
+// tenant; a suspended claim holds the Endpoint, and nothing is deleted while it does (A-r1-5).
+func TestEndpointDeleteTakesItsClaimsAndSuspendedOnesHoldIt(t *testing.T) {
+	f := newFx(t)
+	f.withLinks(t)
+	a, _ := f.plain(t, f.A.Tenant, f.A.Profile, "home")
+	b, _ := f.plain(t, f.B.Tenant, f.B.Profile, "office")
+	f.seedClaim(t, f.A.Tenant, a.ID, "198.51.100.110/32", "link")
+	f.exec(t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source)
+VALUES ($1, $2, '198.51.104.0/24', 'active', 'admin', now(), 'admin')`, f.A.Tenant, a.ID)
+	keep := f.seedClaim(t, f.B.Tenant, b.ID, "198.51.100.111/32", "link")
+	susp := f.seedClaim(t, f.A.Tenant, a.ID, "198.51.100.112/32", "link")
+	f.exec(t, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE id = $1`, susp)
+	v := &fakeVerifier{}
+	if err := f.env.Delete(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v), []uuid.UUID{a.ID}); refusal(t, err).Kind != endpoints.KindHeld {
+		t.Fatal("an Endpoint with a suspended claim was deleted")
+	}
+	if f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE endpoint_id = $1`, a.ID) != 3 {
+		t.Fatal("the refused delete took claims")
+	}
+	f.exec(t, `DELETE FROM ctrlz.ip_claims WHERE id = $1`, susp)
+	f.exec(t, `DELETE FROM ctrlz.policy_outbox`)
+	if err := f.env.Delete(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v), []uuid.UUID{a.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE endpoint_id = $1`, a.ID) != 0 {
+		t.Error("the claims of a deleted Endpoint stayed")
+	}
+	if f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE id = $1 AND state = 'active'`, keep) != 1 {
+		t.Error("another tenant's claim was touched")
+	}
+	if f.outbox(t, f.A.Tenant) != 1 || f.outbox(t, f.B.Tenant) != 0 {
+		t.Errorf("marks: A %d, B %d, want 1 and 0", f.outbox(t, f.A.Tenant), f.outbox(t, f.B.Tenant))
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/bearer"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest/boundary"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/claimlink"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
 )
@@ -75,10 +76,17 @@ func TestBoundaryFuzz(t *testing.T) {
 		// screens, made for a row that does not exist and used once, so that what a case breaks is the member it names; a case that
 		// breaks the value itself is junk and is 404 (or 400 or 413 when the router or the size says so first).
 		intact := true
+		reqHost := host
 		if kind, ok := linkOps[c.Op]; ok {
 			c, intact = f.withLiveLink(t, c, kind)
 		}
-		r := boundary.DoAs(context.Background(), f.h, host, boundary.IP(i), c, cookie)
+		if c.Op == "pressClaimLink" {
+			// The claim route is served on the claim host only, over HTTP/1.1 or HTTP/2, and judges the value by its tag before the
+			// schema (P3 7.5), so its cases go there with a value that screens.
+			c, intact = f.withLiveClaimLink(t, c)
+			reqHost = claimHostName
+		}
+		r := boundary.DoAs(context.Background(), f.h, reqHost, boundary.IP(i), c, cookie)
 		v := boundary.Verdict(c, r)
 		if !intact && !c.Baseline && r.Status == 404 {
 			v = ""
@@ -103,7 +111,7 @@ func TestBoundaryFuzz(t *testing.T) {
 		if !c.Baseline {
 			continue
 		}
-		if v := boundary.AbortVerdict(boundary.DoAs(gone, f.h, host, boundary.IP(len(cases)+i), c, boundary.TenantCookie(f.keys, f.ck.now().Add(time.Hour)))); v != "" {
+		if v := boundary.AbortVerdict(boundary.DoAs(gone, f.h, hostOf(c), boundary.IP(len(cases)+i), c, boundary.TenantCookie(f.keys, f.ck.now().Add(time.Hour)))); v != "" {
 			t.Errorf("%s: %s", c.Name, v)
 		}
 	}
@@ -140,4 +148,38 @@ func (f *frig) withLiveLink(t *testing.T, c boundary.Case, kind bearer.Kind) (ou
 	}
 	out.Path = strings.Replace(c.Path, strings.Repeat("A", bearer.Len), live, 1)
 	return out, out.Path == "/public/apple-profile/"+live
+}
+
+// hostOf is the host a case is sent to: the claim host for the claim route, the panel host for every other.
+func hostOf(c boundary.Case) string {
+	if c.Op == "pressClaimLink" {
+		return claimHostName
+	}
+	return host
+}
+
+// withLiveClaimLink is withLiveLink for the claim route: the value that screens goes into the member, and the transport header the
+// claim gate asks for is added. intact says the case still carries the value whole.
+func (f *frig) withLiveClaimLink(t *testing.T, c boundary.Case) (out boundary.Case, intact bool) {
+	t.Helper()
+	v, _, err := f.srv.claimLinks.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := v.Reveal()
+	out = c
+	out.Header = map[string]string{"X-Ctrlz-Proto": "HTTP/2.0"}
+	for k, val := range c.Header {
+		out.Header[k] = val
+	}
+	if c.Body == nil {
+		return out, false
+	}
+	out.Body = bytes.ReplaceAll(c.Body, []byte(strings.Repeat("a", claimlink.Len)), []byte(live))
+	var m map[string]json.RawMessage
+	var got string
+	if json.Unmarshal(out.Body, &m) == nil && json.Unmarshal(m["link"], &got) == nil {
+		intact = got == live
+	}
+	return out, intact
 }

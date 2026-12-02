@@ -66,6 +66,10 @@ const SessionLookup = "session-lookup"
 // Endpoint is the key. The press route spends it by hand through a LocalBudget, after the lookup; no operation names it as its rate class.
 const ClaimLinkEndpoint = "claim-link-endpoint"
 
+// ClaimLinkTenant is the hourly budget of one tenant for confirmed presses of any of its links: 60 an hour, charged by hand through a
+// LocalBudget with the tenant id as the key. It bounds the claim rows one tenant can write (P3 7.5 step 7).
+const ClaimLinkTenant = "claim-link-tenant"
+
 // Feedback is the day budget of a tenant for POST /feedback (P3 9.1): 20 a day, from any of its sessions, charged by the pipeline
 // after the operation's own class (x-ctrlz-rate-also). It is open when Valkey is down, because a message to us is not a bound on
 // stored rows the way a link id is: the table takes one row per request and the in-process bucket still bounds each instance.
@@ -75,7 +79,7 @@ const Feedback = "feedback"
 // lookup, and no operation names it as its rate class.
 func ChargedByThePipeline(name string) bool {
 	switch name {
-	case SessionLookup, SessionMiss, BulkWriteTenant, ClaimLinkEndpoint, Feedback, LinkCreate, TokenMiss, TokenRead, TokenWrite, TokenTenant, TokenCreate:
+	case SessionLookup, SessionMiss, BulkWriteTenant, ClaimLinkEndpoint, ClaimLinkTenant, Feedback, LinkCreate, TokenMiss, TokenRead, TokenWrite, TokenTenant, TokenCreate:
 		return true
 	}
 	return false

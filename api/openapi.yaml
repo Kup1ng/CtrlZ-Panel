@@ -3625,9 +3625,10 @@ components:
             passkey_review_required: {type: boolean}
         tenant:
           type: object
-          required: [id, status, home_countries]
+          required: [id, status, home_countries, account_code]
           properties:
             id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+            account_code: {type: string, maxLength: 6, pattern: '^[A-Z2-7]{6}$', description: "The six characters the claim link page shows (P3 7.5): the person compares them with this."}
             status: {type: string, maxLength: 16, enum: [active, suspended, deleting]}
             home_countries:
               type: array
@@ -5069,12 +5070,14 @@ components:
       properties:
         link: {type: string, minLength: 26, maxLength: 26, pattern: '^[A-Za-z2-7]{26}$', x-ctrlz-rowref: false}
         confirm: {type: boolean, enum: [true]}
+        ticket: {type: string, maxLength: 64, pattern: '^[a-z2-7]{0,64}$', description: "The ticket the first press answered. A browser (a request with Sec-Fetch-Site or Origin) is believed on `confirm` only with a ticket at least 1.5 seconds old; the same press without one answers like the first."}
     ClaimLinkAnswer:
       type: object
       required: [address]
       properties:
         account_code: {type: string, maxLength: 6, pattern: '^[A-Z2-7]{6}$'}
         address: {type: string, maxLength: 45, pattern: '^[0-9A-Fa-f:.]+$'}
+        ticket: {type: string, maxLength: 64, pattern: '^[a-z2-7]{0,64}$'}
         outcome: {type: string, maxLength: 16, enum: [linked, already_linked]}
         legacy:
           type: array

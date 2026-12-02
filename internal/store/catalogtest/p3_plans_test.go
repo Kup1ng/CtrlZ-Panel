@@ -303,11 +303,11 @@ func TestCapStatementsRefuseWhenThePlanCannotBeRead(t *testing.T) {
 	}
 }
 
-// TestLimitFunctionsReadOverrideThenPlan: the two claim functions name the override table and the
+// TestLimitFunctionsReadOverrideThenPlan: the two claim functions (D82) name the override table and the
 // plans table and no table that no longer exists.
 func TestLimitFunctionsReadOverrideThenPlan(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
-	for _, fn := range []string{"ip_claim_request", "ip_claim_open_challenge"} {
+	for _, fn := range []string{"ip_claim_link", "ip_claim_admin_add"} {
 		def := h.str(`SELECT pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.pronamespace = 'ctrlz_fn'::regnamespace AND p.proname = $1`, fn)
 		for _, want := range []string{"COALESCE(te.max_ip_claims, p.max_ip_claims)", "ctrlz.plans p", "ctrlz.tenant_entitlements te"} {
 			if !strings.Contains(def, want) {

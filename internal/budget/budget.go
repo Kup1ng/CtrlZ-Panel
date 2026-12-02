@@ -345,6 +345,10 @@ func All() []Bucket {
 		// (ratelimit.LocalBudget), so Valkey down changes nothing.
 		{Layer: RateClass, Service: Tenant, Name: "claim-link-value", Source: Proof, Parts: []Part{PartLink}, Limits: perMin(30)},
 		{Layer: RateClass, Service: Tenant, Name: "claim-link-endpoint", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 20, Per: time.Hour}}},
+		// claim-link-tenant bounds the rows a tenant can write by confirmed presses whatever Endpoint it presses: a move writes a row and
+		// releases one, so a loop over its own 50 Endpoints would otherwise write 1000 rows an hour (each also marks endpoint_set and wakes the
+		// compiler). Charged beside claim-link-endpoint, by the tenant id, in the process's own bucket.
+		{Layer: RateClass, Service: Tenant, Name: "claim-link-tenant", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 60, Per: time.Hour}}},
 		// POST /feedback (P3 9.1, T-125): 20 a day per tenant from any of its sessions, so a tenant cannot fill feedback_items however many
 		// sessions it holds. Charged by the pipeline after user-write (x-ctrlz-rate-also), on the tenant of the live session.
 		{Layer: RateClass, Service: Tenant, Name: "feedback", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 20, Per: d24}}},

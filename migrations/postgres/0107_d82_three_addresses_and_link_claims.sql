@@ -228,6 +228,7 @@ CREATE CONSTRAINT TRIGGER nodes_address_role AFTER INSERT OR UPDATE OF dns_adver
 
 -- The addresses that earlier removals and edits gave up are in the audit log, which records the old ones (SC 8a.4). A value that is
 -- not an address, or a target that is not a node id, is skipped: the table is a guard and not a record to be exact about.
+-- +goose StatementBegin
 DO $$
 DECLARE
   a record;
@@ -251,6 +252,7 @@ BEGIN
   END LOOP;
 END
 $$;
+-- +goose StatementEnd
 
 -- 3. node_upstreams_no_loop also compares the free addresses ----------------------------------------
 
@@ -333,7 +335,11 @@ GRANT SELECT (free_advertised_ip) ON ctrlz.nodes TO ctrlz_auth;
 -- The tenant reads the link back (GET /endpoints/{id}/claim-link) and writes it on make and rotate, and turns auto_delete on and off.
 GRANT SELECT, UPDATE (claim_link_hash, claim_link_ct, claim_link_key, claim_link_at) ON ctrlz.endpoints TO ctrlz_tenant;
 GRANT SELECT (account_code) ON ctrlz.tenants TO ctrlz_tenant;
+-- ctrlz-admin keys status counts the Endpoints whose link was tagged under each auth_mac line (P3 7.5 Key line); the number is no secret.
+GRANT SELECT (claim_link_key) ON ctrlz.endpoints TO ctrlz_admin;
 GRANT UPDATE (auto_delete) ON ctrlz.ip_claims TO ctrlz_tenant;
+-- ip_claim_sweep deletes released rows after thirty days, so they do not pile up (a press writes one new row and releases one).
+GRANT DELETE ON ctrlz.ip_claims TO ctrlz_auth;
 -- The worker writes ip_claims through ip_claim_sweep only (D82). It keeps the read of two columns, which the pair-change notice asks
 -- (does the tenant hold a claim the nodes serve); the admin ends a claim (suspends it, or deletes a range) and never approves one.
 REVOKE ALL ON ctrlz.ip_claims FROM ctrlz_worker;
@@ -447,6 +453,10 @@ ALTER TABLE ctrlz.ip_claims ADD CONSTRAINT ip_claims_source_check
 ALTER TABLE ctrlz.ip_claims ADD CONSTRAINT ip_claims_active_proven CHECK (
   state <> 'active' OR (proven_at IS NOT NULL AND (pg_catalog.masklen(cidr) = 32 OR (source = 'admin' AND pg_catalog.masklen(cidr) >= 24))));
 
+-- Every press and every range scans the live rows that overlap an address (active and suspended), and released rows only pile up, so the
+-- scan reads an index of the live rows alone. The exclusion constraint above is on active and grace and cannot serve the suspended check.
+CREATE INDEX ip_claims_live_cidr_idx ON ctrlz.ip_claims USING gist (cidr inet_ops) WHERE state IN ('active', 'suspended');
+
 -- 11. The functions ------------------------------------------------------------------------------------
 
 SET ROLE ctrlz_auth;
@@ -533,7 +543,7 @@ BEGIN
   -- pg_catalog function that only the bootstrap can give, so the one-key form with a distinct text is used.)
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ctrlz.ip_claim_addr:' || pg_catalog.host(p_addr), 0));
   PERFORM 1 FROM ctrlz.ip_claims c
-  WHERE c.state <> 'released' AND (c.cidr && p_addr OR (c.tenant_id = v_tenant AND c.endpoint_id = p_endpoint_id))
+  WHERE c.state IN ('active', 'suspended') AND (c.cidr && p_addr OR (c.tenant_id = v_tenant AND c.endpoint_id = p_endpoint_id))
   ORDER BY c.id
   FOR UPDATE;
 
@@ -569,7 +579,7 @@ BEGIN
     IF v_limit IS NULL OR v_count >= v_limit THEN
       SELECT c.id INTO v_free FROM ctrlz.ip_claims c
       WHERE c.tenant_id = v_tenant AND c.endpoint_id = p_endpoint_id AND c.state = 'active' AND c.source <> 'admin'
-        AND (c.last_seen_at IS NULL OR c.last_seen_at < pg_catalog.now() - interval '1 hour')
+        AND (c.last_seen_at IS NULL OR c.last_seen_at < pg_catalog.now() - interval '3 hours')
       ORDER BY GREATEST(COALESCE(c.last_seen_at, '-infinity'::timestamptz), COALESCE(c.proven_at, '-infinity'::timestamptz)), c.id
       LIMIT 1;
       IF v_limit IS NULL OR v_limit <= 0 OR v_free IS NULL THEN
@@ -636,6 +646,12 @@ BEGIN
     RETURNING 1
   )
   SELECT (SELECT pg_catalog.count(*) FROM rel)::integer INTO v_n;
+  -- Released rows are only history (the notices carry the addresses), so those a month older than the cutoff go, in the same bounded batch size.
+  DELETE FROM ctrlz.ip_claims c USING (
+    SELECT d.tenant_id, d.id FROM ctrlz.ip_claims d
+    WHERE d.state = 'released' AND d.updated_at < v_cutoff - interval '30 days'
+    ORDER BY d.id LIMIT p_max_rows FOR UPDATE SKIP LOCKED
+  ) old WHERE c.tenant_id = old.tenant_id AND c.id = old.id;
   RETURN QUERY SELECT v_n;
 END
 $$;
@@ -677,7 +693,7 @@ BEGIN
   END IF;
   PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ctrlz.ip_claim_request:' || v_tenant::text, 0));
   PERFORM 1 FROM ctrlz.ip_claims c
-  WHERE c.state <> 'released' AND (c.cidr && p_cidr OR (c.tenant_id = v_tenant AND c.endpoint_id = p_endpoint_id))
+  WHERE c.state IN ('active', 'suspended') AND (c.cidr && p_cidr OR (c.tenant_id = v_tenant AND c.endpoint_id = p_endpoint_id))
   ORDER BY c.id
   FOR UPDATE;
   -- The tenant presses its link from the network before support adds the range: support cannot see who sends from it.
@@ -688,7 +704,7 @@ BEGIN
     RETURN;
   END IF;
   IF EXISTS (SELECT 1 FROM ctrlz.ip_claims c
-             WHERE c.state <> 'released' AND c.cidr && p_cidr
+             WHERE c.state IN ('active', 'suspended') AND c.cidr && p_cidr
                AND NOT (c.tenant_id = v_tenant AND c.endpoint_id = p_endpoint_id AND c.state = 'active'
                         AND pg_catalog.masklen(c.cidr) = 32 AND c.source <> 'admin')) THEN
     RETURN QUERY SELECT NULL::uuid, 'unavailable'::text;

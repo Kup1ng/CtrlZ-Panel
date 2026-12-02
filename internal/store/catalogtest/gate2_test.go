@@ -44,7 +44,7 @@ func (l *claimLab) rowLocked(id uuid.UUID) bool {
 // from the id order, which is the only way a missing ORDER BY shows.
 func (l *claimLab) insertClaim(who catalogtest.SeedIDs, id uuid.UUID, cidr, state string) {
 	l.t.Helper()
-	l.exec("INSERT INTO ctrlz.ip_claims (tenant_id, id, endpoint_id, cidr, state, source) VALUES ($1, $2, $3, $4, $5, 'manual')", who.Tenant, id, who.Endpoint, cidr, state)
+	l.exec("INSERT INTO ctrlz.ip_claims (tenant_id, id, endpoint_id, cidr, state, source, proven_at) VALUES ($1, $2, $3, $4, $5::text, 'manual', CASE WHEN $5::text = 'active' THEN now() END)", who.Tenant, id, who.Endpoint, cidr, state)
 }
 
 // newEndpoint adds a second Endpoint to the tenant, for a claim of its own.
@@ -172,17 +172,18 @@ func (l *claimLab) wantLockedInIDOrder(what string, lo, hi uuid.UUID, call func(
 }
 
 // TestRequestLocksTheTenantsRowsInIDOrder (DR8, r02 and r03): the same for the
-// lock that ip_claim_request takes on the tenant's own overlapping rows.
+// lock that ip_claim_link takes on the Endpoint's own claim rows (D82).
 func TestRequestLocksTheTenantsRowsInIDOrder(t *testing.T) {
 	l := newClaimLab(t)
 	B := l.B
 	hi := uuid.MustParse("00000000-0000-7000-8000-0000000000e2")
 	lo := uuid.MustParse("00000000-0000-7000-8000-0000000000e1")
-	l.insertClaim(B, hi, "198.51.100.145/32", "pending_proof")
-	l.insertClaim(B, lo, "198.51.100.146/32", "pending_proof")
-	l.openMode()
+	l.insertClaim(B, hi, "198.51.100.145/32", "active")
+	l.insertClaim(B, lo, "198.51.100.146/32", "active")
+	l.exec("UPDATE ctrlz.endpoints SET legacy_dns = true WHERE id = $1", B.Endpoint)
+	l.exec("UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 10 WHERE tenant_id = $1", B.Tenant)
 	l.wantLockedInIDOrder("a request over the tenant's rows", lo, hi, func() (int, chan string) {
-		return l.inBackground("tenant", B.Tenant, "SELECT outcome FROM ctrlz_fn.ip_claim_request($1, '198.51.100.144/28', 'manual')", B.Endpoint)
+		return l.inBackground("tenant", B.Tenant, "SELECT outcome FROM ctrlz_fn.ip_claim_link($1, '198.51.100.150'::inet, gen_random_uuid())", B.Endpoint)
 	})
 }
 

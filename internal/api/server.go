@@ -126,6 +126,7 @@ type Server struct {
 	bearer        *bearer.Signer         // the share and download link values (P3 spec 6.2, 7)
 	claimLinks    *claimlink.Signer      // the claim link values (P3 spec 7.5)
 	claimEndpoint *ratelimit.LocalBudget // claim-link-endpoint: 20 confirmed presses an hour for one Endpoint
+	claimTenant   *ratelimit.LocalBudget // claim-link-tenant: 60 confirmed presses an hour for one tenant
 	cat           locations.LocationCatalog
 	docs          *httpx.Validator // the schema check of a document (spec 6.2)
 	ruleCounts    ruleCountCache   // rules of a profile at a version, for GET /profiles (p2-B3-r14-1)
@@ -236,9 +237,13 @@ func build(d Deps, health httpx.Health) (http.Handler, *Server, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	claimTenant, err := ratelimit.NewLocalBudget(ratelimit.Tenant, ratelimit.ClaimLinkTenant)
+	if err != nil {
+		return nil, nil, err
+	}
 	s := &Server{
 		after: after,
-		prof:  &profiles.Env{Catalog: cat, Clock: d.Now}, ep: &endpoints.Env{Clock: d.Now, Keys: d.Keys, Catalog: cat, Bearer: br, ClaimLinks: cl, Turn: publicTurn(adm)}, bearer: br, claimLinks: cl, claimEndpoint: claimEndpoint, cat: cat, docs: docs,
+		prof:  &profiles.Env{Catalog: cat, Clock: d.Now}, ep: &endpoints.Env{Clock: d.Now, Keys: d.Keys, Catalog: cat, Bearer: br, ClaimLinks: cl, Turn: publicTurn(adm)}, bearer: br, claimLinks: cl, claimEndpoint: claimEndpoint, claimTenant: claimTenant, cat: cat, docs: docs,
 		d: d, cfg: cfg, freeDNS: newFreeDNSCache(auth.FreeDNSPublic, d.Now, d.Log), auth: auth, now: d.Now, keys: d.Keys, hasher: d.Hasher, strength: strength, strengthAnon: strengthAnon,
 		throttle: throttle.NewUser(auth, d.Keys).WithCeilingHook(throttle.CeilingLog(d.Log)).WithRefusalHook(throttle.RefusalLog(d.Log, refusals)), tickets: tickets, otp: otpSvc, markers: markers,
 		login: &login.Service{

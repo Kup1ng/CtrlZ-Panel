@@ -321,41 +321,28 @@ func TestP3Canaries(t *testing.T) {
 	f.env.AssertServerLogClean(t, canaries...)
 }
 
-// B proves an address and A, asking for it afterwards, is refused exactly as B is when A holds it: the answer names nobody, and
-// is the same bytes whoever the holder is (D35, spec 11.1).
+// A range an admin made holds its addresses against every other tenant, and the presser who meets it is refused exactly as when another
+// tenant's range holds it: the answer names nobody, and is the same bytes whoever the holder is (D35, spec 11.1; D82, where only a range
+// or a suspended claim can refuse a press, since the newest proof of a single address wins).
 func TestIPUnavailableIsTheSameWhoeverHoldsTheAddress(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A, B := f.env.A, f.env.B
+	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 100`)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 100`)
 	a := f.makeSession(A.Tenant, A.User)
 	b := f.makeSession(B.Tenant, B.User)
 	aEp, bEp := f.newEndpoint(a, "holder-a"), B.Endpoint.String()
+	aLink, bLink := f.linkOf(a, aEp), f.linkOf(b, bEp)
 
-	// hold makes the tenant's claim on the address active, proven and not idle.
-	hold := func(c *client, ep, cidr string) pClaim {
-		var claim pClaim
-		c.post("/endpoints/"+ep+"/ip-claims", map[string]any{"cidr": cidr}).want(201, "").json(&claim)
-		c.post("/endpoints/"+ep+"/ip-claims/"+claim.ID.String()+"/challenges", nil).want(201, "")
-		f.env.Exec(t, `UPDATE ctrlz.ip_proof_challenges SET observed_at = now(), observed_ip = $2, observed_protocol = 'tcp' WHERE claim_id = $1`, claim.ID, strings.TrimSuffix(cidr, "/32"))
-		c.post("/endpoints/"+ep+"/ip-claims/"+claim.ID.String()+":take", map[string]any{}).want(200, "")
-		f.env.Exec(t, `UPDATE ctrlz.ip_claims SET last_seen_at = now() WHERE id = $1`, claim.ID)
-		return claim
+	// hold gives the tenant's Endpoint an admin range, which no press moves.
+	hold := func(tenant uuid.UUID, ep, cidr string) {
+		f.env.Exec(t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source)
+			VALUES ($1, $2, $3::cidr, 'active', 'admin', now(), 'admin')`, tenant, uuid.MustParse(ep), cidr)
 	}
-	// ask is the other tenant's take, with evidence of its own from inside the address.
-	ask := func(c *client, tenant uuid.UUID, ep, cidr, label string) *resp {
-		var theirs pClaim
-		c.post("/endpoints/"+ep+"/ip-claims", map[string]any{"cidr": cidr}).want(201, "").json(&theirs)
-		if theirs.State != "pending_proof" {
-			t.Fatalf("a request over a proven claim started %s", theirs.State)
-		}
-		f.env.Exec(t, `INSERT INTO ctrlz.ip_proof_challenges (tenant_id, claim_id, label, observed_at, observed_ip, observed_protocol, expires_at)
-			VALUES ($1, $2, $3, now(), $4, 'tcp', now() + interval '10 minutes')`, tenant, theirs.ID, label, strings.TrimSuffix(cidr, "/32"))
-		return c.post("/endpoints/"+ep+"/ip-claims/"+theirs.ID.String()+":take", map[string]any{})
-	}
-	hold(a, aEp, "203.0.113.20/32")
-	fromB := ask(b, B.Tenant, bEp, "203.0.113.20/32", "bbbbbbbbbbbbbbbbbbbbbbbbbb").want(409, "ip_unavailable")
-	hold(b, bEp, "203.0.113.21/32")
-	fromA := ask(a, A.Tenant, aEp, "203.0.113.21/32", "aaaaaaaaaaaaaaaaaaaaaaaaaa").want(409, "ip_unavailable")
-
+	hold(A.Tenant, aEp, "8.8.8.0/24")
+	hold(B.Tenant, bEp, "8.8.9.0/24")
+	fromB := f.press("8.8.8.20", map[string]any{"link": bLink, "confirm": true}, nil).want(409, "ip_unavailable")
+	fromA := f.press("8.8.9.20", map[string]any{"link": aLink, "confirm": true}, nil).want(409, "ip_unavailable")
 	if !bytes.Equal(withoutRequestID(fromA.Body), withoutRequestID(fromB.Body)) {
 		t.Errorf("the refusal differs by holder: %q and %q", fromA.Body, fromB.Body)
 	}
@@ -377,9 +364,8 @@ func TestIPUnavailableIsTheSameWhoeverHoldsTheAddress(t *testing.T) {
 		Endpoints []pEndpoint `json:"endpoints"`
 	}
 	c.do("POST", "/endpoints", map[string]any{"type": f.endpointType(), "names": []string{"holder-c"}, "profile_id": C.Profile.String()}, idem("holder-c")).want(201, "").json(&cCreated)
-	hold(c, cCreated.Endpoints[0].ID.String(), "203.0.113.22/32")
-	// A label is unique in the table (ip_proof_challenges_label_key), so B's second asker evidence has a label of its own.
-	fromBViaC := ask(b, B.Tenant, bEp, "203.0.113.22/32", "bcbcbcbcbcbcbcbcbcbcbcbcbc").want(409, "ip_unavailable")
+	hold(C.Tenant, cCreated.Endpoints[0].ID.String(), "8.8.10.0/24")
+	fromBViaC := f.press("8.8.10.20", map[string]any{"link": bLink, "confirm": true}, nil).want(409, "ip_unavailable")
 	if !bytes.Equal(withoutRequestID(fromBViaC.Body), withoutRequestID(fromB.Body)) {
 		t.Errorf("B's refusal differs between the holder A and the holder C: %q and %q", fromB.Body, fromBViaC.Body)
 	}
@@ -387,18 +373,15 @@ func TestIPUnavailableIsTheSameWhoeverHoldsTheAddress(t *testing.T) {
 		if fromBViaC.H.Get(h) != fromB.H.Get(h) {
 			t.Errorf("header %s differs between the holders: %q and %q", h, fromB.H.Get(h), fromBViaC.H.Get(h))
 		}
-	}
-	if bytes.Contains(fromBViaC.Body, []byte(C.Tenant.String())) || bytes.Contains(fromBViaC.Body, []byte(A.Tenant.String())) {
-		t.Error("the refusal names a tenant")
-	}
-	for _, h := range []string{"Content-Type", "Cache-Control", "Retry-After"} {
 		if fromA.H.Get(h) != fromB.H.Get(h) {
 			t.Errorf("header %s differs by holder: %q and %q", h, fromA.H.Get(h), fromB.H.Get(h))
 		}
 	}
-	for _, tenant := range []uuid.UUID{A.Tenant, B.Tenant} {
-		if bytes.Contains(fromA.Body, []byte(tenant.String())) || bytes.Contains(fromB.Body, []byte(tenant.String())) {
-			t.Error("the refusal names a tenant")
+	for _, tenant := range []uuid.UUID{A.Tenant, B.Tenant, C.Tenant} {
+		for _, r := range []*resp{fromA, fromB, fromBViaC} {
+			if bytes.Contains(r.Body, []byte(tenant.String())) {
+				t.Error("the refusal names a tenant")
+			}
 		}
 	}
 }

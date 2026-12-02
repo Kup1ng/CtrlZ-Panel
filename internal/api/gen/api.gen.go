@@ -2455,6 +2455,7 @@ type ClaimLinkAnswer struct {
 	Address     string                  `json:"address"`
 	Legacy      *[]string               `json:"legacy,omitempty"`
 	Outcome     *ClaimLinkAnswerOutcome `json:"outcome,omitempty"`
+	Ticket      *string                 `json:"ticket,omitempty"`
 }
 
 // ClaimLinkAnswerOutcome defines model for ClaimLinkAnswer.Outcome.
@@ -2464,6 +2465,9 @@ type ClaimLinkAnswerOutcome string
 type ClaimLinkPress struct {
 	Confirm *ClaimLinkPressConfirm `json:"confirm,omitempty"`
 	Link    string                 `json:"link"`
+
+	// Ticket The ticket the first press answered. A browser (a request with Sec-Fetch-Site or Origin) is believed on `confirm` only with a ticket at least 1.5 seconds old; the same press without one answers like the first.
+	Ticket *string `json:"ticket,omitempty"`
 }
 
 // ClaimLinkPressConfirm defines model for ClaimLinkPress.Confirm.
@@ -3180,6 +3184,8 @@ type Me struct {
 		TotpEnabled           bool       `json:"totp_enabled"`
 	} `json:"security"`
 	Tenant struct {
+		// AccountCode The six characters the claim link page shows (P3 7.5): the person compares them with this.
+		AccountCode   string             `json:"account_code"`
 		HomeCountries []string           `json:"home_countries"`
 		Id            openapi_types.UUID `json:"id"`
 		Status        MeTenantStatus     `json:"status"`

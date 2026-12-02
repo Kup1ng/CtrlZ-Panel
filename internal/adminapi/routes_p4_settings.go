@@ -17,6 +17,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/nodeadmin"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
 )
 
 // The overview, the free DNS counters and the free DNS and domain settings (p4-nodes 9.2, 10.4; Plan T-339, T-556).
@@ -227,6 +228,21 @@ func (s *Server) PutFreeDnsSettings(ctx context.Context, req gen.PutFreeDnsSetti
 		out = cur
 		if cur.Enabled == b.Enabled && cur.QPS == b.Qps {
 			return nil
+		}
+		if b.Enabled {
+			// Free DNS is served on its own address by a node that runs the D82 build; a node from before it keeps the free path on DNS_IP,
+			// where a claim can identify a free user (SC 5.2b, Mixed versions). A missing or unparsable version counts as below.
+			nodes, err := g.ActiveNodeVersions()
+			if err != nil {
+				return err
+			}
+			if old := outdatedNodes(nodes); len(old) > 0 {
+				fields := make([]httpx.FieldError, len(old))
+				for i, n := range old {
+					fields[i] = httpx.FieldError{Name: "nodes/" + n.ID.String(), Code: "outdated"}
+				}
+				return httpx.New(http.StatusConflict, httpx.CodeNodesOutdated).WithFields(fields...)
+			}
 		}
 		if err := g.FreeDNSSet(b.Enabled, b.Qps); err != nil {
 			return err
@@ -497,4 +513,15 @@ func (s *Server) PutDomainSettings(ctx context.Context, req gen.PutDomainSetting
 		return nil, err
 	}
 	return gen.PutDomainSettings200JSONResponse(out), nil
+}
+
+// outdatedNodes are the nodes whose last reported version is below the first release that serves free DNS on its own address.
+func outdatedNodes(nodes []store.NodeVersion) []store.NodeVersion {
+	var out []store.NodeVersion
+	for _, n := range nodes {
+		if !wire.NodeVersionAtLeast(n.Version, wire.MinFreeIPNodeVersion) {
+			out = append(out, n)
+		}
+	}
+	return out
 }

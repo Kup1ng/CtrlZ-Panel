@@ -322,39 +322,6 @@ func (g GlobalTx) NodeRemovedAudited(id uuid.UUID) (bool, error) {
 	return ok, sanitize(err)
 }
 
-// TakenClaim is a claim that was proven on a challenge a node observed (4.5).
-type TakenClaim struct {
-	TenantID   uuid.UUID
-	EndpointID uuid.UUID
-	ClaimID    uuid.UUID
-	CIDR       netip.Prefix
-	ConsumedAt time.Time
-}
-
-const qNodeTakenClaims = `SELECT tenant_id, endpoint_id, claim_id, cidr, consumed_at FROM ctrlz_fn.node_taken_claims($1, $2)
-WHERE ($4::timestamptz IS NULL OR consumed_at <= $4) ORDER BY consumed_at DESC, claim_id LIMIT $3`
-
-// NodeTakenClaims lists the claims taken on the observations of a node since a Unix time and, when until is not
-// nil, no later than it (inclusive, so a page that ends inside one instant is read again from there), newest first,
-// up to limit. The definer function is the only door to another tenant's claim rows that the admin has (it returns
-// ids and the claimed prefix, nothing of the tenant's profile or log).
-func (g GlobalTx) NodeTakenClaims(node uuid.UUID, sinceUnix int64, until *time.Time, limit int) ([]TakenClaim, error) {
-	rows, err := g.tx.Query(g.ctx, qNodeTakenClaims, node, sinceUnix, int32(limit), until)
-	if err != nil {
-		return nil, sanitize(err)
-	}
-	defer rows.Close()
-	var out []TakenClaim
-	for rows.Next() {
-		var c TakenClaim
-		if err := rows.Scan(&c.TenantID, &c.EndpointID, &c.ClaimID, scanPrefix(&c.CIDR), &c.ConsumedAt); err != nil {
-			return nil, sanitize(err)
-		}
-		out = append(out, c)
-	}
-	return out, sanitize(rows.Err())
-}
-
 const qNodeRevokedProgress = `SELECT progress FROM ctrlz.admin_jobs
 WHERE kind = 'node_revoked' AND params->'node_ids' @> to_jsonb($1::text) ORDER BY id DESC LIMIT 20`
 
@@ -430,6 +397,34 @@ func (g GlobalTx) NodeAddressesHeld() ([]netip.Addr, error) {
 				out = append(out, p.Unmap())
 			}
 		}
+	}
+	return out, sanitize(rows.Err())
+}
+
+// NodeVersion is an active node and the node_version of its last Heartbeat ("" when it has sent none).
+type NodeVersion struct {
+	ID      uuid.UUID
+	Name    string
+	Version string
+}
+
+const qActiveNodeVersions = `SELECT id, name, COALESCE(version_info ->> 'node_version', '') FROM ctrlz.nodes WHERE status = 'active' ORDER BY slot, id`
+
+// ActiveNodeVersions lists the active nodes with the node_version of their last Heartbeat, for the gate of the free DNS switch (SC 5.2b,
+// Mixed versions). Read in the transaction that writes the switch, after the settings row is locked.
+func (g GlobalTx) ActiveNodeVersions() ([]NodeVersion, error) {
+	rows, err := g.tx.Query(g.ctx, qActiveNodeVersions)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []NodeVersion
+	for rows.Next() {
+		var n NodeVersion
+		if err := rows.Scan(&n.ID, &n.Name, &n.Version); err != nil {
+			return nil, sanitize(err)
+		}
+		out = append(out, n)
 	}
 	return out, sanitize(rows.Err())
 }

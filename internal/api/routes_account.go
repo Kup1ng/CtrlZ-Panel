@@ -53,6 +53,10 @@ func (s *Server) buildMe(tx store.Tx, user uuid.UUID) (gen.Me, error) {
 	if err != nil {
 		return m, err
 	}
+	code, err := tx.AccountCode()
+	if err != nil {
+		return m, err
+	}
 
 	m.User.Id, m.User.PhoneMasked, m.User.PhoneVerified = u.ID, phone.Mask(u.Phone), u.PhoneVerifiedAt != nil
 	m.User.Locale, m.User.Theme = gen.MeUserLocale(u.Locale), gen.MeUserTheme(u.Theme)
@@ -75,6 +79,7 @@ func (s *Server) buildMe(tx store.Tx, user uuid.UUID) (gen.Me, error) {
 	m.Security.PasskeyReviewRequired = u.PasskeyReviewAt != nil
 
 	m.Tenant.Id, m.Tenant.Status = tx.TenantID(), gen.MeTenantStatus(status)
+	m.Tenant.AccountCode = code
 	m.Tenant.HomeCountries = home
 	if m.Tenant.HomeCountries == nil {
 		m.Tenant.HomeCountries = []string{}

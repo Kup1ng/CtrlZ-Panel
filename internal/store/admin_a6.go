@@ -194,3 +194,26 @@ func (g GlobalTx) SMSGatewayByProvider(provider string) (id uuid.UUID, configure
 	}
 	return id, configured, true, nil
 }
+
+const qClaimLinkKeyCounts = `SELECT claim_link_key, count(*) FROM ctrlz.endpoints WHERE claim_link_key IS NOT NULL GROUP BY claim_link_key ORDER BY claim_link_key`
+
+// ClaimLinkKeyCounts counts, per auth_mac line number, the Endpoints whose claim link was tagged under that line (P3 7.5 Key line). The
+// admin role reads the number and nothing else of the link; `keys status auth_mac` prints it, so an operator sees what removing a line
+// ends before they do it.
+func (g GlobalTx) ClaimLinkKeyCounts() (map[uint16]int, error) {
+	rows, err := g.tx.Query(g.ctx, qClaimLinkKeyCounts)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	out := map[uint16]int{}
+	for rows.Next() {
+		var n int16
+		var c int
+		if err := rows.Scan(&n, &c); err != nil {
+			return nil, sanitize(err)
+		}
+		out[uint16(n)] = c
+	}
+	return out, sanitize(rows.Err())
+}

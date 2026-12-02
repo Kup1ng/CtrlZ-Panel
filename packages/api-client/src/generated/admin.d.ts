@@ -1052,7 +1052,9 @@ export interface paths {
         /**
          * Switch free DNS on or off and set its rate (p4-nodes 9.2, T-556)
          * @description The compiler sees the change by the version the database moves on every write. A `qps` of 0 or above the ceiling
-         *     of T-374 (2000 until it is measured) is `qps_out_of_range`. Errors: `qps_out_of_range`, `totp_fresh_required`.
+         *     of T-374 (2000 until it is measured) is `qps_out_of_range`. Turning it on is `409 nodes_outdated` while an active node reports a
+         *     version below the first release that serves free DNS on its own address (SC 5.2b, Mixed versions); `fields` name the nodes.
+         *     Errors: `qps_out_of_range`, `nodes_outdated`, `totp_fresh_required`.
          */
         put: operations["putFreeDnsSettings"];
         post?: never;

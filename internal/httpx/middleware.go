@@ -580,3 +580,11 @@ type linkDeadMark struct {
 	set *deadSet
 	key string
 }
+
+// FromBrowser says whether the request carries a header that only a browser adds (Sec-Fetch-Site, or Origin on a POST). A script such as
+// curl on a router sends neither. The claim route reads it to ask a browser for the proof of a pause between its two presses (P3 7.5)
+// and not a script.
+func FromBrowser(ctx context.Context) bool {
+	h, _ := ctx.Value(keyReqHeader).(http.Header)
+	return h.Get("Sec-Fetch-Site") != "" || h.Get("Origin") != ""
+}

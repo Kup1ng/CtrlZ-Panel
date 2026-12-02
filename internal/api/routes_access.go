@@ -11,6 +11,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/api/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/claimlink"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/endpoints"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -254,8 +255,12 @@ func (s *Server) claimLinkOut(l endpoints.LinkOut) gen.ClaimLink {
 	if !l.Has() {
 		return gen.ClaimLink{}
 	}
-	u := s.claimLinkURL(l.Value.Reveal())
 	at := l.CreatedAt
+	if s.d.ClaimHost == "" {
+		// No claim host, no URL: a link on the panel host would be a name the route does not answer on.
+		return gen.ClaimLink{CreatedAt: &at}
+	}
+	u := s.claimLinkURL(l.Value.Reveal())
 	return gen.ClaimLink{Url: &u, CreatedAt: &at}
 }
 
@@ -278,14 +283,11 @@ func (s *Server) RotateClaimLink(ctx context.Context, req gen.RotateClaimLinkReq
 	if err != nil {
 		return nil, err
 	}
-	l, err := s.ep.RotateClaimLink(ctx, s.d.Store, pr.TenantID, epWrite(), uuid.UUID(req.Id))
+	l, err := s.ep.RotateClaimLink(ctx, s.d.Store, pr.TenantID, epWrite(), uuid.UUID(req.Id), func(tx store.Tx) error {
+		return audit.Tenant(tx, pr.UserID, httpx.ClientIPFrom(ctx), audit.ClaimLinkRotate{EndpointID: uuid.UUID(req.Id)})
+	})
 	if err != nil {
 		return nil, profileError(err)
-	}
-	if err := s.writeTx(ctx, pr.TenantID, func(tx store.Tx) error {
-		return audit.Tenant(tx, pr.UserID, httpx.ClientIPFrom(ctx), audit.ClaimLinkRotate{EndpointID: uuid.UUID(req.Id)})
-	}); err != nil {
-		return nil, err
 	}
 	return gen.RotateClaimLink200JSONResponse(s.claimLinkOut(l)), nil
 }
@@ -294,6 +296,10 @@ func (s *Server) RotateClaimLink(ctx context.Context, req gen.RotateClaimLinkReq
 // headers (httpx.ClaimGate), screened the tag and charged claim-link-value on the value's hash (linkKey). What is left is the source,
 // the lookup, and the two presses.
 func (s *Server) PressClaimLink(ctx context.Context, req gen.PressClaimLinkRequestObject) (gen.PressClaimLinkResponseObject, error) {
+	if s.d.ClaimHost == "" {
+		// No claim host: the route is not served, so the panel host never answers a press without the checks of the claim gate.
+		return nil, httpx.NotFound()
+	}
 	if req.Body == nil {
 		return nil, httpx.NotFound()
 	}
@@ -323,12 +329,30 @@ func (s *Server) PressClaimLink(ctx context.Context, req gen.PressClaimLinkReque
 	if info.TenantStatus != "active" {
 		return nil, httpx.NotFound()
 	}
-	if req.Body.Confirm == nil || !*req.Body.Confirm {
-		// The first press writes nothing: the account code and the address, for the page to show before the second.
-		return gen.PressClaimLink200JSONResponse{AccountCode: &info.AccountCode, Address: src.String()}, nil
+	confirm := req.Body.Confirm != nil && bool(*req.Body.Confirm)
+	if confirm && httpx.FromBrowser(ctx) {
+		// A browser is believed on a confirmation only after a pause since a first press of this link from this address: a double click on a
+		// link a stranger sent would otherwise confirm before the account code could be compared (P3 7.5 Two presses). A confirmation
+		// that is too early, or has no ticket, is answered as a first press, which writes nothing.
+		confirm = false
+		if req.Body.Ticket != nil {
+			age, genuine := s.claimLinks.PressTicketAge(*req.Body.Ticket, canonical, src, s.now())
+			confirm = genuine && age >= claimlink.PressMinAge && age <= claimlink.PressMaxAge
+		}
+	}
+	if !confirm {
+		// The first press writes nothing: the account code and the address, for the page to show before the second, and the ticket the
+		// second hands back.
+		tk := s.claimLinks.PressTicket(canonical, src, s.now())
+		return gen.PressClaimLink200JSONResponse{AccountCode: &info.AccountCode, Address: src.String(), Ticket: &tk}, nil
 	}
 	// Step 7: how fast a leaked link, or two accounts behind one address, can move the claims of one Endpoint.
 	if ok, err := s.claimEndpoint.AllowKey(ctx, info.EndpointID.String()); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, httpx.New(http.StatusTooManyRequests, httpx.CodeRateLimited).WithRetry(time.Minute)
+	}
+	if ok, err := s.claimTenant.Allow(ctx, info.TenantID); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, httpx.New(http.StatusTooManyRequests, httpx.CodeRateLimited).WithRetry(time.Minute)

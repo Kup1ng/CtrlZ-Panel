@@ -25,6 +25,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"log/slog"
+	"math"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -461,6 +462,7 @@ func resolveHealthy(h *hubv1.Heartbeat) bool {
 
 func (ss *session) beat(h *hubv1.Heartbeat) {
 	ss.s.cfg.Trackers.Take(ss.node, h)
+	ss.recheckFree(h)
 	ss.s.cfg.Roll.Heartbeat(ss.node, rollout.Health{ResolveHealthy: resolveHealthy(h), Quarantined: int(h.Quarantined)})
 	ss.reported.Store(h.NodeConfigVersion)
 	select {
@@ -637,4 +639,17 @@ func (ss *session) configPass(ctx context.Context, now time.Time) {
 			ss.certs[zone] = b.ID
 		}
 	}
+}
+
+// recheckFree is the version re-check of SC 5.2b. While free DNS is on, a Heartbeat that reports a node_version below the first
+// release that serves free DNS on its own address (missing and unparsable count as below) gets this node, on this stream and ahead of
+// everything queued, FreeDnsOff with the largest version, which every binary since D55 obeys by raising its off floor for the rest of
+// its run. It runs in the reader before the stream's first ServerTime can be sent (run waits for the first Heartbeat), so a restarted
+// old binary never reaches the catch-up condition with its floor at 0. The alert is the telemetry's (hubtel).
+func (ss *session) recheckFree(h *hubv1.Heartbeat) {
+	on, ok := ss.s.cfg.Free.(interface{ FreeOn() bool })
+	if !ok || !on.FreeOn() || wire.NodeVersionAtLeast(h.NodeVersion, wire.MinFreeIPNodeVersion) {
+		return
+	}
+	ss.freeOff(math.MaxUint64)
 }

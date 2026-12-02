@@ -116,6 +116,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	if d.Stores.Tel != nil {
 		h.tel = hubtel.New(hubtel.Config{
 			Trackers: tr, Store: d.Stores.Tel, Outside: d.Stores.Outside, Directory: dir, Now: d.Now, Log: d.Log,
+			FreeOn: func() bool { return h.feed != nil && h.feed.FreeOn() },
 		})
 		if intake == nil {
 			intake = h.tel

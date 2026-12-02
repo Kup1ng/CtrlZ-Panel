@@ -19,7 +19,7 @@ func TestClaimGateJudgesTheClaimRouteAndNothingElse(t *testing.T) {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached += name + ","; h.ServeHTTP(w, r) })
 		}
 	}
-	gate := httpx.ClaimGate(httpx.StaticHost("verify.example.org"), true, mark("hostcheck"), mark("csrf"))(next)
+	gate := httpx.ClaimGate("/api/v1", httpx.StaticHost("verify.example.org"), true, mark("hostcheck"), mark("csrf"))(next)
 	do := func(method, path, host string, hdr map[string]string) (int, string) {
 		reached = ""
 		r := httptest.NewRequest(method, "https://"+host+path, strings.NewReader("{}"))
@@ -73,5 +73,53 @@ func TestClaimGateJudgesTheClaimRouteAndNothingElse(t *testing.T) {
 	// Every other route meets the host check first, with the claim host or without.
 	if code, got := do("POST", "/api/v1/auth/login", "verify.example.org", ok); !strings.HasPrefix(got, "hostcheck,") {
 		t.Errorf("another route on the claim host: %d %q", code, got)
+	}
+}
+
+// With no claim host configured the claim route answers the one 404 on every host, and reaches neither the host check nor the handler:
+// served on the panel host it would have none of the transport and cross-site checks (A-r1-2).
+func TestClaimGateWithNoClaimHostRefusesTheRoute(t *testing.T) {
+	reached := false
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached = true })
+	pass := func(h http.Handler) http.Handler { return h }
+	gate := httpx.ClaimGate("/api/v1", nil, true, pass, pass)(next)
+	for _, host := range []string{"panel.example.org", "verify.example.org"} {
+		r := httptest.NewRequest("POST", "https://"+host+"/api/v1"+httpx.ClaimPath, strings.NewReader("{}"))
+		r.Host = host
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-Ctrlz-Proto", "HTTP/3.0")
+		w := httptest.NewRecorder()
+		gate.ServeHTTP(w, r)
+		if w.Code != 404 || reached {
+			t.Errorf("%s: %d, handler reached %v, want the 404", host, w.Code, reached)
+		}
+	}
+	// Another route is untouched.
+	r := httptest.NewRequest("POST", "https://panel.example.org/api/v1/auth/login", strings.NewReader("{}"))
+	w := httptest.NewRecorder()
+	gate.ServeHTTP(w, r)
+	if !reached {
+		t.Error("another route did not reach the normal chain")
+	}
+}
+
+// The path is compared whole and escaped: a request whose decoded path ends in the claim path, with an encoded slash in a parameter, is
+// another operation and takes the normal chain (A-r1-14).
+func TestClaimGateMatchesTheEscapedPath(t *testing.T) {
+	hit := ""
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit += "handler" })
+	host := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit += "hostcheck,"; h.ServeHTTP(w, r) })
+	}
+	pass := func(h http.Handler) http.Handler { return h }
+	gate := httpx.ClaimGate("/api/v1", httpx.StaticHost("verify.example.org"), true, host, pass)(next)
+	for _, p := range []string{"/api/v1/things/public%2Fclaim-link", "/api/v1/public/claim-link/", "/x/api/v1/public/claim-link"} {
+		hit = ""
+		r := httptest.NewRequest("POST", "https://panel.example.org"+p, strings.NewReader("{}"))
+		r.Host = "panel.example.org"
+		gate.ServeHTTP(httptest.NewRecorder(), r)
+		if !strings.HasPrefix(hit, "hostcheck,") {
+			t.Errorf("%s took the claim branch: %q", p, hit)
+		}
 	}
 }

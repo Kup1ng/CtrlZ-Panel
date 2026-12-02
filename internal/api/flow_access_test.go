@@ -1,7 +1,11 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,12 +33,7 @@ type pClaim struct {
 	Cidr       string    `json:"cidr"`
 	State      string    `json:"state"`
 	Source     string    `json:"source"`
-	Proven     bool      `json:"proven"`
-	NeedsAdmin bool      `json:"needs_admin"`
-	Challenge  *struct {
-		Label    string `json:"label"`
-		Observed bool   `json:"observed"`
-	} `json:"challenge"`
+	AutoDelete bool      `json:"auto_delete"`
 }
 
 func (f *frig) newEndpoint(a *client, name string) string {
@@ -175,123 +174,260 @@ func TestDdnsHostFlow(t *testing.T) {
 	b.post(base, map[string]any{"hostname": "x.example.org"}).want(404, "not_found")
 }
 
+// claimHostName is the claim host of the rig (CTRLZ_CLAIM_HOST): the name the claim route answers on and no other.
+const claimHostName = "verify.example.test"
+
+// press sends one POST /public/claim-link to the claim host as a request from ip, with the transport header Caddy sets. hdr adds or
+// replaces headers (a browser adds Origin and Sec-Fetch-Site).
+func (f *frig) press(ip string, body map[string]any, hdr map[string]string) *resp {
+	f.t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/api/v1/public/claim-link", bytes.NewReader(raw))
+	req.Host = claimHostName
+	req.Header.Set("X-Forwarded-For", ip)
+	req.Header.Set("User-Agent", "flow-test")
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Ctrlz-Proto", "HTTP/2.0")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, req)
+	return &resp{t: f.t, Code: w.Code, Body: w.Body.Bytes(), H: w.Header()}
+}
+
+// browserHdr is what a page of the claim host adds to its request.
+var browserHdr = map[string]string{"Origin": "https://" + claimHostName, "Sec-Fetch-Site": "same-origin"}
+
+type pPress struct {
+	AccountCode string   `json:"account_code"`
+	Address     string   `json:"address"`
+	Ticket      string   `json:"ticket"`
+	Outcome     string   `json:"outcome"`
+	Legacy      []string `json:"legacy"`
+}
+
+type pLink struct {
+	URL       *string `json:"url"`
+	CreatedAt *string `json:"created_at"`
+}
+
+// linkOf makes the Endpoint's claim link as the owner would and returns its value (the last segment of the URL). Plain DNS is set on by
+// SQL: the route that turns it on has its own tests.
+func (f *frig) linkOf(c *client, ep string) string {
+	f.t.Helper()
+	f.env.Exec(f.t, `UPDATE ctrlz.endpoints SET legacy_dns = true WHERE id = $1`, uuid.MustParse(ep))
+	var l pLink
+	c.post("/endpoints/"+ep+"/claim-link:rotate", map[string]any{}).want(200, "").json(&l)
+	if l.URL == nil || !strings.HasPrefix(*l.URL, "https://"+claimHostName+"/c/") || l.CreatedAt == nil {
+		f.t.Fatalf("the link %+v is not on the claim host", l)
+	}
+	return strings.TrimPrefix(*l.URL, "https://"+claimHostName+"/c/")
+}
+
+// The claims of an Endpoint by link, end to end (docs/specs/p3-endpoints.md 4.6, 7.5; D82): the two presses, the newest proof of an
+// address wins across tenants, the list, the toggle, the delete, the rotation, and what another tenant cannot reach.
 func TestClaimFlow(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A, B := f.env.A, f.env.B
+	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 100`)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 100`)
 	a := f.makeSession(A.Tenant, A.User)
 	b := f.makeSession(B.Tenant, B.User)
 	ep := f.newEndpoint(a, "claims")
+	bEp := B.Endpoint.String()
 	base := "/endpoints/" + ep + "/ip-claims"
+	aLink, bLink := f.linkOf(a, ep), f.linkOf(b, bEp)
 
-	var c pClaim
-	a.post(base, map[string]any{"cidr": "203.0.113.7"}).want(201, "").json(&c)
-	if c.State != "active" || c.Proven || c.Cidr != "203.0.113.7/32" || c.Source != "manual" || c.NeedsAdmin {
-		t.Fatalf("claim %+v", c)
+	// GET returns the same value; B cannot read, rotate or list A's.
+	var got pLink
+	a.get("/endpoints/"+ep+"/claim-link").want(200, "").json(&got)
+	if got.URL == nil || !strings.HasSuffix(*got.URL, aLink) {
+		t.Errorf("GET claim-link: %+v", got)
 	}
-	// Each refusal of the table in 4.3 that needs no evidence.
-	a.post(base, map[string]any{"cidr": "203.0.113.7"}).want(422, "validation_failed")
-	a.post(base, map[string]any{"cidr": "10.1.2.3"}).want(422, "validation_failed")
-	a.post(base, map[string]any{"cidr": "2001:db8::/64"}).want(422, "validation_failed")
-	a.post(base, map[string]any{}).want(422, "validation_failed")
-	a.post(base, map[string]any{"cidr": "203.0.115.1", "use_my_address": true}).want(422, "validation_failed")
-	a.post(base, map[string]any{"cidr": "203.0.115.3/24"}).want(422, "validation_failed")
-	// The address the panel saw is a /32 with source browser (4.2).
-	var mine pClaim
-	a.post(base, map[string]any{"use_my_address": true}).want(201, "").json(&mine)
-	if mine.Cidr != a.ip+"/32" || mine.Source != "browser" {
-		t.Errorf("use my address: %+v", mine)
-	}
+	b.get("/endpoints/"+ep+"/claim-link").want(404, "not_found")
+	b.post("/endpoints/"+ep+"/claim-link:rotate", map[string]any{}).want(404, "not_found")
+	b.get(base).want(404, "not_found")
 
-	// The proof dialog: a challenge with the values to prove with, the live one shows on the list, a take with no evidence is a
-	// 200 that says so, and a take the hub's evidence backs proves the claim.
-	var ch struct {
-		ID       uuid.UUID `json:"id"`
-		Label    string    `json:"label"`
-		Commands struct {
-			Ready  bool   `json:"ready"`
-			Reason string `json:"reason"`
-		} `json:"commands"`
+	// The first press writes nothing and answers the account code of the owner (the one /me shows) and the address the service saw.
+	if a.me().Tenant.AccountCode == "" || a.me().Tenant.AccountCode == b.me().Tenant.AccountCode {
+		t.Fatalf("account codes: %q and %q", a.me().Tenant.AccountCode, b.me().Tenant.AccountCode)
 	}
-	a.post(base+"/"+c.ID.String()+"/challenges", nil).want(201, "").json(&ch)
-	if len(ch.Label) != 26 || ch.Commands.Ready || ch.Commands.Reason != "zone_missing" {
-		t.Errorf("challenge %+v", ch)
+	var first pPress
+	f.press(a.ip, map[string]any{"link": aLink}, nil).want(200, "").json(&first)
+	if first.AccountCode != a.me().Tenant.AccountCode || first.Address != a.ip || first.Outcome != "" || first.Ticket == "" {
+		t.Fatalf("first press %+v", first)
 	}
 	var list struct {
 		Claims []pClaim `json:"claims"`
 	}
 	a.get(base).want(200, "").json(&list)
-	live := false
-	for _, x := range list.Claims {
-		if x.ID == c.ID && x.Challenge != nil && x.Challenge.Label == ch.Label && !x.Challenge.Observed {
-			live = true
+	if len(list.Claims) != 0 {
+		t.Fatalf("the first press wrote: %+v", list.Claims)
+	}
+	// A value this service never made is the one 404; a malformed one is refused by the schema.
+	f.press(a.ip, map[string]any{"link": strings.Repeat("a", 26)}, nil).want(404, "not_found")
+	f.press(a.ip, map[string]any{"link": "short"}, nil).want(400, "")
+
+	// A script confirms with no ticket (and in upper case, as a phone's keyboard may write it): linked, with the two Legacy DNS addresses.
+	var done pPress
+	f.press(a.ip, map[string]any{"link": strings.ToUpper(aLink), "confirm": true}, nil).want(200, "").json(&done)
+	if done.Outcome != "linked" || done.Address != a.ip || len(done.Legacy) != 2 {
+		t.Fatalf("confirmed press %+v", done)
+	}
+	f.press(a.ip, map[string]any{"link": aLink, "confirm": true}, nil).want(200, "").json(&done)
+	if done.Outcome != "already_linked" {
+		t.Errorf("a second press from the same address: %+v", done)
+	}
+	a.get(base).want(200, "").json(&list)
+	if len(list.Claims) != 1 || list.Claims[0].Cidr != a.ip+"/32" || list.Claims[0].Source != "link" || list.Claims[0].AutoDelete {
+		t.Fatalf("list %+v", list.Claims)
+	}
+	claim := list.Claims[0]
+
+	// A browser confirms only after a pause since its first press: a double click (no ticket, or a ticket made a moment ago) is answered
+	// as a first press and writes nothing; a ticket 2 s old is believed; a ticket of another link or source is not.
+	ip2 := "198.51.77.9"
+	var p pPress
+	f.press(ip2, map[string]any{"link": aLink, "confirm": true}, browserHdr).want(200, "").json(&p)
+	if p.Outcome != "" || p.Ticket == "" {
+		t.Fatalf("a browser confirm with no ticket: %+v", p)
+	}
+	tk := p.Ticket
+	f.press(ip2, map[string]any{"link": aLink, "confirm": true, "ticket": tk}, browserHdr).want(200, "").json(&p)
+	if p.Outcome != "" {
+		t.Errorf("a ticket made a moment ago: %+v", p)
+	}
+	f.ck.add(2 * time.Second)
+	f.press("198.51.78.9", map[string]any{"link": aLink, "confirm": true, "ticket": tk}, browserHdr).want(200, "").json(&p)
+	if p.Outcome != "" {
+		t.Errorf("a ticket of another source: %+v", p)
+	}
+	f.press(ip2, map[string]any{"link": bLink, "confirm": true, "ticket": tk}, browserHdr).want(200, "").json(&p)
+	if p.Outcome != "" {
+		t.Errorf("a ticket of another link: %+v", p)
+	}
+	a.get(base).want(200, "").json(&list)
+	if len(list.Claims) != 1 {
+		t.Fatalf("a refused browser confirm wrote: %+v", list.Claims)
+	}
+	f.press(ip2, map[string]any{"link": aLink, "confirm": true, "ticket": tk}, browserHdr).want(200, "").json(&p)
+	if p.Outcome != "linked" || p.Address != ip2 {
+		t.Fatalf("a ticket two seconds old: %+v", p)
+	}
+
+	// The newest proof wins across tenants: B presses from A's address, and A's claim is gone from A's list and in B's.
+	f.press(a.ip, map[string]any{"link": bLink, "confirm": true}, nil).want(200, "").json(&p)
+	if p.Outcome != "linked" {
+		t.Fatalf("B's press: %+v", p)
+	}
+	a.get(base).want(200, "").json(&list)
+	for _, c := range list.Claims {
+		if c.Cidr == a.ip+"/32" {
+			t.Errorf("A still lists the address B took: %+v", c)
 		}
 	}
-	if !live || len(list.Claims) != 2 {
-		t.Errorf("list %+v", list.Claims)
+	var bl struct {
+		Claims []pClaim `json:"claims"`
 	}
-	var tk struct {
-		Claim   pClaim `json:"claim"`
-		Outcome string `json:"outcome"`
+	b.get("/endpoints/"+bEp+"/ip-claims").want(200, "").json(&bl)
+	if len(bl.Claims) != 1 || bl.Claims[0].Cidr != a.ip+"/32" {
+		t.Errorf("B's list %+v", bl.Claims)
 	}
-	a.post(base+"/"+c.ID.String()+":take", map[string]any{}).want(200, "").json(&tk)
-	if tk.Outcome != "no_proof" || tk.Claim.Proven {
-		t.Errorf("take without evidence %+v", tk)
+	// The claim A lost is not A's to toggle, and B reaches none of A's rows by any path.
+	a.do("PATCH", base+"/"+claim.ID.String(), map[string]any{"auto_delete": true}).want(404, "not_found")
+	a.get(base).want(200, "").json(&list)
+	if len(list.Claims) != 1 {
+		t.Fatalf("A's list %+v", list.Claims)
 	}
-	f.env.Exec(t, `UPDATE ctrlz.ip_proof_challenges SET observed_at = now(), observed_ip = '203.0.113.7', observed_protocol = 'tcp' WHERE claim_id = $1`, c.ID)
-	a.post(base+"/"+c.ID.String()+":take", map[string]any{}).want(200, "").json(&tk)
-	if tk.Claim.State != "active" || !tk.Claim.Proven {
-		t.Errorf("take with evidence %+v", tk)
+	own := list.Claims[0]
+	b.do("PATCH", base+"/"+own.ID.String(), map[string]any{"auto_delete": true}).want(404, "not_found")
+	b.post(base+"/"+own.ID.String()+":release", map[string]any{}).want(404, "not_found")
+	b.post("/endpoints/"+bEp+"/ip-claims/"+own.ID.String()+":release", map[string]any{}).want(404, "not_found")
+
+	// The toggle: on, then off; a body of another shape is refused.
+	var toggled pClaim
+	a.do("PATCH", base+"/"+own.ID.String(), map[string]any{"auto_delete": true}).want(200, "").json(&toggled)
+	if !toggled.AutoDelete || toggled.ID != own.ID {
+		t.Errorf("toggle on: %+v", toggled)
+	}
+	a.do("PATCH", base+"/"+own.ID.String(), map[string]any{"auto_delete": false}).want(200, "").json(&toggled)
+	if toggled.AutoDelete {
+		t.Errorf("toggle off: %+v", toggled)
+	}
+	a.do("PATCH", base+"/"+own.ID.String(), map[string]any{"auto_delete": "yes"}).want(400, "")
+
+	// Delete: 204, then 404. A suspended claim is not deleted by its tenant, and nobody presses over it.
+	a.post(base+"/"+own.ID.String()+":release", map[string]any{}).want(204, "")
+	a.post(base+"/"+own.ID.String()+":release", map[string]any{}).want(404, "not_found")
+	f.press("198.51.79.9", map[string]any{"link": aLink, "confirm": true}, nil).want(200, "")
+	f.env.Exec(t, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE endpoint_id = $1 AND state = 'active'`, uuid.MustParse(ep))
+	a.get(base).want(200, "").json(&list)
+	if len(list.Claims) == 0 {
+		t.Fatal("no suspended claim listed")
+	}
+	a.post(base+"/"+list.Claims[0].ID.String()+":release", map[string]any{}).want(409, "ip_suspended")
+	f.press("198.51.79.9", map[string]any{"link": bLink, "confirm": true}, nil).want(409, "ip_suspended")
+
+	// A New link ends the old value at once, and the claims stay.
+	oldLink := aLink
+	aLink = f.linkOf(a, ep)
+	if aLink == oldLink {
+		t.Fatal("rotate returned the same value")
+	}
+	f.press(a.ip, map[string]any{"link": oldLink}, nil).want(404, "not_found")
+	f.press(a.ip, map[string]any{"link": aLink}, nil).want(200, "")
+	var after struct {
+		Claims []pClaim `json:"claims"`
+	}
+	a.get(base).want(200, "").json(&after)
+	if len(after.Claims) != len(list.Claims) {
+		t.Errorf("the rotation changed the claims: %d then %d", len(list.Claims), len(after.Claims))
 	}
 
-	// Another tenant: 404 on the Endpoint and the claim, and a request for a taken address waits for proof.
-	b.get(base).want(404, "not_found")
-	b.post(base+"/"+c.ID.String()+"/challenges", nil).want(404, "not_found")
-	b.post(base+"/"+c.ID.String()+":release", map[string]any{}).want(404, "not_found")
-	bEp := f.env.B.Endpoint.String()
-	b.post("/endpoints/"+bEp+"/ip-claims/"+c.ID.String()+":take", map[string]any{}).want(404, "not_found")
-	var theirs pClaim
-	b.post("/endpoints/"+bEp+"/ip-claims", map[string]any{"cidr": "203.0.113.7"}).want(201, "").json(&theirs)
-	if theirs.State != "pending_proof" {
-		t.Errorf("B over a proven claim: %+v", theirs)
+	// The route is the claim host's: on the panel host it is the one 404, and so is a transport that is not HTTP/1.1 or HTTP/2.
+	req := httptest.NewRequest("POST", "/api/v1/public/claim-link", strings.NewReader(`{"link":"`+aLink+`"}`))
+	req.Host = host
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Ctrlz-Proto", "HTTP/2.0")
+	w := httptest.NewRecorder()
+	f.h.ServeHTTP(w, req)
+	if w.Code != 404 {
+		t.Errorf("the claim route on the panel host: %d", w.Code)
 	}
-	// The claim of A is proven and not idle: B's take is the generic refusal, and A's claim stays.
-	f.env.Exec(t, `UPDATE ctrlz.ip_claims SET last_seen_at = now() WHERE id = $1`, c.ID)
-	f.env.Exec(t, `INSERT INTO ctrlz.ip_proof_challenges (tenant_id, claim_id, label, observed_at, observed_ip, observed_protocol, expires_at)
-		VALUES ($1, $2, 'bbbbbbbbbbbbbbbbbbbbbbbbbb', now(), '203.0.113.7', 'tcp', now() + interval '10 minutes')`, B.Tenant, theirs.ID)
-	b.post("/endpoints/"+bEp+"/ip-claims/"+theirs.ID.String()+":take", map[string]any{}).want(409, "ip_unavailable")
-
-	// Release: 204, then it is gone, and a second release is 404.
-	a.post(base+"/"+c.ID.String()+":release", map[string]any{}).want(204, "")
-	a.post(base+"/"+c.ID.String()+":release", map[string]any{}).want(404, "not_found")
-	// A suspended claim is not released by its tenant, and gets no challenge.
-	f.env.Exec(t, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE id = $1`, mine.ID)
-	a.post(base+"/"+mine.ID.String()+":release", map[string]any{}).want(409, "ip_suspended")
-	a.post(base+"/"+mine.ID.String()+"/challenges", nil).want(409, "ip_suspended")
+	f.press(a.ip, map[string]any{"link": aLink}, map[string]string{"X-Ctrlz-Proto": "HTTP/3.0"}).want(404, "")
+	f.press(a.ip, map[string]any{"link": aLink}, map[string]string{"Sec-Fetch-Site": "cross-site"}).want(403, "forbidden")
 }
 
-// The tenant's hourly budget of the claim routes (spec 4.5): the thirty-first request of an hour is refused whatever session it
-// comes from, and a refused request still counts, so a loop that makes and releases rows is bounded.
-func TestClaimRoutesShareOneBudgetPerTenant(t *testing.T) {
+// The press budgets (P3 7.5 step 7): 20 confirmed presses an hour for one Endpoint, and 60 an hour for one tenant over all its Endpoints,
+// each from its own address (the buckets are the process's own and run on the real clock, so the hour is not waited for).
+func TestClaimPressBudgets(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A := f.env.A
+	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 1000`)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 1000`)
 	a := f.makeSession(A.Tenant, A.User)
-	a2 := f.makeSession(A.Tenant, A.User)
-	ep := f.newEndpoint(a, "budget")
-	base := "/endpoints/" + ep + "/ip-claims"
-	for i := 0; i < 30; i++ {
-		// A reserved address is refused by the function with 422, after the charge.
-		c := a
-		if i%2 == 1 {
-			c = a2
-		}
-		c.post(base, map[string]any{"cidr": fmt.Sprintf("10.0.0.%d", i+1)}).want(422, "validation_failed")
+	var links []string
+	for i := 0; i < 4; i++ {
+		links = append(links, f.linkOf(a, f.newEndpoint(a, fmt.Sprintf("budget-%d", i))))
 	}
-	a.post(base, map[string]any{"cidr": "10.0.1.1"}).want(429, "rate_limited")
-	a2.post(base, map[string]any{"cidr": "10.0.1.2"}).want(429, "rate_limited")
-	// Another tenant has its own.
-	b := f.makeSession(f.env.B.Tenant, f.env.B.User)
-	b.post("/endpoints/"+f.env.B.Endpoint.String()+"/ip-claims", map[string]any{"cidr": "10.0.1.3"}).want(422, "validation_failed")
-	// The hour passes.
-	f.ck.add(time.Hour + time.Minute)
-	a.post(base, map[string]any{"cidr": "10.0.1.4"}).want(422, "validation_failed")
+	n := 0
+	press := func(link string) *resp {
+		n++
+		return f.press(fmt.Sprintf("8.8.%d.%d", n/250+1, n%250+1), map[string]any{"link": link, "confirm": true}, nil)
+	}
+	for i := 0; i < 20; i++ {
+		press(links[0]).want(200, "")
+	}
+	press(links[0]).want(429, "rate_limited")
+	// Two more Endpoints use the tenant's remaining 40, and the next press of any other is refused.
+	for e := 1; e < 3; e++ {
+		for i := 0; i < 20; i++ {
+			press(links[e]).want(200, "")
+		}
+	}
+	press(links[3]).want(429, "rate_limited")
 }

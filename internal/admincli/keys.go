@@ -173,6 +173,11 @@ func runKeysStatus(ctx context.Context, env Env, args []string) error {
 			for _, l := range removalLines(domain) {
 				fmt.Fprintln(env.Stdout, "  "+l)
 			}
+			if domain == keyring.DomainAuthMAC {
+				if err := printClaimLinkKeys(ctx, env, t); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
@@ -798,3 +803,40 @@ func opensWith(plain secret.Bytes, err error) bool {
 // errDeclareLostChanged is the discard that found its pair gone or replaced (admin-r22-1). It rolls the
 // transaction back and is reported like a serialization failure: nothing was written, run it again.
 var errDeclareLostChanged = errors.New("admincli: a pending pair changed after it was judged")
+
+// printClaimLinkKeys says how many Endpoints hold a claim link under each auth_mac line (P3 7.5 Key line). A link has no expiry, so a
+// removed line ends links that are still pinned in routers' scheduler lines, and the router's `curl -fsS` hides the 404; a line that
+// is no longer loaded and still has Endpoints is void already, and its owners must press New link.
+func printClaimLinkKeys(ctx context.Context, env Env, t *Tools) error {
+	var counts map[uint16]int
+	if err := t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		counts, err = g.ClaimLinkKeyCounts()
+		return err
+	}); err != nil {
+		return err
+	}
+	loaded := map[uint16]bool{}
+	if t.Keys != nil {
+		for _, n := range t.Keys.Numbers(keyring.DomainAuthMAC) {
+			loaded[n] = true
+		}
+	}
+	nums := make([]int, 0, len(counts))
+	for n := range counts {
+		nums = append(nums, int(n))
+	}
+	sort.Ints(nums)
+	if len(nums) == 0 {
+		fmt.Fprintln(env.Stdout, "  endpoints.claim_link_key: no claim links")
+		return nil
+	}
+	for _, n := range nums {
+		c := counts[uint16(n)]
+		if loaded[uint16(n)] {
+			fmt.Fprintf(env.Stdout, "  endpoints.claim_link_key: line %d tags the claim links of %d Endpoints; removing the line ends them (the one 404) until their owners press New link\n", n, c)
+		} else {
+			fmt.Fprintf(env.Stdout, "  endpoints.claim_link_key: line %d is not loaded and %d Endpoints hold a claim link under it: those links answer 404 now, and their owners must press New link\n", n, c)
+		}
+	}
+	return nil
+}

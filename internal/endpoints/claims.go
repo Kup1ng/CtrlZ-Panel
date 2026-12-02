@@ -187,15 +187,23 @@ func (e *Env) GetClaimLink(ctx context.Context, st *store.Store, tenant uuid.UUI
 }
 
 // RotateClaimLink makes the Endpoint's first link or replaces it (POST /endpoints/{id}/claim-link:rotate). It changes no claim.
-func (e *Env) RotateClaimLink(ctx context.Context, st *store.Store, tenant uuid.UUID, opts store.TxOpts, endpoint uuid.UUID) (LinkOut, error) {
+func (e *Env) RotateClaimLink(ctx context.Context, st *store.Store, tenant uuid.UUID, opts store.TxOpts, endpoint uuid.UUID, record func(tx store.Tx) error) (LinkOut, error) {
 	var out LinkOut
 	err := e.Plain(ctx, st, tenant, opts, func(tx store.Tx) error {
 		if err := e.lockEndpoint(tx, endpoint); err != nil {
 			return err
 		}
 		l, err := e.MakeClaimLink(tx, endpoint)
+		if err != nil {
+			return err
+		}
 		out = l
-		return err
+		// The audit row goes in this transaction: a rotation that commits without its row, or a row for a rotation that rolled back,
+		// would leave the trail of a leaked link wrong.
+		if record != nil {
+			return record(tx)
+		}
+		return nil
 	})
 	return out, err
 }
@@ -224,57 +232,59 @@ func (e *Env) PressClaimLink(ctx context.Context, st *store.Store, opts store.Tx
 	var out PressOut
 	var res store.IPLinkResult
 	hash := claimlink.Hash(canonical)
-	err := e.public(ctx, st, info.TenantID, opts, func(tx store.Tx) error {
-		out, res = PressOut{}, store.IPLinkResult{}
-		if err := e.lockEndpoint(tx, info.EndpointID); err != nil {
-			return err
-		}
-		l, found, err := tx.ClaimLinkGet(info.EndpointID)
-		if err != nil {
-			return err
-		}
-		if !found || string(l.Hash) != string(hash) {
-			return notFound()
-		}
-		r, err := tx.IPClaimLink(info.EndpointID, address)
-		if err != nil {
-			return err
-		}
-		res = r
-		switch r.Outcome {
-		case "active":
-			if err := store.MarkDirty(tx, store.AggregateEndpointSet, tx.TenantID()); err != nil {
+	err := pressRetried(func() error {
+		return e.public(ctx, st, info.TenantID, opts, func(tx store.Tx) error {
+			out, res = PressOut{}, store.IPLinkResult{}
+			if err := e.lockEndpoint(tx, info.EndpointID); err != nil {
 				return err
 			}
-			out.Outcome = "linked"
-		case "already_active":
-			out.Outcome = "already_linked"
-		case "legacy_off":
-			return &Error{Kind: KindLegacyOff}
-		case "endpoint_disabled":
-			return &Error{Kind: KindEndpointDisabled}
-		case "suspended":
-			return &Error{Kind: KindIPSuspended}
-		case "unavailable", "invalid_address", "unsupported":
-			return &Error{Kind: KindIPUnavailable}
-		case "quota_exceeded":
-			return invalid(Field{"max_ip_claims", CodeExceeded})
-		case "not_found":
-			return notFound()
-		default:
-			return errUnexpected()
-		}
-		out.Address = address.Unmap()
-		pairs, err := tx.EndpointPairIPs()
-		if err != nil {
-			return err
-		}
-		for _, p := range pairs {
-			if p.EndpointID == info.EndpointID {
-				out.Legacy = [2]netip.Addr{p.PrimaryDNSIP, p.FallbackDNSIP}
+			l, found, err := tx.ClaimLinkGet(info.EndpointID)
+			if err != nil {
+				return err
 			}
-		}
-		return nil
+			if !found || string(l.Hash) != string(hash) {
+				return notFound()
+			}
+			r, err := tx.IPClaimLink(info.EndpointID, address)
+			if err != nil {
+				return err
+			}
+			res = r
+			switch r.Outcome {
+			case "active":
+				if err := store.MarkDirty(tx, store.AggregateEndpointSet, tx.TenantID()); err != nil {
+					return err
+				}
+				out.Outcome = "linked"
+			case "already_active":
+				out.Outcome = "already_linked"
+			case "legacy_off":
+				return &Error{Kind: KindLegacyOff}
+			case "endpoint_disabled":
+				return &Error{Kind: KindEndpointDisabled}
+			case "suspended":
+				return &Error{Kind: KindIPSuspended}
+			case "unavailable", "invalid_address", "unsupported":
+				return &Error{Kind: KindIPUnavailable}
+			case "quota_exceeded":
+				return invalid(Field{"max_ip_claims", CodeExceeded})
+			case "not_found":
+				return notFound()
+			default:
+				return errUnexpected()
+			}
+			out.Address = address.Unmap()
+			pairs, err := tx.EndpointPairIPs()
+			if err != nil {
+				return err
+			}
+			for _, p := range pairs {
+				if p.EndpointID == info.EndpointID {
+					out.Legacy = [2]netip.Addr{p.PrimaryDNSIP, p.FallbackDNSIP}
+				}
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		return PressOut{}, err
@@ -293,15 +303,17 @@ const (
 )
 
 // noticeLinked writes ip_claim_linked to the tenant of the Endpoint and ip_claim_moved to the tenant moved from. Each is one row
-// per Endpoint an hour: the notice key is the Endpoint and the clock hour, and a second event of the hour meets the unique key of
-// the notifications table and writes nothing, so a leaked link pressed in a loop writes one row and not a flood. Failures are not
+// per Endpoint, address and clock hour: the notice key holds all three and meets the unique key of the notifications table, so the same
+// address pressed in a loop writes one row, while a second address of the hour is told as its own row (a leaked link pressed from a new
+// address must not hide behind the owner's familiar one). The rows are bounded by the Endpoint's press budget (claim-link-endpoint). The
+// notifications grant of the tenant role has no UPDATE of params, so an address cannot be appended to an earlier row. Failures are not
 // retried: the claim is what matters, and the owner sees it in the list.
 func (e *Env) noticeLinked(ctx context.Context, st *store.Store, info store.ClaimLinkInfo, res store.IPLinkResult, addr netip.Addr) {
 	bg := context.WithoutCancel(ctx)
 	at := e.now()
 	hour := strconv.FormatInt(at.Unix()/3600, 10)
 	write := func(tenant uuid.UUID, kind, severity string, endpoint uuid.UUID, extra map[string]string) {
-		params := map[string]string{"key": endpoint.String() + ":" + hour, "endpoint_id": endpoint.String(), "address": addr.String(), "at": at.UTC().Format(time.RFC3339)}
+		params := map[string]string{"key": endpoint.String() + ":" + hour + ":" + addr.String(), "endpoint_id": endpoint.String(), "address": addr.String(), "at": at.UTC().Format(time.RFC3339)}
 		for k, v := range extra {
 			params[k] = v
 		}
@@ -318,4 +330,18 @@ func (e *Env) noticeLinked(ctx context.Context, st *store.Store, info store.Clai
 		}
 		write(res.MovedTenant, NoticeClaimMoved, "warning", res.MovedEndpoint, extra)
 	}
+}
+
+// pressRetried runs a press once more when it met an exclusion violation (23P01: it raced a range or another press for the address) and
+// answers ip_unavailable when the second try fails the same way or a deadlock (40P01) outlasted the retry public() already made (P3
+// 7.5 step 8). The press is one transaction, so a try that failed left nothing behind.
+func pressRetried(run func() error) error {
+	err := run()
+	if errors.Is(err, store.ErrConflict) {
+		err = run()
+	}
+	if errors.Is(err, store.ErrConflict) || errors.Is(err, store.ErrRetry) {
+		return &Error{Kind: KindIPUnavailable}
+	}
+	return err
 }

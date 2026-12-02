@@ -12,8 +12,12 @@ package claimlink
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base32"
+	"encoding/binary"
 	"errors"
+	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
@@ -135,4 +139,56 @@ func decode(text string) (random, tag []byte, ok bool) {
 		tag[i/8] |= bits[RandomBits+i] << (7 - uint(i%8))
 	}
 	return random, tag, true
+}
+
+// Press tickets (P3 7.5 Two presses), under the same label as the values (four length-prefixed parts against one, so no MAC serves as both). A confirmed press from a browser must follow an unconfirmed one by a moment: a person who
+// double-clicks "Continue" on a link a stranger sent would otherwise confirm in the same instant, before the account code on the
+// page could be compared with their own. The first press answers a ticket, a MAC over the link, the source address and the time it was
+// made; the confirmed press hands it back and is accepted when the ticket is at least PressMinAge old. Nothing is stored, so the
+// check holds across api processes. A script that sends neither Sec-Fetch-Site nor Origin is not a browser and needs no ticket.
+const (
+	// PressMinAge is the least time between the two presses of a browser; a double click is faster, a person comparing two codes slower.
+	PressMinAge = 1500 * time.Millisecond
+	// PressMaxAge is how long a ticket stays usable.
+	PressMaxAge = 15 * time.Minute
+
+	ticketMACBits = 128
+	ticketLabel   = "claim-press-ticket"
+)
+
+var ticketEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
+
+func ticketMAC(ring *keyring.Ring, hash []byte, src netip.Addr, at []byte) []byte {
+	return ring.MAC(keyring.DomainAuthMAC, keyring.LabelClaimLink, []byte(ticketLabel), hash, srcBytes(src), at)
+}
+
+// PressTicket makes the ticket of a first press: the time and the first 128 bits of the MAC, in lower-case base32.
+func (s *Signer) PressTicket(canonical string, src netip.Addr, now time.Time) string {
+	var at [8]byte
+	binary.BigEndian.PutUint64(at[:], uint64(now.UnixMilli()))
+	mac := ticketMAC(s.ring, Hash(canonical), src, at[:])
+	return strings.ToLower(ticketEnc.EncodeToString(append(at[:], mac[:ticketMACBits/8]...)))
+}
+
+// PressTicketAge says whether the ticket is genuine for this link and source, and how old it is. A ticket that does not decode, does
+// not check, or was made in the future is not genuine.
+func (s *Signer) PressTicketAge(ticket, canonical string, src netip.Addr, now time.Time) (time.Duration, bool) {
+	raw, err := ticketEnc.DecodeString(strings.ToUpper(ticket))
+	if err != nil || len(raw) != 8+ticketMACBits/8 {
+		return 0, false
+	}
+	if _, ok := s.ring.VerifyMACBits(keyring.DomainAuthMAC, keyring.LabelClaimLink, raw[8:], ticketMACBits,
+		[]byte(ticketLabel), Hash(canonical), srcBytes(src), raw[:8]); !ok {
+		return 0, false
+	}
+	age := now.Sub(time.UnixMilli(int64(binary.BigEndian.Uint64(raw[:8]))))
+	if age < 0 {
+		return 0, false
+	}
+	return age, true
+}
+
+func srcBytes(src netip.Addr) []byte {
+	a := src.Unmap().As4()
+	return a[:]
 }

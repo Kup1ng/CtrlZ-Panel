@@ -80,12 +80,3 @@ func TestProfile1DeleteRacesAClientUpdate(t *testing.T) {
 		})
 	}
 }
-
-// liveChallenges counts a tenant's proof challenges whose expiry is still ahead.
-func (l *claimLab) liveChallenges(who uuid.UUID) (n int) {
-	l.t.Helper()
-	if err := l.h.super.QueryRow(l.h.ctx, "SELECT count(*) FROM ctrlz.ip_proof_challenges WHERE tenant_id = $1 AND expires_at > now()", who).Scan(&n); err != nil {
-		l.t.Fatal(err)
-	}
-	return n
-}

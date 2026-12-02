@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -25,6 +26,7 @@ type accessState struct {
 	auth  uuid.UUID
 	auth2 uuid.UUID
 	claim uuid.UUID
+	link  string // the value of the Endpoint's claim link
 }
 
 func (e *isoEnv) accessFixtures() map[string]isolation.Fixture {
@@ -43,7 +45,7 @@ func (e *isoEnv) accessFixtures() map[string]isolation.Fixture {
 	third := func(w isolation.Who) int { return 113 + int(w) }
 
 	// base is the Arrange every case starts from: the Endpoint tables of the tenant put back to the seed, a session, and one
-	// Endpoint with two authorized rows, a DDNS host, an active unproven claim and a challenge that the hub saw.
+	// Endpoint with two authorized rows, a DDNS host, an active claim made by a press of the link, and the claim link itself.
 	base := func(w isolation.Who) {
 		s := seed(w)
 		for _, sql := range []string{
@@ -76,10 +78,18 @@ func (e *isoEnv) accessFixtures() map[string]isolation.Fixture {
 			[]any{s.Tenant, id, fmt.Sprintf("203.0.%d.0/24", t3)}, &st[w].auth)
 		f.env.Scan(f.t, `INSERT INTO ctrlz.authorized_ips (tenant_id, endpoint_id, cidr) VALUES ($1, $2, $3::cidr) RETURNING id`,
 			[]any{s.Tenant, id, fmt.Sprintf("192.0.%d.0/24", 2+int(w))}, &st[w].auth2)
-		f.env.Scan(f.t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source) VALUES ($1, $2, $3::cidr, 'active', 'manual') RETURNING id`,
+		f.env.Scan(f.t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source, proof_method, proven_at) VALUES ($1, $2, $3::cidr, 'active', 'link', 'link', now()) RETURNING id`,
 			[]any{s.Tenant, id, fmt.Sprintf("203.0.%d.200/32", t3)}, &st[w].claim)
-		f.env.Exec(f.t, `INSERT INTO ctrlz.ip_proof_challenges (tenant_id, claim_id, label, observed_at, observed_ip, observed_protocol, expires_at)
-			VALUES ($1, $2, $3, now(), $4::inet, 'tcp', now() + interval '10 minutes')`, s.Tenant, st[w].claim, "isoproof"+letter(w)+"aaaaaaaaaaaaaaaaa", fmt.Sprintf("203.0.%d.200", t3))
+		// Plain DNS on and room for claims, so a press of the link is a success and not a refusal for the limit.
+		f.env.Exec(f.t, `UPDATE ctrlz.endpoints SET legacy_dns = true WHERE tenant_id = $1 AND id = $2`, s.Tenant, id)
+		f.env.Exec(f.t, `UPDATE ctrlz.plans SET max_ip_claims = 100`)
+		f.env.Exec(f.t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 100 WHERE tenant_id = $1`, s.Tenant)
+		var made struct {
+			URL string `json:"url"`
+		}
+		n.sess.post("/endpoints/"+id.String()+"/claim-link:rotate", map[string]any{}).want(200, "").json(&made)
+		st[w].link = made.URL[strings.LastIndex(made.URL, "/")+1:]
+		n.note(st[w].link)
 		n.note(fmt.Sprintf("host-%s.example.org", letter(w)))
 	}
 	pw := func(profile uuid.UUID) map[string]any {
@@ -176,40 +186,36 @@ func (e *isoEnv) accessFixtures() map[string]isolation.Fixture {
 			Call:        func() isolation.Result { return result(sess().get(path(isolation.B, "/ip-claims"))) },
 			CrossStatus: 404,
 			Cross:       func() isolation.Result { return result(sess().get(path(isolation.A, "/ip-claims"))) }},
-		"requestIpClaim": {Effect: isolation.Changes, Status: 201, Arrange: base,
+		"setIpClaimAutoDelete": {Effect: isolation.Changes, Status: 200, Arrange: base,
 			Call: func() isolation.Result {
-				return result(sess().post(path(isolation.B, "/ip-claims"), map[string]any{"cidr": "203.0.114.201"}))
-			},
-			CrossStatus: 404,
-			Cross: func() isolation.Result {
-				return result(sess().post(path(isolation.A, "/ip-claims"), map[string]any{"cidr": "203.0.114.201"}))
-			}},
-		"openIpClaimChallenge": {Effect: isolation.Changes, Status: 201, Arrange: base,
-			Call: func() isolation.Result {
-				return result(sess().post(path(isolation.B, "/ip-claims/"+st[isolation.B].claim.String()+"/challenges"), nil))
+				return result(sess().do("PATCH", path(isolation.B, "/ip-claims/"+st[isolation.B].claim.String()), map[string]any{"auto_delete": true}))
 			},
 			CrossStatus: 404,
 			// Sorted: path:claim_id, path:id.
 			Cross: func() isolation.Result {
-				return result(sess().post(path(isolation.B, "/ip-claims/"+st[isolation.A].claim.String()+"/challenges"), nil))
+				return result(sess().do("PATCH", path(isolation.B, "/ip-claims/"+st[isolation.A].claim.String()), map[string]any{"auto_delete": true}))
 			},
 			CrossAt: map[string]func() isolation.Result{
 				"path:id": func() isolation.Result {
-					return result(sess().post(path(isolation.A, "/ip-claims/"+st[isolation.B].claim.String()+"/challenges"), nil))
+					return result(sess().do("PATCH", path(isolation.A, "/ip-claims/"+st[isolation.B].claim.String()), map[string]any{"auto_delete": true}))
 				},
 			}},
-		"takeIpClaim": {Effect: isolation.Changes, Status: 200, Arrange: base,
+		"getClaimLink": {Effect: isolation.Shows, Status: 200, Arrange: base, Sees: func() []string { return []string{st[isolation.B].link} },
+			Call:        func() isolation.Result { return result(sess().get(path(isolation.B, "/claim-link"))) },
+			CrossStatus: 404,
+			Cross:       func() isolation.Result { return result(sess().get(path(isolation.A, "/claim-link"))) }},
+		"rotateClaimLink": {Effect: isolation.Changes, Status: 200, Arrange: base,
 			Call: func() isolation.Result {
-				return result(sess().post(path(isolation.B, "/ip-claims/"+st[isolation.B].claim.String()+":take"), map[string]any{}))
+				return result(sess().post(path(isolation.B, "/claim-link:rotate"), map[string]any{}))
 			},
 			CrossStatus: 404,
 			Cross: func() isolation.Result {
-				return result(sess().post(path(isolation.B, "/ip-claims/"+st[isolation.A].claim.String()+":take"), map[string]any{}))
-			},
-			CrossAt: map[string]func() isolation.Result{
-				"path:id": func() isolation.Result {
-					return result(sess().post(path(isolation.A, "/ip-claims/"+st[isolation.B].claim.String()+":take"), map[string]any{}))
-				},
+				return result(sess().post(path(isolation.A, "/claim-link:rotate"), map[string]any{}))
+			}},
+		// The press is public and judged on the claim host: B's link, pressed from a new address, writes B's claim and no row of A.
+		"pressClaimLink": {Effect: isolation.Changes, Status: 200, Arrange: base,
+			Call: func() isolation.Result {
+				return result(f.press("198.51.88.9", map[string]any{"link": st[isolation.B].link, "confirm": true}, nil))
 			}},
 		"releaseIpClaim": {Effect: isolation.Changes, Status: 204, Arrange: base,
 			Call: func() isolation.Result {

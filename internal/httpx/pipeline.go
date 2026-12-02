@@ -226,7 +226,7 @@ func (p *Pipeline) Build() (*API, error) {
 	r := chi.NewRouter()
 	// Steps 1 to 7, in the order of the spec. Outbox is bookkeeping for the
 	// strict handlers and runs after the checks that can refuse.
-	r.Use(Recover(p.Log), RequestID, NoStore, BodyLimit, ClientIP(p.Strict, p.TrustedProxies), ClaimGate(p.ClaimHost, !p.PlainHTTPOrigin, HostCheck(p.Host), CSRF(p.Host, !p.PlainHTTPOrigin)), Outbox)
+	r.Use(Recover(p.Log), RequestID, NoStore, BodyLimit, ClientIP(p.Strict, p.TrustedProxies), ClaimGate(p.BaseURL, p.ClaimHost, !p.PlainHTTPOrigin, HostCheck(p.Host), CSRF(p.Host, !p.PlainHTTPOrigin)), Outbox)
 	r.NotFound(func(w http.ResponseWriter, r *http.Request) { Write(w, r, NotFound()) })
 	r.MethodNotAllowed(func(w http.ResponseWriter, r *http.Request) { Write(w, r, BadRequest()) })
 	a.Router = r

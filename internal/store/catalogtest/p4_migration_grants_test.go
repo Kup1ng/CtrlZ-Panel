@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -382,20 +381,6 @@ func TestP4HubWritesOnlyWhatTheSpecGives(t *testing.T) {
 	want(t, "the hub reads the endpoint's switch", h.seq("hub", &a, `SELECT authorize_secure_dns FROM ctrlz.endpoints`), "")
 	want(t, "the hub reads the endpoint's name", h.seq("hub", &a, `SELECT name FROM ctrlz.endpoints`), "42501")
 
-	// A proof observation names the node: the hub updates only the challenge of the tenant of its setting.
-	obs := func(claim string) string {
-		return fmt.Sprintf(`UPDATE ctrlz.ip_proof_challenges SET observed_by_node_id = '%s' WHERE claim_id = '%s'`, nodeC1, claim)
-	}
-	if n, code := h.affected("hub", &a, obs(A.Claim.String())); code != "" || n != 1 {
-		t.Errorf("the hub marks %d challenges of tenant A (%q), want 1", n, code)
-	}
-	if n, code := h.affected("hub", &a, obs(B.Claim.String())); code != "" || n != 0 {
-		t.Errorf("the hub marks %d challenges of tenant B under A's setting (%q), want 0", n, code)
-	}
-	want(t, "the hub reads the claim of a challenge", h.seq("hub", &a, `SELECT claim_id FROM ctrlz.ip_proof_challenges`), "")
-	want(t, "the tenant reads the label", h.seq("tenant", &a, `SELECT label FROM ctrlz.ip_proof_challenges`), "")
-	want(t, "the tenant reads the observing node", h.seq("tenant", &a, `SELECT observed_by_node_id FROM ctrlz.ip_proof_challenges`), "42501")
-
 	// admin_jobs: the hub queues domain_change and nothing else; the admin queues the three new kinds.
 	job := func(kind string) string {
 		return fmt.Sprintf(`INSERT INTO ctrlz.admin_jobs (kind) VALUES ('%s') ON CONFLICT DO NOTHING`, kind)
@@ -494,44 +479,5 @@ func TestP4WorkerAndCompilerReads(t *testing.T) {
 	}
 	if got := h.one(`SELECT pair_version FROM ctrlz.endpoints WHERE id = $1`, h.B.Endpoint); got != 0 {
 		t.Errorf("tenant B's pair_version is %d after A's bump, want it untouched", got)
-	}
-}
-
-// TestP4NodeTakenClaims: the claims taken on one node's observations, across tenants, for the admin alone.
-func TestP4NodeTakenClaims(t *testing.T) {
-	h := newHarness(t, testpg.Need(t, cluster))
-	// One instant for the claim and its challenge, as a take writes them (both now() of one transaction).
-	taken := time.Now().UTC().Add(-time.Minute)
-	for _, s := range []string{h.A.Tenant.String(), h.B.Tenant.String()} {
-		h.exec(`UPDATE ctrlz.ip_claims SET proven_at = $2 WHERE tenant_id = $1`, s, taken)
-		h.exec(`UPDATE ctrlz.ip_proof_challenges SET observed_by_node_id = $2, consumed_at = $3 WHERE tenant_id = $1`, s, nodeC1, taken)
-	}
-	list := func(node string, since int64, role string) ([]string, string) {
-		return h.texts(role, nil, `SELECT tenant_id::text FROM ctrlz_fn.node_taken_claims($1::uuid, $2::bigint) ORDER BY tenant_id`, node, since)
-	}
-	got, code := list(nodeC1, 0, "admin")
-	if code != "" || len(got) != 2 {
-		t.Fatalf("the admin lists %v (%q), want the claims of both tenants", got, code)
-	}
-	if got, _ := list(nodeC2, 0, "admin"); len(got) != 0 {
-		t.Errorf("another node's list holds %v, want none", got)
-	}
-	if got, _ := list(nodeC1, 4102444800, "admin"); len(got) != 0 {
-		t.Errorf("a window that starts in 2100 holds %v, want none", got)
-	}
-	// A challenge a wrong code consumed (the fifth try) proved nothing: its claim was not taken at that time.
-	h.exec(`UPDATE ctrlz.ip_claims SET proven_at = now() - interval '1 hour' WHERE tenant_id = $1`, h.B.Tenant)
-	got, _ = list(nodeC1, 0, "admin")
-	if len(got) != 1 || got[0] != h.A.Tenant.String() {
-		t.Errorf("the list after B's challenge was consumed with no take holds %v, want tenant A's only", got)
-	}
-	for _, r := range []string{"tenant", "hub", "worker", "compiler", "domain_apply"} {
-		_, code := list(nodeC1, 0, r)
-		want(t, r+" lists the taken claims", code, "42501")
-	}
-	// The observation of a challenge is visible to ctrlz_auth only when a node made it: a challenge nobody observed is not listed.
-	h.exec(`UPDATE ctrlz.ip_proof_challenges SET observed_by_node_id = NULL`)
-	if got, _ := list(nodeC1, 0, "admin"); len(got) != 0 {
-		t.Errorf("challenges no node observed are listed: %v", got)
 	}
 }

@@ -18,6 +18,7 @@ import (
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 	telemetryv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/telemetry/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubnet"
@@ -790,5 +791,49 @@ func TestAClockAlertWhoseInsertFailedIsRaisedAgain(t *testing.T) {
 	h.offer(5 * time.Second)
 	if r, _ := h.queued(); len(r) != 1 {
 		t.Fatalf("after SkewReraise: %d raises, want the second try", len(r))
+	}
+}
+
+// The version re-check of SC 5.2b: while free DNS is on, a Heartbeat below the first release that serves free DNS on its own address
+// raises node_outdated_free once for the node; the first Heartbeat of a D82 version ends it; with the switch off nothing is raised.
+func TestOutdatedNodeWhileFreeDNSIsOnRaisesOnceAndEndsAtTheNewVersion(t *testing.T) {
+	w := newWorld(t)
+	on := false
+	w.tel.cfg.FreeOn = func() bool { return on }
+	n := id(1)
+	offer := func(version string) {
+		w.tel.Offer(n, &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: hb(w, func(b *hubv1.Heartbeat) { b.NodeVersion = version })}})
+	}
+	drain := func() (raises, resolves []alertReq) {
+		for {
+			select {
+			case a := <-w.tel.alerts:
+				if a.resolve {
+					resolves = append(resolves, a)
+				} else {
+					raises = append(raises, a)
+				}
+			default:
+				return
+			}
+		}
+	}
+	offer("1.10.0")
+	if r, e := drain(); len(r) != 0 || len(e) != 0 {
+		t.Fatalf("switch off: raises %v resolves %v, want none", r, e)
+	}
+	on = true
+	offer("1.10.0")
+	offer("")
+	offer("dev")
+	r, e := drain()
+	if len(r) != 1 || len(e) != 0 || r[0].kind != store.HubAlertNodeOutdatedFree || r[0].params["key"] != n.String() || r[0].params["node_id"] != n.String() {
+		t.Fatalf("one alert for the node: raises %v resolves %v", r, e)
+	}
+	offer(wire.MinFreeIPNodeVersion)
+	offer(wire.MinFreeIPNodeVersion)
+	r, e = drain()
+	if len(r) != 0 || len(e) != 1 || e[0].kind != store.HubAlertNodeOutdatedFree || e[0].key != n.String() {
+		t.Fatalf("the D82 Heartbeat ends it once: raises %v resolves %v", r, e)
 	}
 }

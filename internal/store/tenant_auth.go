@@ -1433,3 +1433,15 @@ func (t Tx) NotificationAddKeyed(kind, severity string, params map[string]string
 	_, err = t.tx.Exec(t.ctx, qNotificationAddKeyed, t.tenant, kind, severity, b)
 	return sanitize(err)
 }
+
+const qAccountCode = `SELECT account_code FROM ctrlz.tenants WHERE id = $1`
+
+// AccountCode reads the six characters the claim link page shows (P3 7.5): the account compares them with its own, so the person who
+// opens a link sent by someone else sees that it is not theirs.
+func (t Tx) AccountCode() (string, error) {
+	var s string
+	if err := t.tx.QueryRow(t.ctx, qAccountCode, t.tenant).Scan(&s); err != nil {
+		return "", sanitize(err)
+	}
+	return s, nil
+}

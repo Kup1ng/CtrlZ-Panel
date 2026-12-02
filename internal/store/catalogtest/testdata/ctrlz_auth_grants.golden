@@ -126,6 +126,7 @@ table endpoints SELECT (admin_hold, admin_state, claim_link_hash, claim_link_key
 table free_dns_settings SELECT (enabled)
 table invites SELECT (expires_at, id, phone_e164, revoked_at, token_hash, used_at)
 table invites UPDATE (accepted_tenant_id, used_at)
+table ip_claims DELETE
 table ip_claims INSERT
 table ip_claims SELECT
 table ip_claims UPDATE

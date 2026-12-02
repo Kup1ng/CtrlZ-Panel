@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -267,4 +268,24 @@ func (t *Telemetry) quarantineWrite(ctx context.Context, r quarReq) {
 	t.raise("warning", store.HubAlertQuarantineTwoNodes, map[string]string{
 		"seq": strconv.FormatUint(r.seq, 10), "reason": r.reason, "nodes": strconv.Itoa(nodes),
 	}, nil)
+}
+
+// outdated raises node_outdated_free (warning, one open row for each node) when free DNS is on and the node's Heartbeat reports a version
+// below the first that serves free DNS on its own address, and ends it at the first Heartbeat that reports a D82 version (SC 5.2b, Version
+// re-check). The FreeDnsOff the node gets for the same Heartbeat is hubctl's. The alert is about the version and not about the switch:
+// with the switch off nothing is served on DNS_IP, so no alert is raised, and one left open ends when the node upgrades.
+func (t *Telemetry) outdated(node uuid.UUID, h *hubv1.Heartbeat) {
+	key := node.String()
+	if wire.NodeVersionAtLeast(h.NodeVersion, wire.MinFreeIPNodeVersion) {
+		t.outdatedOpen.Good(key)
+		return
+	}
+	if t.cfg.FreeOn == nil || !t.cfg.FreeOn() || t.outdatedOpen.Raised(key) {
+		return
+	}
+	// Bad before the raise, as skew does: the writer may fail the insert before this goroutine runs again.
+	t.outdatedOpen.Bad(key)
+	if !t.raise("warning", store.HubAlertNodeOutdatedFree, map[string]string{"key": key, "node_id": key}, func() { t.outdatedOpen.Good(key) }) {
+		t.outdatedOpen.Good(key)
+	}
 }

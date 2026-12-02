@@ -124,7 +124,7 @@ func newFrig(t *testing.T, o frigOpts) *frig {
 	f.deps = Deps{
 		Log: slog.New(slog.NewJSONHandler(logs, nil)), Store: st, Sessions: m,
 		Limiter: ratelimit.New(ratelimit.Config{Service: ratelimit.Tenant, LocalOnly: true, Now: ck.now}),
-		Keys:    f.keys, Invites: invites, Hasher: f.hasher, PanelHost: host, Strict: true, Now: ck.now,
+		Keys:    f.keys, Invites: invites, Hasher: f.hasher, PanelHost: host, ClaimHost: claimHostName, Strict: true, Now: ck.now,
 		OTPOptions: []otp.Option{otp.WithCodeSource(f.codes.next)},
 	}
 	f.after = afterwork.New(0, 0, 0)
@@ -343,8 +343,9 @@ type meBody struct {
 		PasskeyReviewRequired bool    `json:"passkey_review_required"`
 	} `json:"security"`
 	Tenant struct {
-		ID     uuid.UUID `json:"id"`
-		Status string    `json:"status"`
+		ID          uuid.UUID `json:"id"`
+		Status      string    `json:"status"`
+		AccountCode string    `json:"account_code"`
 	} `json:"tenant"`
 }
 

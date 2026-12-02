@@ -129,6 +129,9 @@ type Config struct {
 	Now       func() time.Time
 	Log       *slog.Logger
 
+	// FreeOn says free DNS is switched on, for the alert of the version re-check (SC 5.2b). Nil means never: no alert is raised.
+	FreeOn func() bool
+
 	// Tunables for tests; zero takes the values above.
 	BeatTick, ActivityTick time.Duration
 	KeysPerNode, KeysTotal int
@@ -161,13 +164,14 @@ type Telemetry struct {
 	resolveWarned  stamp
 	resolveSkipped int
 
-	mu       sync.Mutex
-	lastBeat map[uuid.UUID]stamp // when each node's fields were last written
-	skewed   map[uuid.UUID]*skewState
-	skewOpen *hubalert.Open // the end of a clock alert: a node within SkewLimit for SkewClearAfter
-	quar     map[uuid.UUID]*hourWindow
-	quarQ    quarQueue
-	batchAt  map[uuid.UUID]stamp // last accepted ActivityBatch of each node
+	mu           sync.Mutex
+	lastBeat     map[uuid.UUID]stamp // when each node's fields were last written
+	skewed       map[uuid.UUID]*skewState
+	skewOpen     *hubalert.Open // the end of a clock alert: a node within SkewLimit for SkewClearAfter
+	outdatedOpen *hubalert.Open // the end of a node_outdated_free alert: the node reports a D82 version
+	quar         map[uuid.UUID]*hourWindow
+	quarQ        quarQueue
+	batchAt      map[uuid.UUID]stamp // last accepted ActivityBatch of each node
 
 	act     *activity
 	out     *outside
@@ -225,6 +229,7 @@ func New(cfg Config) *Telemetry {
 		counts:   hublimit.NewKeyed(1, 4, cfg.Now),
 	}
 	t.skewOpen = hubalert.NewOpen(store.HubAlertNodeClockSkew, t.Resolve, cfg.Now)
+	t.outdatedOpen = hubalert.NewOpen(store.HubAlertNodeOutdatedFree, t.Resolve, cfg.Now)
 	t.act = newActivity(t)
 	t.out = newOutside(t)
 	return t
@@ -268,6 +273,7 @@ func (t *Telemetry) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 	switch b := m.Body.(type) {
 	case *hubv1.NodeMessage_Heartbeat:
 		t.skew(node, b.Heartbeat)
+		t.outdated(node, b.Heartbeat)
 	case *hubv1.NodeMessage_QuarantineReport:
 		t.quarantineOffer(node, b.QuarantineReport)
 	case *hubv1.NodeMessage_LearnedIp:

@@ -10,7 +10,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/netip"
@@ -255,37 +254,6 @@ func TestDDNSLeavesAnEndpointWithTheFlagOffAndAlertsOnAStaleHost(t *testing.T) {
 	}
 	if r.count(`SELECT count(*) FROM ctrlz.alerts WHERE kind = 'periodic' AND params ->> 'reason' = 'ddns_lookup_stale'`) != 1 {
 		t.Error("a host with no answer for two days raised no alert")
-	}
-}
-
-// On a Plain DNS Endpoint a new address is a claim request charged to the tenant's ip-claim class: with room, the claim and
-// the row appear; with none, nothing changes and the old rows stay, and the next pass with room makes the change.
-func TestDDNSChargesAClaimRequestAndWaitsWhenTheBudgetIsSpent(t *testing.T) {
-	r := newRig(t)
-	a := r.env.A
-	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true WHERE tenant_id = $1`, a.Tenant)
-	r.res.by["home1.example.test"] = addrs("8.8.8.8")
-
-	r.bud.left = 0
-	r.run(periodic.JobDDNS)
-	if r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND source = 'ddns'`, a.Tenant) != 0 ||
-		r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND cidr = '198.51.1.0/24'`, a.Tenant) != 1 {
-		t.Fatal("a spent budget changed the Endpoint")
-	}
-	if r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND source = 'ddns'`, a.Tenant) != 0 {
-		t.Fatal("a claim was requested without a charge")
-	}
-
-	r.bud.left = 5
-	r.run(periodic.JobDDNS)
-	if r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND source = 'ddns' AND cidr = '8.8.8.8/32'`, a.Tenant) != 1 ||
-		r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND source = 'ddns' AND cidr = '8.8.8.8/32'`, a.Tenant) != 1 {
-		t.Fatal("with room, the address and its claim were not written")
-	}
-	left := r.bud.left
-	r.run(periodic.JobDDNS)
-	if r.bud.left != left {
-		t.Error("an address the Endpoint already holds was charged again")
 	}
 }
 
@@ -558,224 +526,19 @@ func TestDDNSRaisesOneAlertPerReasonAndTenant(t *testing.T) {
 	}
 }
 
-// J12-r1-15: an address the Endpoint already holds from another source still gets its Plain DNS claim.
-func TestDDNSRequestsTheClaimOfAnAddressTheEndpointAlreadyHolds(t *testing.T) {
-	r := newRig(t)
-	a := r.env.A
-	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true WHERE tenant_id = $1`, a.Tenant)
-	r.env.Exec(t, `INSERT INTO ctrlz.authorized_ips (tenant_id, endpoint_id, cidr, source) VALUES ($1, $2, '8.8.8.8/32', 'manual')`, a.Tenant, a.Endpoint)
-	r.res.by["home1.example.test"] = addrs("8.8.8.8")
-	r.run(periodic.JobDDNS)
-	if r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND source = 'ddns' AND cidr = '8.8.8.8/32' AND state IN ('active', 'pending_proof')`, a.Tenant) != 1 {
-		t.Error("the held address got no claim")
-	}
-}
-
-// J12-r1-9: while the claim budget is spent, a name that answers with new IPv6 addresses on each pass never grows the host's
-// rows past the answer it gave last.
-func TestDDNSKeepsAHostWithASpentBudgetWithinItsCap(t *testing.T) {
-	r := newRig(t)
-	a := r.env.A
-	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true WHERE tenant_id = $1`, a.Tenant)
-	r.bud.left = 0
-	for pass := 0; pass < 4; pass++ {
-		ans := addrs("8.8.8.8")
-		for i := 0; i < 10; i++ {
-			ans = append(ans, netip.MustParseAddr(fmt.Sprintf("2001:4860:4860::%x:%x", pass+1, i+1)))
-		}
-		r.res.by["home1.example.test"] = ans
-		r.run(periodic.JobDDNS)
-		if got := r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND ddns_host_id IS NOT NULL`, a.Tenant); got > 20 {
-			t.Fatalf("pass %d: the host holds %d rows, above the cap of 20", pass, got)
-		}
-	}
-	if got := r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND source = 'ddns' AND family(cidr) = 6`, a.Tenant); got != 10 {
-		t.Errorf("%d IPv6 rows, want the 10 of the last answer", got)
-	}
-}
-
-// J12-r2-3 and 4: a claim that was released, or that the database would refuse (suspended, or the tenant at its quota), is not
-// asked for again and costs no budget, and an address whose claim is not asked for is still written, so one refusal never holds
-// another address back.
-func TestDDNSDoesNotAskAgainForAReleasedOrRefusedClaim(t *testing.T) {
-	r := newRig(t)
-	a := r.env.A
-	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true WHERE tenant_id = $1`, a.Tenant)
-	claim := func(cidr, state string) {
-		r.env.Exec(t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source) VALUES ($1, $2, $3, $4, 'manual')`,
-			a.Tenant, a.Endpoint, cidr, state)
-	}
-	claim("8.8.8.8/32", "released")
-	claim("9.9.9.9/32", "suspended")
-	// The host has kept answering with 8.8.8.8 since the tenant let its claim go: that is what keeps it released (J12-r3-3).
-	r.env.Exec(t, `UPDATE ctrlz.endpoint_ddns_hosts SET last_ips = ARRAY['8.8.8.8']::inet[] WHERE tenant_id = $1`, a.Tenant)
-	r.res.by["home1.example.test"] = addrs("8.8.8.8", "9.9.9.9", "1.1.1.1")
-	r.bud.left = 1
-
-	r.run(periodic.JobDDNS)
-
-	for _, c := range []string{"8.8.8.8/32", "9.9.9.9/32", "1.1.1.1/32"} {
-		if r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND source = 'ddns' AND cidr = $2`, a.Tenant, c) != 1 {
-			t.Errorf("%s was not written as an authorized address", c)
-		}
-	}
-	if r.bud.left != 0 {
-		t.Errorf("budget left %d, want exactly the one request for the new address charged", r.bud.left)
-	}
-	if r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = '8.8.8.8/32' AND state <> 'released'`, a.Tenant) != 0 {
-		t.Error("a released claim came back")
-	}
-	if r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = '1.1.1.1/32' AND source = 'ddns'`, a.Tenant) != 1 {
-		t.Error("the new address got no claim")
-	}
-
-	// A second pass asks for nothing at all.
-	r.bud.left = 5
-	r.run(periodic.JobDDNS)
-	if r.bud.left != 5 {
-		t.Errorf("a repeat pass charged %d requests", 5-r.bud.left)
-	}
-
-	// At its quota the tenant asks for nothing, and the address is still written.
-	r.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = (SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND state <> 'released')
-		WHERE tenant_id = $1`, a.Tenant)
-	r.res.by["home1.example.test"] = addrs("4.4.4.4")
-	r.run(periodic.JobDDNS)
-	if r.bud.left != 5 {
-		t.Error("a tenant at its quota was charged for a request that cannot succeed")
-	}
-	if r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND source = 'ddns' AND cidr = '4.4.4.4/32'`, a.Tenant) != 1 {
-		t.Error("the address was not written for a tenant at its quota")
-	}
-	// J12-r3-4: the tenant sees why, and the claim of the address that left frees its slot, so the next pass asks for the new one.
-	if r.count(`SELECT count(*) FROM ctrlz.endpoint_ddns_hosts WHERE tenant_id = $1 AND hostname = 'home1.example.test' AND last_error = 'claim_quota'`, a.Tenant) != 1 {
-		t.Error("a tenant at its quota was not told")
-	}
-	if r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = '1.1.1.1/32' AND state = 'released'`, a.Tenant) != 1 {
-		t.Error("the claim of the address that left was not released")
-	}
-	r.run(periodic.JobDDNS)
-	if r.bud.left != 4 || r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND cidr = '4.4.4.4/32' AND state <> 'released'`, a.Tenant) != 1 {
-		t.Error("the freed slot was not used for the new address")
-	}
-	if r.count(`SELECT count(*) FROM ctrlz.endpoint_ddns_hosts WHERE tenant_id = $1 AND last_error IS NOT NULL`, a.Tenant) != 0 {
-		t.Error("the quota note stayed after the claim was made")
-	}
-}
-
-func (r *rig) ddnsClaims(tenant uuid.UUID, cidr string) int {
-	r.t.Helper()
-	return r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND source = 'ddns' AND cidr = $2 AND state <> 'released'`, tenant, cidr)
-}
-
-// J12-r3-3 and 4: when the host leaves an address its claim is released, and the address that comes back is a new claim; the
-// other tenant's claims are not touched.
-func TestDDNSReleasesTheClaimOfAnAddressThatLeftAndAsksAgainWhenItReturns(t *testing.T) {
-	r := newRig(t)
-	a, b := r.env.A, r.env.B
-	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true`)
-	r.res.by["home1.example.test"] = addrs("8.8.8.8")
-	r.res.by["home2.example.test"] = addrs("9.9.9.9")
-	r.run(periodic.JobDDNS)
-	if r.ddnsClaims(a.Tenant, "8.8.8.8/32") != 1 || r.ddnsClaims(b.Tenant, "9.9.9.9/32") != 1 {
-		t.Fatal("the first answers got no claims")
-	}
-
-	r.res.by["home1.example.test"] = addrs("1.1.1.1")
-	r.run(periodic.JobDDNS)
-	if r.ddnsClaims(a.Tenant, "8.8.8.8/32") != 0 || r.ddnsClaims(a.Tenant, "1.1.1.1/32") != 1 {
-		t.Error("the claim did not follow the address")
-	}
-	if r.ddnsClaims(b.Tenant, "9.9.9.9/32") != 1 {
-		t.Error("another tenant's claim was released")
-	}
-	if r.count(`SELECT count(*) FROM ctrlz.policy_outbox WHERE tenant_id = $1 AND aggregate_type = 'endpoint_set'`, a.Tenant) == 0 {
-		t.Error("the release was not marked for the compiler")
-	}
-
-	// A line that gets its old address back is a new claim, though the old row is released.
-	r.res.by["home1.example.test"] = addrs("8.8.8.8")
-	r.run(periodic.JobDDNS)
-	if r.ddnsClaims(a.Tenant, "8.8.8.8/32") != 1 || r.ddnsClaims(a.Tenant, "1.1.1.1/32") != 0 {
-		t.Error("the returning address was not asked for again")
-	}
-	if r.ddnsClaims(b.Tenant, "9.9.9.9/32") != 1 {
-		t.Error("another tenant's claim was released")
-	}
-}
-
-// J12-r3-3: a released or never approved claim that only overlaps the address does not stop its claim.
-func TestDDNSAsksForAnAddressInsideAReleasedOrPendingWiderClaim(t *testing.T) {
-	r := newRig(t)
-	a := r.env.A
-	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true WHERE tenant_id = $1`, a.Tenant)
-	r.env.Exec(t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source) VALUES
-		($1, $2, '5.1.2.0/28', 'released', 'manual'), ($1, $2, '5.1.3.0/28', 'pending_proof', 'manual')`, a.Tenant, a.Endpoint)
-	r.res.by["home1.example.test"] = addrs("5.1.2.3", "5.1.3.3")
-	r.run(periodic.JobDDNS)
-	if r.ddnsClaims(a.Tenant, "5.1.2.3/32") != 1 || r.ddnsClaims(a.Tenant, "5.1.3.3/32") != 1 {
-		t.Error("a claim that only overlaps the address stopped its request")
-	}
-}
-
-// J12-r3-4: while a new address waits for claim budget, the host keeps the claim it has; the pass that gets the new one in
-// releases the old one.
-func TestDDNSKeepsTheOldClaimUntilTheNewOneIsIn(t *testing.T) {
+// D82 (P3 4.6): a DDNS host feeds Authorized IPs only and makes no Plain DNS claim, whatever the Endpoint holds or the claim budget says;
+// the owner presses the claim link from the router instead.
+func TestDDNSMakesNoPlainDNSClaim(t *testing.T) {
 	r := newRig(t)
 	a := r.env.A
 	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true WHERE tenant_id = $1`, a.Tenant)
 	r.res.by["home1.example.test"] = addrs("8.8.8.8")
 	r.run(periodic.JobDDNS)
-	r.res.by["home1.example.test"] = addrs("1.1.1.1")
-	r.bud.left = 0
-	r.run(periodic.JobDDNS)
-	if r.ddnsClaims(a.Tenant, "8.8.8.8/32") != 1 || r.ddnsClaims(a.Tenant, "1.1.1.1/32") != 0 {
-		t.Fatal("the host lost its last claim while the new one waited for budget")
+	if r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND source = 'ddns' AND cidr = '8.8.8.8/32'`, a.Tenant) != 1 {
+		t.Error("the host wrote no Authorized IP")
 	}
-	r.bud.left = 5
-	r.run(periodic.JobDDNS)
-	if r.ddnsClaims(a.Tenant, "8.8.8.8/32") != 0 || r.ddnsClaims(a.Tenant, "1.1.1.1/32") != 1 {
-		t.Error("the claim did not move once the budget allowed it")
-	}
-}
-
-// J12-r4-1: an address that returns while the budget is spent is not recorded as answered, so its old released row (the
-// worker's own release) is not read as the tenant's, and the claim is asked for once the budget allows.
-func TestDDNSReturningAddressIsClaimedAgainWhenItsFirstRequestWasDeferred(t *testing.T) {
-	r := newRig(t)
-	a := r.env.A
-	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true WHERE tenant_id = $1`, a.Tenant)
-	r.res.by["home1.example.test"] = addrs("8.8.8.8")
-	r.run(periodic.JobDDNS)
-	r.res.by["home1.example.test"] = addrs("1.1.1.1")
-	r.run(periodic.JobDDNS)
-	if r.ddnsClaims(a.Tenant, "8.8.8.8/32") != 0 || r.ddnsClaims(a.Tenant, "1.1.1.1/32") != 1 {
-		t.Fatal("the claim did not follow the address")
-	}
-	r.res.by["home1.example.test"] = addrs("8.8.8.8")
-	r.bud.left = 0
-	r.run(periodic.JobDDNS)
-	r.run(periodic.JobDDNS)
-	r.bud.left = 5
-	r.run(periodic.JobDDNS)
-	if r.ddnsClaims(a.Tenant, "8.8.8.8/32") != 1 {
-		t.Error("the returning address was never claimed again")
-	}
-}
-
-// J12-r3-4: an address another host of the Endpoint still answers with keeps its claim.
-func TestDDNSKeepsTheClaimOfAnAddressAnotherHostStillAnswersWith(t *testing.T) {
-	r := newRig(t)
-	a := r.env.A
-	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true WHERE tenant_id = $1`, a.Tenant)
-	r.env.Exec(t, `INSERT INTO ctrlz.endpoint_ddns_hosts (tenant_id, endpoint_id, hostname) VALUES ($1, $2, 'second.example.test')`, a.Tenant, a.Endpoint)
-	r.res.by["home1.example.test"] = addrs("8.8.8.8")
-	r.res.by["second.example.test"] = addrs("8.8.8.8")
-	r.run(periodic.JobDDNS)
-	r.res.by["home1.example.test"] = addrs("1.1.1.1")
-	r.run(periodic.JobDDNS)
-	if r.ddnsClaims(a.Tenant, "8.8.8.8/32") != 1 {
-		t.Error("an address a host still answers with lost its claim")
+	if r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1`, a.Tenant) != 0 {
+		t.Error("a DDNS host made a Plain DNS claim")
 	}
 }
 

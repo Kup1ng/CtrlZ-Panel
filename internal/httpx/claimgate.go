@@ -4,7 +4,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"strings"
 )
 
 // ClaimPath is the one operation of the claim host (docs/specs/p3-endpoints.md 7.5): POST /public/claim-link, below the base path.
@@ -26,12 +25,21 @@ const CodeForbidden = "forbidden"
 // The claim host is never added to HostCheck, to the trusted origins of CrossOriginProtection or to the Origin allow-list of any other
 // operation, so every other route still refuses it: the claim host and the panel host are same-site, and the panel's Lax session
 // cookie goes with a request from a claim-host page.
-func ClaimGate(claimHost HostSource, httpsOnly bool, hostCheck, csrf func(http.Handler) http.Handler) func(http.Handler) http.Handler {
+func ClaimGate(basePath string, claimHost HostSource, httpsOnly bool, hostCheck, csrf func(http.Handler) http.Handler) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		normal := hostCheck(csrf(next))
+		claimPath := basePath + ClaimPath
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if claimHost == nil || !strings.HasSuffix(r.URL.Path, ClaimPath) {
+			// The escaped path is compared whole: chi routes on RawPath when there is one, so a decoded suffix match would let a request for
+			// another operation (an encoded slash in a path parameter) take the claim branch and skip the host check and the CSRF layers.
+			if r.URL.EscapedPath() != claimPath {
 				normal.ServeHTTP(w, r)
+				return
+			}
+			if claimHost == nil {
+				// No claim host is configured: the service has no claim link, and the route must not be served on the panel host with
+				// none of steps 0 and 1 (QUIC 0-RTT source spoofing is what they stop).
+				Write(w, r, NotFound())
 				return
 			}
 			h, err := claimHost(r.Context())

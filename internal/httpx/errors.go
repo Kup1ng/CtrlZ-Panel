@@ -95,6 +95,7 @@ const (
 
 	// The settings and certificate codes (p4-nodes 9.4).
 	CodeQPSOutOfRange    = "qps_out_of_range"
+	CodeNodesOutdated    = "nodes_outdated"
 	CodeDomainInvalid    = "domain_invalid"
 	CodeTransitionActive = "transition_active"
 	CodeCertInvalid      = "cert_invalid"

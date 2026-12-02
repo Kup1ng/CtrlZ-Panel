@@ -240,7 +240,7 @@ func TestDefinerOwnerListCanFail(t *testing.T) {
 	}{
 		"an auth-owned function with no reason": {func(fx *catalogtest.Fixtures) { find(fx, "auth_session_by_hash").AuthOwnerReason = "" }, "has no auth_owner_reason"},
 		"a function that says scoped while ctrlz_auth owns it": {func(fx *catalogtest.Fixtures) {
-			f := find(fx, "ip_claim_take")
+			f := find(fx, "ip_claim_link")
 			f.Owner, f.AuthOwnerReason = "scoped", ""
 		}, "owner is ctrlz_auth, functions.yaml says ctrlz_scoped"},
 		"a function that says auth while ctrlz_scoped owns it": {func(fx *catalogtest.Fixtures) {

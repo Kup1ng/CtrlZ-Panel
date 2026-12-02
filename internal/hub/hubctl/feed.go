@@ -155,6 +155,14 @@ func (f *Feed) PollFree(ctx context.Context) {
 	}
 }
 
+// FreeOn says the switch has been read and is on, for the version re-check of a Heartbeat (SC 5.2b): a hub that has not read it yet judges
+// nothing, and the first read comes within a second.
+func (f *Feed) FreeOn() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.freeOK && !f.freeOff
+}
+
 // FreeOff is the version of the switch while it is off, found false while it is on or not yet read.
 func (f *Feed) FreeOff() (version uint64, off bool) {
 	f.mu.Lock()
