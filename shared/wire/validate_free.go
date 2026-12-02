@@ -2,6 +2,7 @@ package wire
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -136,6 +137,14 @@ func ValidateFreeAddrs(w string, freeBind, freeAdv, dnsBind, dnsAdv, proxyBind, 
 	// A dns or proxy address may be spelled as an IPv6 form that embeds an IPv4
 	// address (NAT64, 6to4, Teredo). The free address never is, so comparing the
 	// embedded IPv4 addresses too closes the alias in both directions (S-r2-6).
+	// The local-use NAT64 prefix (RFC 8215) hides its IPv4 address at a layout that cannot be decoded, so a dns or proxy
+	// address in it could alias a free IPv4 address and no comparison below would see it: it is refused as a whole while a
+	// free address is set (S-r1-5).
+	for _, b := range [][]byte{dnsBind, dnsAdv, proxyBind, proxyAdv} {
+		if o, ok := netip.AddrFromSlice(b); ok && netclass.InLocalNAT64(o) {
+			return bad(reason.BadSection, w, "dns or proxy address in the local-use NAT64 prefix")
+		}
+	}
 	same := func(a netip.Addr, b []byte) bool {
 		o, ok := netip.AddrFromSlice(b)
 		if !ok {
@@ -160,13 +169,47 @@ func ValidateFreeAddrs(w string, freeBind, freeAdv, dnsBind, dnsAdv, proxyBind, 
 	return nil
 }
 
-// ValidateRoleHold checks the hub's hold message (contract 5.2b, Role check).
-// Both values of held are meaningful, so only a missing message is refused.
+// ValidateRoleHold checks the hub's hold message (contract 5.2b, Role check). Both values of held are meaningful. A
+// clear (held=false) must carry the 32-byte digest of the addresses it was decided for, so the node can tell a stale
+// clear from a current one (S-r1-4); a hold may leave it empty, and a digest of any other length is refused.
 func ValidateRoleHold(m *hubv1.RoleHold) error {
 	if m == nil {
 		return bad(reason.BadSection, "role_hold", "missing")
 	}
+	n := len(m.GetRoleAddrsSha256())
+	if n != 0 && n != sha256.Size {
+		return bad(reason.BadSection, "role_hold", "role_addrs_sha256 length")
+	}
+	if !m.GetHeld() && n == 0 {
+		return bad(reason.BadSection, "role_hold", "a clear needs role_addrs_sha256")
+	}
 	return nil
+}
+
+// RoleAddrsDigest is the SHA-256 over the four addresses the role check is about, in the order of RoleAddrsChanged,
+// each with a one-byte length in front so no two address sets share a byte string. The hub puts it in a RoleHold it
+// decided for cfg, and a node clears its hold only when it equals the digest of its own applied config. It is over bytes,
+// as RoleAddrsChanged is, so a change of spelling is a different digest and fails closed. A nil config has no digest.
+func RoleAddrsDigest(cfg *hubv1.NodeConfig) []byte {
+	if cfg == nil {
+		return nil
+	}
+	h := sha256.New()
+	h.Write([]byte("ctrlz-role-addrs-v1:"))
+	for _, b := range [][]byte{cfg.GetDnsBindIp(), cfg.GetDnsAdvertisedIp(), cfg.GetFreeBindIp(), cfg.GetFreeAdvertisedIp()} {
+		h.Write([]byte{byte(len(b))})
+		h.Write(b)
+	}
+	return h.Sum(nil)
+}
+
+// RoleClearApplies says whether a RoleHold may lift the hold of a node whose applied config is applied: only a clear whose
+// digest is the digest of that config. A hold, a missing config and any other digest return false (S-r1-4).
+func RoleClearApplies(m *hubv1.RoleHold, applied *hubv1.NodeConfig) bool {
+	if m == nil || m.GetHeld() || applied == nil {
+		return false
+	}
+	return bytes.Equal(m.GetRoleAddrsSha256(), RoleAddrsDigest(applied))
 }
 
 // ValidateEnrollFreeAddrs applies ValidateFreeAddrs to an EnrollRequest, so the

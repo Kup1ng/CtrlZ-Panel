@@ -43,6 +43,7 @@ or two paths that differ only by case is an error.
 | `zone` | Endpoint hostname target and name servers, `Build`, the failover decision table as data (`Rows`, `Inputs`), the evaluator that runs it (`Unmet` and `TimerDue` say what keeps a node out of F3, for the admin page), the probe state machine, the flap, drain and `PeerDown` rules (contract 8a) |
 | `route` | Hybrid resolver rule schema and matcher |
 | `reason` | Failure codes shared by every decoder |
+| `ctrlzshared` (module root) | The contract version a binary was built with (`ContractVersion`, from `VERSION`) |
 | `wire` | Protobuf validators (pair table, push, peer view, free counters, activity), `ZoneInput`, entry hash chain, `DecodeEntry` |
 | `quarantine` | The apply transaction: a bad blob is set aside, the stream goes on |
 | `appleprofile` | Apple DNS profile: request validation, the stored params and their canonical JSON, the stable PayloadIdentifier and UUIDs (the builder is the panel's `internal/mobileconfig`) |

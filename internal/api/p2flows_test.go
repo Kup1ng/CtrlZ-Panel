@@ -31,13 +31,25 @@ func TestS3MaxProfilesHoldsUnderRacingCreatesImportsAndDuplicates(t *testing.T) 
 	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_profiles = $2 WHERE tenant_id = $1`, A.Tenant, have+3)
 	var wg sync.WaitGroup
 	codes := make([]int, 12)
+	// The bulk-write class counts every attempt of a session, a refused one too, and allows ten a minute. The tenant has one
+	// place for its heavy requests, so on a slow runner an import or a duplicate that keeps losing it spends its session's
+	// ten attempts in a fraction of a second and the eleventh is a 429, which says nothing about the profile limit. A request
+	// therefore retries from a session of its own for every eight attempts. The sessions are made here, off the goroutines:
+	// the frame's helpers are not safe to call from them.
+	const attemptsPerSession, sessionsPerRequest = 8, 3
+	sessions := make([][]*client, len(codes))
+	for i := range sessions {
+		for range sessionsPerRequest {
+			sessions[i] = append(sessions[i], f.fresh(A.Tenant, A.User))
+		}
+	}
 	for i := range codes {
-		c := f.fresh(A.Tenant, A.User)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			key := map[string]string{"Idempotency-Key": fmt.Sprintf("race-%d-%s", i, uuid.NewString()[:8])}
-			for attempt := 0; attempt < 20; attempt++ {
+			for attempt := 0; attempt < attemptsPerSession*sessionsPerRequest; attempt++ {
+				c := sessions[i][attempt/attemptsPerSession]
 				var r *resp
 				switch i % 3 {
 				case 0:

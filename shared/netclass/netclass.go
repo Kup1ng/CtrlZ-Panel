@@ -35,6 +35,16 @@ type entry struct {
 	c Class
 }
 
+// localNAT64 is the local-use NAT64 prefix of RFC 8215.
+const localNAT64 = "64:ff9b:1::/48"
+
+// InLocalNAT64 reports whether addr is in the local-use NAT64 prefix. RFC 8215 allows /48 to /96 layouts inside it, so
+// the IPv4 address it stands for cannot be decoded reliably; a check that must not let an address alias an IPv4 one
+// refuses the prefix as a whole (S-r1-5).
+func InLocalNAT64(addr netip.Addr) bool {
+	return netip.MustParsePrefix(localNAT64).Contains(addr)
+}
+
 // table is ordered most specific first; the first match wins. It is built per
 // call from literals because the module forbids package-level mutable state.
 func table() []entry {
@@ -67,6 +77,9 @@ func table() []entry {
 		{m("ff00::/8"), Multicast},
 		{m("2001:db8::/32"), Reserved},
 		{m("100::/64"), Reserved},
+		// Local-use NAT64 (RFC 8215): not globally reachable, and its /48 to /96 layouts hide the IPv4 address at
+		// a position that cannot be told from the address, so EmbedsIPv4 refuses the whole prefix instead (S-r1-5).
+		{m(localNAT64), Reserved},
 	}
 }
 
@@ -141,12 +154,13 @@ func EmbeddedV4(addr netip.Addr) []netip.Addr {
 }
 
 // EmbedsIPv4 reports whether addr is an IPv6 form that stands for an IPv4
-// address: IPv4-mapped ::ffff:0:0/96 and the four forms embeddedV4 knows. A
+// address: IPv4-mapped ::ffff:0:0/96, the four forms embeddedV4 knows and the whole
+// local-use NAT64 prefix 64:ff9b:1::/48, whose embedded address cannot be decoded. A
 // third address of a node (D82, contract 5.2b) is refused in these forms
 // because an address that equality does not match could still reach an IPv4
 // address the node serves, and two spellings of one address would defeat the
 // no-role-change rule. addr is not unmapped first: a 4-in-6 value is the form
 // being refused.
 func EmbedsIPv4(addr netip.Addr) bool {
-	return len(EmbeddedV4(addr)) != 0
+	return len(EmbeddedV4(addr)) != 0 || InLocalNAT64(addr)
 }

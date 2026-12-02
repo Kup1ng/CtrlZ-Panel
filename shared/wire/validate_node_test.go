@@ -1,10 +1,12 @@
 package wire
 
 import (
+	"bytes"
 	"errors"
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
@@ -232,4 +234,46 @@ func FuzzValidateBlockPage(f *testing.F) {
 			t.Fatalf("accepted the link %q", link)
 		}
 	})
+}
+
+// S-r1-3: a node from before D82 sends its proof as field 7 of NodeMessage. That field is reserved, so the bytes become an
+// unknown field and the body stays empty, and the hub refuses the message instead of reading a proof from it.
+func TestPreD82ProofObservationIsRefused(t *testing.T) {
+	var raw []byte
+	raw = protowire.AppendTag(raw, 7, protowire.BytesType)
+	raw = protowire.AppendBytes(raw, []byte("a proof observation of a pre-D82 node"))
+	var m hubv1.NodeMessage
+	if err := proto.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m.Body != nil {
+		t.Fatalf("field 7 decoded into a body: %T", m.Body)
+	}
+	if err := ValidateNodeMessage(&m, 1_000_000); err == nil {
+		t.Fatal("a message carrying only field 7 was accepted")
+	}
+}
+
+// S-r1-1 (contract 5.2b, Mixed versions): a pre-D82 hub puts its proof_key at field 12 of NodeConfig. The field is reserved,
+// so it arrives as an unknown field, which validation does not refuse; the receiver is the one that must drop it before it
+// stores the config. The test pins the half the receiver relies on: the bytes are kept as unknown fields, where a node
+// can find and drop them.
+func TestPreD82ProofKeyArrivesAsAnUnknownField(t *testing.T) {
+	raw, err := proto.Marshal(goodFreeConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := bytes.Repeat([]byte{0xAB}, 32)
+	raw = protowire.AppendTag(raw, 12, protowire.BytesType)
+	raw = protowire.AppendBytes(raw, key)
+	var c hubv1.NodeConfig
+	if err := proto.Unmarshal(raw, &c); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateNodeConfig(&c); err != nil {
+		t.Fatalf("a config with an unknown field 12: %v", err)
+	}
+	if !bytes.Contains(c.ProtoReflect().GetUnknown(), key) {
+		t.Fatal("the key bytes are not kept as an unknown field: the node cannot be told to drop them")
+	}
 }

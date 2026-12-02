@@ -304,8 +304,15 @@ message FreeDnsOff {
 // once and on disk, and clears it only by a RoleHold{held:false} that arrives on
 // a stream after that config was applied. It never waits for the hub's
 // RoleHold{true}, which may be lost with the stream (S-r2-4).
+//
+// role_addrs_sha256 ties a decision to the addresses it was made for
+// (wire.RoleAddrsDigest of the NodeConfig the hub decided on). A held=false
+// carries it and the node clears its hold only when it equals the digest of the
+// NodeConfig it has applied, so a clear that was decided before an address edit
+// and arrives after it lifts nothing (S-r1-4). A held=true may leave it empty.
 message RoleHold {
   bool held = 1;
+  bytes role_addrs_sha256 = 2;
 }
 
 message HeadNotice {

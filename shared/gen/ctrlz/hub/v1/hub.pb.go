@@ -2427,11 +2427,18 @@ func (x *FreeDnsOff) GetVersion() uint64 {
 // once and on disk, and clears it only by a RoleHold{held:false} that arrives on
 // a stream after that config was applied. It never waits for the hub's
 // RoleHold{true}, which may be lost with the stream (S-r2-4).
+//
+// role_addrs_sha256 ties a decision to the addresses it was made for
+// (wire.RoleAddrsDigest of the NodeConfig the hub decided on). A held=false
+// carries it and the node clears its hold only when it equals the digest of the
+// NodeConfig it has applied, so a clear that was decided before an address edit
+// and arrives after it lifts nothing (S-r1-4). A held=true may leave it empty.
 type RoleHold struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Held          bool                   `protobuf:"varint,1,opt,name=held,proto3" json:"held,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Held            bool                   `protobuf:"varint,1,opt,name=held,proto3" json:"held,omitempty"`
+	RoleAddrsSha256 []byte                 `protobuf:"bytes,2,opt,name=role_addrs_sha256,json=roleAddrsSha256,proto3" json:"role_addrs_sha256,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *RoleHold) Reset() {
@@ -2469,6 +2476,13 @@ func (x *RoleHold) GetHeld() bool {
 		return x.Held
 	}
 	return false
+}
+
+func (x *RoleHold) GetRoleAddrsSha256() []byte {
+	if x != nil {
+		return x.RoleAddrsSha256
+	}
+	return nil
 }
 
 type HeadNotice struct {
@@ -3436,9 +3450,10 @@ const file_ctrlz_hub_v1_hub_proto_rawDesc = "" +
 	"\x04body\"&\n" +
 	"\n" +
 	"FreeDnsOff\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\x04R\aversion\"\x1e\n" +
+	"\aversion\x18\x01 \x01(\x04R\aversion\"J\n" +
 	"\bRoleHold\x12\x12\n" +
-	"\x04held\x18\x01 \x01(\bR\x04held\"k\n" +
+	"\x04held\x18\x01 \x01(\bR\x04held\x12*\n" +
+	"\x11role_addrs_sha256\x18\x02 \x01(\fR\x0froleAddrsSha256\"k\n" +
 	"\n" +
 	"HeadNotice\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\x04R\x03seq\x121\n" +

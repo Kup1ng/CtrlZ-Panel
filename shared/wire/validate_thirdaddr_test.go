@@ -82,6 +82,12 @@ func TestNodeConfigFreeAddresses(t *testing.T) {
 		"link-local free advertised":    func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = ip4(169, 254, 1, 1) },
 		"v6 loopback free advertised":   func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = netip.MustParseAddr("::1").AsSlice() },
 		"v6 link-local free advertised": func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = netip.MustParseAddr("fe80::1").AsSlice() },
+		// S-r1-5: the local-use NAT64 prefix (RFC 8215) hides its IPv4 address in a layout that cannot be decoded, so
+		// a free address in it, or a dns or proxy address while a free address is set, is refused as a whole.
+		"local-use NAT64 free advertised": func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = netip.MustParseAddr("64:ff9b:1::c0a8:101").AsSlice() },
+		"local-use NAT64 free bind":       func(c *hubv1.NodeConfig) { c.FreeBindIp = netip.MustParseAddr("64:ff9b:1::a00:9").AsSlice() },
+		"local-use NAT64 dns advertised":  func(c *hubv1.NodeConfig) { c.DnsAdvertisedIp = netip.MustParseAddr("64:ff9b:1::c633:6403").AsSlice() },
+		"local-use NAT64 proxy bind":      func(c *hubv1.NodeConfig) { c.ProxyBindIp = netip.MustParseAddr("64:ff9b:1::a00:3").AsSlice() },
 	}
 	for name, f := range mut {
 		c := goodFreeConfig()
@@ -133,7 +139,7 @@ func TestEnrollFreeAddresses(t *testing.T) {
 
 func TestRoleHoldNeedsAMessage(t *testing.T) {
 	for _, held := range []bool{true, false} {
-		if err := ValidateRoleHold(&hubv1.RoleHold{Held: held}); err != nil {
+		if err := ValidateRoleHold(&hubv1.RoleHold{Held: held, RoleAddrsSha256: make([]byte, 32)}); err != nil {
 			t.Errorf("held=%v: %v", held, err)
 		}
 	}
@@ -252,5 +258,76 @@ func TestRoleAddrsChanged(t *testing.T) {
 	}
 	if !RoleAddrsChanged(nil, goodFreeConfig()) || !RoleAddrsChanged(goodFreeConfig(), nil) {
 		t.Error("a missing config must count as changed")
+	}
+}
+
+// S-r1-4: a clear is tied to the four addresses it was decided for, so one decided before an address edit lifts nothing.
+func TestRoleHoldDigest(t *testing.T) {
+	cfg := goodFreeConfig()
+	d := RoleAddrsDigest(cfg)
+	if len(d) != 32 {
+		t.Fatalf("digest is %d bytes", len(d))
+	}
+	if RoleAddrsDigest(nil) != nil {
+		t.Error("a nil config has a digest")
+	}
+	// Anything outside the four addresses leaves the digest alone, anything inside changes it.
+	same := goodFreeConfig()
+	same.Zones, same.ProxyBindIp = []string{"other.example.com"}, ip4(10, 0, 0, 9)
+	if string(RoleAddrsDigest(same)) != string(d) {
+		t.Error("a change outside the four addresses moved the digest")
+	}
+	for name, f := range map[string]func(*hubv1.NodeConfig){
+		"dns bind":       func(c *hubv1.NodeConfig) { c.DnsBindIp = ip4(10, 0, 0, 9) },
+		"dns advertised": func(c *hubv1.NodeConfig) { c.DnsAdvertisedIp = ip4(198, 51, 100, 9) },
+		"free bind":      func(c *hubv1.NodeConfig) { c.FreeBindIp = ip4(10, 0, 0, 9) },
+		"free advert.":   func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = ip4(198, 51, 100, 9) },
+		"spelling":       func(c *hubv1.NodeConfig) { c.DnsBindIp = mappedOf(10, 0, 0, 1) },
+		// The crossed mapping the role check exists to catch: the same two addresses in each other's place.
+		"swapped": func(c *hubv1.NodeConfig) {
+			c.DnsBindIp, c.FreeBindIp = c.FreeBindIp, c.DnsBindIp
+			c.DnsAdvertisedIp, c.FreeAdvertisedIp = c.FreeAdvertisedIp, c.DnsAdvertisedIp
+		},
+	} {
+		n := goodFreeConfig()
+		f(n)
+		if string(RoleAddrsDigest(n)) == string(d) {
+			t.Errorf("%s did not move the digest", name)
+		}
+	}
+	// Validation: a clear needs the digest, a hold may leave it out, a digest of another length is refused.
+	for name, c := range map[string]struct {
+		m  *hubv1.RoleHold
+		ok bool
+	}{
+		"clear with digest":     {&hubv1.RoleHold{Held: false, RoleAddrsSha256: d}, true},
+		"clear with none":       {&hubv1.RoleHold{Held: false}, false},
+		"clear with short one":  {&hubv1.RoleHold{Held: false, RoleAddrsSha256: d[:31]}, false},
+		"hold with none":        {&hubv1.RoleHold{Held: true}, true},
+		"hold with digest":      {&hubv1.RoleHold{Held: true, RoleAddrsSha256: d}, true},
+		"hold with long digest": {&hubv1.RoleHold{Held: true, RoleAddrsSha256: append(append([]byte{}, d...), 0)}, false},
+	} {
+		if err := ValidateRoleHold(c.m); (err == nil) != c.ok {
+			t.Errorf("%s: error %v, want accepted=%v", name, err, c.ok)
+		}
+	}
+	// The node's decision: only a clear for the addresses it applied.
+	edited := goodFreeConfig()
+	edited.FreeBindIp, edited.FreeAdvertisedIp = ip4(10, 0, 0, 9), ip4(198, 51, 100, 9)
+	for name, c := range map[string]struct {
+		m       *hubv1.RoleHold
+		applied *hubv1.NodeConfig
+		want    bool
+	}{
+		"clear for the applied addresses": {&hubv1.RoleHold{RoleAddrsSha256: d}, cfg, true},
+		"stale clear after an edit":       {&hubv1.RoleHold{RoleAddrsSha256: d}, edited, false},
+		"clear with no digest":            {&hubv1.RoleHold{}, cfg, false},
+		"a hold":                          {&hubv1.RoleHold{Held: true, RoleAddrsSha256: d}, cfg, false},
+		"no applied config":               {&hubv1.RoleHold{RoleAddrsSha256: d}, nil, false},
+		"no message":                      {nil, cfg, false},
+	} {
+		if got := RoleClearApplies(c.m, c.applied); got != c.want {
+			t.Errorf("%s: RoleClearApplies = %v, want %v", name, got, c.want)
+		}
 	}
 }

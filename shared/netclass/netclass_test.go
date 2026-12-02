@@ -64,3 +64,27 @@ func TestEmbeddedV4(t *testing.T) {
 		}
 	}
 }
+
+// S-r1-5: the local-use NAT64 prefix of RFC 8215 is not globally reachable and its IPv4 address cannot be decoded, so it
+// is a reserved class and counts as an embedding form for every check that refuses those.
+func TestLocalUseNAT64(t *testing.T) {
+	for _, s := range []string{"64:ff9b:1::", "64:ff9b:1::c0a8:101", "64:ff9b:1:ffff:ffff:ffff:ffff:ffff", "64:ff9b:1:0:0:5a0:3:0"} {
+		a := netip.MustParseAddr(s)
+		if got := ClassOf(a); got != Reserved {
+			t.Errorf("ClassOf(%s) = %v, want reserved", s, got)
+		}
+		if !EmbedsIPv4(a) || !InLocalNAT64(a) || !RebindPrivate(a) {
+			t.Errorf("%s: EmbedsIPv4 %v, InLocalNAT64 %v, RebindPrivate %v", s, EmbedsIPv4(a), InLocalNAT64(a), RebindPrivate(a))
+		}
+	}
+	// The neighbours stay as they were: the well-known /96 and the next /48.
+	for s, want := range map[string]Class{"64:ff9b::808:808": Public, "64:ff9b:2::1": Public, "64:ff9a:1::1": Public} {
+		a := netip.MustParseAddr(s)
+		if got := ClassOf(a); got != want {
+			t.Errorf("ClassOf(%s) = %v, want %v", s, got, want)
+		}
+		if InLocalNAT64(a) {
+			t.Errorf("%s is outside the local-use prefix", s)
+		}
+	}
+}
