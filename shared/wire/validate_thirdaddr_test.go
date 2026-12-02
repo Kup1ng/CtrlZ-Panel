@@ -1,0 +1,154 @@
+package wire
+
+import (
+	"net/netip"
+	"testing"
+
+	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
+	enrollv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/enroll/v1"
+	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
+)
+
+func ip4(a, b2, c, d byte) []byte { return []byte{a, b2, c, d} }
+
+func mappedOf(a, b2, c, d byte) []byte {
+	return append([]byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff}, a, b2, c, d)
+}
+
+// goodFreeConfig is a valid NodeConfig with a third address, the base of the
+// D82 cases below.
+func goodFreeConfig() *hubv1.NodeConfig {
+	return &hubv1.NodeConfig{
+		DnsBindIp: ip4(10, 0, 0, 1), DnsAdvertisedIp: ip4(198, 51, 100, 1),
+		ProxyBindIp: ip4(10, 0, 0, 2), ProxyAdvertisedIp: ip4(198, 51, 100, 2),
+		FreeBindIp: ip4(10, 0, 0, 3), FreeAdvertisedIp: ip4(198, 51, 100, 3),
+		Zones: []string{"dns.example.com"}, Mode: commonv1.ResolveMode_RESOLVE_MODE_RECURSIVE,
+	}
+}
+
+func TestNodeConfigFreeAddresses(t *testing.T) {
+	if err := ValidateNodeConfig(goodFreeConfig()); err != nil {
+		t.Fatalf("good config: %v", err)
+	}
+	// A node with no third address stays valid, and so does a free bind that
+	// equals its free advertised address (no NAT).
+	c := goodFreeConfig()
+	c.FreeBindIp, c.FreeAdvertisedIp = nil, nil
+	if err := ValidateNodeConfig(c); err != nil {
+		t.Errorf("no free address: %v", err)
+	}
+	c = goodFreeConfig()
+	c.FreeBindIp = c.FreeAdvertisedIp
+	if err := ValidateNodeConfig(c); err != nil {
+		t.Errorf("free bind equal to free advertised: %v", err)
+	}
+	v6 := make([]byte, 16)
+	v6[0], v6[1], v6[15] = 0x2a, 0x00, 1
+	c = goodFreeConfig()
+	c.FreeBindIp, c.FreeAdvertisedIp = v6, v6
+	if err := ValidateNodeConfig(c); err != nil {
+		t.Errorf("IPv6 free address: %v", err)
+	}
+	mut := map[string]func(*hubv1.NodeConfig){
+		"bind only":                     func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = nil },
+		"advertised only":               func(c *hubv1.NodeConfig) { c.FreeBindIp = nil },
+		"3 byte bind":                   func(c *hubv1.NodeConfig) { c.FreeBindIp = []byte{1, 2, 3} },
+		"5 byte advertised":             func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = []byte{1, 2, 3, 4, 5} },
+		"bind equals dns bind":          func(c *hubv1.NodeConfig) { c.FreeBindIp = c.DnsBindIp },
+		"bind equals proxy bind":        func(c *hubv1.NodeConfig) { c.FreeBindIp = c.ProxyBindIp },
+		"bind equals mapped dns bind":   func(c *hubv1.NodeConfig) { c.DnsBindIp = mappedOf(10, 0, 0, 3) },
+		"bind equals mapped proxy bind": func(c *hubv1.NodeConfig) { c.ProxyBindIp = mappedOf(10, 0, 0, 3) },
+		"advertised equals dns":         func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = c.DnsAdvertisedIp },
+		"advertised equals proxy":       func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = c.ProxyAdvertisedIp },
+		"advertised equals mapped dns":  func(c *hubv1.NodeConfig) { c.DnsAdvertisedIp = mappedOf(198, 51, 100, 3) },
+		"mapped free bind":              func(c *hubv1.NodeConfig) { c.FreeBindIp = mappedOf(10, 0, 0, 9) },
+		"mapped free advertised":        func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = mappedOf(198, 51, 100, 9) },
+		"NAT64 free advertised": func(c *hubv1.NodeConfig) {
+			c.FreeAdvertisedIp = netip.MustParseAddr("64:ff9b::c633:6409").AsSlice()
+		},
+		"6to4 free bind": func(c *hubv1.NodeConfig) { c.FreeBindIp = netip.MustParseAddr("2002:a00:9::1").AsSlice() },
+	}
+	for name, f := range mut {
+		c := goodFreeConfig()
+		f(c)
+		if ValidateNodeConfig(c) == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func TestEnrollFreeAddresses(t *testing.T) {
+	good := func() *enrollv1.EnrollRequest {
+		return &enrollv1.EnrollRequest{
+			DnsBindIp: ip4(10, 0, 0, 1), DnsAdvertisedIp: ip4(198, 51, 100, 1),
+			ProxyBindIp: ip4(10, 0, 0, 2), ProxyAdvertisedIp: ip4(198, 51, 100, 2),
+			FreeBindIp: ip4(10, 0, 0, 3), FreeAdvertisedIp: ip4(198, 51, 100, 3),
+		}
+	}
+	if err := ValidateEnrollFreeAddrs(good()); err != nil {
+		t.Fatalf("good: %v", err)
+	}
+	r := good()
+	r.FreeBindIp, r.FreeAdvertisedIp = nil, nil
+	if err := ValidateEnrollFreeAddrs(r); err != nil {
+		t.Errorf("neither: %v", err)
+	}
+	for name, f := range map[string]func(*enrollv1.EnrollRequest){
+		"bind only":       func(r *enrollv1.EnrollRequest) { r.FreeAdvertisedIp = nil },
+		"advertised only": func(r *enrollv1.EnrollRequest) { r.FreeBindIp = nil },
+		"bind is dns":     func(r *enrollv1.EnrollRequest) { r.FreeBindIp = r.DnsBindIp },
+		"bind is proxy":   func(r *enrollv1.EnrollRequest) { r.FreeBindIp = r.ProxyBindIp },
+		"adv is dns":      func(r *enrollv1.EnrollRequest) { r.FreeAdvertisedIp = r.DnsAdvertisedIp },
+		"adv is proxy":    func(r *enrollv1.EnrollRequest) { r.FreeAdvertisedIp = r.ProxyAdvertisedIp },
+		"mapped":          func(r *enrollv1.EnrollRequest) { r.FreeAdvertisedIp = mappedOf(198, 51, 100, 9) },
+	} {
+		r := good()
+		f(r)
+		if ValidateEnrollFreeAddrs(r) == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if ValidateEnrollFreeAddrs(nil) == nil {
+		t.Error("nil accepted")
+	}
+}
+
+func TestRoleHoldNeedsAMessage(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		if err := ValidateRoleHold(&hubv1.RoleHold{Held: held}); err != nil {
+			t.Errorf("held=%v: %v", held, err)
+		}
+	}
+	if ValidateRoleHold(nil) == nil {
+		t.Error("nil accepted")
+	}
+}
+
+func TestNodeVersionAtLeast(t *testing.T) {
+	for v, want := range map[string]bool{
+		"1.11.0": true, "v1.11.0": true, "1.11.1": true, "1.12.0": true, "2.0.0": true, "1.11.0-rc1": true, "1.11.0+build5": true,
+		"1.10.9": false, "0.99.99": false, "": false, "dev": false, "1.11": false, "1.11.0.1": false, "1.x.0": false,
+		"1.-1.0": false, "1.+11.0": false, "99999999999.0.0": false, "1.11.": false,
+	} {
+		if got := NodeVersionAtLeast(v, MinFreeIPNodeVersion); got != want {
+			t.Errorf("NodeVersionAtLeast(%q) = %v, want %v", v, got, want)
+		}
+	}
+	if NodeVersionAtLeast("1.11.0", "bad") {
+		t.Error("an unparsable minimum was met")
+	}
+}
+
+// FuzzValidateFreeAddrs: the six byte strings of a node's addresses never panic
+// the check, and an accepted set never has one free address without the other.
+func FuzzValidateFreeAddrs(f *testing.F) {
+	f.Add(ip4(10, 0, 0, 3), ip4(198, 51, 100, 3), ip4(10, 0, 0, 1), ip4(198, 51, 100, 1), ip4(10, 0, 0, 2), ip4(198, 51, 100, 2))
+	f.Add([]byte{}, []byte{}, []byte{}, []byte{}, []byte{}, []byte{})
+	f.Add(ip4(10, 0, 0, 3), []byte{}, ip4(10, 0, 0, 3), []byte{}, []byte{}, []byte{})
+	f.Add(mappedOf(10, 0, 0, 3), mappedOf(198, 51, 100, 3), ip4(10, 0, 0, 3), ip4(198, 51, 100, 3), []byte{}, []byte{})
+	f.Fuzz(func(t *testing.T, fb, fa, db, da, pb, pa []byte) {
+		if ValidateFreeAddrs("x", fb, fa, db, da, pb, pa) == nil && (len(fb) == 0) != (len(fa) == 0) {
+			t.Fatalf("one free address accepted alone: %x %x", fb, fa)
+		}
+	})
+}
