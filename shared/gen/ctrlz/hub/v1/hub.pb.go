@@ -2414,8 +2414,11 @@ func (x *FreeDnsOff) GetVersion() uint64 {
 }
 
 // held true: the Plain listeners answer only the role TXT of step 4a and
-// REFUSED to everything else. The node keeps the last value on disk and starts
-// held when it has none (contract 5.2b, Role check).
+// REFUSED to everything else. The node keeps the last value on disk. With none
+// stored it starts held only when its applied NodeConfig carries a
+// free_bind_ip: a node with no third address has no second role to cross, and
+// a hub from before D82 never sends RoleHold, so holding such a node would
+// refuse all Plain DNS until the hub is upgraded (contract 5.2b, Role check).
 type RoleHold struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Held          bool                   `protobuf:"varint,1,opt,name=held,proto3" json:"held,omitempty"`

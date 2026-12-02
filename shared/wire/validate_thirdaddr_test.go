@@ -67,6 +67,20 @@ func TestNodeConfigFreeAddresses(t *testing.T) {
 			c.FreeAdvertisedIp = netip.MustParseAddr("64:ff9b::c633:6409").AsSlice()
 		},
 		"6to4 free bind": func(c *hubv1.NodeConfig) { c.FreeBindIp = netip.MustParseAddr("2002:a00:9::1").AsSlice() },
+		// S-r1-1, S-r1-8: a wildcard or non-unicast free address would overlap
+		// DNS_IP and PROXY_IP, or never be reachable.
+		"unspecified free bind":         func(c *hubv1.NodeConfig) { c.FreeBindIp = ip4(0, 0, 0, 0) },
+		"unspecified free advertised":   func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = ip4(0, 0, 0, 0) },
+		"unspecified v6 free bind":      func(c *hubv1.NodeConfig) { c.FreeBindIp = make([]byte, 16) },
+		"multicast free bind":           func(c *hubv1.NodeConfig) { c.FreeBindIp = ip4(224, 0, 0, 1) },
+		"multicast free advertised":     func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = ip4(239, 1, 1, 1) },
+		"v6 multicast free bind":        func(c *hubv1.NodeConfig) { c.FreeBindIp = netip.MustParseAddr("ff02::1").AsSlice() },
+		"broadcast free bind":           func(c *hubv1.NodeConfig) { c.FreeBindIp = ip4(255, 255, 255, 255) },
+		"broadcast free advertised":     func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = ip4(255, 255, 255, 255) },
+		"loopback free advertised":      func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = ip4(127, 0, 0, 1) },
+		"link-local free advertised":    func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = ip4(169, 254, 1, 1) },
+		"v6 loopback free advertised":   func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = netip.MustParseAddr("::1").AsSlice() },
+		"v6 link-local free advertised": func(c *hubv1.NodeConfig) { c.FreeAdvertisedIp = netip.MustParseAddr("fe80::1").AsSlice() },
 	}
 	for name, f := range mut {
 		c := goodFreeConfig()
@@ -101,6 +115,9 @@ func TestEnrollFreeAddresses(t *testing.T) {
 		"adv is dns":      func(r *enrollv1.EnrollRequest) { r.FreeAdvertisedIp = r.DnsAdvertisedIp },
 		"adv is proxy":    func(r *enrollv1.EnrollRequest) { r.FreeAdvertisedIp = r.ProxyAdvertisedIp },
 		"mapped":          func(r *enrollv1.EnrollRequest) { r.FreeAdvertisedIp = mappedOf(198, 51, 100, 9) },
+		"unspecified":     func(r *enrollv1.EnrollRequest) { r.FreeBindIp = ip4(0, 0, 0, 0) },
+		"multicast":       func(r *enrollv1.EnrollRequest) { r.FreeAdvertisedIp = ip4(224, 0, 0, 1) },
+		"broadcast":       func(r *enrollv1.EnrollRequest) { r.FreeBindIp = ip4(255, 255, 255, 255) },
 	} {
 		r := good()
 		f(r)
@@ -126,7 +143,9 @@ func TestRoleHoldNeedsAMessage(t *testing.T) {
 
 func TestNodeVersionAtLeast(t *testing.T) {
 	for v, want := range map[string]bool{
-		"1.11.0": true, "v1.11.0": true, "1.11.1": true, "1.12.0": true, "2.0.0": true, "1.11.0-rc1": true, "1.11.0+build5": true,
+		"1.11.0": true, "v1.11.0": true, "1.11.1": true, "1.12.0": true, "2.0.0": true, "1.11.0+build5": true,
+		// A pre-release is below its release (S-r1-2, S-r1-7); of a later release it is above.
+		"1.11.0-rc1": false, "1.11.0-dev.abc123": false, "1.11.0-rc1+b": false, "v1.11.0-pre": false, "1.11.1-rc1": true, "1.12.0-dev": true, "1.10.9-rc1": false, "1.11.0-": false, "1.11.0+x-y": true,
 		"1.10.9": false, "0.99.99": false, "": false, "dev": false, "1.11": false, "1.11.0.1": false, "1.x.0": false,
 		"1.-1.0": false, "1.+11.0": false, "99999999999.0.0": false, "1.11.": false,
 	} {
@@ -136,6 +155,10 @@ func TestNodeVersionAtLeast(t *testing.T) {
 	}
 	if NodeVersionAtLeast("1.11.0", "bad") {
 		t.Error("an unparsable minimum was met")
+	}
+	// A pre-release minimum is met by a pre-release of the same triple.
+	if !NodeVersionAtLeast("1.11.0-rc2", "1.11.0-rc1") || NodeVersionAtLeast("1.10.0-rc2", "1.11.0-rc1") {
+		t.Error("pre-release minimum compared wrongly")
 	}
 }
 

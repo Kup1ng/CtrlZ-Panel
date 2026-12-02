@@ -17,19 +17,30 @@ import (
 // refuses to switch free DNS on while an active node reports less, and sends
 // FreeDnsOff to one that goes back to it. It follows the shared contract
 // version of the change that introduced the field.
+//
+// The gate reads Heartbeat.node_version and EnrollRequest.node_version, which a
+// node takes from the version stamped into its binary at release time
+// (-X main.version=...). A build with no stamp reports "dev" and counts as
+// below the minimum on purpose: the release process must stamp a version of at
+// least this one on every build that serves free DNS on its own address.
 const MinFreeIPNodeVersion = "1.11.0"
 
 // NodeVersionAtLeast compares two semantic versions of the form
-// [v]MAJOR.MINOR.PATCH with an optional -prerelease or +build suffix, which
-// compares as its release. A version that does not parse counts as below any
-// minimum, and an unparsable minimum is never met, so a missing or garbled
+// [v]MAJOR.MINOR.PATCH with an optional -prerelease and +build suffix. Build
+// metadata is ignored. A pre-release is below its own release (semantic
+// versioning precedence), so "1.11.0-rc1" does not meet "1.11.0": the gate
+// exists to keep free DNS off on a build that still serves the free path on
+// DNS_IP, and a pre-release cut before the free listener existed must fail
+// closed. When the minimum is itself a pre-release, a pre-release of the same
+// triple meets it. A version that does not parse counts as below any minimum,
+// and an unparsable minimum is never met, so a missing or garbled
 // Heartbeat.node_version cannot pass the gate by accident.
 func NodeVersionAtLeast(v, min string) bool {
-	a, ok := parseSemver(v)
+	a, apre, ok := parseSemver(v)
 	if !ok {
 		return false
 	}
-	b, ok := parseSemver(min)
+	b, bpre, ok := parseSemver(min)
 	if !ok {
 		return false
 	}
@@ -38,38 +49,48 @@ func NodeVersionAtLeast(v, min string) bool {
 			return a[i] > b[i]
 		}
 	}
-	return true
+	return !apre || bpre
 }
 
-func parseSemver(s string) ([3]uint64, bool) {
-	var out [3]uint64
+// parseSemver returns the numeric triple and whether a -prerelease part was
+// present. The +build part is cut first, because a "-" may also occur in it.
+func parseSemver(s string) (out [3]uint64, pre bool, ok bool) {
 	s = strings.TrimPrefix(s, "v")
-	if i := strings.IndexAny(s, "-+"); i >= 0 {
+	if i := strings.IndexByte(s, '+'); i >= 0 {
 		s = s[:i]
+	}
+	if i := strings.IndexByte(s, '-'); i >= 0 {
+		if i == len(s)-1 {
+			return out, false, false
+		}
+		s, pre = s[:i], true
 	}
 	parts := strings.Split(s, ".")
 	if len(parts) != 3 {
-		return out, false
+		return out, false, false
 	}
 	for i, p := range parts {
 		// ParseUint takes a plus sign and underscores in some bases; digits only.
 		if p == "" || strings.Trim(p, "0123456789") != "" {
-			return out, false
+			return out, false, false
 		}
 		n, err := strconv.ParseUint(p, 10, 32)
 		if err != nil {
-			return out, false
+			return out, false, false
 		}
 		out[i] = n
 	}
-	return out, true
+	return out, pre, true
 }
 
 // ValidateFreeAddrs checks the two free addresses of a node (D82, contract
 // 5.2b) against the node's own other addresses, given as they travel: bind and
 // advertised free address, then the dns and proxy bind and advertised ones.
 // Both free addresses are empty (no third address) or both set. A set address
-// is 4 or 16 bytes, is not of an embedded-IPv4 form, and differs from the
+// is 4 or 16 bytes, is not of an embedded-IPv4 form, is not unspecified,
+// multicast or the IPv4 broadcast (a wildcard bind would overlap DNS_IP and
+// PROXY_IP, which the socket-based role split cannot allow), the advertised one
+// is neither loopback nor link-local, and it differs from the
 // node's own dns and proxy address of the same kind after netip.Addr.Unmap: the
 // node tells a free query from an identified one by the socket it arrived on,
 // so two roles on one bind address would mix the two paths. The dns and proxy
@@ -90,6 +111,13 @@ func ValidateFreeAddrs(w string, freeBind, freeAdv, dnsBind, dnsAdv, proxyBind, 
 		a, _ := netip.AddrFromSlice(b)
 		if netclass.EmbedsIPv4(a) {
 			return bad(reason.BadSection, w, "free address is an IPv4-embedding IPv6 form")
+		}
+		// The refusals the node applies to DNS_IP (unspecified, multicast) plus the
+		// broadcast. A bind may be loopback or link-local on a lab host, so those two
+		// are refused for the advertised address only, which tenants and free users see.
+		if a.IsUnspecified() || a.IsMulticast() || a == netip.AddrFrom4([4]byte{255, 255, 255, 255}) ||
+			(i == 1 && (a.IsLoopback() || a.IsLinkLocalUnicast())) {
+			return bad(reason.BadSection, w, "free address class (unspecified, multicast, broadcast, or loopback or link-local advertised)")
 		}
 		if i == 0 {
 			fb = a

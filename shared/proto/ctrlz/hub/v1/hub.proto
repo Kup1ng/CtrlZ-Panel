@@ -291,8 +291,11 @@ message FreeDnsOff {
 }
 
 // held true: the Plain listeners answer only the role TXT of step 4a and
-// REFUSED to everything else. The node keeps the last value on disk and starts
-// held when it has none (contract 5.2b, Role check).
+// REFUSED to everything else. The node keeps the last value on disk. With none
+// stored it starts held only when its applied NodeConfig carries a
+// free_bind_ip: a node with no third address has no second role to cross, and
+// a hub from before D82 never sends RoleHold, so holding such a node would
+// refuse all Plain DNS until the hub is upgraded (contract 5.2b, Role check).
 message RoleHold {
   bool held = 1;
 }
@@ -345,6 +348,10 @@ message NodeConfig {
   repeated UpstreamGroup groups = 10;
   repeated ResolverRule rules = 11;
   // D82: the proof code is withdrawn (contract 3.5), so no node holds a key.
+  // A node from before D82 refuses every NodeConfig without it (its validator
+  // wants 16 bytes), so it keeps its last policy until it is upgraded
+  // (contract 5.2b, Mixed versions). A D82 node drops any unknown field before
+  // it stores a config, so a key sent by an older hub never reaches a file.
   reserved 12;
   reserved "proof_key";
   bytes spool_public_key = 13;
