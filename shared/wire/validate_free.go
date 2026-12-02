@@ -194,13 +194,34 @@ func RoleAddrsDigest(cfg *hubv1.NodeConfig) []byte {
 	if cfg == nil {
 		return nil
 	}
+	return RoleAddrsDigestOf(cfg.GetDnsBindIp(), cfg.GetDnsAdvertisedIp(), cfg.GetFreeBindIp(), cfg.GetFreeAdvertisedIp())
+}
+
+// RoleAddrsDigestOf is the digest over four byte slices, the one function RoleAddrsDigest and RoleAddrsDigestAddrs both
+// end in, so there is one definition of the byte string that is hashed.
+func RoleAddrsDigestOf(dnsBind, dnsAdv, freeBind, freeAdv []byte) []byte {
 	h := sha256.New()
 	h.Write([]byte("ctrlz-role-addrs-v1:"))
-	for _, b := range [][]byte{cfg.GetDnsBindIp(), cfg.GetDnsAdvertisedIp(), cfg.GetFreeBindIp(), cfg.GetFreeAdvertisedIp()} {
+	for _, b := range [][]byte{dnsBind, dnsAdv, freeBind, freeAdv} {
 		h.Write([]byte{byte(len(b))})
 		h.Write(b)
 	}
 	return h.Sum(nil)
+}
+
+// RoleAddrsDigestAddrs is the digest the hub computes from the address columns it read for a decision, which it holds as
+// netip.Addr and not as a NodeConfig. Each address is written in the one form the hub's ConfigBuilder puts in a NodeConfig:
+// unmapped, then its 4 or 16 bytes, and none (an unset address) as an empty slice. A hub that built the digest from As16()
+// would get a different digest from every node's own, and the node would stay held for good (S-r2-1). An address of the
+// four is passed as the zero netip.Addr when the row has none.
+func RoleAddrsDigestAddrs(dnsBind, dnsAdv, freeBind, freeAdv netip.Addr) []byte {
+	raw := func(a netip.Addr) []byte {
+		if !a.IsValid() {
+			return nil
+		}
+		return a.Unmap().AsSlice()
+	}
+	return RoleAddrsDigestOf(raw(dnsBind), raw(dnsAdv), raw(freeBind), raw(freeAdv))
 }
 
 // RoleClearApplies says whether a RoleHold may lift the hold of a node whose applied config is applied: only a clear whose

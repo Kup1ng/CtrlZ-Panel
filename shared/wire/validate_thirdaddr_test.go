@@ -331,3 +331,37 @@ func TestRoleHoldDigest(t *testing.T) {
 		}
 	}
 }
+
+// S-r2-1: the hub decides from address columns (netip.Addr), a node judges a NodeConfig; the two must reach one digest,
+// whatever spelling the column was read in, and an unset free address must digest as nothing.
+func TestRoleAddrsDigestAddrsMatchesTheConfigForm(t *testing.T) {
+	cfg := goodFreeConfig()
+	a := netip.MustParseAddr
+	want := RoleAddrsDigest(cfg)
+	got := RoleAddrsDigestAddrs(a("10.0.0.1"), a("198.51.100.1"), a("10.0.0.3"), a("198.51.100.3"))
+	if string(got) != string(want) {
+		t.Error("the digest of the four columns is not the digest of the config built from them")
+	}
+	// A 4-in-6 spelling of a column (a driver may hand one back) is the same address and the same digest.
+	mapped := RoleAddrsDigestAddrs(a("::ffff:10.0.0.1"), a("198.51.100.1"), a("10.0.0.3"), a("198.51.100.3"))
+	if string(mapped) != string(want) {
+		t.Error("a 4-in-6 column spelling moved the digest")
+	}
+	// Four-byte and sixteen-byte forms of one address are different raw digests, which is why the hub must not feed
+	// As16() bytes to RoleAddrsDigestOf.
+	b16 := a("10.0.0.1").As16()
+	if string(RoleAddrsDigestOf(b16[:], cfg.DnsAdvertisedIp, cfg.FreeBindIp, cfg.FreeAdvertisedIp)) == string(want) {
+		t.Error("a 16-byte spelling of an IPv4 address matched the 4-byte digest")
+	}
+	// A node with no third address: both free columns unset, both free fields empty.
+	none := goodFreeConfig()
+	none.FreeBindIp, none.FreeAdvertisedIp = nil, nil
+	if string(RoleAddrsDigestAddrs(a("10.0.0.1"), a("198.51.100.1"), netip.Addr{}, netip.Addr{})) != string(RoleAddrsDigest(none)) {
+		t.Error("unset free columns do not digest as an absent free address")
+	}
+	// The clear a hub builds from columns is the one the node accepts.
+	hold := &hubv1.RoleHold{Held: false, RoleAddrsSha256: got}
+	if !RoleClearApplies(hold, cfg) {
+		t.Error("a clear digested from the columns does not apply to the config")
+	}
+}

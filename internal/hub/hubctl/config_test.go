@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
+	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/names"
 	"github.com/Kup1ng/CtrlZ-Shared/route"
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
@@ -145,5 +146,24 @@ func TestBuildRefusesAGeositeRuleWithoutItsPrefix(t *testing.T) {
 	r.Rules[2].Value = "ir"
 	if _, err := testBuilder().Build(r); err == nil {
 		t.Fatal("geosite rule without the geosite: prefix built")
+	}
+}
+
+// S-r2-1: the digest a RoleHold clear carries is taken from the address columns of the row, and the node compares it with
+// the digest of the NodeConfig this builder made from the same row. If ipBytes ever changed the byte form of an address,
+// no clear would apply and the node would stay held for good. The free pair is built by the same ipBytes; lane A extends
+// this case to it when the builder writes free_bind_ip.
+func TestRoleDigestOfTheRowIsTheDigestOfTheBuiltConfig(t *testing.T) {
+	r := configRead("hybrid")
+	c, err := testBuilder().Build(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromRow := wire.RoleAddrsDigestAddrs(r.DNSBind, r.DNSAdv, netip.Addr{}, netip.Addr{})
+	if string(fromRow) != string(wire.RoleAddrsDigest(c)) {
+		t.Fatal("the digest of the row's columns differs from the digest of the built NodeConfig")
+	}
+	if !wire.RoleClearApplies(&hubv1.RoleHold{Held: false, RoleAddrsSha256: fromRow}, c) {
+		t.Fatal("a clear decided from the row does not apply to the config built from it")
 	}
 }

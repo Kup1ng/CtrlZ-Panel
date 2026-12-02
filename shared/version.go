@@ -10,8 +10,8 @@ import (
 var version string
 
 // ContractVersion is the version of the shared module in this build, read from the VERSION file the module
-// carries. A node that was not stamped with a release version reports it, so a binary built from a tree with the
-// D82 code says so even when nobody passed -ldflags: the free-DNS gate (wire.MinFreeIPNodeVersion) compares this
-// string, and a build that cannot say what it contains must not be the reason free DNS can never be switched on
-// (S-r1-2). A release stamps a higher number of its own with -X main.version.
+// carries. A node that was not stamped with a release version reports it, but only once its own tree holds the feature
+// the number stands for (the node's freeListenerBuilt): the free-DNS gate (wire.MinFreeIPNodeVersion) compares the string
+// the node reports, and a tree that only synced this module has not got the free listener (S-r2-3). A release stamps a
+// higher number of its own with -X main.version.
 func ContractVersion() string { return strings.TrimSpace(version) }

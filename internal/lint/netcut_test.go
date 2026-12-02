@@ -392,7 +392,7 @@ var netCutAllowed = map[string]string{
 	"internal/adminapi/routes_nodes.go#addrText":                      "renders an optional address of a node row or an enrolment record for the admin API; infrastructure of the operator",
 	"internal/adminapi/routes_nodes.go#(Server).ListAddressesGivenUp": "reads back the old node addresses an audit row recorded and renders them for the admin; infrastructure of the operator",
 	"internal/adminapi/routes_nodes.go#(Server).GetNodeReports":       "renders the prefix of a claim taken on a node's observation for the admin review of a compromise (4.5); the tenant's own claim, listed by the definer function the migration gives the admin",
-	"internal/nodeadmin/addr.go#embedsIPv4":                           "tests an operator's node address against the five embedded-IPv4 prefixes, byte by byte; infrastructure of the operator, never a client's",
+	"internal/nodeadmin/addr.go#embedsIPv4":                           "asks shared/netclass whether an operator's node address is one of the embedded-IPv4 forms; infrastructure of the operator, never a client's",
 	"internal/nodeadmin/addr.go#AddrText":                             "renders a node address for the admin API and the install command; infrastructure of the operator",
 	"internal/nodeadmin/addr.go#PrefixText":                           "renders the prefix of a claim in a node's report for the admin; the tenant's own claim, shown to the admin as the other admin routes show tenant data",
 

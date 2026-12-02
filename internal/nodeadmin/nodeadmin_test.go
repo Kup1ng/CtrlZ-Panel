@@ -35,6 +35,7 @@ func TestParseAddrRefusesWhatTheDatabaseRefuses(t *testing.T) {
 	// The five forms that carry an IPv4 address, a zone, a prefix, text that is no address, and the empty string.
 	for _, bad := range []string{
 		"::ffff:93.184.216.34", "64:ff9b::5db8:d822", "::5db8:d822", "::1", "2002:5db8:d822::1", "2001:0:5db8:d822::1",
+		"64:ff9b:1::5a0:3", "64:ff9b:1:ffff::1",
 		"fe80::1%eth0", "93.184.216.34/32", "93.184.216.034", "example.com", "", " 93.184.216.34",
 	} {
 		if _, err := ParseAddr(bad); err == nil {
@@ -45,6 +46,12 @@ func TestParseAddrRefusesWhatTheDatabaseRefuses(t *testing.T) {
 
 func TestCheckBindAndAdvertised(t *testing.T) {
 	for _, s := range []string{"0.0.0.0", "::", "127.0.0.1", "224.0.0.1", "ff02::1"} {
+		if CheckBind(addr(s)) == nil {
+			t.Errorf("bind %s accepted", s)
+		}
+	}
+	// The local-use NAT64 prefix is refused as a bind address as well, so the form says no and not the node later (S-r2-5).
+	for _, s := range []string{"64:ff9b:1::5a0:3", "64:ff9b:1:ffff::1", "::ffff:10.0.0.1"} {
 		if CheckBind(addr(s)) == nil {
 			t.Errorf("bind %s accepted", s)
 		}

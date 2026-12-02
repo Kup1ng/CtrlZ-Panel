@@ -19,7 +19,8 @@ var ErrAddress = errors.New("nodeadmin: address refused")
 
 // ParseAddr reads an address typed by the admin or sent by a host. A zone, a prefix length and any text
 // netip does not read as a plain address are refused; so is every form that embeds an IPv4 address in an
-// IPv6 one (SC 11), because the database CHECKs of nodes refuse them and a node judged by its embedded
+// IPv6 one (SC 11) or sits in the local-use NAT64 prefix (netclass.EmbedsIPv4, the one rule the wire validator of a
+// NodeConfig applies too, S-r2-5), because the database CHECKs of nodes refuse them and a node judged by its embedded
 // address would be judged by an address nobody typed.
 func ParseAddr(s string) (netip.Addr, error) {
 	a, err := netip.ParseAddr(s)
@@ -29,38 +30,11 @@ func ParseAddr(s string) (netip.Addr, error) {
 	return a, nil
 }
 
-// embedsIPv4 says whether an IPv6 address is one of the five forms that carry an IPv4 address: IPv4-mapped
-// (::ffff:0:0/96), NAT64 (64:ff9b::/96), IPv4-compatible (::/96), 6to4 (2002::/16) and Teredo (2001::/32).
-// It looks at the bytes of an operator's node address, never a client's, which is why it is the one function
-// of this package the network-cut lint lists.
-func embedsIPv4(a netip.Addr) bool {
-	if a.Is4In6() {
-		return true
-	}
-	if !a.Is6() {
-		return false
-	}
-	b := a.As16()
-	zero := func(from, to int) bool {
-		for _, x := range b[from:to] {
-			if x != 0 {
-				return false
-			}
-		}
-		return true
-	}
-	switch {
-	case zero(0, 12): // ::/96
-		return true
-	case b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && zero(4, 12): // 64:ff9b::/96
-		return true
-	case b[0] == 0x20 && b[1] == 0x02: // 2002::/16
-		return true
-	case b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0: // 2001::/32
-		return true
-	}
-	return false
-}
+// embedsIPv4 is netclass.EmbedsIPv4, the one rule of embedded-IPv4 forms the wire validator of a NodeConfig applies as
+// well: the five forms that carry an IPv4 address and the whole local-use NAT64 prefix. This package used to keep its own
+// copy of the list, which fell behind when the prefix was added, so the form accepted an address the node then refused
+// (S-r2-5). It stays a function of its own because the network-cut lint lists callers by function.
+func embedsIPv4(a netip.Addr) bool { return netclass.EmbedsIPv4(a) }
 
 // CheckBind judges an address a node binds its listeners to. It may be private (1:1 NAT, 4.2 step 4) but
 // must be an address a socket can be bound to.
