@@ -610,3 +610,105 @@ func TestRevokeNodeLogsTheCutListOnlyOnceTheRevocationCommitted(t *testing.T) {
 		t.Fatalf("the committed revocation did not log the one dropped id %s once", dropped)
 	}
 }
+
+// TestPutNodeAddressesFreePair covers the FREE_IP pair of the address edit (p4-nodes 7.9a, SC 5.2b): it is set, changed and removed by this
+// route, both or neither, the trigger holds the node in the same transaction, the old advertised address is given up, an address that has had
+// another role is refused as address_reused, and a pair that equals one of the node's own other addresses is refused.
+func TestPutNodeAddressesFreePair(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	r.seedRealNodes(t)
+	n := r.addNode(t, 3, "active", "93.184.230.3", "93.184.230.103", "free-3")
+	body := func(extra map[string]any) map[string]any {
+		m := map[string]any{"dns_advertised_ip": "93.184.230.3", "proxy_advertised_ip": "93.184.230.103"}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	held := func() bool {
+		var h bool
+		r.env.Scan(t, `SELECT role_held FROM ctrlz.nodes WHERE id = $1`, []any{n}, &h)
+		return h
+	}
+	// The hub frees a node after two matching rounds; here the test does it as the hub would, and the edit must hold it again.
+	r.env.Exec(t, `UPDATE ctrlz.nodes SET role_held = false WHERE id = $1`, n)
+
+	// One free address without the other, and a pair that repeats the node's own address, are refused and change nothing.
+	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_bind_ip": "10.0.0.11"})).want(422, "address_refused")
+	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_advertised_ip": "93.184.230.203"})).want(422, "address_refused")
+	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_bind_ip": "10.0.0.9", "free_advertised_ip": "93.184.230.203"})).want(422, "address_refused")
+	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_bind_ip": "10.0.0.11", "free_advertised_ip": "93.184.230.3"})).want(422, "address_refused")
+	if held() {
+		t.Fatal("a refused edit held the node: it wrote something")
+	}
+
+	// Set: the view shows the pair and the hold, and the hold was set by the trigger in this transaction.
+	var v struct {
+		FreeBind string `json:"free_bind_ip"`
+		FreeAdv  string `json:"free_advertised_ip"`
+		Held     bool   `json:"role_held"`
+	}
+	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_bind_ip": "10.0.0.11", "free_advertised_ip": "93.184.230.203"})).want(200, "").json(&v)
+	if v.FreeBind != "10.0.0.11" || v.FreeAdv != "93.184.230.203" || !v.Held || !held() {
+		t.Fatalf("after setting the pair: %+v, held in the database %v", v, held())
+	}
+
+	// The same body again is no change: no audit row, and a hold the hub lifted meanwhile stays lifted.
+	before := r.auditCount(t, "node.addresses_change")
+	r.env.Exec(t, `UPDATE ctrlz.nodes SET role_held = false WHERE id = $1`, n)
+	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_bind_ip": "10.0.0.11", "free_advertised_ip": "93.184.230.203"})).want(200, "")
+	if r.auditCount(t, "node.addresses_change") != before || held() {
+		t.Fatal("a repeat of the same pair was audited or held the node")
+	}
+
+	// Change: the old advertised address is given up and listed, with the old bind address in the audit row; the node is held again.
+	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_bind_ip": "10.0.0.12", "free_advertised_ip": "93.184.230.204"})).want(200, "")
+	var params string
+	r.env.Scan(t, `SELECT params::text FROM ctrlz.audit_log WHERE action = 'node.addresses_change' ORDER BY at DESC LIMIT 1`, nil, &params)
+	params = jsonCompact(params)
+	if !strings.Contains(params, `"old_free_ip":"93.184.230.203"`) || !strings.Contains(params, `"old_free_bind_ip":"10.0.0.11"`) || !held() {
+		t.Fatalf("audit params %s, held %v", params, held())
+	}
+	var given struct {
+		Items []struct {
+			Address string `json:"address"`
+			Kind    string `json:"kind"`
+		} `json:"items"`
+	}
+	b.get("/nodes/addresses-given-up").want(200, "").json(&given)
+	found := false
+	for _, it := range given.Items {
+		found = found || (it.Address == "93.184.230.203" && it.Kind == "free")
+	}
+	if !found {
+		t.Fatalf("the free address that was given up is not listed: %+v", given.Items)
+	}
+
+	// No role change, ever: the given-up free address is never a dns or proxy address, and a dns address is never a free one.
+	b.put("/nodes/"+n+"/addresses", body(map[string]any{"dns_advertised_ip": "93.184.230.203", "free_bind_ip": "10.0.0.12", "free_advertised_ip": "93.184.230.204"})).want(409, "address_reused")
+	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_bind_ip": "10.0.0.12", "free_advertised_ip": "93.184.216.1"})).want(409, "address_reused")                                                                           // node 1's dns address
+	b.put("/nodes/"+n+"/addresses", map[string]any{"dns_advertised_ip": "93.184.230.103", "proxy_advertised_ip": "93.184.230.3", "free_bind_ip": "10.0.0.12", "free_advertised_ip": "93.184.230.204"}).want(409, "address_reused") // a swap inside one edit
+
+	// Remove: both left out. The pair is gone and its address given up.
+	r.env.Exec(t, `UPDATE ctrlz.nodes SET role_held = false WHERE id = $1`, n)
+	b.put("/nodes/"+n+"/addresses", body(nil)).want(200, "").json(&v)
+	if v.FreeBind != "" || v.FreeAdv != "" || !v.Held {
+		t.Fatalf("after removing the pair: %+v", v)
+	}
+}
+
+// Two tenants cannot be told apart here (the routes are the admin's, global): the admin can edit the pair of any node, and a second node
+// cannot take the free address of the first as its own dns address, which is the cross-node half of No role change.
+func TestAFreeAddressOfOneNodeIsNeverAnotherNodesDNSAddress(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	r.seedRealNodes(t)
+	a := r.addNode(t, 3, "active", "93.184.230.3", "93.184.230.103", "cross-a")
+	c := r.addNode(t, 4, "active", "93.184.230.4", "93.184.230.104", "cross-b")
+	b.put("/nodes/"+a+"/addresses", map[string]any{"dns_advertised_ip": "93.184.230.3", "proxy_advertised_ip": "93.184.230.103", "free_bind_ip": "10.0.0.11", "free_advertised_ip": "93.184.230.203"}).want(200, "")
+	b.put("/nodes/"+c+"/addresses", map[string]any{"dns_advertised_ip": "93.184.230.203", "proxy_advertised_ip": "93.184.230.104"}).want(409, "address_reused")
+	b.put("/nodes/"+c+"/addresses", map[string]any{"dns_advertised_ip": "93.184.230.4", "proxy_advertised_ip": "93.184.230.104", "free_bind_ip": "10.0.0.12", "free_advertised_ip": "93.184.230.3"}).want(409, "address_reused")
+	// The same role on another node is not a role change: two nodes may not repeat an address, but that is the table's rule and not this one's.
+	b.put("/nodes/"+c+"/addresses", map[string]any{"dns_advertised_ip": "93.184.230.4", "proxy_advertised_ip": "93.184.230.104", "free_bind_ip": "10.0.0.12", "free_advertised_ip": "93.184.230.205"}).want(200, "")
+}

@@ -77,6 +77,8 @@ func NewInstaller(cfg InstallConfig) (*Installer, error) {
 // EnrollAddrs are the four addresses of a new node (4.2 step 1).
 type EnrollAddrs struct {
 	DNSBind, DNSAdv, ProxyBind, ProxyAdv netip.Addr
+	// FreeBind and FreeAdv are the FREE_IP pair of SC 5.2b, both valid or both not; a node with none serves no free DNS.
+	FreeBind, FreeAdv netip.Addr
 }
 
 // Command is the line shown once. token is the 43 characters of hubtoken.New. The line starts with a space so
@@ -103,6 +105,10 @@ func (i *Installer) Command(token string, a EnrollAddrs, now time.Time) (string,
 	b.WriteString(" --token-stdin --root " + hex.EncodeToString(rootSum[:]))
 	b.WriteString(" --dns-bind-ip " + AddrText(a.DNSBind) + " --dns-advertised-ip " + AddrText(a.DNSAdv))
 	b.WriteString(" --proxy-bind-ip " + AddrText(a.ProxyBind) + " --proxy-advertised-ip " + AddrText(a.ProxyAdv))
+	// The script refuses one free address without the other, so both go or neither does (p4-nodes 7.9a, Enrolment).
+	if a.FreeBind.IsValid() && a.FreeAdv.IsValid() {
+		b.WriteString(" --free-bind-ip " + AddrText(a.FreeBind) + " --free-advertised-ip " + AddrText(a.FreeAdv))
+	}
 	return b.String(), nil
 }
 

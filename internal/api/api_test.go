@@ -35,6 +35,9 @@ func TestMain(m *testing.M) {
 
 const host = "panel.example.test"
 
+// rigClaimHost is the claim host of the plain rig (CTRLZ_CLAIM_HOST); the frig of the flow tests has its own (claimHostName).
+const rigClaimHost = "verify.panel.example.test"
+
 type clock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -81,7 +84,7 @@ func newRig(t *testing.T, valkeyUp bool) *rig {
 		}
 		http.NotFound(w, r)
 	})
-	h, err := New(Deps{Log: log, Store: st, Sessions: m, Limiter: lim, Keys: keys, Invites: invites, Hasher: authtest.FastHasher(t), PanelHost: host, Strict: true, Now: ck.now}, httpx.NewHealth(health))
+	h, err := New(Deps{Log: log, Store: st, Sessions: m, Limiter: lim, Keys: keys, Invites: invites, Hasher: authtest.FastHasher(t), PanelHost: host, ClaimHost: rigClaimHost, Strict: true, Now: ck.now}, httpx.NewHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -5038,8 +5038,8 @@ components:
         proven_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
         last_seen_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
         auto_delete: {type: boolean}
-        city: {type: string, maxLength: 128}
-        isp: {type: string, maxLength: 128}
+        city: {type: string, maxLength: 128, pattern: *text}
+        isp: {type: string, maxLength: 128, pattern: *text}
     IPClaimList:
       type: object
       required: [claims]
@@ -5061,7 +5061,7 @@ components:
       type: object
       required: [url]
       properties:
-        url: {type: [string, "null"], maxLength: 200}
+        url: {type: [string, "null"], maxLength: 200, pattern: '^https://[A-Za-z0-9.-]+/c/[a-z2-7]{26}$'}
         created_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
     ClaimLinkPress:
       type: object
@@ -5070,14 +5070,14 @@ components:
       properties:
         link: {type: string, minLength: 26, maxLength: 26, pattern: '^[A-Za-z2-7]{26}$', x-ctrlz-rowref: false}
         confirm: {type: boolean, enum: [true]}
-        ticket: {type: string, maxLength: 64, pattern: '^[a-z2-7]{0,64}$', description: "The ticket the first press answered. A browser (a request with Sec-Fetch-Site or Origin) is believed on `confirm` only with a ticket at least 1.5 seconds old; the same press without one answers like the first."}
+        ticket: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z2-7]{1,64}$', description: "The ticket the first press answered. A browser (a request with Sec-Fetch-Site or Origin) is believed on `confirm` only with a ticket at least 1.5 seconds old; the same press without one answers like the first."}
     ClaimLinkAnswer:
       type: object
       required: [address]
       properties:
         account_code: {type: string, maxLength: 6, pattern: '^[A-Z2-7]{6}$'}
         address: {type: string, maxLength: 45, pattern: '^[0-9A-Fa-f:.]+$'}
-        ticket: {type: string, maxLength: 64, pattern: '^[a-z2-7]{0,64}$'}
+        ticket: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z2-7]{1,64}$'}
         outcome: {type: string, maxLength: 16, enum: [linked, already_linked]}
         legacy:
           type: array

@@ -449,7 +449,8 @@ VALUES ($1, $2, '198.51.104.0/24', 'active', 'admin', now(), 'admin')`, f.A.Tena
 	if f.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE endpoint_id = $1`, a.ID) != 3 {
 		t.Fatal("the refused delete took claims")
 	}
-	f.exec(t, `DELETE FROM ctrlz.ip_claims WHERE id = $1`, susp)
+	// An admin clears a suspension by releasing the claim; the row itself is never deleted while its tenant exists (suspended_claim_stays).
+	f.exec(t, `UPDATE ctrlz.ip_claims SET state = 'released' WHERE id = $1`, susp)
 	f.exec(t, `DELETE FROM ctrlz.policy_outbox`)
 	if err := f.env.Delete(f.ctx, f.st, f.A.Tenant, opts, f.auth(f.A.Tenant, v), []uuid.UUID{a.ID}); err != nil {
 		t.Fatal(err)

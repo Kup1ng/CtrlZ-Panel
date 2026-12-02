@@ -19,6 +19,7 @@ import (
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 	"github.com/Kup1ng/CtrlZ-Shared/netclass"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtoken"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/nodeadmin"
@@ -49,9 +50,9 @@ func (r *rig) record(t *testing.T, label, dnsBind, dnsAdv, proxyBind, proxyAdv s
 	r.env.Scan(t, `INSERT INTO ctrlz.node_enrollments (token_hash, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), now() + interval '15 minutes') RETURNING id::text`,
 		[]any{"token-" + uuid.NewString()}, &id)
 	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET csr_der = '\x01', spki_sha256 = sha256(convert_to($2, 'UTF8')),
-  key_fingerprint = encode(sha256(convert_to($2, 'UTF8')), 'hex'), hostname = 'node-host', os_release = 'Ubuntu 24.04', node_version = '0.1.0',
+  key_fingerprint = encode(sha256(convert_to($2, 'UTF8')), 'hex'), hostname = 'node-host', os_release = 'Ubuntu 24.04', node_version = $7,
   dns_bind_ip = $3, dns_advertised_ip = $4, proxy_bind_ip = $5, proxy_advertised_ip = $6, enrolled_from = '203.0.113.77', enrolled_at = now(),
-  state = 'pending_approval' WHERE id = $1`, id, label, dnsBind, dnsAdv, proxyBind, proxyAdv)
+  state = 'pending_approval' WHERE id = $1`, id, label, dnsBind, dnsAdv, proxyBind, proxyAdv, wire.MinFreeIPNodeVersion)
 	r.env.Scan(t, `SELECT key_fingerprint FROM ctrlz.node_enrollments WHERE id = $1`, []any{id}, &fp)
 	return id, fp
 }
@@ -540,8 +541,8 @@ func TestAddressesGivenUp(t *testing.T) {
 	}
 }
 
-// TestNodeReports covers GET /nodes/{id}/reports (4.5): the claims taken on the node's observations since `from`,
-// across tenants, and the learned rows the node_revoked job could not delete.
+// TestNodeReports covers GET /nodes/{id}/reports (4.5): an empty `claims` list (D82 has no claim taken on an observation),
+// and the learned rows the node_revoked job could not delete.
 func TestNodeReports(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
@@ -557,56 +558,26 @@ func TestNodeReports(t *testing.T) {
 		t.Fatalf("a node with no reports: %s", raw.Body)
 	}
 
-	// Both tenants' claims were proven on a challenge the node observed, at one instant (as a take writes them).
-	// Microsecond precision is the column's, so the instant the test writes is the one a cursor read back from the page holds.
-	taken := r.ck.now().Add(-time.Minute).UTC().Truncate(time.Microsecond)
-	for _, tn := range []uuid.UUID{r.env.A.Tenant, r.env.B.Tenant} {
-		r.env.Exec(t, `UPDATE ctrlz.ip_claims SET proven_at = $2 WHERE tenant_id = $1`, tn, taken)
-		r.env.Exec(t, `UPDATE ctrlz.ip_proof_challenges SET observed_by_node_id = $2, consumed_at = $3 WHERE tenant_id = $1`, tn, seedNode1, taken)
-	}
+	// No claim is taken on a node's observation since D82 (the nodes send none), so `claims` stays empty for every node and every window,
+	// whatever the window parameters say: they are accepted and bound nothing.
 	type reports struct {
 		Claims []struct {
-			TenantID   string `json:"tenant_id"`
-			EndpointID string `json:"endpoint_id"`
-			ClaimID    string `json:"claim_id"`
-			CIDR       string `json:"cidr"`
+			TenantID string `json:"tenant_id"`
 		} `json:"claims"`
 		KeptRows []struct {
 			TenantID   string `json:"tenant_id"`
 			EndpointID string `json:"endpoint_id"`
 		} `json:"kept_rows"`
 	}
-	var got reports
-	b.get("/nodes/"+seedNode1+"/reports").want(200, "").json(&got)
-	tenants := map[string]bool{}
-	for _, c := range got.Claims {
-		tenants[c.TenantID] = true
-		if c.CIDR == "" || c.ClaimID == "" || c.EndpointID == "" {
-			t.Errorf("claim %+v", c)
+	for _, q := range []string{"", "?from=" + r.ck.now().Add(-24*time.Hour).UTC().Format(time.RFC3339), "?to=" + r.ck.now().UTC().Format(time.RFC3339Nano)} {
+		for _, node := range []string{seedNode1, seedNode2} {
+			var got reports
+			raw := b.get("/nodes/"+node+"/reports"+q).want(200, "")
+			raw.json(&got)
+			if len(got.Claims) != 0 || !strings.Contains(string(raw.Body), `"claims":[]`) {
+				t.Fatalf("node %s window %q lists claims: %s", node, q, raw.Body)
+			}
 		}
-	}
-	if !tenants[r.env.A.Tenant.String()] || !tenants[r.env.B.Tenant.String()] {
-		t.Fatalf("claims %+v, want those of both tenants", got.Claims)
-	}
-	// Another node's observations are not this node's; a window that starts after the take shows none.
-	var other reports
-	b.get("/nodes/"+seedNode2+"/reports").want(200, "").json(&other)
-	if len(other.Claims) != 0 {
-		t.Fatalf("node 2 reports %+v", other.Claims)
-	}
-	after := r.ck.now().Add(time.Hour).UTC().Format(time.RFC3339)
-	var late reports
-	b.get("/nodes/"+seedNode1+"/reports?from="+after).want(200, "").json(&late)
-	if len(late.Claims) != 0 {
-		t.Fatalf("a window after the take shows %+v", late.Claims)
-	}
-	// The end of the window: before the take nothing shows, and the instant of the take is included, so a page that
-	// ends inside it can be read again from there.
-	var early, at reports
-	b.get("/nodes/"+seedNode1+"/reports?to="+taken.Add(-time.Hour).Format(time.RFC3339Nano)).want(200, "").json(&early)
-	b.get("/nodes/"+seedNode1+"/reports?to="+taken.Format(time.RFC3339Nano)).want(200, "").json(&at)
-	if len(early.Claims) != 0 || len(at.Claims) != len(got.Claims) {
-		t.Fatalf("the end of the window: %d claims before the take, %d at it, want 0 and %d", len(early.Claims), len(at.Claims), len(got.Claims))
 	}
 
 	// The node_revoked job records the rows it kept; two jobs naming the node list a row once.
@@ -661,4 +632,58 @@ func TestNodeRoutesNeedAFreshAdmin(t *testing.T) {
 	b.get("/node-enrollments").want(200, "")
 	b.get("/nodes").want(200, "")
 	b.get("/nodes/addresses-given-up").want(200, "")
+}
+
+// SC 5.2b, Mixed versions: the confirmation refuses a record whose node_version is below the first D82 release, with node_outdated, and
+// writes nothing; the same record with the version raised is confirmed, and the free pair the node sent is copied into the pending row.
+func TestConfirmRefusesAnOutdatedNodeAndCopiesTheFreePair(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	r.seedRealNodes(t)
+	id, fp := r.goodRecord(t, "outdated", 1)
+	nodes := func() int { return r.count(t, `SELECT count(*) FROM ctrlz.nodes`) }
+	confirm := func() *aresp {
+		return b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "frankfurt"})
+	}
+	for _, v := range []string{"1.10.0", "", "dev", wire.MinFreeIPNodeVersion + "-rc1"} {
+		r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET node_version = NULLIF($2, '') WHERE id = $1`, id, v)
+		confirm().want(409, "node_outdated")
+		if nodes() != 2 {
+			t.Fatalf("a node row was made for version %q", v)
+		}
+	}
+	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET node_version = $2, free_bind_ip = '10.0.0.7', free_advertised_ip = '93.184.217.201' WHERE id = $1`, id, wire.MinFreeIPNodeVersion)
+	var done struct {
+		NodeID string `json:"node_id"`
+	}
+	confirm().want(201, "").json(&done)
+	var fb, fa string
+	var held bool
+	r.env.Scan(t, `SELECT host(free_bind_ip), host(free_advertised_ip), role_held FROM ctrlz.nodes WHERE id = $1`, []any{done.NodeID}, &fb, &fa, &held)
+	if fb != "10.0.0.7" || fa != "93.184.217.201" || !held {
+		t.Fatalf("the pending row holds free pair %q %q, held %v", fb, fa, held)
+	}
+}
+
+// A record whose free pair repeats one of its own addresses, or whose free address has had another role, is refused by name.
+func TestConfirmRefusesAFreePairThatCrossesRoles(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	r.seedRealNodes(t)
+	id, fp := r.goodRecord(t, "crossed", 1)
+	confirm := func() *aresp {
+		return b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "frankfurt"})
+	}
+	set := func(bind, adv string) {
+		r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET free_bind_ip = $2, free_advertised_ip = $3 WHERE id = $1`, id, bind, adv)
+	}
+	set("10.0.0.5", "93.184.217.201") // the dns bind address of the record
+	confirm().want(422, "address_refused")
+	set("10.0.0.7", "93.184.217.1") // the record's own dns advertised address
+	confirm().want(422, "address_refused")
+	set("10.0.0.7", "93.184.216.1") // the dns address of a seeded node: another role
+	confirm().want(409, "address_reused")
+	if r.count(t, `SELECT count(*) FROM ctrlz.nodes`) != 2 {
+		t.Fatal("a refused confirmation made a node")
+	}
 }

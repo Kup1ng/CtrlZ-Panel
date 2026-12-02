@@ -297,6 +297,7 @@ func Bounds() []Bound {
 		{"maxCached", "bundles the install handler keeps in memory, one process, a cache bound and not an amount racing actors spend"},
 		{"maxEnvelope", "length of one manifest envelope the install handler reads, checked on the value in hand"},
 		{"maxRoot", "length of root.json the install handler reads, checked on the value in hand"},
+		{"PressMaxAge", "how long a press ticket of a claim link stays usable (claimlink): a MAC checked on the value in hand against the time it names, stored nowhere, so nothing shared that racing actors could spend"},
 		{"maxKeys", "keys of one limiter table in the hub's process; a full table drops its oldest key (hublimit), so it bounds memory and decides nothing a racing actor could win"},
 		{"maxSeen", "node addresses the hub remembers (hub.addrSet): one per node, a guard on memory in one process"},
 		{"MaxFixture", "size of the one fixture file the lab command reads (ctrlz catalog load-fixture): checked on the file in hand; nothing is shared between requests that racing actors could spend"},

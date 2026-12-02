@@ -145,14 +145,17 @@ type (
 		Node       uuid.UUID `json:"-"`
 		OldDNSIP   NodeAddr  `json:"old_dns_ip"`
 		OldProxyIP NodeAddr  `json:"old_proxy_ip"`
+		OldFreeIP  NodeAddr  `json:"old_free_ip"`
 		Name       NodeName  `json:"name"`
 	}
 	// NodeAddressesChange records an edit of the advertised addresses and the old values it gave up.
 	NodeAddressesChange struct {
-		Node       uuid.UUID `json:"-"`
-		OldDNSIP   NodeAddr  `json:"old_dns_ip"`
-		OldProxyIP NodeAddr  `json:"old_proxy_ip"`
-		Name       NodeName  `json:"name"`
+		Node          uuid.UUID `json:"-"`
+		OldDNSIP      NodeAddr  `json:"old_dns_ip"`
+		OldProxyIP    NodeAddr  `json:"old_proxy_ip"`
+		OldFreeIP     NodeAddr  `json:"old_free_ip"`
+		OldFreeBindIP NodeAddr  `json:"old_free_bind_ip"`
+		Name          NodeName  `json:"name"`
 	}
 	// NodeUpdate records an edit of the node form: whether the name changed and the proxy_blocked value after.
 	NodeUpdate struct {

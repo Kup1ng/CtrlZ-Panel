@@ -346,3 +346,59 @@ func TestNewInstallerChecksTheHost(t *testing.T) {
 		t.Errorf("an IPv6 host must be in brackets: %v %q", err, cmd)
 	}
 }
+
+// The install command of a node with a FREE_IP carries both free flags after the proxy ones, and one half alone carries neither (the script
+// refuses one without the other, so the command never offers it).
+func TestInstallCommandCarriesTheFreePairBothOrNeither(t *testing.T) {
+	now := time.Now()
+	s := writeBundle(t, now, []uint64{1, 2}, false)
+	inst := installer(t, s)
+	with := testAddrs
+	with.FreeBind, with.FreeAdv = addr("10.0.0.7"), addr("93.184.216.200")
+	cmd, err := inst.Command("TOKEN-43-CHARS", with, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(cmd, " --proxy-advertised-ip 93.184.216.134 --free-bind-ip 10.0.0.7 --free-advertised-ip 93.184.216.200") {
+		t.Errorf("the free flags are not at the end: %q", cmd)
+	}
+	half := testAddrs
+	half.FreeBind = addr("10.0.0.7")
+	if cmd, err = inst.Command("TOKEN-43-CHARS", half, now); err != nil || strings.Contains(cmd, "--free-") {
+		t.Errorf("one free address alone went into the command: %v %q", err, cmd)
+	}
+}
+
+// CheckFreePair is the rule of the node's own validator applied at the route.
+func TestCheckFreePair(t *testing.T) {
+	d, p := []netip.Addr{addr("10.0.0.5"), addr("93.184.216.34")}, []netip.Addr{addr("10.0.0.6"), addr("93.184.216.134")}
+	for _, c := range []struct {
+		name          string
+		bind, adv     string
+		wantErrAddrOK bool
+	}{
+		{"no pair", "", "", true},
+		{"a pair", "10.0.0.7", "93.184.216.200", true},
+		{"a pair on the other family", "fd00::7", "2001:4860:4860::8888", true},
+		{"bind without advertised", "10.0.0.7", "", false},
+		{"advertised without bind", "", "93.184.216.200", false},
+		{"the dns bind address", "10.0.0.5", "93.184.216.200", false},
+		{"the proxy bind address", "10.0.0.6", "93.184.216.200", false},
+		{"the dns advertised address", "10.0.0.7", "93.184.216.34", false},
+		{"the proxy advertised address", "10.0.0.7", "93.184.216.134", false},
+		{"a wildcard bind", "0.0.0.0", "93.184.216.200", false},
+		{"a private advertised address", "10.0.0.7", "192.168.1.9", netclass.AllowPrivatePairAddrs},
+		{"an embedded form", "10.0.0.7", "::ffff:93.184.216.200", false},
+	} {
+		var b, a netip.Addr
+		if c.bind != "" {
+			b = addr(c.bind)
+		}
+		if c.adv != "" {
+			a = addr(c.adv)
+		}
+		if got := CheckFreePair(b, a, d[0], d[1], p[0], p[1]) == nil; got != c.wantErrAddrOK {
+			t.Errorf("%s: accepted %v, want %v", c.name, got, c.wantErrAddrOK)
+		}
+	}
+}

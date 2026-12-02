@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
@@ -82,6 +84,21 @@ func parseAddrs(b gen.CreateNodeEnrollmentRequest) (nodeadmin.EnrollAddrs, *http
 	if out.ProxyAdv, e = parseOne("proxy_advertised_ip", b.ProxyAdvertisedIp, nodeadmin.CheckAdvertised); e != nil {
 		return out, e
 	}
+	// The FREE_IP pair (SC 5.2b): both or neither, and different from the node's own other addresses.
+	if (b.FreeBindIp == nil) != (b.FreeAdvertisedIp == nil) {
+		return out, errAddress("free_bind_ip")
+	}
+	if b.FreeBindIp != nil {
+		if out.FreeBind, e = parseOne("free_bind_ip", *b.FreeBindIp, nodeadmin.CheckBind); e != nil {
+			return out, e
+		}
+		if out.FreeAdv, e = parseOne("free_advertised_ip", *b.FreeAdvertisedIp, nodeadmin.CheckAdvertised); e != nil {
+			return out, e
+		}
+		if nodeadmin.CheckFreePair(out.FreeBind, out.FreeAdv, out.DNSBind, out.DNSAdv, out.ProxyBind, out.ProxyAdv) != nil {
+			return out, errAddress("free_advertised_ip")
+		}
+	}
 	return out, nil
 }
 
@@ -140,6 +157,7 @@ func enrollmentRow(e store.NodeEnrollment) gen.NodeEnrollmentRow {
 		Id: e.ID, State: gen.NodeEnrollmentRowState(e.State), CreatedAt: e.CreatedAt.UTC(), ExpiresAt: e.ExpiresAt.UTC(),
 		BoundIp: addrText(e.BoundIP), NodeId: e.NodeID, KeyFingerprint: nonEmpty(e.Fingerprint),
 		DnsBindIp: addrText(e.DNSBind), DnsAdvertisedIp: addrText(e.DNSAdv), ProxyBindIp: addrText(e.ProxyBind), ProxyAdvertisedIp: addrText(e.ProxyAdv),
+		FreeBindIp: addrText(e.FreeBind), FreeAdvertisedIp: addrText(e.FreeAdv),
 		Hostname: nonEmpty(e.Hostname), OsRelease: nonEmpty(e.OSRelease), NodeVersion: nonEmpty(e.NodeVersion),
 		EnrolledAt: timePtr(e.EnrolledAt), EnrolledFrom: addrText(e.EnrolledFrom), ApprovedAt: timePtr(e.ApprovedAt), RejectedAt: timePtr(e.RejectedAt),
 	}
@@ -243,6 +261,12 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 		if typed != rec.Fingerprint {
 			return httpx.New(http.StatusUnprocessableEntity, httpx.CodeFingerprintMismatch)
 		}
+		// A node from before D82 ignores free_bind_ip and keeps the free path on DNS_IP, where a claim can identify a free user, and it refuses
+		// every NodeConfig of this hub (SC 5.2b, Mixed versions): it is upgraded before it is confirmed. The version is what the host said at
+		// Enroll; a missing or unparsable one counts as below.
+		if !wire.NodeVersionAtLeast(rec.NodeVersion, wire.MinFreeIPNodeVersion) {
+			return httpx.New(http.StatusConflict, httpx.CodeNodeOutdated)
+		}
 		known, err := g.NodeKeyKnown(spki)
 		if err != nil {
 			return err
@@ -267,6 +291,37 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 		if rec.ProxyAdv != nil && nodeadmin.CheckAdvertised(*rec.ProxyAdv) != nil {
 			return errAddress("proxy_advertised_ip")
 		}
+		var freeBind, freeAdv netip.Addr
+		if rec.FreeBind != nil && rec.FreeAdv != nil {
+			freeBind, freeAdv = *rec.FreeBind, *rec.FreeAdv
+		}
+		var proxyBind, proxyAdv netip.Addr
+		if rec.ProxyBind != nil {
+			proxyBind = *rec.ProxyBind
+		}
+		if rec.ProxyAdv != nil {
+			proxyAdv = *rec.ProxyAdv
+		}
+		if (rec.FreeBind == nil) != (rec.FreeAdv == nil) {
+			return errAddress("free_bind_ip")
+		}
+		if nodeadmin.CheckFreePair(freeBind, freeAdv, *rec.DNSBind, *rec.DNSAdv, proxyBind, proxyAdv) != nil {
+			return errAddress("free_advertised_ip")
+		}
+		// An address that has had another role is never given to this one (SC 5.2b, No role change); asked here so the answer is a name.
+		for _, c := range []struct {
+			role string
+			addr netip.Addr
+		}{{"dns", *rec.DNSAdv}, {"proxy", proxyAdv}, {"free", freeAdv}} {
+			if !c.addr.IsValid() {
+				continue
+			}
+			if taken, err := g.NodeAddressRoleTaken(uuid.Nil, c.role, c.addr); err != nil {
+				return err
+			} else if taken {
+				return httpx.New(http.StatusConflict, httpx.CodeAddressReused)
+			}
+		}
 		for _, a := range []netip.Addr{*rec.DNSAdv, *rec.DNSBind} {
 			if loops, err := g.UpstreamLoops(a); err != nil {
 				return err
@@ -281,7 +336,7 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 		if slot = firstFreeSlot(taken); slot == 0 {
 			return httpx.New(http.StatusConflict, httpx.CodeNodeLimitReached)
 		}
-		nn := store.NewNode{Slot: slot, Name: name, DNSBind: *rec.DNSBind, DNSAdv: *rec.DNSAdv, SPKI: spki}
+		nn := store.NewNode{Slot: slot, Name: name, DNSBind: *rec.DNSBind, DNSAdv: *rec.DNSAdv, SPKI: spki, FreeBind: freeBind, FreeAdv: freeAdv}
 		if rec.ProxyBind != nil {
 			nn.ProxyBind = *rec.ProxyBind
 		}
@@ -423,6 +478,7 @@ func nodeView(n store.NodeRow) gen.NodeView {
 		Id: n.ID, Slot: n.Slot, Name: n.Name, Status: gen.NodeViewStatus(n.Status), ResolveMode: gen.NodeViewResolveMode(n.ResolveMode),
 		ProxyBlocked: n.ProxyBlocked, DnsBindIp: addrText(n.DNSBind), DnsAdvertisedIp: addrText(n.DNSAdv),
 		ProxyBindIp: addrText(n.ProxyBind), ProxyAdvertisedIp: addrText(n.ProxyAdv), KeyFingerprint: nonEmpty(n.SPKIHex),
+		FreeBindIp: addrText(n.FreeBind), FreeAdvertisedIp: addrText(n.FreeAdv), RoleHeld: n.RoleHeld,
 		CreatedAt: n.CreatedAt.UTC(), LastHeartbeatAt: timePtr(n.LastHeartbeatAt),
 		NodeVersion: nonEmpty(vi.nodeVersion), UnboundVersion: nonEmpty(vi.unboundVersion), CatalogVersion: nonEmpty(vi.catalogVersion),
 		BlobMajorMax: vi.blobMajorMax, Isolated: vi.isolated, Quarantined: vi.quarantined, Qps: vi.qps, CacheHitPermille: vi.cacheHit,
@@ -503,6 +559,7 @@ const (
 	givenUpScan             = 200
 	givenUpParamDNS         = "old_dns_ip"
 	givenUpParamProxy       = "old_proxy_ip"
+	givenUpParamFree        = "old_free_ip"
 	givenUpParamName        = "name"
 	givenUpTargetNodePrefix = "node:"
 )
@@ -554,7 +611,7 @@ func (s *Server) ListAddressesGivenUp(ctx context.Context, _ gen.ListAddressesGi
 			for _, k := range []struct {
 				param string
 				kind  gen.AddressGivenUpKind
-			}{{givenUpParamDNS, "dns"}, {givenUpParamProxy, "proxy"}} {
+			}{{givenUpParamDNS, "dns"}, {givenUpParamProxy, "proxy"}, {givenUpParamFree, "free"}} {
 				text, _ := params[k.param].(string)
 				a, err := nodeadmin.ParseAddr(text)
 				if err != nil || isHeld(a) || seen[a] {

@@ -277,3 +277,10 @@ func (d *fakeDB) HubAlertResolve(_ context.Context, kind store.HubAlertKind, key
 	d.ended = append(d.ended, string(kind)+"/"+key)
 	return 1, nil
 }
+
+// The role check (SC 5.2b) is tested in hubrole; the hub's tests have no active node with addresses to probe.
+func (d *fakeDB) HubRoleNodes(context.Context) ([]store.HubRoleNode, error) { return nil, nil }
+
+func (d *fakeDB) HubRoleSet(context.Context, store.HubRoleNode, bool) (bool, error) {
+	return false, nil
+}

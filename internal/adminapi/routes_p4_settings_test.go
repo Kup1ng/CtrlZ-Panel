@@ -35,8 +35,8 @@ func TestFreeDNSSettings(t *testing.T) {
 	b, _ := r.admin(t)
 	var f freeDNSBody
 	b.get("/settings/free-dns").want(200, "").json(&f)
-	if !f.Enabled || f.Qps != 1000 {
-		t.Fatalf("the defaults are on at 1000, got %+v", f)
+	if f.Enabled || f.Qps != 1000 {
+		t.Fatalf("the defaults are off (D82: the migration turns free DNS off until the nodes run the D82 build) at 1000, got %+v", f)
 	}
 	// 0 and anything above the ceiling of T-374 (2000 until it is measured) are refused, and nothing is written.
 	for _, qps := range []int{0, 2001, 50000} {
@@ -70,6 +70,28 @@ func TestFreeDNSSettings(t *testing.T) {
 	if r.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`) != outbox {
 		t.Fatal("the change wrote a policy outbox row")
 	}
+}
+
+// TestFreeDNSGateIsOnlyForTurningOn: the version gate of SC 5.2b refuses the switch going on while an active node is below the D82
+// build, and does not refuse a change of the rate while it is already on (the hub has sent such a node FreeDnsOff, so the admin has to
+// be able to tune the rate; A-r2-5).
+func TestFreeDNSGateIsOnlyForTurningOn(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	// The seed nodes report no version, which counts as below the minimum.
+	b.put("/settings/free-dns", map[string]any{"enabled": true, "qps": 1000}).want(409, "nodes_outdated")
+	if r.auditCount(t, "settings.free_dns") != 0 {
+		t.Fatal("a refused switch left an audit row")
+	}
+	r.env.Exec(t, `UPDATE ctrlz.free_dns_settings SET enabled = true`)
+	var g freeDNSBody
+	b.put("/settings/free-dns", map[string]any{"enabled": true, "qps": 500}).want(200, "").json(&g)
+	if !g.Enabled || g.Qps != 500 {
+		t.Fatalf("a rate change with the switch on: %+v", g)
+	}
+	// Turning it off is never gated, and turning it on again is.
+	b.put("/settings/free-dns", map[string]any{"enabled": false, "qps": 500}).want(200, "")
+	b.put("/settings/free-dns", map[string]any{"enabled": true, "qps": 500}).want(409, "nodes_outdated")
 }
 
 // TestFreeDNSCounters covers GET /free-dns/counters: hourly rows, paged, and no name or address in a row.
@@ -529,6 +551,8 @@ func TestSettingsRoutesNeedAFreshAdmin(t *testing.T) {
 func TestOverview(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
+	// The migration of D82 turns the switch off; the overview shows whatever it is, so the test turns it on to see the page follow it.
+	r.env.Exec(t, `UPDATE ctrlz.free_dns_settings SET enabled = true`)
 	r.env.Exec(t, `UPDATE ctrlz.nodes SET version_info = '{"qps": 100, "cache_hit_permille": 900}'::jsonb WHERE id = $1`, seedNode1)
 	r.env.Exec(t, `UPDATE ctrlz.nodes SET version_info = '{"qps": 300, "cache_hit_permille": 500}'::jsonb WHERE id = $1`, seedNode2)
 	var o struct {

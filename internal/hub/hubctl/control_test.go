@@ -498,7 +498,7 @@ func heartbeatOf(version string) *hubv1.NodeMessage {
 }
 
 // SC 5.2b, Version re-check: with free DNS on, a first Heartbeat below the D82 version gets FreeDnsOff with the largest version before the
-// first ServerTime; a D82 node, and any node while the switch is off, gets none.
+// first ServerTime, whatever the switch reads; a D82 node gets none.
 func TestAnOutdatedNodeIsToldFreeDnsOffAtItsFirstHeartbeat(t *testing.T) {
 	for _, c := range []struct {
 		name, version string
@@ -508,7 +508,10 @@ func TestAnOutdatedNodeIsToldFreeDnsOffAtItsFirstHeartbeat(t *testing.T) {
 		{"pre-D82 build, switch on", "1.10.0", true, true},
 		{"no version, switch on", "", true, true},
 		{"D82 build, switch on", wire.MinFreeIPNodeVersion, true, false},
-		{"pre-D82 build, switch off", "1.10.0", false, false},
+		// The check fails closed (A-r2-7): the hub reads the switch only after a poll, and a restarted old binary at floor 0 would otherwise serve
+		// free DNS on DNS_IP until its next Heartbeat, so an old build is told whatever the switch reads.
+		{"pre-D82 build, switch off or not yet read", "1.10.0", false, true},
+		{"D82 build, switch off", wire.MinFreeIPNodeVersion, false, false},
 	} {
 		w := newWorld(t, free{}, func(cfg *hubctl.Config) { cfg.Free = freeOnState{on: c.on} })
 		n := newNode(t)
@@ -529,4 +532,77 @@ func TestAnOutdatedNodeIsToldFreeDnsOffAtItsFirstHeartbeat(t *testing.T) {
 		n.cancel()
 		<-done
 	}
+}
+
+// roleSays is a role check that answers every node the same.
+type roleSays struct {
+	held   bool
+	digest []byte
+}
+
+func (r roleSays) Role(uuid.UUID) (bool, []byte) { return r.held, r.digest }
+
+// SC 5.2b, Hold: every stream is told the hold of its node before its first ServerTime, a hold with no digest when the check has not read
+// the node, a clear with the digest it was decided for; and a change reaches the open stream at once.
+func TestARoleHoldComesBeforeTheFirstServerTime(t *testing.T) {
+	digest := wire.RoleAddrsDigestAddrs(netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("203.0.113.1"), netip.MustParseAddr("10.0.0.2"), netip.MustParseAddr("203.0.113.2"))
+	for _, c := range []struct {
+		name string
+		say  roleSays
+	}{
+		{"held, nothing decided yet", roleSays{held: true}},
+		{"cleared for the four addresses", roleSays{held: false, digest: digest}},
+	} {
+		w := newWorld(t, free{}, func(cfg *hubctl.Config) { cfg.Role = c.say })
+		n := newNode(t)
+		w.active(n)
+		done := w.open(n)
+		n.in <- heartbeatOf(wire.MinFreeIPNodeVersion)
+		m := next(t, n)
+		rh := m.GetRoleHold()
+		if rh == nil || rh.GetHeld() != c.say.held || string(rh.GetRoleAddrsSha256()) != string(c.say.digest) {
+			t.Fatalf("%s: the first message is %T %v, want the RoleHold", c.name, m.Body, m)
+		}
+		if err := wire.ValidateRoleHold(rh); err != nil {
+			t.Errorf("%s: the hub sent a RoleHold the node would refuse: %v", c.name, err)
+		}
+		if m = next(t, n); m.GetServerTime() == nil {
+			t.Errorf("%s: after RoleHold the next is %T, want ServerTime", c.name, m.Body)
+		}
+		n.cancel()
+		<-done
+	}
+}
+
+// A change is sent to the open stream with Server.RoleHold; a clear with no digest, and a node with no stream, send nothing.
+func TestRoleHoldReachesAnOpenStreamAtOnce(t *testing.T) {
+	w := newWorld(t, free{}, func(cfg *hubctl.Config) { cfg.Role = roleSays{held: true} })
+	srv := w.srv
+	n := newNode(t)
+	w.active(n)
+	done := w.open(n)
+	n.in <- heartbeatOf(wire.MinFreeIPNodeVersion)
+	next(t, n) // RoleHold
+	next(t, n) // ServerTime
+	digest := bytes32()
+	srv.RoleHold(n.id, false, nil)          // refused: a clear needs its digest
+	srv.RoleHold(uuid.New(), false, digest) // no stream: nothing to do
+	srv.RoleHold(n.id, false, digest)
+	var got *hubv1.RoleHold
+	for i := 0; i < 20 && got == nil; i++ {
+		got = next(t, n).GetRoleHold()
+	}
+	if got == nil || got.GetHeld() || string(got.GetRoleAddrsSha256()) != string(digest) {
+		t.Fatalf("the change did not reach the stream: %v", got)
+	}
+	n.cancel()
+	<-done
+}
+
+func bytes32() []byte {
+	b := make([]byte, 32)
+	for i := range b {
+		b[i] = byte(i + 1)
+	}
+	return b
 }

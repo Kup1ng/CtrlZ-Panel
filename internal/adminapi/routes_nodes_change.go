@@ -285,7 +285,7 @@ func (s *Server) RemoveNode(ctx context.Context, req gen.RemoveNodeRequestObject
 			return err
 		}
 		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeRemove{
-			Node: req.Id, Name: audit.NodeNameOf(n.Name), OldDNSIP: oldAddr(n.DNSAdv), OldProxyIP: oldAddr(n.ProxyAdv),
+			Node: req.Id, Name: audit.NodeNameOf(n.Name), OldDNSIP: oldAddr(n.DNSAdv), OldProxyIP: oldAddr(n.ProxyAdv), OldFreeIP: oldAddr(n.FreeAdv),
 		})
 		return err
 	})
@@ -377,6 +377,20 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 	if err != nil || nodeadmin.CheckAdvertised(proxy) != nil {
 		return nil, errAddress("proxy_advertised_ip")
 	}
+	// The FREE_IP pair: both or neither (neither removes it). The pair is judged against the node's own bind addresses inside the
+	// transaction, where they are read.
+	var freeBind, freeAdv netip.Addr
+	if (req.Body.FreeBindIp == nil) != (req.Body.FreeAdvertisedIp == nil) {
+		return nil, errAddress("free_bind_ip")
+	}
+	if req.Body.FreeBindIp != nil {
+		if freeBind, err = nodeadmin.ParseAddr(*req.Body.FreeBindIp); err != nil {
+			return nil, errAddress("free_bind_ip")
+		}
+		if freeAdv, err = nodeadmin.ParseAddr(*req.Body.FreeAdvertisedIp); err != nil {
+			return nil, errAddress("free_advertised_ip")
+		}
+	}
 	var out gen.NodeView
 	err = s.global(ctx, func(g store.GlobalTx) error {
 		// Read without a lock to decide whether a job is due: the supersede must come before any lock.
@@ -393,8 +407,14 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 		}
 		// A repeat of the stored addresses changes nothing, so it must also end nothing: a supersede is safe only
 		// when this transaction queues the successor, and a no-change edit queues none.
+		sameFree := func(b, a *netip.Addr) bool {
+			if b == nil || a == nil {
+				return b == nil && a == nil && !freeBind.IsValid() && !freeAdv.IsValid()
+			}
+			return *b == freeBind && *a == freeAdv
+		}
 		sameAddrs := func(d, x *netip.Addr) bool { return d != nil && x != nil && *d == dns && *x == proxy }
-		preSame := sameAddrs(pre.DNSAdv, pre.ProxyAdv)
+		preSame := sameAddrs(pre.DNSAdv, pre.ProxyAdv) && sameFree(pre.FreeBind, pre.FreeAdv)
 		if paired && !preSame {
 			if _, err := g.AdminJobsSupersede(jobPairChange); err != nil {
 				return err
@@ -423,7 +443,7 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 			// state that is gone, so this one is retried as a whole.
 			return store.ErrConflict
 		}
-		if same := sameAddrs(n.DNSAdv, n.ProxyAdv); same != preSame {
+		if same := sameAddrs(n.DNSAdv, n.ProxyAdv) && sameFree(n.FreeBind, n.FreeAdv); same != preSame {
 			// The row moved between the read and the lock, after the supersede decision was made on it.
 			return store.ErrConflict
 		} else if same {
@@ -435,7 +455,24 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 		} else if loops {
 			return httpx.New(http.StatusConflict, httpx.CodeUpstreamLoop)
 		}
-		if err := g.NodeSetAddresses(req.Id, dns, proxy); err != nil {
+		// The pair is judged against the node's own other addresses, as its validator would on the NodeConfig that follows, and every advertised
+		// address against the roles it has had (SC 5.2b, No role change): asked here so the answer is a name and not the constraint trigger's error.
+		var dnsBind, proxyBind netip.Addr
+		if pre.DNSBind != nil {
+			dnsBind = *pre.DNSBind
+		}
+		if pre.ProxyBind != nil {
+			proxyBind = *pre.ProxyBind
+		}
+		if nodeadmin.CheckFreePair(freeBind, freeAdv, dnsBind, dns, proxyBind, proxy) != nil {
+			return errAddress("free_advertised_ip")
+		}
+		if reused, err := addressesReused(g, req.Id, n, dns, proxy, freeAdv); err != nil {
+			return err
+		} else if reused {
+			return httpx.New(http.StatusConflict, httpx.CodeAddressReused)
+		}
+		if err := g.NodeSetAddresses(req.Id, dns, proxy, freeBind, freeAdv); err != nil {
 			return err
 		}
 		m, err := membership(g)
@@ -452,6 +489,7 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 		}
 		// Only an address this edit replaces is given up: the one that stays in service is not, and listing it
 		// would start a 30-day wait for an address the node still serves (SC 8a.4, Addresses given up).
+		var oldFree, oldFreeBind audit.NodeAddr
 		var oldDNS, oldProxy audit.NodeAddr
 		if n.DNSAdv == nil || *n.DNSAdv != dns {
 			oldDNS = oldAddr(n.DNSAdv)
@@ -459,8 +497,14 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 		if n.ProxyAdv == nil || *n.ProxyAdv != proxy {
 			oldProxy = oldAddr(n.ProxyAdv)
 		}
+		if n.FreeAdv != nil && (!freeAdv.IsValid() || *n.FreeAdv != freeAdv) {
+			oldFree = oldAddr(n.FreeAdv)
+		}
+		if n.FreeBind != nil && (!freeBind.IsValid() || *n.FreeBind != freeBind) {
+			oldFreeBind = oldAddr(n.FreeBind)
+		}
 		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeAddressesChange{
-			Node: req.Id, Name: audit.NodeNameOf(n.Name), OldDNSIP: oldDNS, OldProxyIP: oldProxy,
+			Node: req.Id, Name: audit.NodeNameOf(n.Name), OldDNSIP: oldDNS, OldProxyIP: oldProxy, OldFreeIP: oldFree, OldFreeBindIP: oldFreeBind,
 		}); err != nil {
 			return err
 		}
@@ -809,4 +853,39 @@ func (s *Server) PutGlobalPair(ctx context.Context, req gen.PutGlobalPairRequest
 		return nil, err
 	}
 	return gen.PutGlobalPair200JSONResponse{PairId: req.Body.PairId}, nil
+}
+
+// addressesReused says whether an advertised address of the edit would take a role it has not had (SC 5.2b, No role change): another node
+// serves it in another role, a node gave it up in another, or this node's own row holds it in another (a swap inside one edit, which the
+// constraint trigger would catch only through the retired row its own update writes). An address that stays in its own role is no change.
+func addressesReused(g store.GlobalTx, id uuid.UUID, own store.NodeForm, dns, proxy, free netip.Addr) (bool, error) {
+	in := func(a netip.Addr, others ...*netip.Addr) bool {
+		for _, o := range others {
+			if o != nil && *o == a {
+				return true
+			}
+		}
+		return false
+	}
+	for _, c := range []struct {
+		role   string
+		addr   netip.Addr
+		others []*netip.Addr // this row's addresses of the other roles
+	}{
+		{"dns", dns, []*netip.Addr{own.ProxyAdv, own.FreeAdv}},
+		{"proxy", proxy, []*netip.Addr{own.DNSAdv, own.FreeAdv}},
+		{"free", free, []*netip.Addr{own.DNSAdv, own.ProxyAdv}},
+	} {
+		if !c.addr.IsValid() {
+			continue
+		}
+		if in(c.addr, c.others...) {
+			return true, nil
+		}
+		taken, err := g.NodeAddressRoleTaken(id, c.role, c.addr)
+		if err != nil || taken {
+			return taken, err
+		}
+	}
+	return false, nil
 }

@@ -23,6 +23,9 @@ func TestPublicFreeDNS(t *testing.T) {
 	const pair = "00000000-0000-7000-8000-0000000000d1"
 	const node1, node2 = "00000000-0000-7000-8000-0000000000c1", "00000000-0000-7000-8000-0000000000c2"
 
+	// The migration of D82 leaves the switch off until the nodes run the D82 build; the page shows it as it is, so the test turns it on.
+	f.env.Exec(t, `UPDATE ctrlz.free_dns_settings SET enabled = true`)
+
 	// With no global pair there is a switch and no address.
 	f.env.Exec(t, `UPDATE ctrlz.public_settings SET global_pair_id = NULL`)
 	v, r := get()

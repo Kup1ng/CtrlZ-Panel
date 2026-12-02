@@ -185,7 +185,7 @@ func TestGenSecretsKeepsNoRootThatOwnsNothing(t *testing.T) {
 						t.Errorf("%s changed", name)
 					}
 				}
-				for _, name := range []string{"pg_superuser_password", "valkey_password_api", "proof_key"} {
+				for _, name := range []string{"pg_superuser_password", "valkey_password_api"} {
 					if _, ok := after[name]; !ok {
 						t.Errorf("%s was not made", name)
 					}
@@ -235,7 +235,7 @@ func TestGenSecretsMakesANewPlainSecretWithoutTheRootOnTheHost(t *testing.T) {
 	dir := t.TempDir()
 	h.write(t, dir)
 	plain := []string{"pg_superuser_password", "pg_migrator_password", "pg_tenant_password", "pg_hub_password",
-		"pg_compiler_password", "pg_worker_password", "pg_keytool_password", "pg_admin_password", "clickhouse_password", "valkey_password_admin", "proof_key"}
+		"pg_compiler_password", "pg_worker_password", "pg_keytool_password", "pg_admin_password", "clickhouse_password", "valkey_password_admin"}
 	for _, name := range plain {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("Zq3vNn7hQw1xKs9dZq3vNn7hQw1xKs9d\n"), 0o444); err != nil {
 			t.Fatal(err)

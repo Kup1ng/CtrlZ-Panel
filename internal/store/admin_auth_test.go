@@ -357,8 +357,8 @@ func TestAdminSettingsUsersAndInvites(t *testing.T) {
 			t.Fatalf("RegistrationLock: %+v %v", r, err)
 		}
 		imp, err := g.RegistrationImpact()
-		if err != nil || imp.Graced != 2 || imp.SuspendedAtOnce != 0 {
-			t.Errorf("impact: %+v %v (both seeded claims are active and unproven)", imp, err)
+		if err != nil || imp.Graced != 0 || imp.SuspendedAtOnce != 0 {
+			t.Errorf("impact: %+v %v (D82: a claim is proven when it is active, so none awaits a grace)", imp, err)
 		}
 		days := 30
 		if err := g.RegistrationSet("open", &days); err != nil {

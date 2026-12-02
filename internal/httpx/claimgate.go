@@ -1,9 +1,9 @@
 package httpx
 
 import (
-	"mime"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // ClaimPath is the one operation of the claim host (docs/specs/p3-endpoints.md 7.5): POST /public/claim-link, below the base path.
@@ -52,7 +52,7 @@ func ClaimGate(basePath string, claimHost HostSource, httpsOnly bool, hostCheck,
 				Write(w, r, NotFound())
 				return
 			}
-			if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+			if !isPlainJSON(r.Header.Get("Content-Type")) {
 				Write(w, r, New(http.StatusForbidden, CodeForbidden))
 				return
 			}
@@ -70,4 +70,12 @@ func ClaimGate(basePath string, claimHost HostSource, httpsOnly bool, hostCheck,
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// isPlainJSON says whether a Content-Type is application/json exactly, with parameters allowed. It is not isJSONType, which also takes
+// the +json suffixes: a form post of another site cannot send either without a preflight, but the claim route asks for the one type its
+// own page and a router's curl line send, so nothing else is read.
+func isPlainJSON(ct string) bool {
+	mt, _, _ := strings.Cut(ct, ";")
+	return strings.EqualFold(strings.TrimSpace(mt), "application/json")
 }

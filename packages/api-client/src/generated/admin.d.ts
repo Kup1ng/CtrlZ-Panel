@@ -710,7 +710,7 @@ export interface paths {
          *     transaction inserts the pending node row (the key of the record, the first free slot), moves the
          *     record to approved and writes the audit row. The would-be PairTable, with the node counted as active,
          *     must be valid (SC 8a.4). Errors: `not_found`, `fingerprint_mismatch`, `enrollment_state`,
-         *     `key_reused`, `node_limit_reached`, `address_refused`, `table_invalid`, `totp_fresh_required`.
+         *     `key_reused`, `node_limit_reached`, `address_refused`, `address_reused`, `node_outdated` (the record's node_version is below the first D82 release, SC 5.2b), `table_invalid`, `totp_fresh_required`.
          */
         post: operations["confirmNodeEnrollment"];
         delete?: never;
@@ -870,7 +870,8 @@ export interface paths {
          * Change the advertised addresses of a node (p4-nodes 9.2, SC 8a.4)
          * @description The old addresses are given up and listed by `GET /nodes/addresses-given-up`. A node that is in a pair
          *     queues a `pair_change` job, which bumps the pair version of the Endpoints that use the pair and notifies
-         *     their tenants. Errors: `not_found`, `node_state`, `address_refused`, `table_invalid`, `upstream_loop`,
+         *     their tenants. The FREE_IP pair is set, changed or removed here too; any change of an address holds the node until the role check
+         *     frees it (SC 5.2b). Errors: `not_found`, `node_state`, `address_refused`, `address_reused`, `table_invalid`, `upstream_loop`,
          *     `totp_fresh_required`.
          */
         put: operations["putNodeAddresses"];
@@ -1455,6 +1456,9 @@ export interface components {
             dns_advertised_ip: string;
             proxy_bind_ip: string;
             proxy_advertised_ip: string;
+            /** @description The FREE_IP pair (SC 5.2b): both or neither. A node with no pair serves no free DNS. */
+            free_bind_ip?: string;
+            free_advertised_ip?: string;
         };
         NodeEnrollmentCreated: {
             /** Format: uuid */
@@ -1490,6 +1494,8 @@ export interface components {
             dns_advertised_ip?: string;
             proxy_bind_ip?: string;
             proxy_advertised_ip?: string;
+            free_bind_ip?: string;
+            free_advertised_ip?: string;
             hostname?: string;
             os_release?: string;
             node_version?: string;
@@ -1525,6 +1531,10 @@ export interface components {
             dns_advertised_ip?: string;
             proxy_bind_ip?: string;
             proxy_advertised_ip?: string;
+            free_bind_ip?: string;
+            free_advertised_ip?: string;
+            /** @description The role check holds the node's Plain DNS until two probe rounds match (SC 5.2b, Hold). True for a new node, after any change of an address, and while the roles of its addresses are crossed. */
+            role_held: boolean;
             key_fingerprint?: string;
             /** Format: date-time */
             created_at: string;
@@ -1576,7 +1586,7 @@ export interface components {
         AddressGivenUp: {
             address: string;
             /** @enum {string} */
-            kind: "dns" | "proxy";
+            kind: "dns" | "proxy" | "free";| "proxy";
             /** Format: uuid */
             node_id?: string;
             node_name?: string;
@@ -1618,6 +1628,9 @@ export interface components {
         NodeAddressesRequest: {
             dns_advertised_ip: string;
             proxy_advertised_ip: string;
+            /** @description The FREE_IP pair, both or neither; leaving both out removes the pair and its old advertised address is given up. */
+            free_bind_ip?: string;
+            free_advertised_ip?: string;
         };
         NodeDnsRequestBody: {
             /** @enum {string} */

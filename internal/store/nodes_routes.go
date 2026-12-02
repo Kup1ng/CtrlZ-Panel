@@ -42,15 +42,17 @@ type NodeForm struct {
 	Status   string
 	DNSAdv   *netip.Addr
 	ProxyAdv *netip.Addr
+	FreeBind *netip.Addr
+	FreeAdv  *netip.Addr
 }
 
-const qNodeFormLock = `SELECT id, slot, name, status, dns_advertised_ip, proxy_advertised_ip FROM ctrlz.nodes WHERE id = $1` + lockNoKeyUpdate
+const qNodeFormLock = `SELECT id, slot, name, status, dns_advertised_ip, proxy_advertised_ip, free_bind_ip, free_advertised_ip FROM ctrlz.nodes WHERE id = $1` + lockNoKeyUpdate
 
 // NodeFormLock reads one node and locks its row, so two admins acting on one node are ordered.
 func (g GlobalTx) NodeFormLock(id uuid.UUID) (NodeForm, bool, error) {
 	var n NodeForm
 	var slot int16
-	err := g.tx.QueryRow(g.ctx, qNodeFormLock, id).Scan(&n.ID, &slot, &n.Name, &n.Status, scanAddr(&n.DNSAdv), scanAddr(&n.ProxyAdv))
+	err := g.tx.QueryRow(g.ctx, qNodeFormLock, id).Scan(&n.ID, &slot, &n.Name, &n.Status, scanAddr(&n.DNSAdv), scanAddr(&n.ProxyAdv), scanAddr(&n.FreeBind), scanAddr(&n.FreeAdv))
 	n.Slot = int(slot)
 	ok, err := notFound(err)
 	return n, ok, err
@@ -76,12 +78,28 @@ func (g GlobalTx) NodeUpdateForm(id uuid.UUID, name *string, proxyBlocked *bool)
 	return sanitize(err)
 }
 
-const qNodeSetAddresses = `UPDATE ctrlz.nodes SET dns_advertised_ip = $2, proxy_advertised_ip = $3 WHERE id = $1`
+const qNodeSetAddresses = `UPDATE ctrlz.nodes SET dns_advertised_ip = $2, proxy_advertised_ip = $3, free_bind_ip = $4, free_advertised_ip = $5 WHERE id = $1`
 
-// NodeSetAddresses writes the two advertised addresses of a node.
-func (g GlobalTx) NodeSetAddresses(id uuid.UUID, dns, proxy netip.Addr) error {
-	_, err := g.tx.Exec(g.ctx, qNodeSetAddresses, id, addrArg(dns), addrArg(proxy))
+// NodeSetAddresses writes the advertised addresses of a node and its FREE_IP pair (both invalid clears it). The trigger nodes_role_hold holds the
+// node in this transaction when any of the four address columns changes (SC 5.2b, Hold): this statement writes no hold column.
+func (g GlobalTx) NodeSetAddresses(id uuid.UUID, dns, proxy, freeBind, freeAdv netip.Addr) error {
+	_, err := g.tx.Exec(g.ctx, qNodeSetAddresses, id, addrArg(dns), addrArg(proxy), addrArg(freeBind), addrArg(freeAdv))
 	return sanitize(err)
+}
+
+const qNodeAddressRoleTaken = `SELECT EXISTS (SELECT 1 FROM ctrlz.nodes n WHERE n.id <> $1
+    AND (($2::text <> 'dns' AND n.dns_advertised_ip = $3::inet) OR ($2::text <> 'proxy' AND n.proxy_advertised_ip = $3::inet)
+      OR ($2::text <> 'free' AND n.free_advertised_ip = $3::inet)))
+  OR EXISTS (SELECT 1 FROM ctrlz.node_addresses_retired x WHERE x.address = $3::inet AND x.role <> $2::text)`
+
+// NodeAddressRoleTaken says whether an advertised address already has another role: another node serves it as a dns, proxy or free address, or
+// a node gave it up in one (SC 5.2b, No role change). It is the question the constraint trigger nodes_address_role asks at commit, asked
+// before the write so the route can answer address_reused and not a constraint error. id is the node the address is for (the nil uuid for a
+// node not inserted yet).
+func (g GlobalTx) NodeAddressRoleTaken(id uuid.UUID, role string, addr netip.Addr) (bool, error) {
+	var taken bool
+	err := g.tx.QueryRow(g.ctx, qNodeAddressRoleTaken, id, role, addrArg(addr)).Scan(&taken)
+	return taken, sanitize(err)
 }
 
 const qNodeDelete = `DELETE FROM ctrlz.nodes WHERE id = $1`

@@ -38,3 +38,15 @@ func (b *LocalBudget) Allow(ctx context.Context, tenant uuid.UUID) (bool, error)
 	d, err := b.limiter.Allow(ctx, b.class, Subject{Tenant: tenant.String()})
 	return d.Allowed, err
 }
+
+// RefundKey gives back the unit AllowKey took, for a press that wrote nothing (it was already linked, or refused by a rule of the
+// press): the budget bounds the claims a leaked link can move, and a press that moves none must not use it up, or a router that
+// refreshes its link every few minutes would spend the hour of its tenant and then meet 429 on the one press that matters.
+func (b *LocalBudget) RefundKey(ctx context.Context, key string) {
+	b.limiter.Refund(ctx, b.class, Subject{Tenant: key})
+}
+
+// Refund gives back the unit Allow took to the tenant, for the same reason as RefundKey.
+func (b *LocalBudget) Refund(ctx context.Context, tenant uuid.UUID) {
+	b.limiter.Refund(ctx, b.class, Subject{Tenant: tenant.String()})
+}

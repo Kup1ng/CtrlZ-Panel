@@ -45,6 +45,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubpki"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubprobe"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubrev"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubrole"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubroll"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtel"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtrust"
@@ -105,6 +106,8 @@ type ControlStore interface {
 	hubnodes.Renewer
 	hubnodes.PrevClearer
 	hubtrust.Rows
+	// hubrole.Store is the role check of SC 5.2b: the active nodes with their hold, and the guarded write of the hold.
+	hubrole.Store
 	HubNodeAddrs(ctx context.Context) (store.HubAddrs, error)
 }
 
@@ -184,6 +187,7 @@ type Hub struct {
 	ctl      *hubctl.Server
 	feed     *hubctl.Feed
 	tel      *hubtel.Telemetry
+	role     *hubrole.Check
 	lease    *hubctl.Lease
 	zones    zoneCache
 	// publicRoots joins the zone CA in the probes' pool while uploaded wildcards are served: a node then presents a public chain.
@@ -327,6 +331,13 @@ func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 			u  unit
 			fn func(context.Context)
 		}{unitCtl, h.tel.Run})
+	}
+	if h.role != nil {
+		// The role check runs whether or not the failover loop does: the hold is about Plain DNS on one node, not about the pair.
+		loops = append(loops, struct {
+			u  unit
+			fn func(context.Context)
+		}{unitCtl, h.role.Run})
 	}
 	if h.fail != nil {
 		loops = append(loops, struct {

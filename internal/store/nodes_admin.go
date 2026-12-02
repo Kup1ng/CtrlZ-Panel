@@ -31,6 +31,8 @@ type NodeEnrollment struct {
 	DNSAdv       *netip.Addr
 	ProxyBind    *netip.Addr
 	ProxyAdv     *netip.Addr
+	FreeBind     *netip.Addr // the FREE_IP pair the node sent (SC 5.2b), both nil when it has none
+	FreeAdv      *netip.Addr
 	Hostname     string
 	OSRelease    string
 	NodeVersion  string
@@ -41,14 +43,14 @@ type NodeEnrollment struct {
 }
 
 const enrollmentColumns = `id, state, created_at, expires_at, bound_ip, node_id, COALESCE(key_fingerprint, ''),
-  dns_bind_ip, dns_advertised_ip, proxy_bind_ip, proxy_advertised_ip,
+  dns_bind_ip, dns_advertised_ip, proxy_bind_ip, proxy_advertised_ip, free_bind_ip, free_advertised_ip,
   COALESCE(hostname, ''), COALESCE(os_release, ''), COALESCE(node_version, ''),
   enrolled_at, enrolled_from, approved_at, rejected_at`
 
 func scanEnrollment(row pgx.Row) (NodeEnrollment, error) {
 	var e NodeEnrollment
 	err := row.Scan(&e.ID, &e.State, &e.CreatedAt, &e.ExpiresAt, scanAddr(&e.BoundIP), &e.NodeID, &e.Fingerprint,
-		scanAddr(&e.DNSBind), scanAddr(&e.DNSAdv), scanAddr(&e.ProxyBind), scanAddr(&e.ProxyAdv),
+		scanAddr(&e.DNSBind), scanAddr(&e.DNSAdv), scanAddr(&e.ProxyBind), scanAddr(&e.ProxyAdv), scanAddr(&e.FreeBind), scanAddr(&e.FreeAdv),
 		&e.Hostname, &e.OSRelease, &e.NodeVersion,
 		&e.EnrolledAt, scanAddr(&e.EnrolledFrom), &e.ApprovedAt, &e.RejectedAt)
 	return e, err
@@ -163,18 +165,20 @@ type NewNode struct {
 	DNSAdv    netip.Addr
 	ProxyBind netip.Addr // invalid means none
 	ProxyAdv  netip.Addr // invalid means none
+	FreeBind  netip.Addr // invalid means none; both free addresses are set or neither
+	FreeAdv   netip.Addr
 	SPKI      []byte
 }
 
-const qNodeInsert = `INSERT INTO ctrlz.nodes (slot, name, dns_bind_ip, dns_advertised_ip, proxy_bind_ip, proxy_advertised_ip, spki_sha256)
-VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`
+const qNodeInsert = `INSERT INTO ctrlz.nodes (slot, name, dns_bind_ip, dns_advertised_ip, proxy_bind_ip, proxy_advertised_ip, spki_sha256, free_bind_ip, free_advertised_ip)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`
 
 // NodeInsert inserts the pending row of a confirmed enrolment. A slot or a key taken by a racing
 // transaction is a unique violation, which is ErrConflict.
 func (g GlobalTx) NodeInsert(n NewNode) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := g.tx.QueryRow(g.ctx, qNodeInsert, int16(n.Slot), n.Name, addrArg(n.DNSBind), addrArg(n.DNSAdv), addrArg(n.ProxyBind),
-		addrArg(n.ProxyAdv), n.SPKI).Scan(&id)
+		addrArg(n.ProxyAdv), n.SPKI, addrArg(n.FreeBind), addrArg(n.FreeAdv)).Scan(&id)
 	return id, sanitize(err)
 }
 
@@ -197,16 +201,20 @@ func (g GlobalTx) NodeMembership() (nodes []MemberNode, pairs []MemberPair, glob
 // NodeRow is a node as GET /nodes shows it. version_info is the hub's latest Heartbeat summary, handed on
 // as the JSON the hub wrote; the route reads the fields it knows and ignores the rest.
 type NodeRow struct {
-	ID              uuid.UUID
-	Slot            int
-	Name            string
-	Status          string
-	ResolveMode     string
-	ProxyBlocked    bool
-	DNSBind         *netip.Addr
-	DNSAdv          *netip.Addr
-	ProxyBind       *netip.Addr
-	ProxyAdv        *netip.Addr
+	ID           uuid.UUID
+	Slot         int
+	Name         string
+	Status       string
+	ResolveMode  string
+	ProxyBlocked bool
+	DNSBind      *netip.Addr
+	DNSAdv       *netip.Addr
+	ProxyBind    *netip.Addr
+	ProxyAdv     *netip.Addr
+	FreeBind     *netip.Addr
+	FreeAdv      *netip.Addr
+	// RoleHeld is nodes.role_held: the role check holds the node's Plain DNS until two probe rounds match (SC 5.2b).
+	RoleHeld        bool
 	SPKIHex         string
 	CreatedAt       time.Time
 	LastHeartbeatAt *time.Time
@@ -228,7 +236,7 @@ type NodeRow struct {
 }
 
 const nodeColumns = `n.id, n.slot, n.name, n.status, n.resolve_mode, n.proxy_blocked,
-  n.dns_bind_ip, n.dns_advertised_ip, n.proxy_bind_ip, n.proxy_advertised_ip,
+  n.dns_bind_ip, n.dns_advertised_ip, n.proxy_bind_ip, n.proxy_advertised_ip, n.free_bind_ip, n.free_advertised_ip, n.role_held,
   COALESCE(encode(n.spki_sha256, 'hex'), ''), n.created_at, n.last_heartbeat_at, n.version_info, n.applied_seq,
   (SELECT COALESCE(max(l.seq), 0) FROM ctrlz.config_log l),
   n.dns_withdrawn, n.dns_hold, n.dns_last_failback_at, n.dns_flap_until,
@@ -245,7 +253,7 @@ func scanNode(row pgx.Row) (NodeRow, error) {
 	var slot int16
 	var pending int64
 	err := row.Scan(&n.ID, &slot, &n.Name, &n.Status, &n.ResolveMode, &n.ProxyBlocked,
-		scanAddr(&n.DNSBind), scanAddr(&n.DNSAdv), scanAddr(&n.ProxyBind), scanAddr(&n.ProxyAdv),
+		scanAddr(&n.DNSBind), scanAddr(&n.DNSAdv), scanAddr(&n.ProxyBind), scanAddr(&n.ProxyAdv), scanAddr(&n.FreeBind), scanAddr(&n.FreeAdv), &n.RoleHeld,
 		&n.SPKIHex, &n.CreatedAt, &n.LastHeartbeatAt, &n.VersionInfo, &n.AppliedSeq, &n.ConfigHead,
 		&n.DNSWithdrawn, &n.DNSHold, &n.DNSLastFailback, &n.DNSFlapUntil, &n.PairPeer, &pending,
 		&n.F3Unmet, &n.F3DueAt, &n.DrainState, &n.DrainSince)
@@ -377,7 +385,7 @@ func (g GlobalTx) AddressesGivenUpRows(actions []string, limit int) ([]AddressGi
 	return out, sanitize(rows.Err())
 }
 
-const qNodeAddressesHeld = `SELECT dns_advertised_ip, proxy_advertised_ip FROM ctrlz.nodes`
+const qNodeAddressesHeld = `SELECT dns_advertised_ip, proxy_advertised_ip, free_advertised_ip FROM ctrlz.nodes`
 
 // NodeAddressesHeld lists the advertised addresses the node rows hold now.
 func (g GlobalTx) NodeAddressesHeld() ([]netip.Addr, error) {
@@ -388,8 +396,8 @@ func (g GlobalTx) NodeAddressesHeld() ([]netip.Addr, error) {
 	defer rows.Close()
 	var out []netip.Addr
 	for rows.Next() {
-		var a [2]*netip.Addr
-		if err := rows.Scan(scanAddr(&a[0]), scanAddr(&a[1])); err != nil {
+		var a [3]*netip.Addr
+		if err := rows.Scan(scanAddr(&a[0]), scanAddr(&a[1]), scanAddr(&a[2])); err != nil {
 			return nil, sanitize(err)
 		}
 		for _, p := range a {

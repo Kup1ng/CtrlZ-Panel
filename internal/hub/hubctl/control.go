@@ -88,9 +88,14 @@ type Config struct {
 	Config   *ConfigBuilder
 	Trackers *Trackers
 	Free     interface{ FreeOff() (uint64, bool) }
-	Intake   Intake
-	Now      func() time.Time
-	Log      *slog.Logger
+	// Role says what a stream of a node is told about the hold of its Plain DNS before its first ServerTime (SC 5.2b, Role check): the hold and,
+	// for a clear, the digest of the four addresses it was decided for. Nil means a hub with no role check, and then no RoleHold is sent.
+	Role interface {
+		Role(node uuid.UUID) (held bool, digest []byte)
+	}
+	Intake Intake
+	Now    func() time.Time
+	Log    *slog.Logger
 
 	// Accepting, when set, says whether the hub takes Control streams yet: the start event of 5.6 runs before the first one (SC 8a.4
 	// Versions), so a stream opened earlier is told to come back (UNAVAILABLE, which a node retries with backoff).
@@ -513,6 +518,12 @@ func (ss *session) pass(ctx context.Context) {
 	now := cfg.Now()
 	if now.Sub(ss.lastST) >= cfg.ServerTimeEvery || !ss.stSent {
 		if cfg.Decider.CanDecide() {
+			if !ss.stSent && cfg.Role != nil {
+				// The hold of Plain DNS is the stream's first word, ahead of the first ServerTime (SC 5.2b, Role check): a node that opens a
+				// stream while crossed, or while the hub has not read it yet, must not answer Plain DNS before it hears the hub.
+				held, digest := cfg.Role.Role(ss.node)
+				ss.put(roleHold(held, digest), false)
+			}
 			ss.put(&hubv1.HubMessage{Body: &hubv1.HubMessage_ServerTime{ServerTime: &hubv1.ServerTime{Now: now.Unix()}}}, false)
 			if env := cfg.Decider.Push(); env != nil {
 				ss.put(&hubv1.HubMessage{Body: &hubv1.HubMessage_PairTable{PairTable: env}}, false)
@@ -641,15 +652,39 @@ func (ss *session) configPass(ctx context.Context, now time.Time) {
 	}
 }
 
-// recheckFree is the version re-check of SC 5.2b. While free DNS is on, a Heartbeat that reports a node_version below the first
+// recheckFree is the version re-check of SC 5.2b. A Heartbeat that reports a node_version below the first
 // release that serves free DNS on its own address (missing and unparsable count as below) gets this node, on this stream and ahead of
 // everything queued, FreeDnsOff with the largest version, which every binary since D55 obeys by raising its off floor for the rest of
 // its run. It runs in the reader before the stream's first ServerTime can be sent (run waits for the first Heartbeat), so a restarted
 // old binary never reaches the catch-up condition with its floor at 0. The alert is the telemetry's (hubtel).
 func (ss *session) recheckFree(h *hubv1.Heartbeat) {
-	on, ok := ss.s.cfg.Free.(interface{ FreeOn() bool })
-	if !ok || !on.FreeOn() || wire.NodeVersionAtLeast(h.NodeVersion, wire.MinFreeIPNodeVersion) {
+	if wire.NodeVersionAtLeast(h.NodeVersion, wire.MinFreeIPNodeVersion) {
 		return
 	}
+	// Whatever the switch reads: the hub has read it only once its first poll succeeded, and until then an old binary that just started
+	// (floor 0) would take free-on from its config and serve free DNS on DNS_IP for a heartbeat. Raising the floor of a node that serves no
+	// free DNS anyway costs nothing, and the switch cannot go on while the node is old (the gate of the route), so the check fails closed.
 	ss.freeOff(math.MaxUint64)
+}
+
+// roleHold is the RoleHold message of a hold or a clear. A clear carries the digest of the four addresses it was decided for; a hold carries
+// one when the check has it and none when it has not read the node yet.
+func roleHold(held bool, digest []byte) *hubv1.HubMessage {
+	return &hubv1.HubMessage{Body: &hubv1.HubMessage_RoleHold{RoleHold: &hubv1.RoleHold{Held: held, RoleAddrsSha256: digest}}}
+}
+
+// RoleHold tells a node's open stream that its hold changed, at once and ahead of what is queued behind it (SC 5.2b, Hold). A node with
+// no stream is told by the next stream's first word, so nothing is kept for it. A clear without the digest of its addresses is refused
+// here as the node would refuse it.
+func (s *Server) RoleHold(node uuid.UUID, held bool, digest []byte) {
+	m := roleHold(held, digest)
+	if wire.ValidateRoleHold(m.GetRoleHold()) != nil {
+		return
+	}
+	s.mu.Lock()
+	ss := s.sessions[node]
+	s.mu.Unlock()
+	if ss != nil {
+		ss.put(m, true)
+	}
 }

@@ -78,9 +78,11 @@ func AllStates() []string {
 
 // Request is one HTTP request to a service under test.
 type Request struct {
-	Method  string
-	Path    string // relative to /api/v1
-	Body    any    // nil, string, []byte or a value to marshal as JSON
+	Method string
+	Path   string // relative to /api/v1
+	// Host replaces the host Fire is given, for the one route that is served on another name (the claim host, P3 7.5).
+	Host    string
+	Body    any // nil, string, []byte or a value to marshal as JSON
 	Header  map[string]string
 	Cookies map[string]string
 }
@@ -111,6 +113,9 @@ func Fire(h http.Handler, host, ip string, r Request) (Raw, error) {
 	}
 	req := httptest.NewRequest(r.Method, "/api/v1"+r.Path, rd)
 	req.Host = host
+	if r.Host != "" {
+		req.Host = r.Host
+	}
 	req.Header.Set("X-Forwarded-For", ip)
 	req.Header.Set("User-Agent", "oracle-test")
 	if rd != nil {

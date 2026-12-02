@@ -21,6 +21,7 @@ import (
 // Defines values for AddressGivenUpKind.
 const (
 	Dns   AddressGivenUpKind = "dns"
+	Free  AddressGivenUpKind = "free"
 	Proxy AddressGivenUpKind = "proxy"
 )
 
@@ -28,6 +29,8 @@ const (
 func (e AddressGivenUpKind) Valid() bool {
 	switch e {
 	case Dns:
+		return true
+	case Free:
 		return true
 	case Proxy:
 		return true
@@ -659,9 +662,13 @@ type CreateInviteRequest struct {
 // CreateNodeEnrollmentRequest defines model for CreateNodeEnrollmentRequest.
 type CreateNodeEnrollmentRequest struct {
 	// BoundIp Only this source address may enrol with the token.
-	BoundIp           *string `json:"bound_ip,omitempty"`
-	DnsAdvertisedIp   string  `json:"dns_advertised_ip"`
-	DnsBindIp         string  `json:"dns_bind_ip"`
+	BoundIp          *string `json:"bound_ip,omitempty"`
+	DnsAdvertisedIp  string  `json:"dns_advertised_ip"`
+	DnsBindIp        string  `json:"dns_bind_ip"`
+	FreeAdvertisedIp *string `json:"free_advertised_ip,omitempty"`
+
+	// FreeBindIp The FREE_IP pair (SC 5.2b): both or neither. A node with no pair serves no free DNS.
+	FreeBindIp        *string `json:"free_bind_ip,omitempty"`
 	ProxyAdvertisedIp string  `json:"proxy_advertised_ip"`
 	ProxyBindIp       string  `json:"proxy_bind_ip"`
 }
@@ -797,8 +804,12 @@ type LocaleCode string
 
 // NodeAddressesRequest defines model for NodeAddressesRequest.
 type NodeAddressesRequest struct {
-	DnsAdvertisedIp   string `json:"dns_advertised_ip"`
-	ProxyAdvertisedIp string `json:"proxy_advertised_ip"`
+	DnsAdvertisedIp  string  `json:"dns_advertised_ip"`
+	FreeAdvertisedIp *string `json:"free_advertised_ip,omitempty"`
+
+	// FreeBindIp The FREE_IP pair, both or neither; leaving both out removes the pair and its old advertised address is given up.
+	FreeBindIp        *string `json:"free_bind_ip,omitempty"`
+	ProxyAdvertisedIp string  `json:"proxy_advertised_ip"`
 }
 
 // NodeDnsRequestAccepted defines model for NodeDnsRequestAccepted.
@@ -845,6 +856,8 @@ type NodeEnrollmentRow struct {
 	EnrolledAt        *time.Time             `json:"enrolled_at,omitempty"`
 	EnrolledFrom      *string                `json:"enrolled_from,omitempty"`
 	ExpiresAt         time.Time              `json:"expires_at"`
+	FreeAdvertisedIp  *string                `json:"free_advertised_ip,omitempty"`
+	FreeBindIp        *string                `json:"free_bind_ip,omitempty"`
 	Hostname          *string                `json:"hostname,omitempty"`
 	Id                openapi_types.UUID     `json:"id"`
 	KeyFingerprint    *string                `json:"key_fingerprint,omitempty"`
@@ -904,6 +917,8 @@ type NodeView struct {
 	// held, hub_fit, peer_view, stable_period and flapping (the database holds the same closed list); a page shows a name it does
 	// not know as it is. Empty when there are none or F3 has nothing to say (the node is not withdrawn, or in no pair).
 	F3Unmet           *[]string           `json:"f3_unmet,omitempty"`
+	FreeAdvertisedIp  *string             `json:"free_advertised_ip,omitempty"`
+	FreeBindIp        *string             `json:"free_bind_ip,omitempty"`
 	Id                openapi_types.UUID  `json:"id"`
 	Isolated          *bool               `json:"isolated,omitempty"`
 	KeyFingerprint    *string             `json:"key_fingerprint,omitempty"`
@@ -918,9 +933,12 @@ type NodeView struct {
 	Qps               *int                `json:"qps,omitempty"`
 	Quarantined       *int                `json:"quarantined,omitempty"`
 	ResolveMode       NodeViewResolveMode `json:"resolve_mode"`
-	Slot              int                 `json:"slot"`
-	Status            NodeViewStatus      `json:"status"`
-	UnboundVersion    *string             `json:"unbound_version,omitempty"`
+
+	// RoleHeld The role check holds the node's Plain DNS until two probe rounds match (SC 5.2b, Hold). True for a new node, after any change of an address, and while the roles of its addresses are crossed.
+	RoleHeld       bool           `json:"role_held"`
+	Slot           int            `json:"slot"`
+	Status         NodeViewStatus `json:"status"`
+	UnboundVersion *string        `json:"unbound_version,omitempty"`
 }
 
 // NodeViewResolveMode defines model for NodeView.ResolveMode.

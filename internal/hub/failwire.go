@@ -12,6 +12,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubfail"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubprobe"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubrev"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubrole"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubsign"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtel"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtrust"
@@ -247,4 +248,21 @@ func (h *Hub) keepRevocations(ctx context.Context) {
 			}()
 		}
 	}
+}
+
+// wireRole builds the role check of SC 5.2b (D82). It needs the zone and the control pool and nothing of the failover loop. Its alerts go
+// through the telemetry pool's writer like every other, and a change of the hold reaches the node's streams through the Control server,
+// which is built after it (the closure is called only once the hub runs).
+func (h *Hub) wireRole(d Deps) {
+	h.role = hubrole.New(hubrole.Config{
+		Store: d.Stores.Control,
+		Probe: hubprobe.New(hubprobe.Config{Now: d.Now, Log: d.Log}),
+		Zone:  func() string { zone, _ := h.zones.get(d); return zone },
+		Notify: func(node uuid.UUID, held bool, digest []byte) {
+			if h.ctl != nil {
+				h.ctl.RoleHold(node, held, digest)
+			}
+		},
+		Raise: h.raiseNoted, Resolve: h.resolve, Now: d.Now, Log: d.Log,
+	})
 }

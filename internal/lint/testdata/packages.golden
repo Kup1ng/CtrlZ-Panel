@@ -45,6 +45,7 @@ internal/cachex
 internal/caps
 internal/catalogfx
 internal/certcheck
+internal/claimlink
 internal/clockrule
 internal/closed
 internal/compiler
@@ -65,6 +66,7 @@ internal/hub/hubnodes
 internal/hub/hubpki
 internal/hub/hubprobe
 internal/hub/hubrev
+internal/hub/hubrole
 internal/hub/hubroll
 internal/hub/hubsign
 internal/hub/hubtel

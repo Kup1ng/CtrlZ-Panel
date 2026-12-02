@@ -390,3 +390,72 @@ func TestHubAlertEventIsBornResolvedAndAConditionStaysOpen(t *testing.T) {
 		t.Errorf("a flapping warning must stay open: %d open, %v", open, err)
 	}
 }
+
+// The role check's two statements (SC 5.2b, Hold): the hub frees a node only for the four addresses it probed, a repeat changes nothing, and
+// an update of one address by any role holds the node again through the trigger, so a clear decided before the edit lifts nothing.
+func TestHubRoleSetIsGuardedByTheFourAddresses(t *testing.T) {
+	f := newHubFx(t)
+	_, node, _ := f.approved(t, tokenHash(14), "active")
+	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.nodes SET dns_bind_ip = '10.0.0.5', dns_advertised_ip = '203.0.113.50', free_bind_ip = '10.0.0.7', free_advertised_ip = '203.0.113.60' WHERE id = $1`, node); err != nil {
+		t.Fatal(err)
+	}
+	read := func() store.HubRoleNode {
+		t.Helper()
+		ns, err := f.hub.HubRoleNodes(f.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, n := range ns {
+			if n.ID == node {
+				return n
+			}
+		}
+		t.Fatal("the active node is not listed")
+		return store.HubRoleNode{}
+	}
+	n := read()
+	if !n.Held || n.FreeAdv.String() != "203.0.113.60" || n.DNSBind.String() != "10.0.0.5" {
+		t.Fatalf("a node starts held with its four addresses: %+v", n)
+	}
+	// An address edit lands between the read and the clear: the clear lifts nothing.
+	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.nodes SET free_advertised_ip = '203.0.113.61' WHERE id = $1`, node); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := f.hub.HubRoleSet(f.ctx, n, false); err != nil || changed {
+		t.Fatalf("a clear for addresses that moved: changed %v, %v", changed, err)
+	}
+	n = read()
+	if changed, err := f.hub.HubRoleSet(f.ctx, n, false); err != nil || !changed {
+		t.Fatalf("a clear for the addresses read: changed %v, %v", changed, err)
+	}
+	if changed, _ := f.hub.HubRoleSet(f.ctx, n, false); changed {
+		t.Fatal("a repeat of the clear changed the row")
+	}
+	if read().Held {
+		t.Fatal("the clear did not lift the hold")
+	}
+	// Any update of an address holds it again, whichever role runs it (here the superuser of the test).
+	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.nodes SET free_bind_ip = '10.0.0.8' WHERE id = $1`, node); err != nil {
+		t.Fatal(err)
+	}
+	if !read().Held {
+		t.Fatal("an address edit did not hold the node")
+	}
+	// An update of the name leaves a clear alone, and a node that is not active is not listed or written.
+	n = read()
+	if changed, err := f.hub.HubRoleSet(f.ctx, n, false); err != nil || !changed {
+		t.Fatalf("clear: %v %v", changed, err)
+	}
+	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.nodes SET name = 'renamed' WHERE id = $1`, node); err != nil {
+		t.Fatal(err)
+	}
+	if read().Held {
+		t.Fatal("a rename held the node")
+	}
+	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.nodes SET status = 'revoked' WHERE id = $1`, node); err != nil {
+		t.Fatal(err)
+	}
+	if ns, _ := f.hub.HubRoleNodes(f.ctx); len(ns) != 0 {
+		t.Fatalf("a revoked node is listed: %+v", ns)
+	}
+}

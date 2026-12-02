@@ -114,8 +114,8 @@ WHERE p.pronamespace = 'ctrlz_fn'::regnamespace AND has_function_privilege('ctrl
 	// (T-536): it acts on the tenant of the setting WithTenant made. audit_lock is
 	// here because the admin role no longer calls pg_advisory_xact_lock itself
 	// (db-r14-3); TestNoLoginRoleHoldsTheAuditChainOrWatchesOthers drives it. node_pairs_lock and node_upstreams_lock are the
-	// same for the two node constraint triggers.
-	want := []string{"admin_account_bootstrap", "admin_account_reset", "admin_account_set_password", "admin_account_totp_enable", "admin_create_user", "admin_one_time_state", "admin_reissue_one_time_password", "admin_revoke_user_sessions", "admin_sms_stats", "admin_throttle_hit", "admin_throttle_refund", "admin_throttle_reset", "admin_totp_replace", "audit_lock", "auth_tickets_revoke", "node_pairs_lock", "node_upstreams_lock"}
+	// same for the two node constraint triggers. ip_claim_admin_add is the admin range of owner answer 67 (D82): the route is P7, the function is here.
+	want := []string{"admin_account_bootstrap", "admin_account_reset", "admin_account_set_password", "admin_account_totp_enable", "admin_create_user", "admin_one_time_state", "admin_reissue_one_time_password", "admin_revoke_user_sessions", "admin_sms_stats", "admin_throttle_hit", "admin_throttle_refund", "admin_throttle_reset", "admin_totp_replace", "audit_lock", "auth_tickets_revoke", "ip_claim_admin_add", "node_pairs_lock", "node_upstreams_lock"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("ctrlz_admin can execute %v, want %v", got, want)
 	}

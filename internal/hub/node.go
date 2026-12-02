@@ -123,10 +123,12 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 		}
 	}
 	h.feed = &hubctl.Feed{St: d.Stores.Stream, Roll: h.Roll, Log: d.Log}
+	h.wireRole(d)
 	decider := &hubctl.LeaseDecider{Lease: h.lease, Trackers: tr, Eval: eval, Streams: func() int { return h.ctl.Streams() }}
 	h.ctl = hubctl.New(hubctl.Config{
 		Roll: h.Roll, Store: d.Stores.Stream, Decider: decider, Trackers: tr, Free: h.feed, Intake: intake, Now: d.Now, Log: d.Log,
 		Certs:     hubctl.NewCerts(h.CAs, wild, d.Now),
+		Role:      h.role,
 		Config:    &hubctl.ConfigBuilder{Now: d.Now},
 		Accepting: h.accepting, Opened: h.opened, HeadSent: h.headSent,
 	})

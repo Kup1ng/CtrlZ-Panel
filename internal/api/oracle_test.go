@@ -277,6 +277,18 @@ func oracleVariants() []oracleVariant {
 		{name: "downloadAppleProfile", op: "downloadAppleProfile", noSubject: true, prepare: func(w *oracleWorld, who oracleWho) oracle.Request {
 			return oracle.Request{Method: "GET", Path: "/public/apple-profile/" + w.ghostLink(bearer.DownloadLink)}
 		}},
+		// The claim link press (D82, P3 7.5). It takes no phone; the two runs press made-up values whose tag checks, for no Endpoint, on the
+		// claim host with the transport header Caddy sets, so the request reaches the lookup and the 404 that every refusal shares.
+		{name: "pressClaimLink", op: "pressClaimLink", noSubject: true, prepare: func(w *oracleWorld, who oracleWho) oracle.Request {
+			v, _, err := w.f.srv.claimLinks.Mint()
+			if err != nil {
+				w.t.Fatal(err)
+			}
+			r := post("/public/claim-link", map[string]any{"link": v.Reveal(), "confirm": true})
+			r.Host = claimHostName
+			r.Header = map[string]string{"X-Ctrlz-Proto": "HTTP/2.0"}
+			return r
+		}},
 	}
 }
 

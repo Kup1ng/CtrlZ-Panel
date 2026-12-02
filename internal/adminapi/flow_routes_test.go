@@ -301,14 +301,15 @@ func TestRegistrationSettings(t *testing.T) {
 	b.put("/settings/registration", map[string]any{"mode": "open", "open_grace_days": 0}).want(400, "bad_request")
 	b.get("/settings/registration/impact?to=bogus").want(400, "bad_request")
 
-	// The seed holds one unproven active claim per tenant, none graced before.
+	// D82 has no unproven claim: ip_claims_active_proven refuses an active claim with no proof, and a change of the mode no longer touches claims
+	// (the migration released the old ones), so both counts are zero and the query still counts what it is asked.
 	var im struct{ Graced, SuspendedAtOnce int }
 	b.get("/settings/registration/impact?to=open").want(200, "").json(&struct {
 		Graced          *int `json:"graced"`
 		SuspendedAtOnce *int `json:"suspended_at_once"`
 	}{&im.Graced, &im.SuspendedAtOnce})
-	if want := r.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE state = 'active' AND proven_at IS NULL AND first_grace_at IS NULL`); im.Graced != want || want == 0 {
-		t.Fatalf("impact graced = %d, want %d", im.Graced, want)
+	if want := r.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE state = 'active' AND proven_at IS NULL`); im.Graced != 0 || im.SuspendedAtOnce != 0 || want != 0 {
+		t.Fatalf("impact %+v with %d unproven active claims, want none", im, want)
 	}
 
 	b.put("/settings/registration", map[string]any{"mode": "open", "open_grace_days": 21}).want(200, "").json(&cur)

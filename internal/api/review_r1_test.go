@@ -471,6 +471,20 @@ func TestEveryRouteGoesThroughHostXFFAndCSRF(t *testing.T) {
 	}
 	for _, op := range ops {
 		path := "/api/v1" + strings.ReplaceAll(op.Path, "{id}", uuid.NewString())
+		if op.ID == "pressClaimLink" {
+			// The claim route has the gate of P3 7.5 in place of the host check and the CSRF layer: another host is the one 404 before
+			// anything is read, a missing client address is still 400 (ClientIP runs first), and a cross-site request on the claim host is 403
+			// forbidden, never csrf_rejected.
+			expect(t, r.do(t, r.h, call{method: op.Method, path: path, host: "evil.test", body: `{}`}), 404, "not_found")
+			expect(t, r.do(t, r.h, call{method: op.Method, path: path, xff: "-", body: `{}`}), 400, "bad_request")
+			for _, hdr := range []map[string]string{
+				{"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Origin": "https://evil.test"},
+			} {
+				hdr["Content-Type"], hdr["X-Ctrlz-Proto"] = "application/json", "HTTP/2.0"
+				expect(t, r.do(t, r.h, call{method: op.Method, path: path, host: rigClaimHost, hdr: hdr, body: `{}`}), 403, "forbidden")
+			}
+			continue
+		}
 		expect(t, r.do(t, r.h, call{method: op.Method, path: path, host: "evil.test", body: `{}`}), 400, "bad_request")
 		expect(t, r.do(t, r.h, call{method: op.Method, path: path, xff: "-", body: `{}`}), 400, "bad_request")
 		if op.Method == "GET" || op.Method == "HEAD" {

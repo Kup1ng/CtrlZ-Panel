@@ -11,6 +11,7 @@ import (
 	"net/netip"
 
 	"github.com/Kup1ng/CtrlZ-Shared/netclass"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
 )
 
 // ErrAddress is the one refusal of an address. Its text names the rule, never the value: the answer to the
@@ -75,4 +76,30 @@ func PrefixText(p netip.Prefix) string {
 		return ""
 	}
 	return p.String()
+}
+
+// CheckFreePair judges the FREE_IP pair of a node (SC 5.2b) against the node's own other addresses: both set or both unset, the bind one a
+// valid bind address, the advertised one public (outside lab builds), and each different from the dns and proxy address of the same kind
+// after unmapping, which is the rule the node's own validator applies (wire.ValidateFreeAddrs), so the refusal comes here and not as a
+// NodeConfig the node then refuses. Both unset is no pair and passes.
+func CheckFreePair(freeBind, freeAdv, dnsBind, dnsAdv, proxyBind, proxyAdv netip.Addr) error {
+	if !freeBind.IsValid() && !freeAdv.IsValid() {
+		return nil
+	}
+	if !freeBind.IsValid() || !freeAdv.IsValid() {
+		return ErrAddress
+	}
+	if CheckBind(freeBind) != nil || CheckAdvertised(freeAdv) != nil {
+		return ErrAddress
+	}
+	raw := func(a netip.Addr) []byte {
+		if !a.IsValid() {
+			return nil
+		}
+		return a.AsSlice()
+	}
+	if wire.ValidateFreeAddrs("free", raw(freeBind), raw(freeAdv), raw(dnsBind), raw(dnsAdv), raw(proxyBind), raw(proxyAdv)) != nil {
+		return ErrAddress
+	}
+	return nil
 }

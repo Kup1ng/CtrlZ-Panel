@@ -268,9 +268,9 @@ func TestClaimFlow(t *testing.T) {
 	if len(list.Claims) != 0 {
 		t.Fatalf("the first press wrote: %+v", list.Claims)
 	}
-	// A value this service never made is the one 404; a malformed one is refused by the schema.
+	// A value this service never made and a malformed one are the one 404: the shape and the tag are judged before the schema (7.5 step 2).
 	f.press(a.ip, map[string]any{"link": strings.Repeat("a", 26)}, nil).want(404, "not_found")
-	f.press(a.ip, map[string]any{"link": "short"}, nil).want(400, "")
+	f.press(a.ip, map[string]any{"link": "short"}, nil).want(404, "not_found")
 
 	// A script confirms with no ticket (and in upper case, as a phone's keyboard may write it): linked, with the two Legacy DNS addresses.
 	var done pPress
@@ -430,4 +430,37 @@ func TestClaimPressBudgets(t *testing.T) {
 		}
 	}
 	press(links[3]).want(429, "rate_limited")
+}
+
+// A press that writes no row gives its units back (A-r2-2, A-r2-6): a router that presses every few minutes from the one address
+// ends already_linked each time, and must neither use up the Endpoint's 20 an hour nor the tenant's 60, or the press that moves an address
+// would meet 429.
+func TestClaimRefreshesDoNotSpendThePressBudgets(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A := f.env.A
+	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 1000`)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 1000`)
+	a := f.makeSession(A.Tenant, A.User)
+	link := f.linkOf(a, f.newEndpoint(a, "refresh"))
+	var done pPress
+	f.press("8.8.1.1", map[string]any{"link": link, "confirm": true}, nil).want(200, "").json(&done)
+	if done.Outcome != "linked" {
+		t.Fatalf("the first confirmed press: %+v", done)
+	}
+	// Far above the 20 an hour of the Endpoint (the value's own 30 a minute is the class that bounds a loop, so the refreshes go in
+	// bursts under it and the clock moves a minute between them).
+	for i := 0; i < 60; i++ {
+		if i%25 == 24 {
+			f.ck.add(time.Minute)
+		}
+		f.press("8.8.1.1", map[string]any{"link": link, "confirm": true}, nil).want(200, "").json(&done)
+		if done.Outcome != "already_linked" {
+			t.Fatalf("refresh %d: %+v", i, done)
+		}
+	}
+	// The budget is untouched: a new address still moves.
+	f.press("8.8.1.2", map[string]any{"link": link, "confirm": true}, nil).want(200, "").json(&done)
+	if done.Outcome != "linked" {
+		t.Fatalf("a new address after 60 refreshes: %+v", done)
+	}
 }

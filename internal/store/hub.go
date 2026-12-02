@@ -404,6 +404,9 @@ const (
 	// HubAlertNodeOutdatedFree says free DNS is on and a node reports a version below the first one that serves it on its own address
 	// (SC 5.2b, Version re-check); the hub has told the node FreeDnsOff.
 	HubAlertNodeOutdatedFree HubAlertKind = "node_outdated_free"
+	// HubAlertNodeAddressRole says the role probe found the roles of a node's addresses crossed (SC 5.2b, Role check): the node is held, and the
+	// provider's mapping of its public addresses to the bind addresses has to be fixed. It ends when two rounds match.
+	HubAlertNodeAddressRole HubAlertKind = "node_address_role"
 	// HubAlertQuarantineTwoNodes says two nodes quarantined the same item for the same reason (p4-nodes 5.3, SC 9.7).
 	HubAlertQuarantineTwoNodes HubAlertKind = "node_quarantine_two_nodes"
 	// HubAlertRevocationPending says a node is 60 s behind a Revocation (5.5, R34).

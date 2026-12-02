@@ -221,7 +221,7 @@ func (e *Env) ClaimLinkLookup(ctx context.Context, st *store.Store, canonical st
 type PressOut struct {
 	Outcome string // linked or already_linked
 	Address netip.Addr
-	Legacy  [2]netip.Addr
+	Legacy  []netip.Addr // primary then fallback; a slice because the by-value lint refuses an array in a result
 }
 
 // PressClaimLink is the confirmed press of a claim link from address (4.6, 7.5 step 8). It locks the Endpoint, reads the link's hash
@@ -280,7 +280,7 @@ func (e *Env) PressClaimLink(ctx context.Context, st *store.Store, opts store.Tx
 			}
 			for _, p := range pairs {
 				if p.EndpointID == info.EndpointID {
-					out.Legacy = [2]netip.Addr{p.PrimaryDNSIP, p.FallbackDNSIP}
+					out.Legacy = []netip.Addr{p.PrimaryDNSIP, p.FallbackDNSIP}
 				}
 			}
 			return nil

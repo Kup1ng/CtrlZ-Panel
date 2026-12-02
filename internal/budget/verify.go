@@ -67,6 +67,10 @@ func Verifies() []Verify {
 		{Service: Tenant, Op: "openShare", Bound: BoundEntropy, Why: "a 160-bit random share link value under a tag the api checks in process"},
 		{Service: Tenant, Op: "createShareAppleProfile", Bound: BoundEntropy, Why: "a 160-bit random share link value under a tag the api checks in process"},
 		{Service: Tenant, Op: "downloadAppleProfile", Bound: BoundEntropy, Why: "a 160-bit random download link value under a tag the api checks in process"},
+		// The claim link of an Endpoint (D82, P3 7.5): 80 random bits under a 50-bit tag the api checks in process. The 80 bits are the
+		// secret, so a guess is bounded by entropy and by the 30 a minute of claim-link-value on the value's own hash; the tag only keeps a
+		// stranger's random text from reaching the database.
+		{Service: Tenant, Op: "pressClaimLink", Bound: BoundEntropy, Why: "an 80-bit random claim link value under a tag the api checks in process, charged to the value's own hash"},
 		// ---- tenant, signed in, that check a secret ----
 		{Service: Tenant, Op: "reauth", Bound: BoundScope, Scope: "reauth_session"},
 		{Service: Tenant, Op: "reauthPasskeyFinish", Bound: BoundScope, Scope: "reauth_passkey_session"},

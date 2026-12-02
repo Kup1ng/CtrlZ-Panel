@@ -346,18 +346,29 @@ func (s *Server) PressClaimLink(ctx context.Context, req gen.PressClaimLinkReque
 		tk := s.claimLinks.PressTicket(canonical, src, s.now())
 		return gen.PressClaimLink200JSONResponse{AccountCode: &info.AccountCode, Address: src.String(), Ticket: &tk}, nil
 	}
-	// Step 7: how fast a leaked link, or two accounts behind one address, can move the claims of one Endpoint.
-	if ok, err := s.claimEndpoint.AllowKey(ctx, info.EndpointID.String()); err != nil {
+	// Step 7: how fast a leaked link, or two accounts behind one address, can move the claims of one Endpoint. Both budgets bound the
+	// rows a press WRITES, so a press that writes none gives its units back below: a router's scheduled script line is a confirmed press
+	// every few minutes and almost every one ends already_linked, and charging those would use up the hour of the tenant (or of a few leaked
+	// links of it) and refuse the one press that moves an address (A-r2-2, A-r2-6).
+	epKey := info.EndpointID.String()
+	if ok, err := s.claimEndpoint.AllowKey(ctx, epKey); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, httpx.New(http.StatusTooManyRequests, httpx.CodeRateLimited).WithRetry(time.Minute)
 	}
 	if ok, err := s.claimTenant.Allow(ctx, info.TenantID); err != nil {
+		s.claimEndpoint.RefundKey(ctx, epKey)
 		return nil, err
 	} else if !ok {
+		// The tenant's budget refused: the Endpoint's unit was not spent on a press that happened.
+		s.claimEndpoint.RefundKey(ctx, epKey)
 		return nil, httpx.New(http.StatusTooManyRequests, httpx.CodeRateLimited).WithRetry(time.Minute)
 	}
 	out, err := s.ep.PressClaimLink(ctx, s.d.Store, epWrite(), info, canonical, src)
+	if err != nil || out.Outcome != "linked" {
+		s.claimEndpoint.RefundKey(ctx, epKey)
+		s.claimTenant.Refund(ctx, info.TenantID)
+	}
 	if err != nil {
 		var e *endpoints.Error
 		if errors.As(err, &e) && e.Kind == endpoints.KindNotFound {

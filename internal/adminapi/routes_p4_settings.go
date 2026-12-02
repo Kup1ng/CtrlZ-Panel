@@ -229,7 +229,9 @@ func (s *Server) PutFreeDnsSettings(ctx context.Context, req gen.PutFreeDnsSetti
 		if cur.Enabled == b.Enabled && cur.QPS == b.Qps {
 			return nil
 		}
-		if b.Enabled {
+		// Only the switch turning on is gated: a change of the rate while free DNS is already on does not put a free user on an old node, and the
+		// hub has already sent such a node FreeDnsOff (SC 5.2b, Version re-check), so refusing the rate would only lock the admin out of it.
+		if b.Enabled && !cur.Enabled {
 			// Free DNS is served on its own address by a node that runs the D82 build; a node from before it keeps the free path on DNS_IP,
 			// where a claim can identify a free user (SC 5.2b, Mixed versions). A missing or unparsable version counts as below.
 			nodes, err := g.ActiveNodeVersions()

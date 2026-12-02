@@ -80,6 +80,8 @@ type Config struct {
 	Report func(Result)
 
 	DoTPort, DoHPort int // 853 and 443
+	// DNSPort is the Plain DNS port of the role query (53).
+	DNSPort int
 
 	// Dial replaces the network dial, for tests.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
@@ -101,6 +103,9 @@ func New(cfg Config) *Prober {
 	}
 	if cfg.DoTPort == 0 {
 		cfg.DoTPort = 853
+	}
+	if cfg.DNSPort == 0 {
+		cfg.DNSPort = 53
 	}
 	if cfg.DoHPort == 0 {
 		cfg.DoHPort = 443

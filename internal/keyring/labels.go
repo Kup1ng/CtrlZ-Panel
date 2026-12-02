@@ -91,6 +91,8 @@ func Uses() []Use {
 	return []Use{
 		{DomainOTPDelivery, "", "OTP delivery texts", LifeOTP,
 			"the text cannot be opened, so the code is not sent and the user asks again"},
+		{DomainAuthMAC, LabelClaimLink, "claim link tags", LifeClaimLink,
+			"the link answers not found, and its owner makes a New link and opens it from each network again"},
 		{DomainAuthMAC, LabelDevice, "known-device markers", LifeDevice,
 			"the browser counts as a new device until the user signs in once more"},
 		{DomainAuthMAC, LabelAPIToken, "API token tags", LifeAPIToken,
@@ -101,8 +103,6 @@ func Uses() []Use {
 			"a login or reset step in progress starts again, and a Remember me browser signs in again"},
 		{DomainAuthMAC, LabelSetupShare, "share link tags", LifeShareLink,
 			"every share link answers not found and its owner makes a new one"},
-		{DomainAuthMAC, LabelClaimLink, "claim link tags", LifeClaimLink,
-			"the link answers not found, and its owner makes a New link and opens it from each network again"},
 		{DomainAuthMAC, LabelThrottle, "throttle rows", LifeThrottle, throttleRemoved},
 		{DomainAuthMAC, LabelProfileDownload, "Apple profile download link tags", LifeDownloadLink,
 			"a download link in use answers not found and the person asks for the profile again"},

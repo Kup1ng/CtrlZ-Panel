@@ -262,6 +262,11 @@ func (c *client) do(method, path string, body any, extra ...map[string]string) *
 	}
 	req := httptest.NewRequest(method, "/api/v1"+path, rd)
 	req.Host = host
+	if path == "/public/claim-link" {
+		// The one route of the claim host (P3 7.5): the gate answers the one 404 on any other host and without the transport header Caddy sets.
+		req.Host = claimHostName
+		req.Header.Set("X-Ctrlz-Proto", "HTTP/2.0")
+	}
 	req.Header.Set("X-Forwarded-For", c.ip)
 	req.Header.Set("User-Agent", "flow-test")
 	if rd != nil {

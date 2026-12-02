@@ -421,7 +421,7 @@ func rowGenSecrets(t *testing.T) {
 				// The passwords are not what this matrix is about, and making them costs a
 				// process per secret; they are in place already and the script keeps them.
 				for _, name := range []string{"pg_superuser_password", "pg_migrator_password", "pg_tenant_password", "pg_hub_password",
-					"pg_compiler_password", "pg_worker_password", "pg_keytool_password", "pg_domain_apply_password", "pg_admin_password", "clickhouse_password", "valkey_password_api", "valkey_password_admin", "proof_key"} {
+					"pg_compiler_password", "pg_worker_password", "pg_keytool_password", "pg_domain_apply_password", "pg_admin_password", "clickhouse_password", "valkey_password_api", "valkey_password_admin"} {
 					if err := os.WriteFile(filepath.Join(dir, name), []byte("Zq3vNn7hQw1xKs9dZq3vNn7hQw1xKs9d\n"), 0o444); err != nil {
 						t.Fatal(err)
 					}
