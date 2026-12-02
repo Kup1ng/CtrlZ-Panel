@@ -2,6 +2,7 @@ execute ctrlz.cap_reached(spent numeric, cap numeric)
 execute ctrlz.current_tenant_id()
 execute ctrlz_fn.config_log_lock()
 execute ctrlz_fn.endpoint_pair_ips()
+execute ctrlz_fn.ip_claim_sweep(p_cutoff_unix bigint, p_max_rows integer, p_batch_id uuid)
 execute ctrlz_fn.profile_tenant_lock()
 execute ctrlz_fn.tenant_plan()
 execute ctrlz_fn.worker_enforce_clear_without_live(p_rp_id text)
@@ -148,6 +149,7 @@ table idempotency_keys DELETE
 table idempotency_keys SELECT (expires_at, key, tenant_id)
 table invites DELETE
 table invites SELECT (expires_at, id, used_at)
+table ip_claims SELECT (state, tenant_id)
 table job_outbox DELETE
 table job_outbox SELECT
 table leases INSERT
@@ -160,7 +162,6 @@ table node_enrollments SELECT (cert_der, enrolled_at, expires_at, id, node_id, s
 table node_enrollments UPDATE (state)
 table node_location_configs SELECT (enabled, id, location_id, node_id)
 table node_pairs SELECT
-table ip_claims SELECT (state, tenant_id)
 table nodes SELECT
 table notifications INSERT
 table otp_challenges SELECT (code_hash, consumed_at, created_at, delivery_attempts, delivery_claimed_until, delivery_ct, expires_at, id, phone_e164, purpose)
@@ -230,4 +231,3 @@ table unblock_requests SELECT (created_at)
 table update_status INSERT
 table update_status SELECT
 table update_status UPDATE
-execute ctrlz_fn.ip_claim_sweep(p_cutoff_unix bigint, p_max_rows integer, p_batch_id uuid)

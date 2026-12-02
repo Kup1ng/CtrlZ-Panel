@@ -395,7 +395,7 @@ func TestHubAlertEventIsBornResolvedAndAConditionStaysOpen(t *testing.T) {
 // an update of one address by any role holds the node again through the trigger, so a clear decided before the edit lifts nothing.
 func TestHubRoleSetIsGuardedByTheFourAddresses(t *testing.T) {
 	f := newHubFx(t)
-	_, node, _ := f.approved(t, tokenHash(14), "active")
+	_, node, _ := f.approved(t, tokenHash(2), "active")
 	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.nodes SET dns_bind_ip = '10.0.0.5', dns_advertised_ip = '203.0.113.50', free_bind_ip = '10.0.0.7', free_advertised_ip = '203.0.113.60' WHERE id = $1`, node); err != nil {
 		t.Fatal(err)
 	}

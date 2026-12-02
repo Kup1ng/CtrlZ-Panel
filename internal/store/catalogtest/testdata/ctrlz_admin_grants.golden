@@ -17,6 +17,7 @@ execute ctrlz_fn.admin_throttle_reset(p_scope text, p_key bytea)
 execute ctrlz_fn.admin_totp_replace(p_admin_id uuid, p_old bytea, p_new bytea)
 execute ctrlz_fn.audit_lock()
 execute ctrlz_fn.auth_tickets_revoke(p_user_id uuid)
+execute ctrlz_fn.ip_claim_admin_add(p_endpoint_id uuid, p_cidr cidr, p_batch_id uuid)
 execute ctrlz_fn.node_pairs_lock()
 execute ctrlz_fn.node_upstreams_lock()
 policy analytics_read_floors tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -164,6 +165,8 @@ table location_availability UPDATE
 table locations INSERT
 table locations SELECT
 table locations UPDATE
+table node_addresses_retired INSERT
+table node_addresses_retired SELECT
 table node_certs SELECT
 table node_certs UPDATE
 table node_dns_requests INSERT (kind, node_id, requested_by)
@@ -240,6 +243,3 @@ table users SELECT (created_at, enforce_lift_at, enforce_passkey, id, last_login
 table webauthn_config SELECT
 table webauthn_config UPDATE
 table webauthn_credentials SELECT (id, rp_id, stale_at, tenant_id, user_id)
-execute ctrlz_fn.ip_claim_admin_add(p_endpoint_id uuid, p_cidr cidr, p_batch_id uuid)
-table node_addresses_retired INSERT
-table node_addresses_retired SELECT

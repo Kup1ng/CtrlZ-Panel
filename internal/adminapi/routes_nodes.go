@@ -322,7 +322,11 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 				return httpx.New(http.StatusConflict, httpx.CodeAddressReused)
 			}
 		}
-		for _, a := range []netip.Addr{*rec.DNSAdv, *rec.DNSBind} {
+		// The trigger node_upstreams_no_loop covers the free pair too, so the answer is asked for it here and is a name.
+		for _, a := range []netip.Addr{*rec.DNSAdv, *rec.DNSBind, freeBind, freeAdv} {
+			if !a.IsValid() {
+				continue
+			}
 			if loops, err := g.UpstreamLoops(a); err != nil {
 				return err
 			} else if loops {

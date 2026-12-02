@@ -518,13 +518,16 @@ func TestP4FreeDNS(t *testing.T) {
 		if _, err := tx.Exec(h.ctx, "SET LOCAL ROLE ctrlz_tenant"); err != nil {
 			t.Fatal(err)
 		}
-		if err := tx.QueryRow(h.ctx, `SELECT format('%s|%s|%s', enabled::text, coalesce(host(primary_dns_ip), '-'), coalesce(host(fallback_dns_ip), '-')) FROM ctrlz_fn.free_dns_public()`).Scan(&out); err != nil {
+		if err := tx.QueryRow(h.ctx, `SELECT format('%s|%s|%s', enabled::text, coalesce(host(primary_free_ip), '-'), coalesce(host(fallback_free_ip), '-')) FROM ctrlz_fn.free_dns_public()`).Scan(&out); err != nil {
 			t.Fatalf("free_dns_public: %v", err)
 		}
 		return out
 	}
+	// The function answers the FREE_IP of each node (SC 5.2b), which the seeded nodes get here.
+	h.exec(`UPDATE ctrlz.nodes SET free_bind_ip = '10.9.0.1', free_advertised_ip = '192.0.2.11' WHERE id = '` + nodeC1 + `'`)
+	h.exec(`UPDATE ctrlz.nodes SET free_bind_ip = '10.9.0.2', free_advertised_ip = '192.0.2.12' WHERE id = '` + nodeC2 + `'`)
 	h.exec(`UPDATE ctrlz.free_dns_settings SET enabled = true`)
-	if got := pub(); got != "true|192.0.2.1/32|192.0.2.2/32" && got != "true|192.0.2.1|192.0.2.2" {
+	if got := pub(); got != "true|192.0.2.11|192.0.2.12" {
 		t.Errorf("free_dns_public() = %q, want the two advertised addresses of the global pair", got)
 	}
 	if got := pub(`UPDATE ctrlz.free_dns_settings SET enabled = false`); !strings.HasPrefix(got, "false|") {

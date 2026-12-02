@@ -125,7 +125,8 @@ var sweepNotASweep = map[string]string{
 	"qHubBlockRootSet":                  "keyed by its whole primary key tenant_id, which this table has in place of id: the one root of the one account the statement names, given its certificate by the hub's pass of every 5 s",
 	"location_availability_sync":        "keeps the one row of (node, location) in step with the enabled configs of that pair, keyed by the whole primary key; the trigger of a write of one config, never a timer",
 	"node_alert_close":                  "closes the one open alert of one kind and one node (alerts_open_key_uq allows no second), for the eight kinds of P4b 11, when the condition is gone; named by its own parameters, not by a timer",
-	"hub_alert_close":                   "closes the one open alert of one kind and one key (alerts_open_key_uq allows no second), for the ten kinds the hub raises about nodes and about itself, when the condition is gone; named by its own parameters, not by a timer",
+	"hub_alert_close":                   "closes the one open alert of one kind and one key (alerts_open_key_uq allows no second), for the twelve kinds the hub raises about nodes and about itself, when the condition is gone; named by its own parameters, not by a timer",
+	"ip_claim_admin_add":                "releases the claims of one Endpoint of one tenant that lie inside the range an admin adds, locked in id order (id = ANY (ARRAY (SELECT id ... ORDER BY id FOR NO KEY UPDATE))); at most the 256 addresses of the widest range (a /24) and never more than the tenant's own quota, run by an admin action and not by a timer",
 }
 
 // sweepPrimaryKeys are the primary keys that are not just id. A bounded batch names the

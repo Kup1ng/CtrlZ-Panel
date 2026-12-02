@@ -531,13 +531,16 @@ func TestDDNSRaisesOneAlertPerReasonAndTenant(t *testing.T) {
 func TestDDNSMakesNoPlainDNSClaim(t *testing.T) {
 	r := newRig(t)
 	a := r.env.A
+	// The seed holds a claim of each tenant, so the run is judged by what it adds.
+	claims := func() int { return r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1`, a.Tenant) }
+	before := claims()
 	r.env.Exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true, legacy_dns = true WHERE tenant_id = $1`, a.Tenant)
 	r.res.by["home1.example.test"] = addrs("8.8.8.8")
 	r.run(periodic.JobDDNS)
 	if r.count(`SELECT count(*) FROM ctrlz.authorized_ips WHERE tenant_id = $1 AND source = 'ddns' AND cidr = '8.8.8.8/32'`, a.Tenant) != 1 {
 		t.Error("the host wrote no Authorized IP")
 	}
-	if r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1`, a.Tenant) != 0 {
+	if claims() != before {
 		t.Error("a DDNS host made a Plain DNS claim")
 	}
 }

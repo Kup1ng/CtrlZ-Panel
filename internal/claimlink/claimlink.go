@@ -156,7 +156,8 @@ const (
 	ticketLabel   = "claim-press-ticket"
 )
 
-var ticketEnc = base32.StdEncoding.WithPadding(base32.NoPadding)
+// ticketEnc is a function and not a package variable: the encoding is immutable, and the lint on package-level state asks for no variable.
+func ticketEnc() *base32.Encoding { return base32.StdEncoding.WithPadding(base32.NoPadding) }
 
 func ticketMAC(ring *keyring.Ring, hash []byte, src netip.Addr, at []byte) []byte {
 	return ring.MAC(keyring.DomainAuthMAC, keyring.LabelClaimLink, []byte(ticketLabel), hash, srcBytes(src), at)
@@ -167,13 +168,13 @@ func (s *Signer) PressTicket(canonical string, src netip.Addr, now time.Time) st
 	var at [8]byte
 	binary.BigEndian.PutUint64(at[:], uint64(now.UnixMilli()))
 	mac := ticketMAC(s.ring, Hash(canonical), src, at[:])
-	return strings.ToLower(ticketEnc.EncodeToString(append(at[:], mac[:ticketMACBits/8]...)))
+	return strings.ToLower(ticketEnc().EncodeToString(append(at[:], mac[:ticketMACBits/8]...)))
 }
 
 // PressTicketAge says whether the ticket is genuine for this link and source, and how old it is. A ticket that does not decode, does
 // not check, or was made in the future is not genuine.
 func (s *Signer) PressTicketAge(ticket, canonical string, src netip.Addr, now time.Time) (time.Duration, bool) {
-	raw, err := ticketEnc.DecodeString(strings.ToUpper(ticket))
+	raw, err := ticketEnc().DecodeString(strings.ToUpper(ticket))
 	if err != nil || len(raw) != 8+ticketMACBits/8 {
 		return 0, false
 	}

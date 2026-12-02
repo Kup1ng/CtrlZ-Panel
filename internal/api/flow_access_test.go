@@ -334,7 +334,12 @@ func TestClaimFlow(t *testing.T) {
 		Claims []pClaim `json:"claims"`
 	}
 	b.get("/endpoints/"+bEp+"/ip-claims").want(200, "").json(&bl)
-	if len(bl.Claims) != 1 || bl.Claims[0].Cidr != a.ip+"/32" {
+	// B's list holds the address it took and the claim the seed gave its Endpoint.
+	took := false
+	for _, c := range bl.Claims {
+		took = took || c.Cidr == a.ip+"/32"
+	}
+	if len(bl.Claims) != 2 || !took {
 		t.Errorf("B's list %+v", bl.Claims)
 	}
 	// The claim A lost is not A's to toggle, and B reaches none of A's rows by any path.
@@ -391,6 +396,7 @@ func TestClaimFlow(t *testing.T) {
 	// The route is the claim host's: on the panel host it is the one 404, and so is a transport that is not HTTP/1.1 or HTTP/2.
 	req := httptest.NewRequest("POST", "/api/v1/public/claim-link", strings.NewReader(`{"link":"`+aLink+`"}`))
 	req.Host = host
+	req.Header.Set("X-Forwarded-For", a.ip) // the pipeline refuses a request with no client address before the claim gate judges its host
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Ctrlz-Proto", "HTTP/2.0")
 	w := httptest.NewRecorder()

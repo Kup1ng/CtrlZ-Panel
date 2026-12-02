@@ -225,10 +225,10 @@ func (h *harness) fnFixtures() map[string]fnFix {
 		"ip_claim_admin_add": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
 				f.exec(`INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source)
-					VALUES ($1, $2, ('198.51.' || $3::text || '.7/32')::cidr, 'active', 'link', now(), 'link')`, s.Tenant, s.Endpoint, s.Index)
+					VALUES ($1, $2, ('198.51.' || $3::text || '.7/32')::cidr, 'active', 'link', now(), 'link')`, s.Tenant, s.Endpoint, fmt.Sprint(s.Index))
 			},
 			call: `SELECT outcome FROM ctrlz_fn.ip_claim_admin_add($1, ('198.51.' || $2::text || '.0/24')::cidr, gen_random_uuid())`,
-			args: func(caller, s catalogtest.SeedIDs) []any { return []any{s.Endpoint, caller.Index} }, own: "(active)", noCross: true, effect: fxChanges},
+			args: func(caller, s catalogtest.SeedIDs) []any { return []any{s.Endpoint, fmt.Sprint(caller.Index)} }, own: "(active)", noCross: true, effect: fxChanges},
 		// D82: the lookup of a claim link by its hash. Nothing is stored for the seeded Endpoints, so both calls find no row; the
 		// function reads no column of users, which classifyIsolation checks from its body.
 		"auth_claim_link_by_hash": {call: `SELECT tenant_id FROM ctrlz_fn.auth_claim_link_by_hash(sha256(convert_to($1, 'UTF8')))`,
@@ -236,7 +236,7 @@ func (h *harness) fnFixtures() map[string]fnFix {
 				f.exec(`UPDATE ctrlz.endpoints SET claim_link_hash = sha256(convert_to($3::text, 'UTF8')), claim_link_ct = decode('01', 'hex'), claim_link_key = 1, claim_link_at = now()
 					WHERE tenant_id = $1 AND id = $2`, s.Tenant, s.Endpoint, fmt.Sprintf("link-%d", s.Index))
 			},
-			args: func(_, s catalogtest.SeedIDs) []any { return []any{fmt.Sprintf("link-%d", s.Index)} }, own: "(B.tenant)", cross: "", effect: fxReads},
+			args: func(_, s catalogtest.SeedIDs) []any { return []any{fmt.Sprintf("link-%d", s.Index)} }, own: "(B.tenant)", noCross: true, effect: fxReads},
 		"keytool_totp_declare_lost": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
 				f.exec(`UPDATE ctrlz.users SET totp_secret_ct = '\x435a010001aabb', totp_enabled_at = now() WHERE id = $1`, s.User)

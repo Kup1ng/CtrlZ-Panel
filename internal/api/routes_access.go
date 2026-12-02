@@ -284,7 +284,7 @@ func (s *Server) RotateClaimLink(ctx context.Context, req gen.RotateClaimLinkReq
 		return nil, err
 	}
 	l, err := s.ep.RotateClaimLink(ctx, s.d.Store, pr.TenantID, epWrite(), uuid.UUID(req.Id), func(tx store.Tx) error {
-		return audit.Tenant(tx, pr.UserID, httpx.ClientIPFrom(ctx), audit.ClaimLinkRotate{EndpointID: uuid.UUID(req.Id)})
+		return audit.Tenant(tx, pr.UserID, httpx.ClientIPFrom(tx.Context()), audit.ClaimLinkRotate{EndpointID: uuid.UUID(req.Id)})
 	})
 	if err != nil {
 		return nil, profileError(err)

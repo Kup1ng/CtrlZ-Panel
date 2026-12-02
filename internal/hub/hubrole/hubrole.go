@@ -51,6 +51,8 @@ const writeTimeout = 2 * time.Second
 // Store is what the role check reads and writes, on the control pool.
 type Store interface {
 	HubRoleNodes(ctx context.Context) ([]store.HubRoleNode, error)
+	// HubRoleNodeByID reads one active node's row, for a stream that opens before any round of this process has judged the node.
+	HubRoleNodeByID(ctx context.Context, id uuid.UUID) (store.HubRoleNode, bool, error)
 	HubRoleSet(ctx context.Context, n store.HubRoleNode, held bool) (bool, error)
 }
 
@@ -81,6 +83,9 @@ type Config struct {
 
 type state struct {
 	match, mismatch int
+	// runsFor is the digest of the four addresses the two runs were counted for. A run counted for other addresses says nothing about
+	// these ones, so a change of the digest (an address edit, which also sets the hold back through the trigger) starts both at zero.
+	runsFor []byte
 	// held and digest are what the streams of the node were last told, and what Role answers a new stream. A nil digest means no round
 	// has decided anything for the node in this process yet.
 	held   bool
@@ -122,16 +127,24 @@ func (c *Check) Run(ctx context.Context) {
 }
 
 // Role is what a new stream of the node is told before its first ServerTime: the hold and, for a clear, the digest it was decided for.
-// A node no round has read yet is told it is held, without a digest (a node that is held at start waits for the first round, which tells
-// it at once when it finds otherwise).
-func (c *Check) Role(node uuid.UUID) (held bool, digest []byte) {
+// A node no round of this process has judged yet is answered from its row, which is what the last process decided: otherwise every hub
+// restart would refuse Plain DNS on every node until the first round, and for as long as a zone or nodes read keeps failing. A row that
+// cannot be read, or a node that is not active, is told held without a digest, which is the safe answer.
+func (c *Check) Role(ctx context.Context, node uuid.UUID) (held bool, digest []byte) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	s := c.nodes[node]
-	if s == nil || s.digest == nil {
+	if s := c.nodes[node]; s != nil && s.digest != nil {
+		held, digest = s.held, s.digest
+		c.mu.Unlock()
+		return held, digest
+	}
+	c.mu.Unlock()
+	rctx, cancel := context.WithTimeout(ctx, writeTimeout)
+	n, ok, err := c.cfg.Store.HubRoleNodeByID(rctx, node)
+	cancel()
+	if err != nil || !ok {
 		return true, nil
 	}
-	return s.held, s.digest
+	return n.Held, wire.RoleAddrsDigestAddrs(n.DNSBind, n.DNSAdv, n.FreeBind, n.FreeAdv)
 }
 
 // Round probes every active node once, in parallel, and applies what it finds.
@@ -164,14 +177,20 @@ func (c *Check) Round(ctx context.Context) {
 		seen[n.ID] = true
 		c.apply(ctx, n, verdicts[i])
 	}
-	// A node that is gone or no longer active keeps no state: a node enrolled again starts its runs at zero.
+	// A node that is gone or no longer active keeps no state: a node enrolled again starts its runs at zero. Its alert ends with it,
+	// because nothing else would: the alert names a node that no longer exists.
+	var gone []uuid.UUID
 	c.mu.Lock()
 	for id := range c.nodes {
 		if !seen[id] {
 			delete(c.nodes, id)
+			gone = append(gone, id)
 		}
 	}
 	c.mu.Unlock()
+	for _, id := range gone {
+		c.open.Good(id.String())
+	}
 }
 
 // judge asks every address of the node and reduces the answers to one verdict for the round: a mismatch on any address is a mismatch,
@@ -221,6 +240,10 @@ func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdi
 		s = &state{}
 		c.nodes[n.ID] = s
 	}
+	if string(s.runsFor) != string(digest) {
+		s.match, s.mismatch = 0, 0
+		s.runsFor = digest
+	}
 	switch v {
 	case hubprobe.Mismatch:
 		s.mismatch++
@@ -231,7 +254,8 @@ func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdi
 	default:
 		s.match, s.mismatch = 0, 0
 	}
-	hold := s.mismatch >= Runs && !n.Held
+	crossed := s.mismatch >= Runs
+	hold := crossed && !n.Held
 	free := s.match >= Runs && n.Held
 	c.mu.Unlock()
 
@@ -244,6 +268,7 @@ func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdi
 		}
 		if changed {
 			c.raise(n)
+			c.resetRuns(n.ID)
 		}
 		held = true
 	case free:
@@ -255,13 +280,28 @@ func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdi
 			// The addresses moved since the read, or another writer did it: the row says what it says and the next round reads it.
 			return
 		}
+		// A freed node must earn its next hold, and its next clear, with two rounds of its own.
+		c.resetRuns(n.ID)
 		held = false
+	case crossed && n.Held:
+		// A node that is held already (a new node, or one whose address was just edited: role_held starts true and the trigger sets it on
+		// every address change) changes nothing here, yet the crossed mapping is what the alert tells the operator to fix.
+		c.raise(n)
 	}
 	if !held {
 		// The first look at a node after a start closes an alert an earlier process left open; later looks cost nothing.
 		c.open.Good(n.ID.String())
 	}
 	c.tell(n, held, digest)
+}
+
+// resetRuns starts both runs of the node at zero, after a hold or a clear was applied.
+func (c *Check) resetRuns(id uuid.UUID) {
+	c.mu.Lock()
+	if s := c.nodes[id]; s != nil {
+		s.match, s.mismatch = 0, 0
+	}
+	c.mu.Unlock()
 }
 
 // set writes the hold for the addresses of n under the statement's own timeout and says whether it changed the row.
@@ -275,9 +315,13 @@ func (c *Check) set(ctx context.Context, n store.HubRoleNode, held bool) (bool, 
 	return changed, err
 }
 
-// raise opens the node_address_role alert for a hold this probe decided.
+// raise opens the node_address_role alert of a node whose roles are crossed, once while it stays open. A failed raise leaves the key
+// closed, so the next round that still sees the crossing tries again.
 func (c *Check) raise(n store.HubRoleNode) {
 	key := n.ID.String()
+	if c.open.Raised(key) {
+		return
+	}
 	c.open.Bad(key)
 	params := map[string]string{"key": key, "node_id": key, "dns_advertised_ip": addrText(n.DNSAdv), "free_advertised_ip": addrText(n.FreeAdv)}
 	if c.cfg.Raise == nil {

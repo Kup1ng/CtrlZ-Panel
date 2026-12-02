@@ -209,6 +209,11 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 	for _, name := range []string{"node_pairs_lock", "node_upstreams_lock", "config_log_lock", "free_dns_public", "node_alert_close", "hub_alert_close"} {
 		covered[name] = true
 	}
+	// D82 (migration 0107): the lookup by the hash of a claim link, the sweep and the admin range have their calls in the fixtures of
+	// TestFunctionIsolation (own tenant, the tenant it finds or touches, and what each leaves of the other), and ip_claim_link is in the table above.
+	for _, name := range []string{"auth_claim_link_by_hash", "ip_claim_sweep", "ip_claim_admin_add"} {
+		covered[name] = true
+	}
 	// tenant_notice_sms queues the SMS of a security notice (question 19): its two-tenant call is the fixture of
 	// TestFunctionIsolation, its refusals are in internal/api TestASecurityNoticeQueuesOneSMSToTheAccountPhone, and its
 	// cap is raced by internal/store TestCapsRaceHarness (entry notice.sms).

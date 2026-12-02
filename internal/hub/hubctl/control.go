@@ -91,7 +91,7 @@ type Config struct {
 	// Role says what a stream of a node is told about the hold of its Plain DNS before its first ServerTime (SC 5.2b, Role check): the hold and,
 	// for a clear, the digest of the four addresses it was decided for. Nil means a hub with no role check, and then no RoleHold is sent.
 	Role interface {
-		Role(node uuid.UUID) (held bool, digest []byte)
+		Role(ctx context.Context, node uuid.UUID) (held bool, digest []byte)
 	}
 	Intake Intake
 	Now    func() time.Time
@@ -338,6 +338,13 @@ type session struct {
 	out    outbox
 	wake   chan struct{} // the writer is told there is something to take; it is the session's and not the queue's
 
+	// role is the one pending RoleHold of the stream, ahead of the queue. It is a slot and not a queue entry because only the latest word
+	// about the hold matters: two changes queued before the writer took them would come out in an order that put an older clear behind a
+	// newer hold (A-r3-5). roleSeq counts the writes, so a first word read before a change cannot overwrite it.
+	roleMu  sync.Mutex
+	roleMsg *hubv1.HubMessage
+	roleSeq uint64
+
 	hb       chan struct{}             // a Heartbeat arrived
 	reported atomic.Uint64             // node_config_version of the latest Heartbeat
 	timed    atomic.Bool               // the first ServerTime and the push behind it are queued; Broadcast waits for it
@@ -406,7 +413,7 @@ func (ss *session) freeOff(version uint64) {
 // writeLoop is the one writer of this stream.
 func (ss *session) writeLoop(ctx context.Context, stream grpc.BidiStreamingServer[hubv1.NodeMessage, hubv1.HubMessage]) {
 	for {
-		for m := ss.out.take(); m != nil; m = ss.out.take() {
+		for m := ss.nextOut(); m != nil; m = ss.nextOut() {
 			if h := ss.s.cfg.WriterHook; h != nil {
 				h(ss.node, m)
 			}
@@ -521,8 +528,7 @@ func (ss *session) pass(ctx context.Context) {
 			if !ss.stSent && cfg.Role != nil {
 				// The hold of Plain DNS is the stream's first word, ahead of the first ServerTime (SC 5.2b, Role check): a node that opens a
 				// stream while crossed, or while the hub has not read it yet, must not answer Plain DNS before it hears the hub.
-				held, digest := cfg.Role.Role(ss.node)
-				ss.put(roleHold(held, digest), false)
+				ss.firstRole(ctx)
 			}
 			ss.put(&hubv1.HubMessage{Body: &hubv1.HubMessage_ServerTime{ServerTime: &hubv1.ServerTime{Now: now.Unix()}}}, false)
 			if env := cfg.Decider.Push(); env != nil {
@@ -673,7 +679,8 @@ func roleHold(held bool, digest []byte) *hubv1.HubMessage {
 	return &hubv1.HubMessage{Body: &hubv1.HubMessage_RoleHold{RoleHold: &hubv1.RoleHold{Held: held, RoleAddrsSha256: digest}}}
 }
 
-// RoleHold tells a node's open stream that its hold changed, at once and ahead of what is queued behind it (SC 5.2b, Hold). A node with
+// RoleHold tells a node's open stream that its hold changed, at once and ahead of what is queued behind it (SC 5.2b, Hold). It replaces a
+// change the writer has not taken yet, so the last word the node hears is always the newest. A node with
 // no stream is told by the next stream's first word, so nothing is kept for it. A clear without the digest of its addresses is refused
 // here as the node would refuse it.
 func (s *Server) RoleHold(node uuid.UUID, held bool, digest []byte) {
@@ -685,6 +692,55 @@ func (s *Server) RoleHold(node uuid.UUID, held bool, digest []byte) {
 	ss := s.sessions[node]
 	s.mu.Unlock()
 	if ss != nil {
-		ss.put(m, true)
+		ss.setRole(m)
 	}
+}
+
+// setRole replaces the pending RoleHold with m and wakes the writer.
+func (ss *session) setRole(m *hubv1.HubMessage) {
+	ss.roleMu.Lock()
+	ss.roleSeq++
+	ss.roleMsg = m
+	ss.roleMu.Unlock()
+	select {
+	case ss.wake <- struct{}{}:
+	default:
+	}
+}
+
+// firstRole queues what the check says now as the stream's first word, unless a change was set since the read began: that change is newer
+// than what was read, and the writer sends it.
+func (ss *session) firstRole(ctx context.Context) {
+	ss.roleMu.Lock()
+	seq := ss.roleSeq
+	ss.roleMu.Unlock()
+	held, digest := ss.s.cfg.Role.Role(ctx, ss.node)
+	m := roleHold(held, digest)
+	ss.roleMu.Lock()
+	if ss.roleSeq == seq {
+		ss.roleSeq++
+		ss.roleMsg = m
+	}
+	ss.roleMu.Unlock()
+	select {
+	case ss.wake <- struct{}{}:
+	default:
+	}
+}
+
+// takeRole hands the writer the pending RoleHold, if any.
+func (ss *session) takeRole() *hubv1.HubMessage {
+	ss.roleMu.Lock()
+	defer ss.roleMu.Unlock()
+	m := ss.roleMsg
+	ss.roleMsg = nil
+	return m
+}
+
+// nextOut is the next message for the writer: the pending RoleHold first, then the queue.
+func (ss *session) nextOut() *hubv1.HubMessage {
+	if m := ss.takeRole(); m != nil {
+		return m
+	}
+	return ss.out.take()
 }

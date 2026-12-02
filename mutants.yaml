@@ -8832,9 +8832,9 @@ mutants:
     edits:
       - file: internal/caps/compare.go
         old: |-
-          {"ctrlz_fn.ip_claim_request", "
+          {"ctrlz_fn.ip_claim_link", "
         new: |-
-          {"ctrlz_fn.ip_claim_request", "00
+          {"ctrlz_fn.ip_claim_link", "00
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestCapsCheckCanFail]

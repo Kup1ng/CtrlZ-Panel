@@ -11,8 +11,8 @@ func TestPublicFreeDNS(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	type body struct {
 		Enabled  bool    `json:"enabled"`
-		Primary  *string `json:"primary_dns_ip"`
-		Fallback *string `json:"fallback_dns_ip"`
+		Primary  *string `json:"primary_free_ip"`
+		Fallback *string `json:"fallback_free_ip"`
 	}
 	get := func() (body, *resp) {
 		var v body
@@ -23,6 +23,9 @@ func TestPublicFreeDNS(t *testing.T) {
 	const pair = "00000000-0000-7000-8000-0000000000d1"
 	const node1, node2 = "00000000-0000-7000-8000-0000000000c1", "00000000-0000-7000-8000-0000000000c2"
 
+	// The page publishes the FREE_IP of each node (SC 5.2b), which the seed nodes do not have: give them one.
+	f.env.Exec(t, `UPDATE ctrlz.nodes SET free_bind_ip = $2, free_advertised_ip = $3 WHERE id = $1`, node1, "10.9.0.1", "192.0.2.11")
+	f.env.Exec(t, `UPDATE ctrlz.nodes SET free_bind_ip = $2, free_advertised_ip = $3 WHERE id = $1`, node2, "10.9.0.2", "192.0.2.12")
 	// The migration of D82 leaves the switch off until the nodes run the D82 build; the page shows it as it is, so the test turns it on.
 	f.env.Exec(t, `UPDATE ctrlz.free_dns_settings SET enabled = true`)
 

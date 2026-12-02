@@ -391,7 +391,6 @@ var netCutAllowed = map[string]string{
 	"internal/adminapi/routes_nodes.go#(Server).CreateNodeEnrollment": "hands the four addresses of a new node to the install command and reads the optional source address a token is bound to; infrastructure of the operator",
 	"internal/adminapi/routes_nodes.go#addrText":                      "renders an optional address of a node row or an enrolment record for the admin API; infrastructure of the operator",
 	"internal/adminapi/routes_nodes.go#(Server).ListAddressesGivenUp": "reads back the old node addresses an audit row recorded and renders them for the admin; infrastructure of the operator",
-	"internal/adminapi/routes_nodes.go#(Server).GetNodeReports":       "renders the prefix of a claim taken on a node's observation for the admin review of a compromise (4.5); the tenant's own claim, listed by the definer function the migration gives the admin",
 	"internal/nodeadmin/addr.go#embedsIPv4":                           "asks shared/netclass whether an operator's node address is one of the embedded-IPv4 forms; infrastructure of the operator, never a client's",
 	"internal/nodeadmin/addr.go#AddrText":                             "renders a node address for the admin API and the install command; infrastructure of the operator",
 	"internal/nodeadmin/addr.go#PrefixText":                           "renders the prefix of a claim in a node's report for the admin; the tenant's own claim, shown to the admin as the other admin routes show tenant data",
@@ -457,14 +456,19 @@ var netCutAllowed = map[string]string{
 
 	"internal/endpoints/access.go#ParseAuthorized":     "reads an authorized prefix the owner typed and checks its host bits and width; it keys no bucket and keeps nothing",
 	"internal/endpoints/access.go#(Env).AddAuthorized": "reads each typed prefix through ParseAuthorized and hands the list to the statement that adds them; it keys no bucket and keeps nothing",
-	"internal/endpoints/claims.go#ParseClaimPrefix":    "reads a claim prefix the owner typed and checks its host bits; it keys no bucket and keeps nothing",
-	"internal/endpoints/claims.go#PrefixOfAddress":     "makes the host prefix of the address of the request, which the owner asked to claim as a Plain DNS address; it keys no bucket and keeps nothing",
-	"internal/endpoints/claims.go#(ClaimAsk).Check":    "reads the prefix of a claim request through resolve before anything is charged; it keys no bucket and keeps nothing",
-	"internal/endpoints/claims.go#(Env).RequestClaim":  "reads the prefix of a claim request through resolve and hands it to the claim function; it keys no bucket and keeps nothing",
-	"internal/endpoints/claims.go#(ClaimAsk).resolve":  "reads the prefix of a claim request through ParseClaimPrefix and PrefixOfAddress; it keys no bucket and keeps nothing",
 	"internal/api/routes_access.go#authorizedOut":      "shows an authorized prefix to the owner who made it (an answer, not a key)",
-	"internal/api/routes_access.go#claimOut":           "shows a claim's prefix to the owner who made it (an answer, not a key)",
-	"internal/api/routes_access.go#challengeCommands":  "shows the two server addresses of the Endpoint's pair (nodes of ours, not a client) in the proof dialog; it keys no bucket and keeps nothing",
+	// D82 (the claim link and the role check). Each is listed with what it does; none keys a bucket.
+	"internal/api/routes_access.go#(Server).PressClaimLink": "shows the address the press linked and the Endpoint's two Plain DNS server addresses to the owner who pressed (an answer, not a key)",
+	"internal/claimlink/claimlink.go#srcBytes":              "the four bytes of the press's source address that the two-press ticket is MACed over (a MAC input, never the key of a bucket or a stored value)",
+	"internal/endpoints/claims.go#(Env).noticeLinked":       "writes the address a press linked or moved into the owner's notice text and the notice's dedup key (one notice per address and hour); it keys no bucket",
+	"internal/httpx/claimgate.go#ClaimGate":                 "reads Content-Type, Sec-Fetch-Site, Origin and the proto header the front sets, to refuse a request that is not a plain JSON POST on the claim host; no client address is read",
+	"internal/httpx/middleware.go#FromBrowser":              "reads Sec-Fetch-Site and Origin to tell a browser from a script; no client address is read",
+	"internal/hub/hubrole/hubrole.go#(Check).Role":          "digests the four addresses of one node row (the operator's own hosts, not a client) for the RoleHold a stream is told; it keys no bucket",
+	"internal/hub/hubrole/hubrole.go#(Check).apply":         "digests the four addresses of a node the role check judged (the operator's own hosts, not a client); it keys no bucket",
+	"internal/hub/hubrole/hubrole.go#addrText":              "renders an advertised address of a node (the operator's own host) for the alert's parameters",
+	"internal/hub/hubrole/hubrole.go#(Check).raise":         "puts the advertised addresses of a node (the operator's own hosts, not a client) into the parameters of its alert; it keys no bucket",
+	"internal/nodeadmin/addr.go#CheckFreePair":              "hands the bytes of a node's own addresses (the operator's hosts, not a client) to the shared validator of the free pair",
+	"internal/api/routes_access.go#claimOut":                "shows a claim's prefix to the owner who made it (an answer, not a key)",
 }
 
 type netCutResult struct {

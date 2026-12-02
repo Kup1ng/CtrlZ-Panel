@@ -491,6 +491,8 @@ personal_open:
     dns_advertised_ip: "the address the enrolling node says it is reached on; infrastructure of the operator, not a person"
     proxy_bind_ip: "the address the enrolling node says its proxy listens on; infrastructure of the operator, not a person"
     proxy_advertised_ip: "the address the enrolling node says its proxy is reached on; infrastructure of the operator, not a person"
+    free_bind_ip: "the address the enrolling node says its free DNS listens on; infrastructure of the operator, not a person"
+    free_advertised_ip: "the address the enrolling node says its free DNS is reached on; infrastructure of the operator, not a person"
     enrolled_from: "the source address of the node's Enroll call, which the admin compares with the host; infrastructure of the operator, not a person"
     hostname: "the host name the enrolling node reports for itself; a host of the operator, not a person"
   node_upstreams:
@@ -501,12 +503,20 @@ personal_open:
     dns_bind_ip: "the address a node of the operator listens on; infrastructure, not a person"
     proxy_advertised_ip: "the address of a node the operator owns, published for the proxy; infrastructure, not a person"
     proxy_bind_ip: "the address a node of the operator listens on for the proxy; infrastructure, not a person"
+    free_advertised_ip: "the address of a node the operator owns, published for free DNS; infrastructure, not a person"
+    free_bind_ip: "the address a node of the operator listens on for free DNS; infrastructure, not a person"
+  node_addresses_retired:
+    address: "an address of a node the operator owned and gave up, kept to refuse it another role; infrastructure, not a person"
 
 # Columns whose name looks secret and that any role with the table may read, with the
 # reason. They are digests of public or the caller's own data, or links in a hash chain.
 read_open:
   # Numeric columns are decided by name too (db-r7-5): an integer can hold a code or a PIN. These
   # hold none.
+  tenants:
+    account_code: "the six characters a link page shows so a person can recognise the account (P3 4.6 item 7); random, not unique, not secret and no personal data, and the tenant reads it in its own header"
+  endpoints:
+    claim_link_key: "the number of the auth_mac line the claim link was tagged under, which ctrlz-admin keys status counts (P3 7.5 Key line); a small integer that opens nothing"
   admin_users:
     credential_gen: "a counter that moves when a credential changes; it proves that something changed and reveals nothing of the credential"
   users:

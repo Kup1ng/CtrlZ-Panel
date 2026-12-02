@@ -2,6 +2,7 @@ execute ctrlz.cap_reached(spent numeric, cap numeric)
 execute ctrlz.credential_state(p_one_time boolean, p_expires_at timestamp with time zone, p_needs_second_factor boolean)
 execute ctrlz.current_tenant_id()
 execute ctrlz_fn.announcements_for_tenant()
+execute ctrlz_fn.auth_claim_link_by_hash(p_hash bytea)
 execute ctrlz_fn.auth_download_by_hash(p_hash bytea)
 execute ctrlz_fn.auth_invite_by_hash(p_hash bytea)
 execute ctrlz_fn.auth_otp_check(p_id uuid, p_phone text, p_purpose text, p_code_hash bytea)
@@ -28,6 +29,7 @@ execute ctrlz_fn.auth_user_by_phone(p_phone text)
 execute ctrlz_fn.auth_user_flags(p_user_id uuid)
 execute ctrlz_fn.endpoint_pair_ips()
 execute ctrlz_fn.free_dns_public()
+execute ctrlz_fn.ip_claim_link(p_endpoint_id uuid, p_addr inet, p_batch_id uuid)
 execute ctrlz_fn.ip_claim_release(p_claim_id uuid)
 execute ctrlz_fn.profile_tenant_lock()
 execute ctrlz_fn.tenant_notice_sms(p_user_id uuid, p_notice_id uuid, p_cap integer)
@@ -133,6 +135,7 @@ table idempotency_keys INSERT
 table idempotency_keys SELECT
 table idempotency_keys UPDATE
 table ip_claims SELECT
+table ip_claims UPDATE (auto_delete)
 table job_outbox INSERT
 table location_availability SELECT
 table locations SELECT
@@ -212,6 +215,3 @@ table webauthn_credentials DELETE
 table webauthn_credentials INSERT
 table webauthn_credentials SELECT
 table webauthn_credentials UPDATE (backup_state, last_used_at, name, sign_count)
-execute ctrlz_fn.auth_claim_link_by_hash(p_hash bytea)
-execute ctrlz_fn.ip_claim_link(p_endpoint_id uuid, p_addr inet, p_batch_id uuid)
-table ip_claims UPDATE (auto_delete)

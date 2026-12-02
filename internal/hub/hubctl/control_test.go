@@ -115,7 +115,7 @@ func (n *node) spki() []byte {
 
 func heartbeat(v uint64) *hubv1.NodeMessage {
 	return &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: &hubv1.Heartbeat{
-		NodeTime: time.Now().Unix(), NodeVersion: "1", BlobMajorMax: 1, NodeConfigVersion: v}}}
+		NodeTime: time.Now().Unix(), NodeVersion: wire.MinFreeIPNodeVersion, BlobMajorMax: 1, NodeConfigVersion: v}}}
 }
 
 type fakeStore struct {
@@ -540,7 +540,7 @@ type roleSays struct {
 	digest []byte
 }
 
-func (r roleSays) Role(uuid.UUID) (bool, []byte) { return r.held, r.digest }
+func (r roleSays) Role(context.Context, uuid.UUID) (bool, []byte) { return r.held, r.digest }
 
 // SC 5.2b, Hold: every stream is told the hold of its node before its first ServerTime, a hold with no digest when the check has not read
 // the node, a clear with the digest it was decided for; and a change reaches the open stream at once.
@@ -605,4 +605,51 @@ func bytes32() []byte {
 		b[i] = byte(i + 1)
 	}
 	return b
+}
+
+// A-r3-5: two changes of the hold that reach a stream before its writer takes them are one: the node hears only the newest, so an older
+// clear can never come after a newer hold.
+func TestTwoRoleHoldsBeforeTheWriterTakesThemLeaveTheNewest(t *testing.T) {
+	gate, reached := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	w := newWorld(t, free{}, func(cfg *hubctl.Config) {
+		cfg.Role = roleSays{held: true}
+		inner := cfg.WriterHook
+		cfg.WriterHook = func(n uuid.UUID, m *hubv1.HubMessage) {
+			if m.GetServerTime() != nil {
+				once.Do(func() { close(reached); <-gate })
+			}
+			inner(n, m)
+		}
+	})
+	n := newNode(t)
+	w.active(n)
+	done := w.open(n)
+	n.in <- heartbeatOf(wire.MinFreeIPNodeVersion)
+	next(t, n) // the first word, RoleHold
+	// The writer is held at the first ServerTime: both changes are set while it cannot take either.
+	select {
+	case <-reached:
+	case <-time.After(wait):
+		t.Fatal("the writer did not reach the ServerTime")
+	}
+	w.srv.RoleHold(n.id, false, bytes32())
+	w.srv.RoleHold(n.id, true, nil)
+	close(gate)
+	var last *hubv1.RoleHold
+	for i := 0; i < 20; i++ {
+		select {
+		case m := <-n.out:
+			if rh := m.GetRoleHold(); rh != nil {
+				last = rh
+			}
+		case <-time.After(200 * time.Millisecond):
+			i = 20
+		}
+	}
+	if last == nil || !last.GetHeld() {
+		t.Fatalf("the last RoleHold the node heard is %v, want the hold", last)
+	}
+	n.cancel()
+	<-done
 }

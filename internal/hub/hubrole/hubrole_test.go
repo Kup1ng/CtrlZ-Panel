@@ -273,20 +273,20 @@ func TestNoZoneNoProbe(t *testing.T) {
 	}
 }
 
-// A stream that opens before any round has read its node is told it is held, with no digest; one that opens after is told what was decided.
+// A stream that opens before any round has judged its node is told what the row says; one that opens after is told what was decided.
 func TestRoleForANewStream(t *testing.T) {
 	n := node(true, true)
 	r := newRig(t, n)
-	if held, d := r.chk.Role(n.ID); !held || d != nil {
+	if held, d := r.chk.Role(context.Background(), n.ID); !held || string(d) != string(wire.RoleAddrsDigestAddrs(n.DNSBind, n.DNSAdv, n.FreeBind, n.FreeAdv)) {
 		t.Fatalf("before any round: held %v digest %x", held, d)
 	}
 	straight(r, n)
 	r.rounds(2)
-	held, d := r.chk.Role(n.ID)
+	held, d := r.chk.Role(context.Background(), n.ID)
 	if held || string(d) != string(wire.RoleAddrsDigestAddrs(n.DNSBind, n.DNSAdv, n.FreeBind, n.FreeAdv)) {
 		t.Fatalf("after the clear: held %v digest %x", held, d)
 	}
-	if held, _ := r.chk.Role(uuid.New()); !held {
+	if held, _ := r.chk.Role(context.Background(), uuid.New()); !held {
 		t.Fatal("an unknown node is not told it is held")
 	}
 }
@@ -303,5 +303,120 @@ func TestAGoneNodeForgetsItsRuns(t *testing.T) {
 	r.rounds(1)
 	if r.st.nodes[0].Held {
 		t.Fatal("a run survived the node's absence")
+	}
+}
+
+func (f *fakeStore) HubRoleNodeByID(_ context.Context, id uuid.UUID) (store.HubRoleNode, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, n := range f.nodes {
+		if n.ID == id {
+			return n, true, nil
+		}
+	}
+	return store.HubRoleNode{}, false, nil
+}
+
+// A-r3-1/6: a node that is held already (a new node, or one whose address was just edited) raises the alert after two mismatching rounds,
+// once; it is the only thing that says why its Plain DNS is down.
+func TestAHeldNodeWithCrossedRolesRaisesTheAlertOnce(t *testing.T) {
+	n := node(true, true)
+	r := newRig(t, n)
+	r.q.by["dns "+n.DNSAdv.String()] = hubprobe.Mismatch
+	r.q.by["free "+n.FreeAdv.String()] = hubprobe.Mismatch
+	r.rounds(1)
+	if len(r.raised) != 0 {
+		t.Fatal("one mismatching round raised the alert")
+	}
+	r.rounds(1)
+	if len(r.raised) != 1 || r.raised[0]["node_id"] != n.ID.String() {
+		t.Fatalf("two mismatching rounds of a held node raised %v", r.raised)
+	}
+	if !r.st.nodes[0].Held {
+		t.Fatal("the node was freed")
+	}
+	r.rounds(5)
+	if len(r.raised) != 1 {
+		t.Errorf("%d alerts, want one", len(r.raised))
+	}
+	// The provider is fixed: two matches free the node and end the alert.
+	straight(r, n)
+	r.rounds(2)
+	if r.st.nodes[0].Held || len(r.closed) == 0 {
+		t.Fatalf("held %v, closed %v", r.st.nodes[0].Held, r.closed)
+	}
+}
+
+// A-r3-2: a freed node whose address is edited (the trigger sets the hold back) needs two matching rounds of the new addresses, not one.
+func TestAnAddressEditStartsTheRunsAgain(t *testing.T) {
+	n := node(true, true)
+	r := newRig(t, n)
+	straight(r, n)
+	r.rounds(4)
+	if r.st.nodes[0].Held {
+		t.Fatal("setup: the node was not freed")
+	}
+	edited := r.st.nodes[0]
+	edited.FreeAdv = netip.MustParseAddr("203.0.113.9")
+	edited.Held = true
+	r.st.nodes[0] = edited
+	straight(r, edited)
+	r.rounds(1)
+	if !r.st.nodes[0].Held {
+		t.Fatal("one matching round of new addresses freed the node")
+	}
+	r.rounds(1)
+	if r.st.nodes[0].Held {
+		t.Fatal("two matching rounds did not free the node")
+	}
+}
+
+// A-r3-2: after a hold the mismatch run is spent; the same holds after a clear.
+func TestARunIsSpentWhenItIsApplied(t *testing.T) {
+	n := node(false, true)
+	r := newRig(t, n)
+	r.q.by["dns "+n.DNSAdv.String()] = hubprobe.Mismatch
+	r.rounds(2)
+	if !r.st.nodes[0].Held {
+		t.Fatal("setup: not held")
+	}
+	// An edit sets the hold back after a free; here the row is freed by hand and one mismatch must not hold it again.
+	r.st.nodes[0].Held = false
+	r.rounds(1)
+	if r.st.nodes[0].Held {
+		t.Fatal("a spent run held the node again after one round")
+	}
+}
+
+// A-r3-3: the alert of a node that is no longer active ends with it.
+func TestAGoneNodeEndsItsAlert(t *testing.T) {
+	n := node(false, true)
+	r := newRig(t, n)
+	r.q.by["dns "+n.DNSAdv.String()] = hubprobe.Mismatch
+	r.rounds(2)
+	if len(r.raised) != 1 {
+		t.Fatal("setup: no alert")
+	}
+	r.closed = nil
+	r.st.nodes = nil
+	r.rounds(1)
+	if len(r.closed) != 1 || r.closed[0] != n.ID.String() {
+		t.Fatalf("the alert of the gone node was not ended: %v", r.closed)
+	}
+}
+
+// A-r3-7: a stream that opens before this process judged the node is told what the row says, not held.
+func TestARoleOfAnUnjudgedNodeComesFromItsRow(t *testing.T) {
+	n := node(false, true)
+	r := newRig(t, n)
+	held, d := r.chk.Role(context.Background(), n.ID)
+	want := wire.RoleAddrsDigestAddrs(n.DNSBind, n.DNSAdv, n.FreeBind, n.FreeAdv)
+	if held || string(d) != string(want) {
+		t.Fatalf("a free node's row: held %v digest %x", held, d)
+	}
+	h := node(true, true)
+	r.st.nodes = append(r.st.nodes, h)
+	if held, _ := r.chk.Role(context.Background(), h.ID); !held {
+		t.Fatal("a held row was told free")
 	}
 }

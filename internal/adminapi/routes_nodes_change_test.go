@@ -376,6 +376,10 @@ func TestPutNodeAddresses(t *testing.T) {
 	r.env.Exec(t, `INSERT INTO ctrlz.node_upstreams (node_id, group_name, position, kind, address, bootstrap_ip)
 VALUES ($1, 'g', 0, 'doh', 'https://resolver.example/dns-query', '93.184.220.9')`, n3)
 	b.put("/nodes/"+n3+"/addresses", body("93.184.220.9", "93.184.230.133")).want(409, "upstream_loop")
+	// The free pair is asked as well: an upstream that names the free advertised address is the same loop, answered by name.
+	r.env.Exec(t, `INSERT INTO ctrlz.node_upstreams (node_id, group_name, position, kind, address, bootstrap_ip)
+VALUES ($1, 'g', 1, 'doh', 'https://resolver2.example/dns-query', '93.184.220.19')`, n3)
+	b.put("/nodes/"+n3+"/addresses", map[string]any{"dns_advertised_ip": "93.184.230.33", "proxy_advertised_ip": "93.184.230.133", "free_bind_ip": "10.0.0.14", "free_advertised_ip": "93.184.220.19"}).want(409, "upstream_loop")
 	var dns string
 	r.env.Scan(t, `SELECT host(dns_advertised_ip) FROM ctrlz.nodes WHERE id = $1`, []any{n3}, &dns)
 	if dns != "93.184.230.33" {
@@ -665,7 +669,7 @@ func TestPutNodeAddressesFreePair(t *testing.T) {
 	// Change: the old advertised address is given up and listed, with the old bind address in the audit row; the node is held again.
 	b.put("/nodes/"+n+"/addresses", body(map[string]any{"free_bind_ip": "10.0.0.12", "free_advertised_ip": "93.184.230.204"})).want(200, "")
 	var params string
-	r.env.Scan(t, `SELECT params::text FROM ctrlz.audit_log WHERE action = 'node.addresses_change' ORDER BY at DESC LIMIT 1`, nil, &params)
+	r.env.Scan(t, `SELECT params::text FROM ctrlz.audit_log WHERE action = 'node.addresses_change' ORDER BY id DESC LIMIT 1`, nil, &params)
 	params = jsonCompact(params)
 	if !strings.Contains(params, `"old_free_ip":"93.184.230.203"`) || !strings.Contains(params, `"old_free_bind_ip":"10.0.0.11"`) || !held() {
 		t.Fatalf("audit params %s, held %v", params, held())

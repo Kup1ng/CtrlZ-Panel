@@ -46,13 +46,20 @@ func (r *rig) seedRealNodes(t *testing.T) {
 // record inserts an enrolment as the hub leaves it after Enroll: one issued row, then the frozen record in one
 // UPDATE. label makes the key (the same label is the same key). It returns the id and the fingerprint.
 func (r *rig) record(t *testing.T, label, dnsBind, dnsAdv, proxyBind, proxyAdv string) (id, fp string) {
+	return r.recordFree(t, label, wire.MinFreeIPNodeVersion, dnsBind, dnsAdv, proxyBind, proxyAdv, "", "")
+}
+
+// recordFree is record with the version the host reported and the free pair it sent ("" for none). The frozen-record trigger lets the
+// first Enroll write the whole record once and never again, so a test that needs another version or pair makes another record.
+func (r *rig) recordFree(t *testing.T, label, version, dnsBind, dnsAdv, proxyBind, proxyAdv, freeBind, freeAdv string) (id, fp string) {
 	t.Helper()
 	r.env.Scan(t, `INSERT INTO ctrlz.node_enrollments (token_hash, expires_at) VALUES (sha256(convert_to($1, 'UTF8')), now() + interval '15 minutes') RETURNING id::text`,
 		[]any{"token-" + uuid.NewString()}, &id)
 	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET csr_der = '\x01', spki_sha256 = sha256(convert_to($2, 'UTF8')),
   key_fingerprint = encode(sha256(convert_to($2, 'UTF8')), 'hex'), hostname = 'node-host', os_release = 'Ubuntu 24.04', node_version = $7,
-  dns_bind_ip = $3, dns_advertised_ip = $4, proxy_bind_ip = $5, proxy_advertised_ip = $6, enrolled_from = '203.0.113.77', enrolled_at = now(),
-  state = 'pending_approval' WHERE id = $1`, id, label, dnsBind, dnsAdv, proxyBind, proxyAdv, wire.MinFreeIPNodeVersion)
+  dns_bind_ip = $3, dns_advertised_ip = $4, proxy_bind_ip = $5, proxy_advertised_ip = $6,
+  free_bind_ip = NULLIF($8::text, '')::inet, free_advertised_ip = NULLIF($9::text, '')::inet,
+  enrolled_from = '203.0.113.77', enrolled_at = now(), state = 'pending_approval' WHERE id = $1`, id, label, dnsBind, dnsAdv, proxyBind, proxyAdv, version, freeBind, freeAdv)
 	r.env.Scan(t, `SELECT key_fingerprint FROM ctrlz.node_enrollments WHERE id = $1`, []any{id}, &fp)
 	return id, fp
 }
@@ -322,6 +329,10 @@ func TestConfirmNodeEnrollmentRefusals(t *testing.T) {
 VALUES ($1, 'g', 0, 'doh', 'https://resolver.example/dns-query', '93.184.217.80')`, seedNode1)
 	id6, fp6 := r.record(t, "loop", "10.0.0.5", "93.184.217.80", "10.0.0.6", "93.184.217.180")
 	b.post("/node-enrollments/"+id6+":confirm", body(fp6)).want(409, "upstream_loop")
+	r.env.Exec(t, `INSERT INTO ctrlz.node_upstreams (node_id, group_name, position, kind, address, bootstrap_ip)
+VALUES ($1, 'g', 1, 'doh', 'https://resolver2.example/dns-query', '93.184.217.81')`, seedNode1)
+	id7, fp7 := r.recordFree(t, "free-loop", wire.MinFreeIPNodeVersion, "10.0.0.5", "93.184.217.71", "10.0.0.6", "93.184.217.171", "10.0.0.7", "93.184.217.81")
+	b.post("/node-enrollments/"+id7+":confirm", body(fp7)).want(409, "upstream_loop")
 	if nodes() != 2 {
 		t.Fatalf("%d nodes after the refusals, want the two seeded", nodes())
 	}
@@ -569,7 +580,7 @@ func TestNodeReports(t *testing.T) {
 			EndpointID string `json:"endpoint_id"`
 		} `json:"kept_rows"`
 	}
-	for _, q := range []string{"", "?from=" + r.ck.now().Add(-24*time.Hour).UTC().Format(time.RFC3339), "?to=" + r.ck.now().UTC().Format(time.RFC3339Nano)} {
+	for _, q := range []string{"", "?from=" + r.ck.now().Add(-24*time.Hour).UTC().Format(time.RFC3339), "?to=" + r.ck.now().UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)} {
 		for _, node := range []string{seedNode1, seedNode2} {
 			var got reports
 			raw := b.get("/nodes/"+node+"/reports"+q).want(200, "")
@@ -640,23 +651,20 @@ func TestConfirmRefusesAnOutdatedNodeAndCopiesTheFreePair(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
 	r.seedRealNodes(t)
-	id, fp := r.goodRecord(t, "outdated", 1)
 	nodes := func() int { return r.count(t, `SELECT count(*) FROM ctrlz.nodes`) }
-	confirm := func() *aresp {
-		return b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "frankfurt"})
-	}
-	for _, v := range []string{"1.10.0", "", "dev", wire.MinFreeIPNodeVersion + "-rc1"} {
-		r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET node_version = NULLIF($2, '') WHERE id = $1`, id, v)
-		confirm().want(409, "node_outdated")
+	// A record is written once, so each version the host could report is a record of its own.
+	for i, v := range []string{"1.10.0", "", "dev", wire.MinFreeIPNodeVersion + "-rc1"} {
+		id, fp := r.recordFree(t, fmt.Sprintf("outdated-%d", i), v, "10.0.0.5", fmt.Sprintf("93.184.217.%d", i+1), "10.0.0.6", fmt.Sprintf("93.184.217.%d", i+101), "", "")
+		b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "frankfurt"}).want(409, "node_outdated")
 		if nodes() != 2 {
 			t.Fatalf("a node row was made for version %q", v)
 		}
 	}
-	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET node_version = $2, free_bind_ip = '10.0.0.7', free_advertised_ip = '93.184.217.201' WHERE id = $1`, id, wire.MinFreeIPNodeVersion)
+	id, fp := r.recordFree(t, "current", wire.MinFreeIPNodeVersion, "10.0.0.5", "93.184.217.50", "10.0.0.6", "93.184.217.150", "10.0.0.7", "93.184.217.201")
 	var done struct {
 		NodeID string `json:"node_id"`
 	}
-	confirm().want(201, "").json(&done)
+	b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "frankfurt"}).want(201, "").json(&done)
 	var fb, fa string
 	var held bool
 	r.env.Scan(t, `SELECT host(free_bind_ip), host(free_advertised_ip), role_held FROM ctrlz.nodes WHERE id = $1`, []any{done.NodeID}, &fb, &fa, &held)
@@ -665,24 +673,14 @@ func TestConfirmRefusesAnOutdatedNodeAndCopiesTheFreePair(t *testing.T) {
 	}
 }
 
-// A record whose free pair repeats one of its own addresses, or whose free address has had another role, is refused by name.
+// A record whose free address has had another role is refused by name, and writes nothing. (A pair that repeats one of the record's own
+// addresses cannot reach the route: node_enrollments_free_differs refuses the record itself, and nodeadmin.CheckFreePair is tested alone.)
 func TestConfirmRefusesAFreePairThatCrossesRoles(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
 	r.seedRealNodes(t)
-	id, fp := r.goodRecord(t, "crossed", 1)
-	confirm := func() *aresp {
-		return b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "frankfurt"})
-	}
-	set := func(bind, adv string) {
-		r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET free_bind_ip = $2, free_advertised_ip = $3 WHERE id = $1`, id, bind, adv)
-	}
-	set("10.0.0.5", "93.184.217.201") // the dns bind address of the record
-	confirm().want(422, "address_refused")
-	set("10.0.0.7", "93.184.217.1") // the record's own dns advertised address
-	confirm().want(422, "address_refused")
-	set("10.0.0.7", "93.184.216.1") // the dns address of a seeded node: another role
-	confirm().want(409, "address_reused")
+	id, fp := r.recordFree(t, "crossed", wire.MinFreeIPNodeVersion, "10.0.0.5", "93.184.217.1", "10.0.0.6", "93.184.217.101", "10.0.0.7", "93.184.216.1") // the dns address of a seeded node: another role
+	b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "frankfurt"}).want(409, "address_reused")
 	if r.count(t, `SELECT count(*) FROM ctrlz.nodes`) != 2 {
 		t.Fatal("a refused confirmation made a node")
 	}

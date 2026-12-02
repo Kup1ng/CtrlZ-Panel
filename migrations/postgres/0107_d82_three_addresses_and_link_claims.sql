@@ -333,7 +333,8 @@ GRANT SELECT (legacy_dns, admin_hold, claim_link_hash, claim_link_key) ON ctrlz.
 GRANT SELECT (admin_hold, account_code) ON ctrlz.tenants TO ctrlz_auth;
 GRANT SELECT (free_advertised_ip) ON ctrlz.nodes TO ctrlz_auth;
 -- The tenant reads the link back (GET /endpoints/{id}/claim-link) and writes it on make and rotate, and turns auto_delete on and off.
-GRANT SELECT, UPDATE (claim_link_hash, claim_link_ct, claim_link_key, claim_link_at) ON ctrlz.endpoints TO ctrlz_tenant;
+-- One privilege and one column list each: "SELECT, UPDATE (cols)" would grant SELECT on the whole table, doh_token_hash too.
+GRANT SELECT (claim_link_hash, claim_link_ct, claim_link_key, claim_link_at), UPDATE (claim_link_hash, claim_link_ct, claim_link_key, claim_link_at) ON ctrlz.endpoints TO ctrlz_tenant;
 GRANT SELECT (account_code) ON ctrlz.tenants TO ctrlz_tenant;
 -- ctrlz-admin keys status counts the Endpoints whose link was tagged under each auth_mac line (P3 7.5 Key line); the number is no secret.
 GRANT SELECT (claim_link_key) ON ctrlz.endpoints TO ctrlz_admin;
@@ -499,6 +500,7 @@ DECLARE
   v_ep_hold boolean;
   v_t_hold  boolean;
   v_h       ctrlz.ip_claims%ROWTYPE;
+  v_hid     uuid;
   v_moving  boolean := false;
   v_limit   integer;
   v_count   integer;
@@ -553,10 +555,11 @@ BEGIN
   END IF;
 
   SELECT * INTO v_h FROM ctrlz.ip_claims c WHERE c.state = 'active' AND c.cidr && p_addr ORDER BY pg_catalog.masklen(c.cidr) DESC LIMIT 1;
+  v_hid := v_h.id; -- a plain name, so the writes below are keyed by id = v_*, which the lock-order lint reads
   IF FOUND THEN
     IF v_h.tenant_id = v_tenant AND v_h.endpoint_id = p_endpoint_id THEN
       IF pg_catalog.masklen(v_h.cidr) = 32 THEN
-        UPDATE ctrlz.ip_claims c SET proven_at = pg_catalog.now() WHERE c.tenant_id = v_h.tenant_id AND c.id = v_h.id;
+        UPDATE ctrlz.ip_claims c SET proven_at = pg_catalog.now() WHERE c.tenant_id = v_h.tenant_id AND c.id = v_hid;
       END IF;
       RETURN QUERY SELECT v_h.id, 'already_active'::text, NULL::uuid, NULL::uuid, NULL::uuid;
       RETURN;
@@ -591,7 +594,7 @@ BEGIN
   END IF;
 
   IF v_moving THEN
-    UPDATE ctrlz.ip_claims c SET state = 'released', displaced_at = pg_catalog.now() WHERE c.tenant_id = v_h.tenant_id AND c.id = v_h.id;
+    UPDATE ctrlz.ip_claims c SET state = 'released', displaced_at = pg_catalog.now() WHERE c.tenant_id = v_h.tenant_id AND c.id = v_hid;
   END IF;
   INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source)
   VALUES (v_tenant, p_endpoint_id, pg_catalog.network(p_addr), 'active', 'link', pg_catalog.now(), 'link')
@@ -628,16 +631,15 @@ BEGIN
     RETURN QUERY SELECT 0;
     RETURN;
   END IF;
-  WITH picked AS (
-    SELECT c.tenant_id, c.id FROM ctrlz.ip_claims c
-    WHERE c.state = 'active' AND c.auto_delete AND c.source <> 'admin'
-      AND GREATEST(COALESCE(c.last_seen_at, '-infinity'::timestamptz), COALESCE(c.proven_at, '-infinity'::timestamptz), c.updated_at) < v_cutoff
-    ORDER BY c.id
-    LIMIT p_max_rows
-    FOR UPDATE
-  ), rel AS (
+  -- Both writes take their rows through the one locking shape of the lock-order rule: id = ANY (ARRAY (SELECT id ... ORDER BY id LIMIT n FOR
+  -- UPDATE)), so two runs, or a run and a press, meet the rows in the same order.
+  WITH rel AS (
     UPDATE ctrlz.ip_claims c SET state = 'released'
-    FROM picked p WHERE c.tenant_id = p.tenant_id AND c.id = p.id AND c.state = 'active'
+    WHERE c.id = ANY (ARRAY(SELECT x.id FROM ctrlz.ip_claims x
+          WHERE x.state = 'active' AND x.auto_delete AND x.source <> 'admin'
+            AND GREATEST(COALESCE(x.last_seen_at, '-infinity'::timestamptz), COALESCE(x.proven_at, '-infinity'::timestamptz), x.updated_at) < v_cutoff
+          ORDER BY x.id LIMIT p_max_rows FOR NO KEY UPDATE))
+      AND c.state = 'active'
     RETURNING c.tenant_id
   ), marks AS (
     INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id)
@@ -647,11 +649,10 @@ BEGIN
   )
   SELECT (SELECT pg_catalog.count(*) FROM rel)::integer INTO v_n;
   -- Released rows are only history (the notices carry the addresses), so those a month older than the cutoff go, in the same bounded batch size.
-  DELETE FROM ctrlz.ip_claims c USING (
-    SELECT d.tenant_id, d.id FROM ctrlz.ip_claims d
-    WHERE d.state = 'released' AND d.updated_at < v_cutoff - interval '30 days'
-    ORDER BY d.id LIMIT p_max_rows FOR UPDATE SKIP LOCKED
-  ) old WHERE c.tenant_id = old.tenant_id AND c.id = old.id;
+  DELETE FROM ctrlz.ip_claims c
+  WHERE c.id = ANY (ARRAY(SELECT d.id FROM ctrlz.ip_claims d
+        WHERE d.state = 'released' AND d.updated_at < v_cutoff - interval '30 days'
+        ORDER BY d.id LIMIT p_max_rows FOR NO KEY UPDATE));
   RETURN QUERY SELECT v_n;
 END
 $$;
@@ -723,7 +724,9 @@ BEGIN
     RETURN;
   END IF;
   UPDATE ctrlz.ip_claims c SET state = 'released'
-  WHERE c.tenant_id = v_tenant AND c.endpoint_id = p_endpoint_id AND c.state = 'active' AND c.cidr <<= p_cidr;
+  WHERE c.id = ANY (ARRAY(SELECT x.id FROM ctrlz.ip_claims x
+        WHERE x.tenant_id = v_tenant AND x.endpoint_id = p_endpoint_id AND x.state = 'active' AND x.cidr <<= p_cidr
+        ORDER BY x.id FOR NO KEY UPDATE));
   INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source)
   VALUES (v_tenant, p_endpoint_id, p_cidr, 'active', 'admin', pg_catalog.now(), 'admin')
   RETURNING ctrlz.ip_claims.id INTO v_new;

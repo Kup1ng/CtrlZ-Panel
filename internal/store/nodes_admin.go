@@ -99,7 +99,7 @@ func (g GlobalTx) NodeEnrollmentLock(id uuid.UUID) (e NodeEnrollment, spki []byt
 	row := g.tx.QueryRow(g.ctx, qNodeEnrollmentLock, id)
 	var e2 NodeEnrollment
 	err = row.Scan(&e2.ID, &e2.State, &e2.CreatedAt, &e2.ExpiresAt, scanAddr(&e2.BoundIP), &e2.NodeID, &e2.Fingerprint,
-		scanAddr(&e2.DNSBind), scanAddr(&e2.DNSAdv), scanAddr(&e2.ProxyBind), scanAddr(&e2.ProxyAdv),
+		scanAddr(&e2.DNSBind), scanAddr(&e2.DNSAdv), scanAddr(&e2.ProxyBind), scanAddr(&e2.ProxyAdv), scanAddr(&e2.FreeBind), scanAddr(&e2.FreeAdv),
 		&e2.Hostname, &e2.OSRelease, &e2.NodeVersion,
 		&e2.EnrolledAt, scanAddr(&e2.EnrolledFrom), &e2.ApprovedAt, &e2.RejectedAt, &spki)
 	found, err = notFound(err)

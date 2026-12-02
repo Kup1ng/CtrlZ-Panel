@@ -619,7 +619,7 @@ helpers:
   - {name: free_dns_settings_version, args: "", returns: trigger, ranks: []}
   - {name: location_availability_sync, args: "", returns: trigger, ranks: [nodes, "location_availability:ins"]}
   - {name: nodes_address_retire, args: "", returns: trigger, ranks: ["node_addresses_retired:ins"]}
-  - {name: nodes_address_role, args: "", returns: trigger, ranks: [nodes]}
+  - {name: nodes_address_role, args: "", returns: trigger, ranks: []}
   - {name: nodes_role_hold, args: "", returns: trigger, ranks: []}
   - {name: node_enrollments_frozen, args: "", returns: trigger, ranks: []}
   - {name: node_location_configs_limit, args: "", returns: trigger, ranks: [nodes]}

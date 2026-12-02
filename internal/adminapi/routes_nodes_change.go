@@ -450,10 +450,15 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 			out, err = nodeViewOf(g, req.Id)
 			return err
 		}
-		if loops, err := g.UpstreamLoops(dns); err != nil {
-			return err
-		} else if loops {
-			return httpx.New(http.StatusConflict, httpx.CodeUpstreamLoop)
+		for _, a := range []netip.Addr{dns, freeBind, freeAdv} {
+			if !a.IsValid() {
+				continue
+			}
+			if loops, err := g.UpstreamLoops(a); err != nil {
+				return err
+			} else if loops {
+				return httpx.New(http.StatusConflict, httpx.CodeUpstreamLoop)
+			}
 		}
 		// The pair is judged against the node's own other addresses, as its validator would on the NodeConfig that follows, and every advertised
 		// address against the roles it has had (SC 5.2b, No role change): asked here so the answer is a name and not the constraint trigger's error.

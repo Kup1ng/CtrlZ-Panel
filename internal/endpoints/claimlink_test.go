@@ -101,6 +101,8 @@ WHERE endpoint_id = $1 AND cidr = $2::cidr AND state = (SELECT state FROM ctrlz.
 // Two tenants: the newest proof of an address wins, the tenant moved from is marked and told, and neither notice names the other tenant.
 func TestPressMovesAnAddressBetweenTenants(t *testing.T) {
 	f := newFx(t)
+	// The seed writes a message of its own into sms_outbox, so the claims are judged by what they add.
+	smsBefore := f.count(t, `SELECT count(*) FROM ctrlz.sms_outbox`)
 	f.withLinks(t)
 	a, aLink := f.plain(t, f.A.Tenant, f.A.Profile, "home")
 	b, bLink := f.plain(t, f.B.Tenant, f.B.Profile, "office")
@@ -143,7 +145,7 @@ func TestPressMovesAnAddressBetweenTenants(t *testing.T) {
 	if strings.Contains(params, b.ID.String()) || strings.Contains(params, f.B.Tenant.String()) || strings.Contains(params, "office") {
 		t.Errorf("the notice to A names B: %s", params)
 	}
-	if n := f.count(t, `SELECT count(*) FROM ctrlz.sms_outbox`); n != 0 {
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.sms_outbox`) - smsBefore; n != 0 {
 		t.Errorf("a claim wrote %d SMS rows", n)
 	}
 
