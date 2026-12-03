@@ -28,6 +28,7 @@ import {DialogFrame} from "../dialog/DialogFrame.tsx";
 import {CapacityNotice} from "../feedback/CapacityNotice.tsx";
 import {AuthForm} from "../forms/AuthForm.tsx";
 import {FormError} from "../forms/FormError.tsx";
+import {useOpenOnError} from "../forms/useOpenOnError.ts";
 import {cleanProse, nameLength} from "../forms/invisible.ts";
 import {useApiForm} from "../forms/useApiForm.ts";
 import {useOnlineStatus} from "../forms/useOnlineStatus.ts";
@@ -118,10 +119,6 @@ export function EndpointFormDialog({mode, onClose}: {mode: Mode; onClose: () => 
   const [requireIps, setRequireIps] = useState(edit?.require_authorized_ips ?? false);
   const [addingGroup, setAddingGroup] = useState(false);
   const [rotateOpen, setRotateOpen] = useState(false);
-  // Add asks for a type, names and a profile and nothing else up front; the rest is one tap away. Edit opens the details, because a person who
-  // comes to an existing Endpoint is there to change one of them.
-  const [moreOpen, setMoreOpen] = useState(edit !== null);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pending, setPending] = useState(false);
 
   // What shows before the person chooses: the catalogue's own "other" type (migration 0076 names it other_endpoint), else the first. A person who
@@ -132,6 +129,10 @@ export function EndpointFormDialog({mode, onClose}: {mode: Mode; onClose: () => 
   // A field with a message must not stay behind a closed section (the message and the focus would be invisible).
   const moreShowsError = ["comment", "group", "analytics"].some((field) => form.fieldMessage(field) !== undefined);
   const advancedShowsError = ["requireIps"].some((field) => form.fieldMessage(field) !== undefined);
+  // Add asks for a type, names and a profile and nothing else up front; the rest is one tap away. Edit opens the details, because a person who
+  // comes to an existing Endpoint is there to change one of them. A message in a section opens it (useOpenOnError).
+  const [moreOpen, setMoreOpen] = useOpenOnError(edit !== null, moreShowsError);
+  const [advancedOpen, setAdvancedOpen] = useOpenOnError(false, advancedShowsError);
   // Typed and not saved: the dialog asks before Escape or a click outside throws it away.
   const dirty = firstEdit
     ? name !== firstEdit.name ||
@@ -514,7 +515,7 @@ export function EndpointFormDialog({mode, onClose}: {mode: Mode; onClose: () => 
           ) : null}
 
           {/* The rest of the details. Closed on Add, so a first Endpoint is a type, a name and a profile. */}
-          <Disclosure isExpanded={moreOpen || moreShowsError} onExpandedChange={setMoreOpen}>
+          <Disclosure isExpanded={moreOpen} onExpandedChange={setMoreOpen}>
             <Disclosure.Heading>
               <Button slot="trigger" variant="tertiary" size="sm" className="w-full justify-between">
                 {t("dialogs.fields.moreOptions")}
@@ -608,7 +609,7 @@ export function EndpointFormDialog({mode, onClose}: {mode: Mode; onClose: () => 
             </Disclosure.Content>
           </Disclosure>
 
-          <Disclosure isExpanded={advancedOpen || advancedShowsError} onExpandedChange={setAdvancedOpen}>
+          <Disclosure isExpanded={advancedOpen} onExpandedChange={setAdvancedOpen}>
             <Disclosure.Heading>
               <Button slot="trigger" variant="tertiary" size="sm" className="w-full justify-between">
                 {t("dialogs.fields.advanced")}
