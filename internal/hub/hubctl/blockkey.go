@@ -52,12 +52,13 @@ func (b *BlockKeySender) Send(ctx context.Context, node, tenant uuid.UUID, rootD
 	}
 	now := b.Now()
 	// The cached read of the last 5 s would still call a node active for up to that long after its revocation committed, and an
-	// intermediate is the one thing a revoked node must not be given. The entry is dropped so the read is of the database; the request
-	// is limited per node and Endpoint before it gets here, so this costs one read for each answer and no more.
-	s.mu.Lock()
-	s.gate[node] = nil // gatedRead reads again for a nil entry
-	s.mu.Unlock()
-	r, err := s.gatedRead(ctx, node, now)
+	// intermediate is the one thing a revoked node must not be given. Send therefore does not use the shared cache at all, not even
+	// after clearing it: a config pass of the same node may have a read in flight that began before the revocation, and it writes
+	// its result into the cache when it ends, which would put a stale "active" back between a reset and a read here (B7-r2-3). The
+	// request is limited per node and Endpoint before it gets here, so this costs one read for each answer and no more.
+	rctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	r, err := s.cfg.Store.HubConfigLoad(rctx, node)
 	if err != nil {
 		return err
 	}

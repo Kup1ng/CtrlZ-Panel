@@ -483,6 +483,11 @@ func TestP4bUnblockRequests(t *testing.T) {
 	}
 	want(t, "the worker reads the name", h.seq("worker", &a, `SELECT qname FROM ctrlz.unblock_requests`), "42501")
 	want(t, "the worker deletes the old ones", h.seq("worker", &a, `DELETE FROM ctrlz.unblock_requests WHERE created_at < now() - interval '90 days'`), "")
+	// A system column has no ACL of its own, so a ctid read takes the table-level SELECT the worker lacks: the sweep cannot name its
+	// rows by ctid, and bounds its batch by age instead (store.qUnblockSweep, B7 red-3).
+	want(t, "the worker names rows by ctid", h.seq("worker", &a, `SELECT ctid FROM ctrlz.unblock_requests`), "42501")
+	want(t, "the worker runs the bounded sweep", h.seq("worker", &a, `DELETE FROM ctrlz.unblock_requests WHERE created_at < now() - interval '90 days'
+		AND created_at <= COALESCE((SELECT u.created_at FROM ctrlz.unblock_requests u WHERE u.created_at < now() - interval '90 days' ORDER BY u.created_at OFFSET 5 - 1 LIMIT 1), now() - interval '90 days')`), "")
 	// The tenant still reads and handles its own.
 	if got := cnt("tenant", &b, ""); got != "1" {
 		t.Errorf("tenant B sees %s rows, want its own", got)

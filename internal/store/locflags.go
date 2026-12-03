@@ -161,12 +161,14 @@ type LocFlagRow struct {
 }
 
 const qLocFlagOutbox = `SELECT tenant_id, id, COALESCE(ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(args -> 'profile_ids') = 'array' THEN args -> 'profile_ids' ELSE '[]'::jsonb END)), '{}')
-FROM ctrlz.job_outbox WHERE kind = 'location_flags' ORDER BY created_at, id LIMIT $1`
+FROM ctrlz.job_outbox WHERE kind = 'location_flags' AND id <> ALL (COALESCE($2::uuid[], '{}')) ORDER BY created_at, id LIMIT $1`
 
-// LocFlagOutbox reads up to limit rows of kind location_flags, oldest first. It deletes nothing: the worker deletes a row after the
-// recomputation it asked for, and a recomputation is a function of the state, so one that runs twice does no harm.
-func (g GlobalTx) LocFlagOutbox(limit int) ([]LocFlagRow, error) {
-	rows, err := g.tx.Query(g.ctx, qLocFlagOutbox, int32(limit))
+// LocFlagOutbox reads up to limit rows of kind location_flags, oldest first, leaving out the rows named in skip (the ones this pass
+// has tried and failed, so that a page of rows that fail every time does not hide the rows behind it, B7-r2-1). It deletes nothing: the
+// worker deletes a row after the recomputation it asked for, and a recomputation is a function of the state, so one that runs twice
+// does no harm.
+func (g GlobalTx) LocFlagOutbox(limit int, skip []uuid.UUID) ([]LocFlagRow, error) {
+	rows, err := g.tx.Query(g.ctx, qLocFlagOutbox, int32(limit), skip)
 	if err != nil {
 		return nil, sanitize(err)
 	}
@@ -278,13 +280,21 @@ func (t Tx) CompilerBlockPages() ([]CompilerBlockPage, error) {
 // The sweeps of 11 (daily, in the worker).
 
 // The worker reads created_at of unblock_requests and id and created_at of tenant_assets, and deletes in both (3.2 items 9 and 10). It
-// holds no tenant_id column of either and no UPDATE, so each statement is bounded by the tenant of its transaction (the policy) and names
-// its rows by ctid inside one statement; a row nobody else deletes (the sweep is the only deleter of an old row) needs no lock.
+// holds no tenant_id column of either and no UPDATE, so each statement is bounded by the tenant of its transaction (the policy); a row
+// nobody else deletes (the sweep is the only deleter of an old row) needs no lock.
+//
+// The unblock sweep cannot name its rows by ctid: a system column has no ACL of its own, so reading it takes the table-level SELECT
+// that the worker does not hold (42501, the red run of B7). It bounds the batch by the age of the limit-th oldest row instead.
 
-const qUnblockSweep = `DELETE FROM ctrlz.unblock_requests WHERE created_at < $1::timestamptz AND ctid = ANY (ARRAY(SELECT ctid FROM ctrlz.unblock_requests WHERE created_at < $1::timestamptz LIMIT $2))`
+const qUnblockSweep = `DELETE FROM ctrlz.unblock_requests WHERE created_at < $1::timestamptz AND created_at <= COALESCE((SELECT u.created_at FROM ctrlz.unblock_requests u WHERE u.created_at < $1::timestamptz ORDER BY u.created_at OFFSET $2::int - 1 LIMIT 1), $1::timestamptz)`
 
-// UnblockSweep deletes at most limit unblock requests created before cutoff, whatever their status, and says how many.
+// UnblockSweep deletes the limit oldest unblock requests created before cutoff, whatever their status, and says how many. Rows that
+// share the creation time of the limit-th go with it, so a batch can pass limit by that many; requests are written one at a time, so
+// the overshoot is a handful at most.
 func (t Tx) UnblockSweep(cutoff time.Time, limit int) (int, error) {
+	if limit < 1 {
+		return 0, nil
+	}
 	tag, err := t.tx.Exec(t.ctx, qUnblockSweep, cutoff, int32(limit))
 	if err != nil {
 		return 0, sanitize(err)

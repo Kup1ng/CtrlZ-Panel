@@ -204,3 +204,34 @@ func TestDirectFailureWaits(t *testing.T) {
 		t.Fatalf("%d tries after the wait, want 2", f.calls)
 	}
 }
+
+// TestALateUndoOfAnOldRaiseKeepsTheMarkOfANewerOne: raise 1 fails slowly, the condition ends and begins again, and raise 2 is taken. The
+// writer's late note of raise 1 must not erase raise 2's mark, or the next look raises a third time (B7-r2-2).
+func TestALateUndoOfAnOldRaiseKeepsTheMarkOfANewerOne(t *testing.T) {
+	s := &sink{accept: true}
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve, nil)
+	undo1 := o.Raising("a")
+	o.Good("a")
+	undo2 := o.Raising("a")
+	undo1() // the late note of the first insert
+	if !o.Raised("a") {
+		t.Fatal("the late undo of an old raise cleared the mark of the newer one")
+	}
+	undo2() // the newer raise failing is still undone
+	if o.Raised("a") {
+		t.Error("the undo of the latest raise left the key raised")
+	}
+}
+
+// TestTheUndoOfTheLatestRaiseClearsTheKey: a raise that did not happen goes back to unraised, so the next look raises again.
+func TestTheUndoOfTheLatestRaiseClearsTheKey(t *testing.T) {
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, (&sink{accept: true}).resolve, nil)
+	undo := o.Raising("a")
+	if !o.Raised("a") {
+		t.Fatal("Raising did not mark the key")
+	}
+	undo()
+	if o.Raised("a") {
+		t.Error("the key stayed raised after its raise did not happen")
+	}
+}

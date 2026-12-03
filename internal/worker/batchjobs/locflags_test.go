@@ -35,6 +35,8 @@ func (f *fx) marks(t *testing.T, tenant, profile uuid.UUID) (n int) {
 // poll would compile the tenant again (B7-r1-2). Both tenants' rows go, and each tenant's profile is marked in its own tenant only.
 func TestDrainLocationFlagsDeletesTheWorkedRowsAsTheWorkerRole(t *testing.T) {
 	f := newFx(t)
+	// The seed gives each profile one policy_outbox row of its own; the count below is of the marks the drain writes.
+	f.exec(t, `DELETE FROM ctrlz.policy_outbox`)
 	f.queueFlags(t, f.A.Tenant, f.A.Profile)
 	f.queueFlags(t, f.B.Tenant, f.B.Profile)
 	done, err := f.runner.DrainLocationFlags(f.ctx)
@@ -60,6 +62,7 @@ func TestDrainLocationFlagsDeletesTheWorkedRowsAsTheWorkerRole(t *testing.T) {
 // oldest row. Tenant B's row behind it is still worked and deleted, and A's row stays for the next poll (B7-r1-8).
 func TestDrainLocationFlagsSkipsTheRowThatFails(t *testing.T) {
 	f := newFx(t)
+	f.exec(t, `DELETE FROM ctrlz.policy_outbox`) // the seed's own rows would be counted as marks
 	f.exec(t, `CREATE FUNCTION ctrlz.refuse_marks_of_tenant_a() RETURNS trigger LANGUAGE plpgsql AS $$
 		BEGIN
 			IF NEW.tenant_id = '`+f.A.Tenant.String()+`' THEN RAISE EXCEPTION 'refused for the test'; END IF;
@@ -81,5 +84,32 @@ func TestDrainLocationFlagsSkipsTheRowThatFails(t *testing.T) {
 	f.exec(t, `DROP TRIGGER refuse_marks ON ctrlz.policy_outbox`)
 	if done, err := f.runner.DrainLocationFlags(f.ctx); err != nil || done != 1 || f.flagRows(t, f.A.Tenant) != 0 {
 		t.Errorf("after the fault ended: worked %d (%v), rows of A %d", done, err, f.flagRows(t, f.A.Tenant))
+	}
+}
+
+// TestDrainLocationFlagsReachesRowsBehindAFullPageOfFailures: a full page (100 rows) of tenant A fails on every try and is older than
+// B's row. The pass passes the failed ids on to its next read, so B's row is still worked (B7-r2-1, B7-r2-4).
+func TestDrainLocationFlagsReachesRowsBehindAFullPageOfFailures(t *testing.T) {
+	f := newFx(t)
+	f.exec(t, `DELETE FROM ctrlz.policy_outbox`)
+	f.exec(t, `CREATE FUNCTION ctrlz.refuse_marks_of_tenant_a() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.tenant_id = '`+f.A.Tenant.String()+`' THEN RAISE EXCEPTION 'refused for the test'; END IF;
+			RETURN NEW;
+		END $$`)
+	f.exec(t, `CREATE TRIGGER refuse_marks BEFORE INSERT ON ctrlz.policy_outbox FOR EACH ROW EXECUTE FUNCTION ctrlz.refuse_marks_of_tenant_a()`)
+	f.exec(t, `INSERT INTO ctrlz.job_outbox (tenant_id, kind, args, created_at)
+		SELECT $1, 'location_flags', jsonb_build_object('profile_ids', jsonb_build_array($2::text)), now() - interval '1 hour' FROM generate_series(1, 100)`,
+		f.A.Tenant, f.A.Profile.String())
+	f.queueFlags(t, f.B.Tenant, f.B.Profile)
+	done, err := f.runner.DrainLocationFlags(f.ctx)
+	if err == nil {
+		t.Errorf("the failing rows were not reported")
+	}
+	if done != 1 || f.flagRows(t, f.B.Tenant) != 0 || f.marks(t, f.B.Tenant, f.B.Profile) != 1 {
+		t.Errorf("B's row behind a full page of failures: worked %d, rows left %d, marks %d", done, f.flagRows(t, f.B.Tenant), f.marks(t, f.B.Tenant, f.B.Profile))
+	}
+	if n := f.flagRows(t, f.A.Tenant); n != 100 {
+		t.Errorf("A's failing rows: %d left, want all 100 kept for the next poll", n)
 	}
 }

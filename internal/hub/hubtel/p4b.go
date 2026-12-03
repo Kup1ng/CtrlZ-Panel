@@ -146,7 +146,7 @@ func (t *Telemetry) p4bBeat(node uuid.UUID, h *hubv1.Heartbeat) {
 
 // nodeCond is one condition of one node: raise when it appears, end when it is gone. Bad comes before the raise, as skew does: the
 // writer may fail the insert before this goroutine runs again, and its note must find the state to clear. A raise that did not
-// happen is undone with NotRaised and not Good: Good would ask for a resolution, and when that is refused too it marks the alert raised
+// happen is undone with the func Raising returned and not with Good: Good would ask for a resolution, and when that is refused too it marks the alert raised
 // with no row behind it, which silences the fault for as long as it lasts.
 func (t *Telemetry) nodeCond(node uuid.UUID, kind store.HubAlertKind, sev string, holds bool) {
 	o := t.p4b.open[kind]
@@ -158,9 +158,9 @@ func (t *Telemetry) nodeCond(node uuid.UUID, kind store.HubAlertKind, sev string
 	if o.Raised(key) {
 		return
 	}
-	o.Bad(key)
-	if !t.raise(sev, kind, map[string]string{"key": key, "node_id": key}, func() { o.NotRaised(key) }) {
-		o.NotRaised(key)
+	notRaised := o.Raising(key)
+	if !t.raise(sev, kind, map[string]string{"key": key, "node_id": key}, notRaised) {
+		notRaised()
 	}
 }
 

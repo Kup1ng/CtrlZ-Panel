@@ -20,20 +20,22 @@ const locFlagBatch = 100
 // transaction. It returns how many rows it worked.
 //
 // A row is worked on its own: one whose transaction fails is skipped and kept for the next poll, and the rows of every other tenant
-// are still worked and deleted in this pass. The errors are joined and returned at the end, so the loop logs them, and a pass that had a failure
-// stops there rather than reading the same failing page again.
+// are still worked and deleted in this pass. The ids of the rows that failed are passed to the next read of the pass, so a page of
+// rows that fail every time (a fault of one tenant, say) does not hide the rows behind it: the pass goes on to them, and ends when a
+// read returns less than a full page. The errors are joined and returned at the end, so the loop logs them.
 func (r *Runner) DrainLocationFlags(ctx context.Context) (int, error) {
 	done := 0
+	var failed error
+	var failedIDs []uuid.UUID
 	for {
 		var rows []store.LocFlagRow
 		if err := r.cfg.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
-			rows, err = g.LocFlagOutbox(locFlagBatch)
+			rows, err = g.LocFlagOutbox(locFlagBatch, failedIDs)
 			return err
 		}); err != nil {
-			return done, err
+			return done, errors.Join(failed, err)
 		}
 		var worked []uuid.UUID
-		var failed error
 		for _, row := range rows {
 			err := r.cfg.Store.WithTenant(ctx, row.Tenant, store.TxOpts{}, func(tx store.Tx) error {
 				snap, err := locations.Store{}.Snapshot(tx)
@@ -47,6 +49,7 @@ func (r *Runner) DrainLocationFlags(ctx context.Context) (int, error) {
 					break
 				}
 				failed = errors.Join(failed, err)
+				failedIDs = append(failedIDs, row.ID)
 				continue
 			}
 			worked = append(worked, row.ID)
@@ -55,11 +58,11 @@ func (r *Runner) DrainLocationFlags(ctx context.Context) (int, error) {
 			return done, errors.Join(failed, err)
 		}
 		done += len(worked)
-		if failed != nil || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return done, errors.Join(failed, ctx.Err())
 		}
 		if len(rows) < locFlagBatch {
-			return done, nil
+			return done, failed
 		}
 	}
 }
