@@ -209,11 +209,15 @@ type HubConfigRead struct {
 	DNSZone     string
 	PrevZone    string
 	PrevUntil   time.Time
+	// ConfigSent is the highest NodeConfig version the hub ever sent this node (version_info.config_version_sent, p4-nodes 3.2 item 8),
+	// 0 for a node that was never sent one. It is the floor a restarted hub starts from, since the version the node reports is the one
+	// dns runs on and trails what the node applied while a dns restart is owed (4.4 L1).
+	ConfigSent uint64
 }
 
 const qHubConfigNode = `SELECT status, spki_sha256, COALESCE(host(dns_bind_ip), ''), COALESCE(host(dns_advertised_ip), ''),
   COALESCE(host(proxy_bind_ip), ''), COALESCE(host(proxy_advertised_ip), ''), COALESCE(host(free_bind_ip), ''), COALESCE(host(free_advertised_ip), ''),
-  resolve_mode FROM ctrlz.nodes WHERE id = $1`
+  resolve_mode, COALESCE((version_info ->> 'config_version_sent')::bigint, 0) FROM ctrlz.nodes WHERE id = $1`
 
 const qHubConfigUpstreams = `SELECT u.id, u.group_name, u.position, u.kind, u.address, COALESCE(host(u.bootstrap_ip), ''), COALESCE(u.tls_name, ''),
   u.timeout_ms, u.health_interval_s, u.trusted, COALESCE(l.wire_id, 0)
@@ -236,11 +240,13 @@ func addrOf(s string) netip.Addr {
 func (s *Store) HubConfigLoad(ctx context.Context, id uuid.UUID) (r HubConfigRead, err error) {
 	err = s.WithGlobal(ctx, TxOpts{ReadOnly: true, Isolation: RepeatableRead}, func(g GlobalTx) error {
 		var a, b, c, d, fb, fa string
-		ok, err := notFound(g.tx.QueryRow(g.ctx, qHubConfigNode, id).Scan(&r.Status, &r.SPKI, &a, &b, &c, &d, &fb, &fa, &r.ResolveMode))
+		var sent int64
+		ok, err := notFound(g.tx.QueryRow(g.ctx, qHubConfigNode, id).Scan(&r.Status, &r.SPKI, &a, &b, &c, &d, &fb, &fa, &r.ResolveMode, &sent))
 		if err != nil || !ok {
 			return err
 		}
 		r.Found = true
+		r.ConfigSent = uint64(max(sent, 0))
 		r.DNSBind, r.DNSAdv, r.ProxyBind, r.ProxyAdv = addrOf(a), addrOf(b), addrOf(c), addrOf(d)
 		r.FreeBind, r.FreeAdv = addrOf(fb), addrOf(fa)
 		rows, err := g.tx.Query(g.ctx, qHubConfigUpstreams, id)

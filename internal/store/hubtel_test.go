@@ -265,3 +265,66 @@ func TestHubActivityWriteIgnoresTheAnalyticsLevelAndDoNotLog(t *testing.T) {
 		t.Error("tenant B moved by a write in tenant A")
 	}
 }
+
+// 4.4 L1 and 3.2 item 8: config_version_sent is the hub's own key of version_info. The Heartbeat write keeps it, neither drops nor
+// lowers it, and takes none from the summary a node's report became; HubConfigSent only raises it; HubConfigLoad reads it back. A second
+// node's row is never touched by either write.
+func TestHubConfigSentOnlyRisesAndTheHeartbeatWriteKeepsIt(t *testing.T) {
+	f := newFixture(t)
+	hub := f.hubStore(t)
+	node, other := uuid.New(), uuid.New()
+	for i, id := range []uuid.UUID{node, other} {
+		if err := f.db.Exec(f.ctx, `INSERT INTO ctrlz.nodes (id, slot, name, status, spki_sha256) VALUES ($1, $2, 'n', 'active', $3)`, id, 3+i, append(make([]byte, 31), byte(i+1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sent := func(id uuid.UUID) int {
+		return f.count(t, `SELECT COALESCE((version_info ->> 'config_version_sent')::bigint, 0) FROM ctrlz.nodes WHERE id = $1`, id)
+	}
+	beat := func(info string) {
+		t.Helper()
+		if err := hub.HubWriteBeat(f.ctx, node, store.HubBeat{VersionInfo: []byte(info), AppliedSeq: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A Heartbeat before any NodeConfig was sent leaves no key behind.
+	beat(`{"node_version":"1.0"}`)
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.nodes WHERE id = $1 AND version_info ? 'config_version_sent'`, node); n != 0 {
+		t.Fatal("a key appeared with no NodeConfig sent")
+	}
+	if err := hub.HubConfigSent(f.ctx, node, 5_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(node); got != 5_000_000 {
+		t.Fatalf("stored %d, want 5000000", got)
+	}
+	// A lower number does not lower it.
+	if err := hub.HubConfigSent(f.ctx, node, 4_000_000); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(node); got != 5_000_000 {
+		t.Fatalf("a lower version lowered the record to %d", got)
+	}
+	// The Heartbeat write keeps it and a key a summary carried is not taken, whether higher or lower.
+	beat(`{"node_version":"1.1","config_version_sent":9000000000}`)
+	if got := sent(node); got != 5_000_000 {
+		t.Fatalf("the Heartbeat write left %d, want the hub's 5000000", got)
+	}
+	beat(`{"node_version":"1.2","config_version_sent":1}`)
+	if got := sent(node); got != 5_000_000 {
+		t.Fatalf("the Heartbeat write left %d, want the hub's 5000000", got)
+	}
+	if n := f.count(t, `SELECT count(*) FROM ctrlz.nodes WHERE id = $1 AND version_info ->> 'node_version' = '1.2'`, node); n != 1 {
+		t.Fatal("the Heartbeat summary was not written")
+	}
+	if err := hub.HubConfigSent(f.ctx, node, 6_000_000); err != nil {
+		t.Fatal(err)
+	}
+	r, err := hub.HubConfigLoad(f.ctx, node)
+	if err != nil || r.ConfigSent != 6_000_000 {
+		t.Fatalf("HubConfigLoad: %d, %v", r.ConfigSent, err)
+	}
+	if got := sent(other); got != 0 {
+		t.Fatalf("another node's record moved to %d", got)
+	}
+}
