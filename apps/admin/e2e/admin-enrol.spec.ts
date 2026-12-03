@@ -240,6 +240,28 @@ for (const {lang, dir} of LANGS) {
       await expect(dialog.getByText(errText(lang, "fingerprint_mismatch"))).toBeVisible();
     });
 
+    test("AD-r1-2: a typed fingerprint makes Escape ask first, and an untouched confirmation closes at once", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page);
+      const open = () => page.getByRole("button", {name: N("enrol.list.compareRow", {host: "host-1"})}).click();
+      const dialog = page.getByRole("dialog", {name: N("enrol.confirm.title")});
+      await open();
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await open();
+      await dialog.locator('input[name="typed_fingerprint"]').fill(FP.slice(0, 16));
+      await page.keyboard.press("Escape");
+      const ask = page.getByRole("alertdialog");
+      await expect(ask).toBeVisible();
+      await ask.getByRole("button", {name: commonText(lang, "discard.keep")}).click();
+      await expect(dialog.locator('input[name="typed_fingerprint"]')).toHaveValue(FP.slice(0, 16));
+      await page.keyboard.press("Escape");
+      await ask.getByRole("button", {name: commonText(lang, "discard.discard")}).click();
+      await expect(dialog).toBeHidden();
+    });
+
     test("T-340: Back closes the confirmation, and a link that arrives on it opens it and closes it to the list", async ({page, context, baseURL}) => {
       const w = world();
       await openAdmin(context, baseURL, {handlers: w.handlers});

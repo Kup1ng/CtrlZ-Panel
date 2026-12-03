@@ -101,7 +101,7 @@ export function PagedGrid<T extends object>({
         data={rows as T[]}
         getRowId={getRowId}
         contentClassName={minWidth}
-        scrollContainerClassName="overflow-auto md:max-h-[calc(100dvh-14rem)]"
+        scrollContainerClassName="max-h-[70dvh] overflow-auto md:max-h-[calc(100dvh-14rem)]"
         stickyHeader
         isLoadingMore={isFetchingNextPage}
         loadMoreContent={<Spinner size="md" />}

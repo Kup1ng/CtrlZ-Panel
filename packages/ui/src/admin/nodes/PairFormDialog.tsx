@@ -68,9 +68,11 @@ function Form({mode, pair, nodes, pairs, pairsReady, onClose, onDirty}: {mode: "
   const [primaryId, setPrimaryId] = useState<string | null>(pair?.primary_node_id ?? null);
   const [fallbackId, setFallbackId] = useState<string | null>(pair?.fallback_node_id ?? null);
   const [makeGlobal, setMakeGlobal] = useState(false);
+  // What the form opened with, kept as it was: a refetch that changes the live pair under an open dialog is not typed work (AD-r1-5).
+  const [opened] = useState(() => ({primary: pair?.primary_node_id ?? null, fallback: pair?.fallback_node_id ?? null}));
   const busy = useRef(false);
   // A choice that differs from what the form opened with (a new pair starts empty) is work the backdrop and Escape must ask about.
-  useReportDirty(primaryId !== (pair?.primary_node_id ?? null) || fallbackId !== (pair?.fallback_node_id ?? null) || makeGlobal, onDirty);
+  useReportDirty(primaryId !== opened.primary || fallbackId !== opened.fallback || makeGlobal, onDirty);
 
   const hasGlobal = pairs.some((p) => p.is_global);
   // With no global pair yet the first pair has to be the global one (`global_pair_required`), so the box is ticked and cannot be cleared.

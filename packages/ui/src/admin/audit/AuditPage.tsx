@@ -2,7 +2,7 @@
 
 import {useAudit, type AuditRow} from "@ctrlz/api-client/admin/hooks/audit.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Chip} from "@heroui/react";
+import {Button, Chip} from "@heroui/react";
 import type {DataGridColumn} from "@heroui-pro/react";
 import {Tech} from "../../data/Tech.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
@@ -136,7 +136,16 @@ export function AuditPage() {
         empty={
           action === ""
             ? {icon: "audit", title: t("audit.empty.title"), description: t("audit.empty.text")}
-            : {icon: "search", title: t("audit.empty.filterTitle"), description: t("audit.empty.filterText")}
+            : {
+                icon: "search",
+                title: t("audit.empty.filterTitle"),
+                description: t("audit.empty.filterText"),
+                action: (
+                  <Button variant="secondary" onPress={() => setAction("")}>
+                    {t("audit.empty.showAll")}
+                  </Button>
+                ),
+              }
         }
       />
     </>

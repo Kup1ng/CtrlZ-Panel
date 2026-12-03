@@ -136,6 +136,31 @@ for (const {lang, dir} of LANGS) {
         await expect(page.getByTestId("grid-empty")).toContainText(A("users.empty.searchTitle"));
       });
 
+      test("a search with no match offers to clear the search, and the list comes back (AD-r1-3)", async ({page, context, baseURL}) => {
+        await openAdmin(context, baseURL, {handlers: {"GET /users": (call) => ({body: {items: call.query.get("q") ? [] : [adminUserFixture()]}})}});
+        await goto(page, "/users", A("pages.users.title"));
+        await page.getByRole("button", {name: lang === "fa" ? "جستجو" : "Search"}).first().click();
+        await page.getByRole("searchbox").first().fill("0912");
+        const empty = page.getByTestId("grid-empty");
+        await expect(empty).toContainText(A("users.empty.searchTitle"));
+        await empty.getByRole("button", {name: A("users.empty.clearSearch")}).click();
+        await expect(page.getByRole("grid", {name: A("users.gridLabel")}).getByRole("row")).toHaveCount(2);
+        await expect(page.getByRole("searchbox").first()).toHaveValue("");
+      });
+
+      test("below md the grid is bounded, so one page is fetched, not every page at once (AD-r1-1)", async ({page, context, baseURL}) => {
+        await page.setViewportSize({width: 375, height: 800});
+        const rows = () => Array.from({length: 50}, () => adminUserFixture());
+        // Every page names a next one: a grid that loads whenever its sentinel is inside the box would not stop.
+        const mock = await openAdmin(context, baseURL, {
+          handlers: {"GET /users": (call) => ({body: {items: rows(), next_cursor: call.query.get("cursor") ? "more-2" : "more"}})},
+        });
+        await goto(page, "/users", A("pages.users.title"));
+        await expect(page.getByRole("grid", {name: A("users.gridLabel")}).getByRole("row").nth(1)).toBeVisible();
+        await page.waitForTimeout(1500);
+        expect(mock.calls.filter((c) => c.path === "/users" && c.query.get("cursor")).length).toBeLessThanOrEqual(1);
+      });
+
       test("typing a number in the create dialog makes Escape ask first, and an untouched dialog closes at once (A1)", async ({page, context, baseURL}) => {
         await openAdmin(context, baseURL, {handlers: {"GET /users": {body: {items: []}}}});
         await page.goto(`/${lang}/users?dialog=createUser`);
@@ -2793,6 +2818,9 @@ for (const {lang, dir} of LANGS) {
         await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
         await page.getByRole("option", {name: new RegExp(A("audit.actions.invite.revoke"))}).click();
         await expect(page.getByTestId("grid-empty")).toContainText(A("audit.empty.filterTitle"));
+        // The empty state's own button is the way back to every action (AD-r1-3).
+        await page.getByTestId("grid-empty").getByRole("button", {name: A("audit.empty.showAll")}).click();
+        await expect(page.getByRole("grid", {name: A("audit.gridLabel")}).getByRole("row")).toHaveCount(2);
       });
 
       test("the Admin column shows the name, the id alone for a deleted admin and a dash for no admin, and the next page loads by next_cursor", async ({page, context, baseURL}) => {

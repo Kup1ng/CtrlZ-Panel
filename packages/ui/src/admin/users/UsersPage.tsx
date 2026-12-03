@@ -3,7 +3,7 @@
 import {useUsers, type AdminUserRow} from "@ctrlz/api-client/admin/hooks/users.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Chip} from "@heroui/react";
+import {Button, Chip} from "@heroui/react";
 import type {DataGridColumn} from "@heroui-pro/react";
 import {Tech} from "../../data/Tech.tsx";
 import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
@@ -89,6 +89,7 @@ export function UsersPage() {
         subtitle={t("pages.users.subtitle")}
         onSearch={(value) => setTyped(stripInvisible(value).slice(0, MAX_PREFIX))}
         searchPlaceholder={t("users.searchPlaceholder")}
+        searchValue={typed}
         onCreate={() => dialog.open("createUser")}
         createLabel={t("users.create.open")}
       />
@@ -105,7 +106,23 @@ export function UsersPage() {
                 description: t("users.empty.text"),
                 action: <PrimaryButton onPress={() => dialog.open("createUser")}>{t("users.create.open")}</PrimaryButton>,
               }
-            : {icon: "search", title: t("users.empty.searchTitle"), description: t(notNumber ? "users.empty.notNumberText" : "users.empty.searchText")}
+            : {
+                icon: "search",
+                title: t("users.empty.searchTitle"),
+                description: t(notNumber ? "users.empty.notNumberText" : "users.empty.searchText"),
+                // The query is set at once as well, so the list does not wait out the pause to come back.
+                action: (
+                  <Button
+                    variant="secondary"
+                    onPress={() => {
+                      setTyped("");
+                      setQuery("");
+                    }}
+                  >
+                    {t("users.empty.clearSearch")}
+                  </Button>
+                ),
+              }
         }
       />
       <CreateUserDialog dialog={dialog} />

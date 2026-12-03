@@ -190,7 +190,8 @@
       "text": "Create one with the plus button.",
       "searchTitle": "No user matches",
       "searchText": "No number starts with what you typed.",
-      "notNumberText": "This is not the start of a mobile number. Type digits, for example 0912."
+      "notNumberText": "This is not the start of a mobile number. Type digits, for example 0912.",
+      "clearSearch": "Clear the search"
     },
     "create": {
       "open": "Create user",
@@ -571,7 +572,8 @@
       "title": "Nothing recorded yet",
       "text": "Admin actions will appear here.",
       "filterTitle": "No entry for this action",
-      "filterText": "Try another action, or show all actions."
+      "filterText": "Try another action, or show all actions.",
+      "showAll": "Show all actions"
     },
     "moreParams": "and {count} more",
     "actions": {

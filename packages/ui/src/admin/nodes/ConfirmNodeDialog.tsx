@@ -9,6 +9,7 @@ import {useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {UrlModal} from "../../dialog/UrlModal.tsx";
+import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import type {UrlDialog} from "../../dialog/useUrlDialog.ts";
 import {isHandledError} from "../../feedback/handleApiError.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
@@ -35,14 +36,15 @@ export function ConfirmNodeDialog({dialog, enrollmentId, onClose}: {dialog: UrlD
   const t = useTranslations("nodes");
   const open = dialog.value === "confirmNode" && enrollmentId !== null;
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
   return (
-    <UrlModal dialog={{isOpen: open, close: onClose}} isOpen={open} isLocked={busy} title={t("enrol.confirm.title")}>
-      {open ? <Body id={enrollmentId} onClose={onClose} onBusy={setBusy} /> : null}
+    <UrlModal dialog={{isOpen: open, close: onClose}} isOpen={open} isLocked={busy} isDirty={dirty} title={t("enrol.confirm.title")}>
+      {open ? <Body id={enrollmentId} onClose={onClose} onBusy={setBusy} onDirty={setDirty} /> : null}
     </UrlModal>
   );
 }
 
-function Body({id, onClose, onBusy}: {id: string; onClose: () => void; onBusy: (busy: boolean) => void}) {
+function Body({id, onClose, onBusy, onDirty}: {id: string; onClose: () => void; onBusy: (busy: boolean) => void; onDirty: (dirty: boolean) => void}) {
   const t = useTranslations("nodes");
   const c = useTranslations("common");
   const list = useEnrollments();
@@ -69,10 +71,10 @@ function Body({id, onClose, onBusy}: {id: string; onClose: () => void; onBusy: (
       </div>
     );
   }
-  return <ConfirmForm row={row} onClose={onClose} onBusy={onBusy} />;
+  return <ConfirmForm row={row} onClose={onClose} onBusy={onBusy} onDirty={onDirty} />;
 }
 
-function ConfirmForm({row, onClose, onBusy}: {row: NodeEnrollmentRow; onClose: () => void; onBusy: (busy: boolean) => void}) {
+function ConfirmForm({row, onClose, onBusy, onDirty}: {row: NodeEnrollmentRow; onClose: () => void; onBusy: (busy: boolean) => void; onDirty: (dirty: boolean) => void}) {
   const t = useTranslations("nodes");
   const c = useTranslations("common");
   const a = useTranslations("admin");
@@ -86,6 +88,8 @@ function ConfirmForm({row, onClose, onBusy}: {row: NodeEnrollmentRow; onClose: (
   const [typedName, setTypedName] = useState<string | null>(null);
   const name = typedName ?? (row.hostname ?? "").slice(0, NAME_MAX);
   const busy = useRef(false);
+  // The typed fingerprint, the ticked addresses and an edited name are work the backdrop and Escape must ask about (A1).
+  useReportDirty(typed.trim() !== "" || compared || typedName !== null, onDirty);
 
   const check = checkFingerprint(typed, row.key_fingerprint);
   const trimmed = cleanName(name);

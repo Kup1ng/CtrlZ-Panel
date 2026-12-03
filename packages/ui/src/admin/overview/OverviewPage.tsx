@@ -27,14 +27,16 @@ import {FreeCounters} from "./FreeCounters.tsx";
 
 export function OverviewPage() {
   const t = useTranslations("nodes");
+  const c = useTranslations("common");
   const overview = useOverview();
   return (
     <>
       <PageHeader icon="overview" title={t("pages.overview.title")} subtitle={t("pages.overview.subtitle")} />
       {overview.isPending ? (
         <div role="status" aria-busy="true" data-testid="overview-loading" className="flex flex-col gap-3">
-          <Skeleton className="h-24 w-full rounded-(--radius-box)" />
-          <Skeleton className="h-48 w-full rounded-(--radius-box)" />
+          <span className="sr-only">{c("loading")}</span>
+          <Skeleton aria-hidden className="h-24 w-full rounded-(--radius-box)" />
+          <Skeleton aria-hidden className="h-48 w-full rounded-(--radius-box)" />
         </div>
       ) : !overview.data ? (
         <SectionError error={overview.error} onRetry={keepRetry(() => overview.refetch())} />
@@ -222,7 +224,7 @@ function NodesHealth({nodes}: {nodes: NodeView[]}) {
           data={nodes}
           getRowId={(n) => n.id}
           contentClassName="min-w-[48rem]"
-          scrollContainerClassName="overflow-auto md:max-h-[calc(100dvh-14rem)]"
+          scrollContainerClassName="max-h-[70dvh] overflow-auto md:max-h-[calc(100dvh-14rem)]"
         />
       )}
     </section>

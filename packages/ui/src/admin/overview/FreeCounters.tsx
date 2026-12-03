@@ -21,6 +21,7 @@ import {keepRetry} from "../shared/restoreFocus.ts";
 
 export function FreeCounters({nodes}: {nodes: NodeView[]}) {
   const t = useTranslations("nodes");
+  const c = useTranslations("common");
   const labelId = useId();
   const [period, setPeriod] = useState<CounterWindow>("day");
   // Chosen when the period is chosen, not at every render: the key of the query holds it.
@@ -59,7 +60,8 @@ export function FreeCounters({nodes}: {nodes: NodeView[]}) {
       </div>
       {query.isPending ? (
         <div role="status" aria-busy="true" data-testid="counters-loading">
-          <Skeleton className="h-40 w-full rounded-(--radius-box)" />
+          <span className="sr-only">{c("loading")}</span>
+          <Skeleton aria-hidden className="h-40 w-full rounded-(--radius-box)" />
         </div>
       ) : !query.data ? (
         <SectionError error={query.error} onRetry={keepRetry(() => query.refetch())} />

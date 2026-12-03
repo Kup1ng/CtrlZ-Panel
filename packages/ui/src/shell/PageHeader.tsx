@@ -38,6 +38,8 @@ export type PageHeaderProps = {
   onSearch?: (query: string) => void;
   /** What this page's search matches ("Phone number, from the start"); the generic "Search" is for a page that has not said. */
   searchPlaceholder?: string;
+  /** The page holds the query itself (so it can clear it from an empty state); the fields then show this value instead of their own. */
+  searchValue?: string;
   /** Renders "+". */
   onCreate?: () => void;
   /** Names the "+" button for screen readers, for example "Create user". */
@@ -77,11 +79,12 @@ function IconTip({label, children}: {label: string; children: ReactNode}) {
   );
 }
 
-export function PageHeader({icon, title, subtitle, helpKey, actions, onSearch, searchPlaceholder, onCreate, createLabel, leading}: PageHeaderProps) {
+export function PageHeader({icon, title, subtitle, helpKey, actions, onSearch, searchPlaceholder, searchValue, onCreate, createLabel, leading}: PageHeaderProps) {
   const t = useTranslations("shell");
   const help = useUrlDialog("helpPane");
   const [searchOpen, setSearchOpen] = useState(false);
-  const [query, setQuery] = useState("");
+  const [ownQuery, setQuery] = useState("");
+  const query = searchValue ?? ownQuery;
   const hasActions = !!actions && actions.length > 0;
   const lone = hasActions && actions.length === 1 && actions[0]!.direct && actions[0]!.icon ? actions[0]! : null;
 

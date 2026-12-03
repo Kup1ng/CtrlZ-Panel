@@ -2,7 +2,7 @@ import type {AuditRow} from "@ctrlz/api-client/admin/hooks/audit.ts";
 
 // What the audit page knows about the rows it shows (spec 13.5). The actions are the registry of internal/auth/audit (AdminEvents), in the
 // order the filter lists them: a person's own accounts first, then the settings, then the nodes. A row whose action is not here (a newer
-// server, an event of a retired version) is shown with its raw name and is still found by it in the log; it is just not offered in the list.
+// server, an event of a retired version) is shown with its raw name; the filter is a list of the known names (spec 13.5), so such a row cannot be isolated by it.
 // The words of each action and of each param name are `audit.actions.<group>.<name>` and `audit.params.<key>` in the admin messages.
 
 export const AUDIT_ACTIONS = [

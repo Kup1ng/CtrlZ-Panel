@@ -164,6 +164,7 @@ function ConfigSkeleton() {
 
 function SignInStep({state, dispatch, applyResult, onError, step, config}: LoginStepProps & {step: LoginStep; config: AuthConfig}) {
   const t = useTranslations("auth");
+  const c = useTranslations("common");
   const href = useAuthHref();
   const supportsPasskey = useWebAuthnSupport();
   const smsUsable = config.status === "ready" && config.smsAvailable;
@@ -215,7 +216,14 @@ function SignInStep({state, dispatch, applyResult, onError, step, config}: Login
               <Tabs.Indicator />
             </Tabs.Tab>
           </Tabs.List>
-          {loadingConfig ? <Skeleton aria-hidden className="absolute inset-0 rounded-(--radius-box)" /> : null}
+          {loadingConfig ? (
+            <>
+              <span role="status" aria-busy="true" className="sr-only">
+                {c("loading")}
+              </span>
+              <Skeleton aria-hidden className="absolute inset-0 rounded-(--radius-box)" />
+            </>
+          ) : null}
         </Tabs.ListContainer>
         <Tabs.Panel id="password" className={smsUsable || loadingConfig ? "px-0 pt-4 pb-0" : "p-0"}>
           <PasswordForm {...{state, dispatch, applyResult, onError, onBusy: setBusy}} />
