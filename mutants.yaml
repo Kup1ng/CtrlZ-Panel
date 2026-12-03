@@ -5818,9 +5818,9 @@ mutants:
     edits:
       - file: internal/reachcheck/reachcheck.go
         old: |-
-          WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE ANY ($1::text[]) OR p.proname = ANY ($2::text[]))
+          WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE ANY ($1::text[]) OR p.proname = ANY ($2::text[])
         new: |-
-          WHERE false AND p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE ANY ($1::text[]) OR p.proname = ANY ($2::text[]))
+          WHERE false AND p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE ANY ($1::text[]) OR p.proname = ANY ($2::text[])
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestCatalogReachCheckCanFail, TestMutations]
@@ -6114,9 +6114,9 @@ mutants:
     edits:
       - file: migrations/postgres/bootstrap/20-database.sql
         old: |-
-          'binary\_upgrade\_%', 'lo\_%'])
+          'binary\_upgrade\_%', 'lo\_%',
         new: |-
-          'binary\_upgrade\_%'])
+          'binary\_upgrade\_%',
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestNoLoginRoleHoldsTheAuditChainOrWatchesOthers, TestCatalog]
@@ -6128,9 +6128,9 @@ mutants:
     edits:
       - file: migrations/postgres/bootstrap/20-database.sql
         old: |-
-          'binary\_upgrade\_%', 'lo\_%'])
+          'binary\_upgrade\_%', 'lo\_%',
         new: |-
-          'lo\_%'])
+          'lo\_%',
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestNoLoginRoleHoldsTheAuditChainOrWatchesOthers, TestCatalog]
@@ -6156,9 +6156,9 @@ mutants:
     edits:
       - file: migrations/postgres/bootstrap/20-database.sql
         old: |-
-          'pg_logical_emit_message', 'pg_notify'])
+          'pg_logical_emit_message', 'pg_notify',
         new: |-
-          'pg_logical_emit_message'])
+          'pg_logical_emit_message',
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestNoSpellingOfPgNotifyWorksInAFunctionOfTheAuthRole, TestNoLoginRoleHoldsTheAuditChainOrWatchesOthers]

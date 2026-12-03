@@ -155,6 +155,7 @@ func TestNoLoginRoleHoldsTheAuditChainOrWatchesOthers(t *testing.T) {
 		`SELECT * FROM pg_catalog.ts_stat('SELECT NULL::tsvector')`,
 		`SELECT * FROM pg_catalog.ts_stat('SELECT NULL::tsvector', 'a')`,
 		`SELECT pg_catalog.ts_rewrite('a'::tsquery, 'SELECT NULL::tsquery, NULL::tsquery')`,
+		`SELECT pg_catalog.currtid2('pg_catalog.pg_class', '(0,1)'::tid)`, // O16-r1-3: names a relation by text, reads its size
 	}
 	for _, role := range loginRoleNames(h) {
 		if role == "ctrlz_migrator" {

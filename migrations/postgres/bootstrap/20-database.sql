@@ -89,7 +89,9 @@ $acl$;
 --
 --  * functions that run a string as SQL, or read a relation named by their argument (T-535, P6 9.8):
 --    query_to_xml, cursor_to_xml, table_to_xml, schema_to_xml, database_to_xml and their schema forms,
---    ts_stat (both) and ts_rewrite(tsquery, text). They turn text the application builds into a
+--    ts_stat (both), currtid2 (it opens the relation its text argument names, checks table privileges
+--    only, and its tid error gives the exact block count of any table, as pg_relation_size did) and
+--    ts_rewrite(tsquery, text). They turn text the application builds into a
 --    statement that no review of the source sees. ts_rewrite is matched by its identity arguments, so
 --    the three-argument form, which runs nothing, stays open.
 --
@@ -121,7 +123,7 @@ BEGIN
                                      'pg_get_multixact_members', 'pg_xact_commit_timestamp',
                                      'pg_xact_commit_timestamp_origin', 'pg_last_committed_xact',
                                      'pg_logical_emit_message', 'pg_notify',
-                                     'ts_stat'])
+                                     'ts_stat', 'currtid2'])
            -- Only the two-argument form runs its second argument as SQL; the three-argument one stays open.
            OR (p.proname = 'ts_rewrite' AND pg_catalog.pg_get_function_identity_arguments(p.oid) = 'tsquery, text')
            OR p.proname LIKE ANY (ARRAY['pg\_control\_%', 'pg\_last\_wal\_%']))

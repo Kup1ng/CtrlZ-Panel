@@ -120,6 +120,23 @@ functions:
       privilege to revoke; check 32 and the behaviour test of rule no-notify judge those.
     execute: {}
 
+  - family: string-as-sql
+    like: ['query\_to\_xml%', 'cursor\_to\_xml%', 'table\_to\_xml%', 'schema\_to\_xml%', 'database\_to\_xml%']
+    names: [ts_stat, currtid2]
+    exact: ['ts_rewrite(tsquery, text)']
+    why: >-
+      These run a string, or read a relation named by their argument, as the CALLER: query_to_xml and
+      cursor_to_xml run a query text, table_to_xml, schema_to_xml and database_to_xml walk relations named by
+      an argument, ts_stat runs its argument as a query, currtid2 opens the relation its text argument names and answers with
+      the exact block count of any table (its tid error) outside row security, and ts_rewrite(tsquery, text) runs its second argument
+      as a query (the three-argument form takes a tsquery pair and does not, and stays open). They turn any
+      SQL text the application builds into a statement that no review of the source sees, which is how a
+      session setting (the tenant id) or an advisory lock could be set by a query the lint reads as a plain
+      call (T-535, P6 9.8; the SQL lint already refuses the names in our own code). Nobody of ours needs
+      them. Closed in bootstrap/20-database.sql, so an installed database gets it from repair.sh, and the
+      migrate step refuses until then because check 30 judges the family on every start.
+    execute: {}
+
 relations:
   - family: statistics-and-lock-views
     like: ['pg\_stat\_%', 'pg\_statio\_%']
@@ -128,19 +145,3 @@ relations:
       The views over the statistics and the lock table (see the function family of the same name).
       pg_stats, which shows only the columns the reader may read, is not matched.
     select: {}
-
-  - family: string-as-sql
-    like: ['query\_to\_xml%', 'cursor\_to\_xml%', 'table\_to\_xml%', 'schema\_to\_xml%', 'database\_to\_xml%']
-    names: [ts_stat]
-    exact: ['ts_rewrite(tsquery, text)']
-    why: >-
-      These run a string, or read a relation named by their argument, as the CALLER: query_to_xml and
-      cursor_to_xml run a query text, table_to_xml, schema_to_xml and database_to_xml walk relations named by
-      an argument, ts_stat runs its argument as a query, and ts_rewrite(tsquery, text) runs its second argument
-      as a query (the three-argument form takes a tsquery pair and does not, and stays open). They turn any
-      SQL text the application builds into a statement that no review of the source sees, which is how a
-      session setting (the tenant id) or an advisory lock could be set by a query the lint reads as a plain
-      call (T-535, P6 9.8; the SQL lint already refuses the names in our own code). Nobody of ours needs
-      them. Closed in bootstrap/20-database.sql, so an installed database gets it from repair.sh, and the
-      migrate step refuses until then because check 30 judges the family on every start.
-    execute: {}
