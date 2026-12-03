@@ -262,6 +262,14 @@ func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response,
 			return Response{}, c.fail(ctx, err)
 		}
 	}
+	// A body that ended after the request's context did is not a whole body. net/http closes the
+	// connection on that end, the close sends a TLS close_notify, and a server that answers it with
+	// the closing chunk makes the cut read look like a clean EOF, so a list cut by our own time
+	// limit or the caller's deadline would be published as complete. Judged after the copy, the
+	// context decides, whichever way the read ended.
+	if cerr := tctx.Err(); cerr != nil {
+		return Response{}, c.fail(ctx, cerr)
+	}
 	return out, nil
 }
 
