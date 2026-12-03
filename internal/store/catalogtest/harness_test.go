@@ -218,3 +218,38 @@ SELECT NOT a.attnotnull OR a.atthasdef FROM pg_attribute a
 WHERE a.attrelid = ('ctrlz.' || quote_ident($1))::regclass AND a.attname = $2`, table, col).Scan(&ok)
 	return err == nil && ok
 }
+
+// narrowedRows is how many of tenant A's seeded rows the role can reach with an UPDATE or a DELETE once the named RESTRICTIVE
+// policies of that command are applied, and whether any such policy exists. A restrictive policy is ANDed with whatever shows the row, so
+// a seeded row that fails its predicate (the worker may delete a domain test after ten minutes and set purge_seq of a deleting account
+// only, and the seed is young and active) is out of reach by design: that is not a leak, and the behaviour of the narrowing itself is
+// driven by its own test (TestP5PurgeTenant, TestP5DomainTests). The count is taken by the superuser with A's setting, from the
+// predicate that policies.yaml records, so a policy that the seed satisfies (hold_blocks_delete) changes nothing.
+func (h *harness) narrowedRows(table, role, kind string, tenant string) (int, bool) {
+	h.t.Helper()
+	var quals []string
+	for _, p := range h.fx.Policies.Named {
+		if !p.Restrictive || p.Table != table || p.Role != "ctrlz_"+role || (p.Cmd != "ALL" && p.Cmd != kind) {
+			continue
+		}
+		if p.Qual != nil {
+			quals = append(quals, "("+*p.Qual+")")
+		}
+	}
+	if len(quals) == 0 {
+		return 0, false
+	}
+	tx, err := h.super.Begin(h.ctx)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(h.ctx, "SELECT pg_catalog.set_config('ctrlz.tenant_id', $1, true)", tenant); err != nil {
+		h.t.Fatal(err)
+	}
+	n, err := count(h.ctx, tx, "SELECT count(*) FROM "+ident(table)+" WHERE "+h.fx.KeyColumn(table)+" = ($1::text)::uuid AND "+strings.Join(quals, " AND "), tenant)
+	if err != nil {
+		h.t.Fatalf("count the rows of %s that the restrictive policies of %s reach: %v", table, role, err)
+	}
+	return n, true
+}

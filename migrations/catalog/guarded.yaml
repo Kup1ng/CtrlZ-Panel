@@ -48,9 +48,10 @@ write:
     free: [home_countries, raw_retention_days, aggregate_retention_months, client_cleanup_days, ip_cleanup_days, created_at, updated_at]
     declared:
       admin: [status, admin_hold]
-      # The end of an account (P5 7.4): tenant_begin_delete (owned by ctrlz_scoped) writes the three columns of the choice and of the clock, and the
-      # worker sets the sequence that the purge waits for, on a tenant that is deleting (the policies worker_purge_seq and worker_purge_seq_bound), and tenant_begin_delete clears it.
-      scoped: [status, deleted_at, delete_analytics, purge_seq]
+      # The end of an account (P5 7.4): the worker sets the sequence that the purge waits for, on a tenant that is deleting (the policies
+      # worker_purge_seq and worker_purge_seq_bound). tenant_begin_delete writes status, deleted_at and delete_analytics and clears purge_seq
+      # as ctrlz_scoped, which cannot log in: this check judges login roles only, so that reach is held by grants.yaml and the grants golden
+      # of ctrlz_scoped, and a line for it here is reported as a reach that no role holds.
       worker: [purge_seq]
   sessions:
     free: [last_seen_at, created_at, updated_at, ip, user_agent]

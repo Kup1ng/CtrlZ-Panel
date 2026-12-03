@@ -374,7 +374,9 @@ func windowCases() []windowCase {
 			// The purge waits a day of the database's clock: 23 hours is refused (CZ003), 25 hours is purged, whatever the application says.
 			deleting := func(ago string) []string {
 				return []string{
-					"UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = pg_catalog.now() - interval '" + ago + "', purge_seq = 1 WHERE id = '" + tenant + "'",
+					// Two statements: the trigger tenants_deleting_stamp stamps a status that moves into 'deleting' with now() and no sequence.
+					"UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '" + tenant + "'",
+					"UPDATE ctrlz.tenants SET deleted_at = pg_catalog.now() - interval '" + ago + "', purge_seq = 1 WHERE id = '" + tenant + "'",
 				}
 			}
 			purge := "SELECT ctrlz_fn.worker_purge_tenant('" + tenant + "')"

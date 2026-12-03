@@ -1,5 +1,3 @@
-   FROM ctrlz.ip_claims c
-  WHERE ((c.tenant_id = endpoints.tenant_id) AND (c.endpoint_id = endpoints.id) AND (c.state = 'suspended'::text)))))) check=-
 execute ctrlz.cap_reached(spent numeric, cap numeric)
 execute ctrlz.client_label_hash(p_label text)
 execute ctrlz.credential_state(p_one_time boolean, p_expires_at timestamp with time zone, p_needs_second_factor boolean)
@@ -53,6 +51,8 @@ policy domain_tests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.cur
 policy endpoint_ddns_hosts tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoint_groups tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoints hold_blocks_delete DELETE RESTRICTIVE using=((NOT admin_hold) AND (NOT (EXISTS ( SELECT 1
+   FROM ctrlz.ip_claims c
+  WHERE ((c.tenant_id = endpoints.tenant_id) AND (c.endpoint_id = endpoints.id) AND (c.state = 'suspended'::text)))))) check=-
 policy endpoints tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy feedback_items tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy filter_preview_jobs tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())

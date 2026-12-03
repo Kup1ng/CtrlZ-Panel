@@ -214,6 +214,12 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 	for _, name := range []string{"auth_claim_link_by_hash", "ip_claim_sweep", "ip_claim_admin_add"} {
 		covered[name] = true
 	}
+	// P5 (migration 0108), the end of an account: tenant_begin_delete (from active only, never while an admin holds the account or one of its
+	// Endpoints or claims, B's call leaves A) is driven by TestP5BeginDelete, and worker_purge_tenant (one DELETE whose WHERE holds every
+	// condition, and the two exceptions it raises) by TestP5PurgeTenant; both have a two-tenant call in the fixtures of TestFunctionIsolation.
+	for _, name := range []string{"tenant_begin_delete", "worker_purge_tenant"} {
+		covered[name] = true
+	}
 	// tenant_notice_sms queues the SMS of a security notice (question 19): its two-tenant call is the fixture of
 	// TestFunctionIsolation, its refusals are in internal/api TestASecurityNoticeQueuesOneSMSToTheAccountPhone, and its
 	// cap is raced by internal/store TestCapsRaceHarness (entry notice.sms).

@@ -3057,7 +3057,7 @@ paths:
         (`domain`, `endpoint_id`, `profile_id`, `action`, `stage`, `ref`); it is stored for the tenant and shown to the admin only, and
         its stored form is at most 4096 bytes. A tenant may send 20 a day, from all its sessions together (`rate_limited`, charged to the `feedback` class too). The
         message is read in the admin console; nothing is answered here. An API token cannot call it. Errors: `validation_failed`,
-        `rate_limited`.
+        `rate_limited`, `not_found` (a `context.endpoint_id` or `context.profile_id` that is not the tenant's).
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
       x-ctrlz-rate-also: feedback

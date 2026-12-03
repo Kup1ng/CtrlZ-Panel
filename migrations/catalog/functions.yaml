@@ -658,6 +658,7 @@ helpers:
   - {name: sms_counters_guard, args: "", returns: trigger, ranks: []}
   - {name: suspended_claim_stays, args: "", returns: trigger, ranks: []}
   - {name: tenant_assets_limit, args: "", returns: trigger, ranks: [idempotency_keys]}
+  - {name: tenants_deleting_stamp, args: "", returns: trigger, ranks: []}
   - {name: touch_updated_at, args: "", returns: trigger, ranks: []}
   - {name: upstream_udp_ip, args: "p_address text", returns: inet, ranks: [], execute: [admin]}
 
@@ -689,6 +690,7 @@ triggers:
   - "CREATE CONSTRAINT TRIGGER nodes_address_role AFTER INSERT OR UPDATE OF dns_advertised_ip, proxy_advertised_ip, free_advertised_ip ON ctrlz.nodes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION ctrlz.nodes_address_role()"
   # P5 (migration 0108).
   - "CREATE TRIGGER analytics_read_floors_keep_greater BEFORE UPDATE ON ctrlz.analytics_read_floors FOR EACH ROW EXECUTE FUNCTION ctrlz.analytics_read_floors_keep_greater()"
+  - "CREATE TRIGGER tenants_deleting_stamp BEFORE UPDATE OF status ON ctrlz.tenants FOR EACH ROW EXECUTE FUNCTION ctrlz.tenants_deleting_stamp()"
   # P4b (migration 0105).
   - "CREATE TRIGGER node_location_configs_limit AFTER INSERT OR DELETE OR UPDATE ON ctrlz.node_location_configs FOR EACH ROW EXECUTE FUNCTION ctrlz.node_location_configs_limit()"
   - "CREATE TRIGGER location_availability_sync AFTER INSERT OR DELETE OR UPDATE OF node_id, location_id, enabled ON ctrlz.node_location_configs FOR EACH ROW EXECUTE FUNCTION ctrlz.location_availability_sync()"

@@ -136,12 +136,17 @@ func TestTwoTenantIsolation(t *testing.T) {
 						t.Fatalf("%s can update %v but no column can be set for the test", role, cols)
 					}
 					all := h.namedAll(tbl, role, "UPDATE")
+					// A restrictive policy may leave the seeded row of A out of reach (see narrowedRows); B's row is out of reach either way.
+					reach := own
+					if n, narrowed := h.narrowedRows(tbl, role, "UPDATE", a); narrowed {
+						reach = n
+					}
 					for _, c := range []struct {
 						what string
 						guc  *string
 						want int64
 					}{
-						{"tenant A", &a, int64(pick(all, 2*own, own))},
+						{"tenant A", &a, int64(pick(all, 2*own, reach))},
 						{"a tenant with no rows", &third, int64(pick(all, 2*own, 0))},
 						{"an empty setting", str(""), int64(pick(all, 2*own, 0))},
 					} {
@@ -158,6 +163,10 @@ func TestTwoTenantIsolation(t *testing.T) {
 
 				if h.has(tbl, role, "DELETE") {
 					all := h.namedAll(tbl, role, "DELETE")
+					deletable := ownDeletable(tbl, role, own)
+					if n, narrowed := h.narrowedRows(tbl, role, "DELETE", a); narrowed && n < deletable {
+						deletable = n
+					}
 					// A tenant with no rows deletes nothing, unless a named policy
 					// reaches across tenants by design.
 					h.inTx(h.super, role, &third, func(tx pgx.Tx) {
@@ -178,7 +187,7 @@ func TestTwoTenantIsolation(t *testing.T) {
 						pe := pgErr(err)
 						switch {
 						case err == nil:
-							if want := int64(pick(all, 2*own, ownDeletable(tbl, role, own))); ct.RowsAffected() != want {
+							if want := int64(pick(all, 2*own, deletable)); ct.RowsAffected() != want {
 								t.Errorf("delete as %s with tenant A removed %d rows, want %d", role, ct.RowsAffected(), want)
 							}
 						case pe != nil && (pe.Code == "23503" || pe.Code == "23001") && !all:

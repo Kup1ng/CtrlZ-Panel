@@ -268,7 +268,10 @@ func (h *harness) fnFixtures() map[string]fnFix {
 		// leaves A (the digest of A must not move, and B's must).
 		"worker_purge_tenant": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
-				f.exec(`UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = now() - interval '2 days', purge_seq = 1 WHERE id = $1`, s.Tenant)
+				// Two statements: a status that moves into 'deleting' is stamped by the trigger tenants_deleting_stamp (now(), no sequence), and
+				// the arrangement wants a day-old account that is past its sequence.
+				f.exec(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, s.Tenant)
+				f.exec(`UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 1 WHERE id = $1`, s.Tenant)
 			},
 			call: `SELECT ctrlz_fn.worker_purge_tenant($1)`,
 			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Tenant} },

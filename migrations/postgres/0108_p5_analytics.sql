@@ -71,6 +71,28 @@ GRANT SELECT (deleted_at, purge_seq) ON ctrlz.tenants TO ctrlz_auth;
 GRANT DELETE ON ctrlz.tenants TO ctrlz_auth;
 CREATE POLICY auth_purge ON ctrlz.tenants AS PERMISSIVE FOR DELETE TO ctrlz_auth USING (status = 'deleting');
 
+-- The clock and the sequence of an ending account are stamped by the database for every way a tenant becomes 'deleting', not only by
+-- tenant_begin_delete. ctrlz_admin holds UPDATE (status) and an admin console of P7 may one day end an account with a plain UPDATE: the
+-- purge trusts deleted_at to be when this deletion began (the day of 7.4 (c)) and purge_seq to belong to this deletion (7.4 (a), (b)), and an
+-- account that was put back to active leaves both behind. Without this trigger a status set to 'deleting' weeks later would be purged at
+-- once, before the outbox drained and the nodes released its claims (review P5C-r2-2).
+-- +goose StatementBegin
+CREATE FUNCTION ctrlz.tenants_deleting_stamp() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+  IF NEW.status = 'deleting' AND OLD.status <> 'deleting' THEN
+    NEW.deleted_at := pg_catalog.now();
+    NEW.purge_seq := NULL;
+  END IF;
+  RETURN NEW;
+END
+$$;
+-- +goose StatementEnd
+REVOKE ALL ON FUNCTION ctrlz.tenants_deleting_stamp() FROM PUBLIC;
+CREATE TRIGGER tenants_deleting_stamp BEFORE UPDATE OF status ON ctrlz.tenants
+  FOR EACH ROW EXECUTE FUNCTION ctrlz.tenants_deleting_stamp();
+
 -- ctrlz_scoped owns the functions that act for one tenant but has no CREATE on ctrlz_fn: the schema owner grants it for the length of
 -- this file only, as 0055 and 0062 did, and takes it back below.
 SET ROLE ctrlz_auth;
