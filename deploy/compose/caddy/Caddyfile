@@ -377,7 +377,7 @@
 	# The command text for a machine without a browser (spec p3 7.5 The page). Nothing is proxied and nothing is read from the api, so it writes nothing
 	# and tells nothing about the value. The claim host in it comes from the same variable as the site address, never from the request's Host header,
 	# and the only part of the request it repeats is the value the path matcher took (26 characters of [A-Za-z2-7]). \{ is a literal brace: the body
-	# is read for placeholders when it is sent, and the JSON braces must not be read as one. No -f on curl, so a person sees the JSON of a refusal.
+	# is read for placeholders when it is sent, and the JSON braces must not be read as one. No -f on curl and no -q on wget, so a person sees the JSON of a refusal (curl) or the status line of it on stderr (wget, which drops the body of a 4xx): with -q a refused wget would print nothing, and a tenant could not tell "linked" from "refused".
 	# The text gives the unconfirmed press first and the warning of the page ("your account code ... if this is not your code, stop") before the
 	# confirmed line, because this is our own domain: a tenant can send someone else its own link with "run what it prints", and a one-step
 	# confirm would link the reader's server to that tenant with the account code never shown (the reason of spec p3 7.5 Two presses).
@@ -396,7 +396,7 @@ curl -4 -sS -H 'Content-Type: application/json' -d '\{\"link\":\"{http.regexp.cl
 
 On a machine without curl (GNU or BusyBox wget):
 
-wget -qO- --header='Content-Type: application/json' --post-data='\{\"link\":\"{http.regexp.claim_val.1}\"}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
+wget -O- --header='Content-Type: application/json' --post-data='\{\"link\":\"{http.regexp.claim_val.1}\"}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
 
 Your account code is at the top of your panel. If this is not your code, stop here.
 کد حساب شما بالای پنل شماست. اگر این کد مال شما نیست، همینجا متوقف شوید.
@@ -407,7 +407,7 @@ curl -4 -sS -H 'Content-Type: application/json' -d '\{\"link\":\"{http.regexp.cl
 
 On a machine without curl (GNU or BusyBox wget):
 
-wget -qO- --header='Content-Type: application/json' --post-data='\{\"link\":\"{http.regexp.claim_val.1}\",\"confirm\":true}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
+wget -O- --header='Content-Type: application/json' --post-data='\{\"link\":\"{http.regexp.claim_val.1}\",\"confirm\":true}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
 " 200
 	}
 	handle @claim_page {

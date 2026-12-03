@@ -62,10 +62,10 @@ func TestClaimHostAnswersAClientWithoutABrowser(t *testing.T) {
 	})
 
 	curl := "curl -4 -sS -H 'Content-Type: application/json' -d '{\"link\":\"" + value + "\",\"confirm\":true}' https://verify.localhost/api/v1/public/claim-link"
-	wget := "wget -qO- --header='Content-Type: application/json' --post-data='{\"link\":\"" + value + "\",\"confirm\":true}' https://verify.localhost/api/v1/public/claim-link"
+	wget := "wget -O- --header='Content-Type: application/json' --post-data='{\"link\":\"" + value + "\",\"confirm\":true}' https://verify.localhost/api/v1/public/claim-link"
 
 	askCurl := "curl -4 -sS -H 'Content-Type: application/json' -d '{\"link\":\"" + value + "\"}' https://verify.localhost/api/v1/public/claim-link"
-	askWget := "wget -qO- --header='Content-Type: application/json' --post-data='{\"link\":\"" + value + "\"}' https://verify.localhost/api/v1/public/claim-link"
+	askWget := "wget -O- --header='Content-Type: application/json' --post-data='{\"link\":\"" + value + "\"}' https://verify.localhost/api/v1/public/claim-link"
 	const warnEn = "Your account code is at the top of your panel. If this is not your code, stop here."
 
 	for _, accept := range []string{"*/*", "", "text/plain", "application/json"} {

@@ -151,10 +151,10 @@ claim_get() { curl -sk --resolve "verify.localhost:$https_port:127.0.0.1" "$@" "
 claim_text=$(claim_get -H 'Accept: */*' -D "$work/claim-headers")
 grep -qi '^content-type: text/plain; charset=utf-8' "$work/claim-headers" || fail "the claim host gave curl no text/plain: $(head -c 300 "$work/claim-headers")"
 grep -qi '^cache-control: no-store' "$work/claim-headers" || fail "the claim host's command text is cacheable"
-echo "$claim_text" | grep -qF "-d '{\"link\":\"$claim\"}' https://verify.localhost/api/v1/public/claim-link" || fail "the claim host's text lacks the unconfirmed press: $claim_text"
+echo "$claim_text" | grep -qF -e "-d '{\"link\":\"$claim\"}' https://verify.localhost/api/v1/public/claim-link" || fail "the claim host's text lacks the unconfirmed press: $claim_text"
 echo "$claim_text" | grep -qF "If this is not your code, stop here." || fail "the claim host's text lacks the account code warning: $claim_text"
 echo "$claim_text" | grep -qF "curl -4 -sS -H 'Content-Type: application/json' -d '{\"link\":\"$claim\",\"confirm\":true}' https://verify.localhost/api/v1/public/claim-link"   || fail "the claim host's text lacks the curl line: $claim_text"
-echo "$claim_text" | grep -qF "wget -qO- --header='Content-Type: application/json'" || fail "the claim host's text lacks the wget line: $claim_text"
+echo "$claim_text" | grep -qF "wget -O- --header='Content-Type: application/json'" || fail "the claim host's text lacks the wget line: $claim_text"
 claim_page=$(claim_get -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8')
 echo "$claim_page" | grep -q '<script>' || fail "the claim host gave a browser no page: $(echo "$claim_page" | head -c 300)"
 echo "$claim_page" | grep -q 'wrote nothing' && fail "the claim host gave a browser the command text"

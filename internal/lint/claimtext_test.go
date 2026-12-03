@@ -27,11 +27,11 @@ var (
 	// The unconfirmed press: it writes nothing and answers the account code, so it comes first (spec p3 7.5 Two presses).
 	claimJSONAsk = bs + "{" + bs + `"link` + bs + `":` + bs + `"` + claimValuePh + bs + `"}`
 	claimCurlAsk = "curl -4 -sS -H 'Content-Type: application/json' -d '" + claimJSONAsk + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
-	claimWgetAsk = "wget -qO- --header='Content-Type: application/json' --post-data='" + claimJSONAsk + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
+	claimWgetAsk = "wget -O- --header='Content-Type: application/json' --post-data='" + claimJSONAsk + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
 	claimWarnEn  = "Your account code is at the top of your panel. If this is not your code, stop here."
 	claimWarnFa  = "کد حساب شما بالای پنل شماست. اگر این کد مال شما نیست، همینجا متوقف شوید."
 	claimCurl    = "curl -4 -sS -H 'Content-Type: application/json' -d '" + claimJSON + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
-	claimWget    = "wget -qO- --header='Content-Type: application/json' --post-data='" + claimJSON + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
+	claimWget    = "wget -O- --header='Content-Type: application/json' --post-data='" + claimJSON + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
 )
 
 // claimTextProblems checks the branch of the claim host that answers a GET without text/html in Accept.
@@ -98,7 +98,7 @@ func claimTextCases(page, cf string) map[string]claimTextCase {
 		"the host read from request":  {page, strings.Replace(cf, claimHostEnv+"/api", "{http.request.host}/api", 1), "placeholder"},
 		"the value read from query":   {page, strings.Replace(cf, claimValuePh, "{http.request.uri.query}", 1), "placeholder"},
 		"curl with -f again":          {page, strings.Replace(cf, "curl -4 -sS", "curl -4 -fsS", 1), "curl -4 -sS"},
-		"wget forced to IPv4":         {page, strings.Replace(cf, "wget -qO-", "wget -4 -qO-", 1), "wget"},
+		"wget forced to IPv4":         {page, strings.Replace(cf, "wget -O-", "wget -4 -O-", 1), "wget"},
 		"the text without no-store":   {page, strings.Replace(cf, `Cache-Control "no-store"`, `Cache-Control "max-age=60"`, 1), "no-store"},
 		"the text for a browser too":  {page, strings.Replace(cf, "\t\tnot header Accept *text/html*\n", "", 1), "Accept header"},
 		"the page for every client":   {page, strings.Replace(cf, "\t\theader Accept *text/html*\n\t}\n\t@claim_text", "\t}\n\t@claim_text", 1), "Accept header"},
