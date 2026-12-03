@@ -293,7 +293,8 @@ func TestResolverRefusals(t *testing.T) {
 	b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), viaDoH).want(409, "via_location_unavailable")
 
 	// A revoked node takes no change.
-	revoked := r.addNode(t, 3, "revoked", "93.184.230.3", "93.184.230.103", "resolver-revoked")
+	// Slot 3 holds resolver-loop above and slot is unique, so the revoked node takes the free slot 4.
+	revoked := r.addNode(t, 4, "revoked", "93.184.230.4", "93.184.230.104", "resolver-revoked")
 	b.put(fmt.Sprintf("/nodes/%s/resolver", revoked), resolverBody()).want(409, "node_state")
 	r.assertQuiet(t)
 }
