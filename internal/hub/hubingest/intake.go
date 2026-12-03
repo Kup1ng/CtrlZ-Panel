@@ -1,0 +1,250 @@
+package hubingest
+
+import (
+	"context"
+	"os"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/protobuf/proto"
+
+	telemetryv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/telemetry/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hublimit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubwal"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+)
+
+// The limits of 5.1 (D31): for each node 20 log batches, 50,000 rows and 16 MiB a second, each with a burst of 4 s.
+const (
+	LogBatchesPerSec = 20
+	LogRowsPerSec    = 50_000
+	LogBytesPerSec   = 16 << 20
+	limitBurstSecs   = 4
+	// MinFreeFraction is the part of the filesystem that stays free: 10 percent (5.3).
+	MinFreeFraction = 0.10
+	// SyncEvery is the group fsync's tick (5.2).
+	SyncEvery = 20 * time.Millisecond
+)
+
+// stats counts what happened by name; nothing here carries a tenant, a name or a node id.
+type stats struct {
+	mu sync.Mutex
+	m  map[string]uint64
+}
+
+func (s *stats) add(k string, n uint64) {
+	s.mu.Lock()
+	if s.m == nil {
+		s.m = map[string]uint64{}
+	}
+	s.m[k] += n
+	s.mu.Unlock()
+}
+
+func (s *stats) snapshot() map[string]uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make(map[string]uint64, len(s.m))
+	for k, v := range s.m {
+		out[k] = v
+	}
+	return out
+}
+
+// alerter raises an alert at most once in Every for one kind and key, so a condition that holds for hours is one row and not a stream
+// of inserts (the alerts table also holds one open row for a kind and key).
+type alerter struct {
+	raise func(sev string, kind store.HubAlertKind, params map[string]string) bool
+	now   func() time.Time
+	every time.Duration
+	mu    sync.Mutex
+	last  map[string]time.Time
+}
+
+func (a *alerter) fire(sev string, kind store.HubAlertKind, key string) {
+	if a == nil || a.raise == nil {
+		return
+	}
+	k := string(kind) + "/" + key
+	a.mu.Lock()
+	if a.last == nil {
+		a.last = map[string]time.Time{}
+	}
+	now := a.now()
+	if t, ok := a.last[k]; ok && now.Sub(t) < a.every {
+		a.mu.Unlock()
+		return
+	}
+	a.last[k] = now
+	a.mu.Unlock()
+	params := map[string]string{"key": key}
+	if !a.raise(sev, kind, params) {
+		a.mu.Lock()
+		delete(a.last, k) // the queue refused it: ask again at the next look
+		a.mu.Unlock()
+	}
+}
+
+func ackOf(id uint64, durable bool, refused telemetryv1.AckRefusal) *telemetryv1.Ack {
+	return &telemetryv1.Ack{BatchId: id, Durable: durable, Refused: refused}
+}
+
+// Logs is UploadLogs' handling of one batch (5.2): validate, limits, dedupe ring, append to the node's log WAL, group fsync, then
+// Ack{durable}. The batch is stored sealed and is not opened here, so no content of a batch can stop the intake. A nil answer is never
+// returned: every batch is answered, so a node's in-flight window moves.
+func (in *Ingest) Logs(ctx context.Context, node uuid.UUID, b *telemetryv1.LogBatch) *telemetryv1.Ack {
+	now := in.cfg.Now()
+	if err := wire.ValidateTelemetryMessage(b, now.Unix()); err != nil {
+		in.st.add("log_batch_invalid", 1)
+		return ackOf(b.GetBatchId(), false, telemetryv1.AckRefusal_ACK_REFUSAL_INVALID)
+	}
+	key := node.String()
+	if !in.limBatches.Allow(key) || !in.limRows.AllowN(key, float64(b.Count)) || !in.limBytes.AllowN(key, float64(len(b.Sealed))) {
+		in.st.add("log_batch_rate", 1)
+		return ackOf(b.BatchId, false, telemetryv1.AckRefusal_ACK_REFUSAL_RATE)
+	}
+	raw, err := proto.Marshal(b)
+	if err != nil {
+		return ackOf(b.BatchId, false, telemetryv1.AckRefusal_ACK_REFUSAL_INVALID)
+	}
+	ns, err := in.logs.open(node, true)
+	if err != nil {
+		return ackOf(b.BatchId, false, telemetryv1.AckRefusal_ACK_REFUSAL_FULL)
+	}
+	return in.append(ctx, ns, in.logs.root, kindLogs, b.BatchId, raw, func() bool {
+		// The day budget is charged after the ring has said the batch is new: a resend costs nothing.
+		if !in.caps.intakeBudget(node, now, int(b.Count), len(b.Sealed), in.diskLow.Load()) {
+			in.st.add("log_node_budget", 1)
+			in.alert.fire("warning", store.HubAlertNodeLogBudget, key)
+			return false
+		}
+		return true
+	}, func() { in.caps.refund(node, int(b.Count), len(b.Sealed)) })
+}
+
+// Counters is the handling of one sealed or lost batch (5.2), which hubtel has already validated with the free part's rules. The node's
+// own pace (4.5) and hubtel's limiter keep it below any rate; the WAL quota of 512 MiB is its bound.
+func (in *Ingest) Counters(ctx context.Context, node uuid.UUID, b *telemetryv1.CountersBatch) *telemetryv1.Ack {
+	raw, err := proto.Marshal(b)
+	if err != nil {
+		return ackOf(b.BatchId, false, telemetryv1.AckRefusal_ACK_REFUSAL_INVALID)
+	}
+	ns, err := in.counters.open(node, true)
+	if err != nil {
+		return ackOf(b.BatchId, false, telemetryv1.AckRefusal_ACK_REFUSAL_FULL)
+	}
+	return in.append(ctx, ns, in.counters.root, kindCounter, b.BatchId, raw, nil, nil)
+}
+
+// append is the common tail: the ring, the budget, the quota, the append, the fsync. charge says whether the batch fits the day budget
+// (nil for none) and undo gives it back when the WAL then refuses.
+func (in *Ingest) append(ctx context.Context, ns *nodeStream, root string, kind hubwal.Kind, id uint64, raw []byte, charge func() bool, undo func()) *telemetryv1.Ack {
+	ns.mu.Lock()
+	if e := ns.ring.get(id); e != nil {
+		// A resend: not appended again, and answered like the first one, durable once the fsync that covers it is done.
+		ns.mu.Unlock()
+		return in.answer(ctx, e)
+	}
+	if charge != nil && !charge() {
+		ns.mu.Unlock()
+		return ackOf(id, false, telemetryv1.AckRefusal_ACK_REFUSAL_FULL)
+	}
+	refuse := func() *telemetryv1.Ack {
+		if undo != nil {
+			undo()
+		}
+		return ackOf(id, false, telemetryv1.AckRefusal_ACK_REFUSAL_FULL)
+	}
+	if ns.log.Size()+int64(len(raw)) > ns.quota || freeFraction(root) < MinFreeFraction {
+		ns.mu.Unlock()
+		in.st.add("wal_full", 1)
+		in.alert.fire("warning", store.HubAlertWALFull, ns.node.String())
+		return refuse()
+	}
+	tk, err := ns.log.Append(kind, in.cfg.Now().Unix(), raw)
+	if err != nil {
+		ns.mu.Unlock()
+		in.st.add("wal_append_failed", 1)
+		in.alert.fire("warning", store.HubAlertWALFull, ns.node.String())
+		return refuse()
+	}
+	e := &ringEntry{id: id, done: make(chan struct{})}
+	ns.ring.add(e)
+	ns.mu.Unlock()
+	in.wake(kind)
+	// The entry settles when the fsync that covers it has finished, whether or not this stream is still there to hear it, so a resend on
+	// a new stream finds its answer.
+	safego.Go(in.cfg.Log, unitSettle, func() {
+		err := <-tk
+		ns.mu.Lock()
+		if err != nil {
+			ns.ring.remove(e) // cut from the ring with the record, so the node resends a new batch
+		} else {
+			e.ok = true
+		}
+		close(e.done)
+		ns.mu.Unlock()
+		if err != nil {
+			in.st.add("wal_sync_failed", 1)
+			in.alert.fire("warning", store.HubAlertWALFull, ns.node.String())
+			if undo != nil {
+				undo()
+			}
+		}
+	})
+	return in.answer(ctx, e)
+}
+
+// answer waits for the fsync of an entry and says what the node is told. A nil answer means the stream ended first.
+func (in *Ingest) answer(ctx context.Context, e *ringEntry) *telemetryv1.Ack {
+	select {
+	case <-e.done:
+	case <-ctx.Done():
+		return nil
+	}
+	if e.ok {
+		return ackOf(e.id, true, telemetryv1.AckRefusal_ACK_REFUSAL_UNSPECIFIED)
+	}
+	return ackOf(e.id, false, telemetryv1.AckRefusal_ACK_REFUSAL_FULL)
+}
+
+// Ingest is the hub's analytics intake and writer: the limits, the WALs, the judging and the inserts. Build it with New and run it
+// with Run.
+type Ingest struct {
+	cfg Config
+
+	st    stats
+	alert *alerter
+
+	limBatches, limRows, limBytes *hublimit.Keyed
+
+	logs, counters *walSet
+	caps           *caps
+	cp             *checkpoint
+	codec          *codec
+
+	diskLow atomic.Bool // the ClickHouse disk is under 20 percent free (5.4)
+	diskPct atomic.Int32
+	// gate is true once the ClickHouse migrations have reached the version the writer needs (A1-r3-3).
+	gate atomic.Bool
+
+	wakeLogs, wakeCounters wakeSig
+
+	// The opening of a batch (5.4): one at a time over both streams, with the file `opening` for the position of the one in hand.
+	openMu   sync.Mutex
+	ops      *openers
+	openFile *os.File
+
+	gateMu sync.Mutex
+	gateAt stamp
+
+	// paused is true while the log stream waits for disk, stopped while inserts keep failing, and the arrays below are the newest ts and the
+	// last insert of each stream (index 0 logs, 1 counters), for analytics_ingest_state.
+	paused, stopped    atomic.Bool
+	newest, lastInsert [2]atomic.Int64
+}

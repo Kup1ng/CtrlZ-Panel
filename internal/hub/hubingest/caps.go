@@ -1,0 +1,399 @@
+package hubingest
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/rand"
+	"encoding/binary"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// The numbers of 5.1 and 5.4 (D31, provisional until the load test of 11.6).
+const (
+	// TenantDayLogCost is the ceiling of LogRowCost of one (node, tenant, UTC day of ts); past it a row is refused.
+	TenantDayLogCost = 3_000_000
+	// TenantDayCounterRows is the counter and category rows of one (node, tenant, UTC day of bucket_start) before the split by client and
+	// profile stops: past it a row is folded.
+	TenantDayCounterRows = 1_000_000
+	// NodeDayCounterRows is the same for one node and one UTC day of the hub, over every tenant.
+	NodeDayCounterRows = 200_000_000
+	// DomainFirstCost is the cost of a (node, tenant, day) whose rows all take part in the domain rollup; DomainNextNames are the further
+	// distinct names that do. A udp row meets half of each, and a udp row adds a name only while the array holds fewer than DomainUDPNames.
+	DomainFirstCost = 300_000
+	DomainNextNames = 10_000
+	DomainUDPNames  = 5_000
+	// DomainArrays is the arrays one node may hold for one day: a key past it, or of a day older than yesterday, has none.
+	DomainArrays = 25
+	// NodeDayLogRows and NodeDayLogBytes are what one node may send in a UTC day of the hub; a tenth while the ClickHouse disk is low.
+	NodeDayLogRows  = 1_000_000_000
+	NodeDayLogBytes = 64 << 30
+
+	daySlots = 32 // ts spans 31 days, so a slot is free again by the time its day comes round
+	dayLen   = 86400
+	// domainSlots is 128 KiB of 64-bit hashes: 10,000 names fill it to under two thirds.
+	domainSlots = 16384
+)
+
+// slot is what one (node, tenant, day) has been charged: cost of log rows and count of counter rows.
+type slot struct{ log, ctr uint32 }
+
+type nodeCaps struct {
+	tenants map[uuid.UUID]*[daySlots]slot
+	// The three counts of the node's own UTC day of the hub (the intake's budget of 5.1 and the ceiling of the counter rows).
+	logRows, logBytes, ctrRows uint64
+}
+
+// caps holds the ceilings of 5.4: for each node a table of day slots for each tenant of the maps (256 bytes each: 32 slots of two
+// uint32), the day counts of the node, and the arrays of the domain rollup. It grows with the tenants, which no node can make, so it has
+// no full state; a slot is zeroed when its day begins, and a tenant that left the maps gives its row back.
+type caps struct {
+	mu    sync.Mutex
+	day   int64 // the UTC day of the hub the slots were last rolled for
+	nodes map[uuid.UUID]*nodeCaps
+	doms  map[domKey]*domArray
+	seed  uint64
+}
+
+type domKey struct {
+	node, tenant uuid.UUID
+	day          int64
+}
+
+func newCaps(now time.Time) *caps {
+	var s [8]byte
+	_, _ = rand.Read(s[:])
+	return &caps{day: now.Unix() / dayLen, nodes: map[uuid.UUID]*nodeCaps{}, doms: map[domKey]*domArray{}, seed: binary.LittleEndian.Uint64(s[:])}
+}
+
+func (c *caps) node(n uuid.UUID) *nodeCaps {
+	nc := c.nodes[n]
+	if nc == nil {
+		nc = &nodeCaps{tenants: map[uuid.UUID]*[daySlots]slot{}}
+		c.nodes[n] = nc
+	}
+	return nc
+}
+
+// roll moves to the hub's day: the slot of today is zeroed (it held the day 32 days ago), the node counts restart, and the domain arrays of a
+// day that is neither today nor yesterday are freed. The caller holds mu.
+func (c *caps) roll(now time.Time) {
+	day := now.Unix() / dayLen
+	if day == c.day {
+		return
+	}
+	// Every slot between the last roll and today is zeroed, so a hub that was down for several days frees what they held.
+	for d := max(c.day+1, day-daySlots+1); d <= day; d++ {
+		for _, nc := range c.nodes {
+			for _, t := range nc.tenants {
+				t[d%daySlots] = slot{}
+			}
+		}
+	}
+	for _, nc := range c.nodes {
+		nc.logRows, nc.logBytes, nc.ctrRows = 0, 0, 0
+	}
+	for k := range c.doms {
+		if k.day < day-1 {
+			delete(c.doms, k)
+		}
+	}
+	c.day = day
+}
+
+// Roll is roll under the lock; the writer calls it when it starts a piece.
+func (c *caps) Roll(now time.Time) {
+	c.mu.Lock()
+	c.roll(now)
+	c.mu.Unlock()
+}
+
+// Prune gives back the rows of tenants that left the maps.
+func (c *caps) Prune(tenants map[uuid.UUID]TenantInfo) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, nc := range c.nodes {
+		for t := range nc.tenants {
+			if _, ok := tenants[t]; !ok {
+				delete(nc.tenants, t)
+			}
+		}
+	}
+}
+
+func (nc *nodeCaps) slot(tenant uuid.UUID, day int64) *slot {
+	t := nc.tenants[tenant]
+	if t == nil {
+		t = new([daySlots]slot)
+		nc.tenants[tenant] = t
+	}
+	return &t[((day%daySlots)+daySlots)%daySlots]
+}
+
+// logCharge charges cost to the (node, tenant, day) key. It says the cost the key held before, and whether the row is refused because
+// the key was already at its ceiling (half of it for udp).
+func (c *caps) logCharge(node, tenant uuid.UUID, day int64, cost uint32, udp, low bool) (before uint32, refused bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.node(node).slot(tenant, day)
+	limit := uint32(TenantDayLogCost)
+	if udp {
+		limit /= 2
+	}
+	if low {
+		limit /= 10 // below 20 percent free every ceiling is a tenth (5.4)
+	}
+	if s.log >= limit {
+		return s.log, true
+	}
+	before = s.log
+	if s.log > ^uint32(0)-cost {
+		s.log = ^uint32(0)
+	} else {
+		s.log += cost
+	}
+	return before, false
+}
+
+// counterCharge counts one counter or category row against the two ceilings of 5.4 and says whether it is to be folded.
+func (c *caps) counterCharge(node, tenant uuid.UUID, day int64, low, foldAll bool) (fold bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	nc := c.node(node)
+	s := nc.slot(tenant, day)
+	tenantMax, nodeMax := uint32(TenantDayCounterRows), uint64(NodeDayCounterRows)
+	if low {
+		tenantMax, nodeMax = tenantMax/10, nodeMax/10
+	}
+	fold = foldAll || s.ctr >= tenantMax || nc.ctrRows >= nodeMax
+	if s.ctr < ^uint32(0) {
+		s.ctr++
+	}
+	nc.ctrRows++
+	return fold
+}
+
+// intakeBudget charges a log batch to the node's day (5.1): rows and sealed bytes, a tenth of the numbers while the disk is low. It
+// says whether the batch is over the budget; an over-budget batch charges nothing.
+func (c *caps) intakeBudget(node uuid.UUID, now time.Time, rows int, bytes int, low bool) (ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.roll(now)
+	nc := c.node(node)
+	maxRows, maxBytes := uint64(NodeDayLogRows), uint64(NodeDayLogBytes)
+	if low {
+		maxRows, maxBytes = maxRows/10, maxBytes/10
+	}
+	if nc.logRows+uint64(rows) > maxRows || nc.logBytes+uint64(bytes) > maxBytes {
+		return false
+	}
+	nc.logRows += uint64(rows)
+	nc.logBytes += uint64(bytes)
+	return true
+}
+
+// refund gives back what intakeBudget charged for a batch the WAL then refused, so a full disk does not spend a node's day.
+func (c *caps) refund(node uuid.UUID, rows, bytes int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	nc := c.node(node)
+	nc.logRows -= min(nc.logRows, uint64(rows))
+	nc.logBytes -= min(nc.logBytes, uint64(bytes))
+}
+
+// domArray is an open-addressing set of 64-bit name hashes, 128 KiB.
+type domArray struct {
+	set [domainSlots]uint64
+	n   int
+}
+
+func (a *domArray) has(h uint64) bool {
+	for i := h % domainSlots; ; i = (i + 1) % domainSlots {
+		switch a.set[i] {
+		case 0:
+			return false
+		case h:
+			return true
+		}
+	}
+}
+
+func (a *domArray) add(h uint64) {
+	i := h % domainSlots
+	for a.set[i] != 0 {
+		i = (i + 1) % domainSlots
+	}
+	a.set[i] = h
+	a.n++
+}
+
+// nameHash is FNV-1a mixed with the process's random seed: a hostile node cannot choose names that collide with a victim's.
+func (c *caps) nameHash(name string) uint64 {
+	h := uint64(14695981039346656037) ^ c.seed
+	for i := 0; i < len(name); i++ {
+		h = (h ^ uint64(name[i])) * 1099511628211
+	}
+	if h == 0 {
+		h = 1
+	}
+	return h
+}
+
+// inDomains decides the in_domains flag of a row whose key held `before` cost before it (5.4, Domain rollup). days is the key's day;
+// the arrays of the hub's today and yesterday only exist.
+func (c *caps) inDomains(node, tenant uuid.UUID, day int64, before uint32, name string, udp bool) bool {
+	first, names := uint32(DomainFirstCost), DomainNextNames
+	if udp {
+		first, names = first/2, DomainUDPNames
+	}
+	if before < first {
+		return true
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if day < c.day-1 || day > c.day {
+		return false
+	}
+	k := domKey{node, tenant, day}
+	arr := c.doms[k]
+	h := c.nameHash(name)
+	if arr == nil {
+		used := 0
+		for dk := range c.doms {
+			if dk.node == node && dk.day == day {
+				used++
+			}
+		}
+		if used >= DomainArrays {
+			return false // an array never starts again for this key
+		}
+		arr = new(domArray)
+		c.doms[k] = arr
+	}
+	if arr.has(h) {
+		return true
+	}
+	if arr.n < names {
+		arr.add(h)
+		return true
+	}
+	return false
+}
+
+// The caps.bin file (5.4): the day, and for each node its day counts and its non-empty tenant slots, so a key at its ceiling stays there
+// through a restart and every day change until its day leaves.
+const capsMagic = "CZCAP1\n"
+
+func (c *caps) save(path string, fsync bool) error {
+	c.mu.Lock()
+	var buf []byte
+	buf = append(buf, capsMagic...)
+	buf = binary.BigEndian.AppendUint64(buf, uint64(c.day))
+	buf = binary.BigEndian.AppendUint32(buf, uint32(len(c.nodes)))
+	for id, nc := range c.nodes {
+		buf = append(buf, id[:]...)
+		buf = binary.BigEndian.AppendUint64(buf, nc.logRows)
+		buf = binary.BigEndian.AppendUint64(buf, nc.logBytes)
+		buf = binary.BigEndian.AppendUint64(buf, nc.ctrRows)
+		var live []uuid.UUID
+		for t, slots := range nc.tenants {
+			for _, s := range slots {
+				if s != (slot{}) {
+					live = append(live, t)
+					break
+				}
+			}
+		}
+		buf = binary.BigEndian.AppendUint32(buf, uint32(len(live)))
+		for _, t := range live {
+			buf = append(buf, t[:]...)
+			for _, s := range nc.tenants[t] {
+				buf = binary.BigEndian.AppendUint32(buf, s.log)
+				buf = binary.BigEndian.AppendUint32(buf, s.ctr)
+			}
+		}
+	}
+	c.mu.Unlock()
+	return writeFileAtomic(path, buf, fsync)
+}
+
+var errCaps = errors.New("hubingest: caps.bin is not readable")
+
+// load reads caps.bin. A missing or damaged file starts from nothing: the ceilings are a bound and a restart that forgets a day's count
+// only lets one more day's worth through, which the intake budget and the WAL quota still bound.
+func (c *caps) load(path string, now time.Time) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	rd := bufio.NewReader(bytes.NewReader(raw))
+	magic := make([]byte, len(capsMagic))
+	if _, err := io.ReadFull(rd, magic); err != nil || string(magic) != capsMagic {
+		return errCaps
+	}
+	var u64 [8]byte
+	var u32 [4]byte
+	get64 := func() uint64 { _, _ = io.ReadFull(rd, u64[:]); return binary.BigEndian.Uint64(u64[:]) }
+	get32 := func() uint32 { _, _ = io.ReadFull(rd, u32[:]); return binary.BigEndian.Uint32(u32[:]) }
+	nodes := map[uuid.UUID]*nodeCaps{}
+	day := int64(get64())
+	nn := get32()
+	for i := uint32(0); i < nn; i++ {
+		var id uuid.UUID
+		if _, err := io.ReadFull(rd, id[:]); err != nil {
+			return errCaps
+		}
+		nc := &nodeCaps{tenants: map[uuid.UUID]*[daySlots]slot{}, logRows: get64(), logBytes: get64(), ctrRows: get64()}
+		nt := get32()
+		for j := uint32(0); j < nt; j++ {
+			var t uuid.UUID
+			if _, err := io.ReadFull(rd, t[:]); err != nil {
+				return errCaps
+			}
+			slots := new([daySlots]slot)
+			for k := range slots {
+				slots[k] = slot{log: get32(), ctr: get32()}
+			}
+			nc.tenants[t] = slots
+		}
+		nodes[id] = nc
+	}
+	if _, err := rd.ReadByte(); err != io.EOF {
+		return errCaps
+	}
+	c.mu.Lock()
+	c.nodes, c.day = nodes, day
+	c.roll(now) // a file from an earlier day is rolled forward: the node counts restart and the old slots go
+	c.mu.Unlock()
+	return nil
+}
+
+// writeFileAtomic writes a file by a temporary file in its own directory and a rename, so a reader (and a restart) sees the old file or
+// the new one whole.
+func writeFileAtomic(path string, data []byte, fsync bool) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(data)
+	if err == nil && fsync {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
+}
