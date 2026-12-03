@@ -70,7 +70,10 @@ export function PagedGrid<T extends object>({
     [columns],
   );
 
-  if (isPending) {
+  // Rows that are not there yet: the first answer, or a new search or filter whose placeholder (the last key's rows) is empty. Judging
+  // "empty" from that placeholder would state the old answer for the new query ("No user matches" for a digit removed, "Nothing recorded
+  // yet" after Show all actions) until the real answer lands (AD-r2-1). A failed first page stays the error, not a skeleton.
+  if (isPending || (isBusy && rows.length === 0 && !error)) {
     return (
       <div role="status" aria-busy="true" data-testid="grid-loading">
         <span className="sr-only">{c("loading")}</span>
