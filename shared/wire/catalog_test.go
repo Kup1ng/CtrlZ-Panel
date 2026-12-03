@@ -73,6 +73,13 @@ func TestValidateCatalogRefusals(t *testing.T) {
 		{"service twice", func(c *policyv1.CatalogRef) { c.Tables = append(c.Tables, c.Tables[1]) }, reason.BadSection, "kind 2"},
 		{"category twice", func(c *policyv1.CatalogRef) { c.Tables = append(c.Tables, c.Tables[2]) }, reason.BadSection, "kind 3"},
 		{"no-redirect twice", func(c *policyv1.CatalogRef) { c.Tables = append(c.Tables, c.Tables[3]) }, reason.BadSection, "kind 4"},
+		{"nil table", func(c *policyv1.CatalogRef) { c.Tables = append(c.Tables, nil) }, reason.BadSection, "empty table"},
+		{"nil location", func(c *policyv1.CatalogRef) { c.Locations = append(c.Locations, nil) }, reason.BadSection, "empty location"},
+		{"safe search to youtube strict", func(c *policyv1.CatalogRef) { c.Rewrites[0].Target = wireName(t, "restrict.youtube.com") }, reason.BadName, "other kind"},
+		{"safe search to youtube moderate", func(c *policyv1.CatalogRef) { c.Rewrites[0].Target = wireName(t, "restrictmoderate.youtube.com") }, reason.BadName, "other kind"},
+		{"youtube to google", func(c *policyv1.CatalogRef) { c.Rewrites[1].Target = wireName(t, "forcesafesearch.google.com") }, reason.BadName, "other kind"},
+		{"youtube to bing", func(c *policyv1.CatalogRef) { c.Rewrites[1].Target = wireName(t, "strict.bing.com") }, reason.BadName, "other kind"},
+		{"youtube to duckduckgo", func(c *policyv1.CatalogRef) { c.Rewrites[1].Target = wireName(t, "safe.duckduckgo.com") }, reason.BadName, "other kind"},
 		{"rewrite kind 0", func(c *policyv1.CatalogRef) { c.Rewrites[0].Kind = 0 }, reason.BadEnum, "rewrite kind 0"},
 		{"rewrite kind 3", func(c *policyv1.CatalogRef) { c.Rewrites[0].Kind = 3 }, reason.BadEnum, "rewrite kind 3"},
 		{"rewrite name empty", func(c *policyv1.CatalogRef) { c.Rewrites[0].Name = nil }, reason.BadName, "rewrite name"},
@@ -195,5 +202,22 @@ func TestCatalogRefRewritesRoundTrip(t *testing.T) {
 	}
 	if err := ValidateCatalog(&back); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Every target of RewriteTargets belongs to exactly one kind, and the two halves are the
+// whole list, so adding a sixth target is a decision about its kind.
+func TestRewriteTargetsOfPartitionTheClosedList(t *testing.T) {
+	var all []string
+	all = append(all, RewriteTargetsOf(policyv1.RewriteKind_REWRITE_KIND_SAFE_SEARCH)...)
+	all = append(all, RewriteTargetsOf(policyv1.RewriteKind_REWRITE_KIND_YOUTUBE)...)
+	if got, want := strings.Join(all, ","), strings.Join(RewriteTargets(), ","); got != want {
+		t.Errorf("the kinds hold %s, the list is %s", got, want)
+	}
+	if RewriteTargetsOf(0) != nil || RewriteTargetsOf(3) != nil {
+		t.Error("an unknown kind has targets")
+	}
+	if len(RewriteTargetsOf(policyv1.RewriteKind_REWRITE_KIND_SAFE_SEARCH)) != 3 {
+		t.Error("Safe Search has the three hosts of Google, Bing and DuckDuckGo")
 	}
 }

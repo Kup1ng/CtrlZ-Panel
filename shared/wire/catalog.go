@@ -34,6 +34,34 @@ func IsRewriteTarget(n names.Name) bool {
 	return false
 }
 
+// RewriteTargetsOf is the part of RewriteTargets that a rewrite of one kind may answer as:
+// the Safe Search hosts of Google, Bing and DuckDuckGo for SAFE_SEARCH, the two restricted
+// mode hosts of YouTube for YOUTUBE. The pairing is checked as well as the closed list, so
+// one edit error in rewrites.json (a Google name that points at YouTube's host, or the
+// reverse) is refused instead of breaking search or video for every household that has the
+// setting on. An unknown kind has none.
+func RewriteTargetsOf(kind policyv1.RewriteKind) []string {
+	all := RewriteTargets()
+	switch kind {
+	case policyv1.RewriteKind_REWRITE_KIND_SAFE_SEARCH:
+		return all[:3]
+	case policyv1.RewriteKind_REWRITE_KIND_YOUTUBE:
+		return all[3:]
+	}
+	return nil
+}
+
+// IsRewriteTargetOf reports whether n is one of RewriteTargetsOf(kind).
+func IsRewriteTargetOf(kind policyv1.RewriteKind, n names.Name) bool {
+	s := n.String()
+	for _, t := range RewriteTargetsOf(kind) {
+		if s == t {
+			return true
+		}
+	}
+	return false
+}
+
 // ValidateCatalog checks a CatalogRef (p6-catalog 4).
 //
 //   - key is 16 bytes and not all zero: an all-zero key is what an unset field looks like,
@@ -43,7 +71,7 @@ func IsRewriteTarget(n names.Name) bool {
 //     other three kinds are one table each of a version, so their wire_id is 0 and each
 //     kind appears once. No two filter tables have one wire_id.
 //   - a rewrite is of a known kind, its name is a canonical wire name that is not the root,
-//     its target is one of RewriteTargets, and no name is twice in one kind. There are at
+//     its target is one of RewriteTargetsOf its kind, and no name is twice in one kind. There are at
 //     most MaxCatalogRewrites.
 //   - a location has a wire_id of at most 0xFFFF that no other has, and a country of two
 //     letters or none.
@@ -62,6 +90,9 @@ func ValidateCatalog(c *policyv1.CatalogRef) error {
 	// shift into another kind's wire ids however large the enum grows.
 	seen := map[uint64]bool{}
 	for _, t := range c.Tables {
+		if t == nil {
+			return bad(reason.BadSection, w, "empty table")
+		}
 		if t.Kind < policyv1.TableKind_TABLE_KIND_FILTER || t.Kind > policyv1.TableKind_TABLE_KIND_NO_REDIRECT {
 			return bad(reason.BadEnum, w, "table kind %d", t.Kind)
 		}
@@ -105,6 +136,9 @@ func ValidateCatalog(c *policyv1.CatalogRef) error {
 		if err != nil || !bytes.Equal(t.Wire(), r.Target) || !IsRewriteTarget(t) {
 			return bad(reason.BadName, w, "rewrite target is not one of the closed list")
 		}
+		if !IsRewriteTargetOf(r.Kind, t) {
+			return bad(reason.BadName, w, "rewrite target belongs to the other kind")
+		}
 		k := string(rune(r.Kind)) + string(r.Name)
 		if rw[k] {
 			return bad(reason.BadSection, w, "duplicate rewrite name")
@@ -113,6 +147,9 @@ func ValidateCatalog(c *policyv1.CatalogRef) error {
 	}
 	locs := map[uint32]bool{}
 	for _, l := range c.Locations {
+		if l == nil {
+			return bad(reason.BadSection, w, "empty location")
+		}
 		if l.WireId > 0xFFFF || locs[l.WireId] {
 			return bad(reason.BadSection, w, "location wire_id %d", l.WireId)
 		}

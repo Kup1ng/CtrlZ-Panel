@@ -312,13 +312,21 @@ type CatalogSet struct {
 }
 
 // NewCatalogSet returns the set of c: its list is the one over c.NoRedirect, and none when
-// c has no such table.
+// c has no such table. A kind 4 table with no entry is refused: the real list has about
+// 129,000 rows, and an empty one means the builder fetched nothing, not that no name is
+// Iranian. Taken as a list it would answer "never proxied" for .ir and nothing else, so
+// every Redirect to Digikala or Snapp would be proxied on every node; refused, the node
+// keeps the set it has, and a node with none falls back to the nil list, which fails
+// closed (D42).
 func NewCatalogSet(c *Catalog) (*CatalogSet, error) {
 	if c == nil {
 		return nil, errors.New("policy: no catalog")
 	}
 	cs := &CatalogSet{Cat: c, Version: c.Version}
 	if c.NoRedirect != nil {
+		if c.NoRedirect.Count() == 0 {
+			return nil, errors.New("policy: the never-proxied table has no entry")
+		}
 		l, err := noredirect.FromTable(c.NoRedirect)
 		if err != nil {
 			return nil, err

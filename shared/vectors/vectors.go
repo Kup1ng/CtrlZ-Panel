@@ -171,6 +171,8 @@ func runGroup(t *testing.T, g *GroupFile, h Harness) {
 		runPairTableValidateGroup(t, g)
 	case g.Group == "catalog-ref" || g.Group == "rewrites":
 		runCatalogGroup(t, g)
+	case g.Group == "categories":
+		runCategoriesGroup(t, g)
 	case g.Group == "telemetry-validate":
 		runTelemetryValidateGroup(t, g)
 	case g.Group == "pair-table-apply":

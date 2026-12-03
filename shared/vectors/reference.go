@@ -7,6 +7,7 @@ import (
 	"strconv"
 
 	"github.com/Kup1ng/CtrlZ-Shared/names"
+	"github.com/Kup1ng/CtrlZ-Shared/noredirect"
 	"github.com/Kup1ng/CtrlZ-Shared/policy"
 	"github.com/Kup1ng/CtrlZ-Shared/sysnames"
 )
@@ -124,6 +125,13 @@ func (fx *Fixture) Env() (policy.Env, []names.Name, error) {
 	// The list is the one a node builds: the kind 4 table through noredirect.FromTable, in the
 	// CatalogSet whose NeverProxied the node passes (D42).
 	set, err := policy.NewCatalogSet(fx.Catalog)
+	if fx.Catalog.NoRedirect != nil && fx.Catalog.NoRedirect.Count() == 0 {
+		// A fixture with no never-proxied row is a catalogue whose only Iranian names are the
+		// two top-level domains. NewCatalogSet refuses an empty table, because a node must
+		// never take one for the real list, so the fixture's set is made by hand: the
+		// evaluator still gets a list, and it is one with no entry.
+		set, err = &policy.CatalogSet{Cat: fx.Catalog, NoRedirect: noredirect.Entries{}, Version: fx.Catalog.Version}, nil
+	}
 	if err != nil {
 		return policy.Env{}, nil, err
 	}

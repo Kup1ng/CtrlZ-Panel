@@ -133,6 +133,7 @@ var escapeImports = map[string]string{
 var moduleStdSafe = map[string]string{
 	"bufio":           "buffered I/O",
 	"bytes":           "bytes",
+	"container/heap":  "the heap order of the streaming merge of the global table (shared/gtable), over a slice in memory",
 	"container/list":  "a list",
 	"context":         "deadlines and cancellation",
 	"crypto/aes":      "AES for the key ring",

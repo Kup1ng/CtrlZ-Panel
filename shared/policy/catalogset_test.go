@@ -120,3 +120,23 @@ func TestNoRedirectDepthDoesNotWidenTheQueryWalk(t *testing.T) {
 		t.Errorf("MaxDepth %d, the service table's is %d", c.MaxDepth, svc.MaxLabels())
 	}
 }
+
+// An empty never-proxied table is a builder that fetched nothing. Taken as the list it
+// would say that no name but .ir is Iranian, and every Redirect would then be proxied.
+func TestNewCatalogSetRefusesAnEmptyNeverProxiedTable(t *testing.T) {
+	d, err := (&gtable.Builder{Kind: gtable.KindNoRedirect, CatalogVersion: 12, Key: setKey}).Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb, err := gtable.Open(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := NewCatalog(nil, nil, nil, tb, Rewrite{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set, err := NewCatalogSet(c); err == nil || set != nil {
+		t.Errorf("an empty never-proxied table made a set: %v, %v", set, err)
+	}
+}

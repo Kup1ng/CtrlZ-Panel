@@ -17,6 +17,10 @@ shared/blob/options.go::Options.Effective
 shared/blob/options.go::Options.Marshal
 shared/blob/options.go::ParseOptions
 shared/gtable/gtable.go::Table.Key
+shared/gtable/gtable.go::putHeader
+shared/gtable/stream.go::WriteCategories
+shared/gtable/stream.go::WriteKeys
+shared/gtable/stream.go::sink.header
 shared/identity/identity.go::ClientHash
 shared/identity/identity.go::RIDHash
 shared/identity/identity.go::TokenHash

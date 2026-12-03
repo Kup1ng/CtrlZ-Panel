@@ -220,18 +220,22 @@ decides otherwise, and each is covered by a vector or a test.
   wants wire_id 0 and one table for each of kinds 2 to 4, a size from 1 to
   `wire.MaxTableBlob` (512 MiB) and a key that is not all zero, and holds a rewrite
   to canonical lower-case wire names, no name twice in one kind and a target in
-  `wire.RewriteTargets()` (a function, so the list cannot be changed). It does
-  not pair a kind with its targets: a YouTube row to a Google target is
-  accepted, as the spec says only "one of the closed list".
+  `wire.RewriteTargets()` (a function, so the list cannot be changed) that
+  belongs to its kind (`wire.RewriteTargetsOf`: Google, Bing and DuckDuckGo for
+  Safe Search, the two YouTube hosts for YouTube). A nil table or location is
+  refused, not a panic.
   `gtable.WriteKeys` and `WriteCategories` write the bytes `Builder.Build`
   writes (the tests compare them on random inputs and a fuzz target does for
-  kinds 1 and 4); `WriteCategories` refuses an input built for another version or
+  kinds 1, 3 and 4); `WriteCategories` refuses an input built for another version or
   key. `Table.KeyAt(i)` returns `(key, ok)`. `noredirect.FromTable` refuses a
   table of another kind and returns `(List, error)`. `policy.NewCatalog` takes the
   no-redirect table as its fourth argument and holds it to the one key and version
-  (its depth does not widen `MaxDepth`); `policy.NewCatalogSet(c)` builds the set.
+  (its depth does not widen `MaxDepth`); `policy.NewCatalogSet(c)` builds the set and
+  refuses a never-proxied table with no entry, which would answer "not Iranian" for
+  every name.
   `route.ServiceTag` and `ParseServiceTag` are `geosite:svc-<wire>`, a positive
-  uint32 in canonical decimal. Vector groups `catalog-ref` and `rewrites` are new,
+  uint32 in canonical decimal. Vector groups `catalog-ref`, `rewrites` and `categories` (the merge of a category
+  table against a brute-force map) are new,
   `gtable`, `no-redirect` and `route` grew, and `Fixture.NoRedirectTable` is the
   kind 4 table of a fixture, which the reference harness judges D42 through.
 

@@ -435,3 +435,80 @@ func FuzzWriteKeysIsBuild(f *testing.F) {
 		}
 	})
 }
+
+// FuzzWriteCategoriesIsBuild holds the merge to Builder.Build on inputs a fuzzer picks. A
+// line of the input is "<slot><name>": the slot byte picks one of four sources (two
+// filters with masks 1 and 2, two services with categories 101 and 107, so a name can sit
+// in several and the OR and the lowest-category rules both run), and an odd second byte
+// makes a filter entry an exact one. This is the code with the offset folding and the heap
+// merge, so it is the writer a fixed-seed property test guards least.
+func FuzzWriteCategoriesIsBuild(f *testing.F) {
+	f.Add([]byte("0a.example.com\n1a.example.com\n2a.example.com\n3a.example.com\n"))
+	f.Add([]byte("0\x01x.example.net\n1b.example.net\n3b.example.net\n2b.example.net\n"))
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		type src struct {
+			fe   []Entry
+			keys []uint64
+			ml   int
+		}
+		var srcs [4]src
+		var entries []Entry
+		for _, line := range strings.Split(string(raw), "\n") {
+			if len(line) < 2 {
+				continue
+			}
+			slot, exact, text := int(line[0])&3, line[1]&1 == 1, line[2:]
+			if slot >= 2 {
+				exact, text = false, line[1:]
+			}
+			if slot < 2 && len(line) < 3 {
+				continue
+			}
+			n, err := names.FromString(text)
+			if err != nil || n.IsRoot() {
+				continue
+			}
+			wire := append([]byte(nil), n.Wire()...)
+			s := &srcs[slot]
+			if slot < 2 {
+				mask := uint32(1) << uint(slot)
+				s.fe = append(s.fe, Entry{Name: wire, Exact: exact})
+				entries = append(entries, Entry{Name: wire, Exact: exact, Mask: mask})
+				continue
+			}
+			cat := []uint8{101, 107}[slot-2]
+			s.keys = append(s.keys, keyOf(wire, false))
+			s.ml = max(s.ml, n.Labels())
+			entries = append(entries, Entry{Name: wire, SvcCat: cat})
+		}
+		var inputs []CategoryInput
+		for slot, s := range srcs {
+			switch {
+			case slot < 2 && len(s.fe) > 0:
+				data, err := (&Builder{Kind: KindFilter, CatalogVersion: 9, Key: testKey, Entries: s.fe}).Build()
+				if err != nil {
+					t.Fatal(err)
+				}
+				tb, err := Open(data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				inputs = append(inputs, CategoryInput{Filter: tb, Mask: 1 << uint(slot)})
+			case slot >= 2 && len(s.keys) > 0:
+				inputs = append(inputs, CategoryInput{Keys: sortedUnique(s.keys), MaxLabels: s.ml, SvcCat: []uint8{101, 107}[slot-2]})
+			}
+		}
+		want, err := (&Builder{Kind: KindCategory, CatalogVersion: 9, Key: testKey, Entries: entries}).Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got bytes.Buffer
+		if err := WriteCategories(&got, 9, testKey, inputs); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got.Bytes(), want) {
+			t.Fatal("WriteCategories differs from Build")
+		}
+	})
+}

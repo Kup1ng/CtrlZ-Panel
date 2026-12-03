@@ -29,7 +29,9 @@ var requiredGroups = map[string]int{
 	// P4b B1 (SC 14, p4b-proxy 7.2, 7.3): the Xray allow-list and the share link converter.
 	"xray": 145, "sharelink": 46, "grants": 39,
 	// P6 C0 (p6-catalog 4, 17.3): the CatalogRef a node accepts, and its rewrites.
-	"catalog-ref": 33, "rewrites": 22,
+	"catalog-ref": 33, "rewrites": 27,
+	// P6 C0 (p6-catalog 17.3): the merge of a category table against a brute-force map.
+	"categories": 17,
 }
 
 // extraGroups are groups the module has that section 15 does not list by name:
@@ -92,8 +94,8 @@ func TestGroupFilesAreTheListedOnes(t *testing.T) {
 	if len(unlisted) > 0 {
 		t.Errorf("vector groups not in requiredGroups or extraGroups: %s", strings.Join(unlisted, ", "))
 	}
-	if len(requiredGroups) != 35 {
-		t.Errorf("the written groups are 35 (section 15, the no-redirect group of P2, pair-table-apply, xray, sharelink and grants of P4b, catalog-ref and rewrites of P6); the list has %d", len(requiredGroups))
+	if len(requiredGroups) != 36 {
+		t.Errorf("the written groups are 36 (section 15, the no-redirect group of P2, pair-table-apply, xray, sharelink and grants of P4b, catalog-ref, rewrites and categories of P6); the list has %d", len(requiredGroups))
 	}
 	for n := range requiredGroups {
 		if _, dup := extraGroups[n]; dup {
@@ -112,7 +114,7 @@ func TestNegativeTextVectorsNameTheirCause(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if g.Fixture != "" || name == "blob" || name == "gtable" || name == "quarantine" || name == "grants" || name == "zone-answer" || name == "zone-failover" || name == "pair-table-validate" || name == "pair-table-apply" || name == "telemetry-validate" || name == "catalog-ref" || name == "rewrites" {
+		if g.Fixture != "" || name == "blob" || name == "gtable" || name == "quarantine" || name == "grants" || name == "zone-answer" || name == "zone-failover" || name == "pair-table-validate" || name == "pair-table-apply" || name == "telemetry-validate" || name == "catalog-ref" || name == "rewrites" || name == "categories" {
 			continue
 		}
 		var cases []TextCase
