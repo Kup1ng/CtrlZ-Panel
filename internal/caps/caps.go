@@ -228,6 +228,8 @@ func Bounds() []Bound {
 		{"MaxLogoBytes", "size of one uploaded logo, judged on the bytes in hand by assets.Normalize before anything is stored"},
 		{"MaxLogoSide", "width and height a logo header may name, judged on the bytes in hand by assets.Normalize before a pixel is decoded"},
 		{"MaxJPEGScans", "start-of-scan markers a logo JPEG may hold, counted on the bytes in hand by assets.Normalize before the decode"},
+		{"MaxNodeConfig", "size of one NodeConfig message the hub builds for one node, checked on the bytes in hand before the message is sent (hubctl.ConfigBuilder.Build); nothing shared that racing actors could spend"},
+		{"MaxNewUnblock", "most unread unblock requests one account holds (D31), the size of a list and not an amount that is owed or charged: the count and the INSERT are one statement but run under Read Committed with no lock (the hub role cannot take the quota lock), so requests in flight at the same moment can each pass the count; the excess is at most the requests the hub handles at once, which its per-Endpoint limit and the 90-day sweep keep small, and nobody is refused below the bound"},
 		{"maxProofMembers", "how many top-level members of one request body the proof reader looks at: in process, one request, nothing shared that racing actors could spend"},
 		{"MaxOTPUnitsFA", "length of one OTP template body in billed units, checked on the value in hand (sms.CheckBodyLength)"},
 		{"MaxOTPUnitsEN", "length of one OTP template body in billed units, checked on the value in hand (sms.CheckBodyLength)"},

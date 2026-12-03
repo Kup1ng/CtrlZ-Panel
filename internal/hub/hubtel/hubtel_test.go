@@ -243,6 +243,10 @@ func (h skewHarness) queued() (raises, resolves []alertReq) {
 	for {
 		select {
 		case a := <-h.w.tel.alerts:
+			// The first Heartbeat of a node also ends each P4b kind once (p4b_test.go counts those); these tests are about the clock.
+			if a.resolve && store.HubAlertIsNodeKind(a.kind) {
+				continue
+			}
 			if a.resolve {
 				resolves = append(resolves, a)
 			} else {
@@ -808,6 +812,10 @@ func TestOutdatedNodeWhileFreeDNSIsOnRaisesOnceAndEndsAtTheNewVersion(t *testing
 		for {
 			select {
 			case a := <-w.tel.alerts:
+				// The first Heartbeat of a node also ends each P4b kind once (p4b_test.go counts those); this test is about the version.
+				if a.resolve && store.HubAlertIsNodeKind(a.kind) {
+					continue
+				}
 				if a.resolve {
 					resolves = append(resolves, a)
 				} else {

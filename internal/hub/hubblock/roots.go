@@ -37,29 +37,38 @@ type Roots struct {
 	Store RootStore
 	Now   func() time.Time
 	Log   *slog.Logger
+	// Every is the gap between passes; zero means PassEvery. A test shortens it.
+	Every time.Duration
 }
 
 // Start is the pass at the hub's start: every row is compared with the root this key gives its account, and a row of another key
-// (a rotated block_root_key, 10.3) is issued again, so the next epoch finds a root that chains. A row that fails is left and tried
-// by the pass of 5 s only when it is empty; one that failed here is tried again at the next start, which a rotation always is.
-func (r *Roots) Start(ctx context.Context) {
+// (a rotated block_root_key, 10.3) is issued again, so the next epoch finds a root that chains. It reports whether every row now
+// holds the root of the present key. Run repeats it on the 5 s pass until it has said yes once, because Pass looks at empty rows
+// only, and a row of the old key that failed here would otherwise wait for the next restart while every node asks for an
+// intermediate it cannot be given (B7-r1-3, B7-r1-7). A repeat costs one read of the table and a write only for a row still wrong.
+func (r *Roots) Start(ctx context.Context) (complete bool) {
 	defer safego.Keep(r.Log, unitRoots)
 	rows, err := r.Store.HubBlockRoots(ctx)
 	if err != nil {
 		r.warn(stepReadAtStart)
-		return
+		return false
 	}
+	complete = true
 	for _, row := range rows {
 		want, err := r.Auth.RootSPKI(row.Tenant)
 		if err != nil {
 			r.warn(stepDerive)
+			complete = false
 			continue
 		}
 		if bytes.Equal(row.SPKI, want) {
 			continue
 		}
-		r.issue(ctx, row.Tenant)
+		if !r.issue(ctx, row.Tenant) {
+			complete = false
+		}
 	}
+	return complete
 }
 
 // Pass gives every empty row its certificate. It reads through the partial index of the empty rows, so its cost follows the
@@ -79,30 +88,39 @@ func (r *Roots) Pass(ctx context.Context) {
 	}
 }
 
-// Run is Start and then Pass every PassEvery until ctx ends.
+// Run is Start and then Pass every PassEvery until ctx ends. A Start that did not complete is run again before each Pass.
 func (r *Roots) Run(ctx context.Context) {
-	r.Start(ctx)
-	t := time.NewTicker(PassEvery)
+	synced := r.Start(ctx)
+	every := r.Every
+	if every <= 0 {
+		every = PassEvery
+	}
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			if !synced {
+				synced = r.Start(ctx)
+			}
 			r.Pass(ctx)
 		}
 	}
 }
 
-func (r *Roots) issue(ctx context.Context, tenant uuid.UUID) {
+func (r *Roots) issue(ctx context.Context, tenant uuid.UUID) bool {
 	root, err := r.Auth.IssueRoot(tenant, r.Now())
 	if err != nil {
 		r.warn(stepIssue)
-		return
+		return false
 	}
 	if _, err := r.Store.HubBlockRootSet(ctx, tenant, root.DER, root.SPKI, root.NotBefore, root.NotAfter); err != nil {
 		r.warn(stepWrite)
+		return false
 	}
+	return true
 }
 
 // step names where a pass failed: a closed value, so a log line can carry it, and the one place the text is.

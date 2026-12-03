@@ -2,6 +2,7 @@ package batchjobs
 
 import (
 	"context"
+	"errors"
 
 	"github.com/google/uuid"
 
@@ -17,6 +18,10 @@ const locFlagBatch = 100
 // work, not before: the judgement is a function of the state, so a crash between the two costs a repeat and loses nothing. A profile
 // that is gone, or that belongs to another tenant, matches no row of the statements, which are bounded by the tenant of the
 // transaction. It returns how many rows it worked.
+//
+// A row is worked on its own: one whose transaction fails is skipped and kept for the next poll, and the rows of every other tenant
+// are still worked and deleted in this pass. The errors are joined and returned at the end, so the loop logs them, and a pass that had a failure
+// stops there rather than reading the same failing page again.
 func (r *Runner) DrainLocationFlags(ctx context.Context) (int, error) {
 	done := 0
 	for {
@@ -28,6 +33,7 @@ func (r *Runner) DrainLocationFlags(ctx context.Context) (int, error) {
 			return done, err
 		}
 		var worked []uuid.UUID
+		var failed error
 		for _, row := range rows {
 			err := r.cfg.Store.WithTenant(ctx, row.Tenant, store.TxOpts{}, func(tx store.Tx) error {
 				snap, err := locations.Store{}.Snapshot(tx)
@@ -37,14 +43,21 @@ func (r *Runner) DrainLocationFlags(ctx context.Context) (int, error) {
 				return locations.RecomputeMany(tx, snap, row.Profiles)
 			})
 			if err != nil {
-				return done, err
+				if ctx.Err() != nil {
+					break
+				}
+				failed = errors.Join(failed, err)
+				continue
 			}
 			worked = append(worked, row.ID)
 		}
 		if err := r.cfg.Store.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.LocFlagOutboxDelete(worked) }); err != nil {
-			return done, err
+			return done, errors.Join(failed, err)
 		}
 		done += len(worked)
+		if failed != nil || ctx.Err() != nil {
+			return done, errors.Join(failed, ctx.Err())
+		}
 		if len(rows) < locFlagBatch {
 			return done, nil
 		}

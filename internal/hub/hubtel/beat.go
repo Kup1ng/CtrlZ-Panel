@@ -352,7 +352,7 @@ func (t *Telemetry) outdated(node uuid.UUID, h *hubv1.Heartbeat) {
 	}
 	// Bad before the raise, as skew does: the writer may fail the insert before this goroutine runs again.
 	t.outdatedOpen.Bad(key)
-	if !t.raise("warning", store.HubAlertNodeOutdatedFree, map[string]string{"key": key, "node_id": key}, func() { t.outdatedOpen.Good(key) }) {
-		t.outdatedOpen.Good(key)
+	if !t.raise("warning", store.HubAlertNodeOutdatedFree, map[string]string{"key": key, "node_id": key}, func() { t.outdatedOpen.NotRaised(key) }) {
+		t.outdatedOpen.NotRaised(key)
 	}
 }

@@ -38,7 +38,7 @@ func (b *BlockKeySender) Present(tenant uuid.UUID, spki []byte) bool {
 var errNoStream = errors.New("hubctl: no usable stream for the node")
 
 // Send builds and queues the bundle. The caller has judged the pair rule and read the root; here the node's own standing is judged
-// again from the gated read (G2: active, and the key of the stream is the row's), so a node revoked a moment ago gets nothing.
+// again from a fresh read (G2: active, and the key of the stream is the row's), so a node revoked a moment ago gets nothing.
 func (b *BlockKeySender) Send(ctx context.Context, node, tenant uuid.UUID, rootDER []byte) error {
 	s := b.Server
 	if s == nil {
@@ -51,6 +51,12 @@ func (b *BlockKeySender) Send(ctx context.Context, node, tenant uuid.UUID, rootD
 		return errNoStream
 	}
 	now := b.Now()
+	// The cached read of the last 5 s would still call a node active for up to that long after its revocation committed, and an
+	// intermediate is the one thing a revoked node must not be given. The entry is dropped so the read is of the database; the request
+	// is limited per node and Endpoint before it gets here, so this costs one read for each answer and no more.
+	s.mu.Lock()
+	s.gate[node] = nil // gatedRead reads again for a nil entry
+	s.mu.Unlock()
 	r, err := s.gatedRead(ctx, node, now)
 	if err != nil {
 		return err

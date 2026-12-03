@@ -25,15 +25,21 @@ const (
 	ConfigStateEvery = 30 * time.Second
 )
 
-// nodeKinds are the kinds the Heartbeat decides, with the severity each is raised at. proxy_unreachable is not here: the prober
-// decides it (9.2), from the hub's own view and the nodes' PeerProbes together.
-var nodeKinds = []struct {
+// nodeKind is one kind the Heartbeat decides and the severity it is raised at.
+type nodeKind struct {
 	kind store.HubAlertKind
 	sev  string
-}{
-	{store.HubAlertNFTFailed, "critical"}, {store.HubAlertXrayDown, "critical"}, {store.HubAlertBlockKeyMissing, "warning"},
-	{store.HubAlertGrantsFull, "warning"}, {store.HubAlertXrayStuck, "warning"}, {store.HubAlertLocationDown, "warning"},
-	{store.HubAlertXrayUpgradeBlocked, "warning"},
+}
+
+// nodeKinds are the kinds the Heartbeat decides, with the severity each is raised at. proxy_unreachable is not here: the prober
+// decides it (9.2), from the hub's own view and the nodes' PeerProbes together. A function and not a variable: the list is
+// fixed, and a package-level slice could be changed by anyone.
+func nodeKinds() []nodeKind {
+	return []nodeKind{
+		{store.HubAlertNFTFailed, "critical"}, {store.HubAlertXrayDown, "critical"}, {store.HubAlertBlockKeyMissing, "warning"},
+		{store.HubAlertGrantsFull, "warning"}, {store.HubAlertXrayStuck, "warning"}, {store.HubAlertLocationDown, "warning"},
+		{store.HubAlertXrayUpgradeBlocked, "warning"},
+	}
 }
 
 // faultKind is the alert kind of a Heartbeat fault: its name.
@@ -75,7 +81,7 @@ type p4bState struct {
 func newP4bState(t *Telemetry) *p4bState {
 	s := &p4bState{open: map[store.HubAlertKind]*hubalert.Open{}, down: map[uuid.UUID]map[uint32]time.Time{},
 		pending: map[uuid.UUID]*pendingStates{}, written: map[uuid.UUID]stateWritten{}}
-	for _, k := range nodeKinds {
+	for _, k := range nodeKinds() {
 		s.open[k.kind] = hubalert.NewOpen(k.kind, t.Resolve, t.cfg.Now)
 	}
 	return s
@@ -132,14 +138,16 @@ func (t *Telemetry) p4bBeat(node uuid.UUID, h *hubv1.Heartbeat) {
 		}
 	}
 	t.mu.Unlock()
-	for _, k := range nodeKinds {
+	for _, k := range nodeKinds() {
 		t.nodeCond(node, k.kind, k.sev, holds[k.kind])
 	}
 	t.queueStates(node, h)
 }
 
 // nodeCond is one condition of one node: raise when it appears, end when it is gone. Bad comes before the raise, as skew does: the
-// writer may fail the insert before this goroutine runs again, and its note must find the state to clear.
+// writer may fail the insert before this goroutine runs again, and its note must find the state to clear. A raise that did not
+// happen is undone with NotRaised and not Good: Good would ask for a resolution, and when that is refused too it marks the alert raised
+// with no row behind it, which silences the fault for as long as it lasts.
 func (t *Telemetry) nodeCond(node uuid.UUID, kind store.HubAlertKind, sev string, holds bool) {
 	o := t.p4b.open[kind]
 	key := node.String()
@@ -151,8 +159,8 @@ func (t *Telemetry) nodeCond(node uuid.UUID, kind store.HubAlertKind, sev string
 		return
 	}
 	o.Bad(key)
-	if !t.raise(sev, kind, map[string]string{"key": key, "node_id": key}, func() { o.Good(key) }) {
-		o.Good(key)
+	if !t.raise(sev, kind, map[string]string{"key": key, "node_id": key}, func() { o.NotRaised(key) }) {
+		o.NotRaised(key)
 	}
 }
 

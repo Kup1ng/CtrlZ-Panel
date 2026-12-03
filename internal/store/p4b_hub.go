@@ -282,12 +282,13 @@ const MaxNewUnblock = 1000
 
 // The tenant column is named by INSERT alone: the hub holds SELECT on four columns of this table and none of them is tenant_id, and
 // the policy that bounds every row to the tenant of the transaction does the rest (3.2 item 9). The foreign keys make a profile or an
-// Endpoint of another account a refusal of the insert.
+// Endpoint of another account a refusal of the insert. RETURNING names endpoint_id and not id: PostgreSQL asks for SELECT on every
+// column RETURNING reads, and id is not one of the four columns the hub may read, so RETURNING id is a 42501 for this role.
 const qHubUnblockInsert = `INSERT INTO ctrlz.unblock_requests (tenant_id, profile_id, endpoint_id, qname, message)
 SELECT $1, $2, $3, $4, NULLIF($5, '')
 WHERE NOT EXISTS (SELECT 1 FROM ctrlz.unblock_requests WHERE endpoint_id = $3 AND qname = $4 AND status IN ('new', 'read'))
   AND (SELECT pg_catalog.count(*) FROM ctrlz.unblock_requests WHERE status = 'new') < $6
-RETURNING id`
+RETURNING endpoint_id`
 
 const qHubUnblockCapped = `SELECT (SELECT pg_catalog.count(*) FROM ctrlz.unblock_requests WHERE status = 'new') >= $1`
 

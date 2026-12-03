@@ -340,6 +340,9 @@ var netCutAllowed = map[string]string{
 	"internal/authtest/oracle/oracle.go#Observe":                 "reduces a RESPONSE the harness received to its parts; no client address is in it",
 	"internal/app/app.go#Run":                                    "hands the server's OWN listen address to the Ready hook of a test; it is not a client",
 
+	// The block page authority (P4b B7): the name constraint of an intermediate excludes every address, which is a mask of zero bits.
+	"internal/hub/hubblock/authority.go#(Authority).IssueIntermediate": "writes the X.509 name constraint of an intermediate that excludes every IPv4 and IPv6 address (a mask of zero bits, so the certificate can sign no address); it names no client address, keys no bucket and keeps nothing",
+
 	// The hub's node port (P4 W3): the limits of p4-nodes 5.1 and 5.7 count on a source network, which the budget registry
 	// does not model (a hub limiter is in-memory and bounds memory, not an abuse budget of a person), and the hub's
 	// own certificates carry addresses and masks. Each function is listed with what it does.

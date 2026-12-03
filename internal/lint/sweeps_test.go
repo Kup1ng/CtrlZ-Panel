@@ -108,7 +108,7 @@ var sweepNotASweep = map[string]string{
 	"qLocFlagFolders":                   "the location flags of one profile of one tenant (6.3): flips the column of the folders whose flag differs from their target, picked once by the ordered locking subselect; the profile bounds it",
 	"qLocFlagDefault":                   "the location flag of the one options row of one profile of one tenant (6.3), keyed by its whole primary key",
 	"qLocFlagService":                   "the location flag of one service of one profile of one tenant (6.3), keyed by its whole primary key",
-	"qLocFlagOutboxDelete":              "deletes the location_flags rows the pass just worked, named by the ids it read (at most 100), picked once by the ordered locking subselect",
+	"qLocFlagOutboxDelete":              "deletes the location_flags rows the pass just worked, named by the ids it read (at most 100), in one DELETE by id (the worker holds no UPDATE, so no locking subselect), sorted by the caller of the statement",
 	"qAlertsCloseForNode":               "closes the open alerts of one node that the admin route revokes or removes, picked once by the ordered locking subselect; the node bounds it (at most one row of each of eight kinds)",
 	"qProfilesBumpVersion":              "steps the version of the (at most 50) profiles one batch of the expired-rule purge names, picked once by the ordered locking subselect; the batch bounds it",
 	"qConfigLogDelete":                  "keyed by its primary key seq, which this table has in place of id: one row, named by the statement's own parameter, in a batch the caller bounds",

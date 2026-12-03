@@ -56,6 +56,7 @@ internal/endpoints
 internal/httpx
 internal/hub
 internal/hub/hubalert
+internal/hub/hubblock
 internal/hub/hubctl
 internal/hub/hubenroll
 internal/hub/hubfail

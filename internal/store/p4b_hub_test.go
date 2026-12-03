@@ -227,3 +227,96 @@ func TestBlockRootEnsureIsTheTenantsOwnRow(t *testing.T) {
 		t.Errorf("tenant A has %d rows and tenant B %d after A's calls, want 1 and 0", a, b)
 	}
 }
+
+// HubUnblockAdd runs as ctrlz_hub, which may read four columns of unblock_requests (id is not one of them): a RETURNING id is
+// refused with 42501 for that role, so no request was ever filed (B7-r1-1). It also covers the duplicate, the cap and both tenants.
+func TestHubFilesUnblockRequestsWithinItsReadableColumns(t *testing.T) {
+	f := newFixture(t)
+	hub := f.db.Store(f.ctx, t, store.RoleHub)
+	in := func(profile, endpoint uuid.UUID, name string) store.HubUnblock {
+		return store.HubUnblock{Profile: profile, Endpoint: endpoint, QName: name, Message: "please"}
+	}
+	out, err := hub.HubUnblockAdd(f.ctx, f.A.Tenant, in(f.A.Profile, f.A.Endpoint, "new.example.test"))
+	if err != nil || out != store.UnblockAdded {
+		t.Fatalf("a new request: %v (%v), want added", out, err)
+	}
+	var n int
+	if err := f.db.Scan(f.ctx, `SELECT count(*) FROM ctrlz.unblock_requests WHERE tenant_id = $1 AND qname = 'new.example.test' AND message = 'please'`, []any{f.A.Tenant}, &n); err != nil || n != 1 {
+		t.Fatalf("the row is not there: %d (%v)", n, err)
+	}
+	// The same (Endpoint, name) again while it is new, and again once read.
+	if out, err := hub.HubUnblockAdd(f.ctx, f.A.Tenant, in(f.A.Profile, f.A.Endpoint, "new.example.test")); err != nil || out != store.UnblockDuplicate {
+		t.Errorf("an equal request: %v (%v), want duplicate", out, err)
+	}
+	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.unblock_requests SET status = 'read' WHERE tenant_id = $1 AND qname = 'new.example.test'`, f.A.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := hub.HubUnblockAdd(f.ctx, f.A.Tenant, in(f.A.Profile, f.A.Endpoint, "new.example.test")); err != nil || out != store.UnblockDuplicate {
+		t.Errorf("an equal request that was read: %v (%v), want duplicate", out, err)
+	}
+	// A request naming an Endpoint of another account is a refusal of the foreign key, and writes nothing.
+	if _, err := hub.HubUnblockAdd(f.ctx, f.A.Tenant, in(f.A.Profile, f.B.Endpoint, "other.example.test")); err == nil {
+		t.Errorf("an Endpoint of tenant B was filed under tenant A")
+	}
+	// The cap: A holds 1000 new rows, B holds one.
+	if err := f.db.Exec(f.ctx, `INSERT INTO ctrlz.unblock_requests (tenant_id, profile_id, endpoint_id, qname)
+		SELECT $1, $2, $3, 'cap' || g || '.example.test' FROM generate_series(1, $4::int) g`, f.A.Tenant, f.A.Profile, f.A.Endpoint, store.MaxNewUnblock); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := hub.HubUnblockAdd(f.ctx, f.A.Tenant, in(f.A.Profile, f.A.Endpoint, "over.example.test")); err != nil || out != store.UnblockOverCap {
+		t.Errorf("a request over the cap: %v (%v), want over cap", out, err)
+	}
+	if out, err := hub.HubUnblockAdd(f.ctx, f.B.Tenant, in(f.B.Profile, f.B.Endpoint, "over.example.test")); err != nil || out != store.UnblockAdded {
+		t.Errorf("tenant B's request while A is full: %v (%v), want added", out, err)
+	}
+}
+
+func TestHubReadsTheCertificateOfOneAccountsRoot(t *testing.T) {
+	f := newFixture(t)
+	hub := f.db.Store(f.ctx, t, store.RoleHub)
+	if _, _, found, err := hub.HubBlockRootCert(f.ctx, f.A.Tenant); err != nil || found {
+		t.Fatalf("a root with no certificate: found %v (%v)", found, err)
+	}
+	spki := bytes.Repeat([]byte{7}, 32)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	if ok, err := hub.HubBlockRootSet(f.ctx, f.A.Tenant, []byte{0x30, 0x82, 1}, spki, now, now.Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("set: %v %v", ok, err)
+	}
+	der, got, found, err := hub.HubBlockRootCert(f.ctx, f.A.Tenant)
+	if err != nil || !found || !bytes.Equal(der, []byte{0x30, 0x82, 1}) || !bytes.Equal(got, spki) {
+		t.Errorf("A's root: %x %x %v (%v)", der, got, found, err)
+	}
+	if _, _, found, err := hub.HubBlockRootCert(f.ctx, f.B.Tenant); err != nil || found {
+		t.Errorf("B's root, which has no certificate: found %v (%v)", found, err)
+	}
+	if _, _, found, err := hub.HubBlockRootCert(f.ctx, uuid.New()); err != nil || found {
+		t.Errorf("an account that is not there: found %v (%v)", found, err)
+	}
+}
+
+// The admin route that revokes or removes a node closes the node's open alerts of P4b's kinds, as ctrlz_admin (S and U on alerts):
+// the statement takes its rows with the ordered locking subselect, which that role may run. Another node's alerts, and a kind that is
+// not P4b's, stay open.
+func TestAdminClosesTheOpenAlertsOfOneNode(t *testing.T) {
+	f := newFixture(t)
+	admin := f.db.Store(f.ctx, t, store.RoleAdmin)
+	for _, a := range []struct {
+		kind string
+		node uuid.UUID
+	}{{"xray_down", p4bNode1}, {"proxy_unreachable", p4bNode1}, {"xray_down", p4bNode2}, {"node_clock_skew", p4bNode1}} {
+		if err := f.db.Exec(f.ctx, `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('warning', $1, jsonb_build_object('key', $2::text))`, a.kind, a.node.String()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var closed int
+	if err := admin.WithGlobal(f.ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+		closed, err = g.AlertsCloseForNode(p4bNode1)
+		return err
+	}); err != nil || closed != 2 {
+		t.Fatalf("closed %d (%v), want the two P4b alerts of node 1", closed, err)
+	}
+	var open int
+	if err := f.db.Scan(f.ctx, `SELECT count(*) FROM ctrlz.alerts WHERE resolved_at IS NULL`, nil, &open); err != nil || open != 2 {
+		t.Errorf("%d alerts are open, want node 2's xray_down and node 1's clock skew (%v)", open, err)
+	}
+}

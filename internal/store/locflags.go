@@ -1,8 +1,11 @@
 package store
 
 import (
-	"github.com/google/uuid"
+	"bytes"
+	"slices"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // The worker's side of the location flags (docs/specs/p4b-proxy.md 6.3). A rule, folder, service or Default Rule that redirects
@@ -185,13 +188,19 @@ func (g GlobalTx) LocFlagOutbox(limit int) ([]LocFlagRow, error) {
 	return out, sanitize(rows.Err())
 }
 
-const qLocFlagOutboxDelete = `DELETE FROM ctrlz.job_outbox WHERE kind = 'location_flags' AND id = ANY (ARRAY(SELECT id FROM ctrlz.job_outbox WHERE kind = 'location_flags' AND id = ANY ($1::uuid[])` + orderedDelete + `))`
+// One DELETE by id, with no ordered locking subselect: ctrlz_worker holds S and D on job_outbox and no UPDATE, and SELECT ... FOR
+// UPDATE needs it, so the locking form fails with 42501 and no row would ever be deleted (the same reason as qCompilerOutboxDelete).
+// The ids are sorted in LocFlagOutboxDelete instead, and the only other deleters of a location_flags row are the cascade of
+// a tenant purge and another worker running this drain, which sorts the same way.
+const qLocFlagOutboxDelete = `DELETE FROM ctrlz.job_outbox WHERE kind = 'location_flags' AND id = ANY ($1::uuid[])`
 
 // LocFlagOutboxDelete deletes the rows a pass has worked.
 func (g GlobalTx) LocFlagOutboxDelete(ids []uuid.UUID) error {
 	if len(ids) == 0 {
 		return nil
 	}
+	ids = slices.Clone(ids)
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 	_, err := g.tx.Exec(g.ctx, qLocFlagOutboxDelete, ids)
 	return sanitize(err)
 }

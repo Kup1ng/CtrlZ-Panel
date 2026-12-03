@@ -95,8 +95,8 @@ func TestEachFaultRaisesOnceOverTenHeartbeatsAndClosesWhenItEnds(t *testing.T) {
 		hubv1.NodeFault_NODE_FAULT_GRANTS_FULL, hubv1.NodeFault_NODE_FAULT_XRAY_STUCK}
 	// The first Heartbeat after the hub's start, with no fault: each kind is closed once, whatever an earlier run left open.
 	beat(w, n, nil)
-	if got := len(ps.closes()); got != len(nodeKinds) {
-		t.Fatalf("the first look closed %d kinds, want %d", got, len(nodeKinds))
+	if got := len(ps.closes()); got != len(nodeKinds()) {
+		t.Fatalf("the first look closed %d kinds, want %d", got, len(nodeKinds()))
 	}
 	before := len(ps.closes())
 	beat(w, n, nil)
@@ -381,5 +381,44 @@ func TestABlockKeyRequestIsAnsweredForTheEndpointsAccountOnlyToItsPair(t *testin
 	ask(node)
 	if len(keys.sent) != 1 {
 		t.Fatalf("sent %d times, want once", len(keys.sent))
+	}
+}
+
+// B7-r1-6: a raise the full alert queue refused must not be remembered as raised. The first Heartbeat after a start queues a resolve
+// for each kind that does not hold, so a burst of nodes fills the queue; when the resolve that undoes the refused raise is refused
+// too, the key used to be marked raised with no row behind it and the fault never alerted while it lasted.
+func TestARaiseTheFullQueueRefusedIsAskedAgainWhileTheFaultLasts(t *testing.T) {
+	w, ps := newP4bWorld(t)
+	n := id(1)
+	for i := 0; i < cap(w.tel.alerts); i++ {
+		w.tel.alerts <- alertReq{severity: "info", kind: store.HubAlertQuarantineTwoNodes}
+	}
+	down := func(h *hubv1.Heartbeat) { h.Faults = []hubv1.NodeFault{hubv1.NodeFault_NODE_FAULT_XRAY_DOWN} }
+	w.tel.Offer(n, &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: hb(w, down)}})
+	// The writer catches up: the queue is empty again, and the node's next Heartbeat still reports the fault.
+	settleAlerts(w)
+	beat(w, n, down)
+	ps.mu.Lock()
+	raised := 0
+	for _, k := range ps.alerts {
+		if k == store.HubAlertXrayDown {
+			raised++
+		}
+	}
+	ps.mu.Unlock()
+	if raised != 1 {
+		t.Fatalf("xray_down raised %d times after a refused raise and a later Heartbeat with the fault, want 1", raised)
+	}
+	beat(w, n, down)
+	ps.mu.Lock()
+	again := 0
+	for _, k := range ps.alerts {
+		if k == store.HubAlertXrayDown {
+			again++
+		}
+	}
+	ps.mu.Unlock()
+	if again != 1 {
+		t.Fatalf("xray_down raised %d times, want it once while the fault lasts", again)
 	}
 }

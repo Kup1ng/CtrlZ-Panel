@@ -101,13 +101,14 @@ var rowOrderExempt = map[string]stmtExempt{
 	"qAssetSweep":             {"tenant_assets", "the daily sweep deletes logos older than a day that no block page names, in id order; the worker holds D and S(id, created_at) only, so no row lock can come first, and no other statement deletes an asset", "0f46f44d24647322862e47635423aab9d91f93e299203e51a90b300150bcf332"},
 	"qLocFlagDefault":         {"profile_options", "keyed by its whole primary key (tenant, profile), which names one row", "9b48b4555b2dd5f1ab8699c6b8e6978d9a1ea2fee0a6135d4893eccc7d25bb6d"},
 	"qLocFlagService":         {"profile_services", "keyed by its whole primary key (tenant, profile, service_slug), which names one row", "9699546e37452ea823d6810bcfe2bcad653c83c91c90e55023f7d89a897b4470"},
+	"qLocFlagOutboxDelete":    {"job_outbox", "the worker deletes the location_flags rows a pass has worked with one DELETE by id, sorted by LocFlagOutboxDelete; it holds S and D only, so the ordered locking subselect (SELECT ... FOR UPDATE needs UPDATE) is closed to it, and no other statement deletes these rows besides the cascade of a tenant purge", "13d87051f338b419fb1ebff8aa458583a1cb6cc125ab93f1ce4b8ccd987e501b"},
 }
 
 // insertOrderExempt are the statements whose INSERT ... SELECT adds exactly one row, each with the reason. The
 // rule cannot tell a one-row SELECT from a many-row one (that is semantics, not shape), so each is read by a
 // person, and one that no longer matches a statement fails.
 var insertOrderExempt = map[string]stmtExempt{
-	"qHubUnblockInsert":   {"unblock_requests", "one row: the source is a SELECT of the parameters with a WHERE on the duplicate and the cap of 1000 new rows, no FROM", "be6117366731af291d1eab0367ce28792045405fe2d8e2e69f3d7d45011ddac2"},
+	"qHubUnblockInsert":   {"unblock_requests", "one row: the source is a SELECT of the parameters with a WHERE on the duplicate and the cap of 1000 new rows, no FROM", "445767122a930d12ab8698493dd2a82dc4783c137e0f296d73f29391732c76aa"},
 	"qPasskeyAdd":         {"webauthn_credentials", "one row: the source is the one-row aggregate count(*) (no GROUP BY) of the user's credentials (PasskeyAdd)", "89ea5b25e13ffb72181076efdc50e7c8ef3f4bf3d1a27c55983c9f8a440b8ec0"},
 	"qOutboxFirstGate":    {"sms_counters", "one row: the source is a CTE over the singleton system_settings table, filtered by a WHERE", "b7fb77ebfc7657d71ffed74affaf3274be892ff5743d68d8bd7a4601bb7f880e"},
 	"qFolderInsert":       {"rule_folders", "one row: the source is a SELECT of the parameters with a WHERE on the folder cap, no FROM", "cb801ae1930a9371f0ebc690e66c6b3bb86c2aae25cc1e2d92ac17dcae924d18"},

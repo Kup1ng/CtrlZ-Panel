@@ -905,9 +905,10 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 		}
 		entries, _ := os.ReadDir(dir)
 		// 13 passwords (two for Valkey, one per service), the 11 files of the node trust (P4 3.3), kek_root, 9 key
-		// files derived by the (stubbed) throwaway container, and the public half of the invite signing key beside them (D67).
-		if len(entries) != 34 {
-			t.Errorf("%d secret files, want 34", len(entries))
+		// files derived by the (stubbed) throwaway container, the public half of the invite signing key beside them (D67), and
+		// block_root_key, the 32 random bytes of the block page roots (p4b-proxy 10.3).
+		if len(entries) != 35 {
+			t.Errorf("%d secret files, want 35", len(entries))
 		}
 		for _, e := range entries {
 			b, err := os.ReadFile(filepath.Join(dir, e.Name()))

@@ -79,6 +79,18 @@ func (o *Open) Good(key string) {
 	o.again(key, wasOpen)
 }
 
+// NotRaised undoes a Bad whose raise did not happen: the queue refused it, or the writer could not insert it. Good is not the undo:
+// it asks for a resolution, and when that is refused too (the queue is full for the same reason that refused the raise) it puts the
+// state back as raised, so every later look sees Raised and never tries the raise again while the fault lasts (B7-r1-6). Here the
+// key goes back to unraised and unlooked: the next look raises again, and a later Good resolves once, which closes whatever an
+// earlier process left and is harmless otherwise.
+func (o *Open) NotRaised(key string) {
+	o.mu.Lock()
+	delete(o.open, key)
+	delete(o.looked, key)
+	o.mu.Unlock()
+}
+
 // waiting says whether key is inside the wait that a failed resolution set. The caller holds the lock.
 func (o *Open) waiting(key string) bool {
 	at, ok := o.retryAt[key]

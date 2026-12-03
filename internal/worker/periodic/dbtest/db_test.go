@@ -721,8 +721,9 @@ func TestBlockSweepDeletesOldRequestsAndUnnamedLogosOfEachTenantOnly(t *testing.
 	logo(a.Tenant, "a-unnamed", "3 days")
 	logo(a.Tenant, "a-fresh", "1 hour")
 	logo(b.Tenant, "b-unnamed", "3 days")
+	// The seed gives Profile its own block page, so the page that names the logo is the second profile's.
 	r.env.Exec(t, `INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id)
-		SELECT tenant_id, $2::uuid, id FROM ctrlz.tenant_assets WHERE tenant_id = $1 AND sha256 = sha256(convert_to('a-named', 'UTF8'))`, a.Tenant, a.Profile)
+		SELECT tenant_id, $2::uuid, id FROM ctrlz.tenant_assets WHERE tenant_id = $1 AND sha256 = sha256(convert_to('a-named', 'UTF8'))`, a.Tenant, a.Profile2)
 
 	r.run(periodic.JobBlockSweep)
 

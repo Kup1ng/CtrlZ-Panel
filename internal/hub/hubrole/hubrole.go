@@ -436,8 +436,8 @@ func (c *Check) raise(n store.HubRoleNode) {
 	if c.cfg.Raise == nil {
 		return
 	}
-	if !c.cfg.Raise("critical", store.HubAlertNodeAddressRole, params, func() { c.open.Good(key) }) {
-		c.open.Good(key)
+	if !c.cfg.Raise("critical", store.HubAlertNodeAddressRole, params, func() { c.open.NotRaised(key) }) {
+		c.open.NotRaised(key)
 	}
 }
 
