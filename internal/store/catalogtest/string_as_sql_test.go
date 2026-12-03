@@ -41,7 +41,7 @@ func TestStringRunningFunctionsStayClosedAndTheSafeOverloadStaysOpen(t *testing.
 	}{
 		{"PUBLIC holds query_to_xml again", "PUBLIC holds EXECUTE on pg_catalog function query_to_xml(query text, nulls boolean, tableforest boolean, targetns text)",
 			[]string{`GRANT EXECUTE ON FUNCTION pg_catalog.query_to_xml(text, boolean, boolean, text) TO PUBLIC`}},
-		{"PUBLIC holds ts_stat again", "PUBLIC holds EXECUTE on pg_catalog function ts_stat(query text)",
+		{"PUBLIC holds ts_stat again", "PUBLIC holds EXECUTE on pg_catalog function ts_stat(query text, OUT word text",
 			[]string{`GRANT EXECUTE ON FUNCTION pg_catalog.ts_stat(text) TO PUBLIC`}},
 		{"PUBLIC holds currtid2 again", "PUBLIC holds EXECUTE on pg_catalog function currtid2(",
 			[]string{`GRANT EXECUTE ON FUNCTION pg_catalog.currtid2(text, tid) TO PUBLIC`}},
