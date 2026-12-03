@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"text/template"
@@ -159,6 +160,11 @@ func ExpandWithSeed(name, src, seedDir string) (string, error) {
 	return fmt.Sprintf(header, name) + s, nil
 }
 
+// gooseUp is the line goose's parser needs before the first statement: without it the file fails to parse
+// ("unexpected state 0") at its first non-comment line, and ctrlz migrate stops on a file that no hash or diff
+// check reads (B8 review round 4, B8-r4-1: 0110 was committed without it).
+var gooseUp = regexp.MustCompile(`(?m)^-- \+goose Up[ \t]*\r?$`)
+
 // Generate expands every .sql file in srcDir into outDir, returning the file
 // names it wrote. With check set it writes nothing and returns an error naming
 // each file whose committed text differs from the expansion.
@@ -176,6 +182,9 @@ func Generate(srcDir, outDir string, check bool) ([]string, error) {
 		src, err := os.ReadFile(filepath.Join(srcDir, e.Name()))
 		if err != nil {
 			return nil, err
+		}
+		if !gooseUp.Match(src) {
+			return nil, fmt.Errorf("migrategen: %s has no \"-- +goose Up\" line, so goose cannot parse it", e.Name())
 		}
 		out, err := ExpandWithSeed(e.Name(), string(src), filepath.Join(srcDir, "..", "..", "seed"))
 		if err != nil {

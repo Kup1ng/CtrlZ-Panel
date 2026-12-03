@@ -118,6 +118,21 @@ func TestAMigrationWithNoSourceFails(t *testing.T) {
 	}
 }
 
+// TestGenerateRefusesASourceWithNoGooseUpLine: goose cannot parse a file whose first statement is not under
+// "-- +goose Up", and no hash or diff check reads that (B8-r4-1: 0110 had none and ctrlz migrate failed on it).
+func TestGenerateRefusesASourceWithNoGooseUpLine(t *testing.T) {
+	src, out := t.TempDir(), t.TempDir()
+	for _, check := range []bool{true, false} {
+		if err := os.WriteFile(filepath.Join(src, "0001_a.sql"), []byte("-- a header comment\nCREATE INDEX i ON ctrlz.t (a);\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, err := migrategen.Generate(src, out, check)
+		if err == nil || !strings.Contains(err.Error(), "0001_a.sql") || !strings.Contains(err.Error(), "goose Up") {
+			t.Errorf("check=%v: a source with no goose Up line gave %v, want an error naming the file", check, err)
+		}
+	}
+}
+
 // TestAppliedMigrationsAreFrozen is rule applied-migrations-are-frozen on the real tree: every
 // expanded migration is listed in applied.sum with the hash it has now. An edit of an applied
 // file (a comment, a grant, a function body) fails here, so the next in-place fix cannot reach

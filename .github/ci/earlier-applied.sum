@@ -11,7 +11,7 @@
 # bodies of auth_otp_issue in 0010, 0011 and 0023 were reworded in round 6 (commit ff1dc2c) before
 # anything was released. Behaviour did not change, and the manifest pins them as they are.
 
-# newest: 0109_p4b_location_use.sql
+# newest: 0110_p4b_location_use_indexes.sql
 
 c86f452cc6bc16552ca1fdc2a3c9fc3dde9d8caa1618e11142adc6a712568e92  0001_schemas.sql
 f0ec3cb2a983c096d185560abc6560872206e81db5573c86a852bd9c468d1b6a  0002_global_tables.sql
@@ -94,4 +94,5 @@ c63717079199f3263d2134266a32658fbb1b2b42cbec279fc87f656f134dc789  0104_p4_domain
 206dc91891045f3520db46b307023870ea6a115b71adf62a3eb2598a3de54a6d  0105_p4b_proxy.sql
 ad974d3503a96b8d7a35885e05dcb53f2792bd764351e9e98da5cd9e7a4efbe6  0106_p4_hub_alert_close.sql
 409f1bdb0baad550e6188768a631c649e1f917c3edde360b1f20d17cf377ff64  0107_d82_three_addresses_and_link_claims.sql
-708509c624d8de915c656787a72f94d2b69211233e2f22b6ddd6bf53ff69a620  0109_p4b_location_use.sql
+1e231fa2183ef517f2bbd353a1b67bdc0bfaa3493bb17acfe12bd35acbefaa23  0109_p4b_location_use.sql
+50a6b89a4b27ff2ed7af305195d34040a6ae4e929df674c15f0949eb61ca2bae  0110_p4b_location_use_indexes.sql

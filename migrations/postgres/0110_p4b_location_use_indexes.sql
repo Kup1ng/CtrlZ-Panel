@@ -8,6 +8,11 @@
 -- poll of GET /locations (every 30 seconds, from three pages) costs what the targeted rows cost and not the size of the four tables of every
 -- tenant (B8 review round 2, B8-r2-1 and B8-r2-3). Each leads with tenant_id as the index rule (catalog check 06) asks. Plain CREATE INDEX:
 -- the migrator runs in a transaction, and the tables of a feature that has not shipped are small.
+
+-- +goose Up
+
+SET LOCAL search_path = pg_catalog;
+
 CREATE INDEX rules_location_use_idx ON ctrlz.rules (tenant_id, profile_id, target_location_id) WHERE target_kind = 'location';
 CREATE INDEX rule_folders_location_use_idx ON ctrlz.rule_folders (tenant_id, profile_id, target_location_id) WHERE target_kind = 'location';
 CREATE INDEX profile_services_location_use_idx ON ctrlz.profile_services (tenant_id, profile_id, target_location_id) WHERE target_kind = 'location';
