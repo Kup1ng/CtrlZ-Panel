@@ -10,6 +10,7 @@ import (
 
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubalert"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubfail"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubprobe"
@@ -90,21 +91,26 @@ func (h *Hub) wireFailover(d Deps) {
 	h.keeper.SetResolve(h.resolve)
 	h.keeper.SetHead(h.view.Seq)
 	h.watch = hubwatch.New(hubwatch.Config{Nodes: keeperNodes{h}.Pending, Beats: h.trackers, Now: d.Now, Raise: h.raiseNoted, Resolve: h.resolve, Accepting: h.accepting})
-	// The proxy part of the round (p4b-proxy 9.2) reports to its own monitor and never to the failover loop: a filtered PROXY_IP moves
-	// no DNS answer, so it must not reach F1 to F5.
-	proxies := hubproxy.New(hubproxy.Config{Nodes: keeperNodes{h}.Pending, Beats: h.trackers, Now: d.Now, Raise: h.raiseNoted, Resolve: h.resolve})
-	h.prober = hubprobe.New(hubprobe.Config{
+	h.prober = hubprobe.New(h.proberConfig(d, h.raiseNoted, h.resolve))
+	if d.Release == nil {
+		h.Roll.SetRelease(h.fail)
+	}
+	h.feed.Before = h.catch
+}
+
+// proberConfig is the prober's wiring, with the alert sinks as parameters so that a test sees what the proxy part of a round raises.
+// The proxy part (p4b-proxy 9.2) reports to its own monitor and never to the failover loop: a filtered PROXY_IP moves no DNS answer,
+// so it must not reach F1 to F5.
+func (h *Hub) proberConfig(d Deps, raise func(string, store.HubAlertKind, map[string]string, func()) bool, resolve hubalert.Resolve) hubprobe.Config {
+	proxies := hubproxy.New(hubproxy.Config{Nodes: keeperNodes{h}.Pending, Beats: h.trackers, Now: d.Now, Raise: raise, Resolve: resolve})
+	return hubprobe.Config{
 		Targets:     h.fail.Targets,
 		Zone:        func() string { zone, _ := h.zones.get(d); return zone },
 		Roots:       h.zoneRoots,
 		Report:      h.fail.Report,
 		ReportProxy: proxies.Report,
 		Now:         d.Now, Log: d.Log,
-	})
-	if d.Release == nil {
-		h.Roll.SetRelease(h.fail)
 	}
-	h.feed.Before = h.catch
 }
 
 // accepting, opened and headSent are the hooks the Control server calls; each is a no-op where there is no failover.
