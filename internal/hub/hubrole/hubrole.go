@@ -307,10 +307,23 @@ func (c *Check) judge(ctx context.Context, n store.HubRoleNode, zone string) hub
 	}
 	// D83 choice (2): a node whose dns cannot open the FREE_IP listeners has no second role to cross, so DNS_IP matching and FREE_IP saying
 	// nothing is a match when the node reports that fault. A FREE_IP that answered another role returned above as a mismatch.
-	if len(verdicts) == 2 && verdicts[0] == hubprobe.Match && verdicts[1] == hubprobe.NoResult && c.cfg.FreeBindFailed != nil && c.cfg.FreeBindFailed(n.ID) {
+	// The fault counts only when the Heartbeat that carries it reports a config the hub sent with these very addresses (the gate the clear
+	// uses too): while the node still runs the config from before an edit, its fault is about the old FREE_IP, and the new one is silent
+	// only because the node has not applied it yet.
+	if len(verdicts) == 2 && verdicts[0] == hubprobe.Match && verdicts[1] == hubprobe.NoResult && c.cfg.FreeBindFailed != nil &&
+		c.runsAddrs(n) && c.cfg.FreeBindFailed(n.ID) {
 		return hubprobe.Match
 	}
 	return hubprobe.NoResult
+}
+
+// runsAddrs says whether the config version the node's latest Heartbeat reports is one the hub sent with the node's current four addresses.
+func (c *Check) runsAddrs(n store.HubRoleNode) bool {
+	digest := wire.RoleAddrsDigestAddrs(n.DNSBind, n.DNSAdv, n.FreeBind, n.FreeAdv)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.nodes[n.ID]
+	return s != nil && s.cfgVer != 0 && bytes.Equal(s.sent[s.cfgVer], digest)
 }
 
 // apply counts the round's verdict v, which was probed while the node's generation was gen. A Heartbeat that reset the runs since then

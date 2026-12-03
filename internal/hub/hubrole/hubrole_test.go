@@ -550,6 +550,8 @@ func TestAFreeBindFailureLetsDNSMatchEndTheHold(t *testing.T) {
 			n := node(true, true)
 			r := newRig(t, n)
 			var asked []uuid.UUID
+			r.sent(n, 1)
+			r.chk.Heartbeat(n.ID, 1, true)
 			r.chk.cfg.FreeBindFailed = func(id uuid.UUID) bool { asked = append(asked, id); return c.fault }
 			r.q.by["dns "+n.DNSAdv.String()] = c.dns
 			r.q.by["free "+n.FreeAdv.String()] = c.free
@@ -570,6 +572,8 @@ func TestAFreeBindFailureLetsDNSMatchEndTheHold(t *testing.T) {
 			// A free node that may be held.
 			m := node(false, true)
 			r2 := newRig(t, m)
+			r2.sent(m, 1)
+			r2.chk.Heartbeat(m.ID, 1, true)
 			r2.chk.cfg.FreeBindFailed = func(uuid.UUID) bool { return c.fault }
 			r2.q.by["dns "+m.DNSAdv.String()] = c.dns
 			r2.q.by["free "+m.FreeAdv.String()] = c.free
@@ -578,6 +582,33 @@ func TestAFreeBindFailureLetsDNSMatchEndTheHold(t *testing.T) {
 				t.Fatalf("a free node: held %v, want %v", got, c.wantHolded)
 			}
 		})
+	}
+}
+
+// D3P-r1-2: a fault the node reports while it still runs the config from before an edit describes the old FREE_IP. The new FREE_IP is
+// silent only because it is not applied yet, so the node stays held until a Heartbeat reports the version sent with the new addresses.
+func TestAFaultAboutTheOldFreeAddressDoesNotFreeAnEditedNode(t *testing.T) {
+	n := node(true, true)
+	r := newRig(t, n)
+	r.sent(n, 1)
+	r.chk.Heartbeat(n.ID, 1, true)
+	r.chk.cfg.FreeBindFailed = func(uuid.UUID) bool { return true }
+
+	// The operator edits FREE_IP and the hub sends version 2; the node still reports version 1 with its fault open.
+	r.st.nodes[0].FreeBind, r.st.nodes[0].FreeAdv = netip.MustParseAddr("10.0.0.7"), netip.MustParseAddr("203.0.113.7")
+	edited := r.st.nodes[0]
+	r.sent(edited, 2)
+	r.q.by["dns "+edited.DNSAdv.String()] = hubprobe.Match
+	r.q.by["free "+edited.FreeAdv.String()] = hubprobe.NoResult
+	r.rounds(6)
+	if !r.st.nodes[0].Held {
+		t.Fatal("a fault about the old FREE_IP freed a node whose new FREE_IP was never verified")
+	}
+	// The node applies version 2 and its fault still stands for the new addresses: now it frees.
+	r.chk.Heartbeat(n.ID, 2, false)
+	r.rounds(2)
+	if r.st.nodes[0].Held {
+		t.Fatal("the fault of the config the node runs did not free it")
 	}
 }
 
@@ -689,6 +720,10 @@ func TestOneNodesFreeBindFaultNeverFreesAnother(t *testing.T) {
 	b.FreeBind, b.FreeAdv = netip.MustParseAddr("10.0.1.2"), netip.MustParseAddr("203.0.113.12")
 	r := newRig(t, a, b)
 	faulty := map[uuid.UUID]bool{a.ID: true}
+	for _, n := range []store.HubRoleNode{a, b} {
+		r.sent(n, 1)
+		r.chk.Heartbeat(n.ID, 1, true)
+	}
 	r.chk.cfg.FreeBindFailed = func(id uuid.UUID) bool { return faulty[id] }
 	for _, n := range []store.HubRoleNode{a, b} {
 		r.q.by["dns "+n.DNSAdv.String()] = hubprobe.Match

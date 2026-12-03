@@ -268,8 +268,19 @@ func (h *Hub) wireRole(d Deps) {
 		// FreeBindFailed (D83 choice 2, SC 5.2b): the node's open stream reports NODE_FAULT_FREE_BIND_FAILED in its latest Heartbeat. With no
 		// stream, no Heartbeat yet, or the hub not yet built (h.ctl nil), the answer is false and a silent FREE_IP keeps the node held.
 		FreeBindFailed: func(node uuid.UUID) bool {
-			return h.ctl != nil && h.ctl.HasFault(node, hubv1.NodeFault_NODE_FAULT_FREE_BIND_FAILED)
+			if h.ctl == nil {
+				return false
+			}
+			return freeBindFault(h.ctl.HasFault)(node)
 		},
 		Raise: h.raiseNoted, Resolve: h.resolve, Now: d.Now, Log: d.Log,
 	})
+}
+
+// freeBindFault is the question the role check asks of the Control server: does this node's stream report FREE_BIND_FAILED. It is a
+// function of the server's HasFault so that a test can pin the node and the fault it passes without opening a stream.
+func freeBindFault(has func(uuid.UUID, hubv1.NodeFault) bool) func(uuid.UUID) bool {
+	return func(node uuid.UUID) bool {
+		return has(node, hubv1.NodeFault_NODE_FAULT_FREE_BIND_FAILED)
+	}
 }
