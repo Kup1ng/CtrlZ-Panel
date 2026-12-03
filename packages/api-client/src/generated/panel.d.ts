@@ -261,7 +261,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Prove the current factors again and open a ten minute reauth window
+         * Prove the current factors again and open a two hour reauth window
          * @description What must be sent depends on what the user has (spec 3.5): the password,
          *     the password and a TOTP or recovery code, a TOTP or recovery code alone,
          *     or, for a user with neither, a code from `/auth/reauth/otp/request`. SMS

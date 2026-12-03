@@ -454,6 +454,25 @@ for (const {lang, dir} of LANGS) {
       await expect(dialog).toBeHidden();
     });
 
+    test("I6-r1-1: browser Back while the discard question is open closes the dialog and the question with it, and the page stays", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(`/${lang}/endpoints`);
+      await page.goto(profilesPath(lang));
+      await expect(screen(page, "profiles-list")).toBeVisible();
+      // The button pushes a history entry, so Back has the dialog to close and not the page before the list.
+      await page.getByRole("button", {name: text(lang, "profiles", "list.create"), exact: true}).click();
+      const dialog = dialogNamed(page, lang, "dialogs.add.title");
+      await dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")}).fill("Half typed");
+      await page.keyboard.press("Escape");
+      const question = page.getByRole("alertdialog");
+      await expect(question).toContainText(text(lang, "common", "discard.title"));
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles$`));
+      await expect(dialog).toBeHidden();
+      await expect(question).toBeHidden();
+      await expect(screen(page, "profiles-list")).toBeVisible();
+    });
+
     // ---- Rename ----
 
     test("Rename: the header opens a dialog with the name, saves it with one PATCH and shows the new name; a locked profile cannot be renamed", async ({page, context, baseURL}) => {

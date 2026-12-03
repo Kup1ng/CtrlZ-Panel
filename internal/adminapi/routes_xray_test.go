@@ -328,7 +328,7 @@ func (r *rig) firstConfig(t *testing.T, node string) string {
 	return id
 }
 
-// TestXrayRoutesNeedAFreshAdmin: every mutation asks for a code of the last five minutes, the reveal and the parse among them because they
+// TestXrayRoutesNeedAFreshAdmin: every mutation asks for a code of the last two hours, the reveal and the parse among them because they
 // hand a fragment out, and the reads do not.
 func TestXrayRoutesNeedAFreshAdmin(t *testing.T) {
 	r := newRig(t)

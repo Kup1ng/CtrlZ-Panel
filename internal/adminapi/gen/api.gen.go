@@ -584,7 +584,7 @@ type AdminLoginResultState string
 
 // AdminMe defines model for AdminMe.
 type AdminMe struct {
-	// FreshUntil Present while the five minute window is open.
+	// FreshUntil Present while the two hour window is open.
 	FreshUntil         *time.Time    `json:"fresh_until,omitempty"`
 	MustChangePassword bool          `json:"must_change_password"`
 	Notices            []AdminNotice `json:"notices"`

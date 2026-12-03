@@ -2,7 +2,7 @@
 
 import {Button, Modal} from "@heroui/react";
 import {useTranslations} from "next-intl";
-import {useState, type ReactNode} from "react";
+import {useEffect, useState, type ReactNode} from "react";
 
 import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 import {ConfirmFrame} from "./ConfirmFrame.tsx";
@@ -43,6 +43,15 @@ export function DialogFrame({isOpen, onClose, title, children, footer, isDismiss
   const c = useTranslations("common");
   const [asking, setAsking] = useState(false);
   const dismissable = isDismissable && !isLocked;
+  // The question belongs to one opening of the dialog and to a form that still holds something. The dialog can close
+  // under it with no click of ours (browser Back takes the URL parameter away) or be locked by a call that starts, and
+  // then a leftover question would hang over the bare page, and its Discard would call `onClose` of a dialog that is
+  // not open, which for a URL dialog goes back in the history a second time (I6-r1-1, I6-r1-4). The effect forgets
+  // the question; `ask` below also keeps it from showing in the render before the effect runs.
+  useEffect(() => {
+    if (!isOpen || !isDirty || isLocked) setAsking(false);
+  }, [isOpen, isDirty, isLocked]);
+  const ask = asking && isOpen && isDirty && !isLocked;
   return (
     <>
       <Modal.Backdrop
@@ -69,7 +78,7 @@ export function DialogFrame({isOpen, onClose, title, children, footer, isDismiss
         </Modal.Container>
       </Modal.Backdrop>
       <ConfirmFrame
-        isOpen={asking}
+        isOpen={ask}
         onOpenChange={setAsking}
         status="warning"
         title={c("discard.title")}

@@ -101,7 +101,7 @@ async function signInByApi(request: APIRequestContext, remember = false) {
   expect(response.status()).toBe(200);
 }
 
-/** Opens the ten minute reauth window with the user's password, which is the seeded one unless a test has changed it. */
+/** Opens the two hour reauth window with the user's password, which is the seeded one unless a test has changed it. */
 async function reauth(request: APIRequestContext, password = seed.user.password) {
   expect((await request.post("/api/v1/auth/reauth", {data: {password}})).status(), "reauth").toBe(204);
 }

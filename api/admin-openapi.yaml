@@ -1902,7 +1902,7 @@ components:
           format: date-time
           maxLength: 40
           pattern: *datetime
-          description: Present while the five minute window is open.
+          description: Present while the two hour window is open.
         notices:
           type: array
           maxItems: 16

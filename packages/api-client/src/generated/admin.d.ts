@@ -1414,7 +1414,7 @@ export interface components {
             totp_enrolled: boolean;
             /**
              * Format: date-time
-             * @description Present while the five minute window is open.
+             * @description Present while the two hour window is open.
              */
             fresh_until?: string;
             notices: components["schemas"]["AdminNotice"][];

@@ -4960,7 +4960,7 @@ type ServerInterface interface {
 	// ResetVerify Check the Forgot Password code and say what else is needed
 	// (POST /auth/password/reset/verify)
 	ResetVerify(w http.ResponseWriter, r *http.Request)
-	// Reauth Prove the current factors again and open a ten minute reauth window
+	// Reauth Prove the current factors again and open a two hour reauth window
 	// (POST /auth/reauth)
 	Reauth(w http.ResponseWriter, r *http.Request)
 	// ReauthOtpRequest Send a reauth code to the signed-in user's own number
@@ -5503,7 +5503,7 @@ func (_ Unimplemented) ResetVerify(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Reauth Prove the current factors again and open a ten minute reauth window
+// Reauth Prove the current factors again and open a two hour reauth window
 // (POST /auth/reauth)
 func (_ Unimplemented) Reauth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -16477,7 +16477,7 @@ type StrictServerInterface interface {
 	// ResetVerify Check the Forgot Password code and say what else is needed
 	// (POST /auth/password/reset/verify)
 	ResetVerify(ctx context.Context, request ResetVerifyRequestObject) (ResetVerifyResponseObject, error)
-	// Reauth Prove the current factors again and open a ten minute reauth window
+	// Reauth Prove the current factors again and open a two hour reauth window
 	// (POST /auth/reauth)
 	Reauth(ctx context.Context, request ReauthRequestObject) (ReauthResponseObject, error)
 	// ReauthOtpRequest Send a reauth code to the signed-in user's own number
