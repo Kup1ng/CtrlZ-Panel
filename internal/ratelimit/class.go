@@ -79,7 +79,7 @@ const Feedback = "feedback"
 // lookup, and no operation names it as its rate class.
 func ChargedByThePipeline(name string) bool {
 	switch name {
-	case SessionLookup, SessionMiss, BulkWriteTenant, ClaimLinkEndpoint, ClaimLinkTenant, Feedback, LinkCreate, TokenMiss, TokenRead, TokenWrite, TokenTenant, TokenCreate:
+	case SessionLookup, SessionMiss, BulkWriteTenant, ClaimLinkEndpoint, ClaimLinkTenant, Feedback, LinkCreate, PageCreate, TokenMiss, TokenRead, TokenWrite, TokenTenant, TokenCreate:
 		return true
 	}
 	return false
@@ -111,6 +111,14 @@ const (
 	LinkWrite  = "link-write"
 	LinkCreate = "link-create"
 	PublicLink = "public-link"
+)
+
+// PageWrite is the class of PUT /profiles/{id}/block-page (P4b 13.2), built as LinkWrite: 60 a minute per session, and the tenant's
+// day budget PageCreate, 200 a day, which the pipeline charges once the session resolved. PageCreate is closed (Valkey down is
+// 503 service_unavailable), as LinkCreate is.
+const (
+	PageWrite  = "page-write"
+	PageCreate = "page-create"
 )
 
 // SessionMiss is the class charged to the session a cookie opens, before the cookie is looked up

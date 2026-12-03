@@ -3981,9 +3981,9 @@ mutants:
     edits:
       - file: deploy/compose/docker-compose.yml
         old: |-
-          secrets: [pg_hub_password, policy_key, node_ca_key, node_ca_pem, hub_tls_key, zone_ca_key, wildcard_intake_key, spool_key, clickhouse_ingest_password, spool_key_prev]
+          secrets: [pg_hub_password, policy_key, node_ca_key, node_ca_pem, hub_tls_key, zone_ca_key, wildcard_intake_key, block_root_key, spool_key, clickhouse_ingest_password, spool_key_prev]
         new: |-
-          secrets: [pg_hub_password, policy_key, node_ca_key, node_ca_pem, hub_tls_key, zone_ca_key, wildcard_intake_key, spool_key, clickhouse_ingest_password, spool_key_prev]
+          secrets: [pg_hub_password, policy_key, node_ca_key, node_ca_pem, hub_tls_key, zone_ca_key, wildcard_intake_key, block_root_key, spool_key, clickhouse_ingest_password, spool_key_prev]
               ports:
                 - "7443:7443"
     must_fail:
@@ -4113,9 +4113,9 @@ mutants:
     edits:
       - file: internal/lint/imports.yaml
         old: |-
-          only: [internal/keyring]
+          only: [internal/keyring, internal/hub/hubblock]
         new: |-
-          only: [internal/keyring, internal/api]
+          only: [internal/keyring, internal/hub/hubblock, internal/api]
     must_fail:
       - pkg: ./internal/lint
         tests: [TestEveryImportIsReviewed]

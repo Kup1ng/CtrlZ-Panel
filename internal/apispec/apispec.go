@@ -221,7 +221,7 @@ func CheckP2(op Operation) error {
 // so its operations are Options.
 func PublicGroups() []string {
 	return []string{"profiles", "options", "filters", "services", "rule-folders", "custom-rules", "locations", "endpoints",
-		"authorized-ips", "service-categories", "analytics", "account"}
+		"authorized-ips", "service-categories", "analytics", "account", "block-page"}
 }
 
 // CheckToken fails an operation whose x-ctrlz-token is missing or not one of none, read and write, and one that takes a token

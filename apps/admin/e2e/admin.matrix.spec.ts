@@ -18,6 +18,7 @@ import {
   templateFixture,
 } from "@ctrlz/api-client/testing/adminFixtures.ts";
 import type {adminMeFixture} from "@ctrlz/api-client/testing/fixtures.ts";
+import {xrayConfigFixture, xrayLocationRowFixture, xrayReleasesFixture} from "@ctrlz/api-client/testing/xrayFixtures.ts";
 import type {Locator, Page} from "@playwright/test";
 import {expectAccessible} from "@ctrlz/ui/testing/axe.ts";
 import {LIVE_ANNOUNCER} from "@ctrlz/ui/testing/axeLogic.ts";
@@ -119,6 +120,37 @@ async function expectNoteFits(note: Locator) {
   expect(fit.edges).toHaveLength(2);
   for (const edge of fit.edges) expect(edge.start, `the answer "${edge.name}" keeps the note's padding`).toBeGreaterThanOrEqual(11);
 }
+
+// P4b (B8, p4b-proxy 14.1): the exits of a node, the locations of every node and the releases.
+const xrayRows = [
+  xrayConfigFixture(nodeA.id, {tag: "de-one", priority: 0}),
+  xrayConfigFixture(nodeA.id, {tag: "de-two", priority: 1, location: {id: "00000000-0000-4000-8000-000000000a01", wire_id: 2, country_code: "DE", city: "Berlin"}, state: {state: "refused", error: "dial tcp: i/o timeout"}}),
+  xrayConfigFixture(nodeA.id, {tag: "nl-one", location: {id: "00000000-0000-4000-8000-000000000a02", wire_id: 3, country_code: "NL", city: "Amsterdam"}, state: {state: "last_good", error: "the new fragment was refused"}}),
+  xrayConfigFixture(nodeA.id, {tag: "lab", enabled: false, location: {id: "00000000-0000-4000-8000-000000000a03", wire_id: 4, label: "Lab exit"}, state: {state: "pending"}}),
+];
+const xrayCandidates = {
+  release: "v26.11.9",
+  candidates: [
+    {line: 1, note: "frankfurt reality", protocol: "vless", fragment: '{"outbounds":[{"protocol":"vless"}]}', diff: [], warnings: [], rejected: [], omitted: ["pqv"]},
+    {line: 2, note: "berlin", protocol: "vless", preview: '{"outbounds":[{"protocol":"vless"}]}', diff: [], warnings: [{path: "outbounds[0].streamSettings.newThing", msg: "unknown key; Ctrl Z does not judge this"}], rejected: [], omitted: []},
+    {line: 3, note: "bad", protocol: "loopback", diff: [], warnings: [], rejected: [{path: "outbounds[0].protocol", msg: "this protocol is never accepted"}], omitted: []},
+  ],
+  errors: [{line: 4, msg: "not a share link: no scheme"}],
+  left_out: [],
+};
+const xrayHandlers: Handlers = {
+  "GET /nodes/{id}/xray-configs": {body: {items: xrayRows}},
+  "POST /xray-configs:parse": {body: xrayCandidates},
+  "GET /locations": {
+    body: {
+      items: [
+        xrayLocationRowFixture([nodeA.id, nodeB.id], {location: {id: "00000000-0000-4000-8000-000000000a04", wire_id: 1, country_code: "DE", city: "Frankfurt"}, pairs: [{pair_id: nodeMock.state.pairs[0]!.id, is_global: true, shared: true}]}),
+        xrayLocationRowFixture([nodeA.id], {location: {id: "00000000-0000-4000-8000-000000000a05", wire_id: 2, country_code: "NL", city: "Amsterdam"}, pairs: [{pair_id: nodeMock.state.pairs[0]!.id, is_global: true, shared: false, missing_node_id: nodeB.id}]}),
+      ],
+    },
+  },
+  "GET /xray/releases": {body: xrayReleasesFixture([nodeA, nodeB], {nodes: xrayReleasesFixture([nodeA, nodeB]).nodes.map((n, i) => (i === 0 ? {...n, fetched: "v26.11.9", upgrade_version: "v26.11.9", upgrade_ok: false, upgrade_failed_ids: [xrayRows[1]!.id.replaceAll("-", "")], refused: [{release: "v26.11.9", config_ids: [xrayRows[1]!.id]}]} : n))})},
+};
 
 const pem = (label: string, body: string) => `-----BEGIN ${label}-----
 ${body}
@@ -401,6 +433,62 @@ const SCREENS: Screen[] = [
       await dialog.getByTestId("cert-key").fill(pem("PRIVATE KEY", "B".repeat(80)));
     },
   },
+  {
+    name: "node-locations",
+    path: `/nodes/${nodeA.id}?tab=locations`,
+    handlers: xrayHandlers,
+    ready: async (page) => expect(page.getByRole("heading", {level: 1, name: "tehran-1"})).toBeVisible(),
+    after: async (page) => {
+      await expect(page.getByTestId("xray-country-DE")).toBeVisible();
+      await expect(page.getByTestId("xray-config-de-two")).toHaveAttribute("data-state", "refused");
+      await expect(page.getByTestId("xray-config-lab")).toHaveAttribute("data-state", "disabled");
+    },
+  },
+  {
+    name: "node-locations-empty",
+    path: `/nodes/${nodeA.id}?tab=locations`,
+    ready: async (page) => expect(page.getByRole("heading", {level: 1, name: "tehran-1"})).toBeVisible(),
+    after: async (page) => expect(page.getByTestId("xray-empty")).toBeVisible(),
+  },
+  {
+    name: "node-locations-failed",
+    path: `/nodes/${nodeA.id}?tab=locations`,
+    handlers: {"GET /nodes/{id}/xray-configs": err(503, "service_unavailable")},
+    ready: async (page) => expect(page.getByRole("heading", {level: 1, name: "tehran-1"})).toBeVisible(),
+    after: async (page) => expect(page.getByRole("alert")).toBeVisible(),
+  },
+  {
+    name: "node-xray-import",
+    path: `/nodes/${nodeA.id}?tab=locations&dialog=xrayImport`,
+    handlers: xrayHandlers,
+    ready: async (page) => expect(page.getByRole("heading", {level: 1, name: "tehran-1"})).toBeVisible(),
+    after: async (page, lang) => expect(page.getByRole("dialog", {name: nodesText(lang, "xray.import.title")})).toBeVisible(),
+  },
+  {
+    name: "node-xray-import-parsed",
+    path: `/nodes/${nodeA.id}?tab=locations&dialog=xrayImport`,
+    handlers: xrayHandlers,
+    ready: async (page) => expect(page.getByRole("heading", {level: 1, name: "tehran-1"})).toBeVisible(),
+    after: async (page, lang) => {
+      const dialog = page.getByRole("dialog", {name: nodesText(lang, "xray.import.title")});
+      await dialog.getByTestId("xray-import-paste").fill("vless://fixture");
+      await dialog.getByRole("button", {name: nodesText(lang, "xray.import.read"), exact: true}).click();
+      await expect(dialog.getByTestId("xray-candidate-0")).toHaveAttribute("data-status", "ok");
+      await expect(dialog.getByTestId("xray-candidate-1")).toHaveAttribute("data-status", "unknown");
+      await expect(dialog.getByTestId("xray-candidate-2-rejected")).toBeVisible();
+      await expect(dialog.getByTestId("unknown-keys")).toBeVisible();
+    },
+  },
+  {
+    name: "node-xray-editor-new",
+    path: `/nodes/${nodeA.id}?tab=locations&dialog=xrayConfig`,
+    handlers: xrayHandlers,
+    ready: async (page) => expect(page.getByRole("heading", {level: 1, name: "tehran-1"})).toBeVisible(),
+    after: async (page, lang) => expect(page.getByRole("dialog", {name: nodesText(lang, "xray.editor.titleNew")})).toBeVisible(),
+  },
+  {name: "locations", path: "/locations", handlers: xrayHandlers, ready: nodesHeading("pages.locations.title"), after: async (page) => expect(page.getByTestId("locations-table")).toBeVisible()},
+  {name: "locations-empty", path: "/locations", ready: nodesHeading("pages.locations.title"), after: async (page) => expect(page.getByTestId("locations-empty")).toBeVisible()},
+  {name: "xray", path: "/xray", handlers: xrayHandlers, ready: nodesHeading("pages.xray.title"), after: async (page) => expect(page.getByTestId("xray-releases")).toBeVisible()},
   {name: "users", path: "/users", ready: heading("pages.users.title"), after: async (page, lang) => expect(page.getByRole("grid", {name: adm(lang, "users.gridLabel")}).getByRole("row")).toHaveCount(users.length + 1)},
   {
     name: "users-banners",

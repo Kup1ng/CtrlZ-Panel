@@ -2,6 +2,7 @@ package hubctl
 
 import (
 	"crypto/sha256"
+	"errors"
 	"net/netip"
 	"strings"
 	"time"
@@ -20,6 +21,27 @@ import (
 // that used to ride in this message (SC 3.5).
 type ConfigBuilder struct {
 	Now func() time.Time
+	// BlockRootEpoch is block_root_epoch of NodeConfig: 8 bytes of the HKDF of block_root_key (10.3), empty on a hub that has no such
+	// key. A node drops every intermediate of another epoch at once, and with none it holds no block key at all.
+	BlockRootEpoch []byte
+}
+
+// MaxNodeConfig is the largest NodeConfig the hub sends (p4b-proxy 11). The 64 fragments of the database's own bound are 2 MiB, and
+// the upstreams, rules and addresses are far below the rest, so a message over this is a defect somewhere and is not sent: the node
+// keeps its last config and the hub says so.
+const MaxNodeConfig = 3 << 20
+
+// ErrConfigTooLarge is Build's refusal of a message over MaxNodeConfig.
+var ErrConfigTooLarge = errors.New("hubctl: the node config is over 3 MiB")
+
+func grantWidthOf(s string) hubv1.GrantWidth {
+	switch s {
+	case "prefix24":
+		return hubv1.GrantWidth_GRANT_WIDTH_PREFIX24
+	case "carrier":
+		return hubv1.GrantWidth_GRANT_WIDTH_CARRIER
+	}
+	return hubv1.GrantWidth_GRANT_WIDTH_EXACT
 }
 
 func ipBytes(a netip.Addr) []byte {
@@ -114,8 +136,22 @@ func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) 
 		}
 		c.Rules = append(c.Rules, rule)
 	}
+	// P4b (11): the width of a Grant, the probe list, the releases and the configs of the node's enabled rows. A disabled row is not in
+	// r.Xray (the read takes the enabled ones), so the validator's "no disabled row on the wire" holds by construction.
+	c.GrantWidth, c.ProbeUrls = grantWidthOf(r.GrantWidth), r.ProbeURLs
+	c.XraySchemaVersion, c.XrayFetchVersion = r.XraySchemaVersion, r.XrayFetchVersion
+	c.BlockRootEpoch = b.BlockRootEpoch
+	for _, x := range r.Xray {
+		c.XrayConfigs = append(c.XrayConfigs, &hubv1.XrayConfig{
+			Id: x.ID[:], Location: uint32(x.LocationWire), Tag: x.Tag, Priority: uint32(x.Priority), Enabled: true,
+			FragmentJson: x.Fragment, AcceptedUnknown: x.AcceptedUnknown,
+		})
+	}
 	if err := wire.ValidateNodeConfig(c); err != nil {
 		return nil, err
+	}
+	if proto.Size(c) > MaxNodeConfig {
+		return nil, ErrConfigTooLarge
 	}
 	return c, nil
 }

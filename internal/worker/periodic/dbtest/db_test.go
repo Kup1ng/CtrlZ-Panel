@@ -700,3 +700,96 @@ func TestDDNSWritesNothingForACGNATAnswer(t *testing.T) {
 		t.Error("an address next to the CGNAT range was refused")
 	}
 }
+
+// The sweep of P4b 11: an unblock request older than 90 days goes whatever its state, a logo older than a day that no block page
+// names goes, and a tenant's sweep never touches the other's rows.
+func TestBlockSweepDeletesOldRequestsAndUnnamedLogosOfEachTenantOnly(t *testing.T) {
+	r := newRig(t)
+	a, b := r.env.A, r.env.B
+	req := func(tn, profile, ep any, name, age string) {
+		r.env.Exec(t, `INSERT INTO ctrlz.unblock_requests (tenant_id, profile_id, endpoint_id, qname, created_at) VALUES ($1, $2, $3, $4, now() - $5::interval)`, tn, profile, ep, name, age)
+	}
+	req(a.Tenant, a.Profile, a.Endpoint, "old.example", "100 days")
+	req(a.Tenant, a.Profile, a.Endpoint, "new.example", "10 days")
+	req(b.Tenant, b.Profile, b.Endpoint, "oldb.example", "100 days")
+	req(b.Tenant, b.Profile, b.Endpoint, "newb.example", "1 day")
+	logo := func(tn any, name, age string) {
+		r.env.Exec(t, `INSERT INTO ctrlz.tenant_assets (tenant_id, kind, sha256, mime, size, bytes, created_at)
+			VALUES ($1, 'logo', sha256(convert_to($2::text, 'UTF8')), 'image/png', 1, '\x00', now() - $3::interval)`, tn, name, age)
+	}
+	logo(a.Tenant, "a-named", "3 days")
+	logo(a.Tenant, "a-unnamed", "3 days")
+	logo(a.Tenant, "a-fresh", "1 hour")
+	logo(b.Tenant, "b-unnamed", "3 days")
+	// The seed gives Profile its own block page, so the page that names the logo is the second profile's.
+	r.env.Exec(t, `INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id)
+		SELECT tenant_id, $2::uuid, id FROM ctrlz.tenant_assets WHERE tenant_id = $1 AND sha256 = sha256(convert_to('a-named', 'UTF8'))`, a.Tenant, a.Profile2)
+
+	r.run(periodic.JobBlockSweep)
+
+	asset := func(name string) int {
+		return r.count(`SELECT count(*) FROM ctrlz.tenant_assets WHERE sha256 = sha256(convert_to($1::text, 'UTF8'))`, name)
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.unblock_requests WHERE qname IN ('old.example', 'oldb.example')`) != 0 {
+		t.Error("a request older than 90 days stayed")
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.unblock_requests WHERE qname IN ('new.example', 'newb.example')`) != 2 {
+		t.Error("a newer request went")
+	}
+	if asset("a-named") != 1 || asset("a-fresh") != 1 {
+		t.Error("a logo that a page names, or one made an hour ago, went")
+	}
+	if asset("a-unnamed") != 0 || asset("b-unnamed") != 0 {
+		t.Error("an old logo that no page names stayed")
+	}
+}
+
+// B7-r4-1: a page save that commits its reference to a logo after the sweep took its snapshot must keep the logo. The page insert holds
+// a key share on the logo row, so the sweep's DELETE waits for it; with ON DELETE SET NULL it then went ahead and cleared the new
+// page's logo_asset_id without an error. With NO ACTION (0109) the foreign key check fails the batch, the reference wins and the job
+// does not fail.
+func TestBlockSweepDoesNotClearALogoThatAPageSaveJustNamed(t *testing.T) {
+	r := newRig(t)
+	a := r.env.A
+	r.env.Exec(t, `INSERT INTO ctrlz.tenant_assets (tenant_id, kind, sha256, mime, size, bytes, created_at)
+		VALUES ($1, 'logo', sha256(convert_to('raced', 'UTF8')), 'image/png', 1, '\x00', now() - interval '3 days')`, a.Tenant)
+
+	save, err := r.env.DB.Super(r.env.Ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer save.Close(r.env.Ctx)
+	tx, err := save.Begin(r.env.Ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(r.env.Ctx, `INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id)
+		SELECT tenant_id, $2::uuid, id FROM ctrlz.tenant_assets WHERE tenant_id = $1 AND sha256 = sha256(convert_to('raced', 'UTF8'))`, a.Tenant, a.Profile2); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- r.runner.RunJob(r.env.Ctx, periodic.JobBlockSweep) }()
+	// The sweep's snapshot cannot see the uncommitted page, so its DELETE reaches the logo row and waits on the page's key share.
+	for i := 0; ; i++ {
+		if r.count(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`) > 0 {
+			break
+		}
+		if i > 200 {
+			t.Fatal("the sweep never waited for the page save")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := tx.Commit(r.env.Ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("a lost race failed the job: %v", err)
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.tenant_assets WHERE sha256 = sha256(convert_to('raced', 'UTF8'))`) != 1 {
+		t.Error("the logo that the page names was deleted")
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.block_pages WHERE tenant_id = $1 AND profile_id = $2 AND logo_asset_id IS NOT NULL`, a.Tenant, a.Profile2) != 1 {
+		t.Error("the page lost its logo")
+	}
+}

@@ -6,14 +6,16 @@ import {useTranslations} from "next-intl";
 import {useState} from "react";
 
 import {CustomPairForm} from "./CustomPairForm.tsx";
+import {BlockPageSection} from "../blockpage/BlockPageSection.tsx";
 import {OptionRow} from "./OptionRow.tsx";
 import {BLOCK_MODES, blockCustomProblems, customBody, type BlockMode, type CustomDraft, type OptionRow as RowName} from "./optionModel.ts";
 import {useFocusBack} from "./useFocusBack.ts";
 import {useOptionWriter} from "./useOptionWriter.ts";
 
-// Block Response (T-205): `0.0.0.0` and `::` (the default), NXDOMAIN, REFUSED, and Custom with two fields. Branded is listed and cannot be
-// chosen until P4b builds the block page (open question 9). The three plain modes answer at once. Custom opens its two fields in
-// place with Save; until it is saved the stored mode stays in force and Cancel puts the select back to it.
+// Block Response (T-205): `0.0.0.0` and `::` (the default), NXDOMAIN, REFUSED, Custom with two fields, and Branded (P4b 14.2). The three plain
+// modes and Branded answer at once. Custom opens its two fields in place with Save; until it is saved the stored mode stays in force and
+// Cancel puts the select back to it. Branded makes the profile's page row and opens the block page section under the row: the logo, the
+// title, the message, Unblock Reporting, the preview, and the account's root certificate.
 
 export function BlockResponseRow({profileId, options, readOnly, onLearnMore}: {profileId: string; options: Options; readOnly: boolean; onLearnMore: (name: RowName) => void}) {
   const t = useTranslations("rules");
@@ -41,10 +43,10 @@ export function BlockResponseRow({profileId, options, readOnly, onLearnMore}: {p
   const initial: CustomDraft = {v4: stored?.mode === "custom" ? (stored.v4 ?? "") : "", v6: stored?.mode === "custom" ? (stored.v6 ?? "") : ""};
 
   function choose(next: string) {
-    if (!(BLOCK_MODES as readonly string[]).includes(next) || next === "branded") return;
+    if (!(BLOCK_MODES as readonly string[]).includes(next)) return;
     if (next === "custom") return setPicking(true);
     setPicking(false);
-    if (next !== storedMode) void writer.sendQuietly({block_response: {mode: next as "zero" | "nxdomain" | "refused"}}, t("options.failed", {name: title}));
+    if (next !== storedMode) void writer.sendQuietly({block_response: {mode: next as "zero" | "nxdomain" | "refused" | "branded"}}, t("options.failed", {name: title}));
   }
 
   return (
@@ -62,7 +64,7 @@ export function BlockResponseRow({profileId, options, readOnly, onLearnMore}: {p
           <Select.Popover>
             <ListBox aria-label={t("options.blockResponse.group")}>
               {BLOCK_MODES.map((mode) => (
-                <ListBox.Item key={mode} id={mode} textValue={t(`options.blockResponse.mode.${mode}`)} isDisabled={mode === "branded"}>
+                <ListBox.Item key={mode} id={mode} textValue={t(`options.blockResponse.mode.${mode}`)}>
                   {t(`options.blockResponse.mode.${mode}`)}
                   <ListBox.ItemIndicator />
                 </ListBox.Item>
@@ -107,6 +109,7 @@ export function BlockResponseRow({profileId, options, readOnly, onLearnMore}: {p
           }}
         />
       ) : null}
+      {shown === "branded" ? <BlockPageSection profileId={profileId} readOnly={readOnly} /> : null}
     </OptionRow>
   );
 }

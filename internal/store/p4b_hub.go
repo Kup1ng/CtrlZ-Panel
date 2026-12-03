@@ -56,6 +56,7 @@ func (s *Store) HubNodeXray(ctx context.Context, node uuid.UUID) (x NodeXray, fo
 type NodeConfigRow struct {
 	ID              uuid.UUID
 	LocationID      uuid.UUID
+	LocationWire    int // locations.wire_id of LocationID: what the node's config names
 	Tag             string
 	Priority        int
 	Fragment        []byte // the JSON text
@@ -63,8 +64,8 @@ type NodeConfigRow struct {
 	AcceptedUnknown []string
 }
 
-const qHubNodeConfigs = `SELECT id, location_id, tag, priority, fragment::text, schema_version, accepted_unknown
-FROM ctrlz.node_location_configs WHERE node_id = $1 AND enabled ORDER BY priority DESC, tag`
+const qHubNodeConfigs = `SELECT c.id, c.location_id, l.wire_id, c.tag, c.priority, c.fragment::text, c.schema_version, c.accepted_unknown
+FROM ctrlz.node_location_configs c JOIN ctrlz.locations l ON l.id = c.location_id WHERE c.node_id = $1 AND c.enabled ORDER BY c.priority DESC, c.tag`
 
 // HubNodeConfigs reads the enabled configs of a node, in the order of the picker: priority first, then the tag, together
 // with the counter the configs were read at. Both come from one repeatable-read snapshot: a hub that cached the fragments
@@ -84,12 +85,12 @@ func (s *Store) HubNodeConfigs(ctx context.Context, node uuid.UUID) (rev int64, 
 		defer rows.Close()
 		for rows.Next() {
 			var r NodeConfigRow
-			var prio int32
+			var prio, wid int32
 			var frag string
-			if err := rows.Scan(&r.ID, &r.LocationID, &r.Tag, &prio, &frag, &r.SchemaVersion, &r.AcceptedUnknown); err != nil {
+			if err := rows.Scan(&r.ID, &r.LocationID, &wid, &r.Tag, &prio, &frag, &r.SchemaVersion, &r.AcceptedUnknown); err != nil {
 				return sanitize(err)
 			}
-			r.Priority, r.Fragment = int(prio), []byte(frag)
+			r.Priority, r.LocationWire, r.Fragment = int(prio), int(wid), []byte(frag)
 			out = append(out, r)
 		}
 		return sanitize(rows.Err())
@@ -242,4 +243,78 @@ func (t Tx) BlockRootEnsure() error {
 		return sanitize(err)
 	}
 	return nil
+}
+
+const qHubBlockRootCert = `SELECT cert_der, spki_sha256 FROM ctrlz.block_roots WHERE tenant_id = $1`
+
+// HubBlockRootCert reads the certificate and key digest of an account's root; found is false for an account with no row or a row
+// that has no certificate yet. The intermediate of 10.3 is signed under exactly this certificate, the one the user installed.
+func (s *Store) HubBlockRootCert(ctx context.Context, tenant uuid.UUID) (der, spki []byte, found bool, err error) {
+	err = s.WithGlobal(ctx, TxOpts{ReadOnly: true}, func(g GlobalTx) error {
+		ok, e := notFound(g.tx.QueryRow(g.ctx, qHubBlockRootCert, tenant).Scan(&der, &spki))
+		found = ok && len(der) != 0
+		return e
+	})
+	return der, spki, found, err
+}
+
+// HubUnblock is a BlockUnblockRequest as the hub files it: the Endpoint and the profile of the page that showed the form, the name
+// in the text form of names.Name.String, and the message of the visitor, which is text a stranger typed and is shown only as text.
+type HubUnblock struct {
+	Endpoint, Profile uuid.UUID
+	QName, Message    string
+}
+
+// HubUnblockOutcome says what became of a request.
+type HubUnblockOutcome int
+
+const (
+	// UnblockAdded: a new row.
+	UnblockAdded HubUnblockOutcome = iota
+	// UnblockDuplicate: an equal (Endpoint, name) is new or read already, so nothing is added again.
+	UnblockDuplicate
+	// UnblockOverCap: the tenant holds 1000 new rows (D31); the request is dropped and counted.
+	UnblockOverCap
+)
+
+// MaxNewUnblock is the most unread requests one account holds.
+const MaxNewUnblock = 1000
+
+// The tenant column is named by INSERT alone: the hub holds SELECT on four columns of this table and none of them is tenant_id, and
+// the policy that bounds every row to the tenant of the transaction does the rest (3.2 item 9). The foreign keys make a profile or an
+// Endpoint of another account a refusal of the insert. RETURNING names endpoint_id and not id: PostgreSQL asks for SELECT on every
+// column RETURNING reads, and id is not one of the four columns the hub may read, so RETURNING id is a 42501 for this role.
+const qHubUnblockInsert = `INSERT INTO ctrlz.unblock_requests (tenant_id, profile_id, endpoint_id, qname, message)
+SELECT $1, $2, $3, $4, NULLIF($5, '')
+WHERE NOT EXISTS (SELECT 1 FROM ctrlz.unblock_requests WHERE endpoint_id = $3 AND qname = $4 AND status IN ('new', 'read'))
+  AND (SELECT pg_catalog.count(*) FROM ctrlz.unblock_requests WHERE status = 'new') < $6
+RETURNING endpoint_id`
+
+const qHubUnblockCapped = `SELECT (SELECT pg_catalog.count(*) FROM ctrlz.unblock_requests WHERE status = 'new') >= $1`
+
+// HubUnblockAdd files a request in the transaction of the tenant the caller found for the Endpoint (never one a node named). An
+// equal (Endpoint, name) with status new or read is not added again, and at most MaxNewUnblock new rows are held. A profile or an
+// Endpoint that is not the tenant's is the error of the foreign key: the request is dropped by the caller.
+func (s *Store) HubUnblockAdd(ctx context.Context, tenant uuid.UUID, in HubUnblock) (out HubUnblockOutcome, err error) {
+	err = s.WithTenant(ctx, tenant, TxOpts{}, func(tx Tx) error {
+		var id uuid.UUID
+		ok, err := notFound(tx.tx.QueryRow(tx.ctx, qHubUnblockInsert, tenant, in.Profile, in.Endpoint, in.QName, in.Message, int64(MaxNewUnblock)).Scan(&id))
+		if err != nil {
+			return err
+		}
+		if ok {
+			out = UnblockAdded
+			return nil
+		}
+		var capped bool
+		if err := tx.tx.QueryRow(tx.ctx, qHubUnblockCapped, int64(MaxNewUnblock)).Scan(&capped); err != nil {
+			return sanitize(err)
+		}
+		out = UnblockDuplicate
+		if capped {
+			out = UnblockOverCap
+		}
+		return nil
+	})
+	return out, err
 }

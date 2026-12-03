@@ -201,6 +201,11 @@ func (s *Server) ImportProfile(ctx context.Context, req gen.ImportProfileRequest
 	if err != nil {
 		return nil, profileError(err)
 	}
+	// The logo of the block page is decoded here, before any transaction opens: the decode waits for one of two slots of the
+	// process and a transaction must not hold its connection through that wait (10.5). A job does it again at its start.
+	if err := doc.PrepareLogo(ctx); err != nil {
+		return nil, profileError(err)
+	}
 	r := profiles.Request{Key: req.Params.IdempotencyKey, Method: http.MethodPost, Path: "/profiles:import", Body: raw}
 	return s.idempotent(ctx, pr.TenantID, r, func(tx store.Tx) (int, []byte, error) {
 		if len(doc.Rules) > profiles.JobThreshold {

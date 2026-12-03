@@ -114,10 +114,20 @@ func TestRevokeNode(t *testing.T) {
 	n4 := r.addNode(t, 4, "pending", "93.184.230.4", "93.184.230.104", "revoke-4")
 	b.post("/nodes/"+n4+":revoke", nil).want(409, "node_state") // a pending node is removed, not revoked
 
+	// The open P4b alerts of the revoked node close with it (11); another node's stay open.
+	for _, a := range [][2]string{{"xray_down", n3}, {"proxy_unreachable", n3}, {"xray_down", n4}} {
+		r.env.Exec(t, `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('warning', $1, jsonb_build_object('key', $2::text))`, a[0], a[1])
+	}
 	var v nodeStatus
 	b.post("/nodes/"+n3+":revoke", nil).want(200, "").json(&v)
 	if v.Status != "revoked" {
 		t.Fatalf("status %q", v.Status)
+	}
+	if got := r.count(t, `SELECT count(*) FROM ctrlz.alerts WHERE resolved_at IS NULL AND params ->> 'key' = $1`, n3); got != 0 {
+		t.Fatalf("%d alerts of the revoked node are still open", got)
+	}
+	if got := r.count(t, `SELECT count(*) FROM ctrlz.alerts WHERE resolved_at IS NULL AND params ->> 'key' = $1`, n4); got != 1 {
+		t.Fatalf("the other node has %d open alerts, want 1", got)
 	}
 	jobs := func(state, ids string) int {
 		return r.count(t, `SELECT count(*) FROM ctrlz.admin_jobs WHERE kind = 'node_revoked' AND state = $1 AND params->'node_ids' @> $2::jsonb`, state, ids)
@@ -168,7 +178,11 @@ func TestRemoveNode(t *testing.T) {
 	b.call("DELETE", "/nodes/"+n3, nil).want(409, "node_in_table")
 	r.env.Exec(t, `UPDATE ctrlz.pair_event_state SET last_table = NULL`)
 
+	r.env.Exec(t, `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('warning', 'nft_failed', jsonb_build_object('key', $1::text))`, n3)
 	b.call("DELETE", "/nodes/"+n3, nil).want(204, "")
+	if got := r.count(t, `SELECT count(*) FROM ctrlz.alerts WHERE resolved_at IS NULL AND params ->> 'key' = $1`, n3); got != 0 {
+		t.Fatalf("%d alerts of the removed node are still open", got)
+	}
 	if r.count(t, `SELECT count(*) FROM ctrlz.nodes WHERE id = $1`, n3) != 0 {
 		t.Fatal("the node row is still there")
 	}

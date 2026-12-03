@@ -233,6 +233,8 @@ type NodeRow struct {
 	F3DueAt    *time.Time
 	DrainState *string
 	DrainSince *time.Time
+	// ProxyUnreachable is an open alert of kind proxy_unreachable keyed by the node (p4b-proxy 9.2, 11).
+	ProxyUnreachable bool
 }
 
 const nodeColumns = `n.id, n.slot, n.name, n.status, n.resolve_mode, n.proxy_blocked,
@@ -243,7 +245,8 @@ const nodeColumns = `n.id, n.slot, n.name, n.status, n.resolve_mode, n.proxy_blo
   (SELECT CASE WHEN p.primary_node_id = n.id THEN p.fallback_node_id ELSE p.primary_node_id END
      FROM ctrlz.node_pairs p WHERE p.primary_node_id = n.id OR p.fallback_node_id = n.id ORDER BY p.id LIMIT 1),
   (SELECT count(*) FROM ctrlz.node_dns_requests r WHERE r.node_id = n.id AND r.state = 'pending'),
-  s.f3_unmet, s.f3_due_at, s.drain_state, s.drain_since`
+  s.f3_unmet, s.f3_due_at, s.drain_state, s.drain_since,
+  EXISTS (SELECT 1 FROM ctrlz.alerts a WHERE a.kind = 'proxy_unreachable' AND a.resolved_at IS NULL AND a.params ->> 'key' = n.id::text)`
 
 // nodeFrom joins the hub's state of the node; a node the hub has written no row for has NULLs.
 const nodeFrom = `ctrlz.nodes n LEFT JOIN ctrlz.node_dns_state s ON s.node_id = n.id`
@@ -256,7 +259,7 @@ func scanNode(row pgx.Row) (NodeRow, error) {
 		scanAddr(&n.DNSBind), scanAddr(&n.DNSAdv), scanAddr(&n.ProxyBind), scanAddr(&n.ProxyAdv), scanAddr(&n.FreeBind), scanAddr(&n.FreeAdv), &n.RoleHeld,
 		&n.SPKIHex, &n.CreatedAt, &n.LastHeartbeatAt, &n.VersionInfo, &n.AppliedSeq, &n.ConfigHead,
 		&n.DNSWithdrawn, &n.DNSHold, &n.DNSLastFailback, &n.DNSFlapUntil, &n.PairPeer, &pending,
-		&n.F3Unmet, &n.F3DueAt, &n.DrainState, &n.DrainSince)
+		&n.F3Unmet, &n.F3DueAt, &n.DrainState, &n.DrainSince, &n.ProxyUnreachable)
 	n.Slot, n.PendingRequests = int(slot), int(pending)
 	n.DrainState = drainShown(n.DrainState, n.DrainSince, n.DNSWithdrawn, appclock.Now())
 	return n, err

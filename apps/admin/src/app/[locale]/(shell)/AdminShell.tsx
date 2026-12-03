@@ -17,6 +17,8 @@ export async function AdminShell({children}: {children: ReactNode}) {
     nodes: n("nav.nodes"),
     pair: n("nav.pair"),
     domain: n("nav.domain"),
+    locations: n("nav.locations"),
+    xray: n("nav.xray"),
     users: t("nav.users"),
     invites: t("nav.invites"),
     sms: t("nav.sms"),

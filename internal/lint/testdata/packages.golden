@@ -40,6 +40,7 @@ internal/auth/throttle
 internal/auth/ticket
 internal/auth/token
 internal/auth/totp
+internal/blockroot
 internal/budget
 internal/cachex
 internal/caps
@@ -60,6 +61,7 @@ internal/geoip
 internal/httpx
 internal/hub
 internal/hub/hubalert
+internal/hub/hubblock
 internal/hub/hubctl
 internal/hub/hubenroll
 internal/hub/hubfail

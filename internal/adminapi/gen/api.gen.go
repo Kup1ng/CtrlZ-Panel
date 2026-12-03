@@ -324,6 +324,27 @@ func (e NodeViewStatus) Valid() bool {
 	}
 }
 
+// Defines values for ProxySettingsGrantWidth.
+const (
+	Carrier  ProxySettingsGrantWidth = "carrier"
+	Exact    ProxySettingsGrantWidth = "exact"
+	Prefix24 ProxySettingsGrantWidth = "prefix24"
+)
+
+// Valid indicates whether the value is a known member of the ProxySettingsGrantWidth enum.
+func (e ProxySettingsGrantWidth) Valid() bool {
+	switch e {
+	case Carrier:
+		return true
+	case Exact:
+		return true
+	case Prefix24:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RegistrationMode.
 const (
 	Closed RegistrationMode = "closed"
@@ -423,6 +444,51 @@ func (e UploadCertificateRequestKind) Valid() bool {
 	case UploadCertificateRequestKindPanel:
 		return true
 	case UploadCertificateRequestKindWildcard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for XrayConfigStateState.
+const (
+	XrayConfigStateStateApplied  XrayConfigStateState = "applied"
+	XrayConfigStateStateLastGood XrayConfigStateState = "last_good"
+	XrayConfigStateStatePending  XrayConfigStateState = "pending"
+	XrayConfigStateStateRefused  XrayConfigStateState = "refused"
+)
+
+// Valid indicates whether the value is a known member of the XrayConfigStateState enum.
+func (e XrayConfigStateState) Valid() bool {
+	switch e {
+	case XrayConfigStateStateApplied:
+		return true
+	case XrayConfigStateStateLastGood:
+		return true
+	case XrayConfigStateStatePending:
+		return true
+	case XrayConfigStateStateRefused:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for XrayNodeReleaseStatus.
+const (
+	XrayNodeReleaseStatusActive  XrayNodeReleaseStatus = "active"
+	XrayNodeReleaseStatusPending XrayNodeReleaseStatus = "pending"
+	XrayNodeReleaseStatusRevoked XrayNodeReleaseStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the XrayNodeReleaseStatus enum.
+func (e XrayNodeReleaseStatus) Valid() bool {
+	switch e {
+	case XrayNodeReleaseStatusActive:
+		return true
+	case XrayNodeReleaseStatusPending:
+		return true
+	case XrayNodeReleaseStatusRevoked:
 		return true
 	default:
 		return false
@@ -930,15 +996,25 @@ type NodeView struct {
 	ProxyAdvertisedIp *string             `json:"proxy_advertised_ip,omitempty"`
 	ProxyBindIp       *string             `json:"proxy_bind_ip,omitempty"`
 	ProxyBlocked      bool                `json:"proxy_blocked"`
-	Qps               *int                `json:"qps,omitempty"`
-	Quarantined       *int                `json:"quarantined,omitempty"`
-	ResolveMode       NodeViewResolveMode `json:"resolve_mode"`
+
+	// ProxyListening Whether the proxy role listens on PROXY_IP 80 and 443 (Heartbeat.proxy). Absent until reported.
+	ProxyListening       *bool `json:"proxy_listening,omitempty"`
+	ProxyOpenConnections *int  `json:"proxy_open_connections,omitempty"`
+
+	// ProxyUnreachable An open alert proxy_unreachable names this node (p4b-proxy 9.2, 11).
+	ProxyUnreachable *bool               `json:"proxy_unreachable,omitempty"`
+	Qps              *int                `json:"qps,omitempty"`
+	Quarantined      *int                `json:"quarantined,omitempty"`
+	ResolveMode      NodeViewResolveMode `json:"resolve_mode"`
 
 	// RoleHeld The role check holds the node's Plain DNS until two probe rounds match (SC 5.2b, Hold). True for a new node, after any change of an address, and while the roles of its addresses are crossed.
 	RoleHeld       bool           `json:"role_held"`
 	Slot           int            `json:"slot"`
 	Status         NodeViewStatus `json:"status"`
 	UnboundVersion *string        `json:"unbound_version,omitempty"`
+
+	// XrayVersion The Xray release the node's running slot reports (p4b-proxy 11), absent until the hub has written it.
+	XrayVersion *string `json:"xray_version,omitempty"`
 }
 
 // NodeViewResolveMode defines model for NodeView.ResolveMode.
@@ -992,6 +1068,15 @@ type PatchNodeRequest struct {
 	Name         *string `json:"name,omitempty"`
 	ProxyBlocked *bool   `json:"proxy_blocked,omitempty"`
 }
+
+// ProxySettings defines model for ProxySettings.
+type ProxySettings struct {
+	GrantWidth ProxySettingsGrantWidth `json:"grant_width"`
+	ProbeUrls  []string                `json:"probe_urls"`
+}
+
+// ProxySettingsGrantWidth defines model for ProxySettings.GrantWidth.
+type ProxySettingsGrantWidth string
 
 // RegistrationImpact defines model for RegistrationImpact.
 type RegistrationImpact struct {
@@ -1205,6 +1290,249 @@ type WebauthnRequest struct {
 	RpId    string `json:"rp_id"`
 }
 
+// XrayCandidate defines model for XrayCandidate.
+type XrayCandidate struct {
+	Diff []XrayIssue `json:"diff"`
+
+	// Fragment The normal form: present only when nothing is refused and nothing waits for an accepted path.
+	Fragment *string `json:"fragment,omitempty"`
+
+	// Line The 1-based line of the link, 0 for a candidate of JSON.
+	Line    int      `json:"line"`
+	Note    string   `json:"note"`
+	Omitted []string `json:"omitted"`
+
+	// Preview The normal form with the unknown keys still in it, for display only. Never store it.
+	Preview  *string     `json:"preview,omitempty"`
+	Protocol string      `json:"protocol"`
+	Rejected []XrayIssue `json:"rejected"`
+	Warnings []XrayIssue `json:"warnings"`
+}
+
+// XrayConfigDeleted defines model for XrayConfigDeleted.
+type XrayConfigDeleted struct {
+	LocationRemoved bool `json:"location_removed"`
+}
+
+// XrayConfigInput defines model for XrayConfigInput.
+type XrayConfigInput struct {
+	AcceptLeftOut *bool     `json:"accept_left_out,omitempty"`
+	AcceptUnknown *[]string `json:"accept_unknown,omitempty"`
+	Enabled       bool      `json:"enabled"`
+	Fragment      string    `json:"fragment"`
+
+	// Location A location by key (SC 10.1). Either a country with an optional city, or a label alone.
+	Location XrayLocationKey `json:"location"`
+	Note     *string         `json:"note,omitempty"`
+	Priority int             `json:"priority"`
+	Tag      string          `json:"tag"`
+}
+
+// XrayConfigList defines model for XrayConfigList.
+type XrayConfigList struct {
+	Items []XrayConfigView `json:"items"`
+}
+
+// XrayConfigPut defines model for XrayConfigPut.
+type XrayConfigPut struct {
+	AcceptLeftOut *bool     `json:"accept_left_out,omitempty"`
+	AcceptUnknown *[]string `json:"accept_unknown,omitempty"`
+	Enabled       bool      `json:"enabled"`
+	Fragment      *string   `json:"fragment,omitempty"`
+
+	// Location A location by key (SC 10.1). Either a country with an optional city, or a label alone.
+	Location XrayLocationKey `json:"location"`
+	Note     *string         `json:"note,omitempty"`
+	Priority int             `json:"priority"`
+	Tag      string          `json:"tag"`
+}
+
+// XrayConfigRevealed defines model for XrayConfigRevealed.
+type XrayConfigRevealed struct {
+	Config   XrayConfigView `json:"config"`
+	Fragment string         `json:"fragment"`
+}
+
+// XrayConfigState defines model for XrayConfigState.
+type XrayConfigState struct {
+	Error      *string              `json:"error,omitempty"`
+	Healthy    *bool                `json:"healthy,omitempty"`
+	LatencyMs  *int                 `json:"latency_ms,omitempty"`
+	ReportedAt *time.Time           `json:"reported_at,omitempty"`
+	State      XrayConfigStateState `json:"state"`
+}
+
+// XrayConfigStateState defines model for XrayConfigState.State.
+type XrayConfigStateState string
+
+// XrayConfigSummary What a person needs to tell exits apart. Never a credential.
+type XrayConfigSummary struct {
+	Network  *string `json:"network,omitempty"`
+	Port     *int    `json:"port,omitempty"`
+	Protocol *string `json:"protocol,omitempty"`
+	Security *string `json:"security,omitempty"`
+	Server   *string `json:"server,omitempty"`
+}
+
+// XrayConfigView defines model for XrayConfigView.
+type XrayConfigView struct {
+	AcceptedUnknown []string           `json:"accepted_unknown"`
+	CreatedAt       time.Time          `json:"created_at"`
+	Enabled         bool               `json:"enabled"`
+	Id              openapi_types.UUID `json:"id"`
+	Location        XrayLocation       `json:"location"`
+	NodeId          openapi_types.UUID `json:"node_id"`
+	Note            string             `json:"note"`
+	Priority        int                `json:"priority"`
+	SchemaVersion   string             `json:"schema_version"`
+	State           XrayConfigState    `json:"state"`
+
+	// Summary What a person needs to tell exits apart. Never a credential.
+	Summary   XrayConfigSummary `json:"summary"`
+	Tag       string            `json:"tag"`
+	UpdatedAt time.Time         `json:"updated_at"`
+}
+
+// XrayConfigWritten defines model for XrayConfigWritten.
+type XrayConfigWritten struct {
+	Config          XrayConfigView `json:"config"`
+	LocationRemoved bool           `json:"location_removed"`
+}
+
+// XrayCopyRequest defines model for XrayCopyRequest.
+type XrayCopyRequest struct {
+	Ids      []openapi_types.UUID `json:"ids"`
+	ToNodeId openapi_types.UUID   `json:"to_node_id"`
+}
+
+// XrayCreateRequest defines model for XrayCreateRequest.
+type XrayCreateRequest struct {
+	Configs []XrayConfigInput `json:"configs"`
+}
+
+// XrayFetchAccepted defines model for XrayFetchAccepted.
+type XrayFetchAccepted struct {
+	NodeId  openapi_types.UUID `json:"node_id"`
+	Version string             `json:"version"`
+}
+
+// XrayFetchRequest defines model for XrayFetchRequest.
+type XrayFetchRequest struct {
+	Version string `json:"version"`
+}
+
+// XrayIssue defines model for XrayIssue.
+type XrayIssue struct {
+	Msg  string `json:"msg"`
+	Path string `json:"path"`
+}
+
+// XrayLineError defines model for XrayLineError.
+type XrayLineError struct {
+	Line int    `json:"line"`
+	Msg  string `json:"msg"`
+}
+
+// XrayLocation defines model for XrayLocation.
+type XrayLocation struct {
+	City        *string            `json:"city,omitempty"`
+	CountryCode *string            `json:"country_code,omitempty"`
+	Id          openapi_types.UUID `json:"id"`
+	Label       *string            `json:"label,omitempty"`
+	WireId      int                `json:"wire_id"`
+}
+
+// XrayLocationKey A location by key (SC 10.1). Either a country with an optional city, or a label alone.
+type XrayLocationKey struct {
+	City        *string `json:"city,omitempty"`
+	CountryCode *string `json:"country_code,omitempty"`
+	Label       *string `json:"label,omitempty"`
+}
+
+// XrayLocationList defines model for XrayLocationList.
+type XrayLocationList struct {
+	Items []XrayLocationRow `json:"items"`
+}
+
+// XrayLocationNode defines model for XrayLocationNode.
+type XrayLocationNode struct {
+	Available      bool               `json:"available"`
+	Configs        int                `json:"configs"`
+	EnabledConfigs int                `json:"enabled_configs"`
+	Healthy        *bool              `json:"healthy,omitempty"`
+	LatencyMs      *int               `json:"latency_ms,omitempty"`
+	NodeId         openapi_types.UUID `json:"node_id"`
+
+	// PairPeerHas A node that shares a pair with this one has the location available: taking it from this node takes it from that pair, which is what the warning before a delete or a switch asks.
+	PairPeerHas bool       `json:"pair_peer_has"`
+	ReportedAt  *time.Time `json:"reported_at,omitempty"`
+}
+
+// XrayLocationPair defines model for XrayLocationPair.
+type XrayLocationPair struct {
+	IsGlobal bool `json:"is_global"`
+
+	// MissingNodeId A node of the pair that has no enabled config of the location: the reason it is not shared. Absent when both lack it.
+	MissingNodeId *openapi_types.UUID `json:"missing_node_id,omitempty"`
+	PairId        openapi_types.UUID  `json:"pair_id"`
+	Shared        bool                `json:"shared"`
+}
+
+// XrayLocationRow defines model for XrayLocationRow.
+type XrayLocationRow struct {
+	Location XrayLocation       `json:"location"`
+	Nodes    []XrayLocationNode `json:"nodes"`
+	Pairs    []XrayLocationPair `json:"pairs"`
+
+	// Profiles How many profiles of every tenant have a target that names this location. A number and nothing of any tenant: the page shows it before a change that would send those profiles to Bypass (6.3).
+	Profiles int `json:"profiles"`
+}
+
+// XrayNodeRefused defines model for XrayNodeRefused.
+type XrayNodeRefused struct {
+	ConfigIds []openapi_types.UUID `json:"config_ids"`
+	Release   string               `json:"release"`
+}
+
+// XrayNodeRelease defines model for XrayNodeRelease.
+type XrayNodeRelease struct {
+	FetchRequested   *string               `json:"fetch_requested,omitempty"`
+	Fetched          *string               `json:"fetched,omitempty"`
+	Installed        *string               `json:"installed,omitempty"`
+	Name             string                `json:"name"`
+	NodeId           openapi_types.UUID    `json:"node_id"`
+	Refused          []XrayNodeRefused     `json:"refused"`
+	Status           XrayNodeReleaseStatus `json:"status"`
+	UpgradeFailedIds *[]string             `json:"upgrade_failed_ids,omitempty"`
+	UpgradeOk        *bool                 `json:"upgrade_ok,omitempty"`
+	UpgradeVersion   *string               `json:"upgrade_version,omitempty"`
+}
+
+// XrayNodeReleaseStatus defines model for XrayNodeRelease.Status.
+type XrayNodeReleaseStatus string
+
+// XrayParseRequest defines model for XrayParseRequest.
+type XrayParseRequest struct {
+	NodeId openapi_types.UUID `json:"node_id"`
+	Text   string             `json:"text"`
+}
+
+// XrayParseResult defines model for XrayParseResult.
+type XrayParseResult struct {
+	Candidates []XrayCandidate `json:"candidates"`
+	Errors     []XrayLineError `json:"errors"`
+	LeftOut    []string        `json:"left_out"`
+
+	// Release The release whose allow-list judged the candidates.
+	Release string `json:"release"`
+}
+
+// XrayReleases defines model for XrayReleases.
+type XrayReleases struct {
+	Nodes    []XrayNodeRelease `json:"nodes"`
+	Releases []string          `json:"releases"`
+}
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -1374,6 +1702,15 @@ type PutNodeAddressesJSONRequestBody = NodeAddressesRequest
 // CreateNodeDnsRequestJSONRequestBody defines body for CreateNodeDnsRequest for application/json ContentType.
 type CreateNodeDnsRequestJSONRequestBody = NodeDnsRequestBody
 
+// CreateXrayConfigsJSONRequestBody defines body for CreateXrayConfigs for application/json ContentType.
+type CreateXrayConfigsJSONRequestBody = XrayCreateRequest
+
+// CopyXrayConfigsJSONRequestBody defines body for CopyXrayConfigs for application/json ContentType.
+type CopyXrayConfigsJSONRequestBody = XrayCopyRequest
+
+// FetchXrayJSONRequestBody defines body for FetchXray for application/json ContentType.
+type FetchXrayJSONRequestBody = XrayFetchRequest
+
 // ApproveNodeJSONRequestBody defines body for ApproveNode for application/json ContentType.
 type ApproveNodeJSONRequestBody = Empty
 
@@ -1394,6 +1731,9 @@ type PutFreeDnsSettingsJSONRequestBody = FreeDnsRequest
 
 // PutGlobalPairJSONRequestBody defines body for PutGlobalPair for application/json ContentType.
 type PutGlobalPairJSONRequestBody = GlobalPairRequest
+
+// PutProxySettingsJSONRequestBody defines body for PutProxySettings for application/json ContentType.
+type PutProxySettingsJSONRequestBody = ProxySettings
 
 // PutRegistrationJSONRequestBody defines body for PutRegistration for application/json ContentType.
 type PutRegistrationJSONRequestBody = RegistrationRequest
@@ -1424,6 +1764,15 @@ type ReissueOneTimePasswordJSONRequestBody = Empty
 
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = CreateUserRequest
+
+// UpdateXrayConfigJSONRequestBody defines body for UpdateXrayConfig for application/json ContentType.
+type UpdateXrayConfigJSONRequestBody = XrayConfigPut
+
+// RevealXrayConfigJSONRequestBody defines body for RevealXrayConfig for application/json ContentType.
+type RevealXrayConfigJSONRequestBody = Empty
+
+// ParseXrayTextJSONRequestBody defines body for ParseXrayText for application/json ContentType.
+type ParseXrayTextJSONRequestBody = XrayParseRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -1466,6 +1815,9 @@ type ServerInterface interface {
 	// RevokeInvite Revoke an unused invite
 	// (DELETE /invites/{id})
 	RevokeInvite(w http.ResponseWriter, r *http.Request, id Id)
+	// ListLocations Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
+	// (GET /locations)
+	ListLocations(w http.ResponseWriter, r *http.Request)
 	// GetAdminMe The shell's bootstrap
 	// (GET /me)
 	GetAdminMe(w http.ResponseWriter, r *http.Request)
@@ -1517,6 +1869,18 @@ type ServerInterface interface {
 	// GetNodeReports What a node reported that other people relied on (p4-nodes 4.5)
 	// (GET /nodes/{id}/reports)
 	GetNodeReports(w http.ResponseWriter, r *http.Request, id Id, params GetNodeReportsParams)
+	// ListNodeXrayConfigs The Xray configs of a node, with their state (p4b-proxy 13.1)
+	// (GET /nodes/{id}/xray-configs)
+	ListNodeXrayConfigs(w http.ResponseWriter, r *http.Request, id Id)
+	// CreateXrayConfigs Add configs to a node, all or none (p4b-proxy 7.3, 13.1)
+	// (POST /nodes/{id}/xray-configs)
+	CreateXrayConfigs(w http.ResponseWriter, r *http.Request, id Id)
+	// CopyXrayConfigs Copy configs to another node (p4b-proxy 7.3, 13.1)
+	// (POST /nodes/{id}/xray-configs:copy)
+	CopyXrayConfigs(w http.ResponseWriter, r *http.Request, id Id)
+	// FetchXray Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
+	// (POST /nodes/{id}/xray:fetch)
+	FetchXray(w http.ResponseWriter, r *http.Request, id Id)
 	// ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
 	// (POST /nodes/{id}:approve)
 	ApproveNode(w http.ResponseWriter, r *http.Request, id Id)
@@ -1556,6 +1920,12 @@ type ServerInterface interface {
 	// PutGlobalPair Switch the global pair (p4-nodes 9.2)
 	// (PUT /settings/global-pair)
 	PutGlobalPair(w http.ResponseWriter, r *http.Request)
+	// GetProxySettings The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1)
+	// (GET /settings/proxy)
+	GetProxySettings(w http.ResponseWriter, r *http.Request)
+	// PutProxySettings Change the grant width and the probe addresses (p4b-proxy 13.1)
+	// (PUT /settings/proxy)
+	PutProxySettings(w http.ResponseWriter, r *http.Request)
 	// GetRegistration The registration mode
 	// (GET /settings/registration)
 	GetRegistration(w http.ResponseWriter, r *http.Request)
@@ -1616,6 +1986,21 @@ type ServerInterface interface {
 	// CreateUser Make a user with a one-time password
 	// (POST /users)
 	CreateUser(w http.ResponseWriter, r *http.Request)
+	// DeleteXrayConfig Delete a config (p4b-proxy 13.1)
+	// (DELETE /xray-configs/{id})
+	DeleteXrayConfig(w http.ResponseWriter, r *http.Request, id Id)
+	// UpdateXrayConfig Change a config (p4b-proxy 13.1)
+	// (PUT /xray-configs/{id})
+	UpdateXrayConfig(w http.ResponseWriter, r *http.Request, id Id)
+	// RevealXrayConfig The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
+	// (POST /xray-configs/{id}:reveal)
+	RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id)
+	// ParseXrayText Turn a paste into candidate configs, writing nothing (p4b-proxy 7.3, 13.1)
+	// (POST /xray-configs:parse)
+	ParseXrayText(w http.ResponseWriter, r *http.Request)
+	// ListXrayReleases The Xray releases this build knows, and each node's part in them (p4b-proxy 7.7, 13.1)
+	// (GET /xray/releases)
+	ListXrayReleases(w http.ResponseWriter, r *http.Request)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -1697,6 +2082,12 @@ func (_ Unimplemented) CreateInvite(w http.ResponseWriter, r *http.Request) {
 // RevokeInvite Revoke an unused invite
 // (DELETE /invites/{id})
 func (_ Unimplemented) RevokeInvite(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListLocations Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
+// (GET /locations)
+func (_ Unimplemented) ListLocations(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1802,6 +2193,30 @@ func (_ Unimplemented) GetNodeReports(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListNodeXrayConfigs The Xray configs of a node, with their state (p4b-proxy 13.1)
+// (GET /nodes/{id}/xray-configs)
+func (_ Unimplemented) ListNodeXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateXrayConfigs Add configs to a node, all or none (p4b-proxy 7.3, 13.1)
+// (POST /nodes/{id}/xray-configs)
+func (_ Unimplemented) CreateXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CopyXrayConfigs Copy configs to another node (p4b-proxy 7.3, 13.1)
+// (POST /nodes/{id}/xray-configs:copy)
+func (_ Unimplemented) CopyXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FetchXray Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
+// (POST /nodes/{id}/xray:fetch)
+func (_ Unimplemented) FetchXray(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
 // (POST /nodes/{id}:approve)
 func (_ Unimplemented) ApproveNode(w http.ResponseWriter, r *http.Request, id Id) {
@@ -1877,6 +2292,18 @@ func (_ Unimplemented) PutFreeDnsSettings(w http.ResponseWriter, r *http.Request
 // PutGlobalPair Switch the global pair (p4-nodes 9.2)
 // (PUT /settings/global-pair)
 func (_ Unimplemented) PutGlobalPair(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProxySettings The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1)
+// (GET /settings/proxy)
+func (_ Unimplemented) GetProxySettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutProxySettings Change the grant width and the probe addresses (p4b-proxy 13.1)
+// (PUT /settings/proxy)
+func (_ Unimplemented) PutProxySettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1997,6 +2424,36 @@ func (_ Unimplemented) ListUsers(w http.ResponseWriter, r *http.Request, params 
 // CreateUser Make a user with a one-time password
 // (POST /users)
 func (_ Unimplemented) CreateUser(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteXrayConfig Delete a config (p4b-proxy 13.1)
+// (DELETE /xray-configs/{id})
+func (_ Unimplemented) DeleteXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateXrayConfig Change a config (p4b-proxy 13.1)
+// (PUT /xray-configs/{id})
+func (_ Unimplemented) UpdateXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RevealXrayConfig The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
+// (POST /xray-configs/{id}:reveal)
+func (_ Unimplemented) RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ParseXrayText Turn a paste into candidate configs, writing nothing (p4b-proxy 7.3, 13.1)
+// (POST /xray-configs:parse)
+func (_ Unimplemented) ParseXrayText(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListXrayReleases The Xray releases this build knows, and each node's part in them (p4b-proxy 7.7, 13.1)
+// (GET /xray/releases)
+func (_ Unimplemented) ListXrayReleases(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2439,6 +2896,20 @@ func (siw *ServerInterfaceWrapper) RevokeInvite(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// ListLocations operation middleware
+func (siw *ServerInterfaceWrapper) ListLocations(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLocations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAdminMe operation middleware
 func (siw *ServerInterfaceWrapper) GetAdminMe(w http.ResponseWriter, r *http.Request) {
 
@@ -2866,6 +3337,110 @@ func (siw *ServerInterfaceWrapper) GetNodeReports(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListNodeXrayConfigs operation middleware
+func (siw *ServerInterfaceWrapper) ListNodeXrayConfigs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNodeXrayConfigs(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateXrayConfigs operation middleware
+func (siw *ServerInterfaceWrapper) CreateXrayConfigs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateXrayConfigs(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CopyXrayConfigs operation middleware
+func (siw *ServerInterfaceWrapper) CopyXrayConfigs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CopyXrayConfigs(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FetchXray operation middleware
+func (siw *ServerInterfaceWrapper) FetchXray(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FetchXray(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ApproveNode operation middleware
 func (siw *ServerInterfaceWrapper) ApproveNode(w http.ResponseWriter, r *http.Request) {
 
@@ -3119,6 +3694,34 @@ func (siw *ServerInterfaceWrapper) PutGlobalPair(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutGlobalPair(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProxySettings operation middleware
+func (siw *ServerInterfaceWrapper) GetProxySettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProxySettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutProxySettings operation middleware
+func (siw *ServerInterfaceWrapper) PutProxySettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutProxySettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3618,6 +4221,112 @@ func (siw *ServerInterfaceWrapper) CreateUser(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// DeleteXrayConfig operation middleware
+func (siw *ServerInterfaceWrapper) DeleteXrayConfig(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteXrayConfig(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateXrayConfig operation middleware
+func (siw *ServerInterfaceWrapper) UpdateXrayConfig(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateXrayConfig(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevealXrayConfig operation middleware
+func (siw *ServerInterfaceWrapper) RevealXrayConfig(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevealXrayConfig(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ParseXrayText operation middleware
+func (siw *ServerInterfaceWrapper) ParseXrayText(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ParseXrayText(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListXrayReleases operation middleware
+func (siw *ServerInterfaceWrapper) ListXrayReleases(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListXrayReleases(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -3919,6 +4628,42 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/certificates/{id}:retire", wrapper.RetireCertificate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/locations", wrapper.ListLocations)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/nodes/{id}/xray-configs", wrapper.ListNodeXrayConfigs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}/xray-configs", wrapper.CreateXrayConfigs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}/xray-configs:copy", wrapper.CopyXrayConfigs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}/xray:fetch", wrapper.FetchXray)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/xray-configs:parse", wrapper.ParseXrayText)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/xray-configs/{id}", wrapper.DeleteXrayConfig)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/xray-configs/{id}", wrapper.UpdateXrayConfig)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/xray-configs/{id}:reveal", wrapper.RevealXrayConfig)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/xray/releases", wrapper.ListXrayReleases)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/settings/proxy", wrapper.GetProxySettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/settings/proxy", wrapper.PutProxySettings)
 	})
 
 	return r
@@ -4507,6 +5252,48 @@ type RevokeInvitedefaultJSONResponse struct {
 }
 
 func (response RevokeInvitedefaultJSONResponse) VisitRevokeInviteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListLocationsRequestObject struct {
+}
+
+type ListLocationsResponseObject interface {
+	VisitListLocationsResponse(w http.ResponseWriter) error
+}
+
+type ListLocations200JSONResponse XrayLocationList
+
+func (response ListLocations200JSONResponse) VisitListLocationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListLocationsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListLocationsdefaultJSONResponse) VisitListLocationsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -5225,6 +6012,181 @@ func (response GetNodeReportsdefaultJSONResponse) VisitGetNodeReportsResponse(w 
 	return err
 }
 
+type ListNodeXrayConfigsRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListNodeXrayConfigsResponseObject interface {
+	VisitListNodeXrayConfigsResponse(w http.ResponseWriter) error
+}
+
+type ListNodeXrayConfigs200JSONResponse XrayConfigList
+
+func (response ListNodeXrayConfigs200JSONResponse) VisitListNodeXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNodeXrayConfigsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListNodeXrayConfigsdefaultJSONResponse) VisitListNodeXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateXrayConfigsRequestObject struct {
+	Id   Id `json:"id"`
+	Body *CreateXrayConfigsJSONRequestBody
+}
+
+type CreateXrayConfigsResponseObject interface {
+	VisitCreateXrayConfigsResponse(w http.ResponseWriter) error
+}
+
+type CreateXrayConfigs201JSONResponse XrayConfigList
+
+func (response CreateXrayConfigs201JSONResponse) VisitCreateXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateXrayConfigsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CreateXrayConfigsdefaultJSONResponse) VisitCreateXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CopyXrayConfigsRequestObject struct {
+	Id   Id `json:"id"`
+	Body *CopyXrayConfigsJSONRequestBody
+}
+
+type CopyXrayConfigsResponseObject interface {
+	VisitCopyXrayConfigsResponse(w http.ResponseWriter) error
+}
+
+type CopyXrayConfigs201JSONResponse XrayConfigList
+
+func (response CopyXrayConfigs201JSONResponse) VisitCopyXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CopyXrayConfigsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CopyXrayConfigsdefaultJSONResponse) VisitCopyXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FetchXrayRequestObject struct {
+	Id   Id `json:"id"`
+	Body *FetchXrayJSONRequestBody
+}
+
+type FetchXrayResponseObject interface {
+	VisitFetchXrayResponse(w http.ResponseWriter) error
+}
+
+type FetchXray202JSONResponse XrayFetchAccepted
+
+func (response FetchXray202JSONResponse) VisitFetchXrayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FetchXraydefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response FetchXraydefaultJSONResponse) VisitFetchXrayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ApproveNodeRequestObject struct {
 	Id   Id `json:"id"`
 	Body *ApproveNodeJSONRequestBody
@@ -5763,6 +6725,91 @@ type PutGlobalPairdefaultJSONResponse struct {
 }
 
 func (response PutGlobalPairdefaultJSONResponse) VisitPutGlobalPairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProxySettingsRequestObject struct {
+}
+
+type GetProxySettingsResponseObject interface {
+	VisitGetProxySettingsResponse(w http.ResponseWriter) error
+}
+
+type GetProxySettings200JSONResponse ProxySettings
+
+func (response GetProxySettings200JSONResponse) VisitGetProxySettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProxySettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetProxySettingsdefaultJSONResponse) VisitGetProxySettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutProxySettingsRequestObject struct {
+	Body *PutProxySettingsJSONRequestBody
+}
+
+type PutProxySettingsResponseObject interface {
+	VisitPutProxySettingsResponse(w http.ResponseWriter) error
+}
+
+type PutProxySettings200JSONResponse ProxySettings
+
+func (response PutProxySettings200JSONResponse) VisitPutProxySettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutProxySettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutProxySettingsdefaultJSONResponse) VisitPutProxySettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -6641,6 +7688,230 @@ func (response CreateUserdefaultJSONResponse) VisitCreateUserResponse(w http.Res
 	return err
 }
 
+type DeleteXrayConfigRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeleteXrayConfigResponseObject interface {
+	VisitDeleteXrayConfigResponse(w http.ResponseWriter) error
+}
+
+type DeleteXrayConfig200JSONResponse XrayConfigDeleted
+
+func (response DeleteXrayConfig200JSONResponse) VisitDeleteXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteXrayConfig204Response struct {
+}
+
+func (response DeleteXrayConfig204Response) VisitDeleteXrayConfigResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteXrayConfigdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DeleteXrayConfigdefaultJSONResponse) VisitDeleteXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateXrayConfigRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdateXrayConfigJSONRequestBody
+}
+
+type UpdateXrayConfigResponseObject interface {
+	VisitUpdateXrayConfigResponse(w http.ResponseWriter) error
+}
+
+type UpdateXrayConfig200JSONResponse XrayConfigWritten
+
+func (response UpdateXrayConfig200JSONResponse) VisitUpdateXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateXrayConfigdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UpdateXrayConfigdefaultJSONResponse) VisitUpdateXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevealXrayConfigRequestObject struct {
+	Id   Id `json:"id"`
+	Body *RevealXrayConfigJSONRequestBody
+}
+
+type RevealXrayConfigResponseObject interface {
+	VisitRevealXrayConfigResponse(w http.ResponseWriter) error
+}
+
+type RevealXrayConfig200JSONResponse XrayConfigRevealed
+
+func (response RevealXrayConfig200JSONResponse) VisitRevealXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevealXrayConfigdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RevealXrayConfigdefaultJSONResponse) VisitRevealXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ParseXrayTextRequestObject struct {
+	Body *ParseXrayTextJSONRequestBody
+}
+
+type ParseXrayTextResponseObject interface {
+	VisitParseXrayTextResponse(w http.ResponseWriter) error
+}
+
+type ParseXrayText200JSONResponse XrayParseResult
+
+func (response ParseXrayText200JSONResponse) VisitParseXrayTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ParseXrayTextdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ParseXrayTextdefaultJSONResponse) VisitParseXrayTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListXrayReleasesRequestObject struct {
+}
+
+type ListXrayReleasesResponseObject interface {
+	VisitListXrayReleasesResponse(w http.ResponseWriter) error
+}
+
+type ListXrayReleases200JSONResponse XrayReleases
+
+func (response ListXrayReleases200JSONResponse) VisitListXrayReleasesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListXrayReleasesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListXrayReleasesdefaultJSONResponse) VisitListXrayReleasesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListAlerts Operator alerts, unresolved first
@@ -6682,6 +7953,9 @@ type StrictServerInterface interface {
 	// RevokeInvite Revoke an unused invite
 	// (DELETE /invites/{id})
 	RevokeInvite(ctx context.Context, request RevokeInviteRequestObject) (RevokeInviteResponseObject, error)
+	// ListLocations Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
+	// (GET /locations)
+	ListLocations(ctx context.Context, request ListLocationsRequestObject) (ListLocationsResponseObject, error)
 	// GetAdminMe The shell's bootstrap
 	// (GET /me)
 	GetAdminMe(ctx context.Context, request GetAdminMeRequestObject) (GetAdminMeResponseObject, error)
@@ -6733,6 +8007,18 @@ type StrictServerInterface interface {
 	// GetNodeReports What a node reported that other people relied on (p4-nodes 4.5)
 	// (GET /nodes/{id}/reports)
 	GetNodeReports(ctx context.Context, request GetNodeReportsRequestObject) (GetNodeReportsResponseObject, error)
+	// ListNodeXrayConfigs The Xray configs of a node, with their state (p4b-proxy 13.1)
+	// (GET /nodes/{id}/xray-configs)
+	ListNodeXrayConfigs(ctx context.Context, request ListNodeXrayConfigsRequestObject) (ListNodeXrayConfigsResponseObject, error)
+	// CreateXrayConfigs Add configs to a node, all or none (p4b-proxy 7.3, 13.1)
+	// (POST /nodes/{id}/xray-configs)
+	CreateXrayConfigs(ctx context.Context, request CreateXrayConfigsRequestObject) (CreateXrayConfigsResponseObject, error)
+	// CopyXrayConfigs Copy configs to another node (p4b-proxy 7.3, 13.1)
+	// (POST /nodes/{id}/xray-configs:copy)
+	CopyXrayConfigs(ctx context.Context, request CopyXrayConfigsRequestObject) (CopyXrayConfigsResponseObject, error)
+	// FetchXray Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
+	// (POST /nodes/{id}/xray:fetch)
+	FetchXray(ctx context.Context, request FetchXrayRequestObject) (FetchXrayResponseObject, error)
 	// ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
 	// (POST /nodes/{id}:approve)
 	ApproveNode(ctx context.Context, request ApproveNodeRequestObject) (ApproveNodeResponseObject, error)
@@ -6772,6 +8058,12 @@ type StrictServerInterface interface {
 	// PutGlobalPair Switch the global pair (p4-nodes 9.2)
 	// (PUT /settings/global-pair)
 	PutGlobalPair(ctx context.Context, request PutGlobalPairRequestObject) (PutGlobalPairResponseObject, error)
+	// GetProxySettings The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1)
+	// (GET /settings/proxy)
+	GetProxySettings(ctx context.Context, request GetProxySettingsRequestObject) (GetProxySettingsResponseObject, error)
+	// PutProxySettings Change the grant width and the probe addresses (p4b-proxy 13.1)
+	// (PUT /settings/proxy)
+	PutProxySettings(ctx context.Context, request PutProxySettingsRequestObject) (PutProxySettingsResponseObject, error)
 	// GetRegistration The registration mode
 	// (GET /settings/registration)
 	GetRegistration(ctx context.Context, request GetRegistrationRequestObject) (GetRegistrationResponseObject, error)
@@ -6832,6 +8124,21 @@ type StrictServerInterface interface {
 	// CreateUser Make a user with a one-time password
 	// (POST /users)
 	CreateUser(ctx context.Context, request CreateUserRequestObject) (CreateUserResponseObject, error)
+	// DeleteXrayConfig Delete a config (p4b-proxy 13.1)
+	// (DELETE /xray-configs/{id})
+	DeleteXrayConfig(ctx context.Context, request DeleteXrayConfigRequestObject) (DeleteXrayConfigResponseObject, error)
+	// UpdateXrayConfig Change a config (p4b-proxy 13.1)
+	// (PUT /xray-configs/{id})
+	UpdateXrayConfig(ctx context.Context, request UpdateXrayConfigRequestObject) (UpdateXrayConfigResponseObject, error)
+	// RevealXrayConfig The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
+	// (POST /xray-configs/{id}:reveal)
+	RevealXrayConfig(ctx context.Context, request RevealXrayConfigRequestObject) (RevealXrayConfigResponseObject, error)
+	// ParseXrayText Turn a paste into candidate configs, writing nothing (p4b-proxy 7.3, 13.1)
+	// (POST /xray-configs:parse)
+	ParseXrayText(ctx context.Context, request ParseXrayTextRequestObject) (ParseXrayTextResponseObject, error)
+	// ListXrayReleases The Xray releases this build knows, and each node's part in them (p4b-proxy 7.7, 13.1)
+	// (GET /xray/releases)
+	ListXrayReleases(ctx context.Context, request ListXrayReleasesRequestObject) (ListXrayReleasesResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -7222,6 +8529,30 @@ func (sh *strictHandler) RevokeInvite(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeInviteResponseObject); ok {
 		if err := validResponse.VisitRevokeInviteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListLocations operation middleware
+func (sh *strictHandler) ListLocations(w http.ResponseWriter, r *http.Request) {
+	var request ListLocationsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListLocations(ctx, request.(ListLocationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListLocations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListLocationsResponseObject); ok {
+		if err := validResponse.VisitListLocationsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -7727,6 +9058,131 @@ func (sh *strictHandler) GetNodeReports(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// ListNodeXrayConfigs operation middleware
+func (sh *strictHandler) ListNodeXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListNodeXrayConfigsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNodeXrayConfigs(ctx, request.(ListNodeXrayConfigsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNodeXrayConfigs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNodeXrayConfigsResponseObject); ok {
+		if err := validResponse.VisitListNodeXrayConfigsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateXrayConfigs operation middleware
+func (sh *strictHandler) CreateXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CreateXrayConfigsRequestObject
+
+	request.Id = id
+
+	var body CreateXrayConfigsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateXrayConfigs(ctx, request.(CreateXrayConfigsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateXrayConfigs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateXrayConfigsResponseObject); ok {
+		if err := validResponse.VisitCreateXrayConfigsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CopyXrayConfigs operation middleware
+func (sh *strictHandler) CopyXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CopyXrayConfigsRequestObject
+
+	request.Id = id
+
+	var body CopyXrayConfigsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CopyXrayConfigs(ctx, request.(CopyXrayConfigsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CopyXrayConfigs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CopyXrayConfigsResponseObject); ok {
+		if err := validResponse.VisitCopyXrayConfigsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FetchXray operation middleware
+func (sh *strictHandler) FetchXray(w http.ResponseWriter, r *http.Request, id Id) {
+	var request FetchXrayRequestObject
+
+	request.Id = id
+
+	var body FetchXrayJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.FetchXray(ctx, request.(FetchXrayRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FetchXray")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FetchXrayResponseObject); ok {
+		if err := validResponse.VisitFetchXrayResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ApproveNode operation middleware
 func (sh *strictHandler) ApproveNode(w http.ResponseWriter, r *http.Request, id Id) {
 	var request ApproveNodeRequestObject
@@ -8097,6 +9553,61 @@ func (sh *strictHandler) PutGlobalPair(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PutGlobalPairResponseObject); ok {
 		if err := validResponse.VisitPutGlobalPairResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetProxySettings operation middleware
+func (sh *strictHandler) GetProxySettings(w http.ResponseWriter, r *http.Request) {
+	var request GetProxySettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetProxySettings(ctx, request.(GetProxySettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetProxySettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetProxySettingsResponseObject); ok {
+		if err := validResponse.VisitGetProxySettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutProxySettings operation middleware
+func (sh *strictHandler) PutProxySettings(w http.ResponseWriter, r *http.Request) {
+	var request PutProxySettingsRequestObject
+
+	var body PutProxySettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutProxySettings(ctx, request.(PutProxySettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutProxySettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutProxySettingsResponseObject); ok {
+		if err := validResponse.VisitPutProxySettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -8674,6 +10185,156 @@ func (sh *strictHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateUserResponseObject); ok {
 		if err := validResponse.VisitCreateUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteXrayConfig operation middleware
+func (sh *strictHandler) DeleteXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeleteXrayConfigRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteXrayConfig(ctx, request.(DeleteXrayConfigRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteXrayConfig")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteXrayConfigResponseObject); ok {
+		if err := validResponse.VisitDeleteXrayConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateXrayConfig operation middleware
+func (sh *strictHandler) UpdateXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdateXrayConfigRequestObject
+
+	request.Id = id
+
+	var body UpdateXrayConfigJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateXrayConfig(ctx, request.(UpdateXrayConfigRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateXrayConfig")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateXrayConfigResponseObject); ok {
+		if err := validResponse.VisitUpdateXrayConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevealXrayConfig operation middleware
+func (sh *strictHandler) RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RevealXrayConfigRequestObject
+
+	request.Id = id
+
+	var body RevealXrayConfigJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevealXrayConfig(ctx, request.(RevealXrayConfigRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevealXrayConfig")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevealXrayConfigResponseObject); ok {
+		if err := validResponse.VisitRevealXrayConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ParseXrayText operation middleware
+func (sh *strictHandler) ParseXrayText(w http.ResponseWriter, r *http.Request) {
+	var request ParseXrayTextRequestObject
+
+	var body ParseXrayTextJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ParseXrayText(ctx, request.(ParseXrayTextRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ParseXrayText")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ParseXrayTextResponseObject); ok {
+		if err := validResponse.VisitParseXrayTextResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListXrayReleases operation middleware
+func (sh *strictHandler) ListXrayReleases(w http.ResponseWriter, r *http.Request) {
+	var request ListXrayReleasesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListXrayReleases(ctx, request.(ListXrayReleasesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListXrayReleases")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListXrayReleasesResponseObject); ok {
+		if err := validResponse.VisitListXrayReleasesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

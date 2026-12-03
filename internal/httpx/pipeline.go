@@ -645,6 +645,13 @@ func (a *API) serveResolved(w http.ResponseWriter, r *http.Request, next http.Ha
 			return
 		}
 	}
+	// The block page keeps the same rule: its day budget bounds the profile and page blobs the compiler makes for a tenant.
+	if op.Rate == ratelimit.PageWrite {
+		if e := a.chargeTenantDay(ctx, res, ratelimit.PageCreate); e != nil {
+			a.refuse(w, r, e)
+			return
+		}
+	}
 	if isHeavy {
 		a.serveHeavy(w, r, next, op, res, in)
 		return
@@ -850,9 +857,16 @@ type heavyIn struct {
 func weightOf(op apispec.Operation, size int64) int64 {
 	switch op.ID {
 	case "importProfile":
+		// An import decodes the logo of a block page too (P4b 13.2): the worst image of 1,024 by 1,024 pixels holds about
+		// 4 MiB decoded and the encoder as much again, and what is left of the weight is the request's own copies, so an
+		// import of up to 1 MiB weighs what an export does and one above it keeps its 48.
 		if size > 1<<20 {
 			return admission.WeightLarge
 		}
+		return admission.WeightExport
+	case "uploadAsset":
+		// The logo of POST /assets is decoded and written again as PNG, in the work pool like an import (P4b 13.2).
+		return admission.WeightExport
 	case "uploadFolderRules":
 		if size > 1<<20 {
 			return admission.WeightLarge

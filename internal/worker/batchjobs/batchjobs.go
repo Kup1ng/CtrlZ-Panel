@@ -303,7 +303,13 @@ func (r *Runner) Run(ctx context.Context) error {
 			}
 		})
 	}
-	loop(loopDrain, r.cfg.Poll, func(ctx context.Context) error { _, err := r.Drain(ctx); return err })
+	loop(loopDrain, r.cfg.Poll, func(ctx context.Context) error {
+		if _, err := r.Drain(ctx); err != nil {
+			return err
+		}
+		_, err := r.DrainLocationFlags(ctx)
+		return err
+	})
 	loop(loopSweep, r.cfg.Sweep, r.Sweep)
 	<-ctx.Done()
 	wg.Wait()

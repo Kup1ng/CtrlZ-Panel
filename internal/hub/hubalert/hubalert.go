@@ -37,22 +37,32 @@ type Open struct {
 	open    map[string]bool      // raised by this process and not resolved since
 	looked  map[string]bool      // this process has resolved the key, or raised it, at least once
 	retryAt map[string]time.Time // no look asks for the key before this time: its last resolution failed
+	gen     map[string]uint64    // the number of the latest Bad of each key, which the undo of a raise must still match
+	seq     uint64
 }
 
 // NewOpen follows the alerts of kind. A nil resolve follows nothing: every call is then a no-op (a hub with no telemetry pool). now is
 // the caller's own clock (the hub reads no other) and spaces the tries after a failed resolution.
 func NewOpen(kind store.HubAlertKind, resolve Resolve, now func() time.Time) *Open {
-	return &Open{kind: kind, resolve: resolve, now: now, open: make(map[string]bool), looked: make(map[string]bool), retryAt: make(map[string]time.Time)}
+	return &Open{kind: kind, resolve: resolve, now: now, open: make(map[string]bool), looked: make(map[string]bool), retryAt: make(map[string]time.Time), gen: make(map[string]uint64)}
 }
 
 // Bad says the condition holds for key, and that the caller has raised or is raising its alert. The condition began again, so a wait
 // left by an earlier failure is over: the resolution that comes when it ends is a new one.
 func (o *Open) Bad(key string) {
 	o.mu.Lock()
+	o.bad(key)
+	o.mu.Unlock()
+}
+
+// bad is Bad for a caller that holds the lock; it returns the number of this Bad.
+func (o *Open) bad(key string) uint64 {
 	o.open[key] = true
 	o.looked[key] = true
 	delete(o.retryAt, key)
-	o.mu.Unlock()
+	o.seq++
+	o.gen[key] = o.seq
+	return o.seq
 }
 
 // Good says the condition does not hold for key. It queues the resolution when this process raised the alert, or has not looked at the
@@ -64,7 +74,7 @@ func (o *Open) Good(key string) {
 	}
 	o.mu.Lock()
 	need := o.open[key] || !o.looked[key]
-	wasOpen := o.open[key]
+	wasOpen, at := o.open[key], o.gen[key]
 	if need && o.waiting(key) {
 		need = false // the last try failed a moment ago: the state stays as it is for the look that follows the wait
 	}
@@ -73,10 +83,38 @@ func (o *Open) Good(key string) {
 		o.looked[key] = true
 	}
 	o.mu.Unlock()
-	if !need || o.resolve(o.kind, key, func() { o.failed(key, wasOpen) }) {
+	if !need || o.resolve(o.kind, key, func() { o.failed(key, wasOpen, at) }) {
 		return
 	}
-	o.again(key, wasOpen)
+	o.again(key, wasOpen, at)
+}
+
+// Raising is Bad for a caller that is about to raise the alert, and it returns the undo of that raise, for the case that the raise did
+// not happen: the queue refused it, or the writer could not insert it. Good is not the undo: it asks for a resolution, and when that
+// is refused too (the queue is full for the same reason that refused the raise) it puts the state back as raised, so every later look
+// sees Raised and never tries the raise again while the fault lasts (B7-r1-6). The undo sends the key back to unraised and unlooked:
+// the next look raises again, and a later Good resolves once, which closes whatever an earlier process left and is harmless otherwise.
+//
+// The writer calls the undo after the fact. When the condition has ended and begun again since, and the second raise was taken, the
+// key holds a newer Bad, and the late undo of the first raise does nothing: it must not erase the mark of a raise that succeeded
+// (B7-r2-2).
+func (o *Open) Raising(key string) (notRaised func()) {
+	o.mu.Lock()
+	mine := o.bad(key)
+	o.mu.Unlock()
+	return func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if o.gen[key] != mine {
+			return
+		}
+		delete(o.open, key)
+		delete(o.looked, key)
+		// The undo changes the key like a Bad does: a resolution queued before it carries the old number and must not put the
+		// raise back (B7-r3-1).
+		o.seq++
+		o.gen[key] = o.seq
+	}
 }
 
 // waiting says whether key is inside the wait that a failed resolution set. The caller holds the lock.
@@ -96,13 +134,13 @@ func (o *Open) waiting(key string) bool {
 // Both happen under one lock, and only when no Bad has come since the Good that queued the resolution. A Bad means the condition has
 // begun again: the wait is over and a new resolution is owed when that run ends, so a late failure note of the old one must neither
 // set a wait over the new run nor put the old state back (HA-r1-1, HA-r1-4).
-func (o *Open) failed(key string, wasOpen bool) {
+func (o *Open) failed(key string, wasOpen bool, at uint64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.open[key] {
 		return // Good removes the key's open flag when it queues, so a set flag is a Bad that came after it
 	}
-	o.restore(key, wasOpen)
+	o.restore(key, wasOpen, at)
 	if o.now != nil {
 		o.retryAt[key] = o.now().Add(RetryAfter)
 	}
@@ -110,15 +148,17 @@ func (o *Open) failed(key string, wasOpen bool) {
 
 // again puts the state of key back as it was before Good, so the next Good asks for the resolution once more. A Bad that came in
 // between has set open already, and stays.
-func (o *Open) again(key string, wasOpen bool) {
+func (o *Open) again(key string, wasOpen bool, at uint64) {
 	o.mu.Lock()
-	o.restore(key, wasOpen)
+	o.restore(key, wasOpen, at)
 	o.mu.Unlock()
 }
 
-// restore is again for a caller that holds the lock.
-func (o *Open) restore(key string, wasOpen bool) {
-	if wasOpen {
+// restore is again for a caller that holds the lock. at is the number of the key when Good took its state. When the undo of a raise has
+// changed the key since, the raise that made wasOpen true has no row (its insert failed), and putting open back would make the hub
+// believe in an alert that does not exist, so no later look would raise it while the fault lasts (B7-r3-1).
+func (o *Open) restore(key string, wasOpen bool, at uint64) {
+	if wasOpen && o.gen[key] == at {
 		o.open[key] = true
 	} else if !o.open[key] {
 		delete(o.looked, key)

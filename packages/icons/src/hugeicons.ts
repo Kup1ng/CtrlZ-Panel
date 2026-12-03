@@ -7,6 +7,7 @@
 import {
   Alert02Icon,
   Calendar03Icon,
+  InboxIcon,
   LinkSquare01Icon,
   Move01Icon,
   QrCodeIcon,
@@ -122,6 +123,8 @@ export const general = {
   pair: Link01Icon,
   domain: Globe02Icon,
   runbook: BookOpen01Icon,
+  // The unblock requests of the branded block page (P4b 14.2): the inbox of the sidebar.
+  inbox: InboxIcon,
 } as const;
 
 export type GeneralIconName = keyof typeof general;

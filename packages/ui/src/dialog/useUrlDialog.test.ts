@@ -35,6 +35,7 @@ describe("DIALOG_PARAMS", () => {
       "dialog",
       "enrollmentId",
       "pairId",
+      "configId",
     ]);
   });
 

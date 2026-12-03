@@ -5,6 +5,7 @@
 package locations
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -130,6 +131,12 @@ func Allowed(tx store.Tx, snap Snapshot, profile uuid.UUID) ([]shared.Key, error
 	if err != nil {
 		return nil, err
 	}
+	return AllowedOn(snap, pairs), nil
+}
+
+// AllowedOn is Allowed for a caller that already holds the pairs of the profile's Endpoints (the compiler reads the Endpoints
+// of the whole tenant at once). A zero Pair stands for the global pair.
+func AllowedOn(snap Snapshot, pairs []store.Pair) []shared.Key {
 	var refs []shared.PairRef
 	for _, p := range pairs {
 		if p == (store.Pair{}) {
@@ -138,7 +145,33 @@ func Allowed(tx store.Tx, snap Snapshot, profile uuid.UUID) ([]shared.Key, error
 		}
 		refs = append(refs, shared.PairRef{A: nodeID(p.A), B: nodeID(p.B)})
 	}
-	return shared.AllowedLocations(refs, snap.Global, snap.Nodes), nil
+	return shared.AllowedLocations(refs, snap.Global, snap.Nodes)
+}
+
+// WireIDs are the wire ids of the locations in a set, ascending and without a repeat: what a blob's LSET holds. A key with no row
+// is left out (it cannot be in a set that came from the rows).
+func (s Snapshot) WireIDs(set []shared.Key) []uint16 {
+	var out []uint16
+	seen := map[uint16]bool{}
+	for _, k := range set {
+		if r, ok := s.Find(k); ok && !seen[uint16(r.WireID)] {
+			seen[uint16(r.WireID)] = true
+			out = append(out, uint16(r.WireID))
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// IDs are the row ids of the locations in a set.
+func (s Snapshot) IDs(set []shared.Key) []uuid.UUID {
+	out := []uuid.UUID{}
+	for _, k := range set {
+		if r, ok := s.Find(k); ok {
+			out = append(out, r.ID)
+		}
+	}
+	return out
 }
 
 // ForService limits a set to the regions a service may be reached from (nil regions: no limit).

@@ -99,14 +99,14 @@
         "nxdomain": "NXDOMAIN",
         "refused": "REFUSED",
         "custom": "Custom",
-        "branded": "Branded (coming later)"
+        "branded": "Branded"
       },
       "modeText": {
         "zero": "A gets 0.0.0.0 and AAAA gets ::.",
         "nxdomain": "The answer says the name does not exist.",
         "refused": "The query is refused.",
         "custom": "A and AAAA get the addresses you give.",
-        "branded": "A block page with your own logo and message comes later."
+        "branded": "A block page with your own logo, title and message. HTTPS sites show it only on devices that trust your certificate."
       },
       "v4": "IPv4 address",
       "v6": "IPv6 address",
@@ -286,6 +286,81 @@
         "name": "Lock profile",
         "description": "Nothing in the profile can change without the lock password."
       }
+    },
+    "blockPage": {
+      "title": "Block page",
+      "notice": {
+        "title": "HTTPS needs your certificate",
+        "text": "Without the root certificate installed on a device, a blocked HTTPS site shows a certificate error and not this page. A blocked http:// site shows the page as it is."
+      },
+      "logo": {
+        "label": "Logo",
+        "drop": "Drop an image here",
+        "hint": "PNG, JPEG or WebP, up to {kb} KB and 1024 by 1024 pixels.",
+        "choose": "Choose an image",
+        "chooseAria": "Choose a logo image",
+        "uploading": "Uploading the image",
+        "remove": "Remove the logo",
+        "type": "Choose a PNG, JPEG or WebP image.",
+        "size": "The image is larger than {kb} KB.",
+        "unreadable": "The image could not be read.",
+        "current": "Logo of the page",
+        "alt": "Your logo"
+      },
+      "fields": {
+        "title": "Page title",
+        "titlePlaceholder": "This site is blocked",
+        "message": "Message",
+        "messagePlaceholder": "Why it is blocked, and who to ask.",
+        "count": "{count} of {max}"
+      },
+      "unblock": {
+        "label": "Unblock reporting",
+        "group": "Unblock reporting",
+        "none": "None",
+        "default": "Default",
+        "custom": "Custom",
+        "noneText": "The page offers no way to ask for a name to be unblocked.",
+        "defaultText": "The page shows a form. What people write lands in Unblock requests.",
+        "customText": "The page links to an address of your own.",
+        "url": "Link address",
+        "urlHint": "It must start with https://."
+      },
+      "problems": {
+        "title_long": "The title is longer than {max} characters.",
+        "title_control": "The title holds a character that cannot be shown.",
+        "message_long": "The message is longer than {max} characters.",
+        "message_control": "The message holds a character that cannot be shown.",
+        "url_required": "Write the link address.",
+        "url_https": "Write an address that starts with https:// and has no user name.",
+        "url_long": "The address is too long."
+      },
+      "preview": {
+        "label": "Preview",
+        "defaultTitle": "This page is blocked",
+        "defaultMessage": "The network you use has blocked this address.",
+        "name": "blocked.example",
+        "form": "Ask for this name to be unblocked",
+        "link": "Request access",
+        "brand": "Ctrl Z"
+      },
+      "saved": "Saved",
+      "failed": "The block page was not saved."
+    },
+    "blockRoot": {
+      "title": "Root certificate",
+      "text": "Install it on each device that should see your block page over HTTPS. It belongs to your account only. Ctrl Z uses it for one thing, to show your block page for the names you block. Remove it if you stop using Branded or if Ctrl Z asks you to.",
+      "fingerprint": "SHA-256 fingerprint",
+      "validUntil": "Valid until {date}",
+      "downloads": "Download for",
+      "crt": "Android, Windows and Linux (.crt)",
+      "pem": "Text form (.pem)",
+      "mobileconfig": "Apple devices (profile)",
+      "guide": "How to install it",
+      "warn": "Install it only from this page. A certificate from anywhere else may not be yours.",
+      "preparing": "The certificate is being prepared",
+      "preparingText": "It is made a few seconds after the first page is saved. This page looks again by itself.",
+      "loadFailed": "The certificate could not be read."
     }
   },
   "dialog": {
@@ -493,5 +568,131 @@
     "upsert": "Add and update",
     "upsertText": "Rules that are already there take the file's values.",
     "problems": "Places in the file that were refused"
+  },
+  "certGuide": {
+    "title": "Install the block page certificate",
+    "subtitle": "Only needed for blocked HTTPS sites. Without it the browser shows a certificate error instead of your block page.",
+    "intro": "Download the certificate from Profile Options, under Block Response, in the Branded section. Install it only from there: it is yours alone, and one from anywhere else may not be.",
+    "tabsLabel": "System",
+    "stepsTitle": "Steps",
+    "removeTitle": "How to remove it",
+    "ignoreTitle": "Apps that ignore a certificate you install",
+    "backToOptions": "Back to the profiles",
+    "os": {
+      "windows": {
+        "name": "Windows",
+        "steps": {
+          "s1": "Download the .crt file.",
+          "s2": "Open it and press Install Certificate.",
+          "s3": "Choose Current User or Local Machine, then Next.",
+          "s4": "Choose Place all certificates in the following store, press Browse and pick Trusted Root Certification Authorities.",
+          "s5": "Press Next, then Finish, and confirm the security warning. Restart the browser."
+        },
+        "remove": "Press Win+R, type certmgr.msc, open Trusted Root Certification Authorities, then Certificates, select Ctrl Z Block Page and delete it.",
+        "ignore": "Firefox keeps its own store (see the Firefox tab). Apps that pin their own certificates, and some programs that bring their own list of authorities, do not use it."
+      },
+      "android": {
+        "name": "Android",
+        "steps": {
+          "s1": "Download the .crt file on the phone.",
+          "s2": "Open Settings, then Security (it may be under Security and privacy, then More security settings).",
+          "s3": "Choose Encryption and credentials, then Install a certificate, then CA certificate.",
+          "s4": "Confirm the warning with Install anyway, and pick the downloaded file."
+        },
+        "remove": "Open Settings, Security, Encryption and credentials, User credentials, choose Ctrl Z Block Page and remove it.",
+        "ignore": "Since Android 7 an app trusts a certificate you install only if it asks to. Chrome and the system browser use it. Most banking, video and chat apps ignore it, so their blocked pages stay as they are."
+      },
+      "ios": {
+        "name": "iOS and iPadOS",
+        "steps": {
+          "s1": "In Safari, download the Apple profile from the panel and press Allow.",
+          "s2": "Open Settings and press Profile Downloaded, then Install, and confirm with your passcode.",
+          "s3": "Open Settings, General, About, Certificate Trust Settings.",
+          "s4": "Turn on full trust for Ctrl Z Block Page."
+        },
+        "remove": "Open Settings, General, VPN and Device Management, choose the Ctrl Z Block Page profile and press Remove Profile.",
+        "ignore": "Apps that pin their own certificates ignore it, and so do apps that use their own network code. Safari and the apps that open web pages in it use it."
+      },
+      "macos": {
+        "name": "macOS",
+        "steps": {
+          "s1": "Download the .crt file.",
+          "s2": "Open it. Keychain Access asks where to add it: choose System, and give your password.",
+          "s3": "Open the certificate Ctrl Z Block Page in the list, and open Trust.",
+          "s4": "Set When using this certificate to Always Trust, close the window and give your password again."
+        },
+        "remove": "Open Keychain Access, find Ctrl Z Block Page in System, and delete it. If you installed the Apple profile instead, remove it in System Settings, Privacy and Security, Profiles.",
+        "ignore": "Firefox keeps its own store (see the Firefox tab). Apps that pin their own certificates do not use it."
+      },
+      "linux": {
+        "name": "Linux",
+        "steps": {
+          "s1": "Download the .pem file.",
+          "s2": "On Debian and Ubuntu, copy it to /usr/local/share/ca-certificates/ctrlz-block.crt and run sudo update-ca-certificates.",
+          "s3": "On Fedora, copy it to /etc/pki/ca-trust/source/anchors/ctrlz-block.pem and run sudo update-ca-trust.",
+          "s4": "Restart the browser."
+        },
+        "remove": "Delete the file you copied and run the same update command again.",
+        "ignore": "Firefox, and Chrome and Chromium on Linux, keep their own store (the Firefox tab, and certutil for the shared NSS database). Programs that bring their own list, such as Python with certifi, ignore the system's."
+      },
+      "firefox": {
+        "name": "Firefox",
+        "steps": {
+          "s1": "Download the .crt file.",
+          "s2": "Open Settings, Privacy and Security, and under Certificates press View Certificates.",
+          "s3": "Open Authorities and press Import, and pick the file.",
+          "s4": "Tick Trust this CA to identify websites, and press OK."
+        },
+        "remove": "Open the same list, select Ctrl Z Block Page and press Delete or Distrust.",
+        "ignore": "Firefox does not read the certificates of the system unless the setting security.enterprise_roots.enabled is on, and Firefox on Android does not read the store of the phone."
+      }
+    }
+  },
+  "unblock": {
+    "title": "Unblock requests",
+    "subtitle": "What people asked for on your block page",
+    "filters": {
+      "label": "Show",
+      "open": "Open",
+      "handled": "Handled",
+      "dismissed": "Dismissed"
+    },
+    "allowFor": {
+      "label": "Allow for",
+      "forever": "Allow with no end",
+      "1h": "Allow for 1 hour",
+      "1d": "Allow for 1 day",
+      "1w": "Allow for 1 week",
+      "1m": "Allow for 1 month"
+    },
+    "status": {
+      "new": "New",
+      "read": "Read",
+      "handled": "Allowed",
+      "dismissed": "Dismissed"
+    },
+    "markRead": "Mark read",
+    "dismiss": "Dismiss",
+    "allow": "Allow",
+    "allowed": "{name} is allowed. A Bypass rule was added.",
+    "noMessage": "No message",
+    "unknownEndpoint": "An Endpoint that is gone",
+    "unknownProfile": "A profile that is gone",
+    "loading": "Loading requests",
+    "more": "Show more",
+    "empty": {
+      "open": {
+        "title": "No open requests",
+        "text": "When someone asks for a name to be unblocked on your block page, it comes here."
+      },
+      "handled": {
+        "title": "Nothing allowed yet",
+        "text": "The requests you allow are listed here."
+      },
+      "dismissed": {
+        "title": "Nothing dismissed",
+        "text": "The requests you dismiss are listed here."
+      }
+    }
   }
 }

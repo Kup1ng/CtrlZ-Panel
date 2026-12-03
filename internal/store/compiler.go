@@ -793,10 +793,12 @@ type CompilerMaps struct {
 	Filters   map[string]uint16            // filter id to wire id
 	Modes     map[string]map[string]uint16 // filter id, mode to wire id
 	Locations map[uuid.UUID]uint16         // location id to wire id
+	// Regions are the allowed_regions of each service slug that has a limit; a slug with none is absent (no limit, SC 10.1).
+	Regions map[string][]string
 }
 
 const (
-	qCompilerMapServices  = `SELECT slug, wire_id FROM ctrlz.catalog_service`
+	qCompilerMapServices  = `SELECT slug, wire_id, allowed_regions FROM ctrlz.catalog_service`
 	qCompilerMapFilters   = `SELECT id, wire_id FROM ctrlz.catalog_filter`
 	qCompilerMapModes     = `SELECT filter_id, mode, wire_id FROM ctrlz.catalog_filter_mode`
 	qCompilerMapLocations = `SELECT id, wire_id FROM ctrlz.locations`
@@ -805,7 +807,7 @@ const (
 // CompilerMaps reads the four id maps. They are global tables, read in the tenant's snapshot so a profile and the
 // ids it names are one consistent picture.
 func (t Tx) CompilerMaps() (CompilerMaps, error) {
-	m := CompilerMaps{Services: map[string]uint32{}, Filters: map[string]uint16{}, Modes: map[string]map[string]uint16{}, Locations: map[uuid.UUID]uint16{}}
+	m := CompilerMaps{Services: map[string]uint32{}, Filters: map[string]uint16{}, Modes: map[string]map[string]uint16{}, Locations: map[uuid.UUID]uint16{}, Regions: map[string][]string{}}
 	rows, err := t.tx.Query(t.ctx, qCompilerMapServices)
 	if err != nil {
 		return m, sanitize(err)
@@ -813,11 +815,15 @@ func (t Tx) CompilerMaps() (CompilerMaps, error) {
 	for rows.Next() {
 		var slug string
 		var w int32
-		if err := rows.Scan(&slug, &w); err != nil {
+		var regions []string
+		if err := rows.Scan(&slug, &w, &regions); err != nil {
 			rows.Close()
 			return m, sanitize(err)
 		}
 		m.Services[slug] = uint32(w)
+		if regions != nil {
+			m.Regions[slug] = regions
+		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {

@@ -42,11 +42,13 @@ const (
 	unitAlert    unit = "hub_tel_alert"
 	unitQuar     unit = "hub_tel_quarantine"
 	unitUpload   unit = "hub_tel_upload"
+	// unitConfigStates writes Heartbeat.xray_configs (11).
+	unitConfigStates unit = "hub_tel_xray_states"
 )
 
 func (u unit) Valid() bool {
 	switch u {
-	case unitBeat, unitActivity, unitOutside, unitAlert, unitQuar, unitUpload:
+	case unitBeat, unitActivity, unitOutside, unitAlert, unitQuar, unitUpload, unitConfigStates:
 		return true
 	}
 	return false
@@ -111,6 +113,22 @@ type OutsideStore interface {
 	HubLearnIP(ctx context.Context, tenant uuid.UUID, in store.HubLearn) (store.HubLearnOutcome, error)
 }
 
+// BlockOutsideStore is what the outside pool may also be asked for P4b (10.3, 10.5): the stored root of an account, and a request typed
+// on a block page. *store.Store has both; a store that has not drops what asks for them, and counts it.
+type BlockOutsideStore interface {
+	HubBlockRootCert(ctx context.Context, tenant uuid.UUID) (der, spki []byte, found bool, err error)
+	HubUnblockAdd(ctx context.Context, tenant uuid.UUID, in store.HubUnblock) (store.HubUnblockOutcome, error)
+}
+
+// BlockKeys answers a node's ask for a block page intermediate (10.3). Send signs it under the stored root der of the account,
+// seals it to the node and queues it on the node's stream. A nil BlockKeys serves none (a hub with no block_root_key).
+type BlockKeys interface {
+	// Present is whether der is the root of this account under the key the hub holds now: a row of another block_root_key waits
+	// for its pass and gets no intermediate meanwhile, since the chain would not verify.
+	Present(tenant uuid.UUID, spki []byte) bool
+	Send(ctx context.Context, node, tenant uuid.UUID, rootDER []byte) error
+}
+
 // Directory is the hub's log view as the pair rule and the client cap need it (5.5).
 type Directory interface {
 	// Allowed says whether node may report for the Endpoint at now: it is in the Endpoint's current pair, or in its previous
@@ -128,6 +146,9 @@ type Config struct {
 	Directory Directory
 	Now       func() time.Time
 	Log       *slog.Logger
+
+	// BlockKeys answers BlockKeyRequest (10.3); nil answers none.
+	BlockKeys BlockKeys
 
 	// FreeOn says free DNS is switched on, for the alert of the version re-check (SC 5.2b). Nil means never: no alert is raised.
 	FreeOn func() bool
@@ -149,13 +170,14 @@ type Telemetry struct {
 	cfg Config
 
 	// Drops, by cause (5.3, 5.4, 5.7). Every drop is counted, none is silent.
-	dropBeatSkew, dropQuarCap, dropQuarFull                         counter
-	dropBatchInvalid, dropBatchRate, dropBatchSize                  counter
-	dropPair, dropKeyCap, dropClientCap, dropNoRecord, dropNoTenant counter
-	dropLearnProto, dropLearnRate, dropLearnCap                     counter
-	dropOutsideRate, dropOutsideFull                                counter
-	dropCountersPart, dropCountersItems, dropCountersRate           counter
-	wroteBeats, wroteActivity, wroteLearned, wroteFree              counter
+	dropBeatSkew, dropQuarCap, dropQuarFull                               counter
+	dropBatchInvalid, dropBatchRate, dropBatchSize                        counter
+	dropPair, dropKeyCap, dropClientCap, dropNoRecord, dropNoTenant       counter
+	dropLearnProto, dropLearnRate, dropLearnCap                           counter
+	dropOutsideRate, dropOutsideFull                                      counter
+	dropBlockKey, dropUnblock, dropUnblockCap, wroteUnblock, sentBlockKey counter
+	dropCountersPart, dropCountersItems, dropCountersRate                 counter
+	wroteBeats, wroteActivity, wroteLearned, wroteFree                    counter
 
 	alerts alertQ
 
@@ -165,7 +187,9 @@ type Telemetry struct {
 	resolveSkipped int
 
 	mu           sync.Mutex
-	lastBeat     map[uuid.UUID]stamp // when each node's fields were last written
+	lastBeat     map[uuid.UUID]stamp  // when each node's fields were last written
+	lastP4b      map[uuid.UUID]string // p4bKey of the last write of each node
+	p4b          *p4bState
 	skewed       map[uuid.UUID]*skewState
 	skewOpen     *hubalert.Open // the end of a clock alert: a node within SkewLimit for SkewClearAfter
 	outdatedOpen *hubalert.Open // the end of a node_outdated_free alert: the node reports a D82 version
@@ -221,6 +245,7 @@ func New(cfg Config) *Telemetry {
 		cfg:      cfg,
 		alerts:   make(alertQ, 64),
 		lastBeat: make(map[uuid.UUID]stamp),
+		lastP4b:  make(map[uuid.UUID]string),
 		skewed:   make(map[uuid.UUID]*skewState),
 		quar:     make(map[uuid.UUID]*hourWindow),
 		quarQ:    make(quarQueue, QuarantineQueue),
@@ -230,6 +255,7 @@ func New(cfg Config) *Telemetry {
 	}
 	t.skewOpen = hubalert.NewOpen(store.HubAlertNodeClockSkew, t.Resolve, cfg.Now)
 	t.outdatedOpen = hubalert.NewOpen(store.HubAlertNodeOutdatedFree, t.Resolve, cfg.Now)
+	t.p4b = newP4bState(t)
 	t.act = newActivity(t)
 	t.out = newOutside(t)
 	return t
@@ -244,6 +270,7 @@ func (t *Telemetry) Run(ctx context.Context) {
 	}
 	start(unitBeat, t.beatLoop)
 	start(unitAlert, t.alertLoop)
+	start(unitConfigStates, t.stateLoop)
 	start(unitQuar, t.quarLoop)
 	start(unitActivity, t.act.loop)
 	for range 2 { // the outside pool has two connections
@@ -261,6 +288,8 @@ func (t *Telemetry) Stats() Stats {
 		"drop_no_record": t.dropNoRecord.n.Load(), "drop_no_tenant": t.dropNoTenant.n.Load(),
 		"drop_learn_proto": t.dropLearnProto.n.Load(), "drop_learn_rate": t.dropLearnRate.n.Load(), "drop_learn_cap": t.dropLearnCap.n.Load(),
 		"drop_outside_rate": t.dropOutsideRate.n.Load(), "drop_outside_full": t.dropOutsideFull.n.Load(),
+		"drop_block_key": t.dropBlockKey.n.Load(), "drop_unblock": t.dropUnblock.n.Load(), "drop_unblock_cap": t.dropUnblockCap.n.Load(),
+		"wrote_unblock": t.wroteUnblock.n.Load(), "sent_block_key": t.sentBlockKey.n.Load(),
 		"drop_counters_part": t.dropCountersPart.n.Load(), "drop_counters_items": t.dropCountersItems.n.Load(), "drop_counters_rate": t.dropCountersRate.n.Load(),
 		"wrote_beats": t.wroteBeats.n.Load(), "wrote_activity": t.wroteActivity.n.Load(), "wrote_learned": t.wroteLearned.n.Load(),
 		"wrote_free": t.wroteFree.n.Load(),
@@ -274,10 +303,17 @@ func (t *Telemetry) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 	case *hubv1.NodeMessage_Heartbeat:
 		t.skew(node, b.Heartbeat)
 		t.outdated(node, b.Heartbeat)
+		t.p4bBeat(node, b.Heartbeat)
 	case *hubv1.NodeMessage_QuarantineReport:
 		t.quarantineOffer(node, b.QuarantineReport)
 	case *hubv1.NodeMessage_LearnedIp:
 		t.out.offer(node, outMsg{learn: b.LearnedIp})
+	case *hubv1.NodeMessage_BlockKeyRequest:
+		// What an outside party can cause (a visitor to a blocked name makes the node ask), so it goes through the L10 queue of 256 and
+		// the 20 a second of the outside pool, like LearnedIP (5.7, 10.3).
+		t.out.offer(node, outMsg{key: b.BlockKeyRequest})
+	case *hubv1.NodeMessage_BlockUnblockRequest:
+		t.out.offer(node, outMsg{unblock: b.BlockUnblockRequest})
 	}
 }
 
@@ -307,6 +343,24 @@ func (t *Telemetry) alertLoop(ctx context.Context) {
 // timeout than an insert: the writer is the one goroutine every raise waits behind, so a database that hangs must not hold it for
 // several tries. The caller is told when it failed (failed) and asks again at its next look, which costs the writer nothing until then.
 func (t *Telemetry) write(ctx context.Context, a alertReq) {
+	if a.resolve && store.HubAlertIsNodeKind(a.kind) {
+		// P4b's kinds end through node_alert_close, which takes the node's id and closes these kinds only (migration 0105).
+		c, ok := t.cfg.Store.(store.HubNodeAlertCloser)
+		node, err := uuid.Parse(a.key)
+		if !ok || err != nil {
+			return
+		}
+		wctx, cancel := context.WithTimeout(ctx, resolveTimeout)
+		_, cerr := c.HubAlertClose(wctx, string(a.kind), node)
+		cancel()
+		if cerr != nil {
+			if a.failed != nil && ctx.Err() == nil {
+				a.failed()
+			}
+			t.warnResolveFailed()
+		}
+		return
+	}
 	if a.resolve {
 		r, ok := t.cfg.Store.(store.HubAlertResolver)
 		if !ok {

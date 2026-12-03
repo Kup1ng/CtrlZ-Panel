@@ -36,6 +36,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubblock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubenroll"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubfail"
@@ -150,6 +151,9 @@ type Deps struct {
 	Evaluator hubctl.Evaluator
 	Wildcards hubctl.Wildcards
 	Intake    hubctl.Intake
+	// BlockRootKey is block_root_key: 32 random bytes the root of each account's branded block page is derived from (p4b-proxy 10.3). Empty
+	// runs the hub with no block page certificates: nodes are told an empty epoch, no root is issued, no intermediate is sent.
+	BlockRootKey []byte
 	// WildcardKeyPEM is the hub's wildcard_intake_key (X25519, PKCS #8 PEM), the only key that opens the private key of an
 	// uploaded wildcard (3.3). With it and Stores.Wildcards, and no Wildcards of the caller's own, Build serves the uploaded
 	// rows (4.3); without them every zone is private-CA.
@@ -188,6 +192,7 @@ type Hub struct {
 	feed     *hubctl.Feed
 	tel      *hubtel.Telemetry
 	role     *hubrole.Check
+	roots    *hubblock.Roots
 	lease    *hubctl.Lease
 	zones    zoneCache
 	// publicRoots joins the zone CA in the probes' pool while uploaded wildcards are served: a node then presents a public chain.
@@ -331,6 +336,14 @@ func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 			u  unit
 			fn func(context.Context)
 		}{unitCtl, h.tel.Run})
+	}
+	if h.roots != nil {
+		// The block roots pass of 11: every 5 s an account's empty row gets its certificate, and at start a row of another key is
+		// issued again.
+		loops = append(loops, struct {
+			u  unit
+			fn func(context.Context)
+		}{unitCtl, h.roots.Run})
 	}
 	if h.role != nil {
 		// The role check runs whether or not the failover loop does: the hold is about Plain DNS on one node, not about the pair.

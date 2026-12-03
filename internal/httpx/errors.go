@@ -106,6 +106,20 @@ const (
 	CodeCertKeyMismatch  = "cert_key_mismatch"
 	CodeCertNotPublic    = "cert_not_public"
 	CodeCertExpiring     = "cert_expiring"
+
+	// The Xray config and location codes of the admin routes (p4b-proxy 13.1).
+	CodeXrayTooLarge    = "xray_too_large"
+	CodeXrayRejected    = "xray_rejected"
+	CodeXrayUnknownKeys = "xray_unknown_keys"
+	CodeXrayLeftOut     = "xray_left_out"
+	CodeXrayConfigLimit = "xray_config_limit"
+	CodeTagTaken        = "tag_taken"
+	CodeLocationInvalid = "location_invalid"
+	// The block page routes (p4b-proxy 13.2).
+	CodeAssetInvalid = "asset_invalid"
+	CodeAssetLimit   = "asset_limit"
+	CodeNotReady     = "not_ready"
+	CodeUnblockState = "unblock_state"
 )
 
 // FieldError names one invalid field. The code is a stable machine value, never

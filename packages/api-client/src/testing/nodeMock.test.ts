@@ -159,3 +159,33 @@ describe("the P4 admin mock", () => {
     expect(ok.status).toBe(201);
   });
 });
+
+describe("the P4b part of the admin mock (p4b-proxy 13.1)", () => {
+  const body = (tag: string, over: Record<string, unknown> = {}) => ({
+    configs: [{location: {country_code: "DE", city: "Frankfurt"}, tag, priority: 0, enabled: true, note: "", fragment: '{"outbounds":[{"protocol":"vless"}]}', ...over}],
+  });
+  const reply = (r: unknown) => r as {status?: number; body: {items?: {id: string; tag: string; node_id: string}[]; code?: string}};
+
+  it("keeps tags per node, refuses what the route refuses, and never lists a fragment", () => {
+    const a = nodeFixture({slot: 1});
+    const b = nodeFixture({slot: 2});
+    const {handlers, state} = createNodeMock({nodes: [a, b]});
+    const run = (key: string, c: MockCall) => reply(handlers[key as keyof typeof handlers]!(c, undefined as never));
+    const made = run("POST /nodes/{id}/xray-configs", call("POST", `/nodes/${a.id}/xray-configs`, body("de-one")));
+    expect(made.status).toBe(201);
+    expect(run("POST /nodes/{id}/xray-configs", call("POST", `/nodes/${a.id}/xray-configs`, body("de-one"))).body.code).toBe("tag_taken");
+    expect(run("POST /nodes/{id}/xray-configs", call("POST", `/nodes/${a.id}/xray-configs`, body("x", {fragment: '{"outbounds":[{"protocol":"freedom"}]}'}))).body.code).toBe("xray_rejected");
+    expect(run("POST /nodes/{id}/xray-configs", call("POST", `/nodes/${a.id}/xray-configs`, body("y", {location: {}}))).body.code).toBe("location_invalid");
+    const list = run("GET /nodes/{id}/xray-configs", call("GET", `/nodes/${a.id}/xray-configs`));
+    expect(JSON.stringify(list.body)).not.toContain('"fragment"');
+    // A copy takes the tag with a number on the node that has it, and the reveal is the one answer with a fragment.
+    const id = made.body.items![0]!.id;
+    run("POST /nodes/{id}/xray-configs", call("POST", `/nodes/${b.id}/xray-configs`, body("de-one")));
+    const copied = run("POST /nodes/{id}/xray-configs:copy", call("POST", `/nodes/${a.id}/xray-configs:copy`, {to_node_id: b.id, ids: [id]}));
+    expect(copied.body.items![0]!.tag).toBe("de-one-2");
+    expect(JSON.stringify(run("POST /xray-configs/{id}:reveal", call("POST", `/xray-configs/${id}:reveal`)).body)).toContain('"fragment"');
+    expect(state.xrayConfigs).toHaveLength(3);
+    expect(run("DELETE /xray-configs/{id}", call("DELETE", `/xray-configs/${id}`)).status).toBe(204);
+    expect(state.xrayConfigs).toHaveLength(2);
+  });
+});

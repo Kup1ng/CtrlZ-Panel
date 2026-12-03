@@ -31,6 +31,7 @@ const (
 	ReasonRecordInvalid Reason = "record_invalid"        // a record the validator refuses was left out of an entry
 	ReasonFreeDNS       Reason = "free_dns_refused"      // the free DNS settings do not validate; the value in force stands
 	ReasonArtifacts     Reason = "artifact_write_failed" // the artifact store refused a blob file; the tenant keeps the stacks it had and is tried again
+	ReasonBlockPage     Reason = "block_page_refused"    // a block page row did not validate or is too large; its profile shows the default page
 )
 
 // logUnit names the unit that kept a panic: a closed type so a log line can carry it.
@@ -48,7 +49,7 @@ func (u logUnit) Valid() bool { return u == unitPass || u == unitTenant }
 func (r Reason) Valid() bool {
 	switch r {
 	case ReasonProfile, ReasonSchedule, ReasonClientsCut, ReasonAuthorizedCut, ReasonPrefix, ReasonClaim, ReasonPairTable, ReasonMajorGate,
-		ReasonRecordCap, ReasonLoad, ReasonCatalog, ReasonChain, ReasonCommit, ReasonOrphanSweep, ReasonGCStuck, ReasonEntryTooLarge, ReasonRecordInvalid, ReasonFreeDNS, ReasonArtifacts:
+		ReasonRecordCap, ReasonLoad, ReasonCatalog, ReasonChain, ReasonCommit, ReasonOrphanSweep, ReasonGCStuck, ReasonEntryTooLarge, ReasonRecordInvalid, ReasonFreeDNS, ReasonArtifacts, ReasonBlockPage:
 		return true
 	}
 	return false

@@ -91,7 +91,7 @@ func TestEachJobKindHasItsTwoTenantCase(t *testing.T) {
 }
 
 func rulesDoc(patterns ...string) profiles.RulesDocument {
-	d := profiles.RulesDocument{Format: profiles.RulesFormat, Version: profiles.DocVersion}
+	d := profiles.RulesDocument{Format: profiles.RulesFormat, Version: profiles.RulesDocVersion}
 	for _, p := range patterns {
 		d.Rules = append(d.Rules, profiles.DocRule{Pattern: p, Action: "block"})
 	}

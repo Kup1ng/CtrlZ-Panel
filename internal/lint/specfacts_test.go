@@ -350,23 +350,43 @@ func routeRowKeys(cell string) []string {
 
 func tenantRouteSplit(t *testing.T) (tenant, profiles, endpoints map[string]routeFact) {
 	t.Helper()
+	tenant, profiles, endpoints, _ = tenantRouteSplit4(t)
+	return tenant, profiles, endpoints
+}
+
+// tenantRouteSplit4 is the split with the fourth table, routes-block-page of the P4b spec (docs/specs/p4b-proxy.md 13.2), which
+// lists the block page, logo, certificate and unblock request routes.
+func tenantRouteSplit4(t *testing.T) (tenant, profiles, endpoints, blockPage map[string]routeFact) {
+	t.Helper()
 	p2 := tableRouteKeys(t, "p2-profiles.md", "routes-profiles")
 	p3 := tableRouteKeys(t, "p3-endpoints.md", "routes-endpoints")
-	tenant, profiles, endpoints = map[string]routeFact{}, map[string]routeFact{}, map[string]routeFact{}
+	p4b := tableRouteKeys(t, "p4b-proxy.md", "routes-block-page")
+	tenant, profiles, endpoints, blockPage = map[string]routeFact{}, map[string]routeFact{}, map[string]routeFact{}, map[string]routeFact{}
 	for k, f := range routeFacts(t, api.Tenant()) {
+		n := 0
+		for _, in := range []bool{p2[k], p3[k], p4b[k]} {
+			if in {
+				n++
+			}
+		}
 		switch {
-		case p2[k] && p3[k]:
-			t.Errorf("%s is listed by both the P2 and the P3 table", k)
+		case n > 1:
+			t.Errorf("%s is listed by more than one of the P2, P3 and P4b tables", k)
 		case p2[k]:
 			profiles[k] = f
 		case p3[k]:
 			endpoints[k] = f
+		case p4b[k]:
+			blockPage[k] = f
 		default:
 			tenant[k] = f
 		}
 	}
-	return tenant, profiles, endpoints
+	return tenant, profiles, endpoints, blockPage
 }
+
+// blockPageRoutes are the operations of the P4b table routes-block-page.
+func blockPageRoutes(t *testing.T) map[string]routeFact { _, _, _, r := tenantRouteSplit4(t); return r }
 
 // tenantRoutes are the routes of AUTH 14.2: the document without the operations of the P2 and P3 tables.
 func tenantRoutes(t *testing.T) map[string]routeFact { r, _, _ := tenantRouteSplit(t); return r }

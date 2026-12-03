@@ -432,7 +432,42 @@ const (
 	// HubAlertNodeStreamLost says an active node has sent no Heartbeat for more than 90 s: its Control stream is gone (p4-nodes 7.3).
 	// The proto has no alert message, so this is the only way the panel learns of it.
 	HubAlertNodeStreamLost HubAlertKind = "node_stream_lost"
+
+	// The alert kinds of p4b-proxy 11. Each is keyed by the node's id, raised by the hub when the condition appears and closed by
+	// ctrlz_fn.node_alert_close when it is gone. The first five are the values of Heartbeat.faults by their names.
+	HubAlertNFTFailed       HubAlertKind = "nft_failed"
+	HubAlertXrayDown        HubAlertKind = "xray_down"
+	HubAlertBlockKeyMissing HubAlertKind = "block_key_missing"
+	HubAlertGrantsFull      HubAlertKind = "grants_full"
+	HubAlertXrayStuck       HubAlertKind = "xray_stuck"
+	// HubAlertLocationDown says a location of a node has had no healthy config for 10 minutes (6.4).
+	HubAlertLocationDown HubAlertKind = "location_down"
+	// HubAlertXrayUpgradeBlocked says the node's upgrade of Xray was tried and did not take (7.7).
+	HubAlertXrayUpgradeBlocked HubAlertKind = "xray_upgrade_blocked"
+	// HubAlertProxyUnreachable says PROXY_IP of a node does not answer on 443 from the hub or from the nodes that can judge (9.2).
+	HubAlertProxyUnreachable HubAlertKind = "proxy_unreachable"
 )
+
+// HubAlertIsNodeKind says whether a kind is one of P4b's, which ctrlz_fn.node_alert_close ends (it closes these kinds and no other,
+// and takes the node's id as the key). The older kinds end through hub_alert_close.
+func HubAlertIsNodeKind(kind HubAlertKind) bool {
+	switch kind {
+	case HubAlertNFTFailed, HubAlertXrayDown, HubAlertBlockKeyMissing, HubAlertGrantsFull, HubAlertXrayStuck, HubAlertLocationDown,
+		HubAlertXrayUpgradeBlocked, HubAlertProxyUnreachable:
+		return true
+	}
+	return false
+}
+
+// HubNodeAlertCloser is what ends an alert of one of those kinds. *Store has it.
+type HubNodeAlertCloser interface {
+	HubAlertClose(ctx context.Context, kind string, node uuid.UUID) (closed int, err error)
+}
+
+// HubConfigStateWriter is what writes Heartbeat.xray_configs on the telemetry pool. *Store has it.
+type HubConfigStateWriter interface {
+	HubConfigStates(ctx context.Context, node uuid.UUID, in []ConfigState) (written int, err error)
+}
 
 // HubAlert inserts an alert. params carry names and counts only, never a key or a token.
 func (s *Store) HubAlert(ctx context.Context, severity string, kind HubAlertKind, params map[string]string) error {

@@ -84,7 +84,7 @@ tables:
   tenant_assets:
     tenant: "S I D"
     compiler: "S"
-    worker: "S(id,created_at) D"
+    worker: "S I D"
   profiles:
     tenant: "S I U(-id-tenant_id-compiled_hash) D"
     compiler: "S(-lock_password_hash)"
@@ -94,6 +94,7 @@ tables:
     tenant: "S I U D"
     compiler: "S"
     worker: "S I U D"
+    admin: "S(tenant_id,profile_id,default_target_kind,default_target_location_id)"
   profile_filters:
     tenant: "S I U D"
     compiler: "S"
@@ -102,20 +103,24 @@ tables:
     tenant: "S I U D"
     compiler: "S"
     worker: "S I U D"
+    admin: "S(tenant_id,profile_id,target_kind,target_location_id)"
   rule_folders:
     tenant: "S I U D"
     compiler: "S"
     worker: "S I U D"
+    admin: "S(tenant_id,profile_id,target_kind,target_location_id)"
   rules:
     tenant: "S I U D"
     compiler: "S"
     worker: "S I U D"
+    admin: "S(tenant_id,profile_id,target_kind,target_location_id)"
   block_pages:
     tenant: "S I U D"
     compiler: "S"
-    worker: "S(logo_asset_id)"
+    worker: "S I U"
   block_roots:
     tenant: "S I(tenant_id)"
+    worker: "S I(tenant_id)"
     hub: "S U(cert_der,spki_sha256,not_before,not_after)"
   unblock_requests:
     tenant: "S U(status)"

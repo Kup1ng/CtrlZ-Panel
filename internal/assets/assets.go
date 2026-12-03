@@ -86,6 +86,9 @@ type Writer interface {
 // write what passed the checks below; the zero Logo is refused.
 type Logo struct{ png []byte }
 
+// Empty says the Logo is the zero value: nothing was normalized.
+func (l Logo) Empty() bool { return len(l.png) == 0 }
+
 // PNG returns the normalized bytes.
 func (l Logo) PNG() []byte { return l.png }
 

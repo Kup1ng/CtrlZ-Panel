@@ -21,6 +21,8 @@ type Membership struct {
 	Nodes  []store.MemberNode
 	Pairs  []store.MemberPair
 	Global uuid.UUID
+	// Avail is which node has which location available (an enabled config exists), by wire id: the input of each pair's bitmap (6.2).
+	Avail []store.NodeLocation
 }
 
 // BuildPairTable is the table the next entry would carry from the rows. Rules of SC 8a.4, in their words:
@@ -69,12 +71,35 @@ func BuildPairTableAs(m *Membership, activate uuid.UUID) *policyv1.PairTable {
 		if !in[p.Primary] || !in[p.Fallback] {
 			continue
 		}
-		pt.Pairs = append(pt.Pairs, &policyv1.Pair{PairId: p.ID[:], Primary: p.Primary[:], Fallback: p.Fallback[:]})
+		pt.Pairs = append(pt.Pairs, &policyv1.Pair{PairId: p.ID[:], Primary: p.Primary[:], Fallback: p.Fallback[:], LocationBitmap: pairBitmap(m.Avail, p.Primary, p.Fallback)})
 		if p.ID == m.Global {
 			pt.GlobalPairId = p.ID[:]
 		}
 	}
 	return pt
+}
+
+// pairBitmap is Pair.location_bitmap: bit i of byte i/8 is set when location wire id i is available on both nodes of the pair. The
+// membership comparison of P4 6.1 reads it, so a change of availability makes an entry by itself. It is written with no trailing
+// zero byte, so one set of locations has one encoding and proto.Equal sees no change where there is none.
+func pairBitmap(avail []store.NodeLocation, a, b uuid.UUID) []byte {
+	onA := map[uint16]bool{}
+	for _, x := range avail {
+		if x.Node == a {
+			onA[x.WireID] = true
+		}
+	}
+	var bm []byte
+	for _, x := range avail {
+		if x.Node != b || !onA[x.WireID] {
+			continue
+		}
+		for len(bm) <= int(x.WireID)/8 {
+			bm = append(bm, 0)
+		}
+		bm[x.WireID/8] |= 1 << (x.WireID % 8)
+	}
+	return bm
 }
 
 // ValidateTable is the validity of a table by itself: wire.ValidatePairTable accepts it and zone.Build builds a table from

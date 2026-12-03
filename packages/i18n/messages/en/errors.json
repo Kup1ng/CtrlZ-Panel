@@ -71,6 +71,13 @@
   "cert_key_mismatch": "The private key does not match this certificate.",
   "cert_not_public": "This certificate is not from a public authority.",
   "cert_expiring": "This certificate expires soon and was not accepted.",
+  "xray_too_large": "The pasted text is too large, or holds more than 100 links. Paste it in smaller parts.",
+  "xray_rejected": "The configuration has something that is never accepted. Open the list of problems for the path.",
+  "xray_unknown_keys": "The configuration has keys that are not known. Tick each one you accept, by its path.",
+  "xray_left_out": "The pasted configuration has parts that are left out. Confirm that they are left out.",
+  "xray_config_limit": "This node already holds the most configurations it may (64 of them, or 2 MiB).",
+  "tag_taken": "This node already has a configuration with this tag.",
+  "location_invalid": "The location is not valid. Give a country with an optional city, or a label alone.",
   "unknown": "Something went wrong. Try again.",
   "logout_all_incomplete": "Other sessions were not ended. Sign in again and repeat Log out all.",
   "fields": {
@@ -166,5 +173,9 @@
   "nodes_outdated": "Free DNS cannot be turned on while a node runs an old version. Update the nodes named here first.",
   "legacy_dns_off": "Plain DNS is off on this Endpoint, so its link links nothing.",
   "endpoint_disabled": "This Endpoint is disabled or held, so its link links nothing.",
+  "asset_invalid": "This is not an image we can use. Send a PNG, JPEG or WebP of at most 256 KB and 1024 by 1024 pixels.",
+  "asset_limit": "You have reached the limit of 20 uploaded images. An image that no block page uses is removed on its own after a day, and then you can upload another.",
+  "not_ready": "The root certificate is not ready yet. It is made a few seconds after you save a block page. Try again shortly.",
+  "unblock_state": "This request was already answered or dismissed.",
   "forbidden": "This request was refused."
 }

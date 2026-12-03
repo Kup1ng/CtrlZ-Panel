@@ -10,7 +10,8 @@
     "preferences": "Preferences",
     "account": "Account",
     "api": "API",
-    "logout": "Log out"
+    "logout": "Log out",
+    "unblock": "Unblock requests"
   },
   "sidebar": {
     "toggle": "Collapse or expand the sidebar",

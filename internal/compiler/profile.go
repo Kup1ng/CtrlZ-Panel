@@ -9,9 +9,11 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Shared/blob"
 	policyv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/policy/v1"
+	shared "github.com/Kup1ng/CtrlZ-Shared/locations"
 	"github.com/Kup1ng/CtrlZ-Shared/names"
 	"github.com/Kup1ng/CtrlZ-Shared/rules"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/locations"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -24,6 +26,37 @@ type ProfileData struct {
 	Rules         []store.RuleRow
 	Services      []store.ServiceRow
 	Filters       []store.FilterRow
+	// PageHash is the SHA-256 of the profile's block page blob, written into OPTS when the profile's block response is branded
+	// (6.2). Zero for none.
+	PageHash [32]byte
+	// Locs is what the sets of Auto and Random targets are made of; nil gives every such target an empty set, which the node acts
+	// on as Bypass with the flag (SC 10.2).
+	Locs *ProfileLocs
+}
+
+// ProfileLocs is the picture of locations one profile compiles against: the rows, and the set the profile may use (SC 10.1), which
+// every rule, folder and the Default Rule share. A service's set is that set limited by the regions of its catalog row.
+type ProfileLocs struct {
+	Snap    locations.Snapshot
+	Allowed []shared.Key
+	// Regions are the allowed_regions of each service slug (nil: no limit).
+	Regions map[string][]string
+}
+
+// set is the wire ids Auto and Random draw from for a rule, folder or the Default Rule.
+func (l *ProfileLocs) set() []uint16 {
+	if l == nil {
+		return nil
+	}
+	return l.Snap.WireIDs(l.Allowed)
+}
+
+// serviceSet is set limited by the regions of a service.
+func (l *ProfileLocs) serviceSet(slug string) []uint16 {
+	if l == nil {
+		return nil
+	}
+	return l.Snap.WireIDs(locations.ForService(l.Allowed, l.Regions[slug]))
 }
 
 // Profile is a compiled profile: the CZPB bytes, their SHA-256 and what a StackRecord needs of the blob.
@@ -40,6 +73,9 @@ type Profile struct {
 	MaxLabels  uint32
 	HasDestGeo bool
 	Explicit   bool
+	// Page marks a block page blob (BLOB_KIND_BLOCK_PAGE) and not a profile: it has no Opts and no stack, and a record binds it
+	// through the page hash of the merged options of a stack (6.2).
+	Page bool
 }
 
 // Len is the size of the blob in bytes, whether or not the bytes are still held.
@@ -74,9 +110,12 @@ func CompileProfile(p *ProfileData, m *store.CompilerMaps) (*Profile, error) {
 		if err = optionsOf(p.Options, &spec.Options); err != nil {
 			return nil, fmt.Errorf("%w: options", ErrProfile)
 		}
-		if spec.Default, spec.DefaultTarget, err = actionOf(p.Options.DefaultAction, &p.Options.DefaultTarget, m); err != nil {
+		if spec.Default, spec.DefaultTarget, err = actionOf(p.Options.DefaultAction, &p.Options.DefaultTarget, m, p.Locs.set()); err != nil {
 			return nil, fmt.Errorf("%w: default rule", ErrProfile)
 		}
+	}
+	if p.Options != nil && p.Options.BlockResponse == "branded" {
+		spec.Options.BlockPageHash = p.PageHash
 	}
 	for i := range p.Rules {
 		r := &p.Rules[i]
@@ -101,7 +140,7 @@ func CompileProfile(p *ProfileData, m *store.CompilerMaps) (*Profile, error) {
 		if err != nil || pat.Kind.String() != r.MatchKind || pat.Negated != r.Negated {
 			return nil, fmt.Errorf("%w: rule key", ErrProfile)
 		}
-		a, ts, err := actionOf(act, tgt, m)
+		a, ts, err := actionOf(act, tgt, m, p.Locs.set())
 		if err != nil || a == blob.ActNone {
 			return nil, fmt.Errorf("%w: rule action", ErrProfile)
 		}
@@ -121,7 +160,7 @@ func CompileProfile(p *ProfileData, m *store.CompilerMaps) (*Profile, error) {
 		if !ok {
 			return nil, fmt.Errorf("%w: unknown service", ErrProfile)
 		}
-		a, ts, err := actionOf(s.Action, &s.Target, m)
+		a, ts, err := actionOf(s.Action, &s.Target, m, p.Locs.serviceSet(s.Slug))
 		if err != nil || a == blob.ActNone {
 			return nil, fmt.Errorf("%w: service action", ErrProfile)
 		}
@@ -174,7 +213,7 @@ func filterMode(modes map[string]uint16, mode string) (uint16, bool) {
 }
 
 // actionOf turns the action and target columns into a blob action and target. "" is the null Default Rule.
-func actionOf(action string, t *store.Target, m *store.CompilerMaps) (blob.Action, *blob.TargetSpec, error) {
+func actionOf(action string, t *store.Target, m *store.CompilerMaps, set []uint16) (blob.Action, *blob.TargetSpec, error) {
 	switch action {
 	case "":
 		return blob.ActNone, nil, nil
@@ -183,13 +222,13 @@ func actionOf(action string, t *store.Target, m *store.CompilerMaps) (blob.Actio
 	case "bypass":
 		return blob.ActBypass, nil, nil
 	case "redirect":
-		ts, err := targetOf(t, m)
+		ts, err := targetOf(t, m, set)
 		return blob.ActRedirect, ts, err
 	}
 	return 0, nil, errors.New("action")
 }
 
-func targetOf(t *store.Target, m *store.CompilerMaps) (*blob.TargetSpec, error) {
+func targetOf(t *store.Target, m *store.CompilerMaps, set []uint16) (*blob.TargetSpec, error) {
 	switch t.Kind {
 	case "location":
 		w, ok := m.Locations[t.LocationID]
@@ -198,11 +237,11 @@ func targetOf(t *store.Target, m *store.CompilerMaps) (*blob.TargetSpec, error) 
 		}
 		return &blob.TargetSpec{Kind: blob.TargetLocation, Location: w}, nil
 	case "auto":
-		// The effective set comes from the pair's locations, which P4b fills (P4 1.2): no location is available
-		// until then, so every Auto and Random Redirect acts as Bypass with location_unavailable on the node.
-		return &blob.TargetSpec{Kind: blob.TargetAuto}, nil
+		// The set is the effective set of the profile (SC 10.1, 10.2): the node draws from it, keeps the ones healthy on its pair,
+		// and with none left acts as Bypass with the flag. An empty set is the same answer ahead of time.
+		return &blob.TargetSpec{Kind: blob.TargetAuto, Set: set}, nil
 	case "random":
-		return &blob.TargetSpec{Kind: blob.TargetRandom}, nil
+		return &blob.TargetSpec{Kind: blob.TargetRandom, Set: set}, nil
 	case "ip":
 		ts := &blob.TargetSpec{Kind: blob.TargetIP}
 		var err error
@@ -253,8 +292,7 @@ func optionsOf(r *store.OptionsRow, o *blob.Options) error {
 		o.Present |= blob.OptBlockResponse
 		o.BlockResponse = map[string]uint8{"zero": blob.BlockZero, "nxdomain": blob.BlockNXDomain, "refused": blob.BlockRefused,
 			"custom": blob.BlockCustom, "branded": blob.BlockBranded}[r.BlockResponse]
-		// The branded page's hash is P4b's: until it exists the field stays zero and the node serves the
-		// Branded response as it serves a missing page (P4 1.2).
+		// The branded page's hash is set by CompileProfile, which knows the page the compiler built for the profile.
 		if r.BlockResponse == "custom" {
 			if r.BlockV4 != "" {
 				b, err := ipBytes(r.BlockV4)

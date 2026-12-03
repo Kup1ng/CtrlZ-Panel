@@ -17,6 +17,7 @@ import {
   type TakenClaim,
 } from "./adminFixtures.ts";
 import {errorBody} from "./fixtures.ts";
+import {proxySettingsFixture, xrayConfigFixture, xrayReleasesFixture, type ProxySettings, type XrayConfigView} from "./xrayFixtures.ts";
 import type {MockCall, MockHandler, MockKey, MockReply} from "./mock.ts";
 
 // The mock of every P4 admin operation (p4-nodes 9.2), for the e2e specs in mock mode (spec 17.1). It is a small model of the routes, not
@@ -44,6 +45,9 @@ export type NodeMockState = {
   fresh: boolean;
   /** The install command `POST /node-enrollments` answers with, shown once. A made-up one: it carries no real token. */
   installCommand: string;
+  /** The Xray configs of every node (p4b-proxy 13.1), with no fragment: a list never holds one. */
+  xrayConfigs: XrayConfigView[];
+  proxy: ProxySettings;
   /** The writes the mock took, in order, as `"METHOD /path"`: a spec asserts what was sent and what was not. */
   writes: string[];
 };
@@ -67,6 +71,8 @@ export function nodeMockState(over: Partial<NodeMockState> = {}): NodeMockState 
     freshRequired: false,
     fresh: false,
     installCommand: MOCK_INSTALL_COMMAND,
+    xrayConfigs: [],
+    proxy: proxySettingsFixture(),
     writes: [],
     ...over,
   };
@@ -360,6 +366,124 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       state.certificates.unshift(row);
       return ok({id: row.id, names: row.names, not_after: row.not_after}, 201);
     }),
+    // P4b (p4b-proxy 13.1): the locations, the Xray configs and the proxy settings. A small model, as the rest: tags are the node's, 64 configs a
+    // node, a location is made by its key, and a fragment is never answered by a list.
+    "GET /locations": () => {
+      const places = new Map<string, XrayConfigView["location"]>();
+      for (const c of state.xrayConfigs) places.set(c.location.id, c.location);
+      const items = [...places.values()].map((location) => ({
+        location,
+        // The mock holds no profiles, so a spec that wants the warning of a removal sets the count in its own handler.
+        profiles: 0,
+        nodes: state.nodes.map((n) => {
+          const mine = state.xrayConfigs.filter((c) => c.node_id === n.id && c.location.id === location.id);
+          const on = mine.filter((c) => c.enabled);
+          const peerHas = state.pairs.some((p) => {
+            const peer = p.primary_node_id === n.id ? p.fallback_node_id : p.fallback_node_id === n.id ? p.primary_node_id : null;
+            return peer !== null && state.xrayConfigs.some((c) => c.node_id === peer && c.enabled && c.location.id === location.id);
+          });
+          return {node_id: n.id, configs: mine.length, enabled_configs: on.length, available: on.length > 0, pair_peer_has: peerHas};
+        }),
+        pairs: state.pairs.map((p) => {
+          const has = (id: string) => state.xrayConfigs.some((c) => c.node_id === id && c.enabled && c.location.id === location.id);
+          const a = has(p.primary_node_id);
+          const b = has(p.fallback_node_id);
+          return {pair_id: p.id, is_global: p.is_global, shared: a && b, ...(a && !b ? {missing_node_id: p.fallback_node_id} : {}), ...(b && !a ? {missing_node_id: p.primary_node_id} : {})};
+        }),
+      }));
+      return ok({items});
+    },
+    "GET /nodes/{id}/xray-configs": (call) => (node(idOf(call)) ? ok({items: state.xrayConfigs.filter((c) => c.node_id === idOf(call))}) : fail(404, "not_found")),
+    "POST /nodes/{id}/xray-configs": write("POST /nodes/{id}/xray-configs", (call) => {
+      const n = node(idOf(call));
+      if (!n) return fail(404, "not_found");
+      if (n.status === "revoked") return fail(409, "node_state");
+      const body = call.body as {configs: {location: {country_code?: string; city?: string; label?: string}; tag: string; priority: number; enabled: boolean; note?: string; fragment: string}[]};
+      const mine = state.xrayConfigs.filter((c) => c.node_id === n.id);
+      if (mine.length + body.configs.length > 64) return fail(409, "xray_config_limit");
+      const made: XrayConfigView[] = [];
+      for (const c of body.configs) {
+        if (mine.some((m) => m.tag === c.tag) || made.some((m) => m.tag === c.tag)) return fail(409, "tag_taken");
+        if (!c.location.country_code && !c.location.label) return fail(422, "location_invalid");
+        if (c.fragment.includes("freedom")) return fail(422, "xray_rejected");
+        made.push(
+          xrayConfigFixture(n.id, {
+            tag: c.tag,
+            priority: c.priority,
+            enabled: c.enabled,
+            note: c.note ?? "",
+            location: {id: newId(), wire_id: state.xrayConfigs.length + made.length + 1, ...c.location},
+            state: {state: "pending"},
+          }),
+        );
+      }
+      state.xrayConfigs.push(...made);
+      return ok({items: made}, 201);
+    }),
+    "POST /nodes/{id}/xray-configs:copy": write("POST /nodes/{id}/xray-configs:copy", (call) => {
+      const body = call.body as {to_node_id: string; ids: string[]};
+      const from = idOf(call);
+      if (!node(from) || !node(body.to_node_id)) return fail(404, "not_found");
+      if (from === body.to_node_id) return fail(422, "validation_failed");
+      if (node(body.to_node_id)!.status === "revoked") return fail(409, "node_state");
+      const made: XrayConfigView[] = [];
+      for (const id of body.ids) {
+        const src = state.xrayConfigs.find((c) => c.id === id && c.node_id === from);
+        if (!src) return fail(404, "not_found");
+        let tag = src.tag;
+        for (let n = 2; state.xrayConfigs.some((c) => c.node_id === body.to_node_id && c.tag === tag); n++) tag = `${src.tag}-${n}`;
+        made.push({...src, id: newId(), node_id: body.to_node_id, tag, state: {state: "pending"}});
+      }
+      state.xrayConfigs.push(...made);
+      return ok({items: made}, 201);
+    }),
+    "POST /nodes/{id}/xray:fetch": write("POST /nodes/{id}/xray:fetch", (call) => {
+      const n = node(idOf(call));
+      if (!n) return fail(404, "not_found");
+      if (n.status !== "active") return fail(409, "node_state");
+      const version = (call.body as {version: string}).version;
+      if (version !== "v26.11.9") return fail(422, "validation_failed");
+      return ok({node_id: n.id, version}, 202);
+    }),
+    "POST /xray-configs:parse": write("POST /xray-configs:parse", (call) => {
+      const body = call.body as {node_id: string; text: string};
+      if (!node(body.node_id)) return fail(404, "not_found");
+      const lines = body.text.split("\n").filter((l) => l.trim() !== "");
+      if (lines.length > 100) return fail(413, "xray_too_large");
+      return ok({
+        release: "v26.11.9",
+        candidates: lines.map((l, i) => ({line: i + 1, note: l.split("#")[1] ?? "", protocol: "vless", fragment: '{"outbounds":[{"protocol":"vless"}]}', diff: [], warnings: [], rejected: [], omitted: []})),
+        errors: [],
+        left_out: [],
+      });
+    }),
+    "PUT /xray-configs/{id}": write("PUT /xray-configs/{id}", (call) => {
+      const row = state.xrayConfigs.find((c) => c.id === idOf(call, 2));
+      if (!row) return fail(404, "not_found");
+      const body = call.body as {tag: string; priority: number; enabled: boolean; note?: string};
+      if (state.xrayConfigs.some((c) => c.node_id === row.node_id && c.id !== row.id && c.tag === body.tag)) return fail(409, "tag_taken");
+      Object.assign(row, {tag: body.tag, priority: body.priority, enabled: body.enabled, note: body.note ?? ""});
+      return ok({config: row, location_removed: false});
+    }),
+    "DELETE /xray-configs/{id}": write("DELETE /xray-configs/{id}", (call) => {
+      const at = state.xrayConfigs.findIndex((c) => c.id === idOf(call, 2));
+      if (at < 0) return fail(404, "not_found");
+      state.xrayConfigs.splice(at, 1);
+      return {status: 204};
+    }),
+    "POST /xray-configs/{id}:reveal": write("POST /xray-configs/{id}:reveal", (call) => {
+      const row = state.xrayConfigs.find((c) => c.id === idOf(call, 2));
+      return row ? ok({config: row, fragment: '{\n  "outbounds": []\n}'}) : fail(404, "not_found");
+    }),
+    "GET /xray/releases": () => ok(xrayReleasesFixture(state.nodes.map((n) => ({id: n.id, name: n.name})))),
+    "GET /settings/proxy": () => ok(state.proxy),
+    "PUT /settings/proxy": write("PUT /settings/proxy", (call) => {
+      const body = call.body as ProxySettings;
+      if (body.probe_urls.some((u) => !u.startsWith("http:") || u.includes("127.0.0.1"))) return fail(422, "validation_failed");
+      state.proxy = body;
+      return ok(state.proxy);
+    }),
+
     "POST /certificates/{id}:retire": write("POST /certificates/{id}:retire", (call) => {
       const row = state.certificates.find((c) => c.id === idOf(call));
       if (!row || row.state !== "active") return fail(404, "not_found");

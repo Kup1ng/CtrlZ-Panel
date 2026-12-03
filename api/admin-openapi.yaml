@@ -45,7 +45,7 @@ tags:
   - name: audit
     description: The admin audit log and operator alerts.
   - name: nodes
-    description: Node enrolment, the nodes list and what a node reported, the free DNS and domain settings and the certificates (P4, p4-nodes 9.2).
+    description: Node enrolment, the nodes list and what a node reported, the free DNS and domain settings and the certificates (P4, p4-nodes 9.2), and the locations, Xray configs and proxy settings of P4b (p4b-proxy 13.1).
 # The alphabets of the string schemas below, written once so the two documents and
 # every field agree (rule boundary-input, spec 14.2). Each pattern is anchored and
 # excludes the control, format and private-use characters; internal/lint judges them
@@ -91,6 +91,13 @@ x-ctrlz-patterns:
   # boundary lint allows for the two PEM fields only (chain_pem, key_pem).
   pem: &pem '^-----BEGIN [A-Z ]+-----[A-Za-z0-9+/=\r\n -]*$'
   fingerprint: &fingerprint '^[0-9A-Fa-f][0-9A-Fa-f :-]*$'
+  # A pasted Xray configuration or a list of share links (p4b-proxy 7.3): several lines and a tab. The same text as the anchor `multiline` of
+  # the tenant document (httpx.MultilinePattern); the route trims the paste, so it does not start with a blank.
+  multiline: &multiline '^[^\s\p{C}](?:[^\p{C}]|[\t\n\r\x{200C}\x{200D}\x{200E}\x{200F}\x{061C}])*$'
+  xraytag: &xraytag '^[a-z0-9][a-z0-9-]*$'
+  xraypath: &xraypath '^outbounds\[[0-7]\](?:\.[A-Za-z0-9_-]+|\[[0-9]{1,5}\])+$'
+  release: &release '^v[0-9]+\.[0-9]+\.[0-9]+$'
+  probeurl: &probeurl '^http://[^\s\p{C}]+$'
 paths:
   /healthz:
     get:
@@ -1476,6 +1483,281 @@ paths:
       responses:
         "204": {description: Retired.}
         default: {$ref: "#/components/responses/Problem"}
+  /locations:
+    get:
+      tags: [nodes]
+      operationId: listLocations
+      summary: Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
+      description: |
+        A row per location ever made, never deleted. Per node: how many configs and how many enabled ones it holds, whether the
+        location is available there (an enabled config exists), and the health and latency the node reported for it. `pairs`
+        says for each pair whether both of its nodes have the location available, and which node lacks it when not. No fragment,
+        no address of an exit.
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      responses:
+        "200":
+          description: The locations.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayLocationList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /nodes/{id}/xray-configs:
+    get:
+      tags: [nodes]
+      operationId: listNodeXrayConfigs
+      summary: The Xray configs of a node, with their state (p4b-proxy 13.1)
+      description: |
+        Each row carries the protocol, transport, security, server and port of its exit and what the node reported of it. No
+        read returns a fragment: `POST /xray-configs/{id}:reveal` is the one door. Errors: `not_found`.
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      responses:
+        "200":
+          description: The configs, by location and tag.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayConfigList"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [nodes]
+      operationId: createXrayConfigs
+      summary: Add configs to a node, all or none (p4b-proxy 7.3, 13.1)
+      description: |
+        Each fragment is checked with the allow-list of the release the node reports (the newest table while it reports none)
+        and stored in its normal form. A warning of the check is an unknown key: it passes only when its exact path is in
+        `accept_unknown`, and the paths are stored and audited (D11). A pasted configuration with parts left out needs
+        `accept_left_out`. Errors: `not_found`, `xray_rejected`, `xray_unknown_keys`, `xray_left_out`, `xray_config_limit`,
+        `tag_taken`, `location_invalid`, `node_state`, `totp_fresh_required`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      x-ctrlz-max-body: 65536
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/XrayCreateRequest"}
+      responses:
+        "201":
+          description: The configs made.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayConfigList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /nodes/{id}/xray-configs:copy:
+    post:
+      tags: [nodes]
+      operationId: copyXrayConfigs
+      summary: Copy configs to another node (p4b-proxy 7.3, 13.1)
+      description: |
+        Makes rows on the other node with the same location, priority and fragment, and the tag with a suffix when it is
+        taken there, each checked against that node's release. The ids must be configs of the node in the path. Errors:
+        `not_found`, `xray_rejected`, `xray_unknown_keys`, `xray_config_limit`, `node_state`, `validation_failed`, `totp_fresh_required`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/XrayCopyRequest"}
+      responses:
+        "201":
+          description: The configs made on the other node.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayConfigList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /nodes/{id}/xray:fetch:
+    post:
+      tags: [nodes]
+      operationId: fetchXray
+      summary: Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
+      description: |
+        Only a node that is active takes the request. The version must be a release this build has an allow-list for. The node
+        fetches the bundle and verifies it; the owner then runs the upgrade on the host. Errors: `not_found`, `node_state`,
+        `validation_failed`, `totp_fresh_required`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/XrayFetchRequest"}
+      responses:
+        "202":
+          description: Asked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayFetchAccepted"}
+        default: {$ref: "#/components/responses/Problem"}
+  /xray-configs:parse:
+    post:
+      tags: [nodes]
+      operationId: parseXrayText
+      summary: Turn a paste into candidate configs, writing nothing (p4b-proxy 7.3, 13.1)
+      description: |
+        The text is share links (one a line, at most 100), a whole Xray configuration or one outbound object. Each candidate
+        carries its normal form, the diff against what was pasted, the warnings (unknown keys, each with the exact path to
+        accept) and the rejections. A line that could not be converted is in `errors` with its number. Fragments are in the
+        answer, so the route needs a fresh code like the reveal does. Errors: `not_found`, `xray_too_large`,
+        `validation_failed`, `totp_fresh_required`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      x-ctrlz-max-body: 65536
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/XrayParseRequest"}
+      responses:
+        "200":
+          description: The candidates.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayParseResult"}
+        default: {$ref: "#/components/responses/Problem"}
+  /xray-configs/{id}:
+    put:
+      tags: [nodes]
+      operationId: updateXrayConfig
+      summary: Change a config (p4b-proxy 13.1)
+      description: |
+        With `fragment` absent the stored fragment, its `accepted_unknown` and its `schema_version` stay as they are, so the
+        priority and the switch change without the fragment being read by the page. `location_removed` is true when the change
+        took the location away from this node while its pair peer still has it. Errors: `not_found`, `xray_rejected`,
+        `xray_unknown_keys`, `xray_left_out`, `tag_taken`, `location_invalid`, `totp_fresh_required`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      x-ctrlz-max-body: 65536
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/XrayConfigPut"}
+      responses:
+        "200":
+          description: The config after the change.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayConfigWritten"}
+        default: {$ref: "#/components/responses/Problem"}
+    delete:
+      tags: [nodes]
+      operationId: deleteXrayConfig
+      summary: Delete a config (p4b-proxy 13.1)
+      description: |
+        204, or 200 with `location_removed: true` when the delete took the location away from this node while its pair peer
+        still has it. Errors: `not_found`, `totp_fresh_required`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      responses:
+        "200":
+          description: Deleted, and the location is gone from this node.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayConfigDeleted"}
+        "204": {description: Deleted.}
+        default: {$ref: "#/components/responses/Problem"}
+  /xray-configs/{id}:reveal:
+    post:
+      tags: [nodes]
+      operationId: revealXrayConfig
+      summary: The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
+      description: |
+        Writes an audit row with ids only. Errors: `not_found`, `totp_fresh_required`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Empty"}
+      responses:
+        "200":
+          description: The config and its fragment.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayConfigRevealed"}
+        default: {$ref: "#/components/responses/Problem"}
+  /xray/releases:
+    get:
+      tags: [nodes]
+      operationId: listXrayReleases
+      summary: The Xray releases this build knows, and each node's part in them (p4b-proxy 7.7, 13.1)
+      description: |
+        Per node: the release installed, the newest fetched one, the fetch asked for, the last upgrade tried with its result,
+        and for each release the stored configs its allow-list refuses, so they are edited before an upgrade. The node's own
+        figures are as old as its last Heartbeat.
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      responses:
+        "200":
+          description: The releases and the nodes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/XrayReleases"}
+        default: {$ref: "#/components/responses/Problem"}
+  /settings/proxy:
+    get:
+      tags: [nodes]
+      operationId: getProxySettings
+      summary: The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1)
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxySettings"}
+        default: {$ref: "#/components/responses/Problem"}
+    put:
+      tags: [nodes]
+      operationId: putProxySettings
+      summary: Change the grant width and the probe addresses (p4b-proxy 13.1)
+      description: |
+        One or two probe addresses, `http`, each with a public host (a name, or a public IP address: not a private, loopback
+        or link-local one). Errors: `validation_failed`, `totp_fresh_required`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProxySettings"}
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProxySettings"}
+        default: {$ref: "#/components/responses/Problem"}
 components:
   securitySchemes:
     admin:
@@ -2113,6 +2395,10 @@ components:
         f3_due_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, description: "The moment F3 acts if its conditions keep holding. Absent while one does not."}
         drain_state: {type: string, maxLength: 8, pattern: *word, description: "One of none, draining, done. The drain of 8a.6 as the hub saw it: draining from the Heartbeat that reported the table that stopped advertising the node, done 360 s after it."}
         drain_since: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+        xray_version: {type: string, maxLength: 32, pattern: *text, description: "The Xray release the node's running slot reports (p4b-proxy 11), absent until the hub has written it."}
+        proxy_listening: {type: boolean, description: "Whether the proxy role listens on PROXY_IP 80 and 443 (Heartbeat.proxy). Absent until reported."}
+        proxy_open_connections: {type: integer, minimum: 0, maximum: 2147483647}
+        proxy_unreachable: {type: boolean, description: "An open alert proxy_unreachable names this node (p4b-proxy 9.2, 11)."}
     NodePage:
       type: object
       required: [items]
@@ -2349,5 +2635,305 @@ components:
           maxItems: 16
           items: {type: string, minLength: 1, maxLength: 253, pattern: '^[A-Za-z0-9*.-]+$'}
         not_after: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+    XrayLocationKey:
+      type: object
+      additionalProperties: false
+      description: A location by key (SC 10.1). Either a country with an optional city, or a label alone.
+      properties:
+        country_code: {type: string, minLength: 2, maxLength: 2, pattern: *alpha2}
+        city: {type: string, minLength: 1, maxLength: 64, pattern: *content}
+        label: {type: string, minLength: 1, maxLength: 64, pattern: *content}
+    XrayLocation:
+      type: object
+      required: [id, wire_id]
+      properties:
+        id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        wire_id: {type: integer, minimum: 1, maximum: 65535}
+        country_code: {type: string, maxLength: 2, pattern: *alpha2}
+        city: {type: string, maxLength: 64, pattern: *text}
+        label: {type: string, maxLength: 64, pattern: *text}
+    XrayConfigSummary:
+      type: object
+      description: What a person needs to tell exits apart. Never a credential.
+      properties:
+        protocol: {type: string, maxLength: 32, pattern: *text}
+        network: {type: string, maxLength: 32, pattern: *text}
+        security: {type: string, maxLength: 32, pattern: *text}
+        server: {type: string, maxLength: 255, pattern: *text}
+        port: {type: integer, minimum: 0, maximum: 65535}
+    XrayConfigState:
+      type: object
+      required: [state]
+      properties:
+        state: {type: string, maxLength: 16, enum: [pending, applied, refused, last_good]}
+        error: {type: string, maxLength: 500, pattern: *text}
+        healthy: {type: boolean}
+        latency_ms: {type: integer, minimum: 0, maximum: 2147483647}
+        reported_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+    XrayConfigView:
+      type: object
+      required: [id, node_id, location, tag, priority, enabled, note, schema_version, accepted_unknown, summary, state, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        location: {$ref: "#/components/schemas/XrayLocation"}
+        tag: {type: string, maxLength: 32, pattern: *xraytag}
+        priority: {type: integer, minimum: 0, maximum: 99}
+        enabled: {type: boolean}
+        note: {type: string, maxLength: 500, pattern: *text}
+        schema_version: {type: string, maxLength: 32, pattern: *text}
+        accepted_unknown:
+          type: array
+          maxItems: 64
+          items: {type: string, maxLength: 256, pattern: *xraypath, example: "outbounds[0].streamSettings.extra"}
+        summary: {$ref: "#/components/schemas/XrayConfigSummary"}
+        state: {$ref: "#/components/schemas/XrayConfigState"}
+        created_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+        updated_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+    XrayConfigList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 64
+          items: {$ref: "#/components/schemas/XrayConfigView"}
+    XrayConfigRevealed:
+      type: object
+      required: [config, fragment]
+      properties:
+        config: {$ref: "#/components/schemas/XrayConfigView"}
+        fragment: {type: string, maxLength: 32768, pattern: *multiline}
+    XrayConfigWritten:
+      type: object
+      required: [config, location_removed]
+      properties:
+        config: {$ref: "#/components/schemas/XrayConfigView"}
+        location_removed: {type: boolean}
+    XrayConfigDeleted:
+      type: object
+      required: [location_removed]
+      properties:
+        location_removed: {type: boolean}
+    XrayConfigInput:
+      type: object
+      additionalProperties: false
+      required: [location, tag, priority, enabled, fragment]
+      properties:
+        location: {$ref: "#/components/schemas/XrayLocationKey"}
+        tag: {type: string, minLength: 1, maxLength: 32, pattern: *xraytag}
+        priority: {type: integer, minimum: 0, maximum: 99}
+        enabled: {type: boolean}
+        note: {type: string, maxLength: 500, pattern: *text}
+        fragment: {type: string, minLength: 2, maxLength: 32768, pattern: *multiline}
+        accept_unknown:
+          type: array
+          maxItems: 64
+          items: {type: string, minLength: 1, maxLength: 256, pattern: *xraypath, example: "outbounds[0].streamSettings.extra"}
+        accept_left_out: {type: boolean}
+    XrayCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [configs]
+      properties:
+        configs:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: {$ref: "#/components/schemas/XrayConfigInput"}
+    XrayConfigPut:
+      type: object
+      additionalProperties: false
+      required: [location, tag, priority, enabled]
+      properties:
+        location: {$ref: "#/components/schemas/XrayLocationKey"}
+        tag: {type: string, minLength: 1, maxLength: 32, pattern: *xraytag}
+        priority: {type: integer, minimum: 0, maximum: 99}
+        enabled: {type: boolean}
+        note: {type: string, maxLength: 500, pattern: *text}
+        fragment: {type: string, minLength: 2, maxLength: 32768, pattern: *multiline}
+        accept_unknown:
+          type: array
+          maxItems: 64
+          items: {type: string, minLength: 1, maxLength: 256, pattern: *xraypath, example: "outbounds[0].streamSettings.extra"}
+        accept_left_out: {type: boolean}
+    XrayCopyRequest:
+      type: object
+      additionalProperties: false
+      required: [to_node_id, ids]
+      properties:
+        to_node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 64
+          items: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+    XrayParseRequest:
+      type: object
+      additionalProperties: false
+      required: [node_id, text]
+      properties:
+        node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        text: {type: string, minLength: 1, maxLength: 65536, pattern: *multiline}
+    XrayIssue:
+      type: object
+      required: [path, msg]
+      properties:
+        path: {type: string, maxLength: 256, pattern: *text}
+        msg: {type: string, maxLength: 500, pattern: *text}
+    XrayCandidate:
+      type: object
+      required: [line, note, protocol, diff, warnings, rejected, omitted]
+      properties:
+        line: {type: integer, minimum: 0, maximum: 100000, description: "The 1-based line of the link, 0 for a candidate of JSON."}
+        note: {type: string, maxLength: 500, pattern: *text}
+        protocol: {type: string, maxLength: 32, pattern: *text}
+        fragment: {type: string, maxLength: 32768, pattern: *multiline, description: "The normal form: present only when nothing is refused and nothing waits for an accepted path."}
+        preview: {type: string, maxLength: 32768, pattern: *multiline, description: "The normal form with the unknown keys still in it, for display only. Never store it."}
+        diff:
+          type: array
+          maxItems: 512
+          items: {$ref: "#/components/schemas/XrayIssue"}
+        warnings:
+          type: array
+          maxItems: 256
+          items: {$ref: "#/components/schemas/XrayIssue"}
+        rejected:
+          type: array
+          maxItems: 256
+          items: {$ref: "#/components/schemas/XrayIssue"}
+        omitted:
+          type: array
+          maxItems: 64
+          items: {type: string, maxLength: 200, pattern: *text}
+    XrayLineError:
+      type: object
+      required: [line, msg]
+      properties:
+        line: {type: integer, minimum: 0, maximum: 100000}
+        msg: {type: string, maxLength: 500, pattern: *text}
+    XrayParseResult:
+      type: object
+      required: [release, candidates, errors, left_out]
+      properties:
+        release: {type: string, maxLength: 32, pattern: *release, description: "The release whose allow-list judged the candidates."}
+        candidates:
+          type: array
+          maxItems: 128
+          items: {$ref: "#/components/schemas/XrayCandidate"}
+        errors:
+          type: array
+          maxItems: 128
+          items: {$ref: "#/components/schemas/XrayLineError"}
+        left_out:
+          type: array
+          maxItems: 64
+          items: {type: string, maxLength: 64, pattern: *text}
+    XrayFetchRequest:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: {type: string, minLength: 6, maxLength: 32, pattern: *release, example: "v26.11.9"}
+    XrayFetchAccepted:
+      type: object
+      required: [node_id, version]
+      properties:
+        node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        version: {type: string, maxLength: 32, pattern: *release}
+    XrayLocationNode:
+      type: object
+      required: [node_id, configs, enabled_configs, available, pair_peer_has]
+      properties:
+        node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        configs: {type: integer, minimum: 0, maximum: 64}
+        enabled_configs: {type: integer, minimum: 0, maximum: 64}
+        available: {type: boolean}
+        pair_peer_has: {type: boolean, description: "A node that shares a pair with this one has the location available: taking it from this node takes it from that pair, which is what the warning before a delete or a switch asks."}
+        healthy: {type: boolean}
+        latency_ms: {type: integer, minimum: 0, maximum: 2147483647}
+        reported_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+    XrayLocationPair:
+      type: object
+      required: [pair_id, is_global, shared]
+      properties:
+        pair_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        is_global: {type: boolean}
+        shared: {type: boolean}
+        missing_node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid, description: "A node of the pair that has no enabled config of the location: the reason it is not shared. Absent when both lack it."}
+    XrayLocationRow:
+      type: object
+      required: [location, profiles, nodes, pairs]
+      properties:
+        location: {$ref: "#/components/schemas/XrayLocation"}
+        profiles: {type: integer, minimum: 0, maximum: 2147483647, description: "How many profiles of every tenant have a target that names this location. A number and nothing of any tenant: the page shows it before a change that would send those profiles to Bypass (6.3)."}
+        nodes:
+          type: array
+          maxItems: 4
+          items: {$ref: "#/components/schemas/XrayLocationNode"}
+        pairs:
+          type: array
+          maxItems: 8
+          items: {$ref: "#/components/schemas/XrayLocationPair"}
+    XrayLocationList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 4096
+          items: {$ref: "#/components/schemas/XrayLocationRow"}
+    XrayNodeRefused:
+      type: object
+      required: [release, config_ids]
+      properties:
+        release: {type: string, maxLength: 32, pattern: *release}
+        config_ids:
+          type: array
+          maxItems: 64
+          items: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+    XrayNodeRelease:
+      type: object
+      required: [node_id, name, status, refused]
+      properties:
+        node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        name: {type: string, maxLength: 64, pattern: *content}
+        status: {type: string, maxLength: 8, enum: [pending, active, revoked]}
+        installed: {type: string, maxLength: 32, pattern: *text}
+        fetched: {type: string, maxLength: 32, pattern: *text}
+        fetch_requested: {type: string, maxLength: 32, pattern: *release}
+        upgrade_version: {type: string, maxLength: 32, pattern: *text}
+        upgrade_ok: {type: boolean}
+        upgrade_failed_ids:
+          type: array
+          maxItems: 64
+          items: {type: string, maxLength: 36, pattern: *hex}
+        refused:
+          type: array
+          maxItems: 16
+          items: {$ref: "#/components/schemas/XrayNodeRefused"}
+    XrayReleases:
+      type: object
+      required: [releases, nodes]
+      properties:
+        releases:
+          type: array
+          maxItems: 64
+          items: {type: string, maxLength: 32, pattern: *release}
+        nodes:
+          type: array
+          maxItems: 4
+          items: {$ref: "#/components/schemas/XrayNodeRelease"}
+    ProxySettings:
+      type: object
+      additionalProperties: false
+      required: [grant_width, probe_urls]
+      properties:
+        grant_width: {type: string, maxLength: 8, enum: [exact, prefix24, carrier]}
+        probe_urls:
+          type: array
+          minItems: 1
+          maxItems: 2
+          items: {type: string, minLength: 8, maxLength: 255, pattern: *probeurl, example: "http://probe.example.org/204"}
 security:
   - admin: []

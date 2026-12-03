@@ -120,6 +120,17 @@ type dropIntake struct{}
 
 func (dropIntake) Offer(uuid.UUID, *hubv1.NodeMessage) {}
 
+// XrayStore is what the control pool may also read: the enabled configs of a node with the counter they were read at, in one
+// snapshot. A store that has none (a test double) leaves NodeConfig with no Xray configs.
+type XrayStore interface {
+	HubNodeConfigs(ctx context.Context, node uuid.UUID) (rev int64, rows []store.NodeConfigRow, err error)
+}
+
+type xrayHeld struct {
+	rev  int64
+	rows []store.NodeConfigRow
+}
+
 type gated struct {
 	at   stamp
 	read store.HubConfigRead
@@ -137,7 +148,10 @@ type Server struct {
 	sessions map[uuid.UUID]*session
 	lines    *streamLog
 	gate     map[uuid.UUID]*gated
-	sentVer  map[uuid.UUID]uint64
+	// xray holds each node's enabled configs with the counter they were read at (nodes.xray_rev). The fragments are read again only
+	// when the counter moved (p4b-proxy 11), so a node that reopens its stream costs no read of up to 2 MiB.
+	xray    map[uuid.UUID]xrayHeld
+	sentVer map[uuid.UUID]uint64
 	// sentCeil is, per node, the highest version number known to be stored already in the node's row (reserved ahead, see sendConfig).
 	sentCeil map[uuid.UUID]uint64
 
@@ -162,7 +176,7 @@ func New(cfg Config) *Server {
 	if cfg.QueueBytes <= 0 {
 		cfg.QueueBytes = QueueBytes
 	}
-	return &Server{cfg: cfg, lines: newStreamLog(cfg.Log, cfg.Now), sessions: make(map[uuid.UUID]*session), gate: make(map[uuid.UUID]*gated), sentVer: make(map[uuid.UUID]uint64), sentCeil: make(map[uuid.UUID]uint64)}
+	return &Server{cfg: cfg, lines: newStreamLog(cfg.Log, cfg.Now), sessions: make(map[uuid.UUID]*session), gate: make(map[uuid.UUID]*gated), xray: make(map[uuid.UUID]xrayHeld), sentVer: make(map[uuid.UUID]uint64), sentCeil: make(map[uuid.UUID]uint64)}
 }
 
 // Streams is the number of open Control streams.
@@ -596,6 +610,24 @@ func (s *Server) gatedRead(ctx context.Context, node uuid.UUID, now time.Time) (
 	if err != nil {
 		return store.HubConfigRead{}, err
 	}
+	if xs, ok := s.cfg.Store.(XrayStore); ok && r.Found && r.Status == "active" {
+		s.mu.Lock()
+		held, have := s.xray[node]
+		s.mu.Unlock()
+		if !have || held.rev != r.XrayRev {
+			rev, rows, err := xs.HubNodeConfigs(rctx, node)
+			if err != nil {
+				return store.HubConfigRead{}, err
+			}
+			// The counter of the snapshot the rows were read in, not the one of the earlier read: a write between the two reads
+			// would otherwise leave the new rows under the old counter, or the old rows under the new one.
+			held = xrayHeld{rev: rev, rows: rows}
+			s.mu.Lock()
+			s.xray[node] = held
+			s.mu.Unlock()
+		}
+		r.Xray = held.rows
+	}
 	s.mu.Lock()
 	s.gate[node] = &gated{at: stamp{now}, read: r}
 	s.mu.Unlock()
@@ -627,6 +659,9 @@ func (ss *session) configPass(ctx context.Context, now time.Time) {
 		if s.cfg.Certs != nil {
 			s.cfg.Certs.Drop(ss.node)
 		}
+		s.mu.Lock()
+		delete(s.xray, ss.node) // the credentials of a node that is gone are not kept in memory
+		s.mu.Unlock()
 		ss.cancel()
 		return
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubblock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubinstall"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubsign"
@@ -112,12 +113,30 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 		}
 		wild = uw
 	}
+	// The block page roots (10.3): with no block_root_key the hub has none and every node is told an empty epoch.
+	var blockEpoch []byte
+	var blockKeys *hubctl.BlockKeySender
+	if len(d.BlockRootKey) != 0 {
+		auth, err := hubblock.New(d.BlockRootKey)
+		if err != nil {
+			return nil, errors.New("hub: block_root_key is not 32 bytes")
+		}
+		blockEpoch = auth.Epoch()
+		blockKeys = &hubctl.BlockKeySender{Auth: auth, Now: d.Now}
+		if rs, ok := d.Stores.Control.(hubblock.RootStore); ok {
+			h.roots = &hubblock.Roots{Auth: auth, Store: rs, Now: d.Now, Log: d.Log}
+		}
+	}
 	dir, eval := h.logView(d, signer)
 	if d.Stores.Tel != nil {
-		h.tel = hubtel.New(hubtel.Config{
+		cfg := hubtel.Config{
 			Trackers: tr, Store: d.Stores.Tel, Outside: d.Stores.Outside, Directory: dir, Now: d.Now, Log: d.Log,
 			FreeOn: func() bool { return h.feed != nil && h.feed.FreeOn() },
-		})
+		}
+		if blockKeys != nil {
+			cfg.BlockKeys = blockKeys
+		}
+		h.tel = hubtel.New(cfg)
 		if intake == nil {
 			intake = h.tel
 		}
@@ -129,9 +148,12 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 		Roll: h.Roll, Store: d.Stores.Stream, Decider: decider, Trackers: tr, Free: h.feed, Intake: intake, Now: d.Now, Log: d.Log,
 		Certs:     hubctl.NewCerts(h.CAs, wild, d.Now),
 		Role:      h.role,
-		Config:    &hubctl.ConfigBuilder{Now: d.Now},
+		Config:    &hubctl.ConfigBuilder{Now: d.Now, BlockRootEpoch: blockEpoch},
 		Accepting: h.accepting, Opened: h.opened, HeadSent: h.headSent,
 	})
+	if blockKeys != nil {
+		blockKeys.Server = h.ctl
+	}
 	h.wireFailover(d)
 	h.feed.OnFreeOff = h.ctl.FreeOff
 	xfer := hubxfer.New(hubxfer.Service{Log: d.Stores.Transfer, Bounds: h.Roll, Files: arts, Bundles: install, Signer: signer, Deciding: h.lease.Held, Now: d.Now, Logger: d.Log})

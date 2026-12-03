@@ -44,7 +44,7 @@ func TestImportGivesACodeForEveryProblemOfADocument(t *testing.T) {
 		{"too deep", strings.Repeat("[", 9) + strings.Repeat("]", 9), "/0/0/0/0/0/0/0", "json_syntax"},
 		{"not an object", `[1]`, "", "type"},
 		{"format", `{"format":"other","version":1}`, "/format", "format_unknown"},
-		{"version", `{"format":"ctrlz-profile","version":2,"kind":"custom"}`, "/version", "version_unsupported"},
+		{"version", `{"format":"ctrlz-profile","version":3,"kind":"custom"}`, "/version", "version_unsupported"},
 		{"unknown member", `{"format":"ctrlz-profile","version":1,"kind":"custom","name":"x","zz\u0001z":1}`, "", "unknown_member"},
 		{"required", `{"format":"ctrlz-profile","version":1,"name":"x"}`, "", "required"},
 		{"type", `{"format":"ctrlz-profile","version":1,"name":"x","kind":5}`, "/kind", "type"},
@@ -59,7 +59,8 @@ func TestImportGivesACodeForEveryProblemOfADocument(t *testing.T) {
 		{"iranian name", `{"format":"ctrlz-profile","version":1,"kind":"custom","name":"x","rules":[{"pattern":"shop.ir","action":"redirect","target":{"kind":"host","host":"p.example.net"}}]}`, "/rules/0/pattern", "iranian_name"},
 		{"unknown location", `{"format":"ctrlz-profile","version":1,"kind":"custom","name":"x","options":{"default_rule":{"action":"redirect","target":{"kind":"location","location":{"country":"ZZ"}}}}}`, "/options/default_rule/target/location", "unknown"},
 		{"ecs host bits", `{"format":"ctrlz-profile","version":1,"kind":"custom","name":"x","options":{"ecs":{"mode":"custom","v4":"10.0.0.1/24"}}}`, "/options/ecs/v4", "invalid"},
-		{"branded", `{"format":"ctrlz-profile","version":1,"kind":"custom","name":"x","options":{"block_response":{"mode":"branded"}}}`, "/options/block_response/mode", "not_available"},
+		{"branded with an address", `{"format":"ctrlz-profile","version":2,"kind":"custom","name":"x","options":{"block_response":{"mode":"branded","v4":"0.0.0.0"}}}`, "/options/block_response", "invalid"},
+		{"block page in version 1", `{"format":"ctrlz-profile","version":1,"kind":"custom","name":"x","block_page":{"unblock_mode":"none"}}`, "/block_page", "unknown_member"},
 	}
 	for i, c := range cases {
 		if i%8 == 7 {

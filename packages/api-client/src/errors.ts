@@ -88,7 +88,20 @@ export const ERROR_CODES = [
   "nodes_outdated",
   "legacy_dns_off",
   "endpoint_disabled",
+  // P4b 13.2: the logo of a block page, its root certificate and the unblock requests.
+  "asset_invalid",
+  "asset_limit",
+  "not_ready",
+  "unblock_state",
   "forbidden",
+  // P4b Xray configs and locations (p4b-proxy 13.1).
+  "xray_too_large",
+  "xray_rejected",
+  "xray_unknown_keys",
+  "xray_left_out",
+  "xray_config_limit",
+  "tag_taken",
+  "location_invalid",
   // Client-only codes, never sent by the API (see CLIENT_ONLY_CODES).
   "unknown",
   "logout_all_incomplete",

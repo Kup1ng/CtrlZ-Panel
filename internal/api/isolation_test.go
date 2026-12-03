@@ -611,6 +611,8 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 	maps.Copy(fixes, e.linkFixtures())
 	// The API token routes have theirs in isolation_tokens_test.go.
 	maps.Copy(fixes, e.tokenFixtures())
+	// The branded block page routes have theirs in isolation_blockpage_test.go.
+	maps.Copy(fixes, e.blockPageFixtures())
 	return fixes
 }
 

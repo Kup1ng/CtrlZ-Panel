@@ -130,6 +130,17 @@ func (r *JobRunner) Run(ctx context.Context, tenant, id uuid.UUID) error {
 		}
 	}
 
+	// An import decodes its logo before its transaction opens, so the transaction never waits for a decode slot (10.5).
+	var imp ImportInput
+	if work.Kind == JobImport {
+		if err := json.Unmarshal(work.Input, &imp); err != nil {
+			return r.fail(ctx, tenant, id, invalid(Field{"", CodeType}))
+		}
+		if err := imp.Doc.PrepareLogo(ctx); err != nil {
+			return r.settle(ctx, tenant, id, err)
+		}
+	}
+
 	err = r.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
 		e := *r.Env
 		e.gate = func(tx store.Tx) error {
@@ -142,7 +153,7 @@ func (r *JobRunner) Run(ctx context.Context, tenant, id uuid.UUID) error {
 			}
 			return nil
 		}
-		res, profile, err := e.runWork(tx, work, src, dup)
+		res, profile, err := e.runWork(tx, work, src, dup, imp)
 		if err != nil {
 			return err
 		}
@@ -206,7 +217,7 @@ func (r *JobRunner) Exhausted(ctx context.Context, tenant, id uuid.UUID) error {
 
 // runWork runs the code of the route of the job kind. It returns the result and the profile an Import or a Duplicate
 // made.
-func (e *Env) runWork(tx store.Tx, work store.JobWork, src Document, dup DuplicateInput) (BatchResult, uuid.UUID, error) {
+func (e *Env) runWork(tx store.Tx, work store.JobWork, src Document, dup DuplicateInput, in ImportInput) (BatchResult, uuid.UUID, error) {
 	switch work.Kind {
 	case JobRulesBatch:
 		var in BatchIn
@@ -223,10 +234,6 @@ func (e *Env) runWork(tx store.Tx, work store.JobWork, src Document, dup Duplica
 		res, err := e.UploadRules(tx, work.ProfileID, in.FolderID, in.Doc, in.Mode)
 		return res, uuid.Nil, err
 	case JobImport:
-		var in ImportInput
-		if err := json.Unmarshal(work.Input, &in); err != nil {
-			return BatchResult{}, uuid.Nil, invalid(Field{"", CodeType})
-		}
 		out, err := e.ImportDocument(tx, in.Doc, in.Name)
 		if err != nil {
 			return BatchResult{}, uuid.Nil, err

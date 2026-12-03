@@ -40,6 +40,52 @@ type versionInfo struct {
 	CacheHitPermille uint32       `json:"cache_hit_permille"`
 	Upstreams        []healthJSON `json:"upstreams"`
 	Locations        []healthJSON `json:"locations"`
+	// P4b (11, "Node state"): the keys of these names, which the admin reads. They carry counts, versions and ids of configs, never a
+	// fragment or an address.
+	Proxy       *proxyJSON   `json:"proxy,omitempty"`
+	BindError   string       `json:"bind_error"`
+	XrayUpgrade *upgradeJSON `json:"xray_upgrade,omitempty"`
+	XrayVersion string       `json:"xray_version"`
+}
+
+type proxyJSON struct {
+	Listening       bool   `json:"listening"`
+	OpenConnections uint32 `json:"open_connections"`
+}
+
+type upgradeJSON struct {
+	Fetched   string   `json:"fetched"`
+	Version   string   `json:"version"`
+	OK        bool     `json:"ok"`
+	FailedIDs []string `json:"failed_ids"`
+}
+
+// bindErrorName is the text of Heartbeat.bind_error: none, dns_not_local, dns_failed, proxy_not_local or proxy_failed.
+func bindErrorName(e hubv1.BindError) string {
+	switch e {
+	case hubv1.BindError_BIND_ERROR_DNS_NOT_LOCAL:
+		return "dns_not_local"
+	case hubv1.BindError_BIND_ERROR_DNS_FAILED:
+		return "dns_failed"
+	case hubv1.BindError_BIND_ERROR_PROXY_NOT_LOCAL:
+		return "proxy_not_local"
+	case hubv1.BindError_BIND_ERROR_PROXY_FAILED:
+		return "proxy_failed"
+	}
+	return "none"
+}
+
+// p4bKey is what a Heartbeat says of the three fields that are written the moment they change and not at the pace of the rest (11):
+// bind_error, xray_upgrade and xray_version. An admin who asks for an upgrade, or changes a bind address, sees the result in seconds.
+func p4bKey(h *hubv1.Heartbeat) string {
+	k := bindErrorName(h.BindError) + "|" + h.XrayVersion + "|"
+	if u := h.XrayUpgrade; u != nil {
+		k += u.Fetched + "|" + u.Version + "|" + strconv.FormatBool(u.Ok)
+		for _, id := range u.FailedIds {
+			k += "|" + hex.EncodeToString(id)
+		}
+	}
+	return k
 }
 
 func beatOf(h *hubv1.Heartbeat) (store.HubBeat, error) {
@@ -47,6 +93,19 @@ func beatOf(h *hubv1.Heartbeat) (store.HubBeat, error) {
 		NodeVersion: h.NodeVersion, UnboundVersion: h.UnboundVersion, CatalogVersion: h.CatalogVersion, BlobMajorMax: h.BlobMajorMax,
 		Isolated: h.Isolated, Quarantined: h.Quarantined, QPS: h.Qps, CacheHitPermille: h.CacheHitPermille,
 		Upstreams: []healthJSON{}, Locations: []healthJSON{},
+		BindError: bindErrorName(h.BindError), XrayVersion: h.XrayVersion,
+	}
+	if p := h.Proxy; p != nil {
+		v.Proxy = &proxyJSON{Listening: p.Listening, OpenConnections: p.OpenConnections}
+	}
+	if u := h.XrayUpgrade; u != nil {
+		v.XrayUpgrade = &upgradeJSON{Fetched: u.Fetched, Version: u.Version, OK: u.Ok, FailedIDs: []string{}}
+		for i, id := range u.FailedIds {
+			if i == maxHealthItems {
+				break
+			}
+			v.XrayUpgrade.FailedIDs = append(v.XrayUpgrade.FailedIDs, hex.EncodeToString(id))
+		}
 	}
 	for i, u := range h.Upstreams {
 		if i == maxHealthItems {
@@ -91,8 +150,10 @@ func (t *Telemetry) BeatPass(ctx context.Context) {
 			t.cfg.Trackers.Forget(n)
 			t.mu.Lock()
 			delete(t.lastBeat, n)
+			delete(t.lastP4b, n)
 			delete(t.skewed, n)
 			t.mu.Unlock()
+			t.forgetP4b(n)
 			continue
 		}
 		t.mu.Lock()
@@ -104,7 +165,12 @@ func (t *Telemetry) BeatPass(ctx context.Context) {
 		if !at.After(last.heard) {
 			continue
 		}
-		if !last.t.IsZero() && now.Sub(last.t) < BeatEvery {
+		// A change of bind_error, xray_upgrade or xray_version is written at once (11), the rest at the pace of BeatEvery.
+		key := p4bKey(hb)
+		t.mu.Lock()
+		same := t.lastP4b[n] == key
+		t.mu.Unlock()
+		if !last.t.IsZero() && now.Sub(last.t) < BeatEvery && same {
 			continue
 		}
 		in, err := beatOf(hb)
@@ -120,6 +186,7 @@ func (t *Telemetry) BeatPass(ctx context.Context) {
 		}
 		t.mu.Lock()
 		t.lastBeat[n] = stamp{t: now, heard: at}
+		t.lastP4b[n] = key
 		t.mu.Unlock()
 		t.wroteBeats.add()
 	}
@@ -284,8 +351,8 @@ func (t *Telemetry) outdated(node uuid.UUID, h *hubv1.Heartbeat) {
 		return
 	}
 	// Bad before the raise, as skew does: the writer may fail the insert before this goroutine runs again.
-	t.outdatedOpen.Bad(key)
-	if !t.raise("warning", store.HubAlertNodeOutdatedFree, map[string]string{"key": key, "node_id": key}, func() { t.outdatedOpen.Good(key) }) {
-		t.outdatedOpen.Good(key)
+	notRaised := t.outdatedOpen.Raising(key)
+	if !t.raise("warning", store.HubAlertNodeOutdatedFree, map[string]string{"key": key, "node_id": key}, notRaised) {
+		notRaised()
 	}
 }

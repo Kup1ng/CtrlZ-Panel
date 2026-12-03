@@ -117,6 +117,48 @@ func (e BatchItemOutcome) Valid() bool {
 	}
 }
 
+// Defines values for BlockPageUnblockMode.
+const (
+	BlockPageUnblockModeCustom  BlockPageUnblockMode = "custom"
+	BlockPageUnblockModeDefault BlockPageUnblockMode = "default"
+	BlockPageUnblockModeNone    BlockPageUnblockMode = "none"
+)
+
+// Valid indicates whether the value is a known member of the BlockPageUnblockMode enum.
+func (e BlockPageUnblockMode) Valid() bool {
+	switch e {
+	case BlockPageUnblockModeCustom:
+		return true
+	case BlockPageUnblockModeDefault:
+		return true
+	case BlockPageUnblockModeNone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BlockPageWriteUnblockMode.
+const (
+	BlockPageWriteUnblockModeCustom  BlockPageWriteUnblockMode = "custom"
+	BlockPageWriteUnblockModeDefault BlockPageWriteUnblockMode = "default"
+	BlockPageWriteUnblockModeNone    BlockPageWriteUnblockMode = "none"
+)
+
+// Valid indicates whether the value is a known member of the BlockPageWriteUnblockMode enum.
+func (e BlockPageWriteUnblockMode) Valid() bool {
+	switch e {
+	case BlockPageWriteUnblockModeCustom:
+		return true
+	case BlockPageWriteUnblockModeDefault:
+		return true
+	case BlockPageWriteUnblockModeNone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BlockResponseOptionMode.
 const (
 	BlockResponseOptionModeBranded  BlockResponseOptionMode = "branded"
@@ -450,6 +492,27 @@ func (e DefaultRuleOptionAction) Valid() bool {
 	case DefaultRuleOptionActionBypass:
 		return true
 	case DefaultRuleOptionActionRedirect:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DocBlockPageUnblockMode.
+const (
+	DocBlockPageUnblockModeCustom  DocBlockPageUnblockMode = "custom"
+	DocBlockPageUnblockModeDefault DocBlockPageUnblockMode = "default"
+	DocBlockPageUnblockModeNone    DocBlockPageUnblockMode = "none"
+)
+
+// Valid indicates whether the value is a known member of the DocBlockPageUnblockMode enum.
+func (e DocBlockPageUnblockMode) Valid() bool {
+	switch e {
+	case DocBlockPageUnblockModeCustom:
+		return true
+	case DocBlockPageUnblockModeDefault:
+		return true
+	case DocBlockPageUnblockModeNone:
 		return true
 	default:
 		return false
@@ -2145,6 +2208,93 @@ func (e TargetKind) Valid() bool {
 	}
 }
 
+// Defines values for UnblockAllowExpiresIn.
+const (
+	UnblockAllowExpiresInN1d UnblockAllowExpiresIn = "1d"
+	UnblockAllowExpiresInN1h UnblockAllowExpiresIn = "1h"
+	UnblockAllowExpiresInN1m UnblockAllowExpiresIn = "1m"
+	UnblockAllowExpiresInN1w UnblockAllowExpiresIn = "1w"
+)
+
+// Valid indicates whether the value is a known member of the UnblockAllowExpiresIn enum.
+func (e UnblockAllowExpiresIn) Valid() bool {
+	switch e {
+	case UnblockAllowExpiresInN1d:
+		return true
+	case UnblockAllowExpiresInN1h:
+		return true
+	case UnblockAllowExpiresInN1m:
+		return true
+	case UnblockAllowExpiresInN1w:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UnblockPatchStatus.
+const (
+	UnblockPatchStatusDismissed UnblockPatchStatus = "dismissed"
+	UnblockPatchStatusRead      UnblockPatchStatus = "read"
+)
+
+// Valid indicates whether the value is a known member of the UnblockPatchStatus enum.
+func (e UnblockPatchStatus) Valid() bool {
+	switch e {
+	case UnblockPatchStatusDismissed:
+		return true
+	case UnblockPatchStatusRead:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UnblockRequestStatus.
+const (
+	UnblockRequestStatusDismissed UnblockRequestStatus = "dismissed"
+	UnblockRequestStatusHandled   UnblockRequestStatus = "handled"
+	UnblockRequestStatusNew       UnblockRequestStatus = "new"
+	UnblockRequestStatusRead      UnblockRequestStatus = "read"
+)
+
+// Valid indicates whether the value is a known member of the UnblockRequestStatus enum.
+func (e UnblockRequestStatus) Valid() bool {
+	switch e {
+	case UnblockRequestStatusDismissed:
+		return true
+	case UnblockRequestStatusHandled:
+		return true
+	case UnblockRequestStatusNew:
+		return true
+	case UnblockRequestStatusRead:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DownloadBlockCertificateParamsFormat.
+const (
+	Crt          DownloadBlockCertificateParamsFormat = "crt"
+	Mobileconfig DownloadBlockCertificateParamsFormat = "mobileconfig"
+	Pem          DownloadBlockCertificateParamsFormat = "pem"
+)
+
+// Valid indicates whether the value is a known member of the DownloadBlockCertificateParamsFormat enum.
+func (e DownloadBlockCertificateParamsFormat) Valid() bool {
+	switch e {
+	case Crt:
+		return true
+	case Mobileconfig:
+		return true
+	case Pem:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListEndpointsParamsStatus.
 const (
 	ListEndpointsParamsStatusActive  ListEndpointsParamsStatus = "active"
@@ -2247,6 +2397,30 @@ func (e ListRulesParamsSort) Valid() bool {
 	}
 }
 
+// Defines values for ListUnblockRequestsParamsStatus.
+const (
+	ListUnblockRequestsParamsStatusDismissed ListUnblockRequestsParamsStatus = "dismissed"
+	ListUnblockRequestsParamsStatusHandled   ListUnblockRequestsParamsStatus = "handled"
+	ListUnblockRequestsParamsStatusNew       ListUnblockRequestsParamsStatus = "new"
+	ListUnblockRequestsParamsStatusRead      ListUnblockRequestsParamsStatus = "read"
+)
+
+// Valid indicates whether the value is a known member of the ListUnblockRequestsParamsStatus enum.
+func (e ListUnblockRequestsParamsStatus) Valid() bool {
+	switch e {
+	case ListUnblockRequestsParamsStatusDismissed:
+		return true
+	case ListUnblockRequestsParamsStatusHandled:
+		return true
+	case ListUnblockRequestsParamsStatusNew:
+		return true
+	case ListUnblockRequestsParamsStatusRead:
+		return true
+	default:
+		return false
+	}
+}
+
 // ActiveJob defines model for ActiveJob.
 type ActiveJob struct {
 	Job *Job `json:"job,omitempty"`
@@ -2336,6 +2510,17 @@ type AppleProfileRequest struct {
 // AppleProfileRequestProtocol defines model for AppleProfileRequest.Protocol.
 type AppleProfileRequestProtocol string
 
+// AssetCreated defines model for AssetCreated.
+type AssetCreated struct {
+	Id   openapi_types.UUID `json:"id"`
+	Size int                `json:"size"`
+}
+
+// AssetUpload The image as base64, at most 256 KiB before encoding (349,528 characters).
+type AssetUpload struct {
+	Data string `json:"data"`
+}
+
 // AuthorizedAdd defines model for AuthorizedAdd.
 type AuthorizedAdd struct {
 	Cidrs []string `json:"cidrs"`
@@ -2404,6 +2589,31 @@ type BatchResult struct {
 	Updated  int         `json:"updated"`
 }
 
+// BlockPage defines model for BlockPage.
+type BlockPage struct {
+	LogoAssetId *openapi_types.UUID  `json:"logo_asset_id,omitempty"`
+	Message     *string              `json:"message,omitempty"`
+	Title       *string              `json:"title,omitempty"`
+	UnblockMode BlockPageUnblockMode `json:"unblock_mode"`
+	UnblockUrl  *string              `json:"unblock_url,omitempty"`
+	UpdatedAt   *time.Time           `json:"updated_at,omitempty"`
+}
+
+// BlockPageUnblockMode defines model for BlockPage.UnblockMode.
+type BlockPageUnblockMode string
+
+// BlockPageWrite defines model for BlockPageWrite.
+type BlockPageWrite struct {
+	LogoAssetId *openapi_types.UUID       `json:"logo_asset_id,omitempty"`
+	Message     *string                   `json:"message,omitempty"`
+	Title       *string                   `json:"title,omitempty"`
+	UnblockMode BlockPageWriteUnblockMode `json:"unblock_mode"`
+	UnblockUrl  *string                   `json:"unblock_url,omitempty"`
+}
+
+// BlockPageWriteUnblockMode defines model for BlockPageWrite.UnblockMode.
+type BlockPageWriteUnblockMode string
+
 // BlockResponseOption defines model for BlockResponseOption.
 type BlockResponseOption struct {
 	Mode BlockResponseOptionMode `json:"mode"`
@@ -2413,6 +2623,13 @@ type BlockResponseOption struct {
 
 // BlockResponseOptionMode defines model for BlockResponseOption.Mode.
 type BlockResponseOptionMode string
+
+// BlockRoot defines model for BlockRoot.
+type BlockRoot struct {
+	Fingerprint string    `json:"fingerprint"`
+	NotAfter    time.Time `json:"not_after"`
+	NotBefore   time.Time `json:"not_before"`
+}
 
 // CatalogFilter defines model for CatalogFilter.
 type CatalogFilter struct {
@@ -2658,6 +2875,18 @@ type DefaultRuleOption struct {
 
 // DefaultRuleOptionAction defines model for DefaultRuleOption.Action.
 type DefaultRuleOptionAction string
+
+// DocBlockPage The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import.
+type DocBlockPage struct {
+	Logo        *string                 `json:"logo,omitempty"`
+	Message     *string                 `json:"message,omitempty"`
+	Title       *string                 `json:"title,omitempty"`
+	UnblockMode DocBlockPageUnblockMode `json:"unblock_mode"`
+	UnblockUrl  *string                 `json:"unblock_url,omitempty"`
+}
+
+// DocBlockPageUnblockMode defines model for DocBlockPage.UnblockMode.
+type DocBlockPageUnblockMode string
 
 // DocDefaultRule defines model for DocDefaultRule.
 type DocDefaultRule struct {
@@ -3511,19 +3740,21 @@ type ProfileDisable struct {
 // ProfileDisableFor defines model for ProfileDisable.For.
 type ProfileDisableFor string
 
-// ProfileDocument Profile document, version 1 (spec 6.1). The content of a profile and nothing of its identity. A location is
+// ProfileDocument Profile document, version 2 (spec 6.1; P4b 10.5 adds `block_page`; a version 1 file is read and has none). The content of a profile and nothing of its identity. A location is
 // named by its key, a folder by a `ref` local to the document. The type of a profile (spec 5) is such a document
 // without `name`.
 type ProfileDocument struct {
-	Filters  *[]DocFilter        `json:"filters,omitempty"`
-	Folders  *[]DocFolder        `json:"folders,omitempty"`
-	Format   string              `json:"format"`
-	Kind     ProfileDocumentKind `json:"kind"`
-	Name     *string             `json:"name,omitempty"`
-	Options  *DocOptions         `json:"options,omitempty"`
-	Rules    *[]DocRule          `json:"rules,omitempty"`
-	Services *[]DocService       `json:"services,omitempty"`
-	Version  int                 `json:"version"`
+	// BlockPage The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import.
+	BlockPage *DocBlockPage       `json:"block_page,omitempty"`
+	Filters   *[]DocFilter        `json:"filters,omitempty"`
+	Folders   *[]DocFolder        `json:"folders,omitempty"`
+	Format    string              `json:"format"`
+	Kind      ProfileDocumentKind `json:"kind"`
+	Name      *string             `json:"name,omitempty"`
+	Options   *DocOptions         `json:"options,omitempty"`
+	Rules     *[]DocRule          `json:"rules,omitempty"`
+	Services  *[]DocService       `json:"services,omitempty"`
+	Version   int                 `json:"version"`
 }
 
 // ProfileDocumentKind defines model for ProfileDocument.Kind.
@@ -4080,6 +4311,43 @@ type TotpSetup struct {
 	Secret     string `json:"secret"`
 }
 
+// UnblockAllow defines model for UnblockAllow.
+type UnblockAllow struct {
+	ExpiresIn *UnblockAllowExpiresIn `json:"expires_in,omitempty"`
+}
+
+// UnblockAllowExpiresIn defines model for UnblockAllow.ExpiresIn.
+type UnblockAllowExpiresIn string
+
+// UnblockPage defines model for UnblockPage.
+type UnblockPage struct {
+	Items      []UnblockRequest `json:"items"`
+	NewCount   int              `json:"new_count"`
+	NextCursor *string          `json:"next_cursor,omitempty"`
+}
+
+// UnblockPatch defines model for UnblockPatch.
+type UnblockPatch struct {
+	Status UnblockPatchStatus `json:"status"`
+}
+
+// UnblockPatchStatus defines model for UnblockPatch.Status.
+type UnblockPatchStatus string
+
+// UnblockRequest defines model for UnblockRequest.
+type UnblockRequest struct {
+	CreatedAt  time.Time            `json:"created_at"`
+	EndpointId openapi_types.UUID   `json:"endpoint_id"`
+	Id         openapi_types.UUID   `json:"id"`
+	Message    *string              `json:"message,omitempty"`
+	ProfileId  openapi_types.UUID   `json:"profile_id"`
+	Qname      string               `json:"qname"`
+	Status     UnblockRequestStatus `json:"status"`
+}
+
+// UnblockRequestStatus defines model for UnblockRequest.Status.
+type UnblockRequestStatus string
+
 // WebAuthnResponse The credential JSON as the browser produced it, for an attestation (add a
 // passkey) or an assertion (sign in). The server hands the bytes to the WebAuthn
 // library untouched, so the schema bounds every member the browser can send and the
@@ -4196,6 +4464,9 @@ type ReauthPasskeyFinishParams struct {
 	// XCtrlzTicket The ticket a begin route returned.
 	XCtrlzTicket Ticket `json:"X-Ctrlz-Ticket"`
 }
+
+// DownloadBlockCertificateParamsFormat defines parameters for DownloadBlockCertificate.
+type DownloadBlockCertificateParamsFormat string
 
 // ListEndpointsParams defines parameters for ListEndpoints.
 type ListEndpointsParams struct {
@@ -4321,6 +4592,18 @@ type ImportProfileParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// ListUnblockRequestsParams defines parameters for ListUnblockRequests.
+type ListUnblockRequestsParams struct {
+	Status *ListUnblockRequestsParamsStatus `form:"status,omitempty" json:"status,omitempty"`
+
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListUnblockRequestsParamsStatus defines parameters for ListUnblockRequests.
+type ListUnblockRequestsParamsStatus string
+
 // SetHomeCountriesJSONRequestBody defines body for SetHomeCountries for application/json ContentType.
 type SetHomeCountriesJSONRequestBody = HomeCountries
 
@@ -4368,6 +4651,9 @@ type CreateApiTokenJSONRequestBody = ApiTokenCreate
 
 // PatchApiTokenJSONRequestBody defines body for PatchApiToken for application/json ContentType.
 type PatchApiTokenJSONRequestBody = ApiTokenPatch
+
+// UploadAssetJSONRequestBody defines body for UploadAsset for application/json ContentType.
+type UploadAssetJSONRequestBody = AssetUpload
 
 // LookupInviteJSONRequestBody defines body for LookupInvite for application/json ContentType.
 type LookupInviteJSONRequestBody = InviteLookupRequest
@@ -4483,6 +4769,9 @@ type CreateProfileJSONRequestBody = ProfileCreate
 // RenameProfileJSONRequestBody defines body for RenameProfile for application/json ContentType.
 type RenameProfileJSONRequestBody = ProfileRename
 
+// PutBlockPageJSONRequestBody defines body for PutBlockPage for application/json ContentType.
+type PutBlockPageJSONRequestBody = BlockPageWrite
+
 // DisableProfileJSONRequestBody defines body for DisableProfile for application/json ContentType.
 type DisableProfileJSONRequestBody = ProfileDisable
 
@@ -4539,6 +4828,12 @@ type OpenShareJSONRequestBody = LinkValue
 
 // CreateShareAppleProfileJSONRequestBody defines body for CreateShareAppleProfile for application/json ContentType.
 type CreateShareAppleProfileJSONRequestBody = ShareAppleRequest
+
+// PatchUnblockRequestJSONRequestBody defines body for PatchUnblockRequest for application/json ContentType.
+type PatchUnblockRequestJSONRequestBody = UnblockPatch
+
+// AllowUnblockRequestJSONRequestBody defines body for AllowUnblockRequest for application/json ContentType.
+type AllowUnblockRequestJSONRequestBody = UnblockAllow
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -4617,6 +4912,12 @@ type ServerInterface interface {
 	// PatchApiToken Rename a token or change where it may be used from
 	// (PATCH /api-tokens/{tid})
 	PatchApiToken(w http.ResponseWriter, r *http.Request, tid ApiTokenId)
+	// UploadAsset Upload the logo of a block page
+	// (POST /assets)
+	UploadAsset(w http.ResponseWriter, r *http.Request)
+	// GetAsset One uploaded image, as `image/png`
+	// (GET /assets/{id})
+	GetAsset(w http.ResponseWriter, r *http.Request, id Id)
 	// GetAuthConfig What the login page needs before anyone is signed in
 	// (GET /auth/config)
 	GetAuthConfig(w http.ResponseWriter, r *http.Request)
@@ -4677,6 +4978,12 @@ type ServerInterface interface {
 	// Register Create an account with an SMS code, in open mode or with an invite
 	// (POST /auth/register)
 	Register(w http.ResponseWriter, r *http.Request)
+	// GetBlockCertificate The account's block page root certificate
+	// (GET /block-page/certificate)
+	GetBlockCertificate(w http.ResponseWriter, r *http.Request)
+	// DownloadBlockCertificate Download the root certificate
+	// (GET /block-page/certificate/{format})
+	DownloadBlockCertificate(w http.ResponseWriter, r *http.Request, format DownloadBlockCertificateParamsFormat)
 	// ListCatalogFilters The 20 Native and 12 3rd Party filters with their modes
 	// (GET /catalog/filters)
 	ListCatalogFilters(w http.ResponseWriter, r *http.Request)
@@ -4830,6 +5137,12 @@ type ServerInterface interface {
 	// RenameProfile Rename a profile
 	// (PATCH /profiles/{id})
 	RenameProfile(w http.ResponseWriter, r *http.Request, id Id)
+	// GetBlockPage The branded block page of the profile
+	// (GET /profiles/{id}/block-page)
+	GetBlockPage(w http.ResponseWriter, r *http.Request, id Id)
+	// PutBlockPage Write the branded block page of the profile
+	// (PUT /profiles/{id}/block-page)
+	PutBlockPage(w http.ResponseWriter, r *http.Request, id Id)
 	// EnableProfile Switch a disabled profile back on
 	// (DELETE /profiles/{id}/disabled)
 	EnableProfile(w http.ResponseWriter, r *http.Request, id Id)
@@ -4929,6 +5242,15 @@ type ServerInterface interface {
 	// CreateShareAppleProfile Make an Apple profile link through a share link
 	// (POST /public/share/apple-profile)
 	CreateShareAppleProfile(w http.ResponseWriter, r *http.Request)
+	// ListUnblockRequests The unblock requests of the account, newest first
+	// (GET /unblock-requests)
+	ListUnblockRequests(w http.ResponseWriter, r *http.Request, params ListUnblockRequestsParams)
+	// PatchUnblockRequest Mark an unblock request read, or dismiss it
+	// (PATCH /unblock-requests/{id})
+	PatchUnblockRequest(w http.ResponseWriter, r *http.Request, id Id)
+	// AllowUnblockRequest Allow the name of an unblock request
+	// (POST /unblock-requests/{id}:allow)
+	AllowUnblockRequest(w http.ResponseWriter, r *http.Request, id Id)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -5085,6 +5407,18 @@ func (_ Unimplemented) PatchApiToken(w http.ResponseWriter, r *http.Request, tid
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// UploadAsset Upload the logo of a block page
+// (POST /assets)
+func (_ Unimplemented) UploadAsset(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAsset One uploaded image, as `image/png`
+// (GET /assets/{id})
+func (_ Unimplemented) GetAsset(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetAuthConfig What the login page needs before anyone is signed in
 // (GET /auth/config)
 func (_ Unimplemented) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
@@ -5202,6 +5536,18 @@ func (_ Unimplemented) RefreshSession(w http.ResponseWriter, r *http.Request) {
 // Register Create an account with an SMS code, in open mode or with an invite
 // (POST /auth/register)
 func (_ Unimplemented) Register(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetBlockCertificate The account's block page root certificate
+// (GET /block-page/certificate)
+func (_ Unimplemented) GetBlockCertificate(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DownloadBlockCertificate Download the root certificate
+// (GET /block-page/certificate/{format})
+func (_ Unimplemented) DownloadBlockCertificate(w http.ResponseWriter, r *http.Request, format DownloadBlockCertificateParamsFormat) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5511,6 +5857,18 @@ func (_ Unimplemented) RenameProfile(w http.ResponseWriter, r *http.Request, id 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetBlockPage The branded block page of the profile
+// (GET /profiles/{id}/block-page)
+func (_ Unimplemented) GetBlockPage(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBlockPage Write the branded block page of the profile
+// (PUT /profiles/{id}/block-page)
+func (_ Unimplemented) PutBlockPage(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // EnableProfile Switch a disabled profile back on
 // (DELETE /profiles/{id}/disabled)
 func (_ Unimplemented) EnableProfile(w http.ResponseWriter, r *http.Request, id Id) {
@@ -5706,6 +6064,24 @@ func (_ Unimplemented) OpenShare(w http.ResponseWriter, r *http.Request) {
 // CreateShareAppleProfile Make an Apple profile link through a share link
 // (POST /public/share/apple-profile)
 func (_ Unimplemented) CreateShareAppleProfile(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListUnblockRequests The unblock requests of the account, newest first
+// (GET /unblock-requests)
+func (_ Unimplemented) ListUnblockRequests(w http.ResponseWriter, r *http.Request, params ListUnblockRequestsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PatchUnblockRequest Mark an unblock request read, or dismiss it
+// (PATCH /unblock-requests/{id})
+func (_ Unimplemented) PatchUnblockRequest(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AllowUnblockRequest Allow the name of an unblock request
+// (POST /unblock-requests/{id}:allow)
+func (_ Unimplemented) AllowUnblockRequest(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -6215,6 +6591,46 @@ func (siw *ServerInterfaceWrapper) PatchApiToken(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// UploadAsset operation middleware
+func (siw *ServerInterfaceWrapper) UploadAsset(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UploadAsset(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAsset operation middleware
+func (siw *ServerInterfaceWrapper) GetAsset(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAsset(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAuthConfig operation middleware
 func (siw *ServerInterfaceWrapper) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
 
@@ -6579,6 +6995,46 @@ func (siw *ServerInterfaceWrapper) Register(w http.ResponseWriter, r *http.Reque
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.Register(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBlockCertificate operation middleware
+func (siw *ServerInterfaceWrapper) GetBlockCertificate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBlockCertificate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadBlockCertificate operation middleware
+func (siw *ServerInterfaceWrapper) DownloadBlockCertificate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "format" -------------
+	var format DownloadBlockCertificateParamsFormat
+
+	err = runtime.BindStyledParameterWithOptions("simple", "format", chi.URLParam(r, "format"), &format, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "format", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadBlockCertificate(w, r, format)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8091,6 +8547,58 @@ func (siw *ServerInterfaceWrapper) RenameProfile(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// GetBlockPage operation middleware
+func (siw *ServerInterfaceWrapper) GetBlockPage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBlockPage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBlockPage operation middleware
+func (siw *ServerInterfaceWrapper) PutBlockPage(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBlockPage(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // EnableProfile operation middleware
 func (siw *ServerInterfaceWrapper) EnableProfile(w http.ResponseWriter, r *http.Request) {
 
@@ -9204,6 +9712,117 @@ func (siw *ServerInterfaceWrapper) CreateShareAppleProfile(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// ListUnblockRequests operation middleware
+func (siw *ServerInterfaceWrapper) ListUnblockRequests(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListUnblockRequestsParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListUnblockRequests(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PatchUnblockRequest operation middleware
+func (siw *ServerInterfaceWrapper) PatchUnblockRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchUnblockRequest(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AllowUnblockRequest operation middleware
+func (siw *ServerInterfaceWrapper) AllowUnblockRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AllowUnblockRequest(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -9703,6 +10322,33 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/public/free-dns", wrapper.GetPublicFreeDns)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/profiles/{id}/block-page", wrapper.GetBlockPage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/profiles/{id}/block-page", wrapper.PutBlockPage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/assets", wrapper.UploadAsset)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/assets/{id}", wrapper.GetAsset)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/block-page/certificate", wrapper.GetBlockCertificate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/block-page/certificate/{format}", wrapper.DownloadBlockCertificate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/unblock-requests", wrapper.ListUnblockRequests)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/unblock-requests/{id}", wrapper.PatchUnblockRequest)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/unblock-requests/{id}:allow", wrapper.AllowUnblockRequest)
 	})
 
 	return r
@@ -10777,6 +11423,86 @@ func (response PatchApiTokendefaultJSONResponse) VisitPatchApiTokenResponse(w ht
 	return err
 }
 
+type UploadAssetRequestObject struct {
+	Body *UploadAssetJSONRequestBody
+}
+
+type UploadAssetResponseObject interface {
+	VisitUploadAssetResponse(w http.ResponseWriter) error
+}
+
+type UploadAsset201JSONResponse AssetCreated
+
+func (response UploadAsset201JSONResponse) VisitUploadAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadAssetdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UploadAssetdefaultJSONResponse) VisitUploadAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAssetRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetAssetResponseObject interface {
+	VisitGetAssetResponse(w http.ResponseWriter) error
+}
+
+type GetAsset200Response struct {
+}
+
+func (response GetAsset200Response) VisitGetAssetResponse(w http.ResponseWriter) error {
+	w.WriteHeader(200)
+	return nil
+}
+
+type GetAssetdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetAssetdefaultJSONResponse) VisitGetAssetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetAuthConfigRequestObject struct {
 }
 
@@ -11680,6 +12406,85 @@ type RegisterdefaultJSONResponse struct {
 }
 
 func (response RegisterdefaultJSONResponse) VisitRegisterResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlockCertificateRequestObject struct {
+}
+
+type GetBlockCertificateResponseObject interface {
+	VisitGetBlockCertificateResponse(w http.ResponseWriter) error
+}
+
+type GetBlockCertificate200JSONResponse BlockRoot
+
+func (response GetBlockCertificate200JSONResponse) VisitGetBlockCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlockCertificatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetBlockCertificatedefaultJSONResponse) VisitGetBlockCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadBlockCertificateRequestObject struct {
+	Format DownloadBlockCertificateParamsFormat `json:"format"`
+}
+
+type DownloadBlockCertificateResponseObject interface {
+	VisitDownloadBlockCertificateResponse(w http.ResponseWriter) error
+}
+
+type DownloadBlockCertificate200Response struct {
+}
+
+func (response DownloadBlockCertificate200Response) VisitDownloadBlockCertificateResponse(w http.ResponseWriter) error {
+	w.WriteHeader(200)
+	return nil
+}
+
+type DownloadBlockCertificatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DownloadBlockCertificatedefaultJSONResponse) VisitDownloadBlockCertificateResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -13842,6 +14647,93 @@ func (response RenameProfiledefaultJSONResponse) VisitRenameProfileResponse(w ht
 	return err
 }
 
+type GetBlockPageRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetBlockPageResponseObject interface {
+	VisitGetBlockPageResponse(w http.ResponseWriter) error
+}
+
+type GetBlockPage200JSONResponse BlockPage
+
+func (response GetBlockPage200JSONResponse) VisitGetBlockPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBlockPagedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetBlockPagedefaultJSONResponse) VisitGetBlockPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutBlockPageRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PutBlockPageJSONRequestBody
+}
+
+type PutBlockPageResponseObject interface {
+	VisitPutBlockPageResponse(w http.ResponseWriter) error
+}
+
+type PutBlockPage200JSONResponse BlockPage
+
+func (response PutBlockPage200JSONResponse) VisitPutBlockPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutBlockPagedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutBlockPagedefaultJSONResponse) VisitPutBlockPageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type EnableProfileRequestObject struct {
 	Id Id `json:"id"`
 }
@@ -15329,6 +16221,137 @@ func (response CreateShareAppleProfiledefaultJSONResponse) VisitCreateShareApple
 	return err
 }
 
+type ListUnblockRequestsRequestObject struct {
+	Params ListUnblockRequestsParams
+}
+
+type ListUnblockRequestsResponseObject interface {
+	VisitListUnblockRequestsResponse(w http.ResponseWriter) error
+}
+
+type ListUnblockRequests200JSONResponse UnblockPage
+
+func (response ListUnblockRequests200JSONResponse) VisitListUnblockRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUnblockRequestsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListUnblockRequestsdefaultJSONResponse) VisitListUnblockRequestsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchUnblockRequestRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PatchUnblockRequestJSONRequestBody
+}
+
+type PatchUnblockRequestResponseObject interface {
+	VisitPatchUnblockRequestResponse(w http.ResponseWriter) error
+}
+
+type PatchUnblockRequest200JSONResponse UnblockRequest
+
+func (response PatchUnblockRequest200JSONResponse) VisitPatchUnblockRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchUnblockRequestdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PatchUnblockRequestdefaultJSONResponse) VisitPatchUnblockRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AllowUnblockRequestRequestObject struct {
+	Id   Id `json:"id"`
+	Body *AllowUnblockRequestJSONRequestBody
+}
+
+type AllowUnblockRequestResponseObject interface {
+	VisitAllowUnblockRequestResponse(w http.ResponseWriter) error
+}
+
+type AllowUnblockRequest200JSONResponse Rule
+
+func (response AllowUnblockRequest200JSONResponse) VisitAllowUnblockRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AllowUnblockRequestdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response AllowUnblockRequestdefaultJSONResponse) VisitAllowUnblockRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// SetHomeCountries Replace the Home Countries (at most three)
@@ -15406,6 +16429,12 @@ type StrictServerInterface interface {
 	// PatchApiToken Rename a token or change where it may be used from
 	// (PATCH /api-tokens/{tid})
 	PatchApiToken(ctx context.Context, request PatchApiTokenRequestObject) (PatchApiTokenResponseObject, error)
+	// UploadAsset Upload the logo of a block page
+	// (POST /assets)
+	UploadAsset(ctx context.Context, request UploadAssetRequestObject) (UploadAssetResponseObject, error)
+	// GetAsset One uploaded image, as `image/png`
+	// (GET /assets/{id})
+	GetAsset(ctx context.Context, request GetAssetRequestObject) (GetAssetResponseObject, error)
 	// GetAuthConfig What the login page needs before anyone is signed in
 	// (GET /auth/config)
 	GetAuthConfig(ctx context.Context, request GetAuthConfigRequestObject) (GetAuthConfigResponseObject, error)
@@ -15466,6 +16495,12 @@ type StrictServerInterface interface {
 	// Register Create an account with an SMS code, in open mode or with an invite
 	// (POST /auth/register)
 	Register(ctx context.Context, request RegisterRequestObject) (RegisterResponseObject, error)
+	// GetBlockCertificate The account's block page root certificate
+	// (GET /block-page/certificate)
+	GetBlockCertificate(ctx context.Context, request GetBlockCertificateRequestObject) (GetBlockCertificateResponseObject, error)
+	// DownloadBlockCertificate Download the root certificate
+	// (GET /block-page/certificate/{format})
+	DownloadBlockCertificate(ctx context.Context, request DownloadBlockCertificateRequestObject) (DownloadBlockCertificateResponseObject, error)
 	// ListCatalogFilters The 20 Native and 12 3rd Party filters with their modes
 	// (GET /catalog/filters)
 	ListCatalogFilters(ctx context.Context, request ListCatalogFiltersRequestObject) (ListCatalogFiltersResponseObject, error)
@@ -15619,6 +16654,12 @@ type StrictServerInterface interface {
 	// RenameProfile Rename a profile
 	// (PATCH /profiles/{id})
 	RenameProfile(ctx context.Context, request RenameProfileRequestObject) (RenameProfileResponseObject, error)
+	// GetBlockPage The branded block page of the profile
+	// (GET /profiles/{id}/block-page)
+	GetBlockPage(ctx context.Context, request GetBlockPageRequestObject) (GetBlockPageResponseObject, error)
+	// PutBlockPage Write the branded block page of the profile
+	// (PUT /profiles/{id}/block-page)
+	PutBlockPage(ctx context.Context, request PutBlockPageRequestObject) (PutBlockPageResponseObject, error)
 	// EnableProfile Switch a disabled profile back on
 	// (DELETE /profiles/{id}/disabled)
 	EnableProfile(ctx context.Context, request EnableProfileRequestObject) (EnableProfileResponseObject, error)
@@ -15718,6 +16759,15 @@ type StrictServerInterface interface {
 	// CreateShareAppleProfile Make an Apple profile link through a share link
 	// (POST /public/share/apple-profile)
 	CreateShareAppleProfile(ctx context.Context, request CreateShareAppleProfileRequestObject) (CreateShareAppleProfileResponseObject, error)
+	// ListUnblockRequests The unblock requests of the account, newest first
+	// (GET /unblock-requests)
+	ListUnblockRequests(ctx context.Context, request ListUnblockRequestsRequestObject) (ListUnblockRequestsResponseObject, error)
+	// PatchUnblockRequest Mark an unblock request read, or dismiss it
+	// (PATCH /unblock-requests/{id})
+	PatchUnblockRequest(ctx context.Context, request PatchUnblockRequestRequestObject) (PatchUnblockRequestResponseObject, error)
+	// AllowUnblockRequest Allow the name of an unblock request
+	// (POST /unblock-requests/{id}:allow)
+	AllowUnblockRequest(ctx context.Context, request AllowUnblockRequestRequestObject) (AllowUnblockRequestResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -16504,6 +17554,63 @@ func (sh *strictHandler) PatchApiToken(w http.ResponseWriter, r *http.Request, t
 	}
 }
 
+// UploadAsset operation middleware
+func (sh *strictHandler) UploadAsset(w http.ResponseWriter, r *http.Request) {
+	var request UploadAssetRequestObject
+
+	var body UploadAssetJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UploadAsset(ctx, request.(UploadAssetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UploadAsset")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UploadAssetResponseObject); ok {
+		if err := validResponse.VisitUploadAssetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAsset operation middleware
+func (sh *strictHandler) GetAsset(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetAssetRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAsset(ctx, request.(GetAssetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAsset")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAssetResponseObject); ok {
+		if err := validResponse.VisitGetAssetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetAuthConfig operation middleware
 func (sh *strictHandler) GetAuthConfig(w http.ResponseWriter, r *http.Request) {
 	var request GetAuthConfigRequestObject
@@ -17084,6 +18191,56 @@ func (sh *strictHandler) Register(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RegisterResponseObject); ok {
 		if err := validResponse.VisitRegisterResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBlockCertificate operation middleware
+func (sh *strictHandler) GetBlockCertificate(w http.ResponseWriter, r *http.Request) {
+	var request GetBlockCertificateRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetBlockCertificate(ctx, request.(GetBlockCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBlockCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBlockCertificateResponseObject); ok {
+		if err := validResponse.VisitGetBlockCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadBlockCertificate operation middleware
+func (sh *strictHandler) DownloadBlockCertificate(w http.ResponseWriter, r *http.Request, format DownloadBlockCertificateParamsFormat) {
+	var request DownloadBlockCertificateRequestObject
+
+	request.Format = format
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DownloadBlockCertificate(ctx, request.(DownloadBlockCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadBlockCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadBlockCertificateResponseObject); ok {
+		if err := validResponse.VisitDownloadBlockCertificateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -18569,6 +19726,65 @@ func (sh *strictHandler) RenameProfile(w http.ResponseWriter, r *http.Request, i
 	}
 }
 
+// GetBlockPage operation middleware
+func (sh *strictHandler) GetBlockPage(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetBlockPageRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetBlockPage(ctx, request.(GetBlockPageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBlockPage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBlockPageResponseObject); ok {
+		if err := validResponse.VisitGetBlockPageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutBlockPage operation middleware
+func (sh *strictHandler) PutBlockPage(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PutBlockPageRequestObject
+
+	request.Id = id
+
+	var body PutBlockPageJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutBlockPage(ctx, request.(PutBlockPageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutBlockPage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutBlockPageResponseObject); ok {
+		if err := validResponse.VisitPutBlockPageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // EnableProfile operation middleware
 func (sh *strictHandler) EnableProfile(w http.ResponseWriter, r *http.Request, id Id) {
 	var request EnableProfileRequestObject
@@ -19560,6 +20776,101 @@ func (sh *strictHandler) CreateShareAppleProfile(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateShareAppleProfileResponseObject); ok {
 		if err := validResponse.VisitCreateShareAppleProfileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListUnblockRequests operation middleware
+func (sh *strictHandler) ListUnblockRequests(w http.ResponseWriter, r *http.Request, params ListUnblockRequestsParams) {
+	var request ListUnblockRequestsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListUnblockRequests(ctx, request.(ListUnblockRequestsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListUnblockRequests")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListUnblockRequestsResponseObject); ok {
+		if err := validResponse.VisitListUnblockRequestsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PatchUnblockRequest operation middleware
+func (sh *strictHandler) PatchUnblockRequest(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PatchUnblockRequestRequestObject
+
+	request.Id = id
+
+	var body PatchUnblockRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PatchUnblockRequest(ctx, request.(PatchUnblockRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PatchUnblockRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PatchUnblockRequestResponseObject); ok {
+		if err := validResponse.VisitPatchUnblockRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AllowUnblockRequest operation middleware
+func (sh *strictHandler) AllowUnblockRequest(w http.ResponseWriter, r *http.Request, id Id) {
+	var request AllowUnblockRequestRequestObject
+
+	request.Id = id
+
+	var body AllowUnblockRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AllowUnblockRequest(ctx, request.(AllowUnblockRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AllowUnblockRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AllowUnblockRequestResponseObject); ok {
+		if err := validResponse.VisitAllowUnblockRequestResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

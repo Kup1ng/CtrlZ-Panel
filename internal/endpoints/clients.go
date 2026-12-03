@@ -129,6 +129,9 @@ func (e *Env) CreateClient(ctx context.Context, st *store.Store, tenant uuid.UUI
 				return err
 			}
 		}
+		if err := d.queue(); err != nil {
+			return err
+		}
 		out = c
 		return nil
 	})
@@ -316,6 +319,9 @@ func (e *Env) editClients(ctx context.Context, st *store.Store, tenant uuid.UUID
 			if err := fin(tx); err != nil {
 				return err
 			}
+		}
+		if err := d.queue(); err != nil {
+			return err
 		}
 		affected, more = len(rows), hasMore
 		return nil

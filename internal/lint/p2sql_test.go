@@ -65,6 +65,20 @@ func p2SystemWriters() map[string]p2SystemWriter {
 		"qProfilesBumpVersion": {table: "profiles", digest: "8ce83359dbe53245fbe1d39cd42a4ac74e38d693a7102746603a4263540e4b84",
 			reason: "the expiry purge: steps the version of a profile it deleted rules from, so the rule count cache answers a fresh count",
 			shape:  "UPDATE of version alone, of the profiles of one tenant it is handed, rows locked in id order"},
+		// The location flags of P4b (p4b-proxy 6.3): the worker sets or clears location_unavailable of the rows that target a
+		// location, Auto or Random, when the profile's set or the availability of locations changes. A flag is system state.
+		"qLocFlagRules": {table: "rules", digest: "c3023b68cdfe17a75a5ce7a7cdf11e089a0bf05f7215bfb6cbcc342a8d7c7024",
+			reason: "the location flags: availability of a location is system state, which no person edits",
+			shape:  "UPDATE of location_unavailable alone, of the rules of one profile of one tenant whose flag differs from their target, rows locked in id order"},
+		"qLocFlagFolders": {table: "rule_folders", digest: "2376d7ef9b257828d09e61780bc4ece340f19dbcde2e8be8d3fd17a4b471bd54",
+			reason: "the location flags: availability of a location is system state, which no person edits",
+			shape:  "UPDATE of location_unavailable alone, of the folders of one profile of one tenant whose flag differs from their target, rows locked in id order"},
+		"qLocFlagDefault": {table: "profile_options", digest: "569230e48a8a15bfa4ef181c7b0f77c1bc23b0bfc7112d71d51c4ea11393874a",
+			reason: "the location flags: availability of a location is system state, which no person edits",
+			shape:  "UPDATE of default_location_unavailable alone, of the one options row of one profile of one tenant"},
+		"qLocFlagService": {table: "profile_services", digest: "1e9220349cdbf1875581da8dba2c53c3d79f432a2a9c7fabb5ed46b50f2bb565",
+			reason: "the location flags: availability of a location is system state, which no person edits",
+			shape:  "UPDATE of location_unavailable alone, of one service of one profile of one tenant (the whole key)"},
 	}
 }
 

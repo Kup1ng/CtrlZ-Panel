@@ -14,6 +14,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/endpoints"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/locations"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -26,10 +27,17 @@ const scheduleHorizon = 400 * 24 * time.Hour
 
 // TenantInput is one tenant as it is read in one REPEATABLE READ snapshot.
 type TenantInput struct {
-	Row       store.CompilerTenantRow
-	Endpoints []store.CompilerEndpoint
-	Windows   []store.WindowRow
-	Clients   []store.CompilerClient
+	// TenantID is the tenant of the snapshot, for the account hash of each record (3.4). Nil gives no hash: a node then takes the
+	// Endpoint's own id for it.
+	TenantID uuid.UUID
+	Row      store.CompilerTenantRow
+	// Locs is the locations picture of the snapshot: the rows, the availability per node and the global pair (6.2).
+	Locs locations.Snapshot
+	// BlockPages are the rows of the profiles whose block response is branded.
+	BlockPages []store.CompilerBlockPage
+	Endpoints  []store.CompilerEndpoint
+	Windows    []store.WindowRow
+	Clients    []store.CompilerClient
 	// Authorized and Claims are by Endpoint and prefix.
 	Authorized []store.CompilerPrefix
 	Claims     []store.CompilerPrefix
@@ -139,12 +147,39 @@ func CompileTenantWith(in *TenantInput, now time.Time, prev func(key string) *po
 		options[in.Options[i].ProfileID] = &in.Options[i].OptionsRow
 	}
 	compiled := map[uuid.UUID]*Profile{}
+	// Every Endpoint is on the global pair in v1 (D30), so every profile has the set of that pair; the zero Pair says so, and an
+	// override would name its own through the same function.
+	allowed := locations.AllowedOn(in.Locs, []store.Pair{{}})
+	locs := &ProfileLocs{Snap: in.Locs, Allowed: allowed, Regions: in.Maps.Regions}
+	pageRows := map[uuid.UUID]*store.CompilerBlockPage{}
+	for i := range in.BlockPages {
+		pageRows[in.BlockPages[i].Profile] = &in.BlockPages[i]
+	}
+	pages := map[string]*Profile{}
 	for i := range in.Profiles {
 		p := &in.Profiles[i]
 		if !used[p.ID] || in.Degraded {
 			continue
 		}
-		pd := &ProfileData{ID: p.ID, Folders: folders[p.ID], Services: services[p.ID], Filters: filters[p.ID], Options: options[p.ID]}
+		pd := &ProfileData{ID: p.ID, Folders: folders[p.ID], Services: services[p.ID], Filters: filters[p.ID], Options: options[p.ID], Locs: locs}
+		if o := options[p.ID]; o != nil && o.BlockResponse == "branded" {
+			page, refused := pageOf(p.ID, pageRows[p.ID])
+			pb, err := pageBlob(page)
+			if err != nil {
+				// Too large for a blob (the logo and the text together): the default page, which cannot be.
+				refused = true
+				pb, err = pageBlob(&policyv1.BlockPage{ProfileId: p.ID[:], UnblockMode: policyv1.UnblockMode_UNBLOCK_MODE_NONE})
+			}
+			if refused {
+				problem(ReasonBlockPage)
+			}
+			if err == nil {
+				pd.PageHash = [32]byte(pb.Hash)
+				if _, dup := pages[string(pb.Hash)]; !dup {
+					pages[string(pb.Hash)] = pb
+				}
+			}
+		}
 		if pd.Folders == nil {
 			pd.Folders = map[uuid.UUID]store.FolderRow{}
 		}
@@ -178,6 +213,19 @@ func CompileTenantWith(in *TenantInput, now time.Time, prev func(key string) *po
 	byHash := map[string]*Profile{}
 	for _, p := range compiled {
 		byHash[string(p.Hash)] = p
+	}
+	// A page is put in the store as a profile is, and bound by the record whose stack names it (bindings). It goes through the
+	// same sink when the compile has one, after the profiles: a tenant holds at most one page at a time besides the one in hand.
+	for _, h := range sortedKeys(pages) {
+		pb := pages[h]
+		if !in.Degraded && in.Sink != nil {
+			if err := in.Sink(pb); err != nil {
+				out.readErr = err
+				return out
+			}
+			pb.release()
+		}
+		byHash[h] = pb
 	}
 	windows := map[uuid.UUID][]store.WindowRow{}
 	for _, w := range in.Windows {
@@ -245,7 +293,7 @@ func bindings(e *policyv1.EndpointRecord) [][]byte {
 		if s == nil {
 			return
 		}
-		for _, h := range [][]byte{s.Profile1Hash, s.Profile2Hash} {
+		for _, h := range [][]byte{s.Profile1Hash, s.Profile2Hash, pageHashOf(s)} {
 			if len(h) != 0 && !seen[string(h)] {
 				seen[string(h)] = true
 				out = append(out, h)
@@ -311,8 +359,13 @@ func compileEndpoint(e *store.CompilerEndpoint, in *TenantInput, compiled map[uu
 		}
 		base = old.Base
 	}
+	var account []byte
+	if in.TenantID != uuid.Nil {
+		account = identity.AccountHash(in.TenantID[:])
+	}
 	rec := &policyv1.EndpointRecord{
-		EndpointId: e.ID[:], RidHash: rid[:], DohTokenHash: token, AdminState: state,
+		AccountHash: account,
+		EndpointId:  e.ID[:], RidHash: rid[:], DohTokenHash: token, AdminState: state,
 		LegacyDns: e.LegacyDNS, RequireAuthorizedIps: e.RequireAuthorizedIPs, ExposeIp: e.ExposeIP,
 		AuthorizeSecureDns: e.AuthorizeSecureDNS, AnalyticsLevel: level,
 		// Every Endpoint carries the global pair (D30), which a zero id names: it is in no table, so the node

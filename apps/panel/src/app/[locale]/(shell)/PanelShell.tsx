@@ -15,6 +15,7 @@ export async function PanelShell({children}: {children: ReactNode}) {
   const nav = panelNav({
     profiles: t("nav.profiles"),
     endpoints: t("nav.endpoints"),
+    unblock: t("nav.unblock"),
     analytics: t("nav.analytics"),
     statistics: t("nav.statistics"),
     activityLog: t("nav.activityLog"),

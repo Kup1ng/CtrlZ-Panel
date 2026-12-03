@@ -140,7 +140,7 @@ func TestAnUploadJobRunsOnTheWorker(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	doc := profiles.RulesDocument{Format: profiles.RulesFormat, Version: profiles.DocVersion}
+	doc := profiles.RulesDocument{Format: profiles.RulesFormat, Version: profiles.RulesDocVersion}
 	for _, h := range []string{"u1.example", "u2.example", "u3.example"} {
 		doc.Rules = append(doc.Rules, profiles.DocRule{Pattern: h, Action: "block"})
 	}

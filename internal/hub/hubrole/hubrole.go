@@ -431,13 +431,13 @@ func (c *Check) raise(n store.HubRoleNode) {
 	if c.open.Raised(key) {
 		return
 	}
-	c.open.Bad(key)
+	notRaised := c.open.Raising(key)
 	params := map[string]string{"key": key, "node_id": key, "dns_advertised_ip": addrText(n.DNSAdv), "free_advertised_ip": addrText(n.FreeAdv)}
 	if c.cfg.Raise == nil {
 		return
 	}
-	if !c.cfg.Raise("critical", store.HubAlertNodeAddressRole, params, func() { c.open.Good(key) }) {
-		c.open.Good(key)
+	if !c.cfg.Raise("critical", store.HubAlertNodeAddressRole, params, notRaised) {
+		notRaised()
 	}
 }
 

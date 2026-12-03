@@ -213,11 +213,25 @@ type HubConfigRead struct {
 	// 0 for a node that was never sent one. It is the floor a restarted hub starts from, since the version the node reports is the one
 	// dns runs on and trails what the node applied while a dns restart is owed (4.4 L1).
 	ConfigSent uint64
+	// P4b (p4b-proxy 11): what NodeConfig carries besides the addresses. XrayRev is the counter every write of a config steps, and
+	// XrayFetchVersion the release the admin asked the node to fetch (empty for none). XraySchemaVersion is the release the node last
+	// reported (version_info.xray_version): the hub copies it, so a config is validated against what the node has. GrantWidth and
+	// ProbeURLs are the one row of proxy_settings.
+	XrayRev           int64
+	XrayFetchVersion  string
+	XraySchemaVersion string
+	GrantWidth        string
+	ProbeURLs         []string
+	// Xray are the enabled configs of the node, set by the caller that reads the rev (the Control stream keeps them while XrayRev is
+	// the same). It is not part of this read: the fragments are credentials of exits, up to 2 MiB, and are read again only when
+	// the counter moved.
+	Xray []NodeConfigRow
 }
 
 const qHubConfigNode = `SELECT status, spki_sha256, COALESCE(host(dns_bind_ip), ''), COALESCE(host(dns_advertised_ip), ''),
   COALESCE(host(proxy_bind_ip), ''), COALESCE(host(proxy_advertised_ip), ''), COALESCE(host(free_bind_ip), ''), COALESCE(host(free_advertised_ip), ''),
-  resolve_mode, COALESCE((version_info ->> 'config_version_sent')::bigint, 0) FROM ctrlz.nodes WHERE id = $1`
+  resolve_mode, COALESCE((version_info ->> 'config_version_sent')::bigint, 0), xray_rev, COALESCE(xray_fetch_version, ''), COALESCE(version_info ->> 'xray_version', '')
+FROM ctrlz.nodes WHERE id = $1`
 
 const qHubConfigUpstreams = `SELECT u.id, u.group_name, u.position, u.kind, u.address, COALESCE(host(u.bootstrap_ip), ''), COALESCE(u.tls_name, ''),
   u.timeout_ms, u.health_interval_s, u.trusted, COALESCE(l.wire_id, 0)
@@ -241,7 +255,7 @@ func (s *Store) HubConfigLoad(ctx context.Context, id uuid.UUID) (r HubConfigRea
 	err = s.WithGlobal(ctx, TxOpts{ReadOnly: true, Isolation: RepeatableRead}, func(g GlobalTx) error {
 		var a, b, c, d, fb, fa string
 		var sent int64
-		ok, err := notFound(g.tx.QueryRow(g.ctx, qHubConfigNode, id).Scan(&r.Status, &r.SPKI, &a, &b, &c, &d, &fb, &fa, &r.ResolveMode, &sent))
+		ok, err := notFound(g.tx.QueryRow(g.ctx, qHubConfigNode, id).Scan(&r.Status, &r.SPKI, &a, &b, &c, &d, &fb, &fa, &r.ResolveMode, &sent, &r.XrayRev, &r.XrayFetchVersion, &r.XraySchemaVersion))
 		if err != nil || !ok {
 			return err
 		}
@@ -284,6 +298,9 @@ func (s *Store) HubConfigLoad(ctx context.Context, id uuid.UUID) (r HubConfigRea
 		}
 		rr.Close()
 		if err := rr.Err(); err != nil {
+			return sanitize(err)
+		}
+		if err := g.tx.QueryRow(g.ctx, qHubProxySettings).Scan(&r.GrantWidth, &r.ProbeURLs); err != nil {
 			return sanitize(err)
 		}
 		var until *time.Time

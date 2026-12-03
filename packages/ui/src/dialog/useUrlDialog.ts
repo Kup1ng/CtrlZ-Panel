@@ -31,6 +31,7 @@ export const DIALOG_PARAMS = [
   "dialog",
   "enrollmentId",
   "pairId",
+  "configId",
 ] as const;
 
 export type DialogParam = (typeof DIALOG_PARAMS)[number];

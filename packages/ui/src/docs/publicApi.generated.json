@@ -17,6 +17,10 @@
    "description": "Profiles, their documents, the lock, and the batch jobs."
   },
   {
+   "name": "block-page",
+   "description": "The branded block page, its logo and root certificate, and the unblock requests of the account (P4b 13.2)."
+  },
+  {
    "name": "options",
    "description": "The options of a profile, the Default Rule among them."
   },
@@ -75,6 +79,115 @@
      "shared": "Problem"
     }
    ]
+  },
+  {
+   "id": "uploadAsset",
+   "tag": "block-page",
+   "method": "POST",
+   "path": "/assets",
+   "summary": "Upload the logo of a block page",
+   "token": "write",
+   "parameters": [],
+   "responses": [
+    {
+     "status": "201",
+     "description": "Stored.",
+     "body": {
+      "mediaType": "application/json",
+      "ref": "AssetCreated"
+     }
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "`data` is the image as base64: a PNG, a JPEG or a WebP of at most 256 KiB and 1,024 by 1,024 pixels. It is decoded and\nwritten again as a PNG, so no metadata and no second format survive. A tenant holds at most 20. Never a URL.\nErrors: `asset_invalid`, `asset_limit`.",
+   "request": {
+    "mediaType": "application/json",
+    "ref": "AssetUpload",
+    "required": true
+   }
+  },
+  {
+   "id": "getAsset",
+   "tag": "block-page",
+   "method": "GET",
+   "path": "/assets/{id}",
+   "summary": "One uploaded image, as `image/png`",
+   "token": "read",
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "type": "uuid",
+     "limits": "0 to 36 characters"
+    }
+   ],
+   "responses": [
+    {
+     "status": "200",
+     "description": "The image, as `image/png`."
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "The bytes that `assets.Store` wrote, with `nosniff` and a private cache. Another tenant's id is `not_found`."
+  },
+  {
+   "id": "getBlockCertificate",
+   "tag": "block-page",
+   "method": "GET",
+   "path": "/block-page/certificate",
+   "summary": "The account's block page root certificate",
+   "token": "read",
+   "parameters": [],
+   "responses": [
+    {
+     "status": "200",
+     "description": "The root.",
+     "body": {
+      "mediaType": "application/json",
+      "ref": "BlockRoot"
+     }
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the\nbranded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the hub has not issued the certificate)."
+  },
+  {
+   "id": "downloadBlockCertificate",
+   "tag": "block-page",
+   "method": "GET",
+   "path": "/block-page/certificate/{format}",
+   "summary": "Download the root certificate",
+   "token": "read",
+   "parameters": [
+    {
+     "name": "format",
+     "in": "path",
+     "required": true,
+     "type": "\"crt\" | \"pem\" | \"mobileconfig\"",
+     "limits": "0 to 12 characters"
+    }
+   ],
+   "responses": [
+    {
+     "status": "200",
+     "description": "The file, as an attachment with an ASCII name."
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "`crt` is the DER certificate, `pem` the same as text, and `mobileconfig` the Apple profile with one removable root\npayload named Ctrl Z Block Page. Only over the panel's HTTPS, never from the block page. Errors: `not_ready`."
   },
   {
    "id": "listCatalogFilters",
@@ -1405,6 +1518,75 @@
    "description": "Errors: `profile_locked`, `profile_in_use` (an Endpoint or a schedule window uses it)."
   },
   {
+   "id": "getBlockPage",
+   "tag": "block-page",
+   "method": "GET",
+   "path": "/profiles/{id}/block-page",
+   "summary": "The branded block page of the profile",
+   "token": "read",
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "type": "uuid",
+     "limits": "0 to 36 characters"
+    }
+   ],
+   "responses": [
+    {
+     "status": "200",
+     "description": "The page.",
+     "body": {
+      "mediaType": "application/json",
+      "ref": "BlockPage"
+     }
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "A profile with no page row answers the default page: no title, message or logo, Unblock Reporting `none`, and no\n`updated_at`. Reading is allowed on a locked profile."
+  },
+  {
+   "id": "putBlockPage",
+   "tag": "block-page",
+   "method": "PUT",
+   "path": "/profiles/{id}/block-page",
+   "summary": "Write the branded block page of the profile",
+   "token": "write",
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "type": "uuid",
+     "limits": "0 to 36 characters"
+    }
+   ],
+   "responses": [
+    {
+     "status": "200",
+     "description": "The page as stored.",
+     "body": {
+      "mediaType": "application/json",
+      "ref": "BlockPage"
+     }
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "Replaces the whole page: a member that is absent clears it. `logo_asset_id` names an image of this tenant made by\n`POST /assets`. `unblock_url` is an https link and is needed by `custom` and refused by the other modes. Writing a\npage also makes the account's block root when it has none. Errors: `profile_locked`, `validation_failed`.",
+   "request": {
+    "mediaType": "application/json",
+    "ref": "BlockPageWrite",
+    "required": true
+   }
+  },
+  {
    "id": "disableProfile",
    "tag": "profiles",
    "method": "PUT",
@@ -2476,6 +2658,127 @@
     "ref": "DocumentUpload",
     "required": true
    }
+  },
+  {
+   "id": "listUnblockRequests",
+   "tag": "block-page",
+   "method": "GET",
+   "path": "/unblock-requests",
+   "summary": "The unblock requests of the account, newest first",
+   "token": "read",
+   "parameters": [
+    {
+     "name": "status",
+     "in": "query",
+     "required": false,
+     "type": "\"new\" | \"read\" | \"handled\" | \"dismissed\"",
+     "limits": "0 to 9 characters"
+    },
+    {
+     "name": "cursor",
+     "in": "query",
+     "required": false,
+     "type": "string",
+     "description": "Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.",
+     "limits": "1 to 128 characters"
+    },
+    {
+     "name": "limit",
+     "in": "query",
+     "required": false,
+     "type": "integer",
+     "limits": "1 to 100"
+    }
+   ],
+   "responses": [
+    {
+     "status": "200",
+     "description": "One page.",
+     "body": {
+      "mediaType": "application/json",
+      "ref": "UnblockPage"
+     }
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "Without `status` the open ones, `new` and `read`. `new_count` counts every new request of the account, not the page."
+  },
+  {
+   "id": "patchUnblockRequest",
+   "tag": "block-page",
+   "method": "PATCH",
+   "path": "/unblock-requests/{id}",
+   "summary": "Mark an unblock request read, or dismiss it",
+   "token": "write",
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "type": "uuid",
+     "limits": "0 to 36 characters"
+    }
+   ],
+   "responses": [
+    {
+     "status": "200",
+     "description": "The request.",
+     "body": {
+      "mediaType": "application/json",
+      "ref": "UnblockRequest"
+     }
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "`read` from `new` or `read`, `dismissed` from any state but `handled`. Errors: `unblock_state`.",
+   "request": {
+    "mediaType": "application/json",
+    "ref": "UnblockPatch",
+    "required": true
+   }
+  },
+  {
+   "id": "allowUnblockRequest",
+   "tag": "block-page",
+   "method": "POST",
+   "path": "/unblock-requests/{id}:allow",
+   "summary": "Allow the name of an unblock request",
+   "token": "write",
+   "parameters": [
+    {
+     "name": "id",
+     "in": "path",
+     "required": true,
+     "type": "uuid",
+     "limits": "0 to 36 characters"
+    }
+   ],
+   "responses": [
+    {
+     "status": "200",
+     "description": "The rule.",
+     "body": {
+      "mediaType": "application/json",
+      "ref": "Rule"
+     }
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "Writes a Bypass rule for the name in the request's profile through the profile guard (a rule of that key becomes Bypass and\nenabled) and sets the request `handled`. Nothing else sets `handled`. Errors: `unblock_state` (a request that is\n`handled` or `dismissed`), `profile_locked`, `validation_failed`.",
+   "request": {
+    "mediaType": "application/json",
+    "ref": "UnblockAllow",
+    "required": false
+   }
   }
  ],
  "schemas": {
@@ -2500,6 +2803,37 @@
      "type": "integer",
      "required": true,
      "limits": "0 to 2147483647"
+    }
+   ]
+  },
+  "AssetCreated": {
+   "name": "AssetCreated",
+   "type": "object",
+   "fields": [
+    {
+     "name": "id",
+     "type": "uuid",
+     "required": true,
+     "limits": "0 to 36 characters"
+    },
+    {
+     "name": "size",
+     "type": "integer",
+     "required": true,
+     "limits": "1 to 262144"
+    }
+   ]
+  },
+  "AssetUpload": {
+   "name": "AssetUpload",
+   "type": "object",
+   "description": "The image as base64, at most 256 KiB before encoding (349,528 characters).",
+   "fields": [
+    {
+     "name": "data",
+     "type": "string",
+     "required": true,
+     "limits": "1 to 349528 characters"
     }
    ]
   },
@@ -2709,6 +3043,84 @@
     }
    ]
   },
+  "BlockPage": {
+   "name": "BlockPage",
+   "type": "object",
+   "fields": [
+    {
+     "name": "logo_asset_id",
+     "type": "uuid",
+     "required": false,
+     "limits": "0 to 36 characters"
+    },
+    {
+     "name": "message",
+     "type": "string",
+     "required": false,
+     "limits": "0 to 2000 characters"
+    },
+    {
+     "name": "title",
+     "type": "string",
+     "required": false,
+     "limits": "0 to 120 characters"
+    },
+    {
+     "name": "unblock_mode",
+     "type": "\"none\" | \"default\" | \"custom\"",
+     "required": true,
+     "limits": "0 to 7 characters"
+    },
+    {
+     "name": "unblock_url",
+     "type": "string",
+     "required": false,
+     "limits": "0 to 2048 characters"
+    },
+    {
+     "name": "updated_at",
+     "type": "date-time",
+     "required": false,
+     "limits": "0 to 40 characters"
+    }
+   ]
+  },
+  "BlockPageWrite": {
+   "name": "BlockPageWrite",
+   "type": "object",
+   "fields": [
+    {
+     "name": "logo_asset_id",
+     "type": "uuid",
+     "required": false,
+     "limits": "0 to 36 characters"
+    },
+    {
+     "name": "message",
+     "type": "string",
+     "required": false,
+     "limits": "1 to 2000 characters"
+    },
+    {
+     "name": "title",
+     "type": "string",
+     "required": false,
+     "limits": "1 to 120 characters"
+    },
+    {
+     "name": "unblock_mode",
+     "type": "\"none\" | \"default\" | \"custom\"",
+     "required": true,
+     "limits": "0 to 7 characters"
+    },
+    {
+     "name": "unblock_url",
+     "type": "string",
+     "required": false,
+     "limits": "1 to 2048 characters"
+    }
+   ]
+  },
   "BlockResponseOption": {
    "name": "BlockResponseOption",
    "type": "object",
@@ -2730,6 +3142,30 @@
      "type": "string",
      "required": false,
      "limits": "1 to 45 characters"
+    }
+   ]
+  },
+  "BlockRoot": {
+   "name": "BlockRoot",
+   "type": "object",
+   "fields": [
+    {
+     "name": "fingerprint",
+     "type": "string",
+     "required": true,
+     "limits": "0 to 64 characters"
+    },
+    {
+     "name": "not_after",
+     "type": "date-time",
+     "required": true,
+     "limits": "0 to 40 characters"
+    },
+    {
+     "name": "not_before",
+     "type": "date-time",
+     "required": true,
+     "limits": "0 to 40 characters"
     }
    ]
   },
@@ -3330,6 +3766,43 @@
      "type": "Target",
      "required": false,
      "ref": "Target"
+    }
+   ]
+  },
+  "DocBlockPage": {
+   "name": "DocBlockPage",
+   "type": "object",
+   "description": "The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import.",
+   "fields": [
+    {
+     "name": "logo",
+     "type": "string",
+     "required": false,
+     "limits": "1 to 349528 characters"
+    },
+    {
+     "name": "message",
+     "type": "string",
+     "required": false,
+     "limits": "1 to 2000 characters"
+    },
+    {
+     "name": "title",
+     "type": "string",
+     "required": false,
+     "limits": "1 to 120 characters"
+    },
+    {
+     "name": "unblock_mode",
+     "type": "\"none\" | \"default\" | \"custom\"",
+     "required": true,
+     "limits": "0 to 7 characters"
+    },
+    {
+     "name": "unblock_url",
+     "type": "string",
+     "required": false,
+     "limits": "1 to 2048 characters"
     }
    ]
   },
@@ -5027,8 +5500,14 @@
   "ProfileDocument": {
    "name": "ProfileDocument",
    "type": "object",
-   "description": "Profile document, version 1 (spec 6.1). The content of a profile and nothing of its identity. A location is\nnamed by its key, a folder by a `ref` local to the document. The type of a profile (spec 5) is such a document\nwithout `name`.",
+   "description": "Profile document, version 2 (spec 6.1; P4b 10.5 adds `block_page`; a version 1 file is read and has none). The content of a profile and nothing of its identity. A location is\nnamed by its key, a folder by a `ref` local to the document. The type of a profile (spec 5) is such a document\nwithout `name`.",
    "fields": [
+    {
+     "name": "block_page",
+     "type": "DocBlockPage",
+     "required": false,
+     "ref": "DocBlockPage"
+    },
     {
      "name": "filters",
      "type": "[DocFilter]",
@@ -6016,6 +6495,103 @@
      "type": "[string]",
      "required": true,
      "limits": "at most 1000 items"
+    }
+   ]
+  },
+  "UnblockAllow": {
+   "name": "UnblockAllow",
+   "type": "object",
+   "fields": [
+    {
+     "name": "expires_in",
+     "type": "\"1h\" | \"1d\" | \"1w\" | \"1m\"",
+     "required": false,
+     "limits": "0 to 2 characters"
+    }
+   ]
+  },
+  "UnblockPage": {
+   "name": "UnblockPage",
+   "type": "object",
+   "fields": [
+    {
+     "name": "items",
+     "type": "[UnblockRequest]",
+     "required": true,
+     "limits": "at most 100 items",
+     "ref": "UnblockRequest"
+    },
+    {
+     "name": "new_count",
+     "type": "integer",
+     "required": true,
+     "limits": "0 to 2147483647"
+    },
+    {
+     "name": "next_cursor",
+     "type": "string",
+     "required": false,
+     "limits": "0 to 128 characters"
+    }
+   ]
+  },
+  "UnblockPatch": {
+   "name": "UnblockPatch",
+   "type": "object",
+   "fields": [
+    {
+     "name": "status",
+     "type": "\"read\" | \"dismissed\"",
+     "required": true,
+     "limits": "0 to 9 characters"
+    }
+   ]
+  },
+  "UnblockRequest": {
+   "name": "UnblockRequest",
+   "type": "object",
+   "fields": [
+    {
+     "name": "created_at",
+     "type": "date-time",
+     "required": true,
+     "limits": "0 to 40 characters"
+    },
+    {
+     "name": "endpoint_id",
+     "type": "uuid",
+     "required": true,
+     "limits": "0 to 36 characters"
+    },
+    {
+     "name": "id",
+     "type": "uuid",
+     "required": true,
+     "limits": "0 to 36 characters"
+    },
+    {
+     "name": "message",
+     "type": "string",
+     "required": false,
+     "limits": "0 to 500 characters"
+    },
+    {
+     "name": "profile_id",
+     "type": "uuid",
+     "required": true,
+     "limits": "0 to 36 characters"
+    },
+    {
+     "name": "qname",
+     "type": "string",
+     "required": true,
+     "limits": "0 to 253 characters"
+    },
+    {
+     "name": "status",
+     "type": "\"new\" | \"read\" | \"handled\" | \"dismissed\"",
+     "required": true,
+     "limits": "0 to 9 characters"
     }
    ]
   }

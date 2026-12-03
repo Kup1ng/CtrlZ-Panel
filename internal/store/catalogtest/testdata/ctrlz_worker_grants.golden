@@ -93,7 +93,11 @@ table authorized_ips UPDATE (last_seen_at)
 table batch_jobs DELETE
 table batch_jobs SELECT
 table batch_jobs UPDATE
-table block_pages SELECT (logo_asset_id)
+table block_pages INSERT
+table block_pages SELECT
+table block_pages UPDATE
+table block_roots INSERT (tenant_id)
+table block_roots SELECT
 table bundles INSERT
 table bundles SELECT
 table bundles UPDATE
@@ -245,7 +249,8 @@ table sms_provider_templates SELECT
 table sms_templates SELECT
 table system_settings SELECT
 table tenant_assets DELETE
-table tenant_assets SELECT (created_at, id)
+table tenant_assets INSERT
+table tenant_assets SELECT
 table tenant_audit_log DELETE
 table tenant_audit_log SELECT (at, id, ip, tenant_id)
 table tenant_entitlements SELECT

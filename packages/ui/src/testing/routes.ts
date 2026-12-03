@@ -76,11 +76,15 @@ export const PANEL_ROUTES = [
   "/endpoints/[id]/clients",
   "/endpoints/[id]/ips",
   "/endpoints/[id]/schedule",
+  // The inbox of the branded block page (P4b 14.2).
+  "/unblock-requests",
   // The share page of a link: no shell, no session (spec p3 7.2).
   "/s/[token]",
   // The logo menu's pages (P3, T-125).
   "/docs",
   "/docs/api",
+  // How to install the root certificate of the block page (P4b 14.2, T-459).
+  "/docs/certificate",
   "/status",
   "/analytics/statistics",
   "/analytics/activity-log",

@@ -382,7 +382,7 @@ func largestFileBody(t *testing.T, rulesOnly bool) string {
 				ExpiresAt: "2030-01-01T00:00:00.000000+00:00", Comment: long(64, "c")}
 		}
 		if rulesOnly {
-			raw = profiles.RulesDocument{Format: profiles.RulesFormat, Version: profiles.DocVersion, Rules: rules}.Encode()
+			raw = profiles.RulesDocument{Format: profiles.RulesFormat, Version: profiles.RulesDocVersion, Rules: rules}.Encode()
 		} else {
 			raw = profiles.Document{Format: profiles.DocFormat, Version: profiles.DocVersion, Name: "n", Kind: "custom", Rules: rules}.Encode()
 		}

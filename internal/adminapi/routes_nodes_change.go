@@ -40,7 +40,19 @@ func (s *Server) queuePairChange(g store.GlobalTx, admin uuid.UUID) error {
 	if _, err := g.AdminJobInsert(jobPairChange, nil, admin); err != nil {
 		return err
 	}
-	return nil
+	// A pair or the global pair that changes moves the set of locations of every profile (p4b-proxy 6.3), so the flags are judged again.
+	_, err := g.AdminJobInsert(jobLocationsChanged, nil, admin)
+	return err
+}
+
+// supersedePairJobs ends the unfinished pair_change and locations_changed jobs, before any row is locked (the lock order above): the
+// next queuePairChange queues one of each, and the index admin_jobs_one_active_uq allows one unfinished job of a kind.
+func supersedePairJobs(g store.GlobalTx) error {
+	if _, err := g.AdminJobsSupersede(jobPairChange); err != nil {
+		return err
+	}
+	_, err := g.AdminJobsSupersede(jobLocationsChanged)
+	return err
 }
 
 // membership reads the rows a PairTable is built from.
@@ -156,6 +168,11 @@ func (s *Server) RevokeNode(ctx context.Context, req gen.RevokeNodeRequestObject
 		if _, err := g.AdminJobInsert("node_revoked", params, p.AdminID); err != nil {
 			return err
 		}
+		// The alerts of the node end with its standing (11): closed as the admin, before the first row of nodes is locked, since alerts
+		// rank before nodes. A revocation that is refused later rolls this back with the rest.
+		if _, err := g.AlertsCloseForNode(req.Id); err != nil {
+			return err
+		}
 		n, ok, err := g.NodeFormLock(req.Id)
 		if err != nil {
 			return err
@@ -215,6 +232,10 @@ func (s *Server) RemoveNode(ctx context.Context, req gen.RemoveNodeRequestObject
 		// The log is read before any lock is taken: a log that holds no table is read to its first entry, which
 		// takes a while, and the node's row and node_pairs_lock must not be held for that. Under the lock only the
 		// entries that came after this read are read again.
+		// The same for a removal, and for the same reason of rank: before the locks of nodes.
+		if _, err := g.AlertsCloseForNode(req.Id); err != nil {
+			return err
+		}
 		var top int64
 		var logTable []byte
 		var logFound bool
@@ -416,7 +437,7 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 		sameAddrs := func(d, x *netip.Addr) bool { return d != nil && x != nil && *d == dns && *x == proxy }
 		preSame := sameAddrs(pre.DNSAdv, pre.ProxyAdv) && sameFree(pre.FreeBind, pre.FreeAdv)
 		if paired && !preSame {
-			if _, err := g.AdminJobsSupersede(jobPairChange); err != nil {
+			if err := supersedePairJobs(g); err != nil {
 				return err
 			}
 		}
@@ -644,7 +665,7 @@ func (s *Server) CreatePair(ctx context.Context, req gen.CreatePairRequestObject
 	makeGlobal := req.Body.MakeGlobal != nil && *req.Body.MakeGlobal
 	var out gen.PairView
 	err = s.global(ctx, func(g store.GlobalTx) error {
-		if _, err := g.AdminJobsSupersede(jobPairChange); err != nil {
+		if err := supersedePairJobs(g); err != nil {
 			return err
 		}
 		if err := g.NodePairsLock(); err != nil {
@@ -704,7 +725,7 @@ func (s *Server) UpdatePair(ctx context.Context, req gen.UpdatePairRequestObject
 	makeGlobal := req.Body.MakeGlobal != nil && *req.Body.MakeGlobal
 	var out gen.PairView
 	err = s.global(ctx, func(g store.GlobalTx) error {
-		if _, err := g.AdminJobsSupersede(jobPairChange); err != nil {
+		if err := supersedePairJobs(g); err != nil {
 			return err
 		}
 		if err := g.NodePairsLock(); err != nil {
@@ -764,7 +785,7 @@ func (s *Server) DeletePair(ctx context.Context, req gen.DeletePairRequestObject
 		return nil, err
 	}
 	err = s.global(ctx, func(g store.GlobalTx) error {
-		if _, err := g.AdminJobsSupersede(jobPairChange); err != nil {
+		if err := supersedePairJobs(g); err != nil {
 			return err
 		}
 		if err := g.NodePairsLock(); err != nil {
@@ -827,7 +848,7 @@ func (s *Server) PutGlobalPair(ctx context.Context, req gen.PutGlobalPairRequest
 		if pre.IsGlobal {
 			return nil // no change, so no job and no audit row
 		}
-		if _, err := g.AdminJobsSupersede(jobPairChange); err != nil {
+		if err := supersedePairJobs(g); err != nil {
 			return err
 		}
 		if err := g.NodePairsLock(); err != nil {

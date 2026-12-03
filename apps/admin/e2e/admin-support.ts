@@ -105,6 +105,11 @@ const EMPTY_LISTS: Handlers = {
   "GET /pairs": {body: {items: []}},
   "GET /node-enrollments": {body: {items: []}},
   "GET /settings/free-dns": {body: {enabled: true, qps: 1000, version: 1}},
+  // P4b: the proxy settings sit on the Settings page, and the node page asks for its exits.
+  "GET /settings/proxy": {body: {grant_width: "exact", probe_urls: ["http://probe-a.example.org/generate_204"]}},
+  "GET /nodes/{id}/xray-configs": {body: {items: []}},
+  "GET /locations": {body: {items: []}},
+  "GET /xray/releases": {body: {releases: ["v26.11.9"], nodes: []}},
 };
 
 /**

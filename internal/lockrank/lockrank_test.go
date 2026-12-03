@@ -275,6 +275,19 @@ func TestTheOrderOfSpec44(t *testing.T) {
 	}
 }
 
+// The asset sweep deletes a logo, and the foreign key from block_pages.logo_asset_id (ON DELETE SET NULL until 0109, NO ACTION since) is checked against block_pages in the same
+// statement. The asset therefore may not rank above the page, or the guard refuses the daily sweep (B7 red run).
+func TestAssetDeleteDoesNotRankAbovePages(t *testing.T) {
+	var st lockrank.State
+	const sweep = `DELETE FROM ctrlz.tenant_assets a WHERE a.created_at < $1::timestamptz AND a.id = ANY (ARRAY(SELECT a.id FROM ctrlz.tenant_assets a ORDER BY a.id LIMIT $2))`
+	if err := apply(t, &st, sweep); err != nil {
+		t.Fatalf("the asset sweep is refused: %v", err)
+	}
+	if mustRank(t, "tenant_assets") > mustRank(t, "block_pages") {
+		t.Error("tenant_assets ranks above block_pages, its child through logo_asset_id")
+	}
+}
+
 func targetList(ts []lockrank.Target) string {
 	var out []string
 	for _, t := range ts {
@@ -391,5 +404,42 @@ func TestP5TablesJoinTheConfigBand(t *testing.T) {
 		if cascade[tbl] != want {
 			t.Errorf("%s in the cascade of a tenant delete: %v, want %v", tbl, cascade[tbl], want)
 		}
+	}
+}
+
+// TestABlockPageWriteWithALogoIsInRankOrder pins the page write that names a logo (P4b B9). B9 found that an upsert naming
+// logo_asset_id read as a key share on tenant_assets (then in the config band) before a write of block_pages (profile rank),
+// a lock below the highest held, so every page write answered 500 until the statement was split into an insert of the bare row
+// and an UPDATE (red run 47061248645). B7 then moved tenant_assets to the profile rank (the logo sweep needs it, see
+// TestAssetDeleteDoesNotRankAbovePages), which makes both shapes acceptable to the analyzer. The statement stays split, because at
+// run time the page row is locked first in both shapes (see qBlockPageSet) and the split is what keeps that order explicit; the test
+// pins what the analyzer accepts, so a move of tenant_assets back above the page fails here and not in production.
+func TestABlockPageWriteWithALogoIsInRankOrder(t *testing.T) {
+	const guard = `UPDATE ctrlz.profiles SET version = version + 1 WHERE tenant_id = $1 AND id = $2 AND lock_state = 'unlocked' RETURNING id`
+	const upsert = `INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id, title, message, unblock_mode, unblock_url)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (tenant_id, profile_id) DO UPDATE SET logo_asset_id = EXCLUDED.logo_asset_id, title = EXCLUDED.title`
+	const ensure = `INSERT INTO ctrlz.block_pages (tenant_id, profile_id) VALUES ($1, $2) ON CONFLICT (tenant_id, profile_id) DO NOTHING`
+	const set = `UPDATE ctrlz.block_pages SET logo_asset_id = $3, title = $4, message = $5, unblock_mode = $6, unblock_url = $7 WHERE tenant_id = $1 AND profile_id = $2`
+	const root = `INSERT INTO ctrlz.block_roots (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING`
+	const mark = `INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`
+	run := func(seq ...string) error {
+		var st lockrank.State
+		for _, q := range seq {
+			ts, err := lockrank.Analyze(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Acquire(ts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := run(guard, upsert); err != nil {
+		t.Errorf("the upsert that names a logo: %v (tenant_assets ranks above the page again)", err)
+	}
+	if err := run(guard, ensure, set, root, mark); err != nil {
+		t.Errorf("the write of a page with a logo: %v", err)
 	}
 }

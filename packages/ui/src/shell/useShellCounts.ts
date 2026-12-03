@@ -1,5 +1,6 @@
 "use client";
 
+import {unblockCountQueryOptions} from "@ctrlz/api-client/hooks/blockPage.ts";
 import {endpointCountQueryOptions} from "@ctrlz/api-client/hooks/endpoints.ts";
 import {profileListQueryOptions, type Profile} from "@ctrlz/api-client/hooks/profiles.ts";
 import {useQueries} from "@tanstack/react-query";
@@ -30,8 +31,8 @@ export function useShellCounts(): ShellCounts | null {
   const panel = useShellApp() === "panel" && fixed === null;
   // The two option objects have different data types and a list that is sometimes empty: TanStack's tuple typing cannot say that, so the
   // results are read as what they are, below.
-  const queries = (panel ? [profileListQueryOptions(), endpointCountQueryOptions()] : []) as never[];
-  const [profiles, endpoints] = useQueries({queries}) as unknown as ({data?: unknown} | undefined)[];
+  const queries = (panel ? [profileListQueryOptions(), endpointCountQueryOptions(), unblockCountQueryOptions()] : []) as never[];
+  const [profiles, endpoints, unblock] = useQueries({queries}) as unknown as ({data?: unknown} | undefined)[];
   if (fixed !== null) return fixed;
   if (!panel) return null;
   const counts: ShellCounts = {};
@@ -39,5 +40,8 @@ export function useShellCounts(): ShellCounts | null {
   const total = (endpoints?.data as {total: number} | undefined)?.total;
   if (list) counts.profiles = list.length;
   if (total !== undefined) counts.endpoints = total;
+  // The new unblock requests: a counter that says nothing when there are none is left out, like one that has not come yet.
+  const fresh = unblock?.data as number | undefined;
+  if (fresh !== undefined && fresh > 0) counts.unblock = fresh;
   return Object.keys(counts).length > 0 ? counts : null;
 }

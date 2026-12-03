@@ -1,11 +1,11 @@
 import type {AdminUserMenuItem} from "@ctrlz/ui/admin/shell/userMenu.ts";
 import type {NavItem} from "@ctrlz/ui/shell/nav.ts";
 
-// Spec 13 and p4-nodes 10.1. The admin's sidebar and its user menu, as data, built by the server layout with its own translator. Nine
+// Spec 13 and p4-nodes 10.1. The admin's sidebar and its user menu, as data, built by the server layout with its own translator. Eleven
 // pages, no groups, no counters, no bell and no profile switcher. Icons are general ones of the allowlist: users, invite, sms, settings,
 // audit, and for P4 overview, nodes, pair and domain.
 
-export type AdminNavLabels = {overview: string; nodes: string; pair: string; domain: string; users: string; invites: string; sms: string; settings: string; audit: string};
+export type AdminNavLabels = {overview: string; nodes: string; pair: string; domain: string; locations: string; xray: string; users: string; invites: string; sms: string; settings: string; audit: string};
 
 export function adminNav(l: AdminNavLabels): NavItem[] {
   return [
@@ -13,6 +13,8 @@ export function adminNav(l: AdminNavLabels): NavItem[] {
     {kind: "link", id: "nodes", href: "/nodes", label: l.nodes, icon: "nodes"},
     {kind: "link", id: "pair", href: "/pair", label: l.pair, icon: "pair"},
     {kind: "link", id: "domain", href: "/domain", label: l.domain, icon: "domain"},
+    {kind: "link", id: "locations", href: "/locations", label: l.locations, icon: "globe"},
+    {kind: "link", id: "xray", href: "/xray", label: l.xray, icon: "download"},
     {kind: "link", id: "users", href: "/users", label: l.users, icon: "users"},
     {kind: "link", id: "invites", href: "/invites", label: l.invites, icon: "invite"},
     {kind: "link", id: "sms", href: "/sms", label: l.sms, icon: "sms"},

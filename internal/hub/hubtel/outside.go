@@ -9,6 +9,7 @@ import (
 
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/names"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hublimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -18,7 +19,9 @@ import (
 type wakeCh chan struct{}
 
 type outMsg struct {
-	learn *hubv1.LearnedIP
+	learn   *hubv1.LearnedIP
+	key     *hubv1.BlockKeyRequest
+	unblock *hubv1.BlockUnblockRequest
 }
 
 type nodeQ struct {
@@ -32,6 +35,9 @@ type outside struct {
 	t      *Telemetry
 	rate   *hublimit.Keyed // per node, before anything is queued
 	learn  *hublimit.Keyed // per Endpoint: LearnPerMinute
+	keyAsk *hublimit.Keyed // per (node, Endpoint): BlockKeyPerMinute
+	unblk  *hublimit.Keyed // per Endpoint: UnblockPerHour, and per node and Endpoint a burst of the same
+
 	mu     sync.Mutex
 	queues map[uuid.UUID]*nodeQ
 	order  []uuid.UUID // nodes with something queued, in the order they began
@@ -43,6 +49,8 @@ func newOutside(t *Telemetry) *outside {
 		t:      t,
 		rate:   hublimit.NewKeyed(OutsideRate, OutsideRate, t.cfg.Now),
 		learn:  hublimit.NewKeyed(float64(LearnPerMinute)/60, LearnPerMinute, t.cfg.Now),
+		keyAsk: hublimit.NewKeyed(float64(BlockKeyPerMinute)/60, BlockKeyPerMinute, t.cfg.Now),
+		unblk:  hublimit.NewKeyed(float64(UnblockPerHour)/3600, UnblockPerHour, t.cfg.Now),
 		queues: make(map[uuid.UUID]*nodeQ),
 		wake:   make(wakeCh, 4),
 	}
@@ -139,6 +147,10 @@ func (o *outside) handle(ctx context.Context, node uuid.UUID, m outMsg) {
 	switch {
 	case m.learn != nil:
 		o.handleLearn(wctx, node, m.learn)
+	case m.key != nil:
+		o.handleKey(wctx, node, m.key)
+	case m.unblock != nil:
+		o.handleUnblock(wctx, node, m.unblock)
 	}
 }
 
@@ -200,4 +212,88 @@ func protocolName(p commonv1.Protocol) string {
 		return "doq"
 	}
 	return ""
+}
+
+// The limits of what a block page can make a node ask (L10, D31). The node bounds its own asks too; these hold when a node is
+// stolen or buggy.
+const (
+	// BlockKeyPerMinute is how many intermediates one node may ask for one Endpoint in a minute.
+	BlockKeyPerMinute = 6
+	// UnblockPerHour is how many unblock requests one Endpoint may file in an hour, whatever node relays them: the node holds 60 an
+	// hour per Endpoint already (10.4), so this is the same number seen from the hub.
+	UnblockPerHour = 60
+)
+
+// handleKey answers a BlockKeyRequest (10.3): an active node of the Endpoint's pair gets the intermediate of the Endpoint's account
+// when the account has a root under the key the hub holds. The account is the Endpoint's own, found by the hub, never one the node
+// names. Every refusal is a counter and no message: the node asks again when it needs the key.
+func (o *outside) handleKey(ctx context.Context, node uuid.UUID, r *hubv1.BlockKeyRequest) {
+	t := o.t
+	ep, err := uuid.FromBytes(r.EndpointId)
+	bo, hasBO := t.cfg.Outside.(BlockOutsideStore)
+	if err != nil || t.cfg.BlockKeys == nil || t.cfg.Outside == nil || !hasBO {
+		t.dropBlockKey.add()
+		return
+	}
+	if t.cfg.Directory == nil || !t.cfg.Directory.Allowed(ep, node, t.cfg.Now()) {
+		t.dropPair.add()
+		return
+	}
+	if !o.keyAsk.Allow(node.String() + ep.String()) {
+		t.dropBlockKey.add()
+		return
+	}
+	tenants, err := t.cfg.Outside.HubEndpointTenants(ctx, []uuid.UUID{ep})
+	tn, found := tenants[ep]
+	if err != nil || !found {
+		t.dropNoTenant.add()
+		return
+	}
+	der, spki, ok, err := bo.HubBlockRootCert(ctx, tn)
+	if err != nil || !ok || !t.cfg.BlockKeys.Present(tn, spki) {
+		t.dropBlockKey.add()
+		return
+	}
+	if err := t.cfg.BlockKeys.Send(ctx, node, tn, der); err != nil {
+		t.dropBlockKey.add()
+		return
+	}
+	t.sentBlockKey.add()
+}
+
+// handleUnblock files an unblock request typed on a block page (10.5). The tenant is the Endpoint's own, and the profile must be
+// that tenant's: the foreign key refuses another account's, so a request with A's Endpoint and B's profile writes nothing.
+func (o *outside) handleUnblock(ctx context.Context, node uuid.UUID, r *hubv1.BlockUnblockRequest) {
+	t := o.t
+	ep, err1 := uuid.FromBytes(r.EndpointId)
+	profile, err2 := uuid.FromBytes(r.ProfileId)
+	n, err3 := names.FromCanonicalWire(r.QnameWire)
+	bo, hasBO := t.cfg.Outside.(BlockOutsideStore)
+	if err1 != nil || err2 != nil || err3 != nil || n.IsRoot() || t.cfg.Outside == nil || !hasBO {
+		t.dropUnblock.add()
+		return
+	}
+	if t.cfg.Directory == nil || !t.cfg.Directory.Allowed(ep, node, t.cfg.Now()) {
+		t.dropPair.add()
+		return
+	}
+	if !o.unblk.Allow(ep.String()) {
+		t.dropUnblock.add()
+		return
+	}
+	tenants, err := t.cfg.Outside.HubEndpointTenants(ctx, []uuid.UUID{ep})
+	tn, found := tenants[ep]
+	if err != nil || !found {
+		t.dropNoTenant.add()
+		return
+	}
+	out, err := bo.HubUnblockAdd(ctx, tn, store.HubUnblock{Endpoint: ep, Profile: profile, QName: n.String(), Message: r.Message})
+	switch {
+	case err != nil:
+		t.dropUnblock.add()
+	case out == store.UnblockAdded:
+		t.wroteUnblock.add()
+	case out == store.UnblockOverCap:
+		t.dropUnblockCap.add()
+	}
 }

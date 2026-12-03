@@ -16,6 +16,17 @@ export const profileKeys = {
   rules: (id: string, filter: string) => ["profile-rules", id, filter] as const,
 };
 
+/** The branded block page (P4b 13.2): the page of a profile, the account's root certificate and the unblock inbox. */
+export const blockPageKeys = {
+  page: (id: string) => ["profile-block-page", id] as const,
+  root: ["block-root"] as const,
+  /** Every list of the inbox, the prefix an answer to a request invalidates. */
+  unblockAll: ["unblock-requests"] as const,
+  unblock: (status: string) => ["unblock-requests", "list", status] as const,
+  /** The one-row read that gives the sidebar's counter: only `new_count` is used. */
+  unblockCount: ["unblock-requests", "count"] as const,
+};
+
 export const catalogKeys = {
   filters: ["catalog", "filters"] as const,
   services: ["catalog", "services"] as const,

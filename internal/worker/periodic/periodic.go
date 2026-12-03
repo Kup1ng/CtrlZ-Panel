@@ -41,12 +41,13 @@ const (
 	JobCounters    Job = "free_counters"
 	JobHorizon     Job = "schedule_horizon"
 	JobPrune       Job = "log_pruning"
+	JobBlockSweep  Job = "block_sweep"
 )
 
 // Valid reports membership.
 func (j Job) Valid() bool {
 	switch j {
-	case JobDDNS, JobEnrollments, JobRules, JobCounters, JobHorizon, JobPrune:
+	case JobDDNS, JobEnrollments, JobRules, JobCounters, JobHorizon, JobPrune, JobBlockSweep:
 		return true
 	}
 	return false
@@ -190,6 +191,7 @@ func (r *Runner) specs() []spec {
 		{job: JobRules, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.ExpiredRules},
 		{job: JobCounters, every: 10 * time.Minute, budget: time.Hour, daily: true, run: r.FreeCounters},
 		{job: JobHorizon, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.Horizon},
+		{job: JobBlockSweep, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.BlockSweep},
 	}
 	if r.resolver != nil {
 		out = append(out, spec{job: JobDDNS, every: 5 * time.Minute, budget: 4*time.Minute + 30*time.Second, run: r.DDNS})

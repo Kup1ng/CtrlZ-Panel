@@ -20,6 +20,8 @@ tags:
     name: endpoints
   - description: Profiles, their documents, the lock, and the batch jobs.
     name: profiles
+  - description: The branded block page, its logo and root certificate, and the unblock requests of the account (P4b 13.2).
+    name: block-page
   - description: The options of a profile, the Default Rule among them.
     name: options
   - description: The catalog of filters and the filters a profile turns on.
@@ -54,6 +56,100 @@ paths:
       summary: The quotas in force, read only
       tags:
         - account
+      x-ctrlz-token: read
+  /assets:
+    post:
+      description: |
+        `data` is the image as base64: a PNG, a JPEG or a WebP of at most 256 KiB and 1,024 by 1,024 pixels. It is decoded and
+        written again as a PNG, so no metadata and no second format survive. A tenant holds at most 20. Never a URL.
+        Errors: `asset_invalid`, `asset_limit`.
+      operationId: uploadAsset
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssetUpload'
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssetCreated'
+          description: Stored.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: Upload the logo of a block page
+      tags:
+        - block-page
+      x-ctrlz-token: write
+  /assets/{id}:
+    get:
+      description: The bytes that `assets.Store` wrote, with `nosniff` and a private cache. Another tenant's id is `not_found`.
+      operationId: getAsset
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          description: The image, as `image/png`.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: One uploaded image, as `image/png`
+      tags:
+        - block-page
+      x-ctrlz-token: read
+  /block-page/certificate:
+    get:
+      description: |
+        The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the
+        branded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the hub has not issued the certificate).
+      operationId: getBlockCertificate
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockRoot'
+          description: The root.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: The account's block page root certificate
+      tags:
+        - block-page
+      x-ctrlz-token: read
+  /block-page/certificate/{format}:
+    get:
+      description: |
+        `crt` is the DER certificate, `pem` the same as text, and `mobileconfig` the Apple profile with one removable root
+        payload named Ctrl Z Block Page. Only over the panel's HTTPS, never from the block page. Errors: `not_ready`.
+      operationId: downloadBlockCertificate
+      parameters:
+        - in: path
+          name: format
+          required: true
+          schema:
+            enum:
+              - crt
+              - pem
+              - mobileconfig
+            maxLength: 12
+            type: string
+      responses:
+        "200":
+          description: The file, as an attachment with an ASCII name.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: Download the root certificate
+      tags:
+        - block-page
       x-ctrlz-token: read
   /catalog/filters:
     get:
@@ -1019,6 +1115,58 @@ paths:
       tags:
         - profiles
       x-ctrlz-token: write
+  /profiles/{id}/block-page:
+    get:
+      description: |
+        A profile with no page row answers the default page: no title, message or logo, Unblock Reporting `none`, and no
+        `updated_at`. Reading is allowed on a locked profile.
+      operationId: getBlockPage
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockPage'
+          description: The page.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: The branded block page of the profile
+      tags:
+        - block-page
+      x-ctrlz-token: read
+    put:
+      description: |
+        Replaces the whole page: a member that is absent clears it. `logo_asset_id` names an image of this tenant made by
+        `POST /assets`. `unblock_url` is an https link and is needed by `custom` and refused by the other modes. Writing a
+        page also makes the account's block root when it has none. Errors: `profile_locked`, `validation_failed`.
+      operationId: putBlockPage
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BlockPageWrite'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BlockPage'
+          description: The page as stored.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: Write the branded block page of the profile
+      tags:
+        - block-page
+      x-ctrlz-token: write
   /profiles/{id}/disabled:
     delete:
       description: 'Errors: `profile_locked`.'
@@ -1740,6 +1888,98 @@ paths:
       tags:
         - profiles
       x-ctrlz-token: write
+  /unblock-requests:
+    get:
+      description: |
+        Without `status` the open ones, `new` and `read`. `new_count` counts every new request of the account, not the page.
+      operationId: listUnblockRequests
+      parameters:
+        - in: query
+          name: status
+          required: false
+          schema:
+            enum:
+              - new
+              - read
+              - handled
+              - dismissed
+            maxLength: 9
+            type: string
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnblockPage'
+          description: One page.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: The unblock requests of the account, newest first
+      tags:
+        - block-page
+      x-ctrlz-token: read
+  /unblock-requests/{id}:
+    patch:
+      description: |
+        `read` from `new` or `read`, `dismissed` from any state but `handled`. Errors: `unblock_state`.
+      operationId: patchUnblockRequest
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnblockPatch'
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UnblockRequest'
+          description: The request.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: Mark an unblock request read, or dismiss it
+      tags:
+        - block-page
+      x-ctrlz-token: write
+  /unblock-requests/{id}:allow:
+    post:
+      description: |
+        Writes a Bypass rule for the name in the request's profile through the profile guard (a rule of that key becomes Bypass and
+        enabled) and sets the request `handled`. Nothing else sets `handled`. Errors: `unblock_state` (a request that is
+        `handled` or `dismissed`), `profile_locked`, `validation_failed`.
+      operationId: allowUnblockRequest
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UnblockAllow'
+        required: false
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Rule'
+          description: The rule.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: Allow the name of an unblock request
+      tags:
+        - block-page
+      x-ctrlz-token: write
 components:
   parameters:
     AuthorizedId:
@@ -1911,6 +2151,33 @@ components:
           type: integer
       required:
         - affected
+      type: object
+    AssetCreated:
+      properties:
+        id:
+          format: uuid
+          maxLength: 36
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+          type: string
+        size:
+          maximum: 262144
+          minimum: 1
+          type: integer
+      required:
+        - id
+        - size
+      type: object
+    AssetUpload:
+      additionalProperties: false
+      description: The image as base64, at most 256 KiB before encoding (349,528 characters).
+      properties:
+        data:
+          maxLength: 349528
+          minLength: 1
+          pattern: ^[A-Za-z0-9+/]*={0,2}$
+          type: string
+      required:
+        - data
       type: object
     AuthorizedAdd:
       additionalProperties: false
@@ -2084,6 +2351,75 @@ components:
         - flagged
         - items
       type: object
+    BlockPage:
+      properties:
+        logo_asset_id:
+          format: uuid
+          maxLength: 36
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+          type: string
+        message:
+          maxLength: 2000
+          pattern: ^[^\s\p{C}](?:[^\p{C}]|[\t\n\r\x{200C}\x{200D}\x{200E}\x{200F}\x{061C}])*$
+          type: string
+        title:
+          maxLength: 120
+          pattern: ^(?:[^\s\p{C}])(?:[^\p{C}]|\x{200C})*$
+          type: string
+        unblock_mode:
+          enum:
+            - none
+            - default
+            - custom
+          maxLength: 7
+          type: string
+        unblock_url:
+          example: https://example.test/unblock
+          maxLength: 2048
+          pattern: ^https://[^\s\p{C}]*$
+          type: string
+        updated_at:
+          format: date-time
+          maxLength: 40
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,16}(Z|[+-][0-9]{2}:[0-9]{2})$
+          type: string
+      required:
+        - unblock_mode
+      type: object
+    BlockPageWrite:
+      additionalProperties: false
+      properties:
+        logo_asset_id:
+          format: uuid
+          maxLength: 36
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+          type: string
+        message:
+          maxLength: 2000
+          minLength: 1
+          pattern: ^[^\s\p{C}](?:[^\p{C}]|[\t\n\r\x{200C}\x{200D}\x{200E}\x{200F}\x{061C}])*$
+          type: string
+        title:
+          maxLength: 120
+          minLength: 1
+          pattern: ^(?:[^\s\p{C}])(?:[^\p{C}]|\x{200C})*$
+          type: string
+        unblock_mode:
+          enum:
+            - none
+            - default
+            - custom
+          maxLength: 7
+          type: string
+        unblock_url:
+          example: https://example.test/unblock
+          maxLength: 2048
+          minLength: 1
+          pattern: ^https://[^\s\p{C}]*$
+          type: string
+      required:
+        - unblock_mode
+      type: object
     BlockResponseOption:
       additionalProperties: false
       properties:
@@ -2108,6 +2444,27 @@ components:
           type: string
       required:
         - mode
+      type: object
+    BlockRoot:
+      properties:
+        fingerprint:
+          maxLength: 64
+          pattern: ^[0-9a-f]{64}$
+          type: string
+        not_after:
+          format: date-time
+          maxLength: 40
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,16}(Z|[+-][0-9]{2}:[0-9]{2})$
+          type: string
+        not_before:
+          format: date-time
+          maxLength: 40
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,16}(Z|[+-][0-9]{2}:[0-9]{2})$
+          type: string
+      required:
+        - fingerprint
+        - not_before
+        - not_after
       type: object
     CatalogFilter:
       properties:
@@ -2602,6 +2959,41 @@ components:
           $ref: '#/components/schemas/Target'
       required:
         - action
+      type: object
+    DocBlockPage:
+      additionalProperties: false
+      description: The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import.
+      properties:
+        logo:
+          maxLength: 349528
+          minLength: 1
+          pattern: ^[A-Za-z0-9+/]*={0,2}$
+          type: string
+        message:
+          maxLength: 2000
+          minLength: 1
+          pattern: ^[^\s\p{C}](?:[^\p{C}]|[\t\n\r\x{200C}\x{200D}\x{200E}\x{200F}\x{061C}])*$
+          type: string
+        title:
+          maxLength: 120
+          minLength: 1
+          pattern: ^(?:[^\s\p{C}])(?:[^\p{C}]|\x{200C})*$
+          type: string
+        unblock_mode:
+          enum:
+            - none
+            - default
+            - custom
+          maxLength: 7
+          type: string
+        unblock_url:
+          example: https://example.test/unblock
+          maxLength: 2048
+          minLength: 1
+          pattern: ^https://[^\s\p{C}]*$
+          type: string
+      required:
+        - unblock_mode
       type: object
     DocDefaultRule:
       additionalProperties: false
@@ -3963,10 +4355,12 @@ components:
     ProfileDocument:
       additionalProperties: false
       description: |
-        Profile document, version 1 (spec 6.1). The content of a profile and nothing of its identity. A location is
+        Profile document, version 2 (spec 6.1; P4b 10.5 adds `block_page`; a version 1 file is read and has none). The content of a profile and nothing of its identity. A location is
         named by its key, a folder by a `ref` local to the document. The type of a profile (spec 5) is such a document
         without `name`.
       properties:
+        block_page:
+          $ref: '#/components/schemas/DocBlockPage'
         filters:
           items:
             $ref: '#/components/schemas/DocFilter'
@@ -4851,6 +5245,95 @@ components:
           type: array
       required:
         - zones
+      type: object
+    UnblockAllow:
+      additionalProperties: false
+      properties:
+        expires_in:
+          enum:
+            - 1h
+            - 1d
+            - 1w
+            - 1m
+          maxLength: 2
+          type: string
+      type: object
+    UnblockPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/UnblockRequest'
+          maxItems: 100
+          type: array
+        new_count:
+          maximum: 2147483647
+          minimum: 0
+          type: integer
+        next_cursor:
+          maxLength: 128
+          pattern: ^[A-Za-z0-9_-]*$
+          type: string
+      required:
+        - items
+        - new_count
+      type: object
+    UnblockPatch:
+      additionalProperties: false
+      properties:
+        status:
+          enum:
+            - read
+            - dismissed
+          maxLength: 9
+          type: string
+      required:
+        - status
+      type: object
+    UnblockRequest:
+      properties:
+        created_at:
+          format: date-time
+          maxLength: 40
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,16}(Z|[+-][0-9]{2}:[0-9]{2})$
+          type: string
+        endpoint_id:
+          format: uuid
+          maxLength: 36
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+          type: string
+        id:
+          format: uuid
+          maxLength: 36
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+          type: string
+        message:
+          maxLength: 500
+          pattern: ^[^\s\p{C}](?:[^\p{C}]|[\t\n\r\x{200C}\x{200D}\x{200E}\x{200F}\x{061C}])*$
+          type: string
+        profile_id:
+          format: uuid
+          maxLength: 36
+          pattern: ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$
+          type: string
+        qname:
+          maxLength: 253
+          pattern: ^[^\p{C}]*$
+          type: string
+        status:
+          enum:
+            - new
+            - read
+            - handled
+            - dismissed
+          maxLength: 9
+          type: string
+      required:
+        - id
+        - profile_id
+        - endpoint_id
+        - qname
+        - status
+        - created_at
       type: object
   securitySchemes:
     apiToken:

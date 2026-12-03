@@ -371,8 +371,11 @@ func (w *wtx) checkBlockResponse(b BlockResponse, row *store.OptionsRow, fs *[]F
 			return
 		}
 	case "branded":
-		*fs = append(*fs, Field{"/block_response/mode", CodeNotAvailable})
-		return
+		// Branded has no addresses; its page row is made by patchOptions once the options row is written (10.5).
+		if b.V4 != "" || b.V6 != "" {
+			*fs = append(*fs, Field{"/block_response", CodeInvalid})
+			return
+		}
 	default:
 		*fs = append(*fs, Field{"/block_response/mode", CodeInvalid})
 		return
@@ -534,6 +537,13 @@ func (w *wtx) patchOptions(in OptionsPatch, doc bool) (int, error) {
 			return 0, invalid(Field{"/", CodeInvalid})
 		}
 		return 0, err
+	}
+	// Choosing Branded makes the default page row and the account's empty block_roots row in this transaction (10.5); a row
+	// that exists is left as it is, so choosing Branded again never wipes a page.
+	if in.BlockResponse != nil && in.BlockResponse.Mode == "branded" {
+		if err := tx.BlockPageEnsure(w.pw); err != nil {
+			return 0, err
+		}
 	}
 	if err := w.mark(); err != nil {
 		return 0, err

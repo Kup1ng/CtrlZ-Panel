@@ -3,7 +3,9 @@
     "overview": "Overview",
     "nodes": "Nodes",
     "pair": "Pair",
-    "domain": "Domain"
+    "domain": "Domain",
+    "locations": "Locations",
+    "xray": "Xray"
   },
   "pages": {
     "overview": {
@@ -33,6 +35,14 @@
     "enrol": {
       "title": "Enrol a node",
       "subtitle": "The install command, and the hosts waiting for it"
+    },
+    "locations": {
+      "title": "Locations",
+      "subtitle": "Where each exit is, on which node, and whether the pairs share it"
+    },
+    "xray": {
+      "title": "Xray",
+      "subtitle": "The releases, what each node runs, and the exits to fix before an upgrade"
     }
   },
   "notReported": "Not reported yet",
@@ -464,6 +474,22 @@
         "cut": "The list was cut: more endpoints hold such rows.",
         "none": "None."
       }
+    },
+    "tabs": {
+      "label": "Sections of the node",
+      "overview": "Overview",
+      "locations": "Locations"
+    },
+    "proxy": {
+      "title": "Proxy",
+      "xrayVersion": "Xray release",
+      "listening": "Proxy role",
+      "listeningYes": "Listening on PROXY_IP",
+      "listeningNo": "Not listening",
+      "connections": "Open connections",
+      "unreachable": "PROXY_IP is not reachable (an alert is open)",
+      "reachable": "PROXY_IP: no alert",
+      "reachability": "PROXY_IP reachability"
     }
   },
   "enrol": {
@@ -879,5 +905,239 @@
     },
     "address": "A new host whose DNS address the old node holds cannot be approved while the old node exists, whatever slot is free.",
     "runbook": "Read the node runbook"
+  },
+  "xray": {
+    "locations": {
+      "title": "Exits and locations",
+      "description": "A location is offered to users only when both nodes of the pair have an exit in it that is turned on.",
+      "add": "Paste exits",
+      "addOne": "Add one as JSON",
+      "count": "{count} of {max} exits",
+      "loading": "Loading the exits",
+      "stale": "These are the last values, from {time}: the node has not reported since.",
+      "notReported": "Not reported yet",
+      "withoutCountry": "Without a country",
+      "empty": {
+        "title": "No exit on this node yet",
+        "text": "Paste share links or an Xray configuration to make the first one."
+      },
+      "columns": {
+        "tag": "Tag",
+        "place": "City or label",
+        "priority": "Priority",
+        "exit": "Exit",
+        "state": "State",
+        "health": "Health",
+        "latency": "Latency",
+        "on": "On",
+        "actions": "Actions"
+      },
+      "state": {
+        "pending": "Waiting for the node",
+        "applied": "Applied",
+        "refused": "Refused",
+        "last_good": "Running the last good one",
+        "disabled": "Off"
+      },
+      "health": {
+        "healthy": "Healthy",
+        "unhealthy": "Down",
+        "unknown": "Not probed"
+      },
+      "latencyMs": "{ms} ms",
+      "actions": {
+        "label": "Actions of {tag}",
+        "edit": "Edit",
+        "copy": "Copy to another node",
+        "delete": "Delete",
+        "switchLabel": "{tag} is on",
+        "earlier": "Try earlier (lower number)",
+        "later": "Try later (higher number)"
+      },
+      "toast": {
+        "changed": "Saved",
+        "deleted": "Deleted",
+        "copied": "Copied {count} to the other node",
+        "locationRemoved": "The location is gone from this node, and the other node of its pair still has it: profiles that use it act as Bypass until it is back."
+      }
+    },
+    "import": {
+      "title": "Paste exits",
+      "intro": "Share links, one a line (at most 100), a whole Xray configuration, or one outbound. Nothing is saved until you press Save.",
+      "paste": "What you paste",
+      "pasteCount": "{count} of {max} bytes",
+      "read": "Read",
+      "reading": "Reading",
+      "clear": "Start again",
+      "release": "Checked against Xray {release}",
+      "found": "{count} found",
+      "none": "Nothing in the paste can be used.",
+      "errors": "Lines that could not be read",
+      "errorLine": "Line {line}: {msg}",
+      "leftOut": "These parts of the configuration are not saved: {list}",
+      "acceptLeftOut": "I know they are not saved",
+      "save": "Save {count}",
+      "saving": "Saving",
+      "saved": "Saved {count} exits",
+      "nothing": "Choose at least one exit that is ready.",
+      "left": "{count} left to complete",
+      "tooLarge": "The paste is too large: at most {max} bytes, and 100 links.",
+      "overRoom": "You chose {count} exits, and this node has room for {room}: a node holds 64 in all. Turn some off.",
+      "partial": "{saved} saved, {left} not saved. The rest were not accepted: fix the cause and press Save again.",
+      "candidate": {
+        "include": "Save this one",
+        "line": "Line {line}",
+        "json": "From the configuration",
+        "status": {
+          "ok": "Ready",
+          "unknown": "Has unknown keys",
+          "rejected": "Refused"
+        },
+        "country": "Country",
+        "countryHint": "Two letters, as DE",
+        "city": "City",
+        "label": "Label, with no country",
+        "tag": "Tag",
+        "priority": "Priority",
+        "diff": "What was changed or left out ({count})",
+        "omitted": "Left out because the exit works without it",
+        "unknownTitle": "Unknown keys: tick each one you accept",
+        "unknownNote": "Ctrl Z does not judge an accepted key, and it can stop the Xray process that every location of the node shares.",
+        "rejectedTitle": "Refused, and never acceptable",
+        "preview": "Show the text that would be saved",
+        "pathLabel": "Accept {path}"
+      }
+    },
+    "editor": {
+      "titleNew": "New exit",
+      "titleEdit": "Edit {tag}",
+      "opening": "Opening the exit, which asks for a code first",
+      "openFailed": "The exit could not be opened.",
+      "location": "Location",
+      "country": "Country",
+      "countryHint": "Two letters, as DE. Leave empty to use a label.",
+      "city": "City",
+      "label": "Label, with no country",
+      "tag": "Tag",
+      "tagHint": "Lower case letters, digits and hyphens, at most 32.",
+      "tagInvalid": "Use lower case letters, digits and hyphens, from 1 to 32.",
+      "locationInvalid": "Give a country of two letters, or a label.",
+      "note": "Note",
+      "priority": "Priority",
+      "priorityHint": "From 0 to 99. A lower number is tried first.",
+      "priorityInvalid": "A whole number from 0 to 99.",
+      "on": "On",
+      "fragment": "Xray outbounds (JSON)",
+      "fragmentHint": "The first outbound is the exit and the others are reached through it, one hop after another. Left to right.",
+      "fragmentRequired": "A new exit needs its JSON.",
+      "jsonError": "Line {line}, column {column}: this is not JSON.",
+      "unchanged": "The JSON is not changed, so it is not sent again.",
+      "save": "Save",
+      "saving": "Saving",
+      "saved": "Saved",
+      "close": "Close"
+    },
+    "unknown": {
+      "title": "The JSON has keys that are not known",
+      "text": "Tick each one you accept, or remove it from the JSON."
+    },
+    "copy": {
+      "title": "Copy to another node",
+      "text": "Each copy is checked against the Xray release of that node, and a tag that is taken there gets a number.",
+      "to": "To node",
+      "none": "There is no other node that can take them.",
+      "confirm": "Copy {count}",
+      "which": "Which exits"
+    },
+    "removal": {
+      "warning": "{count, plural, =0 {No profile targets this location.} one {# profile targets this location and will act as Bypass until it is back.} other {# profiles target this location and will act as Bypass until it is back.}} The other node of the pair has it now, and the pair stops sharing it as soon as this is done.",
+      "switchTitle": "Turn off {tag}?",
+      "switchConfirm": "Turn off",
+      "editTitle": "This takes the location from its pair",
+      "again": "Press Save again to go on."
+    },
+    "delete": {
+      "title": "Delete {tag}?",
+      "text": "The node stops using this exit with its next config, and the connections that go through it end.",
+      "confirm": "Delete"
+    },
+    "page": {
+      "locations": {
+        "empty": {
+          "title": "No location yet",
+          "text": "A location appears when an exit is saved on a node."
+        },
+        "columns": {
+          "location": "Location",
+          "wire": "Number",
+          "pairs": "Pairs"
+        },
+        "node": "{configs} exits, {enabled} on",
+        "available": "Available",
+        "unavailable": "Not available",
+        "shared": "Shared",
+        "notShared": "Not shared",
+        "missingOn": "Missing on {node}",
+        "missingBoth": "Missing on both",
+        "global": "Global pair",
+        "pair": "Pair",
+        "noNode": "No node reports yet",
+        "stale": "The values of a node are as old as its last report."
+      },
+      "xray": {
+        "empty": {
+          "title": "No node yet",
+          "text": "Enrol a node first."
+        },
+        "known": "Releases this panel can check: {list}",
+        "columns": {
+          "node": "Node",
+          "installed": "Running",
+          "fetched": "Fetched",
+          "requested": "Asked for",
+          "upgrade": "Last upgrade"
+        },
+        "none": "None",
+        "noUpgrade": "None tried",
+        "upgradeOk": "{version}: done",
+        "upgradeFailed": "{version}: blocked for {count} exits",
+        "upgradeFailedNoIds": "{version}: blocked",
+        "refusedTitle": "Exits that a release would refuse: {count}",
+        "refusedNone": "No stored exit is refused by any release this panel knows.",
+        "refusedBy": "Refused by {release}",
+        "fetchTitle": "Ask a node to fetch a release",
+        "fetchVersion": "Release",
+        "fetch": "Ask {name} to fetch it",
+        "fetchAsked": "{name} was asked to fetch {version}",
+        "fetchNeedsActive": "Only a node that is in service can fetch.",
+        "commandTitle": "Then, on the host of the node",
+        "commandText": "The command checks the bundle again, tests every exit with the new release, and switches only when the new slot is as healthy as the old one. Do one node at a time, the fallback first.",
+        "copyCommand": "Copy the command",
+        "notReported": "Not reported yet"
+      }
+    },
+    "proxy": {
+      "title": "Proxy",
+      "description": "What every node is sent with its config: how wide a Grant is, and where the health of an exit is probed.",
+      "width": "Grant width",
+      "widths": {
+        "exact": "Exact address",
+        "prefix24": "The /24 of the address",
+        "carrier": "The carrier range"
+      },
+      "widthHints": {
+        "exact": "One Grant for each source address. The safest, and a user whose address changes asks again.",
+        "prefix24": "One Grant for the /24 around the source address: fewer asks behind a changing address, and a wider reach.",
+        "carrier": "One Grant for the whole range of a carrier address: the widest, for networks that change addresses a lot."
+      },
+      "probes": "Probe addresses",
+      "probesHint": "The agent probes each exit every 30 s through the exit itself, with an HTTP GET to the first address and then the second when that fails. A 204 within 5 s passes. Only http, and only public hosts.",
+      "probe1": "First address",
+      "probe2": "Second address (optional)",
+      "probeInvalid": "Use an http address with a public host, as http://example.org/generate_204.",
+      "probeRepeated": "The two addresses are the same.",
+      "submit": "Save",
+      "saved": "Saved. The nodes get it with their next config."
+    }
   }
 }

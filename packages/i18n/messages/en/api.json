@@ -38,6 +38,10 @@
       "status": {
         "title": "Status",
         "text": "Is the panel answering?"
+      },
+      "certificate": {
+        "title": "Block page certificate",
+        "text": "Install the certificate so blocked HTTPS sites show your block page."
       }
     }
   },

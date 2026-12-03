@@ -362,6 +362,50 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 		"ackAlert": e.elsewhere(204, "acknowledges an alert", auditRows,
 			func() { e.login(); e.alert() },
 			func() *aresp { return e.b.post("/alerts/"+e.id+"/ack", nil) }),
+
+		// The location and Xray routes (P4b, p4b-proxy 13.1). A node, its exits and the proxy settings belong to no tenant: every case
+		// succeeds, leaves both tenants' digests as they were and the write it claims is there.
+		"listLocations":       e.reads(login, "/locations", nil),
+		"listXrayReleases":    e.reads(login, "/xray/releases", nil),
+		"getProxySettings":    e.reads(login, "/settings/proxy", nil),
+		"listNodeXrayConfigs": e.reads(func() { e.login(); e.id = seedNode1 }, "/nodes/{id}/xray-configs", nil),
+		"parseXrayText": {
+			Effect: isolation.Shows, Status: 200,
+			Reason: "checks a pasted text against a node's release and writes nothing; the answer holds no row of a tenant",
+			Arrange: func(w isolation.Who) {
+				if w == isolation.B {
+					e.login()
+				}
+			},
+			Call: func() isolation.Result {
+				return aresult(e.b.post("/xray-configs:parse", map[string]any{"node_id": seedNode1, "text": xrayFragment("203.0.113.7", "")}))
+			}},
+		"createXrayConfigs": e.elsewhere(201, "adds an exit to a node, which no tenant owns", `SELECT count(*) FROM ctrlz.node_location_configs`, login,
+			func() *aresp { return e.b.post("/nodes/"+seedNode1+"/xray-configs", xrayCreateBody("iso-create")) }),
+		"updateXrayConfig": e.elsewhere(200, "changes an exit of a node", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'xray_config.update'`,
+			func() { e.login(); e.id = r.xrayCreate(t, e.b, seedNode1, "iso-update").ID },
+			func() *aresp {
+				return e.b.put("/xray-configs/"+e.id, map[string]any{"location": map[string]any{"country_code": "DE", "city": "Frankfurt"}, "tag": "iso-update", "priority": 5, "enabled": true})
+			}),
+		"deleteXrayConfig": e.elsewhere(204, "deletes an exit of a node", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'xray_config.delete'`,
+			func() { e.login(); e.id = r.xrayCreate(t, e.b, seedNode1, "iso-delete").ID },
+			func() *aresp { return e.b.call("DELETE", "/xray-configs/"+e.id, nil) }),
+		"revealXrayConfig": e.elsewhere(200, "reads an exit's fragment, which belongs to no tenant", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'xray_config.reveal'`,
+			func() { e.login(); e.id = r.xrayCreate(t, e.b, seedNode1, "iso-reveal").ID },
+			func() *aresp { return e.b.post("/xray-configs/"+e.id+":reveal", nil) }),
+		"copyXrayConfigs": e.elsewhere(201, "copies an exit to another node", `SELECT count(*) FROM ctrlz.node_location_configs`,
+			func() { e.login(); e.id = r.xrayCreate(t, e.b, seedNode1, "iso-copy").ID },
+			func() *aresp {
+				return e.b.post("/nodes/"+seedNode1+"/xray-configs:copy", map[string]any{"to_node_id": seedNode2, "ids": []string{e.id}})
+			}),
+		"fetchXray": e.elsewhere(202, "asks a node to fetch an Xray release", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'node.xray_fetch'`, login,
+			func() *aresp {
+				return e.b.post("/nodes/"+seedNode1+"/xray:fetch", map[string]any{"version": "v26.11.9"})
+			}),
+		"putProxySettings": e.elsewhere(200, "changes the grant width", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'settings.proxy'`, login,
+			func() *aresp {
+				return e.b.put("/settings/proxy", map[string]any{"grant_width": "carrier", "probe_urls": []string{"http://probe.example.org/204"}})
+			}),
 	}
 }
 

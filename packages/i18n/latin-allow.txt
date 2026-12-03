@@ -58,3 +58,93 @@ CAA # record type that names the authorities allowed to issue certificates for a
 Do # the name of the folder kind "Do Not Log", kept as the product names it, in the text that says its traffic is in no statistic
 Not # same name
 Log # same name
+Xray # the name of the proxy core, as in the sidebar entry and the releases page
+outbound # the Xray term for one exit entry of a configuration, as in the paste of exits
+HTTPS # protocol or file format name, as in the block page section and the certificate guide
+http # protocol or file format name, as in the block page section and the certificate guide
+https # protocol or file format name, as in the block page section and the certificate guide
+PNG # protocol or file format name, as in the block page section and the certificate guide
+JPEG # protocol or file format name, as in the block page section and the certificate guide
+WebP # protocol or file format name, as in the block page section and the certificate guide
+SHA # protocol or file format name, as in the block page section and the certificate guide
+crt # protocol or file format name, as in the block page section and the certificate guide
+pem # protocol or file format name, as in the block page section and the certificate guide
+CA # protocol or file format name, as in the block page section and the certificate guide
+NSS # protocol or file format name, as in the block page section and the certificate guide
+blocked # the example domain name of the block page preview, written as a domain
+example # the example domain name of the block page preview, written as a domain
+Install # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Certificate # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Current # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+User # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Local # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Machine # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Next # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Place # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+all # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+certificates # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+in # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+the # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+following # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+store # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Browse # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Trusted # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Root # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Certification # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Authorities # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Finish # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Certificates # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Block # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Page # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Allow # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Profile # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Downloaded # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+General # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+About # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Trust # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Settings # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Device # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Management # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Remove # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Keychain # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Access # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+System # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+When # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+using # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+this # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+certificate # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Always # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Privacy # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Security # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Profiles # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+View # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Import # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+to # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+identify # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+websites # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+OK # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Delete # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Distrust # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Win # a key, a file or a command typed as written in the certificate guide
+R # a key, a file or a command typed as written in the certificate guide
+certmgr # a key, a file or a command typed as written in the certificate guide
+msc # a key, a file or a command typed as written in the certificate guide
+usr # a key, a file or a command typed as written in the certificate guide
+local # a key, a file or a command typed as written in the certificate guide
+share # a key, a file or a command typed as written in the certificate guide
+ca # a key, a file or a command typed as written in the certificate guide
+ctrlz # a key, a file or a command typed as written in the certificate guide
+block # a key, a file or a command typed as written in the certificate guide
+update # a key, a file or a command typed as written in the certificate guide
+etc # a key, a file or a command typed as written in the certificate guide
+pki # a key, a file or a command typed as written in the certificate guide
+trust # a key, a file or a command typed as written in the certificate guide
+source # a key, a file or a command typed as written in the certificate guide
+anchors # a key, a file or a command typed as written in the certificate guide
+certutil # a key, a file or a command typed as written in the certificate guide
+certifi # a key, a file or a command typed as written in the certificate guide
+security # a key, a file or a command typed as written in the certificate guide
+enterprise # a key, a file or a command typed as written in the certificate guide
+roots # a key, a file or a command typed as written in the certificate guide
+enabled # a key, a file or a command typed as written in the certificate guide
+Bypass # the name of a rule action, shown as the Rules screens show it

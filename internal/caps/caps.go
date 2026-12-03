@@ -201,6 +201,10 @@ func Entries() []Entry {
 		{Name: "endpoint_group.create", Kind: Cap, Consts: []string{"MaxGroupsPerTenant"}, Wins: []string{"Tx.GroupInsert"}},
 		// P4b, the logos of the block pages (docs/specs/p4b-proxy.md 10.5): one statement, under the tenant quota lock.
 		{Name: "tenant_asset.create", Kind: Cap, Consts: []string{"MaxAssetsPerTenant"}, Wins: []string{"Tx.AssetInsert"}},
+		// An answer to an unblock request (10.5): the status moves by one conditional UPDATE, so of two answers that race (Allow and
+		// Dismiss, or two Allows) one moves it and the other reads unblock_state. Allow writes its Bypass rule first, under the profile
+		// guard, and the loser's error rolls the whole transaction back with it; the status UPDATE must stay after the guard (lock order).
+		{Name: "unblock.answer", Kind: Ending, Wins: []string{"Tx.UnblockSetStatus"}},
 		{Name: "endpoint.delete", Kind: Ending, Wins: []string{"Tx.EndpointsDelete"}},
 		// The access list (spec 3.5, 5). max_authorized_ips counts the tenant's manual rows under the quota lock; a DDNS host is
 		// counted under its Endpoint's row; the last row of an Endpoint that requires authorized IPs is one statement that ends
@@ -228,6 +232,8 @@ func Bounds() []Bound {
 		{"MaxLogoBytes", "size of one uploaded logo, judged on the bytes in hand by assets.Normalize before anything is stored"},
 		{"MaxLogoSide", "width and height a logo header may name, judged on the bytes in hand by assets.Normalize before a pixel is decoded"},
 		{"MaxJPEGScans", "start-of-scan markers a logo JPEG may hold, counted on the bytes in hand by assets.Normalize before the decode"},
+		{"MaxNodeConfig", "size of one NodeConfig message the hub builds for one node, checked on the bytes in hand before the message is sent (hubctl.ConfigBuilder.Build); nothing shared that racing actors could spend"},
+		{"MaxNewUnblock", "most unread unblock requests one account holds (D31), the size of a list and not an amount that is owed or charged: the count and the INSERT are one statement but run under Read Committed with no lock (the hub role cannot take the quota lock), so requests in flight at the same moment can each pass the count; the excess is at most the requests the hub handles at once, which its per-Endpoint limit and the 90-day sweep keep small, and nobody is refused below the bound"},
 		{"maxProofMembers", "how many top-level members of one request body the proof reader looks at: in process, one request, nothing shared that racing actors could spend"},
 		{"MaxOTPUnitsFA", "length of one OTP template body in billed units, checked on the value in hand (sms.CheckBodyLength)"},
 		{"MaxOTPUnitsEN", "length of one OTP template body in billed units, checked on the value in hand (sms.CheckBodyLength)"},
@@ -322,6 +328,8 @@ func Bounds() []Bound {
 		{"counterMaxPage", "page size of the free DNS counters list; reads only"},
 		{"maxCursorSec", "range of a decoded cursor value of the counters list (the last second of the year 9999); checked on the value in hand"},
 		{"maxChain", "certificates read from one PEM (certcheck): checked on the value in hand; nothing shared that racing actors could spend"},
+		{"maxNodeConfigs", "exits one node holds (p4b-proxy 3.2 item 2, 64): every writer of a config takes the node's row first (lockedNode, NodeFormLock) and counts under it, and the trigger node_location_configs_limit counts again under the same lock when the row is written, so two racing writers are ordered and neither passes the limit on a stale count; the admin's own write, with no tenant request and no Won to return"},
+		{"maxNodeBytes", "fragment bytes one node holds (p4b-proxy 3.2 item 2, 2 MiB): counted under the node's row like maxNodeConfigs and again by the trigger node_location_configs_limit under the same lock, so racing writers are ordered; the admin's own write, with no tenant request and no Won to return"},
 		{"maxFile", "length of one install file the installer reads (nodeadmin), checked on the file in hand; nothing shared that racing actors could spend"},
 		// P6 S1: the limits of p6-catalog.md 14 that the catalogue packages read. Each is checked on a body, a registry or a bundle in
 		// hand, by one import or one build (a single staged catalog_versions row at a time), before anything is written, so no

@@ -6,13 +6,17 @@ import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {buttonVariants, Skeleton} from "@heroui/react";
+import {buttonVariants, Skeleton, Tabs} from "@heroui/react";
+import {useSearchParams} from "next/navigation";
 import {useTranslations} from "next-intl";
 
+import {urlWith} from "../../dialog/useUrlDialog.ts";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
+import {NodeLocationsTab} from "../xray/NodeLocationsTab.tsx";
+import {NodeProxyCard} from "../xray/NodeProxyCard.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
 import {NodeAddressesCard} from "./NodeAddressesCard.tsx";
 import {NodeFailover} from "./NodeFailover.tsx";
@@ -35,8 +39,16 @@ export function BackToNodes() {
   );
 }
 
+// The sections of the node page (p4b-proxy 14.1): `?tab=locations` is the exits of the node; anything else is the overview, the cards below.
+// A tab is the address, replaced and not pushed, so a link opens it and Back leaves the page.
+const NODE_TABS = ["overview", "locations"] as const;
+type NodeTab = (typeof NODE_TABS)[number];
+const tabOf = (value: string | null): NodeTab => (NODE_TABS as readonly string[]).includes(value ?? "") ? (value as NodeTab) : "overview";
+
 export function NodeDetailPage({id}: {id: string}) {
   const t = useTranslations("nodes");
+  const tab = tabOf(useSearchParams().get("tab"));
+  const selectTab = (next: NodeTab) => window.history.replaceState(null, "", urlWith(window.location.href, "tab", next === "overview" ? null : next));
   const format = useAppFormat();
   const node = useNode(id);
   const all = useNodes();
@@ -79,14 +91,32 @@ export function NodeDetailPage({id}: {id: string}) {
       <BackToNodes />
       <PageHeader icon="nodes" title={n.name} subtitle={t("nodes.slot", {slot: format.number(n.slot)})} />
       <RefreshFailed error={node.error} onRetry={() => node.refetch()} />
-      <div className="grid items-start gap-6 lg:grid-cols-2" data-testid="node-detail" data-node-status={n.status}>
-        <NodeSummary node={n} peerName={peerName} />
-        <NodeFailover node={n} pairs={pairList} nodes={nodeList} />
-        <NodeLifecycle node={n} peerName={peerName} others={nodeList} />
-        <NodeAddressesCard key={`addresses-${n.id}`} node={n} inGlobalPair={inGlobalPair} />
-        <NodeSettingsCard key={`settings-${n.id}`} node={n} />
-        {n.status === "revoked" ? <NodeReports nodeId={n.id} /> : null}
-      </div>
+      <Tabs selectedKey={tab} onSelectionChange={(key) => selectTab(key as NodeTab)} className="w-full">
+        <Tabs.ListContainer className="overflow-x-auto">
+          <Tabs.List aria-label={t("node.tabs.label")}>
+            {NODE_TABS.map((tabId) => (
+              <Tabs.Tab key={tabId} id={tabId}>
+                {t(`node.tabs.${tabId}`)}
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            ))}
+          </Tabs.List>
+        </Tabs.ListContainer>
+        <Tabs.Panel id="overview" className="pt-6">
+          <div className="grid items-start gap-6 lg:grid-cols-2" data-testid="node-detail" data-node-status={n.status}>
+            <NodeSummary node={n} peerName={peerName} />
+            <NodeFailover node={n} pairs={pairList} nodes={nodeList} />
+            <NodeLifecycle node={n} peerName={peerName} others={nodeList} />
+            <NodeAddressesCard key={`addresses-${n.id}`} node={n} inGlobalPair={inGlobalPair} />
+            <NodeSettingsCard key={`settings-${n.id}`} node={n} />
+            <NodeProxyCard node={n} />
+            {n.status === "revoked" ? <NodeReports nodeId={n.id} /> : null}
+          </div>
+        </Tabs.Panel>
+        <Tabs.Panel id="locations" className="pt-6">
+          <NodeLocationsTab node={n} />
+        </Tabs.Panel>
+      </Tabs>
     </>
   );
 }

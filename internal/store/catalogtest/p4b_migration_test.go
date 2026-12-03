@@ -366,7 +366,17 @@ func TestP4bBlockRoots(t *testing.T) {
 	if got := cnt("hub", nil, ""); got != "2" {
 		t.Errorf("the hub with no setting sees %s rows, want both", got)
 	}
-	for _, r := range []string{"worker", "compiler", "admin", "auth", "keytool"} {
+	// The worker reads and inserts as the tenant does (0112): a Duplicate or an Import adds the empty root of the account.
+	if got := cnt("worker", &a, ""); got != "1" {
+		t.Errorf("the worker under A's setting sees %s rows, want A's own", got)
+	}
+	if got := cnt("worker", &a, "WHERE tenant_id = '"+b+"'"); got != "0" {
+		t.Errorf("the worker under A's setting sees %s rows of tenant B", got)
+	}
+	if got := cnt("worker", nil, ""); got != "0" {
+		t.Errorf("the worker with no setting sees %s rows", got)
+	}
+	for _, r := range []string{"compiler", "admin", "auth", "keytool"} {
 		want(t, r+" reads the roots", h.seq(r, &a, `SELECT 1 FROM ctrlz.block_roots`), "42501")
 	}
 
@@ -379,6 +389,11 @@ func TestP4bBlockRoots(t *testing.T) {
 	want(t, "tenant A inserts a row with a certificate", h.seq("tenant", &a, `INSERT INTO ctrlz.block_roots (tenant_id, cert_der) VALUES ('`+a+`', '\x30')`), "42501")
 	want(t, "tenant A updates its row", h.seq("tenant", &a, `UPDATE ctrlz.block_roots SET cert_der = '\x30'`), "42501")
 	want(t, "tenant A deletes its row", h.seq("tenant", &a, `DELETE FROM ctrlz.block_roots`), "42501")
+	want(t, "the worker inserts the row of A under A's setting", h.seq("worker", &a, ins(a)), "")
+	want(t, "the worker inserts the row of B under A's setting", h.seq("worker", &a, ins(b)), "42501")
+	want(t, "the worker inserts a row with a certificate", h.seq("worker", &a, `INSERT INTO ctrlz.block_roots (tenant_id, cert_der) VALUES ('`+a+`', '\x30')`), "42501")
+	want(t, "the worker updates a row", h.seq("worker", &a, `UPDATE ctrlz.block_roots SET cert_der = '\x30'`), "42501")
+	want(t, "the worker deletes a row", h.seq("worker", &a, `DELETE FROM ctrlz.block_roots`), "42501")
 	want(t, "the hub inserts a row", h.seq("hub", nil, ins(a)), "42501")
 	want(t, "the hub deletes a row", h.seq("hub", nil, `DELETE FROM ctrlz.block_roots`), "42501")
 	// The seq calls above rolled back, so A's row is made again for real: the hub's cases need both tenants' rows.
@@ -483,6 +498,11 @@ func TestP4bUnblockRequests(t *testing.T) {
 	}
 	want(t, "the worker reads the name", h.seq("worker", &a, `SELECT qname FROM ctrlz.unblock_requests`), "42501")
 	want(t, "the worker deletes the old ones", h.seq("worker", &a, `DELETE FROM ctrlz.unblock_requests WHERE created_at < now() - interval '90 days'`), "")
+	// A system column has no ACL of its own, so a ctid read takes the table-level SELECT the worker lacks: the sweep cannot name its
+	// rows by ctid, and bounds its batch by age instead (store.qUnblockSweep, B7 red-3).
+	want(t, "the worker names rows by ctid", h.seq("worker", &a, `SELECT ctid FROM ctrlz.unblock_requests`), "42501")
+	want(t, "the worker runs the bounded sweep", h.seq("worker", &a, `DELETE FROM ctrlz.unblock_requests WHERE created_at < now() - interval '90 days'
+		AND created_at <= COALESCE((SELECT u.created_at FROM ctrlz.unblock_requests u WHERE u.created_at < now() - interval '90 days' ORDER BY u.created_at OFFSET 5 - 1 LIMIT 1), now() - interval '90 days')`), "")
 	// The tenant still reads and handles its own.
 	if got := cnt("tenant", &b, ""); got != "1" {
 		t.Errorf("tenant B sees %s rows, want its own", got)
@@ -509,19 +529,22 @@ func TestP4bAssets(t *testing.T) {
 	want(t, "A is full", h.seq("tenant", &a, many(a, 1, "image/png")), "23514")
 	want(t, "B inserts while A is full", h.seq("tenant", &b, many(b, 1, "image/png")), "")
 	want(t, "A deletes one and inserts one", h.seq("tenant", &a, `DELETE FROM ctrlz.tenant_assets WHERE id = (SELECT id FROM ctrlz.tenant_assets ORDER BY id DESC LIMIT 1)`, many(a, 1, "image/png")), "")
-	// The worker's sweep reads the id and the age of an asset and the logo a page names, never the bytes.
+	// The worker holds what the tenant holds on the page and its logo (0112: a Duplicate reads them, an Import writes them), and the
+	// 20-row limit still binds it. Under A the table is full, so an insert reaches the trigger: 23514 proves the privilege was passed.
 	for _, c := range []struct{ what, sql, code string }{
 		{"the worker reads the age of an asset", `SELECT id, created_at FROM ctrlz.tenant_assets WHERE created_at < now() - interval '1 day'`, ""},
-		{"the worker reads the bytes", `SELECT bytes FROM ctrlz.tenant_assets`, "42501"},
-		{"the worker reads the digest", `SELECT sha256 FROM ctrlz.tenant_assets`, "42501"},
+		{"the worker reads the bytes", `SELECT bytes FROM ctrlz.tenant_assets`, ""},
+		{"the worker reads the digest", `SELECT sha256 FROM ctrlz.tenant_assets`, ""},
 		{"the worker finds the assets no page names", `SELECT a.id FROM ctrlz.tenant_assets a WHERE a.created_at < now() - interval '1 day'
 			AND NOT EXISTS (SELECT 1 FROM ctrlz.block_pages p WHERE p.logo_asset_id = a.id)`, ""},
-		{"the worker reads the page text", `SELECT title FROM ctrlz.block_pages`, "42501"},
+		{"the worker reads the page text", `SELECT title FROM ctrlz.block_pages`, ""},
 		{"the worker deletes an asset", `DELETE FROM ctrlz.tenant_assets WHERE created_at < now() - interval '1 day'`, ""},
-		{"the worker inserts an asset", many(a, 1, "image/png"), "42501"},
+		{"the worker inserts an asset", many(a, 1, "image/png"), "23514"},
 	} {
 		want(t, c.what, h.seq("worker", &a, c.sql), c.code)
 	}
+	want(t, "the worker inserts an asset of its tenant", h.seq("worker", &b, many(b, 1, "image/png")), "")
+	want(t, "the worker inserts an asset of another tenant", h.seq("worker", &b, many(a, 1, "image/png")), "42501")
 	h.exec(many(b, 1, "image/png"))
 	// The sweep touches the rows of the tenant it is set to, and the page of the seed keeps its logo.
 	if got, code := h.texts("worker", &a, `SELECT count(*)::text FROM ctrlz.tenant_assets`); code != "" || got[0] != "20" {
@@ -635,5 +658,23 @@ func TestP4bNodeAlertClose(t *testing.T) {
 	}
 	if acl != "ctrlz_hub" {
 		t.Errorf("EXECUTE is held by %q, want the hub alone", acl)
+	}
+}
+
+// TestP4bLocationUseIndexes: the count behind GET /locations (13.1) reads each of the four target tables through a partial index that holds
+// the three columns it needs (B8 review round 2, B8-r2-1), so a poll costs the rows that target a location and not every tenant's rules. A
+// plain index on the whole table, or one that lacks the location column, would bring back the full scan on every poll.
+func TestP4bLocationUseIndexes(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	for _, c := range []struct{ table, index, cols, pred string }{
+		{"rules", "rules_location_use_idx", "(tenant_id, profile_id, target_location_id)", "target_kind = 'location'"},
+		{"rule_folders", "rule_folders_location_use_idx", "(tenant_id, profile_id, target_location_id)", "target_kind = 'location'"},
+		{"profile_services", "profile_services_location_use_idx", "(tenant_id, profile_id, target_location_id)", "target_kind = 'location'"},
+		{"profile_options", "profile_options_location_use_idx", "(tenant_id, profile_id, default_target_location_id)", "default_target_kind = 'location'"},
+	} {
+		def := h.oneText(`SELECT indexdef FROM pg_indexes WHERE schemaname = 'ctrlz' AND tablename = $1 AND indexname = $2`, c.table, c.index)
+		if !strings.Contains(def, c.cols) || !strings.Contains(def, "WHERE ("+c.pred) {
+			t.Errorf("%s: %q, want the columns %s and the predicate %s", c.index, def, c.cols, c.pred)
+		}
 	}
 }

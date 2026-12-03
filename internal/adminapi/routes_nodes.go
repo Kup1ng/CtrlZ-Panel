@@ -491,6 +491,9 @@ func nodeView(n store.NodeRow) gen.NodeView {
 		PairPeerId: n.PairPeer, PendingRequests: n.PendingRequests,
 	}
 	hubState(&v, n)
+	xi := parseXrayInfo(n.VersionInfo)
+	v.XrayVersion, v.ProxyListening, v.ProxyOpenConnections = nonEmpty(xi.version), xi.proxyListening, xi.proxyOpen
+	v.ProxyUnreachable = ptr(n.ProxyUnreachable)
 	return v
 }
 

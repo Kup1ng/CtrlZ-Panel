@@ -3,10 +3,13 @@ package profiles
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +20,7 @@ import (
 
 	shared "github.com/Kup1ng/CtrlZ-Shared/locations"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/assets"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -30,9 +34,12 @@ const (
 	// DocFormat and RulesFormat are the `format` members.
 	DocFormat   = "ctrlz-profile"
 	RulesFormat = "ctrlz-rules"
-	// DocVersion is the one version this build reads and writes. A later one comes with an upgrade function from every
-	// earlier one; block page content joins in P4b as version 2.
-	DocVersion = 1
+	// DocVersion is the version of a profile document this build writes. Version 2 adds block_page (P4b 10.5). A reader
+	// takes DocVersionV1 as well: a version-1 file is a version-2 file with no block page, so there is nothing to upgrade
+	// but the number. RulesDocVersion is the version of the rules document of spec 6.3, which P4b leaves as it was.
+	DocVersion      = 2
+	DocVersionV1    = 1
+	RulesDocVersion = 1
 	// DocFileBytes is the size of the file before base64 (spec 6.2): 4 MiB.
 	DocFileBytes = 4 << 20
 	// DocDepth is how deep a document may nest. The schema needs 6 (document, array, rule, target, location), so 8 leaves
@@ -151,6 +158,46 @@ type Document struct {
 	Folders  []DocFolder  `json:"folders"`
 	Rules    []DocRule    `json:"rules"`
 	Options  DocOptions   `json:"options"`
+	// BlockPage is the page of Branded (version 2). Nil when the profile has no page row.
+	BlockPage *DocBlockPage `json:"block_page,omitempty"`
+
+	// logo is the normalized PNG of BlockPage.Logo, made by PrepareLogo before the write's transaction opens.
+	logo assets.Logo
+}
+
+// PrepareLogo decodes the logo of the block page and writes it again as a PNG (assets.Normalize), which waits for one of the
+// two decode slots of the process: so a caller runs it BEFORE it opens the transaction of the write, and a document that has
+// no logo costs nothing. A logo that is not base64 or not an image is a field of the document, and the wait ends with ctx
+// (the error is then ctx's own).
+func (d *Document) PrepareLogo(ctx context.Context) error {
+	if d.BlockPage == nil || d.BlockPage.Logo == "" || d.BlockPage.AssetID != uuid.Nil {
+		return nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(d.BlockPage.Logo)
+	if err != nil {
+		return invalid(Field{"/block_page/logo", CodeInvalid})
+	}
+	l, err := assets.Normalize(ctx, raw)
+	switch {
+	case errors.Is(err, assets.ErrInvalid):
+		return invalid(Field{"/block_page/logo", CodeInvalid})
+	case err != nil:
+		return err
+	}
+	d.logo = l
+	return nil
+}
+
+// DocBlockPage is the block page of a profile as a document holds it. Logo is the base64 of a PNG, a JPEG or a WebP that
+// an import normalizes to PNG (assets.Normalize); an export writes the stored PNG. AssetID is not in the file: Duplicate
+// reads the page of its source with it, and the copy keeps the asset (10.5).
+type DocBlockPage struct {
+	Title       string    `json:"title,omitempty"`
+	Message     string    `json:"message,omitempty"`
+	UnblockMode string    `json:"unblock_mode"`
+	UnblockURL  string    `json:"unblock_url,omitempty"`
+	Logo        string    `json:"logo,omitempty"`
+	AssetID     uuid.UUID `json:"-"`
 }
 
 // RulesDocument is the file of Export Rules and Upload Folder (spec 6.3): rule items without a folder.
@@ -454,6 +501,30 @@ func (d Document) EncodeTo(w io.Writer) error {
 	e.raw("]")
 	e.field(&first, "options")
 	e.options(d.Options)
+	if bp := d.BlockPage; bp != nil {
+		e.field(&first, "block_page")
+		e.raw("{")
+		bf := true
+		if bp.Title != "" {
+			e.field(&bf, "title")
+			e.str(bp.Title)
+		}
+		if bp.Message != "" {
+			e.field(&bf, "message")
+			e.str(bp.Message)
+		}
+		e.field(&bf, "unblock_mode")
+		e.str(bp.UnblockMode)
+		if bp.UnblockURL != "" {
+			e.field(&bf, "unblock_url")
+			e.str(bp.UnblockURL)
+		}
+		if bp.Logo != "" {
+			e.field(&bf, "logo")
+			e.str(bp.Logo)
+		}
+		e.raw("}")
+	}
 	e.raw("}")
 	return e.b.Flush()
 }
@@ -468,7 +539,7 @@ func (d RulesDocument) Encode() []byte {
 // EncodeTo writes the canonical bytes of a rules document to w through a 64 KiB buffer.
 func (d RulesDocument) EncodeTo(w io.Writer) error {
 	e := enc{b: bufio.NewWriterSize(w, encBuffer)}
-	e.raw(`{"format":"` + RulesFormat + `","version":` + strconv.Itoa(DocVersion) + `,"rules":[`)
+	e.raw(`{"format":"` + RulesFormat + `","version":` + strconv.Itoa(RulesDocVersion) + `,"rules":[`)
 	for i, r := range d.Rules {
 		if i > 0 {
 			e.raw(",")
@@ -507,6 +578,7 @@ func documentMembers() map[string]struct{} {
 		"location", "country", "city", "label", "ipv4", "ipv6", "host",
 		"default_rule", "block_exfiltration", "rebind_protection", "disable_dnssec", "block_ttl", "redirect_ttl", "bypass_ttl",
 		"block_response", "ecs", "v4", "v6", "dns64", "cname_flattening", "safe_search", "restricted_youtube",
+		"block_page", "title", "message", "unblock_mode", "unblock_url", "logo",
 	} {
 		out[n] = struct{}{}
 	}
@@ -660,11 +732,15 @@ type Schema func(component string, raw []byte) ([]Field, error)
 // value. Every problem is a field; none echoes a value or a name from the file.
 func DecodeDocument(raw []byte, check Schema) (Document, error) {
 	var d Document
-	if err := decodeInto(raw, check, "ProfileDocument", DocFormat, &d); err != nil {
+	if err := decodeInto(raw, check, "ProfileDocument", DocFormat, []int{DocVersionV1, DocVersion}, &d); err != nil {
 		return Document{}, err
 	}
 	if d.Format != DocFormat {
 		return Document{}, invalid(Field{"/format", CodeFormatUnknown})
+	}
+	// A version-1 file has no member of version 2: the schema allows the member for both, so the version decides.
+	if d.Version == DocVersionV1 && d.BlockPage != nil {
+		return Document{}, invalid(Field{"/block_page", CodeUnknownMember})
 	}
 	return d, nil
 }
@@ -672,13 +748,13 @@ func DecodeDocument(raw []byte, check Schema) (Document, error) {
 // DecodeRulesDocument is DecodeDocument for the file of Upload Folder.
 func DecodeRulesDocument(raw []byte, check Schema) (RulesDocument, error) {
 	var d RulesDocument
-	if err := decodeInto(raw, check, "RulesDocument", RulesFormat, &d); err != nil {
+	if err := decodeInto(raw, check, "RulesDocument", RulesFormat, []int{RulesDocVersion}, &d); err != nil {
 		return RulesDocument{}, err
 	}
 	return d, nil
 }
 
-func decodeInto(raw []byte, check Schema, component, format string, dst any) error {
+func decodeInto(raw []byte, check Schema, component, format string, versions []int, dst any) error {
 	if len(raw) > DocFileBytes {
 		return invalid(Field{"", CodeTooLong})
 	}
@@ -704,7 +780,7 @@ func decodeInto(raw []byte, check Schema, component, format string, dst any) err
 		return invalid(Field{"/version", CodeRequired})
 	}
 	var v int
-	if json.Unmarshal(head.Version, &v) != nil || v != DocVersion {
+	if json.Unmarshal(head.Version, &v) != nil || !slices.Contains(versions, v) {
 		return invalid(Field{"/version", CodeVersionUnsupported})
 	}
 	if check != nil {

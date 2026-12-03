@@ -283,7 +283,12 @@
     "public_suffix": "It is a public suffix such as .ir, not a domain of yours.",
     "price_required": "Every gateway the route can use needs a price first, while a daily money cap is set.",
     "pending_confirmation": "Its new credentials wait for the owner's confirmation at the server console.",
-    "pending_exists": "A pair of credentials already waits at the server console, so this save was refused. Only the session that saved it holds the fingerprint that confirms it. If you did not just save it yourself, someone else may have: discard it at the console (ctrlz-admin sms discard), check the admin sessions, and then save yours again."
+    "pending_exists": "A pair of credentials already waits at the server console, so this save was refused. Only the session that saved it holds the fingerprint that confirms it. If you did not just save it yourself, someone else may have: discard it at the console (ctrlz-admin sms discard), check the admin sessions, and then save yours again.",
+    "outdated": "This node runs a build older than this change needs.",
+    "listed_twice": "The same value is given twice.",
+    "probe_count": "Give one or two addresses.",
+    "unknown_release": "This Xray release is not one this panel knows.",
+    "invalid_json": "This is not a JSON configuration."
   },
   "sms": {
     "alerts": {

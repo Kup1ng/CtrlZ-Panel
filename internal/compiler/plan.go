@@ -413,6 +413,9 @@ func build(v *View, c *chunk, now time.Time, major uint32) (*built, error) {
 		e.Class = commonv1.EntryClass_ENTRY_CLASS_POLICY
 	}
 	b := &built{entry: e, files: map[string]int{}}
+	// Which of the hashes the records bind are block pages: the stacks of the records say so, since a page is named by the merged
+	// options of a stack and a profile by its two hashes.
+	pages := pageSet(c.putE)
 
 	delta := map[string]int{}
 	for _, id := range c.delE {
@@ -438,13 +441,17 @@ func build(v *View, c *chunk, now time.Time, major uint32) (*built, error) {
 		size, compiled := c.blobs[h]
 		switch {
 		case bound > 0 && delta[h] > 0 && compiled && (bi == nil || bi.gcAfter != 0):
-			e.PutBlobs = append(e.PutBlobs, &policyv1.BlobRef{Hash: []byte(h), Size: uint64(size), Kind: policyv1.BlobKind_BLOB_KIND_PROFILE})
+			kind, akind := policyv1.BlobKind_BLOB_KIND_PROFILE, kindProfile
+			if pages[h] {
+				kind, akind = policyv1.BlobKind_BLOB_KIND_BLOCK_PAGE, kindBlockPage
+			}
+			e.PutBlobs = append(e.PutBlobs, &policyv1.BlobRef{Hash: []byte(h), Size: uint64(size), Kind: kind})
 			b.files[h] = size
 			first := v.Seq + 1
 			if bi != nil {
 				first = bi.firstSeq
 			}
-			b.put = append(b.put, artifactRow{Hash: []byte(h), Kind: kindProfile, Size: int64(size), StoreRef: hexOf([]byte(h)), FirstSeq: first})
+			b.put = append(b.put, artifactRow{Hash: []byte(h), Kind: akind, Size: int64(size), StoreRef: hexOf([]byte(h)), FirstSeq: first})
 		case bound == 0 && bi != nil && bi.gcAfter == 0:
 			e.DelBlobs = append(e.DelBlobs, []byte(h))
 			b.gc = append(b.gc, []byte(h))

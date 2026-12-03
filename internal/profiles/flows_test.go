@@ -249,7 +249,8 @@ func TestOptions(t *testing.T) {
 	}
 	fail("ttl zero", profiles.OptionsPatch{BlockTTL: ttl(0)}, "/block_ttl", "out_of_range")
 	fail("ttl too long", profiles.OptionsPatch{BypassTTL: ttl(86401)}, "/bypass_ttl", "out_of_range")
-	fail("branded", profiles.OptionsPatch{BlockResponse: &profiles.BlockResponse{Mode: "branded"}}, "/block_response/mode", "not_available")
+	// Branded is a mode since P4b (10.5) and takes no address: one given is refused.
+	fail("branded with an address", profiles.OptionsPatch{BlockResponse: &profiles.BlockResponse{Mode: "branded", V4: "203.0.113.9"}}, "/block_response", "invalid")
 	fail("custom with none", profiles.OptionsPatch{BlockResponse: &profiles.BlockResponse{Mode: "custom"}}, "/block_response/v4", "required")
 	fail("custom v4 in v6", profiles.OptionsPatch{BlockResponse: &profiles.BlockResponse{Mode: "custom", V6: "192.0.2.1"}}, "/block_response/v6", "invalid")
 	fail("ecs host bits", profiles.OptionsPatch{ECS: &profiles.ECS{Mode: "custom", V4: "198.51.100.7/24"}}, "/ecs/v4", "invalid")

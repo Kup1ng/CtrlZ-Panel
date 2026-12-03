@@ -170,8 +170,8 @@ export function subnetProblem(value: string, family: 4 | 6): SubnetProblem | nul
 
 export const BLOCK_MODES = ["zero", "nxdomain", "refused", "custom", "branded"] as const;
 export type BlockMode = (typeof BLOCK_MODES)[number];
-/** Branded is shown as coming later and refused by the API until P4b (open question 9). */
-export const BLOCK_MODES_AVAILABLE = ["zero", "nxdomain", "refused", "custom"] as const satisfies readonly BlockMode[];
+/** Every mode can be chosen: Branded, which was refused until P4b (open question 9), makes the profile's block page. */
+export const BLOCK_MODES_AVAILABLE = BLOCK_MODES;
 
 export type CustomDraft = {v4: string; v6: string};
 export type CustomProblems = {v4?: AddressProblem; v6?: AddressProblem; needOne?: true};

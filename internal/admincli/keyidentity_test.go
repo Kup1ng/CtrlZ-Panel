@@ -546,9 +546,10 @@ func rowGenSecrets(t *testing.T) {
 }
 
 // trustSecretNames are the files gen-secrets makes with openssl for the panel-node trust (P4 3.3), beside the
-// passwords: no key of the kek_ family, so a host without kek_root still gets them.
+// passwords: no key of the kek_ family, so a host without kek_root still gets them. block_root_key (p4b-proxy 10.3) is 32 bytes
+// of openssl rand and belongs here for the same reason.
 var trustSecretNames = []string{"policy_key", "policy_key_pub", "node_ca_key", "node_ca_pem", "hub_tls_key", "zone_ca_key",
-	"wildcard_intake_key", "wildcard_intake_pub", "web_intake_key", "web_intake_pub", "spool_key"}
+	"wildcard_intake_key", "wildcard_intake_pub", "web_intake_key", "web_intake_pub", "spool_key", "block_root_key"}
 
 func changedNames(a, b map[string]string) []string {
 	var out []string

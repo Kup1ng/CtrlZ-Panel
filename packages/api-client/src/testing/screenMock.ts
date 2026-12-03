@@ -102,6 +102,11 @@ export type ScreenState = {
   resolver: ResolverView;
   tokens: ApiToken[];
   feedback: {kind: string; body: string}[];
+  /** The block page of each profile that has one (P4b 13.2): absent is the default page. */
+  blockPages: Map<string, P["BlockPage"]>;
+  /** False answers 409 `not_ready` for the root certificate, as the first seconds after the first page do. */
+  rootReady: boolean;
+  unblock: P["UnblockRequest"][];
   nextId: number;
 };
 
@@ -151,12 +156,30 @@ export function createScreenState(options: ScreenOptions = {}): ScreenState {
     resolver: options.resolverNotReady ? resolverViewNotReady() : resolverViewFixture(),
     tokens: apiTokensFixture(),
     feedback: [],
+    blockPages: new Map(),
+    rootReady: true,
+    unblock: unblockFixture(profiles[0]?.id, endpoints[0]?.id),
     nextId: 1000,
   };
   return state;
 }
 
 // ---- small helpers ----
+
+/** Three requests of the first profile: a new one, one already read, and one handled. Empty for a tenant with no profile or Endpoint. */
+function unblockFixture(profile: string | undefined, endpoint: string | undefined): P["UnblockRequest"][] {
+  if (!profile || !endpoint) return [];
+  const row = (n: number, qname: string, status: P["UnblockRequest"]["status"], message?: string): P["UnblockRequest"] => ({
+    id: uid("ub", n),
+    profile_id: profile,
+    endpoint_id: endpoint,
+    qname,
+    status,
+    ...(message ? {message} : {}),
+    created_at: `2026-12-0${4 - n}T08:00:00Z`,
+  });
+  return [row(1, "news.example", "new", "I need this site for work."), row(2, "video.example", "read"), row(3, "shop.example", "handled")];
+}
 
 const ok = (body: unknown, status = 200): MockReply => ({status, body});
 const none: MockReply = {status: 204};
@@ -725,13 +748,59 @@ export function screenHandlers(state: ScreenState): Record<MockKey, MockHandler>
     "PATCH /profiles/{id}/options": (c) =>
       guarded(c, (p) => {
         const b = bodyOf<Options & {clear?: string[]}>(c);
-        if (b.block_response?.mode === "branded") return err(422, "validation_failed", [{name: "/block_response/mode", code: "not_available"}]);
+        // Choosing Branded makes the default page row, and leaves an existing one as it is (P4b 10.5).
+        if (b.block_response?.mode === "branded" && !state.blockPages.has(p.id)) state.blockPages.set(p.id, {unblock_mode: "none"});
         if (b.default_rule?.action === "redirect" && state.locations.length === 0 && b.default_rule.target?.kind === "auto") return err(422, "validation_failed", [{name: "/default_rule/target", code: "no_shared_destination"}]);
         const next = cleared(state.options.get(p.id) ?? {default_location_unavailable: false}, b);
         state.options.set(p.id, next);
         touch(p);
         return ok(next);
       }),
+
+    // ---- the branded block page (P4b 13.2) ----
+    "GET /profiles/{id}/block-page": (c) => (profile(c) ? ok(state.blockPages.get(idAt(c, 2)) ?? {unblock_mode: "none"}) : notFound),
+    "PUT /profiles/{id}/block-page": (c) =>
+      guarded(c, (p) => {
+        const b = bodyOf<P["BlockPageWrite"]>(c);
+        if (b.unblock_mode === "custom" && !b.unblock_url) return err(422, "validation_failed", [{name: "/unblock_url", code: "required"}]);
+        if (b.unblock_mode !== "custom" && b.unblock_url) return err(422, "validation_failed", [{name: "/unblock_url", code: "invalid"}]);
+        const next: P["BlockPage"] = {...b, updated_at: new Date().toISOString()};
+        state.blockPages.set(p.id, next);
+        touch(p);
+        return ok(next);
+      }),
+    "POST /assets": (c) => {
+      if (!bodyOf<{data?: string}>(c).data) return err(422, "asset_invalid");
+      return ok({id: uid("as", ++state.nextId), size: 2048}, 201);
+    },
+    "GET /block-page/certificate": () =>
+      state.rootReady
+        ? ok({fingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", not_before: "2026-11-30T00:00:00Z", not_after: "2036-11-30T00:00:00Z"})
+        : err(409, "not_ready"),
+    "GET /unblock-requests": (c) => {
+      const status = c.query.get("status");
+      const rows = state.unblock.filter((r) => (status ? r.status === status : r.status === "new" || r.status === "read"));
+      return ok({...page(c, rows, 50), new_count: state.unblock.filter((r) => r.status === "new").length});
+    },
+    "PATCH /unblock-requests/{id}": (c) => {
+      const row = state.unblock.find((r) => r.id === idAt(c, 2));
+      if (!row) return notFound;
+      const to = bodyOf<{status: "read" | "dismissed"}>(c).status;
+      if (row.status === "handled" || (to === "read" && row.status === "dismissed")) return err(409, "unblock_state");
+      const next = {...row, status: to};
+      state.unblock = state.unblock.map((r) => (r === row ? next : r));
+      return ok(next);
+    },
+    "POST /unblock-requests/{id}:allow": (c) => {
+      const row = state.unblock.find((r) => r.id === idAt(c, 2));
+      if (!row) return notFound;
+      if (row.status === "handled" || row.status === "dismissed") return err(409, "unblock_state");
+      const p = state.profiles.find((x) => x.id === row.profile_id);
+      if (p?.locked) return err(423, "profile_locked");
+      state.unblock = state.unblock.map((r) => (r === row ? {...r, status: "handled"} : r));
+      const now = new Date().toISOString();
+      return ok({id: uid("ru", ++state.nextId), pattern: row.qname, key: row.qname, match_kind: "domain", negated: false, action: "bypass", enabled: true, location_unavailable: false, iranian_bypass: false, created_at: now, updated_at: now});
+    },
 
     // ---- jobs ----
     "GET /jobs/active": () => ok({...(state.job && (state.job.state === "queued" || state.job.state === "running") ? {job: state.job} : {})}),

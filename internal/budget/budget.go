@@ -361,6 +361,12 @@ func All() []Bucket {
 		{Layer: RateClass, Service: Tenant, Name: "public-link", Source: Proof, Parts: []Part{PartLink}, Limits: perMin(30)},
 		{Layer: RateClass, Service: Tenant, Name: "link-write", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(60)},
 		{Layer: RateClass, Service: Tenant, Name: "link-create", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 200, Per: d24}}, FailClosed: true},
+		// The block page (P4b 13.2). `page-write` is built as `link-write` with `link-create`: PUT /profiles/{id}/block-page is a session
+		// class of 60 a minute, and `page-create` is the tenant's day budget of 200 writes, closed for the same reason link-create is. A page
+		// write reaches the hub as a new profile blob and a new page blob on every node of the pair, so the day budget bounds that
+		// fan-out whatever the number of the tenant's sessions (D31).
+		{Layer: RateClass, Service: Tenant, Name: "page-write", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(60)},
+		{Layer: RateClass, Service: Tenant, Name: "page-create", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 200, Per: d24}}, FailClosed: true},
 		// API tokens (P3 6.2, 6.3, 9.1). A bearer value whose tag and expiry check names its row, and that id is the key of the three
 		// classes the pipeline charges before any lookup: the class of the operation (token-read or token-write), then token-miss, which
 		// is given back for a token that proves live, so a holder of dead values spends only what each value's own row allows and never

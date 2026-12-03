@@ -1,6 +1,8 @@
 package endpoints
 
 import (
+	"slices"
+
 	"github.com/google/uuid"
 
 	shared "github.com/Kup1ng/CtrlZ-Shared/locations"
@@ -25,6 +27,7 @@ type destinations struct {
 	have   bool
 	watch  map[uuid.UUID]watched
 	member map[uuid.UUID]string
+	moved  []uuid.UUID
 }
 
 type watched struct {
@@ -42,7 +45,15 @@ func (e *Env) watchProfiles(tx store.Tx, profiles []uuid.UUID, member map[uuid.U
 			return nil, err
 		}
 		if len(locs) == 0 {
-			continue
+			// A profile with an Auto or Random target loses no named destination, but its flags follow the set, so it is watched
+			// for the recomputation that check queues (6.3).
+			holds, err := tx.ProfileHoldsLocationTarget(p)
+			if err != nil {
+				return nil, err
+			}
+			if !holds {
+				continue
+			}
 		}
 		if err := d.load(); err != nil {
 			return nil, err
@@ -82,11 +93,15 @@ func (d *destinations) load() error {
 // check runs after the write. confirm is the request's confirm_destinations.
 func (d *destinations) check(confirm bool) error {
 	var fs []Field
+	var moved []uuid.UUID
 	for _, p := range sortedKeys(d.watch) {
 		w := d.watch[p]
 		after, err := locations.Allowed(d.tx, d.snap, p)
 		if err != nil {
 			return err
+		}
+		if !slices.Equal(w.before, after) {
+			moved = append(moved, p)
 		}
 		for _, k := range w.targets {
 			if locations.Contains(w.before, k) && !locations.Contains(after, k) {
@@ -102,8 +117,14 @@ func (d *destinations) check(confirm bool) error {
 	if len(fs) > 0 && !confirm {
 		return &Error{Kind: KindDestinationsLost, Fields: fs}
 	}
+	d.moved = moved
 	return nil
 }
+
+// queue asks the worker to recompute the flags of the profiles whose set moved with this write (a role gained or lost, 6.3). It
+// runs in the transaction of the write, so a write that rolls back queues nothing, and it runs last: job_outbox ranks after
+// policy_outbox, so a MarkDirty after it would be refused (internal/lockrank).
+func (d *destinations) queue() error { return d.tx.LocationFlagsQueue(d.moved) }
 
 func sortedKeys[V any](m map[uuid.UUID]V) []uuid.UUID {
 	out := make([]uuid.UUID, 0, len(m))

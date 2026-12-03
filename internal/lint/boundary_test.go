@@ -80,7 +80,7 @@ func proseField(at string) bool {
 		return true
 	}
 	switch fieldName(at) {
-	case "name", "name_fa", "comment", "message", "lock_message", "alias", "group_name", "names[]", "excluded_ssids[]":
+	case "name", "name_fa", "comment", "message", "title", "lock_message", "alias", "group_name", "names[]", "excluded_ssids[]":
 		return p2Location(at)
 	}
 	return false
@@ -99,7 +99,25 @@ func p2Schemas() map[string]bool {
 		// The Apple profile request (P3 spec 7.3): an SSID may hold U+200C, as RULES 9 allows, and the share view shows the Endpoint's name.
 		"AppleProfileRequest": true, "ShareAppleParams": true, "ShareView": true,
 		// The name of an API token (P3 spec 3.8, 6.4): the same exception.
-		"ApiToken": true, "ApiTokenCreate": true, "ApiTokenPatch": true, "ApiTokenCreated": true, "ApiTokenList": true}
+		"ApiToken": true, "ApiTokenCreate": true, "ApiTokenPatch": true, "ApiTokenCreated": true, "ApiTokenList": true,
+		// The branded block page (P4b 10.5, 13.2): a title and a message are Persian prose, as a profile's comment is, and the page of a
+		// document holds the same two.
+		"BlockPage": true, "BlockPageWrite": true, "DocBlockPage": true, "UnblockRequest": true, "UnblockPage": true}
+}
+
+// blockPageMessage says the path is the message of the block page of a profile or of a visitor's unblock request: the second textarea of
+// the product (P4b 10.4, 10.5). The block page keeps line breaks and tabs, as the feedback body does, on the same pattern.
+func blockPageMessage(at string) bool {
+	rest, ok := strings.CutPrefix(at, "components.schemas.")
+	if !ok || fieldName(at) != "message" {
+		return false
+	}
+	name, _, _ := strings.Cut(rest, ".")
+	switch name {
+	case "BlockPage", "BlockPageWrite", "DocBlockPage", "UnblockRequest", "UnblockPage":
+		return true
+	}
+	return false
 }
 
 // p2Location says the path of the schema (at) is below an operation of /profiles or one of the components above.
@@ -182,8 +200,25 @@ func pasteField(at, pattern string) bool { return codeField(at) && pastePattern(
 // p3-D6-r2-1), on httpx.MultilinePattern and no other. The pattern lets line breaks, a tab and the direction marks through
 // (httpx.MultilineMark) and the lint holds that every other probe is still refused there. A body of another request, or this one
 // on another pattern, gets no exemption.
+//
+// The second place is the Xray text of the admin routes (p4b-proxy 7.3, 13.1): a pasted configuration, a list of share links and a
+// fragment are several lines, so the request fields `text` and `fragment` of the Xray schemas (and the revealed `fragment` of the answer)
+// take the same pattern. The name of the schema holds "xray" and the pattern is the one text, so a field of another request gets nothing.
 func multilineField(at, pattern string) bool {
-	return fieldName(at) == "body" && strings.Contains(strings.ToLower(at), "feedback") && pattern == httpx.MultilinePattern
+	if pattern != httpx.MultilinePattern {
+		return false
+	}
+	low := strings.ToLower(at)
+	if blockPageMessage(at) {
+		return true
+	}
+	switch fieldName(at) {
+	case "body":
+		return strings.Contains(low, "feedback")
+	case "text", "fragment", "preview":
+		return strings.Contains(low, "xray")
+	}
+	return false
 }
 
 // checkBounds returns one finding per unbounded schema of the document.
@@ -313,6 +348,7 @@ var mayBeEmpty = map[string]string{
 	"current_password":   "a password is any text; an empty one is a wrong password and answers like one",
 	"new_password":       "any text reaches the strength gate, whose length rules refuse an empty or blank one with 422 before anything is stored",
 	"q":                  "an empty search is the unfiltered list",
+	"note":               "the note on an Xray config is a remark of the admin, and no remark is the same as an empty one (p4b-proxy 7.3)",
 	"userHandle":         "an authenticator that holds no user handle sends it empty, which is the same as absent (the field is nullable); a login with none is a discoverable one and the handle is not a key anything is looked up by (tenant-r18-3)",
 	"publicKey":          "the public key a registration carries is nullable, and an empty value is the same as absent: the library reads the key from the attestation (tenant-r18-3)",
 	"cost_per_message":   "an empty string clears the price (documented on the field)",

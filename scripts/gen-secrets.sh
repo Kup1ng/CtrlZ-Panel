@@ -210,6 +210,17 @@ gen_pub wildcard_intake_pub wildcard_intake_key
 gen_key web_intake_key -algorithm X25519
 gen_pub web_intake_pub web_intake_key
 gen_key spool_key -algorithm X25519
+# block_root_key (p4b-proxy 3.3, 10.3): 32 random bytes, hub only. The key of each account's block page root is derived from it, so a
+# file replaced is a rotation: every root is issued again and the users install the new one. Never overwritten.
+if [ ! -e "$dir/block_root_key" ]; then
+  if ! openssl rand 32 > "$dir/block_root_key" 2>/dev/null || [ "$(wc -c < "$dir/block_root_key" | tr -d ' ')" != 32 ]; then
+    rm -f "$dir/block_root_key"
+    echo "secrets: could not generate block_root_key" >&2
+    exit 1
+  fi
+  chmod 0444 "$dir/block_root_key"
+  made=$((made + 1))
+fi
 # The node CA certificate: public, self-signed, a CA that signs leaves only (pathlen 0).
 ca_basic="basicConstraints=critical,CA:TRUE,pathlen:0"
 ca_usage="keyUsage=critical,keyCertSign,cRLSign"

@@ -124,6 +124,9 @@ func (e *Env) SetSchedule(ctx context.Context, st *store.Store, tenant uuid.UUID
 				return err
 			}
 		}
+		if err := d.queue(); err != nil {
+			return err
+		}
 		out = Schedule{Timezone: in.Timezone, Windows: rows}
 		return nil
 	})

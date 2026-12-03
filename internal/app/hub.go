@@ -42,9 +42,13 @@ type HubConfig struct {
 	PublicDir, BundlesDir        string
 	PolicyKeyFile, ArtifactsDir  string
 	WildcardKeyFile              string
+	// BlockRootKeyFile is optional: the 32 bytes every account's block page root is derived from (p4b-proxy 10.3). A hub without it
+	// runs with no block page certificates, and every node is told an empty epoch.
+	BlockRootKeyFile             string
 	NTSDir                       string // optional
 	nodeCAKey, tlsKey, zoneCAKey secret.Bytes
 	policyKey, wildcardKey       secret.Bytes
+	blockRootKey                 secret.Bytes
 }
 
 // Enabled says whether the node port is on.
@@ -55,7 +59,7 @@ const defaultHubListen = "0.0.0.0:9443"
 func loadHubConfig(role Role, getenv Getenv, c *Config) error {
 	names := []string{"CTRLZ_HUB_HOST", "CTRLZ_HUB_LISTEN", "CTRLZ_NODE_CA_KEY_FILE", "CTRLZ_NODE_CA_PEM_FILE", "CTRLZ_HUB_TLS_KEY_FILE",
 		"CTRLZ_ZONE_CA_KEY_FILE", "CTRLZ_HUB_PUBLIC_DIR", "CTRLZ_BUNDLES_DIR", "CTRLZ_POLICY_KEY_FILE", "CTRLZ_HUB_ARTIFACTS_DIR",
-		"CTRLZ_WILDCARD_INTAKE_KEY_FILE", "CTRLZ_HUB_NTS_DIR"}
+		"CTRLZ_WILDCARD_INTAKE_KEY_FILE", "CTRLZ_HUB_NTS_DIR", "CTRLZ_BLOCK_ROOT_KEY_FILE"}
 	// The admin has its own, smaller set (loadInstallConfig): the host and the two read-only volumes of the
 	// install command, and none of the hub's keys.
 	if role == RoleAdmin {
@@ -85,6 +89,7 @@ func loadHubConfig(role Role, getenv Getenv, c *Config) error {
 	h.PolicyKeyFile, h.ArtifactsDir = getenv("CTRLZ_POLICY_KEY_FILE"), getenv("CTRLZ_HUB_ARTIFACTS_DIR")
 	h.WildcardKeyFile = getenv("CTRLZ_WILDCARD_INTAKE_KEY_FILE")
 	h.NTSDir = getenv("CTRLZ_HUB_NTS_DIR")
+	h.BlockRootKeyFile = getenv("CTRLZ_BLOCK_ROOT_KEY_FILE")
 	for n, v := range map[string]string{"CTRLZ_NODE_CA_KEY_FILE": h.NodeCAKeyFile, "CTRLZ_NODE_CA_PEM_FILE": h.NodeCAPEMFile, "CTRLZ_HUB_TLS_KEY_FILE": h.TLSKeyFile,
 		"CTRLZ_ZONE_CA_KEY_FILE": h.ZoneCAKeyFile, "CTRLZ_HUB_PUBLIC_DIR": h.PublicDir, "CTRLZ_BUNDLES_DIR": h.BundlesDir,
 		"CTRLZ_POLICY_KEY_FILE": h.PolicyKeyFile, "CTRLZ_HUB_ARTIFACTS_DIR": h.ArtifactsDir, "CTRLZ_WILDCARD_INTAKE_KEY_FILE": h.WildcardKeyFile} {
@@ -114,6 +119,11 @@ func loadHubConfig(role Role, getenv Getenv, c *Config) error {
 	// not open the key would serve the private CA's leaf for a zone the admin told its tenants needs no reinstall.
 	if h.wildcardKey, err = secret.BytesFromFile(h.WildcardKeyFile); err != nil {
 		return err
+	}
+	if h.BlockRootKeyFile != "" {
+		if h.blockRootKey, err = secret.BytesFromFile(h.BlockRootKeyFile); err != nil {
+			return err
+		}
 	}
 	c.Hub = h
 	return nil
@@ -181,7 +191,7 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 		Stores: pools.Stores(), Now: appclock.Now, Log: log,
 		NodeCAKeyPEM: cfg.Hub.nodeCAKey.Reveal(), NodeCAPEM: caPEM, HubKeyPEM: cfg.Hub.tlsKey.Reveal(), ZoneKeyPEM: cfg.Hub.zoneCAKey.Reveal(),
 		HubHost: cfg.Hub.Host, PublicDir: cfg.Hub.PublicDir, BundlesDir: cfg.Hub.BundlesDir, NTSDir: cfg.Hub.NTSDir,
-		PolicyKeyPEM: cfg.Hub.policyKey.Reveal(), WildcardKeyPEM: cfg.Hub.wildcardKey.Reveal(), ArtifactsDir: cfg.Hub.ArtifactsDir,
+		PolicyKeyPEM: cfg.Hub.policyKey.Reveal(), WildcardKeyPEM: cfg.Hub.wildcardKey.Reveal(), BlockRootKey: cfg.Hub.blockRootKey.Reveal(), ArtifactsDir: cfg.Hub.ArtifactsDir,
 	}
 	if cfg.Env == EnvProduction {
 		deps.DenyRootKeys = hub.LabRootKeyIDs()

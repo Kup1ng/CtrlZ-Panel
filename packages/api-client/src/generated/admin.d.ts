@@ -1154,6 +1154,218 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
+         * @description A row per location ever made, never deleted. Per node: how many configs and how many enabled ones it holds, whether the
+         *     location is available there (an enabled config exists), and the health and latency the node reported for it. `pairs`
+         *     says for each pair whether both of its nodes have the location available, and which node lacks it when not. No fragment,
+         *     no address of an exit.
+         */
+        get: operations["listLocations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{id}/xray-configs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Xray configs of a node, with their state (p4b-proxy 13.1)
+         * @description Each row carries the protocol, transport, security, server and port of its exit and what the node reported of it. No
+         *     read returns a fragment: `POST /xray-configs/{id}:reveal` is the one door. Errors: `not_found`.
+         */
+        get: operations["listNodeXrayConfigs"];
+        put?: never;
+        /**
+         * Add configs to a node, all or none (p4b-proxy 7.3, 13.1)
+         * @description Each fragment is checked with the allow-list of the release the node reports (the newest table while it reports none)
+         *     and stored in its normal form. A warning of the check is an unknown key: it passes only when its exact path is in
+         *     `accept_unknown`, and the paths are stored and audited (D11). A pasted configuration with parts left out needs
+         *     `accept_left_out`. Errors: `not_found`, `xray_rejected`, `xray_unknown_keys`, `xray_left_out`, `xray_config_limit`,
+         *     `tag_taken`, `location_invalid`, `node_state`, `totp_fresh_required`.
+         */
+        post: operations["createXrayConfigs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{id}/xray-configs:copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy configs to another node (p4b-proxy 7.3, 13.1)
+         * @description Makes rows on the other node with the same location, priority and fragment, and the tag with a suffix when it is
+         *     taken there, each checked against that node's release. The ids must be configs of the node in the path. Errors:
+         *     `not_found`, `xray_rejected`, `xray_unknown_keys`, `xray_config_limit`, `node_state`, `validation_failed`, `totp_fresh_required`.
+         */
+        post: operations["copyXrayConfigs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{id}/xray:fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
+         * @description Only a node that is active takes the request. The version must be a release this build has an allow-list for. The node
+         *     fetches the bundle and verifies it; the owner then runs the upgrade on the host. Errors: `not_found`, `node_state`,
+         *     `validation_failed`, `totp_fresh_required`.
+         */
+        post: operations["fetchXray"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/xray-configs:parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn a paste into candidate configs, writing nothing (p4b-proxy 7.3, 13.1)
+         * @description The text is share links (one a line, at most 100), a whole Xray configuration or one outbound object. Each candidate
+         *     carries its normal form, the diff against what was pasted, the warnings (unknown keys, each with the exact path to
+         *     accept) and the rejections. A line that could not be converted is in `errors` with its number. Fragments are in the
+         *     answer, so the route needs a fresh code like the reveal does. Errors: `not_found`, `xray_too_large`,
+         *     `validation_failed`, `totp_fresh_required`.
+         */
+        post: operations["parseXrayText"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/xray-configs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a config (p4b-proxy 13.1)
+         * @description With `fragment` absent the stored fragment, its `accepted_unknown` and its `schema_version` stay as they are, so the
+         *     priority and the switch change without the fragment being read by the page. `location_removed` is true when the change
+         *     took the location away from this node while its pair peer still has it. Errors: `not_found`, `xray_rejected`,
+         *     `xray_unknown_keys`, `xray_left_out`, `tag_taken`, `location_invalid`, `totp_fresh_required`.
+         */
+        put: operations["updateXrayConfig"];
+        post?: never;
+        /**
+         * Delete a config (p4b-proxy 13.1)
+         * @description 204, or 200 with `location_removed: true` when the delete took the location away from this node while its pair peer
+         *     still has it. Errors: `not_found`, `totp_fresh_required`.
+         */
+        delete: operations["deleteXrayConfig"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/xray-configs/{id}:reveal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
+         * @description Writes an audit row with ids only. Errors: `not_found`, `totp_fresh_required`.
+         */
+        post: operations["revealXrayConfig"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/xray/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The Xray releases this build knows, and each node's part in them (p4b-proxy 7.7, 13.1)
+         * @description Per node: the release installed, the newest fetched one, the fetch asked for, the last upgrade tried with its result,
+         *     and for each release the stored configs its allow-list refuses, so they are edited before an upgrade. The node's own
+         *     figures are as old as its last Heartbeat.
+         */
+        get: operations["listXrayReleases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/proxy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1) */
+        get: operations["getProxySettings"];
+        /**
+         * Change the grant width and the probe addresses (p4b-proxy 13.1)
+         * @description One or two probe addresses, `http`, each with a public host (a name, or a public IP address: not a private, loopback
+         *     or link-local one). Errors: `validation_failed`, `totp_fresh_required`.
+         */
+        put: operations["putProxySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1578,6 +1790,13 @@ export interface components {
             drain_state?: string;
             /** Format: date-time */
             drain_since?: string;
+            /** @description The Xray release the node's running slot reports (p4b-proxy 11), absent until the hub has written it. */
+            xray_version?: string;
+            /** @description Whether the proxy role listens on PROXY_IP 80 and 443 (Heartbeat.proxy). Absent until reported. */
+            proxy_listening?: boolean;
+            proxy_open_connections?: number;
+            /** @description An open alert proxy_unreachable names this node (p4b-proxy 9.2, 11). */
+            proxy_unreachable?: boolean;
         };
         NodePage: {
             items: components["schemas"]["NodeView"][];
@@ -1771,6 +1990,202 @@ export interface components {
             names: string[];
             /** Format: date-time */
             not_after: string;
+        };
+        /** @description A location by key (SC 10.1). Either a country with an optional city, or a label alone. */
+        XrayLocationKey: {
+            country_code?: string;
+            city?: string;
+            label?: string;
+        };
+        XrayLocation: {
+            /** Format: uuid */
+            id: string;
+            wire_id: number;
+            country_code?: string;
+            city?: string;
+            label?: string;
+        };
+        /** @description What a person needs to tell exits apart. Never a credential. */
+        XrayConfigSummary: {
+            protocol?: string;
+            network?: string;
+            security?: string;
+            server?: string;
+            port?: number;
+        };
+        XrayConfigState: {
+            /** @enum {string} */
+            state: "pending" | "applied" | "refused" | "last_good";
+            error?: string;
+            healthy?: boolean;
+            latency_ms?: number;
+            /** Format: date-time */
+            reported_at?: string;
+        };
+        XrayConfigView: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            node_id: string;
+            location: components["schemas"]["XrayLocation"];
+            tag: string;
+            priority: number;
+            enabled: boolean;
+            note: string;
+            schema_version: string;
+            accepted_unknown: string[];
+            summary: components["schemas"]["XrayConfigSummary"];
+            state: components["schemas"]["XrayConfigState"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        XrayConfigList: {
+            items: components["schemas"]["XrayConfigView"][];
+        };
+        XrayConfigRevealed: {
+            config: components["schemas"]["XrayConfigView"];
+            fragment: string;
+        };
+        XrayConfigWritten: {
+            config: components["schemas"]["XrayConfigView"];
+            location_removed: boolean;
+        };
+        XrayConfigDeleted: {
+            location_removed: boolean;
+        };
+        XrayConfigInput: {
+            location: components["schemas"]["XrayLocationKey"];
+            tag: string;
+            priority: number;
+            enabled: boolean;
+            note?: string;
+            fragment: string;
+            accept_unknown?: string[];
+            accept_left_out?: boolean;
+        };
+        XrayCreateRequest: {
+            configs: components["schemas"]["XrayConfigInput"][];
+        };
+        XrayConfigPut: {
+            location: components["schemas"]["XrayLocationKey"];
+            tag: string;
+            priority: number;
+            enabled: boolean;
+            note?: string;
+            fragment?: string;
+            accept_unknown?: string[];
+            accept_left_out?: boolean;
+        };
+        XrayCopyRequest: {
+            /** Format: uuid */
+            to_node_id: string;
+            ids: string[];
+        };
+        XrayParseRequest: {
+            /** Format: uuid */
+            node_id: string;
+            text: string;
+        };
+        XrayIssue: {
+            path: string;
+            msg: string;
+        };
+        XrayCandidate: {
+            /** @description The 1-based line of the link, 0 for a candidate of JSON. */
+            line: number;
+            note: string;
+            protocol: string;
+            /** @description The normal form: present only when nothing is refused and nothing waits for an accepted path. */
+            fragment?: string;
+            /** @description The normal form with the unknown keys still in it, for display only. Never store it. */
+            preview?: string;
+            diff: components["schemas"]["XrayIssue"][];
+            warnings: components["schemas"]["XrayIssue"][];
+            rejected: components["schemas"]["XrayIssue"][];
+            omitted: string[];
+        };
+        XrayLineError: {
+            line: number;
+            msg: string;
+        };
+        XrayParseResult: {
+            /** @description The release whose allow-list judged the candidates. */
+            release: string;
+            candidates: components["schemas"]["XrayCandidate"][];
+            errors: components["schemas"]["XrayLineError"][];
+            left_out: string[];
+        };
+        XrayFetchRequest: {
+            /** @example v26.11.9 */
+            version: string;
+        };
+        XrayFetchAccepted: {
+            /** Format: uuid */
+            node_id: string;
+            version: string;
+        };
+        XrayLocationNode: {
+            /** Format: uuid */
+            node_id: string;
+            configs: number;
+            enabled_configs: number;
+            available: boolean;
+            /** @description A node that shares a pair with this one has the location available: taking it from this node takes it from that pair, which is what the warning before a delete or a switch asks. */
+            pair_peer_has: boolean;
+            healthy?: boolean;
+            latency_ms?: number;
+            /** Format: date-time */
+            reported_at?: string;
+        };
+        XrayLocationPair: {
+            /** Format: uuid */
+            pair_id: string;
+            is_global: boolean;
+            shared: boolean;
+            /**
+             * Format: uuid
+             * @description A node of the pair that has no enabled config of the location: the reason it is not shared. Absent when both lack it.
+             */
+            missing_node_id?: string;
+        };
+        XrayLocationRow: {
+            location: components["schemas"]["XrayLocation"];
+            /** @description How many profiles of every tenant have a target that names this location. A number and nothing of any tenant: the page shows it before a change that would send those profiles to Bypass (6.3). */
+            profiles: number;
+            nodes: components["schemas"]["XrayLocationNode"][];
+            pairs: components["schemas"]["XrayLocationPair"][];
+        };
+        XrayLocationList: {
+            items: components["schemas"]["XrayLocationRow"][];
+        };
+        XrayNodeRefused: {
+            release: string;
+            config_ids: string[];
+        };
+        XrayNodeRelease: {
+            /** Format: uuid */
+            node_id: string;
+            name: string;
+            /** @enum {string} */
+            status: "pending" | "active" | "revoked";
+            installed?: string;
+            fetched?: string;
+            fetch_requested?: string;
+            upgrade_version?: string;
+            upgrade_ok?: boolean;
+            upgrade_failed_ids?: string[];
+            refused: components["schemas"]["XrayNodeRefused"][];
+        };
+        XrayReleases: {
+            releases: string[];
+            nodes: components["schemas"]["XrayNodeRelease"][];
+        };
+        ProxySettings: {
+            /** @enum {string} */
+            grant_width: "exact" | "prefix24" | "carrier";
+            probe_urls: string[];
         };
     };
     responses: {
@@ -3404,6 +3819,307 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listLocations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The locations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayLocationList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listNodeXrayConfigs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The configs, by location and tag. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayConfigList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createXrayConfigs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["XrayCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description The configs made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayConfigList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    copyXrayConfigs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["XrayCopyRequest"];
+            };
+        };
+        responses: {
+            /** @description The configs made on the other node. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayConfigList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    fetchXray: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["XrayFetchRequest"];
+            };
+        };
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayFetchAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    parseXrayText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["XrayParseRequest"];
+            };
+        };
+        responses: {
+            /** @description The candidates. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayParseResult"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateXrayConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["XrayConfigPut"];
+            };
+        };
+        responses: {
+            /** @description The config after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayConfigWritten"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteXrayConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted, and the location is gone from this node. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayConfigDeleted"];
+                };
+            };
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revealXrayConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["Empty"];
+            };
+        };
+        responses: {
+            /** @description The config and its fragment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayConfigRevealed"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listXrayReleases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The releases and the nodes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["XrayReleases"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getProxySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxySettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putProxySettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProxySettings"];
+            };
+        };
+        responses: {
+            /** @description The settings after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProxySettings"];
+                };
             };
             default: components["responses"]["Problem"];
         };

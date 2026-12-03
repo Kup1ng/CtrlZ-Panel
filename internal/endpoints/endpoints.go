@@ -164,6 +164,9 @@ func (e *Env) CreateTx(tx store.Tx, in CreateIn) ([]store.EndpointRow, error) {
 		if err := store.MarkDirty(tx, store.AggregateEndpointSet, tx.TenantID()); err != nil {
 			return err
 		}
+		if err := d.queue(); err != nil {
+			return err
+		}
 		// A new Endpoint has its claim link from the start (P3 4.6 Routes); one made before D82 has none until its owner makes one.
 		if e.ClaimLinks != nil {
 			for _, id := range ids {
@@ -431,6 +434,9 @@ func (e *Env) update(ctx context.Context, st *store.Store, tenant uuid.UUID, opt
 			if err := store.MarkDirty(tx, store.AggregateEndpointSet, tx.TenantID()); err != nil {
 				return err
 			}
+		}
+		if err := d.queue(); err != nil {
+			return err
 		}
 		out, err = tx.EndpointsGet(ids)
 		return err

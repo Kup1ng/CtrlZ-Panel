@@ -6,6 +6,7 @@ import {panelNav, type PanelNavLabels} from "./panelNav.ts";
 const labels: PanelNavLabels = {
   profiles: "Profiles",
   endpoints: "Endpoints",
+  unblock: "Unblock requests",
   analytics: "Analytics",
   statistics: "Statistics",
   activityLog: "Activity log",
@@ -28,8 +29,8 @@ describe("isCurrentPath", () => {
 describe("panelNav", () => {
   const nav = panelNav(labels);
 
-  it("has the four entries of WF: Profiles, Endpoints, Analytics, Preferences", () => {
-    expect(nav.map((i) => i.id)).toEqual(["profiles", "endpoints", "analytics", "preferences"]);
+  it("has the entries of WF: Profiles, Endpoints, then the unblock inbox of P4b, Analytics, Preferences", () => {
+    expect(nav.map((i) => i.id)).toEqual(["profiles", "endpoints", "unblock-requests", "analytics", "preferences"]);
   });
 
   it("puts Log out in Preferences as an action, never a link", () => {
@@ -47,6 +48,7 @@ describe("panelNav", () => {
     expect(flattenLinks(nav).map((l) => l.href)).toEqual([
       "/profiles",
       "/endpoints",
+      "/unblock-requests",
       "/analytics/statistics",
       "/analytics/activity-log",
       "/analytics/domain-test",

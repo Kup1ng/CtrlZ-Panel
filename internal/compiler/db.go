@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/locations"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -144,6 +145,15 @@ func (d *DB) Tenant(ctx context.Context, id uuid.UUID, compile func(in *TenantIn
 		if in.Maps, err = t.CompilerMaps(); err != nil {
 			return err
 		}
+		in.TenantID = id
+		// Read as the compiler role in the tenant's snapshot (the tables are global and the role holds SELECT on them), so a profile's
+		// set and the ids a rule names are one picture (6.2).
+		if in.Locs, err = (locations.Store{}).Snapshot(t); err != nil {
+			return err
+		}
+		if in.BlockPages, err = t.CompilerBlockPages(); err != nil {
+			return err
+		}
 		out = compile(in)
 		if out != nil {
 			// A read of rules that failed may have aborted the transaction; its error is the transaction's.
@@ -164,7 +174,10 @@ func (d *DB) Membership(ctx context.Context) (*Membership, error) {
 		if m.Pairs, err = g.CompilerPairs(); err != nil {
 			return err
 		}
-		m.Global, err = g.CompilerGlobalPair()
+		if m.Global, err = g.CompilerGlobalPair(); err != nil {
+			return err
+		}
+		m.Avail, err = g.CompilerAvailability()
 		return err
 	})
 	return m, err

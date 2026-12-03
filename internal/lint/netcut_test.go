@@ -342,6 +342,9 @@ var netCutAllowed = map[string]string{
 	"internal/geoip/lookup.go#covering":                          "looks one stored prefix of a row up in the DB-IP files and reads the network of the record that answers, to see whether it covers the whole prefix; the prefix is a row's (an authorized IP the tenant wrote), the answer is a country, a city and a network name for a page, and no bucket is keyed on it", "internal/geoip/lookup.go#normalize": "masks a stored prefix to the form the files are searched in (an IPv4-mapped prefix becomes its IPv4 prefix); the prefix is a row's and not a request's client address, and the result keys no bucket and is kept nowhere",
 	"internal/geoip/lookup.go#lookup": "hands the stored prefix of a row to normalize and covering, which read the record that covers it in the DB-IP files; the prefix is a row's and not a request's client address, and the answer (a country, a city, a network name) keys no bucket and is kept nowhere",
 
+	// The block page authority (P4b B7): the name constraint of an intermediate excludes every address, which is a mask of zero bits.
+	"internal/hub/hubblock/authority.go#(Authority).IssueIntermediate": "writes the X.509 name constraint of an intermediate that excludes every IPv4 and IPv6 address (a mask of zero bits, so the certificate can sign no address); it names no client address, keys no bucket and keeps nothing",
+
 	// The hub's node port (P4 W3): the limits of p4-nodes 5.1 and 5.7 count on a source network, which the budget registry
 	// does not model (a hub limiter is in-memory and bounds memory, not an abuse budget of a person), and the hub's
 	// own certificates carry addresses and masks. Each function is listed with what it does.
@@ -391,6 +394,8 @@ var netCutAllowed = map[string]string{
 	"internal/nodeadmin/addr.go#CheckAdvertised":                      "asks shared/netclass for the class of an operator's node address (public, private, reserved); infrastructure of the operator, never a client's",
 	"internal/nodeadmin/install.go#(Installer).Command":               "writes the four addresses of a new node into the install command the admin pastes on the host; infrastructure of the operator",
 	"internal/adminapi/routes_nodes.go#(Server).CreateNodeEnrollment": "hands the four addresses of a new node to the install command and reads the optional source address a token is bound to; infrastructure of the operator",
+	"internal/adminapi/routes_xray.go#locationRows":                   "orders the node rows of the admin's Locations page by slot, which sort.SliceStable takes as a slice the checker cannot follow; the rows are the operator's nodes and the code reads no address of them",
+	"internal/adminapi/xray_logic.go#probeURLOK":                      "asks shared/netclass whether a probe address the admin typed is public; the operator's own setting for what an exit is probed through, never a client's address",
 	"internal/adminapi/routes_nodes.go#addrText":                      "renders an optional address of a node row or an enrolment record for the admin API; infrastructure of the operator",
 	"internal/adminapi/routes_nodes.go#(Server).ListAddressesGivenUp": "reads back the old node addresses an audit row recorded and renders them for the admin; infrastructure of the operator",
 	"internal/nodeadmin/addr.go#embedsIPv4":                           "asks shared/netclass whether an operator's node address is one of the embedded-IPv4 forms; infrastructure of the operator, never a client's",

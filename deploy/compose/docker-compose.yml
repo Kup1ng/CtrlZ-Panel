@@ -392,6 +392,9 @@ services:
       # The private half of the wildcard intake key: the one key that opens an uploaded wildcard's private key, so the hub can
       # seal it again for each node (4.3). The admin holds the public half and cannot open what it stores (N8).
       CTRLZ_WILDCARD_INTAKE_KEY_FILE: /run/secrets/wildcard_intake_key
+      # The 32 random bytes every account's block page root is derived from (p4b-proxy 10.3). Hub only: no other service can make a
+      # root, and a new file is a rotation.
+      CTRLZ_BLOCK_ROOT_KEY_FILE: /run/secrets/block_root_key
       CTRLZ_HUB_ARTIFACTS_DIR: /var/lib/ctrlz/artifacts
       # The NTS leaf of the host's chrony (7.10): the hub writes it when it is missing or a third of its life is left, and raises
       # an alert to restart chrony. Chrony is a host service and Compose publishes nothing for it.
@@ -405,7 +408,7 @@ services:
     # secret's own name here.
     # clickhouse_ingest_password is the writer's (ClickHouse user ctrlz_ingest). spool_key_prev is the previous
     # log-sealing key of a rotation and empty when none is going on (P5 3.4, scripts/rotate-spool-key.sh).
-    secrets: [pg_hub_password, policy_key, node_ca_key, node_ca_pem, hub_tls_key, zone_ca_key, wildcard_intake_key, spool_key, clickhouse_ingest_password, spool_key_prev]
+    secrets: [pg_hub_password, policy_key, node_ca_key, node_ca_pem, hub_tls_key, zone_ca_key, wildcard_intake_key, block_root_key, spool_key, clickhouse_ingest_password, spool_key_prev]
     # The node port, on IPv4 and IPv6 from the hub_ingress network, whose IPv6 range keeps each client's own
     # address (the per-source limits of 5.1 count on it).
     ports:
@@ -1055,6 +1058,8 @@ secrets:
     file: ${CTRLZ_SECRETS_DIR:-../../secrets}/zone_ca_key
   wildcard_intake_key:
     file: ${CTRLZ_SECRETS_DIR:-../../secrets}/wildcard_intake_key
+  block_root_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/block_root_key
   wildcard_intake_pub:
     file: ${CTRLZ_SECRETS_DIR:-../../secrets}/wildcard_intake_pub
   web_intake_key:

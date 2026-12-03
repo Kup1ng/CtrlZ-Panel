@@ -64,6 +64,24 @@ func withP4Audit(t *testing.T, base specTable) specTable {
 	return out
 }
 
+// withP4bAudit adds the rows of the table audit-admin-p4b of the P4b spec (docs/specs/p4b-proxy.md 13.1) the same way: the events of the
+// Xray config and proxy settings routes are written beside their routes. The table has the columns of the AUTH one.
+func withP4bAudit(t *testing.T, base specTable) specTable {
+	t.Helper()
+	p4b, problems := markedTables(readSpecFile(t, "p4b-proxy.md"))
+	if len(problems) > 0 {
+		t.Fatal(strings.Join(problems, "\n"))
+	}
+	extra, ok := p4b["audit-admin-p4b"]
+	if !ok {
+		t.Fatal("the P4b spec has no table marked <!-- spec-fact: audit-admin-p4b -->")
+	}
+	out := base
+	out.rows = append(append([][]string(nil), base.rows...), extra.rows...)
+	out.lines = append(append([]int(nil), base.lines...), extra.lines...)
+	return out
+}
+
 // proseSections are the sections whose prose may not repeat a life of keyring.Uses.
 var proseSections = []string{"8.1", "8.2", "8.3", "8.4", "8.5"}
 
@@ -104,7 +122,7 @@ func TestSpecFactTables(t *testing.T) {
 		})
 	}
 	run("audit-tenant", compareAudit(tables["audit-tenant"], tenantAudit, false))
-	run("audit-admin", compareAudit(withP4Audit(t, tables["audit-admin"]), adminAudit, true))
+	run("audit-admin", compareAudit(withP4bAudit(t, withP4Audit(t, tables["audit-admin"])), adminAudit, true))
 	run("keyring-domains", compareDomains(tables["keyring-domains"], keyring.Domains()))
 	run("keyring-uses", compareUses(tables["keyring-uses"], keyring.Uses()))
 	run("keyring-prose", compareLifetimeProse(sections, keyring.Uses()))
@@ -129,6 +147,15 @@ func TestSpecFactTables(t *testing.T) {
 		t.Fatal("\n" + strings.Join(p3problems, "\n"))
 	}
 	run("routes-endpoints", compareEndpointRoutes(p3tables["routes-endpoints"], endpointRoutes(t)))
+	// The block page routes are compared against their own table in the P4b spec (docs/specs/p4b-proxy.md 13.2).
+	p4btables, p4bproblems := markedTables(readSpecFile(t, "p4b-proxy.md"))
+	if _, ok := p4btables["routes-block-page"]; !ok {
+		p4bproblems = append(p4bproblems, "the P4b spec has no table marked <!-- spec-fact: routes-block-page -->")
+	}
+	if len(p4bproblems) > 0 {
+		t.Fatal("\n" + strings.Join(p4bproblems, "\n"))
+	}
+	run("routes-block-page", compareRoutes(p4btables["routes-block-page"], blockPageRoutes(t)))
 	run("routes-admin", compareRoutes(tables["routes-admin"], adminRoutes(t)))
 	run("admin-fresh", compareFresh(tables["admin-fresh"], adminRoutes(t)))
 	ix := buildTestIndex(t)

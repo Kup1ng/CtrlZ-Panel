@@ -3,6 +3,7 @@ package periodic
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -91,6 +92,47 @@ func (r *Runner) Horizon(ctx context.Context) error {
 			}
 			return store.MarkDirty(tx, store.AggregateEndpointSet, tenant)
 		})
+	})
+	return unfinished(ctx, complete, err)
+}
+
+// UnblockKeep is how long an unblock request is kept, and AssetGrace how old an unnamed logo must be before the sweep takes it
+// (p4b-proxy 11).
+const (
+	UnblockKeep = 90 * 24 * time.Hour
+	AssetGrace  = 24 * time.Hour
+)
+
+// BlockSweep is the daily sweep of 11: the unblock requests older than 90 days, whatever their state, and the logos older than a day
+// that no block page names. Tenant by tenant, a bounded batch a transaction, so a tenant with a backlog meets the statement timeout on
+// one batch and not on the whole sweep.
+func (r *Runner) BlockSweep(ctx context.Context) error {
+	now := r.now()
+	_, complete, err := r.walkTenants(ctx, uuid.Nil, func(ctx context.Context, tenant uuid.UUID) error {
+		for _, w := range []struct {
+			del  func(store.Tx, time.Time, int) (int, error)
+			keep time.Duration
+			// raced: a foreign key violation is the expected outcome of a race, not a failure (logo sweep only).
+			raced bool
+		}{{store.Tx.UnblockSweep, UnblockKeep, false}, {store.Tx.AssetSweep, AssetGrace, true}} {
+			del, cutoff, raced := w.del, now.Add(-w.keep), w.raced
+			_, err := sweepbatch.Drain(ctx, sweepbatch.Plan{Size: r.batch, Max: 200}, func(ctx context.Context, size int) (n int, more bool, err error) {
+				err = r.db.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+					n, err = del(tx, cutoff, size)
+					return err
+				})
+				// A logo that a page save named after the sweep took its snapshot fails the foreign key (0109): the reference wins,
+				// the batch rolls back, and the next daily sweep no longer finds that logo a candidate.
+				if raced && errors.Is(err, store.ErrConstraint) {
+					return 0, false, nil
+				}
+				return n, n >= size, err
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	return unfinished(ctx, complete, err)
 }

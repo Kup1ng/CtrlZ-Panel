@@ -303,11 +303,12 @@ func TestRegistrationSettings(t *testing.T) {
 
 	// D82 has no unproven claim: ip_claims_active_proven refuses an active claim with no proof, and a change of the mode no longer touches claims
 	// (the migration released the old ones), so both counts are zero and the query still counts what it is asked.
-	var im struct{ Graced, SuspendedAtOnce int }
-	b.get("/settings/registration/impact?to=open").want(200, "").json(&struct {
-		Graced          *int `json:"graced"`
-		SuspendedAtOnce *int `json:"suspended_at_once"`
-	}{&im.Graced, &im.SuspendedAtOnce})
+	// The target carries its own json tags: a struct of pointers into another variable would be zeroed by json() and fill nothing.
+	var im struct {
+		Graced          int `json:"graced"`
+		SuspendedAtOnce int `json:"suspended_at_once"`
+	}
+	b.get("/settings/registration/impact?to=open").want(200, "").json(&im)
 	if want := r.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE state = 'active' AND proven_at IS NULL`); im.Graced != 0 || im.SuspendedAtOnce != 0 || want != 0 {
 		t.Fatalf("impact %+v with %d unproven active claims, want none", im, want)
 	}
@@ -359,12 +360,10 @@ func TestWebauthnSettings(t *testing.T) {
 
 	// The impact: the seeded credentials are on example.test.
 	var im struct {
-		Credentials, Users int
+		Credentials int `json:"credentials"`
+		Users       int `json:"users"`
 	}
-	b.get("/settings/webauthn/impact?rp_id=other.example.test").want(200, "").json(&struct {
-		Credentials *int `json:"credentials"`
-		Users       *int `json:"users"`
-	}{&im.Credentials, &im.Users})
+	b.get("/settings/webauthn/impact?rp_id=other.example.test").want(200, "").json(&im)
 	if im.Credentials != 2 || im.Users != 2 {
 		t.Fatalf("impact = %+v", im)
 	}

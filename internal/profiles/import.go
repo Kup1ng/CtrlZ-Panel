@@ -1,6 +1,8 @@
 package profiles
 
 import (
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	shared "github.com/Kup1ng/CtrlZ-Shared/locations"
 	"github.com/Kup1ng/CtrlZ-Shared/rules"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/assets"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/caps"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/locations"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -99,6 +102,23 @@ func (e *Env) ReadDocument(tx store.Tx, id uuid.UUID) (Document, error) {
 		return Document{}, err
 	}
 	d.Options = docOptions(o, key)
+	bp, ok, err := tx.BlockPage(id)
+	if err != nil {
+		return Document{}, err
+	}
+	if ok {
+		dbp := &DocBlockPage{Title: bp.Title, Message: bp.Message, UnblockMode: bp.UnblockMode, UnblockURL: bp.UnblockURL, AssetID: bp.LogoAssetID}
+		if bp.LogoAssetID != uuid.Nil {
+			png, found, err := tx.AssetBytes(bp.LogoAssetID)
+			if err != nil {
+				return Document{}, err
+			}
+			if found {
+				dbp.Logo = base64.StdEncoding.EncodeToString(png)
+			}
+		}
+		d.BlockPage = dbp
+	}
 	d.Canonical(func(ref string) uuid.UUID { u, _ := uuid.Parse(ref); return u })
 	return d, nil
 }
@@ -138,7 +158,7 @@ func (e *Env) ReadRulesDocument(tx store.Tx, profile, folder uuid.UUID) (RulesDo
 	if err != nil {
 		return RulesDocument{}, err
 	}
-	d := RulesDocument{Format: RulesFormat, Version: DocVersion, Rules: []DocRule{}}
+	d := RulesDocument{Format: RulesFormat, Version: RulesDocVersion, Rules: []DocRule{}}
 	for _, r := range rs {
 		dr := DocRule{Pattern: r.Key, Action: r.Action, Target: docTarget(r.Target, key), Enabled: optBool(r.Enabled), Comment: r.Comment}
 		if r.ExpiresAt != nil {
@@ -497,6 +517,27 @@ func (w *wtx) applyDocument(d Document) (int, error) {
 		optPatch = &patch
 	}
 
+	// Block page (version 2).
+	if bp := d.BlockPage; bp != nil {
+		fs = append(fs, prefixed("/block_page", checkBlockPage(BlockPageIn{Title: bp.Title, Message: bp.Message, UnblockMode: bp.UnblockMode, UnblockURL: bp.UnblockURL}))...)
+		switch {
+		case bp.AssetID != uuid.Nil:
+			// A duplicate keeps the asset of its source: it is the tenant's own row, or the source was gone.
+			ok, err := w.tx.AssetExists(bp.AssetID)
+			if err != nil {
+				return 0, err
+			}
+			if !ok {
+				fs = append(fs, Field{"/block_page/logo", CodeInvalid})
+			}
+		case bp.Logo != "" && d.logo.Empty():
+			// A document that carries a logo goes through PrepareLogo before its transaction opens (assets.Normalize
+			// decodes, and a transaction must not wait for a decode slot). Reaching here without it is a caller's bug and
+			// is refused rather than imported with no logo.
+			fs = append(fs, Field{"/block_page/logo", CodeInvalid})
+		}
+	}
+
 	if len(fs) > 0 {
 		return 0, invalid(fs...)
 	}
@@ -542,6 +583,24 @@ func (w *wtx) applyDocument(d Document) (int, error) {
 		return 0, err
 	}
 	flagged += of
+	if bp := d.BlockPage; bp != nil {
+		row := store.BlockPageRow{Title: bp.Title, Message: bp.Message, UnblockMode: bp.UnblockMode, UnblockURL: bp.UnblockURL, LogoAssetID: bp.AssetID}
+		if !d.logo.Empty() && bp.AssetID == uuid.Nil {
+			id, err := assets.Store(w.tx, d.logo)
+			switch {
+			case errors.Is(err, assets.ErrLimit):
+				return 0, invalid(Field{"/block_page/logo", CodeExceeded})
+			case errors.Is(err, assets.ErrInvalid):
+				return 0, invalid(Field{"/block_page/logo", CodeInvalid})
+			case err != nil:
+				return 0, err
+			}
+			row.LogoAssetID = id
+		}
+		if err := w.tx.BlockPageSet(w.pw, row); err != nil {
+			return 0, err
+		}
+	}
 	return flagged, nil
 }
 

@@ -98,7 +98,7 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_NODE_CA_KEY_FILE": composeEnvFile, "CTRLZ_NODE_CA_PEM_FILE": composeEnvFile, "CTRLZ_HUB_TLS_KEY_FILE": composeEnvFile,
 		"CTRLZ_ZONE_CA_KEY_FILE": composeEnvFile, "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/var/lib/ctrlz/bundles",
 		"CTRLZ_POLICY_KEY_FILE": composeEnvFile, "CTRLZ_HUB_ARTIFACTS_DIR": "/var/lib/ctrlz/artifacts",
-		"CTRLZ_WILDCARD_INTAKE_KEY_FILE": composeEnvFile, "CTRLZ_HUB_NTS_DIR": "/var/lib/ctrlz/nts",
+		"CTRLZ_WILDCARD_INTAKE_KEY_FILE": composeEnvFile, "CTRLZ_BLOCK_ROOT_KEY_FILE": composeEnvFile, "CTRLZ_HUB_NTS_DIR": "/var/lib/ctrlz/nts",
 		"GOMEMLIMIT": "${GOMEMLIMIT_HUB:-540MiB}",
 	},
 	"migrate": {"CTRLZ_DB_PASSWORD_FILE": composeEnvFile, "CTRLZ_D82_ACK_TENANTS": "${D82_ACK_TENANTS:-}"},

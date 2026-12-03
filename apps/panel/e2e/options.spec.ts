@@ -266,10 +266,11 @@ for (const {lang, dir} of LANGS) {
         await expect.poll(() => (optionsOf(mock).block_response as {mode: string}).mode).toBe(mode);
         await expect(r.getByTestId("block_response-text")).toContainText(text(lang, "rules", `options.blockResponse.modeText.${mode}`));
       }
-      // Branded is listed and cannot be chosen: it comes with the block page (open question 9).
+      // Branded can be chosen since P4b: it is stored at once and opens the block page section under the row (blockpage.spec.ts).
       await select.click();
-      await expect(page.getByRole("option", {name: text(lang, "rules", "options.blockResponse.mode.branded")})).toHaveAttribute("aria-disabled", "true");
-      await page.keyboard.press("Escape");
+      await page.getByRole("option", {name: text(lang, "rules", "options.blockResponse.mode.branded")}).click();
+      await expect.poll(() => (optionsOf(mock).block_response as {mode: string}).mode).toBe("branded");
+      await expect(r.getByTestId("block-page-section")).toBeVisible();
     });
 
     test("T-205: Custom opens two fields with Save in place, wants at least one valid address, and stores only what is filled", async ({page, context, baseURL}) => {

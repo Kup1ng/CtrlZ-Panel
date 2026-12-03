@@ -2314,6 +2314,179 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/profiles/{id}/block-page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The branded block page of the profile
+         * @description A profile with no page row answers the default page: no title, message or logo, Unblock Reporting `none`, and no
+         *     `updated_at`. Reading is allowed on a locked profile.
+         */
+        get: operations["getBlockPage"];
+        /**
+         * Write the branded block page of the profile
+         * @description Replaces the whole page: a member that is absent clears it. `logo_asset_id` names an image of this tenant made by
+         *     `POST /assets`. `unblock_url` is an https link and is needed by `custom` and refused by the other modes. Writing a
+         *     page also makes the account's block root when it has none. Errors: `profile_locked`, `validation_failed`.
+         */
+        put: operations["putBlockPage"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload the logo of a block page
+         * @description `data` is the image as base64: a PNG, a JPEG or a WebP of at most 256 KiB and 1,024 by 1,024 pixels. It is decoded and
+         *     written again as a PNG, so no metadata and no second format survive. A tenant holds at most 20. Never a URL.
+         *     Errors: `asset_invalid`, `asset_limit`.
+         */
+        post: operations["uploadAsset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/assets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One uploaded image, as `image/png`
+         * @description The bytes that `assets.Store` wrote, with `nosniff` and a private cache. Another tenant's id is `not_found`.
+         */
+        get: operations["getAsset"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/block-page/certificate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The account's block page root certificate
+         * @description The fingerprint (SHA-256 of the certificate, hex) and the validity of the root that a user installs to see the
+         *     branded page over HTTPS. Errors: `not_ready` (no page has been made yet, or the hub has not issued the certificate).
+         */
+        get: operations["getBlockCertificate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/block-page/certificate/{format}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download the root certificate
+         * @description `crt` is the DER certificate, `pem` the same as text, and `mobileconfig` the Apple profile with one removable root
+         *     payload named Ctrl Z Block Page. Only over the panel's HTTPS, never from the block page. Errors: `not_ready`.
+         */
+        get: operations["downloadBlockCertificate"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/unblock-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The unblock requests of the account, newest first
+         * @description Without `status` the open ones, `new` and `read`. `new_count` counts every new request of the account, not the page.
+         */
+        get: operations["listUnblockRequests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/unblock-requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Mark an unblock request read, or dismiss it
+         * @description `read` from `new` or `read`, `dismissed` from any state but `handled`. Errors: `unblock_state`.
+         */
+        patch: operations["patchUnblockRequest"];
+        trace?: never;
+    };
+    "/unblock-requests/{id}:allow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Allow the name of an unblock request
+         * @description Writes a Bypass rule for the name in the request's profile through the profile guard (a rule of that key becomes Bypass and
+         *     enabled) and sets the request `handled`. Nothing else sets `handled`. Errors: `unblock_state` (a request that is
+         *     `handled` or `dismissed`), `profile_locked`, `validation_failed`.
+         */
+        post: operations["allowUnblockRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3229,7 +3402,7 @@ export interface components {
             restricted_youtube?: boolean;
         };
         /**
-         * @description Profile document, version 1 (spec 6.1). The content of a profile and nothing of its identity. A location is
+         * @description Profile document, version 2 (spec 6.1; P4b 10.5 adds `block_page`; a version 1 file is read and has none). The content of a profile and nothing of its identity. A location is
          *     named by its key, a folder by a `ref` local to the document. The type of a profile (spec 5) is such a document
          *     without `name`.
          */
@@ -3244,6 +3417,7 @@ export interface components {
             folders?: components["schemas"]["DocFolder"][];
             rules?: components["schemas"]["DocRule"][];
             options?: components["schemas"]["DocOptions"];
+            block_page?: components["schemas"]["DocBlockPage"];
         };
         /** @description Rules document, version 1 (spec 6.3), the file of Export Rules and Upload Folder. */
         RulesDocument: {
@@ -3713,6 +3887,81 @@ export interface components {
             url: string;
             /** Format: date-time */
             expires_at: string;
+        };
+        BlockPage: {
+            title?: string;
+            message?: string;
+            /** Format: uuid */
+            logo_asset_id?: string;
+            /** @enum {string} */
+            unblock_mode: "none" | "default" | "custom";
+            /** @example https://example.test/unblock */
+            unblock_url?: string;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        BlockPageWrite: {
+            title?: string;
+            message?: string;
+            /** Format: uuid */
+            logo_asset_id?: string;
+            /** @enum {string} */
+            unblock_mode: "none" | "default" | "custom";
+            /** @example https://example.test/unblock */
+            unblock_url?: string;
+        };
+        /** @description The image as base64, at most 256 KiB before encoding (349,528 characters). */
+        AssetUpload: {
+            data: string;
+        };
+        AssetCreated: {
+            /** Format: uuid */
+            id: string;
+            size: number;
+        };
+        BlockRoot: {
+            fingerprint: string;
+            /** Format: date-time */
+            not_before: string;
+            /** Format: date-time */
+            not_after: string;
+        };
+        UnblockRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            profile_id: string;
+            /** Format: uuid */
+            endpoint_id: string;
+            qname: string;
+            message?: string;
+            /** @enum {string} */
+            status: "new" | "read" | "handled" | "dismissed";
+            /** Format: date-time */
+            created_at: string;
+        };
+        UnblockPage: {
+            items: components["schemas"]["UnblockRequest"][];
+            next_cursor?: string;
+            new_count: number;
+        };
+        UnblockPatch: {
+            /** @enum {string} */
+            status: "read" | "dismissed";
+        };
+        UnblockAllow: {
+            /** @enum {string} */
+            expires_in?: "1h" | "1d" | "1w" | "1m";
+        };
+        /** @description The block page of a profile document, version 2 (P4b 10.5). `logo` is the image as base64, written again as a PNG on import. */
+        DocBlockPage: {
+            title?: string;
+            message?: string;
+            /** @enum {string} */
+            unblock_mode: "none" | "default" | "custom";
+            /** @example https://example.test/unblock */
+            unblock_url?: string;
+            logo?: string;
         };
     };
     responses: {
@@ -7003,6 +7252,224 @@ export interface operations {
             };
             429: components["responses"]["RateLimited"];
             503: components["responses"]["Unavailable"];
+        };
+    };
+    getBlockPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putBlockPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BlockPageWrite"];
+            };
+        };
+        responses: {
+            /** @description The page as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    uploadAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssetUpload"];
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetCreated"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image, as `image/png`. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBlockCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The root. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BlockRoot"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    downloadBlockCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                format: "crt" | "pem" | "mobileconfig";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, as an attachment with an ASCII name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listUnblockRequests: {
+        parameters: {
+            query?: {
+                status?: "new" | "read" | "handled" | "dismissed";
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnblockPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    patchUnblockRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnblockPatch"];
+            };
+        };
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnblockRequest"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    allowUnblockRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["UnblockAllow"];
+            };
+        };
+        responses: {
+            /** @description The rule. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Rule"];
+                };
+            };
+            default: components["responses"]["Problem"];
         };
     };
 }

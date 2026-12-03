@@ -83,6 +83,7 @@ var rowOrderExempt = map[string]stmtExempt{
 	"qWebauthnConfigSet":      {"webauthn_config", "one row by construction (a singleton table with a CHECK on its id)", "c353620f4df3517df420cb2dbd20964c56079b36794f3b22bfd3410a93927786"},
 	"qSMSTemplateSet":         {"sms_templates", "keyed by its whole primary key (key, locale), which names one row", "cb959f5e871e5a8e7cc1e5071342b2f82c97842544fec3d94e4a1f90a80e2258"},
 	"qServiceDelete":          {"profile_services", "keyed by its whole primary key (tenant, profile, service_slug), which names one row", "d28330c71b280809f2eca548feaede93f4b50b8038b149c1b47db8baf09b3da1"},
+	"qBlockPageSet":           {"block_pages", "keyed by its whole primary key (tenant, profile), which names one row; the table has no id column", "73221115602c0ea564d04b63ddfe1af9c3cb6a4e7e3794947c2733ac8b050971"},
 	"qIdempotencyFinish":      {"idempotency_keys", "keyed by its whole primary key (tenant, key), which names one row", "3284fcd1c37012ca3c2bddf46f821f9e901d2cc6cf0023330e41042f75b4f6c6"},
 	"qIdempotencyPurge":       {"idempotency_keys", "the purge of expired keys deletes a bounded batch by the whole key, which the worker cannot lock first (it holds no UPDATE on the table) and no other statement writes many rows of", "d4a554c2261bfa3225d6c9a61bddf7074cb52457e8a34ee474a415a534897cb4"},
 	"qDomainApplyCommit":      {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "c56434dd8ff3eca3c16c444fd2150973417ddb4d492271503232f88a8cef7564"},
@@ -96,13 +97,20 @@ var rowOrderExempt = map[string]stmtExempt{
 	"qCompilerArtifactGC":     {"policy_artifacts", "keyed by its whole primary key (hash), which names one row; the table has no id column, and a collection mark is written by the compiler alone, one hash at a time", "3be5d52025f1e3de1f5042a194c1d2d4674e6cfb87c3f9f83761691537000a89"},
 	"qCompilerOutboxDelete":   {"policy_outbox", "the compiler deletes the rows its entry stands for with one DELETE by id, sorted by the caller; it holds S and D only, so the ordered locking subselect (SELECT ... FOR UPDATE needs UPDATE) is closed to it, and the compiler is the only deleter of these rows besides the cascade of a tenant purge", "e90a67a76d7a5d23be7c4f80b29cf115bb3935af56dbfe234d241128e8900cf2"},
 	"qHubBlockRootSet":        {"block_roots", "keyed by its whole primary key (tenant_id), which names one row; the table has no id column, and the hub writes a root through this statement alone, one account at a time", "178d2cbd83c0c83626ab3658bad91044c8786a1977533c983b0225497850c700"},
+	"qProxySettingsSet":       {"proxy_settings", "one row by construction (a singleton table with a CHECK on its key), and the route holds its row (ProxySettingsLock) before it writes", "430a0b9491b1e584d77da2d77662a3e3ae7c840ed525e6c79914da9abace3560"},
 	"qHubFailWrite":           {"pair_event_state", "one row by construction (a singleton table with a CHECK on its key), and the hub-decider lease makes this loop its only writer", "c1794fc04ce430c1a67d11d64bebad082874931ef3e34fac273425d460be790d"},
+	"qUnblockSweep":           {"unblock_requests", "the daily sweep deletes rows older than 90 days, which no other statement touches (the tenant may only change the status of a newer row), and the worker holds D and S(created_at) only, so no row lock can come first", "2e004ec0fb05e7421c54a6694975478d3ff0cf9c11dbecd00e45ec5411e8f951"},
+	"qAssetSweep":             {"tenant_assets", "the daily sweep deletes logos older than a day that no block page names, in id order; the sweep is one DELETE and no other statement deletes an asset", "0f46f44d24647322862e47635423aab9d91f93e299203e51a90b300150bcf332"},
+	"qLocFlagDefault":         {"profile_options", "keyed by its whole primary key (tenant, profile), which names one row", "9b48b4555b2dd5f1ab8699c6b8e6978d9a1ea2fee0a6135d4893eccc7d25bb6d"},
+	"qLocFlagService":         {"profile_services", "keyed by its whole primary key (tenant, profile, service_slug), which names one row", "9699546e37452ea823d6810bcfe2bcad653c83c91c90e55023f7d89a897b4470"},
+	"qLocFlagOutboxDelete":    {"job_outbox", "the worker deletes the location_flags rows a pass has worked with one DELETE by id, sorted by LocFlagOutboxDelete; it holds S and D only, so the ordered locking subselect (SELECT ... FOR UPDATE needs UPDATE) is closed to it, and no other statement deletes these rows besides the cascade of a tenant purge", "13d87051f338b419fb1ebff8aa458583a1cb6cc125ab93f1ce4b8ccd987e501b"},
 }
 
 // insertOrderExempt are the statements whose INSERT ... SELECT adds exactly one row, each with the reason. The
 // rule cannot tell a one-row SELECT from a many-row one (that is semantics, not shape), so each is read by a
 // person, and one that no longer matches a statement fails.
 var insertOrderExempt = map[string]stmtExempt{
+	"qHubUnblockInsert":   {"unblock_requests", "one row: the source is a SELECT of the parameters with a WHERE on the duplicate and the cap of 1000 new rows, no FROM", "445767122a930d12ab8698493dd2a82dc4783c137e0f296d73f29391732c76aa"},
 	"qPasskeyAdd":         {"webauthn_credentials", "one row: the source is the one-row aggregate count(*) (no GROUP BY) of the user's credentials (PasskeyAdd)", "89ea5b25e13ffb72181076efdc50e7c8ef3f4bf3d1a27c55983c9f8a440b8ec0"},
 	"qOutboxFirstGate":    {"sms_counters", "one row: the source is a CTE over the singleton system_settings table, filtered by a WHERE", "b7fb77ebfc7657d71ffed74affaf3274be892ff5743d68d8bd7a4601bb7f880e"},
 	"qFolderInsert":       {"rule_folders", "one row: the source is a SELECT of the parameters with a WHERE on the folder cap, no FROM", "cb801ae1930a9371f0ebc690e66c6b3bb86c2aae25cc1e2d92ac17dcae924d18"},

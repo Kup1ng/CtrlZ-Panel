@@ -279,7 +279,7 @@ func TestClassTablesMatchTheSpec(t *testing.T) {
 	for _, c := range Classes(Tenant) {
 		// The SMS classes and the link budget of a tenant are closed on purpose (P3 9.1): a bound on how many ids can ever pass the
 		// check of a link value that fails open is no bound.
-		if c.Name != "otp-send" && c.Name != "otp-send-user" && c.Name != LinkCreate && c.Name != TokenCreate && c.FailClosed {
+		if c.Name != "otp-send" && c.Name != "otp-send-user" && c.Name != LinkCreate && c.Name != PageCreate && c.Name != TokenCreate && c.FailClosed {
 			t.Errorf("%s must be open", c.Name)
 		}
 	}
@@ -288,6 +288,9 @@ func TestClassTablesMatchTheSpec(t *testing.T) {
 	}
 	if !cls(t, LinkCreate).FailClosed {
 		t.Error("link-create must be closed")
+	}
+	if !cls(t, PageCreate).FailClosed {
+		t.Error("page-create must be closed")
 	}
 	for name, n := range map[string]int{"admin-login": 5, "admin-read": 300, "admin-write": 60, SessionLookup: 120} {
 		c, ok := Lookup(Admin, name)

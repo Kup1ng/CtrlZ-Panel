@@ -74,6 +74,12 @@ func adminEvents() []audit.AdminEvent {
 		audit.FreeDNSChange{FromEnabled: false, ToEnabled: true, QPS: 5},
 		audit.DomainChange{FromZone: audit.DomainNameOf("a.example.test"), ToZone: audit.DomainNameOf("b.example.test"), HostsChanged: true, TransitionDays: 7},
 		audit.CertificateUpload{Certificate: id, Kind: audit.CertWildcard, Names: 2}, audit.CertificateRetire{Certificate: id},
+		audit.XrayConfigCreate{Config: id, Node: id, Tag: audit.XrayTagOf("de-one"), Priority: 1, Enabled: true, Unknown: []audit.XrayPath{audit.XrayPathOf("outbounds[0].streamSettings.extra")}},
+		audit.XrayConfigUpdate{Config: id, Node: id, Tag: audit.XrayTagOf("de-one"), Priority: 1, Enabled: true, FragmentChanged: true},
+		audit.XrayConfigDelete{Config: id, Node: id, Tag: audit.XrayTagOf("de-one")}, audit.XrayConfigReveal{Config: id, Node: id},
+		audit.XrayConfigCopy{Config: id, From: id, Node: id, Tag: audit.XrayTagOf("de-one-2")},
+		audit.XrayFetch{Node: id, Version: audit.XrayReleaseOf("v26.11.9")},
+		audit.ProxySettingsChange{FromWidth: audit.GrantWidthExact, ToWidth: audit.GrantWidthPrefix, ProbeURLs: 2},
 	}
 }
 
@@ -100,7 +106,7 @@ func TestEveryEventFieldIsClosed(t *testing.T) {
 	// a probe of plain letters and an underscore is inside the NodeName grammar and would be a member.
 	probe := "x_not_a_member_9!"
 	for _, ty := range []reflect.Type{reflect.TypeOf(audit.Method("")), reflect.TypeOf(audit.Via("")), reflect.TypeOf(audit.RegMode("")),
-		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")),
+		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.XrayRelease("")), reflect.TypeOf(audit.GrantWidthName("")),
 		reflect.TypeOf(sms.TemplateKey("")), reflect.TypeOf(sms.Locale(""))} {
 		v := reflect.New(ty).Elem()
 		v.SetString(probe)
