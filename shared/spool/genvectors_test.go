@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -19,8 +20,12 @@ import (
 // the bytes of a batch cannot be rebuilt at test time and compared: the file holds batches that
 // were sealed once, under a fixed key, and the runner of the vectors package opens them. A change
 // of the format, the info strings, the header binding or a bound shows as a failed case in the
-// Panel and in the Node alike. Off by default: CTRLZ_WRITE_VECTORS=1 go test ./spool -run
-// TestWriteSpoolVectors, and the output is committed with its CHECKSUMS.
+// Panel and in the Node alike. CTRLZ_WRITE_VECTORS=1 go test ./spool -run TestWriteSpoolVectors
+// writes the file, and the output is committed with its CHECKSUMS. Without the variable the test
+// does not skip (a skip in CI is a failure unless it is on the by-design list, and this is a check
+// worth running): it builds every case again and compares all but the random bytes (enc and
+// sealed) with the committed file, so a case added, removed or reworded here without a rewrite of
+// the file fails, and so does a file edited by hand.
 
 type vecCase struct {
 	ID          string    `json:"id"`
@@ -72,9 +77,6 @@ func categoryText(c *telemetryv1.CategoryCounter) string {
 }
 
 func TestWriteSpoolVectors(t *testing.T) {
-	if os.Getenv("CTRLZ_WRITE_VECTORS") == "" {
-		t.Skip("set CTRLZ_WRITE_VECTORS=1 to write vectors/spool-seal.json")
-	}
 	priv := vectorKey()
 	pub, err := PublicKey(priv)
 	if err != nil {
@@ -270,8 +272,44 @@ func TestWriteSpoolVectors(t *testing.T) {
 		sb.WriteByte('\n')
 	}
 	sb.WriteString("  ]\n}\n")
-	if err := os.WriteFile("../vectors/spool-seal.json", []byte(sb.String()), 0o644); err != nil {
-		t.Fatal(err)
+	if os.Getenv("CTRLZ_WRITE_VECTORS") != "" {
+		if err := os.WriteFile(vectorFile, []byte(sb.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	checkAgainstFile(t, cases)
+}
+
+const vectorFile = "../vectors/spool-seal.json"
+
+// checkAgainstFile compares the cases built above with the committed file. The ephemeral key and
+// the sealed bytes differ on every run, so they are blanked on both sides; everything a runner reads
+// besides them (the header, the key, the expected rows or error) must be equal.
+func checkAgainstFile(t *testing.T, built []vecCase) {
+	t.Helper()
+	raw, err := os.ReadFile(vectorFile)
+	if err != nil {
+		t.Fatalf("%v (CTRLZ_WRITE_VECTORS=1 writes it)", err)
+	}
+	var file struct {
+		Cases []vecCase `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatalf("%s does not parse: %v", vectorFile, err)
+	}
+	blank := func(c vecCase) vecCase { c.Enc, c.Sealed = "", ""; return c }
+	if len(file.Cases) != len(built) {
+		t.Fatalf("%s holds %d cases and the generator builds %d: run it with CTRLZ_WRITE_VECTORS=1", vectorFile, len(file.Cases), len(built))
+	}
+	for i := range built {
+		if !reflect.DeepEqual(blank(file.Cases[i]), blank(built[i])) {
+			t.Errorf("case %s of %s differs from the generator (run it with CTRLZ_WRITE_VECTORS=1): file %+v, built %+v",
+				built[i].ID, vectorFile, blank(file.Cases[i]), blank(built[i]))
+		}
+		if file.Cases[i].Enc == "" || file.Cases[i].Sealed == "" {
+			t.Errorf("case %s of %s has no sealed bytes", built[i].ID, vectorFile)
+		}
 	}
 }
 

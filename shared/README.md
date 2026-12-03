@@ -274,7 +274,7 @@ decides otherwise, and each is covered by a vector or a test.
   one-way concurrency and a 4 MiB decoder bound; `github.com/klauspost/compress/zstd`
   is the one new library and may be imported by `spool` alone. Vector groups
   `spool-seal` (batches sealed once under a fixed key, written by
-  `CTRLZ_WRITE_VECTORS=1 go test ./spool -run TestWriteSpoolVectors`), `decision-ref`,
+  `CTRLZ_WRITE_VECTORS=1 go test ./spool -run TestWriteSpoolVectors`; without the variable the same test rebuilds the cases and compares all but the random bytes with the committed file), `decision-ref`,
   `counters-validate`, `stack-validate` and `domain-test-validate` are new, and
   `telemetry-validate` grew: its `free_counters` input no longer has the plain
   `counters` field.
