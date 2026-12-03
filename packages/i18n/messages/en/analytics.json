@@ -1,0 +1,69 @@
+{
+  "none": "Analytics is off for these Endpoints, so no statistics are recorded. Filtering works as before.",
+  "full_only": "This part needs the Full level. These Endpoints are set to Some, which records counts only and no domain names.",
+  "log_full_only": "The activity log is recorded only for Endpoints at the Full level.",
+  "log_mixed": "Some Endpoints are not at the Full level, so their queries are not in this list.",
+  "preview_full_only": "The preview needs the log. No Endpoint of this profile is at the Full level.",
+  "do_not_log": "Traffic of a Do Not Log folder is in no statistic and no log.",
+  "maintenance": "Analytics is temporarily unavailable. DNS filtering is not affected.",
+  "delayed": "Data is arriving late. Latest data: {time}.",
+  "partial": "Partial data: {reasons}",
+  "too_heavy": "This range is too large. Choose a shorter one.",
+  "raw_range": "The raw log is kept for {days} days only.",
+  "test_types": "Domain Test covers A and AAAA records only.",
+  "cleared": "Cleared. The data is hidden from now and leaves the disk within 35 days.",
+  "retention_confirm": "I understand that older data will be deleted",
+  "series": {
+    "blocked": "Blocked",
+    "bypassed": "Bypassed",
+    "redirected": "Redirected"
+  },
+  "kpi": {
+    "label": "Summary of the period",
+    "all": "All queries",
+    "refused": "{count, plural, one {# refused} other {# refused}}",
+    "previous": "Before: {value}",
+    "change": {
+      "up": "Up {percent} from the previous period",
+      "down": "Down {percent} from the previous period",
+      "same": "No change from the previous period",
+      "none": "No data in the previous period"
+    }
+  },
+  "chart": {
+    "title": "Queries over time",
+    "type": {
+      "label": "Chart type",
+      "line": "Line",
+      "bars": "Bars"
+    },
+    "legend": "Series",
+    "empty": "No queries in this range.",
+    "zoom": {
+      "label": "Zoom",
+      "hint": "Drag across the chart to pick a span. With the keyboard, move the two handles with the arrow keys and press Enter.",
+      "start": "Start of the span",
+      "end": "End of the span",
+      "apply": "Zoom to span",
+      "reset": "Reset zoom",
+      "range": "Showing {from} to {to}"
+    },
+    "table": {
+      "show": "Show as a table",
+      "caption": "Queries in each step",
+      "time": "Time",
+      "total": "Total"
+    }
+  },
+  "geo": {
+    "map": "Map of countries",
+    "list": "Countries",
+    "queries": "{count, plural, one {# query} other {# queries}}",
+    "named": "{country}: {queries}",
+    "noData": "No data",
+    "empty": "No country in this range.",
+    "noShape": "Too small to draw on the map; it is in the list.",
+    "refine": "Refine by {country}",
+    "scale": "Fewer queries to more queries"
+  }
+}
