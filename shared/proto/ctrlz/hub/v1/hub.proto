@@ -114,7 +114,9 @@ message Heartbeat {
   // node_config_version is the NodeConfig.version dns on the node runs. It equals the highest
   // version applied, except while a dns restart is owed, under way or failing, when it is the
   // version dns still serves; a node that starts with an owed restart reports 0 until dns has
-  // restarted. The hub floors a new version on its own record (p4-nodes 4.4 L1, D84), not on this.
+  // restarted. The hub floors a new version on its own record (p4-nodes 4.4 L1, D84). This report
+  // is the node's untrusted word: it may lift the next version only within the hub's bound
+  // (maxReportedAhead), so a reader must never stop bounding it.
   uint64 node_config_version = 13; // the NodeConfig.version dns on the node runs
   uint32 qps = 14;                 // queries a second, node-wide, over the last 60 s
   uint32 cache_hit_permille = 15;  // cache hits per 1000 queries over the same 60 s, 0 to 1000
