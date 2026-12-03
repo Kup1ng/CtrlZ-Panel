@@ -1,4 +1,3 @@
-import {runSessionEnd} from "@ctrlz/api-client/sessionEnd.ts";
 import {afterEach, describe, expect, it, vi} from "vitest";
 
 // W-r1-6, W-r1-11: the keys of the removed reminder hold a sign-in's IPv4 address and must go, at load and at every end of a session.
@@ -32,6 +31,8 @@ describe("forgetOldReminder", () => {
   it("removes a key that was written after the load when a session ends", async () => {
     const local = storage({});
     vi.stubGlobal("window", {localStorage: local});
+    // Both modules come from the graph the reset just made, so the handler under test is the one the load-time call registered, not one left by an earlier test.
+    const {runSessionEnd} = await import("@ctrlz/api-client/sessionEnd.ts");
     await import("./forgetOldReminder.ts");
     local.map.set("ctrlz.freeDnsRemind.ep-3", "192.0.2.1");
     runSessionEnd();
