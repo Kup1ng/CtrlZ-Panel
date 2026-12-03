@@ -83,6 +83,9 @@ func TestClaimHostAnswersAClientWithoutABrowser(t *testing.T) {
 				t.Errorf("Accept %q: the text lacks the line %q:\n%s", accept, want, body)
 			}
 		}
+		if strings.Count(body, "BusyBox wget does not check the certificate") != 2 || strings.Contains(body, "GNU or BusyBox") {
+			t.Errorf("Accept %q: the text must name GNU wget only and say BusyBox wget checks no certificate:\n%s", accept, body)
+		}
 		// The unconfirmed press and the warning come before the confirmed line, so a lured reader sees the account code first.
 		if a, w, c := strings.Index(body, askCurl), strings.Index(body, warnEn), strings.Index(body, curl); !(0 <= a && a < w && w < c) {
 			t.Errorf("Accept %q: the unconfirmed press, the warning and the confirmed line are out of order:\n%s", accept, body)

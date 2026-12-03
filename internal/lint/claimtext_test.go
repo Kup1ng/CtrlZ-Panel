@@ -28,10 +28,12 @@ var (
 	claimJSONAsk = bs + "{" + bs + `"link` + bs + `":` + bs + `"` + claimValuePh + bs + `"}`
 	claimCurlAsk = "curl -4 -sS -H 'Content-Type: application/json' -d '" + claimJSONAsk + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
 	claimWgetAsk = "wget -O- --header='Content-Type: application/json' --post-data='" + claimJSONAsk + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
-	claimWarnEn  = "Your account code is at the top of your panel. If this is not your code, stop here."
-	claimWarnFa  = "کد حساب شما بالای پنل شماست. اگر این کد مال شما نیست، همینجا متوقف شوید."
-	claimCurl    = "curl -4 -sS -H 'Content-Type: application/json' -d '" + claimJSON + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
-	claimWget    = "wget -O- --header='Content-Type: application/json' --post-data='" + claimJSON + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
+	// BusyBox wget checks no TLS certificate, so the text names GNU wget only (CL-r3-1): the link value and the account code travel over this connection.
+	claimWgetNote = "use GNU wget (BusyBox wget does not check the certificate, so install curl or GNU wget there):"
+	claimWarnEn   = "Your account code is at the top of your panel. If this is not your code, stop here."
+	claimWarnFa   = "کد حساب شما بالای پنل شماست. اگر این کد مال شما نیست، همینجا متوقف شوید."
+	claimCurl     = "curl -4 -sS -H 'Content-Type: application/json' -d '" + claimJSON + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
+	claimWget     = "wget -O- --header='Content-Type: application/json' --post-data='" + claimJSON + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
 )
 
 // claimTextProblems checks the branch of the claim host that answers a GET without text/html in Accept.
@@ -54,7 +56,7 @@ func claimTextProblems(block string) []string {
 	body := h[1]
 	for _, want := range []string{
 		`Content-Type "text/plain; charset=utf-8"`, `Cache-Control "no-store"`, `X-Robots-Tag "noindex"`, `Referrer-Policy "no-referrer"`, `" 200`,
-		claimCurl, claimWget, claimCurlAsk, claimWgetAsk, claimWarnEn, claimWarnFa,
+		claimCurl, claimWget, claimCurlAsk, claimWgetAsk, claimWarnEn, claimWarnFa, claimWgetNote,
 	} {
 		if !strings.Contains(body, want) {
 			out = append(out, "the command text does not say: "+want)
@@ -65,6 +67,10 @@ func claimTextProblems(block string) []string {
 	ask, warnEn, warnFa, confirm := strings.Index(body, claimCurlAsk), strings.Index(body, claimWarnEn), strings.Index(body, claimWarnFa), strings.Index(body, claimCurl)
 	if !(0 <= ask && ask < warnEn && warnEn < warnFa && warnFa < confirm) {
 		out = append(out, "the command text must give the unconfirmed press and the account code warning (English, then Persian) before the confirmed line")
+	}
+	// Both wget lines follow the note, and the text never offers BusyBox wget as a way to press (it would send the link value over an unchecked connection).
+	if strings.Count(body, claimWgetNote) != 2 || strings.Contains(body, "GNU or BusyBox") {
+		out = append(out, "each wget line must follow the note that names GNU wget only, and BusyBox wget must not be offered")
 	}
 	// It is a static answer: nothing is proxied or served from disk, so a GET writes nothing and reads nothing from the api.
 	for _, bad := range []string{"reverse_proxy", "file_server", "rewrite", "wget -4", "curl -fsS"} {
@@ -108,6 +114,7 @@ func claimTextCases(page, cf string) map[string]claimTextCase {
 		"no unconfirmed press":        {page, strings.Replace(cf, claimJSONAsk+"' https://"+claimHostEnv, claimJSON+"' https://"+claimHostEnv, 2), "does not say"},
 		"the warning after the press": {page, moveWarningAfterPress(cf), "account code warning"},
 		"the text in plain brace use": {page, strings.Replace(cf, bs+"{"+bs+`"link`, `{`+bs+`"link`, 1), "placeholder"},
+		"BusyBox wget offered again":  {page, strings.Replace(cf, "use GNU wget (BusyBox wget does not check the certificate, so install curl or GNU wget there)", "GNU or BusyBox wget", 1), "GNU wget only"},
 	}
 }
 

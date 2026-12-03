@@ -394,7 +394,7 @@ Step 1. On the machine whose IPv4 address you want to link, run this. It writes 
 
 curl -4 -sS -H 'Content-Type: application/json' -d '\{\"link\":\"{http.regexp.claim_val.1}\"}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
 
-On a machine without curl (GNU or BusyBox wget):
+On a machine without curl, use GNU wget (BusyBox wget does not check the certificate, so install curl or GNU wget there):
 
 wget -O- --header='Content-Type: application/json' --post-data='\{\"link\":\"{http.regexp.claim_val.1}\"}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
 
@@ -405,7 +405,7 @@ Step 2. Only if the code is yours, run this to link that address:
 
 curl -4 -sS -H 'Content-Type: application/json' -d '\{\"link\":\"{http.regexp.claim_val.1}\",\"confirm\":true}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
 
-On a machine without curl (GNU or BusyBox wget):
+On a machine without curl, use GNU wget (BusyBox wget does not check the certificate, so install curl or GNU wget there):
 
 wget -O- --header='Content-Type: application/json' --post-data='\{\"link\":\"{http.regexp.claim_val.1}\",\"confirm\":true}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
 " 200
