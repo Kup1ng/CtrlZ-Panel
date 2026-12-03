@@ -467,6 +467,7 @@ var netCutAllowed = map[string]string{
 	"internal/httpx/middleware.go#FromBrowser":              "reads Sec-Fetch-Site and Origin to tell a browser from a script; no client address is read",
 	"internal/hub/hubrole/hubrole.go#(Check).Role":          "digests the four addresses of one node row (the operator's own hosts, not a client) for the RoleHold a stream is told; it keys no bucket",
 	"internal/hub/hubrole/hubrole.go#(Check).apply":         "digests the four addresses of a node the role check judged (the operator's own hosts, not a client); it keys no bucket",
+	"internal/hub/hubrole/hubrole.go#(Check).runsAddrs":     "digests the four addresses of a node row (the operator's own hosts, not a client) to compare them with the digest the hub sent; it keys no bucket",
 	"internal/hub/hubrole/hubrole.go#addrText":              "renders an advertised address of a node (the operator's own host) for the alert's parameters",
 	"internal/hub/hubrole/hubrole.go#(Check).raise":         "puts the advertised addresses of a node (the operator's own hosts, not a client) into the parameters of its alert; it keys no bucket",
 	"internal/nodeadmin/addr.go#CheckFreePair":              "hands the bytes of a node's own addresses (the operator's hosts, not a client) to the shared validator of the free pair",
