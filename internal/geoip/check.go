@@ -9,6 +9,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/oschwald/maxminddb-golang/v2"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 )
 
 // Reason is why a file was refused, a closed set: the importer maps it to the reason of a held
@@ -51,7 +53,7 @@ func refuse(k Kind, r Reason) error { return &CheckError{Kind: k, Reason: r} }
 
 // Bounds of a record (10.1, D31).
 const (
-	maxRecordValues = 64 // scalar values in one distinct record
+	maxRecordValues = 64 // values in one distinct record, every map entry and array element counted
 	maxRecordDepth  = 8  // nesting; a real record is three deep
 	// maxDataOffset is the largest data offset the walk remembers, the cap of a file (256 MiB).
 	// The set of seen records is one bit per byte of it, 32 MiB at most.
@@ -62,7 +64,7 @@ const (
 type CheckParams struct {
 	// ActiveEpoch is BuildEpoch of the file in use, zero when there is none (the first file).
 	ActiveEpoch uint
-	// Now is the clock of the check; the zero value reads the machine's.
+	// Now is the clock of the check; the zero value reads the application clock.
 	Now time.Time
 }
 
@@ -105,7 +107,7 @@ func check(r *maxminddb.Reader, k Kind, p CheckParams) error {
 	md := r.Metadata
 	now := p.Now
 	if now.IsZero() {
-		now = time.Now()
+		now = appclock.Now()
 	}
 	if p.ActiveEpoch != 0 && md.BuildEpoch <= p.ActiveEpoch {
 		return refuse(k, ReasonEpoch)
@@ -155,11 +157,26 @@ func OpenChecked(dir, name string, k Kind, p CheckParams) (*maxminddb.Reader, er
 
 // walkRecords decodes each distinct record of the file once, in the generic form, which the
 // library limits to 32,768 children and 2 MiB of strings, and judges it.
+//
+// The walk counts every network it is given, empty ones included, and stops at NodeCount+1: a
+// search tree has exactly that many leaves. Verify accepts a node that two parents share (it
+// rejects only a cycle) and the iterator follows every path, so a file of 100 levels of two nodes
+// each has 2^100 paths. Empty networks are skipped by default and would never reach the loop body,
+// so only counting them bounds the time a hostile file can take.
 func walkRecords(r *maxminddb.Reader, k Kind) error {
 	var seen bitset
-	for res := range r.Networks() {
+	limit := uint64(r.Metadata.NodeCount) + 1
+	var leaves uint64
+	for res := range r.Networks(maxminddb.IncludeNetworksWithoutData()) {
 		if res.Err() != nil {
 			return refuse(k, ReasonRecord)
+		}
+		leaves++
+		if leaves > limit {
+			return refuse(k, ReasonRecord)
+		}
+		if !res.Found() {
+			continue
 		}
 		off := uint64(res.Offset())
 		if off >= maxDataOffset {
@@ -224,9 +241,10 @@ func recordOK(k Kind, v any) bool {
 	return true
 }
 
-// walkValue visits every value under v, counts the scalars, and refuses a string that is not valid
-// UTF-8 or is over 256 bytes (a map key included), nesting beyond the depth bound and more than
-// 64 values.
+// walkValue visits every value under v and counts each map entry and array element, containers
+// too: an empty map is a value, so a record of thousands of empty ones is not under the bound. It
+// refuses a string that is not valid UTF-8 or is over 256 bytes (a map key included), nesting
+// beyond the depth bound and more than 64 values.
 func walkValue(v any, depth int, values *int) bool {
 	if depth > maxRecordDepth {
 		return false
@@ -234,25 +252,24 @@ func walkValue(v any, depth int, values *int) bool {
 	switch t := v.(type) {
 	case map[string]any:
 		for key, e := range t {
-			if !shortUTF8(key) || !walkValue(e, depth+1, values) {
+			*values++
+			if *values > maxRecordValues || !shortUTF8(key) || !walkValue(e, depth+1, values) {
 				return false
 			}
 		}
 	case []any:
 		for _, e := range t {
-			if !walkValue(e, depth+1, values) {
+			*values++
+			if *values > maxRecordValues || !walkValue(e, depth+1, values) {
 				return false
 			}
 		}
 	case string:
-		*values++
 		if !shortUTF8(t) {
 			return false
 		}
-	default:
-		*values++
 	}
-	return *values <= maxRecordValues
+	return true
 }
 
 func shortUTF8(s string) bool { return len(s) <= maxDecodedName && utf8.ValidString(s) }

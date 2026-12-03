@@ -52,6 +52,7 @@ internal/compiler/rollout
 internal/credgen
 internal/domainapply
 internal/endpoints
+internal/geoip
 internal/httpx
 internal/hub
 internal/hub/hubalert

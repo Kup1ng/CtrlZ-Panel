@@ -154,9 +154,10 @@ func (s *Service) NetworkName(asn uint32) string {
 	return n.Name(asn)
 }
 
-// Reload reads active.json and opens what it names that is not open yet. A pass that cannot
-// do a step changes nothing of that step: a file that does not open leaves the reader in use for
-// its kind, an unreadable active.json leaves all three. It reports whether the snapshot changed.
+// Reload reads active.json and opens what it names that is not open yet. The three files become
+// active together (10.1): a pass that cannot do a step changes nothing, so a file that does not
+// open, or an unreadable active.json, leaves all three readers in use. It reports whether the
+// snapshot changed.
 func (s *Service) Reload() (changed bool) {
 	if s.closed.Load() || !s.busy.CompareAndSwap(false, true) {
 		return false
@@ -164,14 +165,11 @@ func (s *Service) Reload() (changed bool) {
 	defer s.busy.Store(false)
 	var opened []*maxminddb.Reader
 	stored := false
-	why := failNone
 	defer func() {
 		if panicked := recover(); panicked != nil {
 			// A reader that was opened and not yet stored is closed here, not left mapped.
 			if !stored {
-				for _, r := range opened {
-					_ = r.Close()
-				}
+				closeAll(opened)
 			}
 			s.note(failOpen)
 		}
@@ -195,11 +193,8 @@ func (s *Service) Reload() (changed bool) {
 	for _, k := range []Kind{KindCity, KindCountry, KindASN} {
 		want := act.Hash(k)
 		have := old.src(k)
-		var got *source
-		switch {
-		case have != nil && have.hash == want:
-			got = have
-		default:
+		got := have
+		if have == nil || have.hash != want {
 			rd, err := openMMDB(root, s.opt.Dir, FileName(k, want))
 			if err == nil {
 				err = typeOK(rd, k)
@@ -208,9 +203,10 @@ func (s *Service) Reload() (changed bool) {
 				}
 			}
 			if err != nil {
-				why = failOpen
-				got = have // keep what is in use
-				break
+				// What this pass opened was never stored, so no lookup has seen it: close it now.
+				closeAll(opened)
+				s.note(failOpen)
+				return false
 			}
 			opened = append(opened, rd)
 			got = &source{hash: want, r: rd}
@@ -229,23 +225,37 @@ func (s *Service) Reload() (changed bool) {
 	}
 	next.names, next.namesFor = s.namesFor(root, old, next.asn)
 	changed = old == nil || len(opened) > 0 || next.namesFor != old.namesFor
-	if s.closed.Load() {
-		// Close ran during the pass: what this pass opened is not stored for a service that is gone.
-		for _, r := range opened {
-			_ = r.Close()
-		}
-		stored = true
+	if !changed {
+		s.note(failNone)
 		return false
 	}
-	if changed {
-		s.cur.Store(next)
-		stored = true
+	// Close sets closed before it takes the snapshot away. A swap that fails means Close took it
+	// (and retired the readers of the old set); a swap that succeeds and then sees closed means
+	// Close may have run before it, when the snapshot it found was nil, so the pass takes its own
+	// snapshot back and retires it. Either way no reader is left open for a service that is gone.
+	if s.closed.Load() || !s.cur.CompareAndSwap(old, next) {
+		closeAll(opened)
+		return false
+	}
+	stored = true
+	if s.closed.Load() {
+		if s.cur.CompareAndSwap(next, nil) {
+			s.retireSnapshot(next)
+		}
+		return false
 	}
 	for _, r := range retire {
 		s.later(r)
 	}
-	s.note(why)
-	return changed
+	s.note(failNone)
+	return true
+}
+
+// closeAll closes readers nobody else can be using.
+func closeAll(rs []*maxminddb.Reader) {
+	for _, r := range rs {
+		_ = r.Close()
+	}
 }
 
 // namesFor loads the names file of the ASN file in use, once for each ASN file. A names file that is
@@ -287,15 +297,21 @@ func (s *Service) note(f failure) {
 	s.opt.Log.Error("geoip pass failed", logattr.Enum("reason", f))
 }
 
-// Close closes the readers in use and makes every later lookup empty. A reader a pass replaced
-// closes on its own timer.
+// retireSnapshot closes the readers of a snapshot after the close delay.
+func (s *Service) retireSnapshot(sn *snapshot) {
+	for _, k := range []Kind{KindCity, KindCountry, KindASN} {
+		if src := sn.src(k); src != nil {
+			s.later(src.r)
+		}
+	}
+}
+
+// Close makes every later lookup empty and closes the readers in use after the close delay, like
+// a replaced one: a request that is inside Lookup when the service stops is reading a mapping, and
+// unmapping it under that request would be a fault of the whole process.
 func (s *Service) Close() {
 	s.closed.Store(true)
 	if old := s.cur.Swap(nil); old != nil {
-		for _, k := range []Kind{KindCity, KindCountry, KindASN} {
-			if src := old.src(k); src != nil {
-				_ = src.r.Close()
-			}
-		}
+		s.retireSnapshot(old)
 	}
 }

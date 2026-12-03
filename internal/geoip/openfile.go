@@ -4,10 +4,9 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 
-	"github.com/oschwald/maxminddb-golang/v2"
+	maxminddb "github.com/oschwald/maxminddb-golang/v2"
 )
 
 // maxFileSize is the cap on one mmdb file by fstat (D31, 10.1: the importer decompresses under
@@ -91,27 +90,36 @@ func openRegular(root *os.Root, name string, limit int64) (*os.File, os.FileInfo
 	return f, st, nil
 }
 
-// openMMDB opens one mmdb file of dir by name and returns its reader, memory mapped. The
-// library opens by path, so the file is checked through the root first and compared with a second
-// stat after: a file replaced in between is refused, which leaves only a swap that is made and
-// undone inside the window of two system calls, by a process that can already write the directory.
-// The library parses the metadata under safego.Run, so a file that makes it panic is an error.
+// openMMDB opens one mmdb file of dir by name and returns its reader, memory mapped. The file is
+// checked through the root, and the library then maps that same descriptor (mapPath), so what is
+// mapped is what was checked: nothing the worker does to the name after the check reaches it. The
+// size is read once more from the descriptor after the library has mapped, so a file grown in
+// place between the two is refused. The library parses the metadata under safego.Run, so a file
+// that makes it panic is an error.
 func openMMDB(root *os.Root, dir, name string) (*maxminddb.Reader, error) {
+	return openMMDBAfterCheck(root, dir, name, nil)
+}
+
+// openMMDBAfterCheck is openMMDB with a step run between the check and the open, which is where
+// a test puts the swap of the name that the descriptor must make harmless.
+func openMMDBAfterCheck(root *os.Root, dir, name string, between func()) (*maxminddb.Reader, error) {
 	f, st, err := openRegular(root, name, maxFileSize)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if between != nil {
+		between()
+	}
 	var rd *maxminddb.Reader
 	var openErr error
-	if panicked := runKept(func() { rd, openErr = maxminddb.Open(filepath.Join(dir, name)) }); panicked {
+	if panicked := runKept(func() { rd, openErr = maxminddb.Open(mapPath(f, dir, name)) }); panicked {
 		return nil, errPanic
 	}
 	if openErr != nil {
 		return nil, openErr
 	}
-	st2, err := root.Stat(name)
-	if err != nil || !os.SameFile(st, st2) {
+	if st2, err := f.Stat(); err != nil || st2.Size() != st.Size() {
 		_ = rd.Close()
 		return nil, errSwapped
 	}

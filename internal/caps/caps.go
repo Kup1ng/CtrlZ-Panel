@@ -321,5 +321,14 @@ func Bounds() []Bound {
 		{"maxCursorSec", "range of a decoded cursor value of the counters list (the last second of the year 9999); checked on the value in hand"},
 		{"maxChain", "certificates read from one PEM (certcheck): checked on the value in hand; nothing shared that racing actors could spend"},
 		{"maxFile", "length of one install file the installer reads (nodeadmin), checked on the file in hand; nothing shared that racing actors could spend"},
+		{"MaxNameBytes", "size of the network names file the importer writes and api loads (p6-catalog 10.2), checked on the file in hand; nothing shared that racing actors could spend"},
+		{"MaxNameLines", "lines of the network names file (p6-catalog 10.2), counted on the file in hand; nothing shared that racing actors could spend"},
+		{"maxActiveSize", "size of active.json of the GeoIP directory (p6-catalog 3.3), checked by fstat on the file in hand"},
+		{"maxDataOffset", "largest data offset the record walk of a GeoIP file remembers (geoip.Check): the work of one check on one file in hand, a bitset in memory"},
+		{"maxDecodedName", "longest name or key the GeoIP reader accepts (D31, 10.3), checked on the decoded value in hand"},
+		{"maxFileSize", "size of one GeoIP mmdb file, checked by fstat on the descriptor that is then mapped (D31, 10.1); a bound of one file in hand"},
+		{"maxRecordDepth", "nesting of one GeoIP record (10.1), checked on the decoded value in hand"},
+		{"maxRecordValues", "values in one GeoIP record (10.1), counted on the decoded value in hand; nothing shared that racing actors could spend"},
+		{"maxShownName", "longest name the GeoIP reader hands a page (10.3): a name is cut at it, checked on the decoded value in hand; nothing shared that racing actors could spend"},
 	}
 }

@@ -339,6 +339,8 @@ var netCutAllowed = map[string]string{
 	"internal/auth/ticket/ticket.go#FromRequest":                 "reads the ticket header, a name of its own",
 	"internal/authtest/oracle/oracle.go#Observe":                 "reduces a RESPONSE the harness received to its parts; no client address is in it",
 	"internal/app/app.go#Run":                                    "hands the server's OWN listen address to the Ready hook of a test; it is not a client",
+	"internal/geoip/lookup.go#covering":                          "looks one stored prefix of a row up in the DB-IP files and reads the network of the record that answers, to see whether it covers the whole prefix; the prefix is a row's (an authorized IP the tenant wrote), the answer is a country, a city and a network name for a page, and no bucket is keyed on it", "internal/geoip/lookup.go#normalize": "masks a stored prefix to the form the files are searched in (an IPv4-mapped prefix becomes its IPv4 prefix); the prefix is a row's and not a request's client address, and the result keys no bucket and is kept nowhere",
+	"internal/geoip/lookup.go#lookup": "hands the stored prefix of a row to normalize and covering, which read the record that covers it in the DB-IP files; the prefix is a row's and not a request's client address, and the answer (a country, a city, a network name) keys no bucket and is kept nowhere",
 
 	// The hub's node port (P4 W3): the limits of p4-nodes 5.1 and 5.7 count on a source network, which the budget registry
 	// does not model (a hub limiter is in-memory and bounds memory, not an abuse budget of a person), and the hub's

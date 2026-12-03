@@ -34,7 +34,7 @@ func newSvc(t *testing.T, dir string) (*Service, *laterFake) {
 	t.Helper()
 	l := &laterFake{}
 	s := New(Options{Dir: dir, Retire: l.retire})
-	t.Cleanup(func() { l.fire(); s.Close() })
+	t.Cleanup(func() { s.Close(); l.fire() })
 	return s, l
 }
 
@@ -172,15 +172,47 @@ func TestMissingFilesGiveEmptyValues(t *testing.T) {
 	if got := s2.Lookup(pfx("8.8.8.0/24")); got != (Info{}) {
 		t.Fatalf("%+v", got)
 	}
-	// One of the three present: the others stay empty.
+	// One of the three missing: the three become active together (10.1), so nothing is served
+	// from the two that are there.
 	goodDir := t.TempDir()
 	a := goodSet(t, goodDir)
 	if err := os.Remove(filepath.Join(goodDir, FileName(KindCity, a.City))); err != nil {
 		t.Fatal(err)
 	}
 	s3, _ := newSvc(t, goodDir)
-	got := s3.Lookup(pfx("8.8.8.0/24"))
-	if got.City != "" || got.Country != "US" || got.ASN != 15169 {
+	if got := s3.Lookup(pfx("8.8.8.0/24")); got != (Info{}) {
+		t.Fatalf("a partial set was served: %+v", got)
+	}
+}
+
+func TestAPassThatOpensOnlySomeOfTheThreeChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	goodSet(t, dir)
+	s, l := newSvc(t, dir)
+	// A new Country file that is good and an ASN file that is missing: the old set stays whole,
+	// the old Country answers and the new one is not kept open.
+	a := Active{
+		City:    oldHash(t, dir, KindCity),
+		Country: put(t, dir, KindCountry, dbSpec{typ: "DBIP-Country-Lite", nets: []netRec{{"8.8.8.0/24", countryRec("CA")}}}.bytes(t)),
+		ASN:     strings.Repeat("b", 64),
+	}
+	writeActive(t, dir, a)
+	if s.Reload() {
+		t.Fatal("a partial set replaced the one in use")
+	}
+	if got := s.Lookup(pfx("8.8.8.0/24")); got.Country != "US" || got.ASN != 15169 || got.City != "Mountain View" {
+		t.Fatalf("%+v", got)
+	}
+	if len(l.fns) != 0 {
+		t.Fatal("a close was scheduled for a reader that was not replaced")
+	}
+	// Once the missing file is there the next pass takes all three.
+	a.ASN = put(t, dir, KindASN, dbSpec{typ: "DBIP-ASN-Lite", nets: []netRec{{"8.8.8.0/24", asnRec(64500, "Example")}}}.bytes(t))
+	writeActive(t, dir, a)
+	if !s.Reload() {
+		t.Fatal("the complete set was not taken")
+	}
+	if got := s.Lookup(pfx("8.8.8.0/24")); got.Country != "CA" || got.ASN != 64500 {
 		t.Fatalf("%+v", got)
 	}
 }
@@ -332,13 +364,23 @@ func TestRunStopsWithItsContext(t *testing.T) {
 func TestCloseMakesLookupsEmpty(t *testing.T) {
 	dir := t.TempDir()
 	goodSet(t, dir)
-	s, _ := newSvc(t, dir)
+	s, l := newSvc(t, dir)
+	snap := s.cur.Load()
 	s.Close()
 	if got := s.Lookup(pfx("8.8.8.0/24")); got != (Info{}) {
 		t.Fatalf("%+v", got)
 	}
 	if s.Reload() {
 		t.Fatal("a closed service reloaded")
+	}
+	// A request that was inside Lookup when the service closed still reads its mapping: the
+	// readers close after the delay, like a replaced one, and not at once.
+	if len(l.fns) != 3 || l.delays[0] != DefaultCloseDelay {
+		t.Fatalf("scheduled %d closes with delays %v", len(l.fns), l.delays)
+	}
+	var rec countryRecord
+	if err := snap.country.r.Lookup(netip.MustParseAddr("8.8.8.0")).Decode(&rec); err != nil || rec.Country.Code != "US" {
+		t.Fatalf("a reader closed with the service, not after the delay: %v", err)
 	}
 }
 

@@ -236,6 +236,11 @@ var stdCapabilities = map[string]map[string]string{
 		"internal/migrategen":        "the generator renders fixed text for the migration files and the layout tables; it never meets a value of the sms package. A template reaches a method of any value it is given by reflection ({{.Err.Class}}), which the lint of rule sms-failure-classification cannot follow, so no other directory may import it (sms-r17-8)",
 		"internal/store/catalogtest": "a harness renders the seed SQL of the catalog checks from fixed ids",
 	},
+	// runtime/debug.SetPanicOnFault turns a SIGBUS from a mapped GeoIP file that a worker truncated into a
+	// panic the reader recovers, instead of a fatal fault of the whole api or admin process (G0-r1-6).
+	"runtime/debug": {
+		"internal/geoip": "a lookup on a file mapped from a directory the worker writes answers unknown when the file is truncated under it; only SetPanicOnFault is used",
+	},
 	"os/signal": {
 		"cmd/ctrlz":     "the service's graceful stop",
 		"tools/mutants": "the mutation tool restores the tree when interrupted",
@@ -278,6 +283,7 @@ var osMembers = map[string][]string{
 	"cmd/ctrlz":                            {"Args", "Exit", "Interrupt", "Stderr"},                                                                                                                                        // the command line, the exit status and the stop signal of the service
 	"internal/app":                         {"DirFS", "Getenv", "Open", "ReadFile", "Stderr", "Stdout"},                                                                                                                    // the roles read their environment and log to stdout; load-fixture reads a lab file and prints its result; the hub reads its key files (CTRLZ_HUB_HOST and the secrets of 3.2) from the paths Compose mounts
 	"internal/domainapply":                 {"ErrNotExist", "FileMode", "Getenv", "MkdirAll", "O_CREATE", "O_EXCL", "O_WRONLY", "Open", "OpenFile", "ReadDir", "ReadFile", "Remove", "Rename", "Stat", "Stderr", "Stdout"}, // the apply step writes the Caddy certificate files by temp file and rename, reads the .env, and prints the new one
+	"internal/geoip":                       {"File", "FileInfo", "O_RDONLY", "OpenRoot", "Root"},                                                                                                                           // the DB-IP mmdb files, active.json and the names file of /srv/ctrlz/geoip (written by the worker, read here): every file is opened through one os.Root (OPS 6.2 item 8), by a name built from a hash, and judged by fstat on the descriptor before it is read or mapped
 	"internal/hub/hubinstall":              {"File", "O_RDONLY", "Open", "OpenRoot", "ReadDir"},                                                                                                                            // GET /install/* serves the signed bundles under one directory: OpenRoot confines every open to it (a name that escapes is refused by the root), ReadDir lists the versions and Open reads root.json and the manifests, each capped
 	"internal/hub/hubtrust":                {"Chmod", "Chown", "CreateTemp", "FileMode", "Lstat", "ReadFile", "Remove", "Rename", "Stat", "WriteFile"},                                                                     // the pin file hub_tls.spki and the NTS key and leaf go by a temporary file in their own directory and a rename, so nobody reads half of one; the NTS leaf is read back to judge it, the debt marker is an empty file, and a renewed key keeps the group of the one it replaces (Stat, Chown); the host chrony start mark is read with Lstat so a link planted at its name is not taken for it
 	"internal/admincli":                    {"ErrExist", "ErrNotExist", "FileMode", "Getenv", "O_CREATE", "O_EXCL", "O_WRONLY", "OpenFile", "Remove", "Rename", "Stderr", "Stdin", "Stdout"},                               // the console writes secret files exclusively and prints to the terminal
@@ -300,8 +306,9 @@ var osMembers = map[string][]string{
 // the scheduler to whoever imports them, judged by member like os (a bare syscall.Syscall, Mmap or
 // LoadLibrary is as good as unsafe).
 var syscallMembers = map[string][]string{
-	"cmd/ctrlz":             {"SIGTERM"}, // the stop signal of the service
-	"internal/hub/hubtrust": {"Stat_t"},  // the group id of the NTS key file, so a renewed key (a new inode) keeps the group chrony reads it by
+	"cmd/ctrlz":             {"SIGTERM"},                  // the stop signal of the service
+	"internal/geoip":        {"O_NOFOLLOW", "O_NONBLOCK"}, // the flags of every open in the directory the worker writes (OPS 6.2 item 8): no final symlink, and a FIFO planted there cannot hang the open
+	"internal/hub/hubtrust": {"Stat_t"},                   // the group id of the NTS key file, so a renewed key (a new inode) keeps the group chrony reads it by
 }
 
 var runtimeMembers = map[string][]string{
