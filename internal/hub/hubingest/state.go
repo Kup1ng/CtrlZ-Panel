@@ -115,7 +115,7 @@ func (in *Ingest) stateOnce(ctx context.Context) {
 		// not migrated has no newest ts, and must still say delayed when the WAL fills.
 		behind := st.NewestTS
 		if behind.IsZero() {
-			behind = in.started
+			behind = in.started.t
 		}
 		switch {
 		case in.stopped[i].Load() || in.paused[i].Load():

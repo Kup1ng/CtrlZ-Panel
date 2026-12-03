@@ -49,6 +49,9 @@ type checkpoint struct {
 	d    cpFile
 	// fresh is true when no checkpoint was readable at start; lost is true when that was not the first start of the hub.
 	lost bool
+	// unsaved is true while the in-memory state is ahead of the file: the last write failed. The writers save again before they build or
+	// insert anything, so a piece is never inserted under a file that does not name it (B2-r2-5).
+	unsaved bool
 }
 
 func newCheckpoint(path string) *checkpoint {
@@ -113,10 +116,21 @@ func (c *checkpoint) update(f func(d *cpFile)) error {
 
 func (c *checkpoint) saveLocked() error {
 	raw, err := json.Marshal(&c.d)
-	if err != nil {
-		return err
+	if err == nil {
+		err = writeFileAtomic(c.path, raw, true)
 	}
-	return writeFileAtomic(c.path, raw, true)
+	c.unsaved = err != nil
+	return err
+}
+
+// flush writes the file again when the last write failed, and does nothing otherwise.
+func (c *checkpoint) flush() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.unsaved {
+		return nil
+	}
+	return c.saveLocked()
 }
 
 // read runs f under the lock without writing.

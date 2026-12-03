@@ -252,5 +252,5 @@ type Ingest struct {
 	judging            [2]atomic.Int64
 	// started is when this process built the Ingest: a stream that has inserted nothing since is as late as the time it has had a
 	// backlog (5.5 delayed), which the in-memory newest ts cannot say after a start.
-	started time.Time
+	started stamp
 }

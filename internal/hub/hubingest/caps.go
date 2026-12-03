@@ -138,12 +138,55 @@ func (nc *nodeCaps) slot(tenant uuid.UUID, day int64) *slot {
 	return &t[((day%daySlots)+daySlots)%daySlots]
 }
 
-// logCharge charges cost to the (node, tenant, day) key. It says the cost the key held before, and whether the row is refused because
-// the key was already at its ceiling (half of it for udp).
-func (c *caps) logCharge(node, tenant uuid.UUID, day int64, cost uint32, udp, low bool) (before uint32, refused bool) {
+// capsDelta is what judging one piece has charged to the ceilings, held beside the caps and not in them. The ceilings are spent on rows
+// that are stored, so the charges of a piece reach the caps only when the checkpoint names the piece (apply): a pass that fails or panics
+// after judging, and is judged again, then charges nothing twice (B2-r2-1). While the piece is built the rules read the caps and the
+// delta together, so the rule within one piece is the rule of the caps alone.
+type capsDelta struct {
+	log     map[slotKey]uint32
+	ctr     map[slotKey]uint32
+	nodeCtr map[uuid.UUID]uint64
+	names   map[domKey]map[uint64]struct{}
+}
+
+type slotKey struct {
+	node, tenant uuid.UUID
+	day          int64
+}
+
+func newCapsDelta() *capsDelta {
+	return &capsDelta{
+		log: map[slotKey]uint32{}, ctr: map[slotKey]uint32{}, nodeCtr: map[uuid.UUID]uint64{}, names: map[domKey]map[uint64]struct{}{},
+	}
+}
+
+func satAdd(a, b uint32) uint32 {
+	if a > ^uint32(0)-b {
+		return ^uint32(0)
+	}
+	return a + b
+}
+
+// peek is the slot of a key without making one: judging reads the caps and creates nothing in them. The caller holds mu.
+func (c *caps) peek(node, tenant uuid.UUID, day int64) slot {
+	nc := c.nodes[node]
+	if nc == nil {
+		return slot{}
+	}
+	t := nc.tenants[tenant]
+	if t == nil {
+		return slot{}
+	}
+	return t[((day%daySlots)+daySlots)%daySlots]
+}
+
+// logCharge charges cost to the (node, tenant, day) key, in the delta of the piece. It says the cost the key held before (in the caps and
+// in the piece so far), and whether the row is refused because the key was already at its ceiling (half of it for udp).
+func (c *caps) logCharge(d *capsDelta, node, tenant uuid.UUID, day int64, cost uint32, udp, low bool) (before uint32, refused bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s := c.node(node).slot(tenant, day)
+	k := slotKey{node, tenant, day}
+	held := satAdd(c.peek(node, tenant, day).log, d.log[k])
 	limit := uint32(TenantDayLogCost)
 	if udp {
 		limit /= 2
@@ -151,34 +194,67 @@ func (c *caps) logCharge(node, tenant uuid.UUID, day int64, cost uint32, udp, lo
 	if low {
 		limit /= 10 // below 20 percent free every ceiling is a tenth (5.4)
 	}
-	if s.log >= limit {
-		return s.log, true
+	if held >= limit {
+		return held, true
 	}
-	before = s.log
-	if s.log > ^uint32(0)-cost {
-		s.log = ^uint32(0)
-	} else {
-		s.log += cost
-	}
-	return before, false
+	d.log[k] = satAdd(d.log[k], cost)
+	return held, false
 }
 
-// counterCharge counts one counter or category row against the two ceilings of 5.4 and says whether it is to be folded.
-func (c *caps) counterCharge(node, tenant uuid.UUID, day int64, low, foldAll bool) (fold bool) {
+// counterCharge counts one counter or category row against the two ceilings of 5.4, in the delta of the piece, and says whether it is to be
+// folded.
+func (c *caps) counterCharge(d *capsDelta, node, tenant uuid.UUID, day int64, low, foldAll bool) (fold bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	nc := c.node(node)
-	s := nc.slot(tenant, day)
+	k := slotKey{node, tenant, day}
 	tenantMax, nodeMax := uint32(TenantDayCounterRows), uint64(NodeDayCounterRows)
 	if low {
 		tenantMax, nodeMax = tenantMax/10, nodeMax/10
 	}
-	fold = foldAll || s.ctr >= tenantMax || nc.ctrRows >= nodeMax
-	if s.ctr < ^uint32(0) {
-		s.ctr++
+	nodeRows := d.nodeCtr[node]
+	if nc := c.nodes[node]; nc != nil {
+		nodeRows += nc.ctrRows
 	}
-	nc.ctrRows++
+	fold = foldAll || satAdd(c.peek(node, tenant, day).ctr, d.ctr[k]) >= tenantMax || nodeRows >= nodeMax
+	d.ctr[k] = satAdd(d.ctr[k], 1)
+	d.nodeCtr[node]++
 	return fold
+}
+
+// apply adds the charges of a piece to the caps. The writer calls it when the checkpoint names the piece (or, for a piece with no rows to
+// store, when its positions move), so a charge is made once however often the piece was judged.
+func (c *caps) apply(d *capsDelta) {
+	if d == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for k, v := range d.log {
+		s := c.node(k.node).slot(k.tenant, k.day)
+		s.log = satAdd(s.log, v)
+	}
+	for k, v := range d.ctr {
+		s := c.node(k.node).slot(k.tenant, k.day)
+		s.ctr = satAdd(s.ctr, v)
+	}
+	for n, v := range d.nodeCtr {
+		c.node(n).ctrRows += v
+	}
+	for k, hs := range d.names {
+		if k.day < c.day-1 || k.day > c.day {
+			continue // the day left while the piece was in flight: its array is gone, as a roll would have freed it
+		}
+		arr := c.doms[k]
+		if arr == nil {
+			arr = new(domArray)
+			c.doms[k] = arr
+		}
+		for h := range hs {
+			if !arr.has(h) {
+				arr.add(h)
+			}
+		}
+	}
 }
 
 // intakeBudget charges a log batch to the node's day (5.1): rows and sealed bytes, a tenth of the numbers while the disk is low. It
@@ -248,8 +324,8 @@ func (c *caps) nameHash(name string) uint64 {
 }
 
 // inDomains decides the in_domains flag of a row whose key held `before` cost before it (5.4, Domain rollup). days is the key's day;
-// the arrays of the hub's today and yesterday only exist.
-func (c *caps) inDomains(node, tenant uuid.UUID, day int64, before uint32, name string, udp bool) bool {
+// the arrays of the hub's today and yesterday only exist. The names it accepts are held in the delta of the piece until apply.
+func (c *caps) inDomains(d *capsDelta, node, tenant uuid.UUID, day int64, before uint32, name string, udp bool) bool {
 	first, names := uint32(DomainFirstCost), DomainNextNames
 	if udp {
 		first, names = first/2, DomainUDPNames
@@ -264,25 +340,40 @@ func (c *caps) inDomains(node, tenant uuid.UUID, day int64, before uint32, name 
 	}
 	k := domKey{node, tenant, day}
 	arr := c.doms[k]
+	pend := d.names[k]
 	h := c.nameHash(name)
-	if arr == nil {
+	if arr == nil && pend == nil {
 		used := 0
 		for dk := range c.doms {
 			if dk.node == node && dk.day == day {
 				used++
 			}
 		}
+		for dk := range d.names {
+			if _, held := c.doms[dk]; !held && dk.node == node && dk.day == day {
+				used++
+			}
+		}
 		if used >= DomainArrays {
 			return false // an array never starts again for this key
 		}
-		arr = new(domArray)
-		c.doms[k] = arr
 	}
-	if arr.has(h) {
+	if arr != nil && arr.has(h) {
 		return true
 	}
-	if arr.n < names {
-		arr.add(h)
+	if _, ok := pend[h]; ok {
+		return true
+	}
+	have := len(pend)
+	if arr != nil {
+		have += arr.n
+	}
+	if have < names {
+		if pend == nil {
+			pend = map[uint64]struct{}{}
+			d.names[k] = pend
+		}
+		pend[h] = struct{}{}
 		return true
 	}
 	return false

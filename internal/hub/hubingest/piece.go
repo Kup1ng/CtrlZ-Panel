@@ -54,13 +54,17 @@ type pieceBuilder struct {
 	// pending is a record read and not yet judged, for each node; done marks a node with nothing left to read.
 	pending map[uuid.UUID]*hubwal.Record
 	done    map[uuid.UUID]bool
+	// caps is what judging charged to the ceilings, and refused what it counted as refused: both reach the hub only when the checkpoint names
+	// the piece, so a piece that is thrown away and judged again is counted once (B2-r2-1).
+	caps    *capsDelta
+	refused map[string]uint64
 }
 
 func newPiece(stream streamKind, mapsAt time.Time) *pieceBuilder {
 	return &pieceBuilder{
 		stream: stream, blocks: map[blockKey]*block{}, nodes: map[uuid.UUID]*nodeUse{}, ends: map[uuid.UUID]hubwal.Pos{},
 		foldCnt: map[foldKey]*countRow{}, foldCat: map[foldKey]*catRow{}, mapsAt: mapsAt,
-		pending: map[uuid.UUID]*hubwal.Record{}, done: map[uuid.UUID]bool{},
+		pending: map[uuid.UUID]*hubwal.Record{}, done: map[uuid.UUID]bool{}, caps: newCapsDelta(), refused: map[string]uint64{},
 	}
 }
 
@@ -94,10 +98,11 @@ func (p *pieceBuilder) touch(node uuid.UUID, t table, part string) {
 	p.use(node).parts[string(rune('0'+t))+part] = struct{}{}
 }
 
-func (p *pieceBuilder) addRaw(node uuid.UUID, r rawRow) {
+// addRaw takes the row by pointer: a source address is an array in the row, and no function of the repository takes one by value.
+func (p *pieceBuilder) addRaw(node uuid.UUID, r *rawRow) {
 	part := partitionOf(tableRaw, r.ts, r.ttlDays)
 	b := p.block(tableRaw, part)
-	b.raw = append(b.raw, r)
+	b.raw = append(b.raw, *r)
 	p.touch(node, tableRaw, part)
 	p.rows++
 	p.text += len(r.qname) + len(r.decisionRef)

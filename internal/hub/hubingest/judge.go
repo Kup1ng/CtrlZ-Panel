@@ -36,16 +36,17 @@ func idOf(b []byte) uuid.UUID {
 	return u
 }
 
-// ipv6 is the column form of a source address: a 16-byte address as it is, a 4-byte one as the IPv4-mapped form, none as ::.
-func ipv6(b []byte) (out [16]byte) {
+// setIPv6 stores the column form of a source address in dst: a 16-byte address as it is, a 4-byte one as the IPv4-mapped form, none as ::.
+// It writes through a pointer so that no function takes or returns the array by value.
+func setIPv6(dst *[16]byte, b []byte) {
+	*dst = [16]byte{}
 	switch len(b) {
 	case 16:
-		copy(out[:], b)
+		copy(dst[:], b)
 	case 4:
-		out[10], out[11] = 0xff, 0xff
-		copy(out[12:], b)
+		dst[10], dst[11] = 0xff, 0xff
+		copy(dst[12:], b)
 	}
-	return out
 }
 
 // openers opens batches with spool_key, then spool_key_prev (5.4). One mutex admits one opening at a time over both streams: the walk
@@ -209,11 +210,11 @@ func (j *judge) logBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos, rec
 	in := j.in
 	var b telemetryv1.LogBatch
 	if err := proto.Unmarshal(rec.Batch, &b); err != nil || wire.ValidateLogBatch(&b) != nil {
-		in.refuse(node, rNoOpen, int(b.GetCount()))
+		p.refuse(rNoOpen, int(b.GetCount()))
 		return nil
 	}
 	if in.attempts(streamLogs, node, at) >= in.cfg.MaxOpeningTry {
-		in.refuse(node, rSkipped, int(b.Count))
+		p.refuse(rSkipped, int(b.Count))
 		return nil
 	}
 	p.charge(node, int(b.Count))
@@ -223,7 +224,7 @@ func (j *judge) logBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos, rec
 		return err
 	})
 	if err != nil {
-		in.refuse(node, rNoOpen, int(b.Count))
+		p.refuse(rNoOpen, int(b.Count))
 		in.alert.fire("warning", store.HubAlertLogBatchRefused, node.String())
 		return nil
 	}
@@ -241,56 +242,56 @@ func (j *judge) logBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos, rec
 	}
 	if logs.Err() != nil {
 		// Cannot happen after a successful open (it decodes every row once); if it does, the rows already taken are kept and counted.
-		in.refuse(node, rNoOpen, int(b.Count))
+		p.refuse(rNoOpen, int(b.Count))
 	}
 	return nil
 }
 
 func (in *Ingest) judgeLogRow(ctx context.Context, j *judge, node uuid.UUID, row *telemetryv1.LogRow, i int, base uint64, day, nowS int64, p *pieceBuilder) {
 	if wire.ValidateLogRow(row, nowS) != nil {
-		in.refuse(node, rInvalid, 1)
+		p.refuse(rInvalid, 1)
 		return
 	}
 	ep := idOf(row.EndpointId)
 	if !in.cfg.View.Allowed(ep, node, j.now) {
-		in.refuse(node, rPair, 1)
+		p.refuse(rPair, 1)
 		return
 	}
 	if row.Ts/dayLen != day {
-		in.refuse(node, rDay, 1)
+		p.refuse(rDay, 1)
 		return
 	}
 	tenant, ok := j.tenantOf(ctx, ep)
 	if !ok {
-		in.refuse(node, rNoTenant, 1)
+		p.refuse(rNoTenant, 1)
 		return
 	}
 	ti := j.maps.Tenants[tenant]
 	if !tenantLive(ti) {
-		in.refuse(node, rStatus, 1)
+		p.refuse(rStatus, 1)
 		return
 	}
 	if lvl, ok := in.cfg.View.Level(ep, row.ClientId); !ok || lvl != commonv1.AnalyticsLevel_ANALYTICS_LEVEL_FULL {
-		in.refuse(node, rLevel, 1)
+		p.refuse(rLevel, 1)
 		return
 	}
 	if row.Ts < nowS-int64(ti.RawRetentionDay)*dayLen {
-		in.refuse(node, rExpired, 1)
+		p.refuse(rExpired, 1)
 		return
 	}
 	if fl := j.maps.Floor(tenant, ep, true); !fl.IsZero() && row.Ts < fl.Unix() {
-		in.refuse(node, rFloor, 1)
+		p.refuse(rFloor, 1)
 		return
 	}
 	udp := row.Protocol == commonv1.Protocol_PROTOCOL_UDP
-	before, refused := in.caps.logCharge(node, tenant, day, uint32(wire.LogRowCost(row)), udp, in.diskLow.Load())
+	before, refused := in.caps.logCharge(p.caps, node, tenant, day, uint32(wire.LogRowCost(row)), udp, in.diskLow.Load())
 	if refused {
-		in.refuse(node, rCeiling, 1)
+		p.refuse(rCeiling, 1)
 		return
 	}
 	qn, err := names.FromCanonicalWire(row.QnameWire)
 	if err != nil {
-		in.refuse(node, rInvalid, 1)
+		p.refuse(rInvalid, 1)
 		return
 	}
 	qname := qn.String()
@@ -305,23 +306,24 @@ func (in *Ingest) judgeLogRow(ctx context.Context, j *judge, node uuid.UUID, row
 		ts: ts, rowID: base | uint64(i), configSeq: row.ConfigSeq, catalogVer: row.CatalogVersion,
 		qname: qname, qtype: uint16(row.Qtype), rcode: uint16(row.Rcode),
 		action: uint8(row.Action), stage: uint8(row.DecisionStage), refKind: uint8(ref.Kind), protocol: uint8(row.Protocol),
-		decisionRef: string(row.DecisionRef), location: uint16(row.Location), sourceIP: ipv6(row.SourceIp),
+		decisionRef: string(row.DecisionRef), location: uint16(row.Location),
 		sourceCountry: strings.ToUpper(row.SourceCountry), sourceASN: row.SourceAsn, answerCountry: strings.ToUpper(row.AnswerCountry), asn: row.Asn,
 		trafficCat: knownCategory(row.TrafficCat), latencyUS: row.LatencyUs,
 		ttlDays: uint8(ti.RawRetentionDay), ttlMonths: uint8(ti.AggMonths),
 	}
+	setIPv6(&r.sourceIP, row.SourceIp)
 	for _, c := range row.CnameChain {
 		cn, err := names.FromCanonicalWire(c)
 		if err != nil {
-			in.refuse(node, rInvalid, 1)
+			p.refuse(rInvalid, 1)
 			return
 		}
 		r.chain = append(r.chain, cn.String())
 	}
-	if in.caps.inDomains(node, tenant, day, before, qname, udp) {
+	if in.caps.inDomains(p.caps, node, tenant, day, before, qname, udp) {
 		r.inDomains = 1
 	}
-	p.addRaw(node, r)
+	p.addRaw(node, &r)
 }
 
 // counterBatch judges one stored sealed or lost CountersBatch. A lost marker writes a gap for each of its five-minute buckets, and a
@@ -330,12 +332,12 @@ func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos,
 	in := j.in
 	var b telemetryv1.CountersBatch
 	if err := proto.Unmarshal(rec.Batch, &b); err != nil || wire.ValidateCountersBatch(&b, j.now.Unix()) != nil || b.Lost == (len(b.Sealed) != 0) {
-		in.refuse(node, rNoOpen, 1)
+		p.refuse(rNoOpen, 1)
 		return nil
 	}
 	if b.Lost {
 		if !in.cfg.View.NodeInPair(node, j.now) {
-			in.refuse(node, rPair, 1)
+			p.refuse(rPair, 1)
 			return nil
 		}
 		g := gapReq{node: node, buckets: gapBuckets(b.BucketStart, b.Window)}
@@ -344,7 +346,7 @@ func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos,
 		return nil
 	}
 	lostWindow := func(why string) {
-		in.refuse(node, why, 1)
+		p.refuse(why, 1)
 		if in.cfg.View.NodeInPair(node, j.now) {
 			p.gaps = append(p.gaps, gapReq{node: node, buckets: gapBuckets(b.BucketStart, b.Window)})
 		}
@@ -366,7 +368,7 @@ func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos,
 	p.charge(node, max(1, cs.Items())) // items, not records: a batch of thousands takes its share of the piece
 	nowS := j.now.Unix()
 	if b.BucketStart < nowS-wire.MaxSpoolAge {
-		in.refuse(node, rExpired, cs.Items())
+		p.refuse(rExpired, cs.Items())
 		return nil
 	}
 	day := b.BucketStart / dayLen
@@ -397,17 +399,17 @@ func (in *Ingest) judgeCounter(ctx context.Context, j *judge, node uuid.UUID, b 
 	}
 	ep := idOf(epRaw)
 	if !in.cfg.View.Allowed(ep, node, j.now) {
-		in.refuse(node, rPair, 1)
+		p.refuse(rPair, 1)
 		return
 	}
 	tenant, ok := j.tenantOf(ctx, ep)
 	if !ok {
-		in.refuse(node, rNoTenant, 1)
+		p.refuse(rNoTenant, 1)
 		return
 	}
 	ti := j.maps.Tenants[tenant]
 	if !tenantLive(ti) {
-		in.refuse(node, rStatus, 1)
+		p.refuse(rStatus, 1)
 		return
 	}
 	// The level of a count with a client is that client's; one with none (a category, or a counter past the client cap) is the highest
@@ -419,15 +421,15 @@ func (in *Ingest) judgeCounter(ctx context.Context, j *judge, node uuid.UUID, b 
 		lvl, ok = in.cfg.View.TopLevel(ep)
 	}
 	if !ok || lvl < commonv1.AnalyticsLevel_ANALYTICS_LEVEL_SOME {
-		in.refuse(node, rLevel, 1)
+		p.refuse(rLevel, 1)
 		return
 	}
 	if fl := j.maps.Floor(tenant, ep, false); !fl.IsZero() && b.BucketStart < fl.Unix() {
-		in.refuse(node, rFloor, 1)
+		p.refuse(rFloor, 1)
 		return
 	}
 	pct := in.diskPct.Load()
-	fold := in.caps.counterCharge(node, tenant, day, in.diskLow.Load(), pct >= 0 && pct < DiskPausePct)
+	fold := in.caps.counterCharge(p.caps, node, tenant, day, in.diskLow.Load(), pct >= 0 && pct < DiskPausePct)
 	ttl := uint8(ti.AggMonths)
 	if c != nil {
 		p.addCount(node, countRow{
@@ -444,11 +446,11 @@ func (in *Ingest) judgeCounter(ctx context.Context, j *judge, node uuid.UUID, b 
 	}, fold)
 }
 
-// refuse counts rows refused for a reason. The count has no name, no tenant and no node id; the alert of a batch that did not open is the
-// one thing that names a node, and only by its id.
-func (in *Ingest) refuse(node uuid.UUID, reason string, rows int) {
-	in.st.add("refused_"+reason, uint64(max(rows, 1)))
-	_ = node
+// refuse counts rows refused for a reason in the piece being judged, and the writer adds them to the stats when the checkpoint names the
+// piece. The count has no name, no tenant and no node id; the alert of a batch that did not open is the one thing that names a node, and
+// only by its id.
+func (p *pieceBuilder) refuse(reason string, rows int) {
+	p.refused[reason] += uint64(max(rows, 1))
 }
 
 // knownCategory is the traffic category as stored: SC 9.5 defines 0 Uncategorized, 1 to 20 native filter categories and 101 to 112 service

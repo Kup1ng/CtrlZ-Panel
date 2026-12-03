@@ -213,7 +213,7 @@ func New(cfg Config) (*Ingest, error) {
 		logs:         newWALSet(join(cfg.Dir, "logs"), cfg.LogsQuota, opt),
 		counters:     newWALSet(join(cfg.Dir, "counters"), cfg.CountersQuota, opt),
 		caps:         newCaps(cfg.Now()),
-		started:      cfg.Now(),
+		started:      stamp{cfg.Now()},
 		cp:           newCheckpoint(join(cfg.Dir, "checkpoint.json")),
 		wakeLogs:     make(wakeSig, 1),
 		wakeCounters: make(wakeSig, 1),

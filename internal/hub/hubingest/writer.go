@@ -53,6 +53,15 @@ type streamWriter struct {
 	last   atomic.Int64 // when the last insert finished, unix nanoseconds, for the idle cut
 	// seq is the last seq handed out.
 	seq uint64
+	// cur is the record being judged: a panic in judging counts an attempt against it, so a record that always panics is skipped after
+	// MaxOpeningTry passes as one that kills the opening is, and does not stop the stream for every node (B2-r2-6).
+	cur curRecord
+}
+
+type curRecord struct {
+	node uuid.UUID
+	at   hubwal.Pos
+	set  bool
 }
 
 // writer is the loop of one stream. A pass that panics costs that pass.
@@ -66,6 +75,7 @@ func (in *Ingest) writer(ctx context.Context, s streamKind) {
 		if safego.Run(in.cfg.Log, unitWriterPass, func() { progressed, err = w.step(ctx) }) {
 			progressed = false
 			in.st.add("writer_panic", 1)
+			w.notePanic()
 			w.afterFailure()
 		}
 		if err != nil && ctx.Err() == nil {
@@ -139,6 +149,11 @@ func (w *streamWriter) step(ctx context.Context) (bool, error) {
 	if !in.gateOpen(ctx) || in.cfg.Maps.Current() == nil {
 		return false, nil
 	}
+	// A checkpoint that could not be saved is saved first: while the file is behind, nothing is built or inserted, so a restart cannot find
+	// pieces stored under a file that names older positions and store them again under new tokens (B2-r2-5).
+	if err := in.cp.flush(); err != nil {
+		return false, err
+	}
 	w.dropGone()
 	i := int(w.s) - 1
 	if w.s == streamLogs && in.diskPct.Load() >= 0 && in.diskPct.Load() < DiskPausePct {
@@ -185,6 +200,21 @@ func (w *streamWriter) afterFailure() {
 			ns.rd = nil
 		}
 	}
+}
+
+// notePanic adds an attempt for the record a panic stopped in, the count the opening rule uses (judge.go attempts).
+func (w *streamWriter) notePanic() {
+	c := w.cur
+	w.cur = curRecord{}
+	if !c.set {
+		return
+	}
+	_ = w.in.cp.update(func(d *cpFile) {
+		if d.Attempts == nil {
+			d.Attempts = map[string]int{}
+		}
+		d.Attempts[attemptKey(w.s, c.node, c.at)]++
+	})
 }
 
 // live is the nodes whose WAL this stream may read now, with their readers started.
@@ -246,11 +276,13 @@ func (w *streamWriter) build(ctx context.Context) *pieceBuilder {
 		}
 		start := hubwal.Pos{Seg: rec.End.Seg, Off: rec.End.Off - int64(17+len(rec.Batch))}
 		before := p.use(n).rows
+		w.cur = curRecord{node: n, at: start, set: true}
 		if w.s == streamLogs {
 			_ = j.logBatch(ctx, n, start, &rec, p)
 		} else {
 			_ = j.counterBatch(ctx, n, start, &rec, p)
 		}
+		w.cur = curRecord{}
 		if p.use(n).rows == before {
 			p.charge(n, 1) // a record that cost nothing to judge still counts once, so it can neither starve the others nor fill the piece unseen
 		}
@@ -294,6 +326,7 @@ func (w *streamWriter) commit(ctx context.Context, p *pieceBuilder) error {
 		ends[n.String()] = e
 	}
 	if len(blocks) == 0 {
+		in.applyPiece(p) // nothing to store, so the positions move now and the piece's charges are made with them
 		return in.finishPiece(w.s, p.ends, nil, w.seq)
 	}
 	file, _ := in.codec.encode(w.s.name(), blocks)
@@ -305,6 +338,9 @@ func (w *streamWriter) commit(ctx context.Context, p *pieceBuilder) error {
 		s.LastSeq = w.seq
 		s.Piece = &cpPiece{Ends: ends, FirstSeq: blocks[0].seq, Blocks: len(blocks), MapsAt: p.mapsAt.Unix()}
 	})
+	// The in-memory checkpoint names the piece whether or not the file was written, and the piece is inserted from it, so its charges are
+	// made now and only now: a pass that failed before this line is judged again and must find the ceilings as they were (B2-r2-1).
+	in.applyPiece(p)
 	if err != nil {
 		return err
 	}
@@ -327,7 +363,10 @@ func (w *streamWriter) insertInFlight(ctx context.Context, pc *cpPiece) error {
 		// so the records are judged afresh; a block already inserted may then be stored once more, which is chosen over losing them.
 		in.st.add("piece_lost", 1)
 		in.alert.fire("critical", store.HubAlertIngestCheckpointLost, "piece")
-		return in.cp.update(func(d *cpFile) { d.stream(w.s.name()).Piece = nil })
+		uerr := in.cp.update(func(d *cpFile) { d.stream(w.s.name()).Piece = nil })
+		// The readers stand at the piece's ends. Back to the positions, or the next piece steps over its records for good (B2-r2-2).
+		w.afterFailure()
+		return uerr
 	}
 	for i, b := range blocks {
 		if err := w.insert(ctx, b, tokens[i]); err != nil {
@@ -359,6 +398,15 @@ func (w *streamWriter) insertInFlight(ctx context.Context, pc *cpPiece) error {
 	w.last.Store(in.cfg.Now().UnixNano())
 	in.lastInsert[w.s-1].Store(in.cfg.Now().Unix())
 	return nil
+}
+
+// applyPiece makes what judging a piece charged to the ceilings and counted as refused: the piece is named in the checkpoint, so it will be
+// stored, and from here it is never judged again.
+func (in *Ingest) applyPiece(p *pieceBuilder) {
+	in.caps.apply(p.caps)
+	for reason, n := range p.refused {
+		in.st.add("refused_"+reason, n)
+	}
 }
 
 // finishPiece moves the positions, clears the piece and writes the checkpoint with the rings (5.4 step 4), then lets the WAL drop the
