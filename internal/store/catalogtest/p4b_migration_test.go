@@ -637,3 +637,21 @@ func TestP4bNodeAlertClose(t *testing.T) {
 		t.Errorf("EXECUTE is held by %q, want the hub alone", acl)
 	}
 }
+
+// TestP4bLocationUseIndexes: the count behind GET /locations (13.1) reads each of the four target tables through a partial index that holds
+// the three columns it needs (B8 review round 2, B8-r2-1), so a poll costs the rows that target a location and not every tenant's rules. A
+// plain index on the whole table, or one that lacks the location column, would bring back the full scan on every poll.
+func TestP4bLocationUseIndexes(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	for _, c := range []struct{ table, index, cols, pred string }{
+		{"rules", "rules_location_use_idx", "(tenant_id, profile_id, target_location_id)", "target_kind = 'location'"},
+		{"rule_folders", "rule_folders_location_use_idx", "(tenant_id, profile_id, target_location_id)", "target_kind = 'location'"},
+		{"profile_services", "profile_services_location_use_idx", "(tenant_id, profile_id, target_location_id)", "target_kind = 'location'"},
+		{"profile_options", "profile_options_location_use_idx", "(tenant_id, profile_id, default_target_location_id)", "default_target_kind = 'location'"},
+	} {
+		def := h.oneText(`SELECT indexdef FROM pg_indexes WHERE schemaname = 'ctrlz' AND tablename = $1 AND indexname = $2`, c.table, c.index)
+		if !strings.Contains(def, c.cols) || !strings.Contains(def, "WHERE ("+c.pred) {
+			t.Errorf("%s: %q, want the columns %s and the predicate %s", c.index, def, c.cols, c.pred)
+		}
+	}
+}
