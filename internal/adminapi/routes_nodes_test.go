@@ -630,12 +630,12 @@ func TestKeptRowsOfOneNode(t *testing.T) {
 	}
 }
 
-// TestNodeRoutesNeedAFreshAdmin: every change of state asks for a code of the last five minutes, and the reads do
+// TestNodeRoutesNeedAFreshAdmin: every change of state asks for a code inside the fresh window (D88: two hours), and the reads do
 // not.
 func TestNodeRoutesNeedAFreshAdmin(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	id := uuid.NewString()
 	b.post("/node-enrollments", enrollBody).want(403, "totp_fresh_required")
 	b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": strings.Repeat("ab", 32), "name": "x"}).want(403, "totp_fresh_required")

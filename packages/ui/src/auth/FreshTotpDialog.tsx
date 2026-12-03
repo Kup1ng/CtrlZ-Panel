@@ -16,7 +16,7 @@ import {OTP_LENGTH, OtpField} from "../forms/OtpField.tsx";
 import {useApiForm} from "../forms/useApiForm.ts";
 import {keepFocus} from "../admin/shared/restoreFocus.ts";
 
-// Spec 11.3, T-326. A call the API marks `admin-fresh` answers 403 `totp_fresh_required` outside the five minute
+// Spec 11.3, T-326. A call the API marks `admin-fresh` answers 403 `totp_fresh_required` outside the two hour
 // window that a TOTP code opens. The call is repeated once after the admin proves the code here, through the same
 // recovery as the panel's reauth dialog (feedback/handleApiError.ts: `callWithRecovery`, which never loops).
 //

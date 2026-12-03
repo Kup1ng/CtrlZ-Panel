@@ -433,14 +433,19 @@ func (f *frig) withAdmission() *admission.Admission {
 }
 
 // closeLoginWindow clears the reauth window of the session a login has just opened, unless the client keeps it. The
-// session is the newest row: it was inserted by the request that has just returned, and the id is a v7 made at that
-// moment. Every login route is listed by prefix, so a new one is closed too.
+// session is found by its own cookie, so a login of another tenant running at the same moment can never be the row
+// that is cleared. Every login route is listed by prefix, so a new one is closed too.
 func (c *client) closeLoginWindow(path string, r *resp) {
 	if c.keepLoginWindow || r.Code != 200 || !(strings.HasPrefix(path, "/auth/login/") || path == "/auth/passkey/login/finish" || path == "/auth/register") {
 		return
 	}
-	if ck := r.cookie(session.CookieSession); ck == nil || ck.Value == "" || ck.MaxAge < 0 {
+	ck := r.cookie(session.CookieSession)
+	if ck == nil || ck.Value == "" || ck.MaxAge < 0 {
 		return // no session came of it (mfa_required, passkey_required)
 	}
-	c.f.env.Exec(c.f.t, `UPDATE ctrlz.sessions SET reauth_at = NULL WHERE id = (SELECT id FROM ctrlz.sessions ORDER BY id DESC LIMIT 1)`)
+	info, ok, err := c.f.m.Lookup(c.f.env.Ctx, ck.Value)
+	if err != nil || !ok {
+		c.f.t.Fatalf("the session of a login cannot be found to close its window: ok=%v err=%v", ok, err)
+	}
+	c.f.env.Exec(c.f.t, `UPDATE ctrlz.sessions SET reauth_at = NULL WHERE id = $1`, info.SessionID)
 }

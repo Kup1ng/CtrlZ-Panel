@@ -8,7 +8,7 @@ import {DialogFrame} from "../dialog/DialogFrame.tsx";
 import {callWithRecovery, useApiErrorActions} from "../feedback/handleApiError.ts";
 import {ReauthPanel} from "./ReauthPanel.tsx";
 
-// Spec 12.1 and 14.3. A call that answers 403 `reauth_required` (the ten minute window ended while a
+// Spec 12.1 and 14.3. A call that answers 403 `reauth_required` (the two hour window ended while a
 // row was open, or a newer session is being ended) opens this dialog, and the call is repeated once
 // when the person proved themselves. The dialog is state-only, as the spec asks of anything that
 // holds a secret: nothing of it is in the address bar.

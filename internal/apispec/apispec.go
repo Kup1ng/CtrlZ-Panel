@@ -29,11 +29,11 @@ const (
 	None         Auth = "none"          // no session; a ticket or refresh cookie may still be checked by the handler
 	Session      Auth = "session"       // a live, unrestricted session
 	SessionSetup Auth = "session-setup" // a live session, also while restricted (one-time password)
-	Reauth       Auth = "reauth"        // a session with a reauth window newer than 10 minutes
+	Reauth       Auth = "reauth"        // a session with a reauth window newer than 2 hours (session.ProofWindow, D88)
 
 	AdminSetup Auth = "admin-setup" // an admin session, also while the account is in setup
 	Admin      Auth = "admin"       // an admin session of a ready account
-	AdminFresh Auth = "admin-fresh" // a ready admin session with a TOTP check in the last 5 minutes
+	AdminFresh Auth = "admin-fresh" // a ready admin session with a TOTP check inside the 2 hour window (session.ProofWindow, D88)
 )
 
 // valid says which values each service accepts.

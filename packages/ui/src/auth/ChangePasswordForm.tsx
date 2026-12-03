@@ -85,7 +85,7 @@ function ChangePasswordForm({needsTotp}: {needsTotp: boolean}) {
   const [logoutOpen, setLogoutOpen] = useState(false);
   // The server said `reauth_required`: the current password is asked for, here, before the change is sent again.
   const [needsReauth, setNeedsReauth] = useState(false);
-  // The reauth went through and its ten minute window is open: the authenticator code was proved by it and is
+  // The reauth went through and its two hour window is open: the authenticator code was proved by it and is
   // not asked again, and a failure of the change itself (a weak password) does not repeat the reauth.
   const [fresh, setFresh] = useState(false);
   const [current, setCurrent] = useState("");
@@ -145,7 +145,7 @@ function ChangePasswordForm({needsTotp}: {needsTotp: boolean}) {
       router.replace("/profiles");
     } catch (error) {
       if (stage === "change" && hasCode(error, "reauth_required")) {
-        // The server says there is no open window, whether this page never opened one or the ten minutes of
+        // The server says there is no open window, whether this page never opened one or the two hours of
         // the one it opened have run out (AUTH 3.5; the page does not keep the time). Either way the answer
         // is the same: ask for the proof again, with its fields, instead of a message with no control
         // (wp8-r2-5, r2-8).

@@ -375,7 +375,7 @@ func (s *Server) AdminLogout(ctx context.Context, _ gen.AdminLogoutRequestObject
 }
 
 // AdminTotpFresh is POST /auth/totp/fresh (spec 10.5): a code opens the
-// five-minute window the admin-fresh routes need.
+// two-hour window (session.ProofWindow, D88) the admin-fresh routes need.
 func (s *Server) AdminTotpFresh(ctx context.Context, req gen.AdminTotpFreshRequestObject) (gen.AdminTotpFreshResponseObject, error) {
 	if req.Body == nil {
 		return nil, httpx.BadRequest()

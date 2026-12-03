@@ -558,7 +558,7 @@ func TestPairs(t *testing.T) {
 func TestNodeChangeRoutesNeedAFreshAdmin(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	id := uuid.NewString()
 	b.post("/nodes/"+id+":approve", nil).want(403, "totp_fresh_required")
 	b.post("/nodes/"+id+":revoke", nil).want(403, "totp_fresh_required")

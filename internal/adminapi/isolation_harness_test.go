@@ -115,7 +115,7 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 		"adminTotpFresh": e.elsewhere(200, "opens the fresh window of a console session", `SELECT count(*) FROM ctrlz.admin_sessions WHERE totp_verified_at > now() - interval '1 minute'`,
 			func() {
 				e.login()
-				r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+				r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 				r.freeStep(t)
 			},
 			func() *aresp { return e.b.post("/auth/totp/fresh", map[string]any{"code": totpNow(e.seed)}) }),

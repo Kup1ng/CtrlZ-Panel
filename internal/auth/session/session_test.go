@@ -1079,13 +1079,13 @@ func TestReauthWindowUsesTheApplicationClock(t *testing.T) {
 			if !r.m.ReauthFresh(info.ReauthAt) {
 				t.Fatal("a reauth just made must be fresh")
 			}
-			r.ck.add(9 * time.Minute)
+			r.ck.add(session.ProofWindow - time.Minute)
 			if !r.m.ReauthFresh(info.ReauthAt) {
-				t.Fatal("still fresh after 9 minutes")
+				t.Fatal("still fresh a minute before the window ends")
 			}
 			r.ck.add(2 * time.Minute)
 			if r.m.ReauthFresh(info.ReauthAt) {
-				t.Fatal("stale after 11 minutes, whatever the database clock says")
+				t.Fatal("stale a minute after the window, whatever the database clock says")
 			}
 		})
 	}

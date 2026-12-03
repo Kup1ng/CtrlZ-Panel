@@ -531,11 +531,11 @@ func TestApplyPendingFollowsTheChoiceRule(t *testing.T) {
 	}
 }
 
-// TestSettingsRoutesNeedAFreshAdmin: every change asks for a code of the last five minutes, and the reads do not.
+// TestSettingsRoutesNeedAFreshAdmin: every change asks for a code inside the fresh window (D88: two hours), and the reads do not.
 func TestSettingsRoutesNeedAFreshAdmin(t *testing.T) {
 	r := newIntakeRig(t)
 	b, _ := r.admin(t)
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	id := uuid.NewString()
 	b.put("/settings/free-dns", map[string]any{"enabled": true, "qps": 10}).want(403, "totp_fresh_required")
 	b.put("/settings/domain", map[string]any{"dns_zone": "dns.example.ir"}).want(403, "totp_fresh_required")

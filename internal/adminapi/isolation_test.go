@@ -111,7 +111,7 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 	seed := r.setupAdmin(t, true)
 	ready := r.browser()
 	ready.mustLogin(seed)
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes' WHERE revoked_at IS NULL`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours' WHERE revoked_at IS NULL`)
 	fresh := 0
 	for _, op := range ops {
 		if op.Auth == apispec.None || op.Path == "/auth/logout" {

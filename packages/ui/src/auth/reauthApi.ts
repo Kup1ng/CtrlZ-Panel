@@ -4,7 +4,7 @@ import {passkeyReauth} from "@ctrlz/api-client/webauthn.ts";
 import {toAsciiDigits} from "@ctrlz/i18n/digits.ts";
 
 // The reauth routes of AUTH 3.5, one function each. `POST /auth/reauth` answers 204 with fresh cookies
-// and opens a ten minute window that the server tracks; nothing here remembers it (spec 12.1). The codes
+// and opens a two hour window (D88) that the server tracks; nothing here remembers it (spec 12.1). The codes
 // leave as ASCII digits whatever the user typed, as in authApi.ts.
 
 export type ReauthProof =

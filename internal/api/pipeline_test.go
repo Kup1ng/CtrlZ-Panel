@@ -197,8 +197,9 @@ func TestReauthGate(t *testing.T) {
 
 	fresh := r.reauthed(t)
 	expect(t, r.do(t, h, call{method: "POST", path: "/api/v1/t/sensitive", cookies: []*http.Cookie{sessionCk(fresh)}}), 200, "")
-	// One window later (D88: 2 h) the window is closed.
-	r.ck.add(session.ProofWindow + time.Second)
+	// One window later (D88: 2 h) the window is closed. The clock cannot walk there: the session's own idle limit is also
+	// 2 h, so it would answer session_expired first. The stamp moves instead, which is what the passing of time does to it.
+	r.env.Exec(t, `UPDATE ctrlz.sessions SET reauth_at = $2 WHERE id = $1`, fresh.SessionID, r.ck.now().Add(-session.ProofWindow-time.Second))
 	expect(t, r.do(t, h, call{method: "POST", path: "/api/v1/t/sensitive", cookies: []*http.Cookie{sessionCk(fresh)}}), 403, "reauth_required")
 }
 
