@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -182,4 +183,89 @@ func TestProxyClientDialsOnlyTheProxy(t *testing.T) {
 	}
 	// A listener on the proxy's own port is reached (this test cannot bind 3128 reliably, so the
 	// accepted case is covered by TestProxyTunnelsAndTheProxyResolvesTheName).
+}
+
+// stubDNS answers every A query of a test with the addresses listed for the name, and an empty
+// answer for anything else, over UDP on the loopback. It lets a real net.Dialer see a name with
+// several addresses without leaving the machine.
+func stubDNS(t *testing.T, answers map[string][]net.IP) *net.Resolver {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, from, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			q := buf[:n]
+			// header (12) + QNAME labels + zero + QTYPE + QCLASS
+			i, labels := 12, []string{}
+			for i < n && q[i] != 0 {
+				labels = append(labels, string(q[i+1:i+1+int(q[i])]))
+				i += 1 + int(q[i])
+			}
+			qend := i + 5
+			if qend > n {
+				continue
+			}
+			var ips []net.IP
+			if q[i+1] == 0 && q[i+2] == 1 { // QTYPE A
+				ips = answers[strings.Join(labels, ".")]
+			}
+			resp := append([]byte{q[0], q[1], 0x81, 0x80, 0, 1, 0, byte(len(ips)), 0, 0, 0, 0}, q[12:qend]...)
+			for _, ip := range ips {
+				resp = append(resp, 0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4)
+				resp = append(resp, ip.To4()...)
+			}
+			_, _ = pc.WriteTo(resp, from)
+		}
+	}()
+	return &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "udp", pc.LocalAddr().String())
+	}}
+}
+
+// A name that answers a private address and an allowed address whose server is down: the private
+// one is never dialled, and the dial must end as a failed connection, not as a refusal, whatever
+// order the dialer tries them in. A name that answers private addresses only stays a refusal.
+func TestMixedAnswerIsRefusedOnlyWhenNothingWasAllowed(t *testing.T) {
+	// A port nothing listens on: the lab prefix lets 127.0.0.2 through, so the attempt is made
+	// and fails with connection refused by the OS.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	ln.Close()
+	g := newGuard(nil, rules{ports: []string{port}, private: []netip.Prefix{netip.MustParsePrefix("127.0.0.2/32")}})
+	r := stubDNS(t, map[string][]net.IP{
+		"mixed1.example":  {net.ParseIP("127.0.0.1"), net.ParseIP("127.0.0.2")},
+		"mixed2.example":  {net.ParseIP("127.0.0.2"), net.ParseIP("127.0.0.1")},
+		"private.example": {net.ParseIP("10.0.0.1"), net.ParseIP("10.0.0.2")},
+	})
+	dial := g.directDial(r)
+	for _, name := range []string{"mixed1.example", "mixed2.example"} {
+		conn, err := dial(context.Background(), "tcp", net.JoinHostPort(name, port))
+		if err == nil {
+			conn.Close()
+			t.Fatalf("%s connected", name)
+		}
+		if errors.Is(err, errRefused) {
+			t.Errorf("%s: a down server was reported as refused: %v", name, err)
+		}
+	}
+	conn, err := dial(context.Background(), "tcp", net.JoinHostPort("private.example", port))
+	if err == nil {
+		conn.Close()
+		t.Fatal("a private-only name connected")
+	}
+	if !errors.Is(err, errRefused) {
+		t.Errorf("private-only name: %v", err)
+	}
 }

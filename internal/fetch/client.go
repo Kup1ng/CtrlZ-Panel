@@ -92,10 +92,7 @@ func newClient(cfg Config, h hooks) (*Client, error) {
 	// The dial. Direct: the dialer resolves the name and its Control hook judges the address it
 	// is about to connect to. With a proxy: the only address ever dialled is the proxy's, and
 	// the target's name goes to the proxy inside CONNECT or the SOCKS request.
-	dialer := &net.Dialer{Timeout: 15 * time.Second, Control: g.control}
-	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return dialer.DialContext(ctx, network, addr)
-	}
+	dial := g.directDial(nil)
 	switch {
 	case px != nil:
 		plain := &net.Dialer{Timeout: 15 * time.Second}
