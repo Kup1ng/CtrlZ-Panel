@@ -429,7 +429,14 @@ func (ss *session) writeLoop(ctx context.Context, stream grpc.BidiStreamingServe
 				h(ss.node, m)
 			}
 			if err := stream.Send(m); err != nil {
-				ss.endWith(reasonSendFailed)
+				// A write that fails because the stream's own context is already gone is the node's side breaking the connection, the
+				// same cause the reader reports as node_closed. Which of the two loops notices first is a race, so the class must not
+				// depend on it. Only a write that fails on a live stream is send_failed.
+				if stream.Context().Err() != nil {
+					ss.endWith(reasonNodeClosed)
+				} else {
+					ss.endWith(reasonSendFailed)
+				}
 				ss.cancel()
 				return
 			}
