@@ -1,0 +1,11 @@
+# Title: Fixture hosts
+127.0.0.1 localhost
+127.0.0.1 localhost.localdomain
+::1 ip6-localhost
+0.0.0.0 0.0.0.0
+0.0.0.0 ads.example.com tracker.example.net
+0.0.0.0 bad!host.example.org
+0.0.0.0 localhost
+192.168.0.1 router.example.com
+0.0.0.0 Metrics.Example.ORG # trailing
+singlename
