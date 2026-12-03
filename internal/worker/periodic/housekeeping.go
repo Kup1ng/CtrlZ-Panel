@@ -112,13 +112,20 @@ func (r *Runner) BlockSweep(ctx context.Context) error {
 		for _, w := range []struct {
 			del  func(store.Tx, time.Time, int) (int, error)
 			keep time.Duration
-		}{{store.Tx.UnblockSweep, UnblockKeep}, {store.Tx.AssetSweep, AssetGrace}} {
-			del, cutoff := w.del, now.Add(-w.keep)
+			// raced: a foreign key violation is the expected outcome of a race, not a failure (logo sweep only).
+			raced bool
+		}{{store.Tx.UnblockSweep, UnblockKeep, false}, {store.Tx.AssetSweep, AssetGrace, true}} {
+			del, cutoff, raced := w.del, now.Add(-w.keep), w.raced
 			_, err := sweepbatch.Drain(ctx, sweepbatch.Plan{Size: r.batch, Max: 200}, func(ctx context.Context, size int) (n int, more bool, err error) {
 				err = r.db.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
 					n, err = del(tx, cutoff, size)
 					return err
 				})
+				// A logo that a page save named after the sweep took its snapshot fails the foreign key (0109): the reference wins,
+				// the batch rolls back, and the next daily sweep no longer finds that logo a candidate.
+				if raced && errors.Is(err, store.ErrConstraint) {
+					return 0, false, nil
+				}
 				return n, n >= size, err
 			})
 			if err != nil {

@@ -275,7 +275,7 @@ func TestTheOrderOfSpec44(t *testing.T) {
 	}
 }
 
-// The asset sweep deletes a logo, and the foreign key from block_pages.logo_asset_id (ON DELETE SET NULL) writes block_pages in the same
+// The asset sweep deletes a logo, and the foreign key from block_pages.logo_asset_id (ON DELETE SET NULL until 0109, NO ACTION since) is checked against block_pages in the same
 // statement. The asset therefore may not rank above the page, or the guard refuses the daily sweep (B7 red run).
 func TestAssetDeleteDoesNotRankAbovePages(t *testing.T) {
 	var st lockrank.State

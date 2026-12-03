@@ -743,3 +743,53 @@ func TestBlockSweepDeletesOldRequestsAndUnnamedLogosOfEachTenantOnly(t *testing.
 		t.Error("an old logo that no page names stayed")
 	}
 }
+
+// B7-r4-1: a page save that commits its reference to a logo after the sweep took its snapshot must keep the logo. The page insert holds
+// a key share on the logo row, so the sweep's DELETE waits for it; with ON DELETE SET NULL it then went ahead and cleared the new
+// page's logo_asset_id without an error. With NO ACTION (0109) the foreign key check fails the batch, the reference wins and the job
+// does not fail.
+func TestBlockSweepDoesNotClearALogoThatAPageSaveJustNamed(t *testing.T) {
+	r := newRig(t)
+	a := r.env.A
+	r.env.Exec(t, `INSERT INTO ctrlz.tenant_assets (tenant_id, kind, sha256, mime, size, bytes, created_at)
+		VALUES ($1, 'logo', sha256(convert_to('raced', 'UTF8')), 'image/png', 1, '\x00', now() - interval '3 days')`, a.Tenant)
+
+	save, err := r.env.DB.Super(r.env.Ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer save.Close(r.env.Ctx)
+	tx, err := save.Begin(r.env.Ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(r.env.Ctx, `INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id)
+		SELECT tenant_id, $2::uuid, id FROM ctrlz.tenant_assets WHERE tenant_id = $1 AND sha256 = sha256(convert_to('raced', 'UTF8'))`, a.Tenant, a.Profile2); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- r.runner.RunJob(r.env.Ctx, periodic.JobBlockSweep) }()
+	// The sweep's snapshot cannot see the uncommitted page, so its DELETE reaches the logo row and waits on the page's key share.
+	for i := 0; ; i++ {
+		if r.count(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`) > 0 {
+			break
+		}
+		if i > 200 {
+			t.Fatal("the sweep never waited for the page save")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := tx.Commit(r.env.Ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("a lost race failed the job: %v", err)
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.tenant_assets WHERE sha256 = sha256(convert_to('raced', 'UTF8'))`) != 1 {
+		t.Error("the logo that the page names was deleted")
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.block_pages WHERE tenant_id = $1 AND profile_id = $2 AND logo_asset_id IS NOT NULL`, a.Tenant, a.Profile2) != 1 {
+		t.Error("the page lost its logo")
+	}
+}

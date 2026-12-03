@@ -23,7 +23,7 @@ foreign_keys:
   - "batch_jobs(tenant_id) -> tenants(id) cascade"
   - "batch_jobs(tenant_id,profile_id) -> profiles(tenant_id,id) cascade"
   - "block_pages(tenant_id) -> tenants(id) cascade"
-  - "block_pages(tenant_id,logo_asset_id) -> tenant_assets(tenant_id,id) set_null(logo_asset_id)"
+  - "block_pages(tenant_id,logo_asset_id) -> tenant_assets(tenant_id,id) no_action"
   - "block_pages(tenant_id,profile_id) -> profiles(tenant_id,id) cascade"
   - "block_roots(tenant_id) -> tenants(id) cascade"
   - "catalog_filter_mode(filter_id) -> catalog_filter(id) cascade"
