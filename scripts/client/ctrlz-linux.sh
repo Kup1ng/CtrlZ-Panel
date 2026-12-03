@@ -591,8 +591,10 @@ ensure_dir() {
 }
 
 # A file at one of our paths that is not ours is never overwritten.
+# A file the earlier install recorded as written (W in its manifest) is ours too even with no marker: the CA certificate is a bare
+# PEM and cannot carry one, and a second install removes the first before it writes.
 refuse_foreign() {
-  if [ -e "$1" ] && ! grep -q "^$MARK" "$1" 2>/dev/null; then
+  if [ -e "$1" ] && ! grep -q "^$MARK" "$1" 2>/dev/null && ! grep -qxF "W $1" "$MANIFEST" 2>/dev/null; then
     die "$1 exists and was not written by this script; move it away first"
   fi
 }
@@ -626,16 +628,19 @@ undo() {
       D) rmdir "$un_arg" 2>/dev/null || true ;;
       A) un_ca=$un_arg ;;
       L)
+        # A link left by a kill between ln and mv would make this ln fail (EEXIST), and cp below would write through it.
+        rm -f "$RESOLV.ctrlz-new"
         ln -s "$un_arg" "$RESOLV.ctrlz-new" && mv -f "$RESOLV.ctrlz-new" "$RESOLV" || un_fail=1
         ;;
       F)
+        rm -f "$RESOLV.ctrlz-new"
         if cp -p "$STATE/resolv.conf.orig" "$RESOLV.ctrlz-new"; then
           mv -f "$RESOLV.ctrlz-new" "$RESOLV" || un_fail=1
         else
           un_fail=1
         fi
         ;;
-      N) rm -f "$RESOLV" || un_fail=1 ;;
+      N) rm -f "$RESOLV" "$RESOLV.ctrlz-new" || un_fail=1 ;;
     esac
   done <<EOF
 $un_list
@@ -842,6 +847,7 @@ do_install() {
     else
       record "N"
     fi
+    rm -f "$RESOLV.ctrlz-new"
     ln -s "$STUB_TARGET" "$RESOLV.ctrlz-new"
     mv -f "$RESOLV.ctrlz-new" "$RESOLV"
   fi

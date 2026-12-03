@@ -47,6 +47,8 @@ type clBox struct {
 	root string
 	stub string
 	bin  string
+	// hidePath, when set, replaces the inherited PATH: the same directories with some commands left out (see hide).
+	hidePath string
 }
 
 // newClBox builds the scratch tree: a resolv.conf that is the resolved stub, the stand-in commands and their knobs.
@@ -138,7 +140,7 @@ func (b *clBox) run(code string, args ...string) (string, int) {
 	cmd := exec.Command(sh, append([]string{script}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"CTRLZ_LINUX_ROOT="+filepath.ToSlash(b.root),
-		"PATH="+filepath.ToSlash(b.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+		"PATH="+filepath.ToSlash(b.bin)+string(os.PathListSeparator)+b.inheritedPath())
 	cmd.Stdin = strings.NewReader(code + "\n")
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -689,10 +691,8 @@ func TestClientScriptDoHNeedsItsPathAndTheDistributionsProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := b.files()
-	sh := b.sh
-	if exec.Command(sh, "-c", "command -v dnscrypt-proxy").Run() == nil {
-		t.Skip("a dnscrypt-proxy is installed here")
-	}
+	// A dnscrypt-proxy installed on this machine must not decide the test.
+	b.hide("dnscrypt-proxy")
 	out, rc := b.run(clCode(clDoHJSON()), "install", "--doh")
 	if rc == 0 || !strings.Contains(out, "apt install dnscrypt-proxy") {
 		t.Fatalf("exit %d\n%s", rc, out)
@@ -1173,9 +1173,6 @@ func TestClientScriptSecondInstallDoesNotRelinkResolvConfUnasked(t *testing.T) {
 // O12-r1-5: the CA goes to the directory the distribution's tool reads, and a system with none is refused with a message.
 func TestClientScriptPutsTheCAWhereTheDistributionsToolReadsIt(t *testing.T) {
 	clNeedOpenSSL(t)
-	if _, err := exec.LookPath("update-ca-certificates"); err == nil {
-		t.Skip("a real update-ca-certificates is on the PATH here")
-	}
 	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
 	code := clCode(clCAJSON(t, "", caPEM))
 	cases := []struct {
@@ -1192,6 +1189,8 @@ func TestClientScriptPutsTheCAWhereTheDistributionsToolReadsIt(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newClBox(t)
+			// A real update-ca-certificates or update-ca-trust (a CI runner has one) would be found where a case expects none.
+			b.hide("update-ca-certificates", "update-ca-trust")
 			if tc.tool != "update-ca-certificates" {
 				_ = os.Remove(filepath.Join(b.bin, "update-ca-certificates"))
 				b.stubCmd(tc.tool)
@@ -1320,5 +1319,128 @@ func TestClientScriptDoHWritesNoPartialConfigurationWhenTheRendererFails(t *test
 	}
 	if b.exists("etc/ctrlz") {
 		t.Error("the configuration directory was made before the configuration was known good")
+	}
+}
+
+// hide makes the named commands invisible to the script. A directory of the inherited PATH that holds one of them is
+// replaced by a directory of links to everything else in it, so a tool that is really installed on the machine running
+// the test (a CI runner has update-ca-certificates) cannot change what a case expects. Stand-ins in b.bin still win.
+func (b *clBox) hide(names ...string) {
+	b.t.Helper()
+	hidden := map[string]bool{}
+	for _, n := range names {
+		hidden[n] = true
+	}
+	var dirs []string
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		if d == "" {
+			continue
+		}
+		holds := false
+		for n := range hidden {
+			if _, err := os.Stat(filepath.Join(d, n)); err == nil {
+				holds = true
+			}
+		}
+		if !holds {
+			dirs = append(dirs, d)
+			continue
+		}
+		entries, err := os.ReadDir(d)
+		if err != nil {
+			dirs = append(dirs, d)
+			continue
+		}
+		shadow := b.t.TempDir()
+		for _, e := range entries {
+			if hidden[e.Name()] {
+				continue
+			}
+			if err := os.Symlink(filepath.Join(d, e.Name()), filepath.Join(shadow, e.Name())); err != nil {
+				b.t.Skipf("no symbolic link here: %v", err)
+			}
+		}
+		dirs = append(dirs, filepath.ToSlash(shadow))
+	}
+	b.hidePath = strings.Join(dirs, string(os.PathListSeparator))
+}
+
+func (b *clBox) inheritedPath() string {
+	if b.hidePath != "" {
+		return b.hidePath
+	}
+	return os.Getenv("PATH")
+}
+
+// O12-r2-1: a second install with --trust-ca replaces the first; the bare PEM carries no marker, the manifest says it is ours.
+func TestClientScriptTrustCAInstallsOverItself(t *testing.T) {
+	clNeedOpenSSL(t)
+	b := newClBox(t)
+	b.hide("update-ca-certificates", "update-ca-trust")
+	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
+	code := clCode(clCAJSON(t, "", caPEM))
+	const dest = "usr/local/share/ca-certificates/ctrlz-zone-ca.crt"
+	for i := 1; i <= 2; i++ {
+		if out, rc := b.run(code, "install", "--trust-ca"); rc != 0 {
+			t.Fatalf("install %d: exit %d\n%s", i, rc, out)
+		}
+	}
+	if got := b.read(dest); got != caPEM {
+		t.Errorf("the certificate after the second install differs")
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	if b.exists(dest) {
+		t.Errorf("%s was left", dest)
+	}
+	// A file that is not ours, with no manifest naming it, is still refused.
+	if err := os.MkdirAll(b.path("usr/local/share/ca-certificates"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(b.path(dest), []byte("someone else's\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, rc := b.run(code, "install", "--trust-ca"); rc == 0 || !strings.Contains(out, "not written by this script") {
+		t.Errorf("a foreign file at the CA path (%d):\n%s", rc, out)
+	}
+	if got := b.read(dest); got != "someone else's\n" {
+		t.Errorf("the foreign file was changed: %q", got)
+	}
+}
+
+// O12-r2-2: a link left between ln and mv by a kill blocks neither the next install nor the undo, and is never written through.
+func TestClientScriptLinkStubSurvivesALeftoverNewLink(t *testing.T) {
+	b := newClBox(t)
+	p := b.path("etc/resolv.conf")
+	leftover := p + ".ctrlz-new"
+	victim := filepath.Join(t.TempDir(), "victim")
+	_ = os.Remove(p)
+	const old = "nameserver 9.9.9.9\n"
+	if err := os.WriteFile(p, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	plant := func() {
+		_ = os.Remove(leftover)
+		if err := os.Symlink(victim, leftover); err != nil {
+			t.Skipf("no symbolic link here: %v", err)
+		}
+	}
+	plant()
+	if out, rc := b.run(clCode(clJSON("")), "install", "--link-stub"); rc != 0 {
+		t.Fatalf("install over a leftover link: %d\n%s", rc, out)
+	}
+	plant()
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall over a leftover link: %d\n%s", rc, out)
+	}
+	if got, err := os.ReadFile(p); err != nil || string(got) != old {
+		t.Errorf("resolv.conf is %q, %v; want the old file", got, err)
+	}
+	if _, err := os.Stat(victim); err == nil {
+		t.Error("the undo wrote through the leftover link")
+	}
+	if _, err := os.Lstat(leftover); err == nil {
+		t.Error("the leftover link was not removed")
 	}
 }
