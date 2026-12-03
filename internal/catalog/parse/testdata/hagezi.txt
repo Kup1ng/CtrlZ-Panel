@@ -1,0 +1,13 @@
+# Title: Fixture list, light
+# Description: a hand-written list in the shape of a hagezi wildcard file
+# Homepage: https://example.invalid/fixture
+# Last modified: 25 Nov 2026 07:34 UTC
+# Version: 2026.1125.0734.25
+# Syntax: Domains (without comment)
+# Number of entries: 5
+
+ads.example.com
+Tracker.Example.NET
+xn--mgba3a4f16a.example
+bücher.example
+cdn.example.org # inline note
