@@ -208,7 +208,22 @@ func TestTheWatchdogEndsTheQueuedMembersOfAStuckRoleOnly(t *testing.T) {
 	select {
 	case err := <-memberDone:
 		if err == nil {
-			t.Error("the queued member of the stuck role was not ended")
+			// The sweep signals the holder and the member one after the other. Once the holder is gone the member can
+			// be handed the row and finish its UPDATE before its own signal is handled, so a nil result does not mean it
+			// was spared (red-1). A member that was ended has a dead connection a moment later; one that was spared
+			// stays idle in its transaction and answers.
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				_, qerr := member.Exec(ctx, "SELECT 1")
+				if qerr != nil {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Error("the queued member of the stuck role was not ended")
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
+			}
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("the queued member never returned")

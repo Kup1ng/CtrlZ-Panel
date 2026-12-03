@@ -198,3 +198,42 @@ func TestDeletingTenantLeavesTheLogAndTheOtherStays(t *testing.T) {
 
 // idb is the 16 bytes of profile n's id.
 func idb(n byte) []byte { u := uid(2, n); return u[:] }
+
+// 7.4 after a failover (B0-r1-1, B0-r1-3): the tenant turns to deleting and its mark is not yet handled when another process
+// takes the lease. That compiler's view has no owner, so the deletes must come from what its own read lists. Tenant B is
+// untouched, and the mark is consumed with the records gone.
+func TestDeletingTenantIsDeletedByACompilerThatJustStarted(t *testing.T) {
+	e := newEnv(t, nil)
+	a, b := uid(1, 1), uid(1, 2)
+	ia, ib := newTenantInput(), newTenantInput()
+	ia.profile(uid(2, 1), "a.example")
+	ia.endpoint(uid(3, 1), uid(2, 1))
+	ia.Endpoints[0].LegacyDNS = true
+	ia.Claims = []store.CompilerPrefix{{ID: uid(6, 1), EndpointID: uid(3, 1), Prefix: netip.MustParsePrefix("198.51.100.0/24")}}
+	ib.profile(uid(2, 2), "b.example")
+	ib.endpoint(uid(3, 2), uid(2, 2))
+	ib.Endpoints[0].LegacyDNS = true
+	ib.Claims = []store.CompilerPrefix{{ID: uid(6, 2), EndpointID: uid(3, 2), Prefix: netip.MustParsePrefix("198.51.101.0/24")}}
+	e.m.tenants[a], e.m.tenants[b] = ia, ib
+	e.m.mark(a, uuid.New())
+	e.m.mark(b, uuid.New())
+	e.tick(0)
+	if st := e.node(); len(st.Endpoints) != 2 || len(st.Claims) != 2 {
+		t.Fatalf("before: %d endpoints, %d claims", len(st.Endpoints), len(st.Claims))
+	}
+
+	ia.Row.Status = "deleting"
+	e.m.mark(a, uuid.New())
+	// A new process takes the lease before the mark is handled.
+	e.m.holder = ""
+	e.c = e.compiler(func(c *Config) { c.Holder = "w2" })
+	e.tick(0)
+	e.settle()
+	st := e.node()
+	if _, ok := st.Endpoints[uid(3, 1)]; ok || len(st.Endpoints) != 1 || len(st.Claims) != 1 || len(st.Profiles) != 1 {
+		t.Fatalf("after: %d endpoints, %d claims, %d blobs", len(st.Endpoints), len(st.Claims), len(st.Profiles))
+	}
+	if _, ok := st.Endpoints[uid(3, 2)]; !ok {
+		t.Fatal("tenant B lost its Endpoint")
+	}
+}

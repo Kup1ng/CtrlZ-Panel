@@ -641,6 +641,10 @@ type tenantResult struct {
 	// known says the tenant's Endpoints were read, so the view may learn who owns them even when the compile did not finish: a
 	// tenant that panics has Endpoints in the log that are its own and not orphans (W4-r3-4).
 	known bool
+	// keys are the Endpoints the database listed for the tenant in this read. A tenant that compiles to nothing (deleting, P5
+	// 7.4) has none in its output, so the diff takes these as its own to delete: in a view that just started no owner is known
+	// yet, and byOwner, fixed before the pass compiled anyone, would hold nothing for it (B0-r1-1, B0-r1-3).
+	keys []string
 	// written is the bytes of new blob files the sink put in the store.
 	written uint64
 	// wrote is those files. The sink puts the file of every profile it builds, before the compile knows whether a record will
@@ -771,6 +775,7 @@ func (c *Compiler) compileOne(ctx context.Context, id uuid.UUID, alive bool, now
 			v.owner[k] = id
 		}
 	}
+	res.keys = keys
 	res.known = len(keys) != 0 || (!panicked && rerr == nil && found)
 	if putErr != nil {
 		res.storeFailed = true
@@ -813,6 +818,26 @@ func (c *Compiler) compileOne(ctx context.Context, id uuid.UUID, alive bool, now
 	}
 	res.out = out
 	return res, nil
+}
+
+// ownedKeys is what a tenant's diff may delete: the Endpoints the view says it owned, and the ones its database read listed that
+// the view holds a record for. The second part matters when the view just started and knows no owner, and the tenant compiled
+// to nothing because it is deleting. An active tenant loses nothing to it, since every key it read is in its output or kept.
+func ownedKeys(v *View, byOwner, read []string) []string {
+	have := make(map[string]bool, len(byOwner)+len(read))
+	out := make([]string, 0, len(byOwner)+len(read))
+	for _, k := range byOwner {
+		have[k] = true
+		out = append(out, k)
+	}
+	for _, k := range read {
+		if _, ok := v.Endpoints[k]; ok && !have[k] {
+			have[k] = true
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // retriable says a problem is a failure to compile and not a fact about the data: it may mend with no event the tenant makes.
@@ -1109,8 +1134,7 @@ func (c *Compiler) fire(ctx context.Context, now time.Time) error {
 				c.addBlobUse(id, res.written, now)
 				break
 			}
-			sort.Strings(byOwner[id])
-			d = diffTenant(v, id, res.out, byOwner[id], claimsOf)
+			d = diffTenant(v, id, res.out, ownedKeys(v, byOwner[id], res.keys), claimsOf)
 			var perr error
 			if n, perr = c.putBlobs(ctx, d, res.out, full); perr != nil {
 				c.discard(res.wrote, nil)
