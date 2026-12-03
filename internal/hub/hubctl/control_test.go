@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -122,6 +123,10 @@ type fakeStore struct {
 	mu     sync.Mutex
 	reads  map[uuid.UUID]store.HubConfigRead
 	loaded int
+	// sentCalls counts HubConfigSent calls, sentLog holds the versions it took, sentErr makes it fail.
+	sentCalls int
+	sentLog   []uint64
+	sentErr   error
 }
 
 func (f *fakeStore) HubConfigLoad(_ context.Context, id uuid.UUID) (store.HubConfigRead, error) {
@@ -750,6 +755,98 @@ func TestTheRoleCheckHearsTheDigestOfEachNodeConfigSent(t *testing.T) {
 	defer log.mu.Unlock()
 	if len(log.sent) != 1 || log.sent[0].version != cfg.Version || string(log.sent[0].digest) != string(wire.RoleAddrsDigest(cfg)) {
 		t.Fatalf("the role check heard %+v for a NodeConfig of version %d", log.sent, cfg.Version)
+	}
+	n.cancel()
+	<-done
+}
+
+// ConfigSent is the store half of N4-r1-5: the hub records each NodeConfig version before it queues the message.
+func (f *fakeStore) HubConfigSent(_ context.Context, id uuid.UUID, v uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sentCalls++
+	if f.sentErr != nil {
+		return f.sentErr
+	}
+	f.sentLog = append(f.sentLog, v)
+	return nil
+}
+
+func (f *fakeStore) setSentErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sentErr = err
+}
+
+func (f *fakeStore) recorded() []uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]uint64(nil), f.sentLog...)
+}
+
+// L1, N4-r1-5: a hub that restarted with its clock a day behind the version it sent last reads that version from the node's row, so
+// the new NodeConfig is above it even though the node, whose dns restart keeps failing, still reports 0 (the version dns runs on).
+func TestAFreshHubSendsAboveTheVersionStoredForTheNodeWhateverItsClockSays(t *testing.T) {
+	const stored = uint64(2_000_000_000_000) // ms, year 2033
+	start := time.Now()
+	clock := func() time.Time { return time.UnixMilli(int64(stored)).Add(-24 * time.Hour).Add(time.Since(start)) }
+	w := newWorld(t, free{}, func(cfg *hubctl.Config) { cfg.Now = clock })
+	n := newNode(t)
+	w.active(n)
+	w.st.mu.Lock()
+	r := w.st.reads[n.id]
+	r.ConfigSent = stored
+	w.st.reads[n.id] = r
+	w.st.mu.Unlock()
+	done := w.open(n)
+	n.in <- heartbeat(0)
+	var cfg *hubv1.NodeConfig
+	for cfg == nil {
+		cfg = next(t, n).GetNodeConfig()
+	}
+	if cfg.Version <= stored {
+		t.Fatalf("NodeConfig version %d is not above the stored %d", cfg.Version, stored)
+	}
+	if got := w.st.recorded(); len(got) != 1 || got[0] != cfg.Version {
+		t.Fatalf("recorded %v for a NodeConfig of version %d", got, cfg.Version)
+	}
+	n.cancel()
+	<-done
+}
+
+// A write the database refuses sends no NodeConfig; the next pass tries again and, once the write goes through, the same config goes out
+// with the version that was recorded.
+func TestNoNodeConfigIsSentWhenItsVersionCannotBeRecorded(t *testing.T) {
+	w := newWorld(t, free{}, nil)
+	w.st.setSentErr(errors.New("database down"))
+	n := newNode(t)
+	w.active(n)
+	done := w.open(n)
+	n.in <- heartbeat(0)
+	deadline := time.After(300 * time.Millisecond)
+	tried := false
+	for !tried {
+		select {
+		case m := <-n.out:
+			if m.GetNodeConfig() != nil {
+				t.Fatal("a NodeConfig was sent though its version was not recorded")
+			}
+		case <-deadline:
+			w.st.mu.Lock()
+			tried = w.st.sentCalls > 1
+			w.st.mu.Unlock()
+			if !tried {
+				t.Fatal("the hub did not try again")
+			}
+		}
+	}
+	w.st.setSentErr(nil)
+	var cfg *hubv1.NodeConfig
+	for cfg == nil {
+		cfg = next(t, n).GetNodeConfig()
+	}
+	if got := w.st.recorded(); len(got) != 1 || got[0] != cfg.Version {
+		t.Fatalf("recorded %v for a NodeConfig of version %d", got, cfg.Version)
 	}
 	n.cancel()
 	<-done

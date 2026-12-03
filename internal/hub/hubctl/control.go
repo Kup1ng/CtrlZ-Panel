@@ -71,6 +71,8 @@ const (
 // ControlStore is what the stream reads on the control pool.
 type ControlStore interface {
 	HubConfigLoad(ctx context.Context, id uuid.UUID) (store.HubConfigRead, error)
+	// HubConfigSent records the version of a NodeConfig before it is queued (4.4 L1); a failure means nothing is sent.
+	HubConfigSent(ctx context.Context, id uuid.UUID, version uint64) error
 }
 
 // Intake receives every message of a node that is not the hub's own business: Heartbeats (for 5.3's writes), reports,
@@ -633,25 +635,14 @@ func (ss *session) configPass(ctx context.Context, now time.Time) {
 	} else {
 		h := Hash(cfgMsg)
 		if !ss.cfgSent || !bytes.Equal(h, ss.cfgHash) {
-			s.mu.Lock()
-			last := s.sentVer[ss.node]
-			ver := NextVersion(ss.reported.Load(), last, now)
-			s.sentVer[ss.node] = ver
-			s.mu.Unlock()
-			cfgMsg.Version = ver
-			if b, ok := s.cfg.Role.(RoleConfigSender); ok {
-				// Before the queueing, so the Heartbeat that reports this version finds its digest already known.
-				b.ConfigSent(ss.node, ver, wire.RoleAddrsDigest(cfgMsg))
-			}
-			if ss.put(&hubv1.HubMessage{Body: &hubv1.HubMessage_NodeConfig{NodeConfig: cfgMsg}}, false) {
-				ss.cfgHash, ss.cfgSent, ss.cfgVer, ss.cfgAt, ss.staleSaid = h, true, ver, now, false
-			}
+			ss.sendConfig(ctx, cfgMsg, h, r.ConfigSent, now)
 		}
 	}
 	if ss.cfgSent && !ss.staleSaid && now.Sub(ss.cfgAt) >= StaleConfig && ss.reported.Load() < ss.cfgVer {
 		ss.staleSaid = true
 		if s.cfg.Log != nil {
-			s.cfg.Log.Warn("a node still reports an older node config than the one sent")
+			// The report is the version dns runs on, so this also fires while a dns restart owed to the new config keeps failing (7.9a).
+			s.cfg.Log.Warn("dns on a node does not yet run the node config the hub sent")
 		}
 	}
 	if s.cfg.Certs == nil {
@@ -671,6 +662,34 @@ func (ss *session) configPass(ctx context.Context, now time.Time) {
 		if ss.put(&hubv1.HubMessage{Body: &hubv1.HubMessage_CertBundle{CertBundle: b.Msg}}, false) {
 			ss.certs[zone] = b.ID
 		}
+	}
+}
+
+// sendConfig picks the version of a new NodeConfig, records it, and only then queues the message (4.4 L1). The floor is the highest of
+// what this hub sent in its run (sentVer) and what the node's row says was ever sent (stored): the version the node reports is the one
+// dns runs on, which trails what the node applied while a dns restart is owed, so after a hub restart with a stepped-back clock the
+// report alone could put the new version below one the node applied, and the node would drop it for good. When the write fails nothing
+// is sent and the content hash is not taken, so the next pass tries the same config again.
+func (ss *session) sendConfig(ctx context.Context, cfgMsg *hubv1.NodeConfig, h []byte, stored uint64, now time.Time) {
+	s := ss.s
+	// The version is reserved in memory before the write, so one number never goes to two streams of a node; a failed write leaves a
+	// gap in the numbers, which nothing minds.
+	s.mu.Lock()
+	ver := NextVersion(ss.reported.Load(), max(s.sentVer[ss.node], stored), now)
+	s.sentVer[ss.node] = ver
+	s.mu.Unlock()
+	wctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	if err := s.cfg.Store.HubConfigSent(wctx, ss.node, ver); err != nil {
+		return // a database that cannot answer ends no Control stream (SC 12); the next pass tries again
+	}
+	cfgMsg.Version = ver
+	if b, ok := s.cfg.Role.(RoleConfigSender); ok {
+		// Before the queueing, so the Heartbeat that reports this version finds its digest already known.
+		b.ConfigSent(ss.node, ver, wire.RoleAddrsDigest(cfgMsg))
+	}
+	if ss.put(&hubv1.HubMessage{Body: &hubv1.HubMessage_NodeConfig{NodeConfig: cfgMsg}}, false) {
+		ss.cfgHash, ss.cfgSent, ss.cfgVer, ss.cfgAt, ss.staleSaid = h, true, ver, now, false
 	}
 }
 
