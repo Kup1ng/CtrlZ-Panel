@@ -690,6 +690,28 @@ func TestAnImportRowOfAnAdminDomainOfAnotherServiceIsDropped(t *testing.T) {
 	}
 }
 
+// A name the admin removed from service B is B's no more: A's import row of it stays even when B's own lists hold the name too
+// and B had a base row for it, so the name does not end with no service (S2-r2-1).
+func TestAnAdminRemovedNameIsNotTheClaimOfTheServiceItWasRemovedFrom(t *testing.T) {
+	b := parsedBase(t,
+		svcJSON("x", 10, "tools", false, []string{"x"}, "x.example", "foo.example.net"),
+		svcJSON("y", 11, "tools", false, []string{"y"}, "y.example"))
+	ex := exportOf(t, map[string][]string{
+		"google": {}, "gmail": {}, "youtube": {},
+		"x": {"domain:foo.example.net"},
+		"y": {"domain:foo.example.net"},
+	}, "google", "gmail", "youtube", "x", "y")
+	in := serviceInput(b, ex)
+	in.Over = Overrides{DomainRemove: map[string][]string{"x": {"foo.example.net"}}}
+	out := BuildServices(in)
+	if !slices.Contains(domainsOf(out, "y"), "foo.example.net") {
+		t.Errorf("the service the admin freed the name for lost it: y = %v", domainsOf(out, "y"))
+	}
+	if slices.Contains(domainsOf(out, "x"), "foo.example.net") {
+		t.Errorf("the removed name is back in x: %v", domainsOf(out, "x"))
+	}
+}
+
 // 6.6: an alert names a filter and counts; a list that repeats a sentinel host a million times is one alert (S2-r1-5).
 func TestSentinelAlertsAreCountedPerFilterAndNameNoDomain(t *testing.T) {
 	reg, _ := source.Load()

@@ -209,6 +209,12 @@ func BuildServices(in ServiceInput) *ServicesOutput {
 		}
 		s.fresh, s.rules = importRows(s, in, strong, sent, baseDomain, baseFull, &rep)
 		for _, r := range s.fresh {
+			// A pattern the service owns is not its claim, even when the admin removed it from the service: finish drops it from the
+			// effective list, so a claim on it would take the name from the service the admin freed it for (S2-r2-1). The end of
+			// decide makes the same cut.
+			if s.ownPat[r.Pattern] {
+				continue
+			}
 			claims[r.Pattern] = append(claims[r.Pattern], s)
 		}
 	}
