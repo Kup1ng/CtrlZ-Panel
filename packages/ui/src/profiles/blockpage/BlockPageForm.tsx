@@ -46,6 +46,13 @@ export function BlockPageForm({profileId, page, readOnly}: {profileId: string; p
   const upload = useUploadLogo();
   const stored = useMemo(() => draftOf(page), [page]);
   const [draft, setDraft] = useState<PageDraft>(stored);
+  // The page was read again (a save, or a save in another tab): a draft that had no edits takes the new page, and one that has keeps
+  // its edits. Set during render, as React asks for state that follows a prop, so the first paint after the change is already right.
+  const [seen, setSeen] = useState<PageDraft>(stored);
+  if (seen !== stored) {
+    setSeen(stored);
+    if (sameDraft(draft, seen) && !sameDraft(draft, stored)) setDraft(stored);
+  }
   const [saved, setSaved] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [logoProblem, setLogoProblem] = useState<string | null>(null);

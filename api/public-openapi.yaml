@@ -2374,6 +2374,7 @@ components:
           maxLength: 7
           type: string
         unblock_url:
+          example: https://example.test/unblock
           maxLength: 2048
           pattern: ^https://[^\s\p{C}]*$
           type: string
@@ -2411,6 +2412,7 @@ components:
           maxLength: 7
           type: string
         unblock_url:
+          example: https://example.test/unblock
           maxLength: 2048
           minLength: 1
           pattern: ^https://[^\s\p{C}]*$
@@ -2985,6 +2987,7 @@ components:
           maxLength: 7
           type: string
         unblock_url:
+          example: https://example.test/unblock
           maxLength: 2048
           minLength: 1
           pattern: ^https://[^\s\p{C}]*$

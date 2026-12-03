@@ -83,6 +83,7 @@ var rowOrderExempt = map[string]stmtExempt{
 	"qWebauthnConfigSet":      {"webauthn_config", "one row by construction (a singleton table with a CHECK on its id)", "c353620f4df3517df420cb2dbd20964c56079b36794f3b22bfd3410a93927786"},
 	"qSMSTemplateSet":         {"sms_templates", "keyed by its whole primary key (key, locale), which names one row", "cb959f5e871e5a8e7cc1e5071342b2f82c97842544fec3d94e4a1f90a80e2258"},
 	"qServiceDelete":          {"profile_services", "keyed by its whole primary key (tenant, profile, service_slug), which names one row", "d28330c71b280809f2eca548feaede93f4b50b8038b149c1b47db8baf09b3da1"},
+	"qBlockPageSet":           {"block_pages", "keyed by its whole primary key (tenant, profile), which names one row; the table has no id column", "73221115602c0ea564d04b63ddfe1af9c3cb6a4e7e3794947c2733ac8b050971"},
 	"qIdempotencyFinish":      {"idempotency_keys", "keyed by its whole primary key (tenant, key), which names one row", "3284fcd1c37012ca3c2bddf46f821f9e901d2cc6cf0023330e41042f75b4f6c6"},
 	"qIdempotencyPurge":       {"idempotency_keys", "the purge of expired keys deletes a bounded batch by the whole key, which the worker cannot lock first (it holds no UPDATE on the table) and no other statement writes many rows of", "d4a554c2261bfa3225d6c9a61bddf7074cb52457e8a34ee474a415a534897cb4"},
 	"qDomainApplyCommit":      {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "c56434dd8ff3eca3c16c444fd2150973417ddb4d492271503232f88a8cef7564"},

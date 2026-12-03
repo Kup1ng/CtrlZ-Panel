@@ -349,7 +349,7 @@
     },
     "blockRoot": {
       "title": "Root certificate",
-      "text": "Install it on each device that should see your block page over HTTPS. It belongs to your account only and is used for no other site.",
+      "text": "Install it on each device that should see your block page over HTTPS. It belongs to your account only. Ctrl Z uses it for one thing, to show your block page for the names you block. Remove it if you stop using Branded or if Ctrl Z asks you to.",
       "fingerprint": "SHA-256 fingerprint",
       "validUntil": "Valid until {date}",
       "downloads": "Download for",

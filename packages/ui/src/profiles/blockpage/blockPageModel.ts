@@ -23,8 +23,14 @@ export function draftOf(page: BlockPage | undefined): PageDraft {
   return {title: page.title ?? "", message: page.message ?? "", logo: page.logo_asset_id ?? "", mode: page.unblock_mode, url: page.unblock_url ?? ""};
 }
 
+// The text is compared as writeBody sends it (trimmed): a title typed with a trailing space is stored without it, and the draft would
+// otherwise stay "unsaved" for good, keep Save enabled and spend one more of the day's page writes on every press.
 export const sameDraft = (a: PageDraft, b: PageDraft): boolean =>
-  a.title === b.title && a.message === b.message && a.logo === b.logo && a.mode === b.mode && (a.mode !== "custom" || a.url === b.url);
+  a.title.trim() === b.title.trim() &&
+  a.message.trim() === b.message.trim() &&
+  a.logo === b.logo &&
+  a.mode === b.mode &&
+  (a.mode !== "custom" || a.url.trim() === b.url.trim());
 
 // A control character other than the tab and line break a message may hold (the DB's own CHECKs).
 // eslint-disable-next-line no-control-regex

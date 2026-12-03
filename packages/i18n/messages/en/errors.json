@@ -167,7 +167,7 @@
   "legacy_dns_off": "Plain DNS is off on this Endpoint, so its link links nothing.",
   "endpoint_disabled": "This Endpoint is disabled or held, so its link links nothing.",
   "asset_invalid": "This is not an image we can use. Send a PNG, JPEG or WebP of at most 256 KB and 1024 by 1024 pixels.",
-  "asset_limit": "You have reached the number of uploaded images. Remove a block page that uses one, or use an image you have already uploaded.",
+  "asset_limit": "You have reached the limit of 20 uploaded images. An image that no block page uses is removed on its own after a day, and then you can upload another.",
   "not_ready": "The root certificate is not ready yet. It is made a few seconds after you save a block page. Try again shortly.",
   "unblock_state": "This request was already answered or dismissed.",
   "forbidden": "This request was refused."

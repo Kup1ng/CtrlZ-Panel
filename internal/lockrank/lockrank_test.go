@@ -370,3 +370,37 @@ func TestSetColumns(t *testing.T) {
 		}
 	}
 }
+
+// TestABlockPageWriteWithALogoIsInRankOrder pins why store.BlockPageSet is an insert of the bare row and then an UPDATE. An
+// upsert that names logo_asset_id reads as a key share on tenant_assets (config band) before a write of block_pages (profile
+// rank), which is a lock below the highest held and is refused: every page write answered 500 until the statement was split
+// (P4b B9, red run 47061248645).
+func TestABlockPageWriteWithALogoIsInRankOrder(t *testing.T) {
+	const guard = `UPDATE ctrlz.profiles SET version = version + 1 WHERE tenant_id = $1 AND id = $2 AND lock_state = 'unlocked' RETURNING id`
+	const upsert = `INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id, title, message, unblock_mode, unblock_url)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (tenant_id, profile_id) DO UPDATE SET logo_asset_id = EXCLUDED.logo_asset_id, title = EXCLUDED.title`
+	const ensure = `INSERT INTO ctrlz.block_pages (tenant_id, profile_id) VALUES ($1, $2) ON CONFLICT (tenant_id, profile_id) DO NOTHING`
+	const set = `UPDATE ctrlz.block_pages SET logo_asset_id = $3, title = $4, message = $5, unblock_mode = $6, unblock_url = $7 WHERE tenant_id = $1 AND profile_id = $2`
+	const root = `INSERT INTO ctrlz.block_roots (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING`
+	const mark = `INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`
+	run := func(seq ...string) error {
+		var st lockrank.State
+		for _, q := range seq {
+			ts, err := lockrank.Analyze(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Acquire(ts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := run(guard, upsert); err == nil {
+		t.Error("the upsert that names a logo was accepted: the rank no longer sees tenant_assets above the page")
+	}
+	if err := run(guard, ensure, set, root, mark); err != nil {
+		t.Errorf("the write of a page with a logo: %v", err)
+	}
+}

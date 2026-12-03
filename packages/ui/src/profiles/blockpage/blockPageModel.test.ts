@@ -48,6 +48,14 @@ describe("the block page draft", () => {
     expect(sameDraft({...emptyDraft, mode: "custom", url: "a"}, {...emptyDraft, mode: "custom", url: "b"})).toBe(false);
   });
 
+  it("compares the text as it is stored, trimmed, so that a saved page is not unsaved", () => {
+    const stored = draftOf({unblock_mode: "custom", title: "Blocked", message: "Ask us", unblock_url: "https://h.example/x"});
+    const typed = {...stored, title: "Blocked ", message: " Ask us\n", url: " https://h.example/x "};
+    expect(writeBody(typed)).toEqual(writeBody(stored));
+    expect(sameDraft(typed, stored)).toBe(true);
+    expect(sameDraft({...typed, title: "Blocked now"}, stored)).toBe(false);
+  });
+
   it("refuses a file that is not an image of the three types or is too big, before any upload", () => {
     expect(logoFileProblem({type: "image/png", size: 100})).toBeNull();
     expect(logoFileProblem({type: "image/webp", size: 262_144})).toBeNull();

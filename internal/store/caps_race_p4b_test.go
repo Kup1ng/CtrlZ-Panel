@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/assets"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -18,6 +20,7 @@ import (
 func p4bDrivers() map[string]func(*testing.T, *raceEnv) {
 	return map[string]func(*testing.T, *raceEnv){
 		"tenant_asset.create": driveAssetCap,
+		"unblock.answer":      driveUnblockAnswer,
 	}
 }
 
@@ -72,5 +75,42 @@ func driveAssetCap(t *testing.T, e *raceEnv) {
 		return err
 	}); err != nil {
 		t.Errorf("tenant B is refused with A full: %v", err)
+	}
+}
+
+// driveUnblockAnswer races Allow (new or read to handled) against Dismiss (new or read to dismissed) on one request. A second
+// dismissal of a dismissed request is a no-op that the route answers before the statement, so it is left out of the race.
+// The statement is conditional on the status it reads after the lock wait, so exactly one answer moves it, whoever comes first.
+func driveUnblockAnswer(t *testing.T, e *raceEnv) {
+	var id uuid.UUID
+	if err := e.super.QueryRow(e.ctx, `INSERT INTO ctrlz.unblock_requests (tenant_id, profile_id, endpoint_id, qname)
+		VALUES ($1, $2, $3, 'race.example') RETURNING id`, e.A.Tenant, e.A.Profile, e.A.Endpoint).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	settle := newBarrier(spenders, 400*time.Millisecond)
+	got := wins(t, spenders, func(i int, hold func()) (bool, error) {
+		var w store.Won
+		err := e.tenant.WithTenant(e.ctx, e.A.Tenant, store.TxOpts{}, func(tx store.Tx) error {
+			hold()
+			var err error
+			if i%2 == 0 {
+				w, err = tx.UnblockSetStatus(id, "handled", []string{"new", "read"})
+			} else {
+				w, err = tx.UnblockSetStatus(id, "dismissed", []string{"new", "read"})
+			}
+			settle()
+			return err
+		})
+		return w.Yes(), err
+	})
+	if got != 1 {
+		t.Errorf("%d answers moved one request, want 1", got)
+	}
+	var status string
+	if err := e.super.QueryRow(e.ctx, `SELECT status FROM ctrlz.unblock_requests WHERE tenant_id = $1 AND id = $2`, e.A.Tenant, id).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "handled" && status != "dismissed" {
+		t.Errorf("the request ended in %q", status)
 	}
 }

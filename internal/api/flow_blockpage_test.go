@@ -75,6 +75,8 @@ func TestBlockPageRoutesAndTheTwoTenants(t *testing.T) {
 	A, B := f.env.A, f.env.B
 	a := f.makeSession(A.Tenant, A.User)
 	b := f.makeSession(B.Tenant, B.User)
+	// The seed gives each tenant a block root row; the test is about the row a page write makes, so it starts with none.
+	f.env.Exec(t, `DELETE FROM ctrlz.block_roots`)
 	pa := a.mustProfile("Page A", "custom")
 	pb := b.mustProfile("Page B", "custom")
 	path := "/profiles/" + pa.ID.String() + "/block-page"
@@ -155,6 +157,7 @@ func TestChoosingBrandedMakesTheDefaultPageOnce(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A := f.env.A
 	a := f.makeSession(A.Tenant, A.User)
+	f.env.Exec(t, `DELETE FROM ctrlz.block_roots`) // the seed made one; this test is about the row Branded makes
 	p := a.mustProfile("Branded", "custom")
 	opts := "/profiles/" + p.ID.String() + "/options"
 	a.do("PATCH", opts, map[string]any{"block_response": map[string]any{"mode": "branded"}}).want(200, "")
@@ -208,7 +211,10 @@ func TestAssetUploadNormalizesAndBounds(t *testing.T) {
 
 	// A tenant holds at most 20.
 	f.ck.add(time.Minute)
-	for i := 0; i < 19; i++ {
+	// The seed gives each tenant one asset, and the JPEG above is another: fill up to the limit from what the tenant holds.
+	var have int
+	f.env.Scan(t, `SELECT count(*) FROM ctrlz.tenant_assets WHERE tenant_id = $1`, []any{A.Tenant}, &have)
+	for i := 0; i < 20-have; i++ {
 		f.env.Exec(t, `INSERT INTO ctrlz.tenant_assets (tenant_id, kind, sha256, mime, size, bytes) VALUES ($1, 'logo', $2, 'image/png', 1, '\x00')`, A.Tenant, bytes.Repeat([]byte{byte(i)}, 32))
 	}
 	a.do("POST", "/assets", map[string]any{"data": base64.StdEncoding.EncodeToString(logoBytes(t, "png", 8))}).want(409, "asset_limit")
@@ -239,6 +245,7 @@ func TestBlockRootDownloadsAreTheAccountsOwn(t *testing.T) {
 	a := f.makeSession(A.Tenant, A.User)
 	b := f.makeSession(B.Tenant, B.User)
 	// No row, then a row the hub has not filled: not ready.
+	f.env.Exec(t, `DELETE FROM ctrlz.block_roots`) // the seed made an empty row for each tenant
 	a.get("/block-page/certificate").want(409, "not_ready")
 	a.get("/block-page/certificate/crt").want(409, "not_ready")
 	f.env.Exec(t, `INSERT INTO ctrlz.block_roots (tenant_id) VALUES ($1)`, A.Tenant)
@@ -303,6 +310,8 @@ func TestUnblockRequestsInboxAndAllow(t *testing.T) {
 	b := f.makeSession(B.Tenant, B.User)
 	pa := a.mustProfile("Inbox A", "custom")
 	pb := b.mustProfile("Inbox B", "custom")
+	// The seed gives each tenant one new request (example.test); the inbox is judged on the ones this test makes.
+	f.env.Exec(t, `DELETE FROM ctrlz.unblock_requests`)
 	r1 := seedUnblock(t, f, a, A.Tenant, pa.ID, "one.example", "new")
 	r2 := seedUnblock(t, f, a, A.Tenant, pa.ID, "two.example", "read")
 	r3 := seedUnblock(t, f, a, A.Tenant, pa.ID, "three.example", "dismissed")
@@ -413,8 +422,9 @@ func TestExportVersionTwoCarriesTheBlockPageAndRoundTrips(t *testing.T) {
 	}
 	var assets int
 	f.env.Scan(t, `SELECT count(*) FROM ctrlz.tenant_assets WHERE tenant_id = $1`, []any{A.Tenant}, &assets)
-	if assets != 2 {
-		t.Fatalf("assets of A after import = %d, want the upload and the imported logo", assets)
+	// The seed gives each tenant one asset (the logo of its seeded page).
+	if assets != 3 {
+		t.Fatalf("assets of A after import = %d, want the seed, the upload and the imported logo", assets)
 	}
 
 	// Duplicate keeps the asset id of its source.
@@ -425,15 +435,15 @@ func TestExportVersionTwoCarriesTheBlockPageAndRoundTrips(t *testing.T) {
 		t.Fatalf("pages that name the uploaded logo = %d, want the source and the copy", same)
 	}
 	f.env.Scan(t, `SELECT count(*) FROM ctrlz.tenant_assets WHERE tenant_id = $1`, []any{A.Tenant}, &assets)
-	if assets != 2 {
+	if assets != 3 {
 		t.Fatalf("a Duplicate made an asset: %d", assets)
 	}
 
 	// B imports the same file: the logo becomes B's own asset, and A's rows are untouched.
 	b.do("POST", "/profiles:import", map[string]any{"document": b2}, idem("page-import-b")).want(201, "")
 	f.env.Scan(t, `SELECT count(*) FROM ctrlz.tenant_assets WHERE tenant_id = $1`, []any{B.Tenant}, &assets)
-	if assets != 1 {
-		t.Fatalf("assets of B = %d, want its own one", assets)
+	if assets != 2 {
+		t.Fatalf("assets of B = %d, want its seeded one and its own import", assets)
 	}
 
 	// A bad logo fails the import whole, at its field; a version-1 file imports as before.

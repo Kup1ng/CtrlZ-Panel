@@ -46,10 +46,13 @@ func deref(p *string) string {
 	return *p
 }
 
-const qBlockPageSet = `INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id, title, message, unblock_mode, unblock_url)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (tenant_id, profile_id) DO UPDATE SET logo_asset_id = EXCLUDED.logo_asset_id, title = EXCLUDED.title,
-  message = EXCLUDED.message, unblock_mode = EXCLUDED.unblock_mode, unblock_url = EXCLUDED.unblock_url`
+// qBlockPageSet is an UPDATE and not an upsert on purpose. The lock order (internal/lockrank) reads an upsert that names
+// logo_asset_id as a key share on tenant_assets first and a write of the page row second, and tenant_assets ranks above the
+// content of a profile, so the upsert is refused as a lock taken below the highest one held (a 500 on every page write). An
+// UPDATE locks the row it changes and the foreign key is checked after that, which is the order the rank asks for; so the
+// row is made first (qBlockPageEnsure: no logo, no parent but the profile) and written second.
+const qBlockPageSet = `UPDATE ctrlz.block_pages SET logo_asset_id = $3, title = $4, message = $5, unblock_mode = $6, unblock_url = $7
+WHERE tenant_id = $1 AND profile_id = $2`
 
 // BlockPageSet writes the whole page row of the profile, and the account's empty block_roots row when it has none (10.5:
 // every writer of a block_pages row adds it in the same transaction, so the hub finds a row to give a certificate). The
@@ -57,6 +60,9 @@ ON CONFLICT (tenant_id, profile_id) DO UPDATE SET logo_asset_id = EXCLUDED.logo_
 func (t Tx) BlockPageSet(w ProfileWrite, r BlockPageRow) error {
 	if err := t.check(w); err != nil {
 		return err
+	}
+	if _, err := t.tx.Exec(t.ctx, qBlockPageEnsure, t.tenant, w.id); err != nil {
+		return sanitize(err)
 	}
 	if _, err := t.tx.Exec(t.ctx, qBlockPageSet, t.tenant, w.id, nullUUID(r.LogoAssetID), nullIf(r.Title), nullIf(r.Message),
 		r.UnblockMode, nullIf(r.UnblockURL)); err != nil {

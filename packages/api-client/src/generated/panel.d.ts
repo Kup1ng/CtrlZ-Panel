@@ -3880,6 +3880,7 @@ export interface components {
             logo_asset_id?: string;
             /** @enum {string} */
             unblock_mode: "none" | "default" | "custom";
+            /** @example https://example.test/unblock */
             unblock_url?: string;
             /** Format: date-time */
             updated_at?: string;
@@ -3891,6 +3892,7 @@ export interface components {
             logo_asset_id?: string;
             /** @enum {string} */
             unblock_mode: "none" | "default" | "custom";
+            /** @example https://example.test/unblock */
             unblock_url?: string;
         };
         /** @description The image as base64, at most 256 KiB before encoding (349,528 characters). */
@@ -3942,6 +3944,7 @@ export interface components {
             message?: string;
             /** @enum {string} */
             unblock_mode: "none" | "default" | "custom";
+            /** @example https://example.test/unblock */
             unblock_url?: string;
             logo?: string;
         };

@@ -5456,7 +5456,7 @@ components:
         message: {type: string, maxLength: 2000, pattern: *multiline}
         logo_asset_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
         unblock_mode: {type: string, maxLength: 7, enum: [none, default, custom]}
-        unblock_url: {type: string, maxLength: 2048, pattern: '^https://[^\s\p{C}]*$'}
+        unblock_url: {type: string, maxLength: 2048, pattern: '^https://[^\s\p{C}]*$', example: 'https://example.test/unblock'}
         updated_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
     BlockPageWrite:
       type: object
@@ -5467,7 +5467,7 @@ components:
         message: {type: string, minLength: 1, maxLength: 2000, pattern: *multiline, x-ctrlz-rowref: false}
         logo_asset_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
         unblock_mode: {type: string, maxLength: 7, enum: [none, default, custom]}
-        unblock_url: {type: string, minLength: 1, maxLength: 2048, pattern: '^https://[^\s\p{C}]*$', x-ctrlz-rowref: false}
+        unblock_url: {type: string, minLength: 1, maxLength: 2048, pattern: '^https://[^\s\p{C}]*$', example: 'https://example.test/unblock', x-ctrlz-rowref: false}
     AssetUpload:
       type: object
       additionalProperties: false
@@ -5529,7 +5529,7 @@ components:
         title: {type: string, minLength: 1, maxLength: 120, pattern: *nameprose}
         message: {type: string, minLength: 1, maxLength: 2000, pattern: *multiline}
         unblock_mode: {type: string, maxLength: 7, enum: [none, default, custom]}
-        unblock_url: {type: string, minLength: 1, maxLength: 2048, pattern: '^https://[^\s\p{C}]*$'}
+        unblock_url: {type: string, minLength: 1, maxLength: 2048, pattern: '^https://[^\s\p{C}]*$', example: 'https://example.test/unblock'}
         logo: {type: string, minLength: 1, maxLength: 349528, pattern: '^[A-Za-z0-9+/]*={0,2}$'}
 security:
   - session: []
