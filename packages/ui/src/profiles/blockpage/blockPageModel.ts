@@ -1,0 +1,78 @@
+import type {BlockPage, BlockPageWrite} from "@ctrlz/api-client/hooks/blockPage.ts";
+
+// The block page form's rules (P4b 10.5, 13.2): what the page checks before it sends, and the body it sends. The API decides last; the same
+// limits are the ones of `block_pages` and of the wire validator (120 characters of title, 2,000 of message, an https link of at most 2,048).
+
+export const TITLE_MAX = 120;
+export const MESSAGE_MAX = 2000;
+export const URL_MAX = 2048;
+/** The size of an image the API takes, before encoding (256 KiB). A bigger file is refused here, with no upload. */
+export const LOGO_MAX_BYTES = 262_144;
+export const LOGO_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
+export const UNBLOCK_MODES = ["none", "default", "custom"] as const;
+export type UnblockMode = (typeof UNBLOCK_MODES)[number];
+
+export type PageDraft = {title: string; message: string; logo: string; mode: UnblockMode; url: string};
+export type PageProblem = "title_long" | "title_control" | "message_long" | "message_control" | "url_required" | "url_https" | "url_long";
+export type PageProblems = Partial<Record<"title" | "message" | "url", PageProblem>>;
+
+export const emptyDraft: PageDraft = {title: "", message: "", logo: "", mode: "none", url: ""};
+
+export function draftOf(page: BlockPage | undefined): PageDraft {
+  if (!page) return emptyDraft;
+  return {title: page.title ?? "", message: page.message ?? "", logo: page.logo_asset_id ?? "", mode: page.unblock_mode, url: page.unblock_url ?? ""};
+}
+
+// The text is compared as writeBody sends it (trimmed): a title typed with a trailing space is stored without it, and the draft would
+// otherwise stay "unsaved" for good, keep Save enabled and spend one more of the day's page writes on every press.
+export const sameDraft = (a: PageDraft, b: PageDraft): boolean =>
+  a.title.trim() === b.title.trim() &&
+  a.message.trim() === b.message.trim() &&
+  a.logo === b.logo &&
+  a.mode === b.mode &&
+  (a.mode !== "custom" || a.url.trim() === b.url.trim());
+
+// A control character other than the tab and line break a message may hold (the DB's own CHECKs).
+// eslint-disable-next-line no-control-regex
+const TITLE_CONTROL = /[\u0000-\u001f\u007f]/u;
+// eslint-disable-next-line no-control-regex
+const MESSAGE_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/u;
+
+/** The characters of a text as the API counts them: code points, so a Persian letter with a mark or an emoji is one. */
+export const lengthOf = (text: string): number => Array.from(text).length;
+
+const HTTPS_LINK = /^https:\/\/([A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])(:[0-9]*)?([/?#]\S*)?$/;
+
+export function pageProblems(draft: PageDraft): PageProblems {
+  const out: PageProblems = {};
+  if (lengthOf(draft.title) > TITLE_MAX) out.title = "title_long";
+  else if (TITLE_CONTROL.test(draft.title)) out.title = "title_control";
+  if (lengthOf(draft.message) > MESSAGE_MAX) out.message = "message_long";
+  else if (MESSAGE_CONTROL.test(draft.message)) out.message = "message_control";
+  if (draft.mode === "custom") {
+    const url = draft.url.trim();
+    if (url === "") out.url = "url_required";
+    else if (url.length > URL_MAX) out.url = "url_long";
+    else if (!HTTPS_LINK.test(url)) out.url = "url_https";
+  }
+  return out;
+}
+
+/** The body of the PUT: it replaces the page, so an empty member is left out and so clears. */
+export function writeBody(draft: PageDraft): BlockPageWrite {
+  const body: BlockPageWrite = {unblock_mode: draft.mode};
+  const title = draft.title.trim();
+  const message = draft.message.trim();
+  if (title !== "") body.title = title;
+  if (message !== "") body.message = message;
+  if (draft.logo !== "") body.logo_asset_id = draft.logo;
+  if (draft.mode === "custom") body.unblock_url = draft.url.trim();
+  return body;
+}
+
+/** Whether a file may be uploaded as a logo, judged by what the browser says it is: the API reads the bytes and decides last. */
+export function logoFileProblem(file: {type: string; size: number}): "type" | "size" | null {
+  if (!(LOGO_TYPES as readonly string[]).includes(file.type)) return "type";
+  if (file.size > LOGO_MAX_BYTES) return "size";
+  return null;
+}
