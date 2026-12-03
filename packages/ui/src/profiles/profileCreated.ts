@@ -6,7 +6,7 @@ import {useRouter} from "@ctrlz/i18n/navigation.ts";
 import {useTranslations} from "next-intl";
 import {useCallback} from "react";
 
-import {urlWith, writePushed} from "../dialog/useUrlDialog.ts";
+import {leaveDialogEntry} from "../dialog/useUrlDialog.ts";
 import {markNewProfile} from "./newProfile.ts";
 import {profileHref} from "./profileRoutes.ts";
 
@@ -35,16 +35,14 @@ export function useAnnounceCreated() {
 }
 
 /**
- * Opens a profile that was just made, on its Filters tab. The dialog's parameter is stripped from the entry being left first, so Back
- * from the new profile does not open the dialog again; the pushed flag goes with it, so the dialog's own close() never runs a second Back.
+ * Opens a profile that was just made, on its Filters tab. The entry that held the dialog is dropped first (`leaveDialogEntry`), so Back from
+ * the new profile goes to the list at once and does not open the dialog again, and the dialog's own close() never runs a second Back (PF-r1-5).
  */
 export function useOpenCreated() {
   const router = useRouter();
   return useCallback(
     (id: string) => {
-      window.history.replaceState(null, "", urlWith(window.location.href, "profileDialog", null));
-      writePushed("profileDialog", false);
-      router.push(profileHref(id, "filters"));
+      leaveDialogEntry("profileDialog", () => router.push(profileHref(id, "filters")));
     },
     [router],
   );

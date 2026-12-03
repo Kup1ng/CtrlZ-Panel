@@ -25,7 +25,7 @@ import {ExpiryField} from "./ExpiryField.tsx";
 import {GeoRows, type GeoRow} from "./GeoRows.tsx";
 import {MiniSelect} from "./MiniSelect.tsx";
 import {clearRuleDraftDomain, peekRuleDraftDomain} from "./ruleDraft.ts";
-import {tagsWithPending} from "./rulesToken.ts";
+import {hasRefusedToken, tagsWithPending} from "./rulesToken.ts";
 import {
   COMMENT_MAX,
   createExpiry,
@@ -190,6 +190,10 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
   const commentTooLong = [...cleanComment].length > COMMENT_MAX;
   const needsTarget = action === "redirect" && target === null && (!editing || rule?.action !== "redirect");
   const geoIncomplete = geo.some((g) => g.country === "");
+  // A name in the box that was refused is never sent, and Add says so instead of dropping it: it asks the box to commit, which puts the reason
+  // under the box, and sends nothing until the name is mended or cleared (PF-r1-3). The button stays enabled so the press can say it.
+  const refusedInBox = hasRefusedToken(pending);
+  const [reveal, setReveal] = useState(0);
   const canSend = !saving && !commentTooLong && !needsTarget && !geoIncomplete && (editing ? patch !== null && !isEmptyPatch(patch) && (asGeo ? !geoIncomplete : tags.length === 1) : patterns.length > 0);
 
   // Something typed or changed: a new rule that has a name, a Geo row, a comment, another action, an expiry or a folder; an edit that would send a patch.
@@ -198,6 +202,7 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
     : tags.length > 0 || pending.trim() !== "" || geo.length > 0 || cleanComment !== "" || action !== "block" || expiry.kind !== "none" || folderId !== (defaultFolderId ?? "");
 
   const send = async () => {
+    if (refusedInBox) return setReveal((n) => n + 1);
     setError(null);
     setSaving(true);
     try {
@@ -339,6 +344,7 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
               }}
               pending={pending}
               onPending={setPending}
+              reveal={reveal}
               errors={patternErrors.tagErrors}
               isDisabled={saving}
               max={editing ? 1 : undefined}

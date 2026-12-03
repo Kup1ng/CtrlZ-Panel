@@ -19,6 +19,7 @@ import {FormError} from "../forms/FormError.tsx";
 import {cleanProse, nameLength} from "../forms/invisible.ts";
 import {useApiForm} from "../forms/useApiForm.ts";
 import {catalogName} from "./filtersModel.ts";
+import {CatalogDeliveryNotice} from "./CatalogDeliveryNotice.tsx";
 import {KIND_PRESETS} from "./kindPresets.ts";
 import {useAnnounceCreated, useOpenCreated} from "./profileCreated.ts";
 import {FooterPortal, useFooterSlot} from "./footerSlot.tsx";
@@ -150,6 +151,7 @@ function TemplateDetail({kind}: {kind: ProfileKind}) {
           <span className="font-medium">{t("dialogs.add.turnsOnFilters", {count: filters.length})}</span> {list.format(filters)}
         </p>
       ) : null}
+      {filters.length > 0 ? <CatalogDeliveryNotice kind="template" /> : null}
       {options.length > 0 ? (
         <p>
           <span className="font-medium">{t("dialogs.add.turnsOnOptions", {count: options.length})}</span> {list.format(options)}

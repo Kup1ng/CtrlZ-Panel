@@ -29,11 +29,11 @@ for (const {lang, dir} of LANGS) {
       }
     });
 
-    test("a profile's address goes to its Options, and a tab is a link to its screen", async ({page, context, baseURL}) => {
+    test("a profile's address goes to its Filters, and a tab is a link to its screen", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.home));
-      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${PROFILE.home}/options$`));
-      await expect(screen(page, "profile-options")).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${PROFILE.home}/filters$`));
+      await expect(screen(page, "profile-filters")).toBeVisible();
       const tabs = profileTabs(page, lang, "Home");
       await expect(tabs.getByRole("link")).toHaveCount(4);
       await tabs.getByRole("link", {name: text(lang, "profiles", "frame.tabs.services")}).click();

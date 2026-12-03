@@ -13,24 +13,31 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 // A label: letters of any script (Persian included), marks, digits, a hyphen, an underscore (service names use it) and the wildcard star.
 const LABEL = /^[\p{L}\p{M}\p{N}_*-]+$/u;
+// A port is a number, so it may be typed in Persian or Arabic-Indic digits; `\d` alone is ASCII only.
+const PORT_DIGITS = "[0-9\\u06f0-\\u06f9\\u0660-\\u0669]{1,5}";
+const PORT_TAIL = new RegExp(`^[^:]+:${PORT_DIGITS}$`, "u");
+const PORT_TAIL_END = new RegExp(`:${PORT_DIGITS}$`, "u");
 const ASCII = /^[\x00-\x7f]*$/;
 
 /** The token a person meant, or why it cannot be a rule. */
 export function checkToken(raw: string): TokenCheck {
-  let token = toAsciiDigits(raw).trim();
+  let token = raw.trim();
   if (token === "") return {ok: false, reason: "invalid"};
-  // A Geo token or an AS number is not a name: the server reads it.
-  if (/^!?[@#]/.test(token)) return {ok: true, value: token};
+  // A Geo token or an AS number is not a name: the server reads it, and its digits are numbers, so they are written in ASCII.
+  if (/^!?[@#]/.test(token)) return {ok: true, value: toAsciiDigits(token)};
 
   // A pasted address: take the host out of it. The scheme, the path, the query, the fragment, a login and a port are not part of a name.
   const hadScheme = SCHEME.test(token) || token.startsWith("//");
   token = token.replace(SCHEME, "").replace(/^\/\//, "");
   if (hadScheme || /[/?#]/.test(token)) token = token.split(/[/?#]/, 1)[0] ?? "";
   if (hadScheme) token = token.replace(/^[^@]*@/, "");
-  if (hadScheme || /^[^:]+:\d{1,5}$/.test(token)) token = token.replace(/:\d{1,5}$/, "");
+  if (hadScheme || PORT_TAIL.test(token)) token = token.replace(PORT_TAIL_END, "");
 
   // An IP literal, with or without brackets, is never a rule (ErrIPLiteral).
-  if (IPV4.test(token) || /^\[?[0-9a-f]*:[0-9a-f:.]*\]?$/i.test(token)) return {ok: false, reason: "ip"};
+  // The test reads the digits as numbers: an address typed with Persian digits is still an address and not an IDN name. The name itself keeps
+  // its digits as typed, since Persian digits are valid in an IDN label (IDNA2008) and turning them into ASCII could make a rule for another site.
+  const numeric = toAsciiDigits(token);
+  if (IPV4.test(numeric) || /^\[?[0-9a-f]*:[0-9a-f:.]*\]?$/i.test(numeric)) return {ok: false, reason: "ip"};
 
   token = token.toLowerCase();
   // One trailing dot is the same name written as an absolute one.
@@ -54,4 +61,12 @@ export function tagsWithPending(tags: readonly string[], pending: string, max?: 
     return checked.ok ? [checked.value] : [];
   });
   return good.length === 0 ? [...tags] : addTags(tags, good.join(" "), max).tags;
+}
+
+/**
+ * True when the text in the box holds a name that cannot be a rule. Add waits for it to be mended or cleared, because `tagsWithPending` would
+ * leave the name out of the request and the person would never be told that no rule was made for it.
+ */
+export function hasRefusedToken(pending: string): boolean {
+  return splitTokens(pending).some((token) => !checkToken(token).ok);
 }

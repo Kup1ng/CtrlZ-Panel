@@ -4,7 +4,7 @@ import {Button, Description, Input, Label, TextField} from "@heroui/react";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
-import {useState} from "react";
+import {useEffect, useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {stripInvisible} from "../../forms/invisible.ts";
@@ -31,9 +31,11 @@ export type DomainTagsProps = {
   /** The text typed and not yet made a tag. The dialog keeps it, so Add sends it too. */
   pending: string;
   onPending: (text: string) => void;
+  /** A number the dialog raises to have the box commit what it holds now, so the reason of a refused name shows when Add is pressed. */
+  reveal?: number;
 };
 
-export function DomainTags({tags, onChange, errors, isDisabled = false, max = MAX_PATTERNS, pending: text, onPending: setText}: DomainTagsProps) {
+export function DomainTags({tags, onChange, errors, isDisabled = false, max = MAX_PATTERNS, pending: text, onPending: setText, reveal = 0}: DomainTagsProps) {
   const t = useTranslations("rules");
   const format = useAppFormat();
   const [note, setNote] = useState<string | null>(null);
@@ -64,6 +66,13 @@ export function DomainTags({tags, onChange, errors, isDisabled = false, max = MA
     setRefused(bad);
     setNote(result.over > 0 ? t("dialog.tagsOver", {count: result.over, max: format.number(max)}) : result.duplicates > 0 ? t("dialog.tagsDuplicate", {count: result.duplicates}) : null);
   };
+
+  const seenReveal = useRef(reveal);
+  useEffect(() => {
+    if (reveal === seenReveal.current) return;
+    seenReveal.current = reveal;
+    commit(text);
+  });
 
   const failed = [...(errors?.entries() ?? [])].filter(([index]) => tags[index] !== undefined);
 

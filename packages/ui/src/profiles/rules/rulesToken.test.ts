@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {checkToken, tagsWithPending} from "./rulesToken.ts";
+import {checkToken, hasRefusedToken, tagsWithPending} from "./rulesToken.ts";
 
 const ok = (raw: string) => {
   const r = checkToken(raw);
@@ -17,9 +17,20 @@ describe("checkToken (FE-08)", () => {
     expect(ok("Example.COM.")).toBe("example.com");
   });
 
-  it("writes Persian and Arabic digits as ASCII", () => {
-    expect(ok("۱۲۳.example.com")).toBe("123.example.com");
-    expect(ok("site٢.example.com")).toBe("site2.example.com");
+  it("writes the digits of a number as ASCII and leaves the digits of a name as they were typed", () => {
+    // A Geo or AS token and a port are numbers.
+    expect(ok("@AS۱۲۳۴")).toBe("@AS1234");
+    expect(ok("!@٢٣")).toBe("!@23");
+    expect(ok("example.com:۴۴۳")).toBe("example.com");
+    expect(ok("https://example.com:٨٠٨٠/x")).toBe("example.com");
+    // A name: Persian digits are valid in an IDN label, so turning them into ASCII would make a rule for another site (PF-r1-4).
+    expect(ok("abc۱.ir")).toBe("abc۱.ir");
+    expect(ok("۱۲۳.example.com")).toBe("۱۲۳.example.com");
+    expect(ok("site٢.example.com")).toBe("site٢.example.com");
+  });
+
+  it("still refuses an address typed with Persian digits", () => {
+    expect(ok("۱۹۲.۱۶۸.۱.۱")).toBe("refused:ip");
   });
 
   it("lets wildcards, Geo tokens, AS numbers and Persian names through", () => {
@@ -52,5 +63,15 @@ describe("tagsWithPending", () => {
     expect(tagsWithPending(["a.com"], "HTTPS://B.com/x 10.0.0.1 bad..name")).toEqual(["a.com", "b.com"]);
     expect(tagsWithPending(["a.com"], "10.0.0.1")).toEqual(["a.com"]);
     expect(tagsWithPending(["a.com"], "A.com")).toEqual(["a.com"]);
+  });
+});
+
+describe("hasRefusedToken (PF-r1-3)", () => {
+  it("is true when any name in the box is refused, and false for a box of good names or an empty one", () => {
+    expect(hasRefusedToken("b.com 10.0.0.1")).toBe(true);
+    expect(hasRefusedToken("10.0.0.1")).toBe(true);
+    expect(hasRefusedToken("b.com, c.com")).toBe(false);
+    expect(hasRefusedToken("")).toBe(false);
+    expect(hasRefusedToken("   ")).toBe(false);
   });
 });

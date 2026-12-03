@@ -242,6 +242,23 @@ for (const {lang, dir} of LANGS) {
       await expect(profileRow(page, lang, "Zebra")).not.toContainText(text(lang, "profiles", "list.new"));
     });
 
+    test("PF-r1-5: a profile made from the dialog the button opened leaves the list once in the history, so two Backs leave the list", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(`/${lang}/endpoints`);
+      await page.goto(profilesPath(lang));
+      await expect(screen(page, "profiles-list")).toBeVisible();
+      await page.getByRole("button", {name: text(lang, "profiles", "list.create"), exact: true}).click();
+      const dialog = dialogNamed(page, lang, "dialogs.add.title");
+      await dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")}).fill("Yak");
+      await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.add.submit")}).click();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/[0-9a-f-]{36}/filters$`));
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles$`));
+      // The second Back is the page before the list: the list was not in the history twice.
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/endpoints$`));
+    });
+
     test("T-129: an empty name is refused under the field before any request, and a name over 64 characters too", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilesPath(lang)}?profileDialog=add`);

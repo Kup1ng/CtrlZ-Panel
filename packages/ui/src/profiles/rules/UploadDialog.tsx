@@ -7,7 +7,7 @@ import {useCreateFolder, useDeleteFolder, useUploadFolderRules, type BatchResult
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
-import {useRef, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
@@ -18,6 +18,7 @@ import {cleanProse, nameLength} from "../../forms/invisible.ts";
 import {JobDialog} from "../../jobs/JobDialog.tsx";
 import {resultLines} from "../../jobs/jobModel.ts";
 import {toBase64, UPLOAD_MAX_BYTES} from "./rulesModel.ts";
+import {folderToRemove, uploadWasRefused} from "./uploadCleanup.ts";
 import {useFormErrorText} from "./useFormErrorText.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 
@@ -59,10 +60,14 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
   const createFolder = useCreateFolder();
   const deleteFolder = useDeleteFolder();
   // From the top of the Rules tab the folder does not exist yet: it is made when the file is sent, and kept in `made` so a retry after a refused
-  // file uses it and does not make another. A folder that was made and then got nothing is taken away again when the dialog is closed.
+  // file uses it and does not make another. A folder that was made and then got nothing is taken away again when the dialog goes away, by Cancel,
+  // Done, Escape or the browser's Back alike (the unmount below), and only when the server refused the file: after an answer that was lost the
+  // rules may be in the folder, and `ambiguous` keeps it (PF-r1-2).
   const fromFile = folderId === null;
   const made = useRef<string | null>(null);
   const filled = useRef(false);
+  const ambiguous = useRef(false);
+  const [nameLocked, setNameLocked] = useState(false);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -79,8 +84,21 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
   const tooBig = file !== null && file.size > UPLOAD_MAX_BYTES;
   const empty = file !== null && file.size === 0;
 
+  // The latest delete and ids, for the clean-up that runs when the component is gone.
+  const latest = useRef({remove: deleteFolder.mutateAsync, profileId});
+  latest.current = {remove: deleteFolder.mutateAsync, profileId};
+  const removeEmpty = () => {
+    const id = folderToRemove({made: made.current, filled: filled.current, ambiguous: ambiguous.current});
+    if (id === null) return;
+    made.current = null;
+    void latest.current.remove({profileId: latest.current.profileId, folderId: id}).catch(() => undefined);
+  };
+  const cleanup = useRef(removeEmpty);
+  cleanup.current = removeEmpty;
+  useEffect(() => () => cleanup.current(), []);
+
   const close = () => {
-    if (made.current && !filled.current) void deleteFolder.mutateAsync({profileId, folderId: made.current}).catch(() => undefined);
+    removeEmpty();
     onClose();
   };
 
@@ -92,16 +110,22 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
     if (fromFile && nameLength(newName) > FOLDER_NAME_MAX) return setNameError(fieldText("too_long", "name"));
     setNameError(null);
     setSaving(true);
+    let sent = false;
     try {
       const target = fromFile ? (made.current ??= (await createFolder.mutateAsync({profileId, name: newName, kind: "standard"})).id) : folderId;
+      // The folder has the name asked for the first time, so a later edit of the field would be ignored: the field is locked from here on.
+      if (fromFile) setNameLocked(true);
       const bytes = new Uint8Array(await file.arrayBuffer());
       const id = `${target}:${file.name}:${file.size}:${file.lastModified}:${mode}`;
       if (key.current?.for !== id) key.current = {for: id, value: newIdempotencyKey()};
+      sent = true;
       const answer = await upload.mutateAsync({profileId, folderId: target, document: toBase64(bytes), mode, key: key.current.value});
       filled.current = true;
       if (answer.kind === "job") setJob({id: answer.job.id, resume: false});
       else setResult(answer.data);
     } catch (e) {
+      // Sticky: once an attempt ended with no answer, a later refusal (job_running for the job that attempt started) must not clear the doubt.
+      if (sent && !uploadWasRefused(e)) ambiguous.current = true;
       if (hasCode(e, "job_running")) setJob({resume: true});
       else setError(e);
     } finally {
@@ -200,7 +224,7 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
               variant="secondary"
               fullWidth
               autoComplete="off"
-              isDisabled={saving}
+              isDisabled={saving || nameLocked}
               isInvalid={nameError !== null}
               value={name}
               onChange={(value) => {
