@@ -16,6 +16,12 @@ const (
 	ResolveHybrid    ResolveModeName = "hybrid"
 )
 
+// ParseResolveMode is the one way a text becomes a ResolveModeName; ok is false for anything that is not a member.
+func ParseResolveMode(s string) (ResolveModeName, bool) {
+	m := ResolveModeName(s)
+	return m, m.Valid()
+}
+
 // Valid reports membership.
 func (m ResolveModeName) Valid() bool {
 	return m == ResolveRecursive || m == ResolveUpstream || m == ResolveHybrid

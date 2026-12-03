@@ -165,6 +165,19 @@ describe("groups and the rules that name them", () => {
     expect(d.groups[0]!.name).toBe("primary");
     expect(d.rules.map((r) => r.group)).toEqual(["primary", "primary"]);
   });
+  it("keeps the rules of a group whose name is cleared and retyped, one letter at a time", () => {
+    let d = renameGroup(draftOf(doc()), 0, "");
+    expect(d.groups[0]!.name).toBe("");
+    for (const typed of ["b", "ba", "backup"]) d = renameGroup(d, 0, typed);
+    expect(d.groups[0]!.name).toBe("backup");
+    expect(d.rules.map((r) => r.group)).toEqual(["backup", "backup"]);
+  });
+  it("moves nothing when two groups are blank and the choice would be a guess", () => {
+    let d = renameGroup(draftOf(doc()), 0, "");
+    d = {...d, groups: [...d.groups, newGroup("")]};
+    d = renameGroup(d, 1, "extra");
+    expect(d.rules.map((r) => r.group)).toEqual(["main", "main"]);
+  });
   it("leaves a rule naming no group when its group is removed, which the check then names", () => {
     const d = removeGroup(draftOf(doc()), 0);
     expect(d.groups).toEqual([]);

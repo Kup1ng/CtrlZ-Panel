@@ -31,13 +31,15 @@ type resolverUpstreamView struct {
 	} `json:"health"`
 }
 
+type resolverGroupView struct {
+	Name      string                 `json:"name"`
+	Upstreams []resolverUpstreamView `json:"upstreams"`
+}
+
 type resolverDoc struct {
-	Mode   string `json:"mode"`
-	Groups []struct {
-		Name      string                 `json:"name"`
-		Upstreams []resolverUpstreamView `json:"upstreams"`
-	} `json:"groups"`
-	Rules []struct {
+	Mode   string              `json:"mode"`
+	Groups []resolverGroupView `json:"groups"`
+	Rules  []struct {
 		MatchType    string `json:"match_type"`
 		MatchValue   string `json:"match_value"`
 		Group        string `json:"group"`
@@ -74,6 +76,19 @@ func resolverBody() map[string]any {
 	}
 }
 
+// group finds a group by name. The store answers the groups by name and the document keeps no order of them (8.1), so a test never reads
+// one by its place in the request.
+func (d resolverDoc) group(t *testing.T, name string) resolverGroupView {
+	t.Helper()
+	for _, g := range d.Groups {
+		if g.Name == name {
+			return g
+		}
+	}
+	t.Fatalf("no group %q in %+v", name, d.Groups)
+	return resolverGroupView{}
+}
+
 func resolverPath(node string) string { return fmt.Sprintf("/nodes/%s/resolver", node) }
 
 // TestResolverRoundTrip covers GET and PUT /nodes/{id}/resolver: what a save stores, answers and audits, that a row sent with its id keeps
@@ -89,15 +104,15 @@ func TestResolverRoundTrip(t *testing.T) {
 
 	var v resolverDoc
 	b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), resolverBody()).want(200, "").json(&v)
-	if v.Mode != "hybrid" || len(v.Groups) != 2 || len(v.Groups[0].Upstreams) != 2 || len(v.Rules) != 4 {
+	if v.Mode != "hybrid" || len(v.Groups) != 2 || len(v.group(t, "main").Upstreams) != 2 || len(v.Rules) != 4 {
 		t.Fatalf("saved %+v", v)
 	}
-	first := v.Groups[0].Upstreams[0]
+	first := v.group(t, "main").Upstreams[0]
 	if first.Kind != "doh" || first.Address != "dns.example.net/dns-query" || first.BootstrapIP != "203.0.113.7" || !first.Trusted || first.TimeoutMs != 2000 || first.HealthIntervalS != 30 {
 		t.Fatalf("first upstream %+v", first)
 	}
 	// A udp address is stored as netip prints it, and a numeric DoH host would give the bootstrap by itself.
-	if got := v.Groups[0].Upstreams[1]; got.Kind != "udp" || got.Address != "198.51.100.9:53" || got.BootstrapIP != "" {
+	if got := v.group(t, "main").Upstreams[1]; got.Kind != "udp" || got.Address != "198.51.100.9:53" || got.BootstrapIP != "" {
 		t.Fatalf("udp upstream %+v", got)
 	}
 	last := v.Rules[3]
@@ -128,10 +143,10 @@ func TestResolverRoundTrip(t *testing.T) {
   jsonb_build_object('id', repeat('f', 32), 'healthy', false, 'latency_ms', 0))), last_heartbeat_at = now() WHERE id = $1`, seedNode1, hexID)
 	var read resolverDoc
 	b.get(fmt.Sprintf("/nodes/%s/resolver", seedNode1)).want(200, "").json(&read)
-	if h := read.Groups[0].Upstreams[0].Health; h == nil || !h.Healthy || h.LatencyMs != 17 {
+	if h := read.group(t, "main").Upstreams[0].Health; h == nil || !h.Healthy || h.LatencyMs != 17 {
 		t.Fatalf("health of the first upstream: %+v", h)
 	}
-	if read.Groups[0].Upstreams[1].Health != nil {
+	if read.group(t, "main").Upstreams[1].Health != nil {
 		t.Fatal("a row the node did not report has a health")
 	}
 	if read.LocalUnbound == nil || read.LocalUnbound.Healthy || read.ReportedAt == "" {
@@ -143,17 +158,17 @@ func TestResolverRoundTrip(t *testing.T) {
 	groups := body["groups"].([]any)
 	main := groups[0].(map[string]any)["upstreams"].([]any)
 	udp := main[1].(map[string]any)
-	udp["id"] = read.Groups[0].Upstreams[1].ID
+	udp["id"] = read.group(t, "main").Upstreams[1].ID
 	dohRow := main[0].(map[string]any)
 	dohRow["id"] = first.ID
 	groups[0].(map[string]any)["upstreams"] = []any{udp, dohRow} // swapped
 	groups[1].(map[string]any)["upstreams"] = []any{map[string]any{"kind": "dot", "address": "dot2.example.net", "bootstrap_ip": "2001:db8::54"}}
 	var again resolverDoc
 	b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), body).want(200, "").json(&again)
-	if again.Groups[0].Upstreams[0].ID != read.Groups[0].Upstreams[1].ID || again.Groups[0].Upstreams[1].ID != first.ID {
-		t.Fatalf("the ids did not follow the rows: %+v", again.Groups[0])
+	if again.group(t, "main").Upstreams[0].ID != read.group(t, "main").Upstreams[1].ID || again.group(t, "main").Upstreams[1].ID != first.ID {
+		t.Fatalf("the ids did not follow the rows: %+v", again.group(t, "main"))
 	}
-	if again.Groups[1].Upstreams[0].ID == read.Groups[1].Upstreams[0].ID {
+	if again.group(t, "ir").Upstreams[0].ID == read.group(t, "ir").Upstreams[0].ID {
 		t.Fatal("a new row kept the id of a row that was left out")
 	}
 	if r.count(t, `SELECT count(*) FROM ctrlz.node_upstreams WHERE node_id = $1`, seedNode1) != 3 {
@@ -205,7 +220,7 @@ func TestResolverRefusals(t *testing.T) {
 	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), edit(func(d map[string]any) {
 		d["rules"].([]any)[1].(map[string]any)["match_value"] = "geosite:no-such-service"
 	})).want(422, "resolver_invalid"), "rules/1/match_value")
-	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), edit(func(d map[string]any) { firstUp(d)["address"] = "dns.example.net/a b" })).want(422, "resolver_invalid"), "groups/0/upstreams/0/address")
+	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), edit(func(d map[string]any) { firstUp(d)["address"] = "dns.example.net:0" })).want(422, "resolver_invalid"), "groups/0/upstreams/0/address")
 	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), edit(func(d map[string]any) { d["mode"] = "upstream"; d["groups"] = []any{}; d["rules"] = []any{} })).want(422, "resolver_invalid"), "groups")
 	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), edit(func(d map[string]any) { firstUp(d)["id"] = uuid.NewString() })).want(422, "resolver_invalid"), "groups/0/upstreams/0/id")
 	// The bounds of D31: 17 upstreams, 129 rules.
@@ -234,7 +249,9 @@ func TestResolverRefusals(t *testing.T) {
 	r.env.Exec(t, `DELETE FROM ctrlz.node_resolver_rules`)
 
 	// The loop rule: an upstream may not be an address of a node (SC 5.2a). The seeded node answers on 93.184.216.1.
-	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), edit(func(d map[string]any) { firstUp(d)["bootstrap_ip"] = "93.184.216.1" })).want(409, "upstream_loop"), "groups/0/upstreams/0/address")
+	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), edit(func(d map[string]any) { firstUp(d)["bootstrap_ip"] = "93.184.216.1" })).want(409, "upstream_loop"), "groups/0/upstreams/0/bootstrap_ip")
+	// A numeric host is its own bootstrap, so there the loop is the address the admin typed.
+	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), edit(func(d map[string]any) { firstUp(d)["address"] = "93.184.216.1/dns-query" })).want(409, "upstream_loop"), "groups/0/upstreams/0/address")
 	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), edit(func(d map[string]any) {
 		d["groups"].([]any)[0].(map[string]any)["upstreams"].([]any)[1].(map[string]any)["address"] = "93.184.216.2:5353"
 	})).want(409, "upstream_loop"), "groups/0/upstreams/1/address")
@@ -259,7 +276,7 @@ func TestResolverRefusals(t *testing.T) {
 	r.env.Exec(t, `INSERT INTO ctrlz.location_availability (node_id, location_id) VALUES ($1, $2)`, seedNode1, loc)
 	var v resolverDoc
 	b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), viaDoH).want(200, "").json(&v)
-	if got := v.Groups[0].Upstreams[0]; got.ViaLocationID != loc || got.ViaLocation == nil || got.ViaLocation.CountryCode != "DE" {
+	if got := v.group(t, "main").Upstreams[0]; got.ViaLocationID != loc || got.ViaLocation == nil || got.ViaLocation.CountryCode != "DE" {
 		t.Fatalf("the location of the upstream: %+v", got)
 	}
 	if len(v.AvailableLocations) != 1 || v.AvailableLocations[0].ID != loc {
@@ -289,15 +306,15 @@ func TestResolverNodesAreIsolated(t *testing.T) {
 	}
 	// The second node names the first one's row by its id: it is refused, and the row stays where it was.
 	steal := resolverBody()
-	steal["groups"].([]any)[0].(map[string]any)["upstreams"].([]any)[0].(map[string]any)["id"] = a.Groups[0].Upstreams[0].ID
+	steal["groups"].([]any)[0].(map[string]any)["upstreams"].([]any)[0].(map[string]any)["id"] = a.group(t, "main").Upstreams[0].ID
 	b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), steal).want(422, "resolver_invalid")
-	if r.count(t, `SELECT count(*) FROM ctrlz.node_upstreams WHERE node_id = $1 AND id = $2`, seedNode1, a.Groups[0].Upstreams[0].ID) != 1 {
+	if r.count(t, `SELECT count(*) FROM ctrlz.node_upstreams WHERE node_id = $1 AND id = $2`, seedNode1, a.group(t, "main").Upstreams[0].ID) != 1 {
 		t.Fatal("the first node's row is gone")
 	}
 	var again resolverDoc
 	b.get(fmt.Sprintf("/nodes/%s/resolver", seedNode2)).want(200, "").json(&again)
-	if len(again.Groups[0].Upstreams) != 1 || again.Groups[0].Upstreams[0].Address != "198.51.100.77:53" {
-		t.Fatalf("the second node's document: %+v", again.Groups[0])
+	if m := again.group(t, "main"); len(m.Upstreams) != 1 || m.Upstreams[0].Address != "198.51.100.77:53" {
+		t.Fatalf("the second node's document: %+v", m)
 	}
 }
 
@@ -367,6 +384,9 @@ func TestBindAddresses(t *testing.T) {
 		{"dns_bind_ip": "127.0.0.1", "proxy_bind_ip": "10.0.0.20"},
 		{"dns_bind_ip": "10.0.0.19", "proxy_bind_ip": "::ffff:10.0.0.20"},
 		{"dns_bind_ip": "10.0.0.19", "proxy_bind_ip": "224.0.0.1"},
+		// One address for both roles, and an exact swap of the two roles: a live node applies neither.
+		{"dns_bind_ip": "10.0.0.19", "proxy_bind_ip": "10.0.0.19"},
+		{"dns_bind_ip": "10.0.0.20", "proxy_bind_ip": "10.0.0.19"},
 	} {
 		b.put(path, bad).want(422, "address_refused")
 	}

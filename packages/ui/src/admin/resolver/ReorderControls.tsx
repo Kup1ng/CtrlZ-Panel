@@ -9,6 +9,22 @@ import {useState, type DragEvent, type KeyboardEvent} from "react";
 // finger's long press; for a keyboard the handle takes Alt with the up and down arrows, and the two buttons beside it do the same one step at
 // a time (they are also what a screen reader and a switch user reach). Every route to a new place ends in the same `onMove(from, to)`.
 
+/**
+ * A row that moves down is the one React puts back into the list (it inserts the node again), and a browser drops focus from an element
+ * that is inserted again, so a keyboard user's second press would go nowhere. The control that had focus gets it back once the new order
+ * is on the page; at an end of the list the button that pressed is now disabled, so focus goes to the first enabled control of the row.
+ */
+function keepFocus(el: HTMLElement) {
+  requestAnimationFrame(() => {
+    if (!el.isConnected) return;
+    if (!el.matches(":disabled")) {
+      el.focus();
+      return;
+    }
+    el.closest<HTMLElement>('[role="group"]')?.querySelector<HTMLElement>("button:not(:disabled)")?.focus();
+  });
+}
+
 export function useReorder(onMove: (from: number, to: number) => void) {
   const [dragging, setDragging] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
@@ -32,6 +48,7 @@ export function useReorder(onMove: (from: number, to: number) => void) {
         if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
         event.preventDefault();
         onMove(index, event.key === "ArrowUp" ? index - 1 : index + 1);
+        keepFocus(event.currentTarget);
       },
     }),
     rowProps: (index: number) => ({
@@ -84,10 +101,16 @@ export function ReorderControls({
       >
         <Icon name="move" className="size-4" />
       </button>
-      <Button isIconOnly size="sm" variant="ghost" isDisabled={isDisabled || index === 0} aria-label={t("node.resolve.order.up", {name: label})} onPress={() => onMove(index, index - 1)}>
+      <Button isIconOnly size="sm" variant="ghost" isDisabled={isDisabled || index === 0} aria-label={t("node.resolve.order.up", {name: label})} onPress={(e) => {
+          onMove(index, index - 1);
+          if (e.target instanceof HTMLElement) keepFocus(e.target);
+        }}>
         <Icon name="chevron" className="size-4 -rotate-90" />
       </Button>
-      <Button isIconOnly size="sm" variant="ghost" isDisabled={isDisabled || index === count - 1} aria-label={t("node.resolve.order.down", {name: label})} onPress={() => onMove(index, index + 1)}>
+      <Button isIconOnly size="sm" variant="ghost" isDisabled={isDisabled || index === count - 1} aria-label={t("node.resolve.order.down", {name: label})} onPress={(e) => {
+          onMove(index, index + 1);
+          if (e.target instanceof HTMLElement) keepFocus(e.target);
+        }}>
         <Icon name="chevron" className="size-4 rotate-90" />
       </Button>
     </div>

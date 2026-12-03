@@ -120,16 +120,24 @@ func (g GlobalTx) NodeUpstreamIDs(node uuid.UUID) (map[uuid.UUID]bool, error) {
 	return out, sanitize(rows.Err())
 }
 
+// resolverRowBound is the LIMIT of the three statements that touch every row of one node. The document holds at most 16 upstreams and
+// 128 rules (nodeadmin), so the bound is never reached by a stored document; it is there so that each statement names its rows through the
+// ordered locking subselect of locks.go and stays a bounded batch, like every other multi-row write of the store.
+const resolverRowBound = 100_000
+
 const (
-	qUpstreamsDeleteExcept = `DELETE FROM ctrlz.node_upstreams WHERE node_id = $1 AND NOT (id = ANY($2::uuid[]))`
+	qUpstreamsDeleteExcept = `DELETE FROM ctrlz.node_upstreams WHERE node_id = $1 AND id = ANY (ARRAY(SELECT id FROM ctrlz.node_upstreams
+  WHERE node_id = $1 AND NOT (id = ANY($2::uuid[]))` + keyOrder + ` LIMIT $3::int` + lockUpdate + `))`
 	// The unique key is (node_id, group_name, position). Rows that stay are moved out of the way first, so that a swap of two positions
 	// or a move between groups never meets its own key half way; the final write puts each at its place.
-	qUpstreamsShift      = `UPDATE ctrlz.node_upstreams SET position = position + 100000 WHERE node_id = $1`
+	qUpstreamsShift = `UPDATE ctrlz.node_upstreams SET position = position + 100000 WHERE node_id = $1 AND id = ANY (ARRAY(SELECT id FROM ctrlz.node_upstreams
+  WHERE node_id = $1` + keyOrder + ` LIMIT $2::int` + lockNoKeyUpdate + `))`
 	qUpstreamUpdate      = `UPDATE ctrlz.node_upstreams SET group_name = $3, position = $4, kind = $5, address = $6, bootstrap_ip = $7, tls_name = $8, timeout_ms = $9, health_interval_s = $10, trusted = $11, via_location_id = $12 WHERE id = $1 AND node_id = $2`
 	qUpstreamInsert      = `INSERT INTO ctrlz.node_upstreams (node_id, group_name, position, kind, address, bootstrap_ip, tls_name, timeout_ms, health_interval_s, trusted, via_location_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`
-	qResolverRulesDelete = `DELETE FROM ctrlz.node_resolver_rules WHERE node_id = $1`
-	qResolverRuleInsert  = `INSERT INTO ctrlz.node_resolver_rules (node_id, position, match_type, match_value, target_group, final_default) VALUES ($1, $2, $3, $4, $5, $6)`
-	qNodeResolveMode     = `UPDATE ctrlz.nodes SET resolve_mode = $2 WHERE id = $1`
+	qResolverRulesDelete = `DELETE FROM ctrlz.node_resolver_rules WHERE node_id = $1 AND id = ANY (ARRAY(SELECT id FROM ctrlz.node_resolver_rules
+  WHERE node_id = $1` + keyOrder + ` LIMIT $2::int` + lockUpdate + `))`
+	qResolverRuleInsert = `INSERT INTO ctrlz.node_resolver_rules (node_id, position, match_type, match_value, target_group, final_default) VALUES ($1, $2, $3, $4, $5, $6)`
+	qNodeResolveMode    = `UPDATE ctrlz.nodes SET resolve_mode = $2 WHERE id = $1`
 )
 
 // NodeResolverReplace replaces the mode, the upstream rows and the rule rows of a node in the caller's transaction. A row whose id is in
@@ -146,13 +154,13 @@ func (g GlobalTx) NodeResolverReplace(node uuid.UUID, mode string, ups []Upstrea
 	if _, err := g.tx.Exec(g.ctx, qNodeResolveMode, node, mode); err != nil {
 		return sanitize(err)
 	}
-	if _, err := g.tx.Exec(g.ctx, qResolverRulesDelete, node); err != nil {
+	if _, err := g.tx.Exec(g.ctx, qResolverRulesDelete, node, int32(resolverRowBound)); err != nil {
 		return sanitize(err)
 	}
-	if _, err := g.tx.Exec(g.ctx, qUpstreamsDeleteExcept, node, keep); err != nil {
+	if _, err := g.tx.Exec(g.ctx, qUpstreamsDeleteExcept, node, keep, int32(resolverRowBound)); err != nil {
 		return sanitize(err)
 	}
-	if _, err := g.tx.Exec(g.ctx, qUpstreamsShift, node); err != nil {
+	if _, err := g.tx.Exec(g.ctx, qUpstreamsShift, node, int32(resolverRowBound)); err != nil {
 		return sanitize(err)
 	}
 	for _, u := range ups {

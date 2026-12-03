@@ -193,13 +193,25 @@ export function isAddressHost(address: string): boolean {
   return /^\d{1,3}(\.\d{1,3}){3}$/.test(host) || (host.includes(":") && /^[0-9a-fA-F:.]+$/.test(host));
 }
 
-/** A rule can only be written for a group that exists; a renamed group moves its rules with it. */
+/**
+ * A rule can only be written for a group that exists; a renamed group moves its rules with it. Clearing the name field first is how a
+ * name is retyped, so the rules then keep the old name (the page shows them with no group chosen) and the first letter typed after it takes
+ * them back: they are the rules that name no group of the draft, when the group being edited is the only one with a blank name and they
+ * all name one group. Two blank groups or two vanished names would leave the choice a guess, so then nothing moves.
+ */
 export function renameGroup(draft: Draft, index: number, name: string): Draft {
-  const old = draft.groups[index]?.name.trim() ?? "";
+  const next = name.trim();
+  let from = draft.groups[index]?.name.trim() ?? "";
+  if (from === "") {
+    const blank = draft.groups.filter((g) => g.name.trim() === "").length;
+    const named = new Set(draft.groups.map((g) => g.name.trim()));
+    const lost = new Set(draft.rules.map((r) => r.group).filter((g) => g !== "" && !named.has(g)));
+    from = blank === 1 && lost.size === 1 ? [...lost][0]! : "";
+  }
   return {
     ...draft,
     groups: draft.groups.map((g, i) => (i === index ? {...g, name} : g)),
-    rules: old === "" ? draft.rules : draft.rules.map((r) => (r.group === old ? {...r, group: name.trim()} : r)),
+    rules: from === "" || next === "" ? draft.rules : draft.rules.map((r) => (r.group === from ? {...r, group: next} : r)),
   };
 }
 

@@ -293,7 +293,7 @@ func (s *Server) PutNodeResolver(ctx context.Context, req gen.PutNodeResolverReq
 					if held, err := g.NodeAddressHeld(a); err != nil {
 						return err
 					} else if held {
-						return errResolver(httpx.CodeUpstreamLoop, f+"/address", "loop")
+						return errResolver(httpx.CodeUpstreamLoop, f+"/"+nodeadmin.LoopField(u), "loop")
 					}
 				}
 				ups = append(ups, store.UpstreamIn{ID: u.ID, Group: grp.Name, Position: ui, Kind: u.Kind, Address: u.Address, Bootstrap: u.Bootstrap,
@@ -317,8 +317,13 @@ func (s *Server) PutNodeResolver(ctx context.Context, req gen.PutNodeResolverReq
 		if err := g.NodeResolverReplace(req.Id, checked.Mode, ups, rules); err != nil {
 			return err
 		}
+		// Check has judged the mode already; the parse is the one way a text becomes the audit's closed value.
+		auditMode, ok := audit.ParseResolveMode(checked.Mode)
+		if !ok {
+			return httpx.BadRequest()
+		}
 		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.NodeResolverUpdate{
-			Node: req.Id, Mode: audit.ResolveModeName(checked.Mode), Groups: len(checked.Groups), Upstreams: len(ups), Rules: len(rules),
+			Node: req.Id, Mode: auditMode, Groups: len(checked.Groups), Upstreams: len(ups), Rules: len(rules),
 		}); err != nil {
 			return err
 		}
@@ -355,6 +360,11 @@ func (s *Server) PutNodeBindAddresses(ctx context.Context, req gen.PutNodeBindAd
 	if err != nil || nodeadmin.CheckBind(proxy) != nil {
 		return nil, errAddress("proxy_bind_ip")
 	}
+	// The node refuses one address for both roles (its nftables render and the two :443 listeners would meet), and it keeps its last
+	// config when it refuses, so the admin would see a saved row that never takes effect.
+	if dns == proxy {
+		return nil, errAddress("proxy_bind_ip")
+	}
 	var out gen.NodeView
 	err = s.global(ctx, func(g store.GlobalTx) error {
 		if err := g.NodeUpstreamsLock(); err != nil {
@@ -382,6 +392,11 @@ func (s *Server) PutNodeBindAddresses(ctx context.Context, req gen.PutNodeBindAd
 		if dnsSame && proxySame {
 			out, err = nodeViewOf(g, req.Id)
 			return err
+		}
+		// An exact swap of the two roles cannot be applied by a live node: each role waits for the other to let go of its address, so
+		// neither moves and bind_error stays dns_failed. Two changes through a third address reach the same end without the deadlock.
+		if cur.DNSBind != nil && cur.ProxyBind != nil && *cur.DNSBind == proxy && *cur.ProxyBind == dns {
+			return errAddress("dns_bind_ip")
 		}
 		// The node's own other addresses, as its validator would judge the NodeConfig that follows (wire.ValidateFreeAddrs).
 		var freeBind, freeAdv, dnsAdv, proxyAdv netip.Addr

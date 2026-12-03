@@ -339,3 +339,23 @@ func LoopAddr(u Upstream) netip.Addr {
 	}
 	return u.Bootstrap
 }
+
+// LoopField names the input of an upstream that LoopAddr's address came from, for the field of upstream_loop: the address itself for a udp
+// upstream and for an encrypted one whose host is a numeric address, and the bootstrap address when the host is a name and the loop is the
+// address the admin typed to dial it by.
+func LoopField(u Upstream) string {
+	if u.Kind == "udp" {
+		return "address"
+	}
+	hostport, _, _ := strings.Cut(u.Address, "/")
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	} else {
+		host = strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]")
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return "address"
+	}
+	return "bootstrap_ip"
+}

@@ -86,6 +86,8 @@ third_party:
     why: the one constant the ctrlz_lab tag sets (AllowPrivatePairAddrs), which tells the load-fixture command whether this is a lab build; the address class of a node's advertised address (internal/nodeadmin)
   - path: github.com/Kup1ng/CtrlZ-Shared/noredirect
     why: the one definition of an Iranian name (D42), shared with the evaluator
+  - path: github.com/Kup1ng/CtrlZ-Shared/route
+    why: route.ParseRule, the constructor the node builds a resolver rule with, so a rule the node would refuse is refused at the form (internal/nodeadmin, p4b-proxy 8.1)
   - path: github.com/Kup1ng/CtrlZ-Shared/rules
     why: rules.Parse and MergeUpload, the one validator of a rule token
   - path: github.com/Kup1ng/CtrlZ-Shared/schedule

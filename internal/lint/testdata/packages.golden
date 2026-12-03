@@ -71,6 +71,7 @@ internal/hub/hubnet
 internal/hub/hubnodes
 internal/hub/hubpki
 internal/hub/hubprobe
+internal/hub/hubproxy
 internal/hub/hubrev
 internal/hub/hubrole
 internal/hub/hubroll

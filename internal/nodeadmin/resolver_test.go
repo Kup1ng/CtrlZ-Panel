@@ -180,3 +180,22 @@ func TestLoopAddr(t *testing.T) {
 		t.Errorf("dot: %v", got)
 	}
 }
+
+// TestLoopField: the field of upstream_loop is the input the looping address was typed in.
+func TestLoopField(t *testing.T) {
+	for _, c := range []struct {
+		u    Upstream
+		want string
+	}{
+		{Upstream{Kind: "udp", Address: "198.51.100.9:53"}, "address"},
+		{doh("dns.example.net/dns-query"), "bootstrap_ip"},
+		{Upstream{Kind: "dot", Address: "dot.example.net:853", Bootstrap: netip.MustParseAddr("203.0.113.7")}, "bootstrap_ip"},
+		{Upstream{Kind: "doh", Address: "203.0.113.7/dns-query", Bootstrap: netip.MustParseAddr("203.0.113.7")}, "address"},
+		{Upstream{Kind: "dot", Address: "[2001:db8::1]:853", Bootstrap: netip.MustParseAddr("2001:db8::1")}, "address"},
+		{Upstream{Kind: "dot", Address: "2001:db8::1", Bootstrap: netip.MustParseAddr("2001:db8::1")}, "address"},
+	} {
+		if got := LoopField(c.u); got != c.want {
+			t.Errorf("%+v: field %q, want %q", c.u, got, c.want)
+		}
+	}
+}
