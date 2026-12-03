@@ -111,7 +111,11 @@ message Heartbeat {
   bytes peer_view = 12;
   // The three fields below are P4 additions (p4-nodes 3.2 item 8 and 4.4 L1). A P0 node
   // sends none of them, and a zero reads as "not reported".
-  uint64 node_config_version = 13; // the highest NodeConfig.version the node applied
+  // node_config_version is the NodeConfig.version dns on the node runs. It equals the highest
+  // version applied, except while a dns restart is owed, under way or failing, when it is the
+  // version dns still serves; a node that starts with an owed restart reports 0 until dns has
+  // restarted. The hub floors a new version on its own record (p4-nodes 4.4 L1, D84), not on this.
+  uint64 node_config_version = 13; // the NodeConfig.version dns on the node runs
   uint32 qps = 14;                 // queries a second, node-wide, over the last 60 s
   uint32 cache_hit_permille = 15;  // cache hits per 1000 queries over the same 60 s, 0 to 1000
   // P4b additions (p4b-proxy 3.4). A node of an earlier build sends none of them.
