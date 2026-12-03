@@ -20,6 +20,8 @@ import (
 	"io"
 	"net/netip"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Kup1ng/CtrlZ-Shared/names"
 
@@ -342,12 +344,29 @@ func (l *lines) bytes() int64 { return l.lim.n }
 func (l *lines) next() (line []byte, over bool, err error) {
 	var buf []byte
 	l.overException = false
-	first := true
+	// decided turns true at the first byte that is not a blank; pending holds the few bytes of an unfinished decision (a lone
+	// "@" or half a multi-byte blank) at the end of a chunk. The decision uses the blank set of Parse (unicode.IsSpace) and
+	// reads across chunks, so neither a form feed nor 5,000 leading spaces hides an allow rule (S1-r3-1).
+	decided := false
+	var pending []byte
 	for {
 		chunk, rerr := l.br.ReadSlice('\n')
-		if first {
-			first = false
-			l.overException = bytes.HasPrefix(bytes.TrimLeft(chunk, " \t\r"), []byte("@@"))
+		if !decided {
+			data := chunk
+			if len(pending) > 0 {
+				data = append(pending, chunk...)
+			}
+			data = bytes.TrimLeftFunc(data, unicode.IsSpace)
+			switch {
+			case len(data) == 0:
+				pending = pending[:0]
+			case (rerr != nil && rerr != bufio.ErrBufferFull) || (len(data) >= 2 && utf8.FullRune(data)):
+				// The line ends in this chunk, or two whole bytes are there to compare.
+				decided = true
+				l.overException = bytes.HasPrefix(data, []byte("@@"))
+			default:
+				pending = append(pending[:0], data...)
+			}
 		}
 		switch {
 		case rerr == nil:

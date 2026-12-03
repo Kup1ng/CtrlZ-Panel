@@ -621,3 +621,35 @@ func TestAdblockExceptionOnAnAddressIsDropped(t *testing.T) {
 		t.Fatalf("%v %v %+v", got, err, st)
 	}
 }
+
+// The over-long check uses the blank set of the short-line path and reads across read chunks, so a form feed, a no-break
+// space or thousands of leading blanks do not turn an unreadable allow rule into a plain bad line (S1-r3-1).
+func TestAdblockOverLongExceptionBlankPrefixes(t *testing.T) {
+	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: 1 << 20}
+	rule := "@@||cdn.example.com^$domain=" + strings.Repeat("a.com|", 200)
+	prefixes := map[string]string{
+		"form feed":          "\f",
+		"vertical tab":       "\v",
+		"no-break space":     "\u00a0",
+		"next line":          "\u0085",
+		"5000 spaces":        strings.Repeat(" ", 5000),
+		"4095 spaces + nbsp": strings.Repeat(" ", 4095) + "\u00a0", // the two-byte blank straddles the chunk edge
+		"4095 spaces + @":    strings.Repeat(" ", 4095),            // the first "@" ends one chunk, the second starts the next
+	}
+	for name, pre := range prefixes {
+		_, err := Parse(context.Background(), strings.NewReader(pre+rule+"\n"), spec, func(*Entry) error { return nil })
+		if CodeOf(err) != CodeException {
+			t.Errorf("%s: code %q", name, CodeOf(err))
+		}
+	}
+	// A long blocking rule behind the same blanks is still only a bad line, and so is a lone "@" line.
+	for _, line := range []string{
+		strings.Repeat(" ", 5000) + "||x.example.com^$domain=" + strings.Repeat("a.com|", 200),
+		"\f@" + strings.Repeat("x", 1200),
+	} {
+		_, st, err := run(t, line+"\n", spec)
+		if err != nil || st.UnreadExceptions != 0 || st.Bad != 1 {
+			t.Errorf("blocking line: %v %+v", err, st)
+		}
+	}
+}
