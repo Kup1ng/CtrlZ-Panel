@@ -140,13 +140,60 @@ func Start(ctx context.Context) (*Cluster, error) { return StartWithArgs(ctx) }
 // turned on in the shared cluster the other tests of the package are using.
 func StartWithArgs(ctx context.Context, extra ...string) (*Cluster, error) {
 	var err error
-	for attempt := 0; attempt < startAttempts; attempt++ {
+	ports, pulls := 0, 0
+	for {
 		var c *Cluster
-		if c, err = start(ctx, extra); err == nil || !PortTaken(err) {
-			return c, err
+		if c, err = start(ctx, extra); err == nil {
+			return c, nil
+		}
+		switch {
+		case PortTaken(err) && ports < startAttempts-1:
+			ports++
+		case RegistryTransient(err) && pulls < pullAttempts-1:
+			pulls++
+			// A registry that answered badly a moment ago usually answers now; waiting a little longer each
+			// time rides out a short outage without making a real one slow to report.
+			select {
+			case <-ctx.Done():
+				return nil, err
+			case <-time.After(time.Duration(pulls) * pullBackoff):
+			}
+		default:
+			return nil, err
 		}
 	}
-	return nil, err
+}
+
+// pullAttempts is how many times Start tries again when the Docker daemon could not reach the image registry,
+// and pullBackoff the wait that grows with each try. A hosted runner pulling the Postgres image from Docker Hub
+// failed one shard of a full run this way (D84 run 47030179393): the test never ran, and the run said nothing
+// about the code under test.
+const (
+	pullAttempts = 4
+	pullBackoff  = 5 * time.Second
+)
+
+// RegistryTransient reports whether err is the daemon failing to reach the registry (a timeout, a reset
+// connection, a 5xx answer), which a new try can clear. The daemon words these as `Get "https://...": <network
+// error>` after "Error response from daemon:". A missing or forbidden image ("pull access denied", "manifest
+// unknown", "unauthorized", a rate limit) does not match: repeating those would hide a real failure behind
+// minutes of waiting.
+func RegistryTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := err.Error()
+	if strings.Contains(m, "pull access denied") || strings.Contains(m, "manifest unknown") ||
+		strings.Contains(m, "unauthorized") || strings.Contains(m, "toomanyrequests") {
+		return false
+	}
+	i := strings.Index(m, "Error response from daemon: ")
+	if i < 0 {
+		return false
+	}
+	rest := m[i+len("Error response from daemon: "):]
+	return strings.HasPrefix(rest, `Get "https://`) || strings.HasPrefix(rest, `Head "https://`) ||
+		strings.Contains(rest, "received unexpected HTTP status: 5")
 }
 
 func start(ctx context.Context, extra []string) (*Cluster, error) {
