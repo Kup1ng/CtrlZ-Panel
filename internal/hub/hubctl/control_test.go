@@ -714,3 +714,43 @@ func TestTheRoleCheckHearsEachHeartbeatsConfigVersion(t *testing.T) {
 	n.cancel()
 	<-done
 }
+
+// sentLog is a role check that also hears each NodeConfig the hub sends (hubctl.RoleConfigSender).
+type sentLog struct {
+	roleSays
+	mu   sync.Mutex
+	sent []sentSeen
+}
+
+type sentSeen struct {
+	version uint64
+	digest  []byte
+}
+
+func (s *sentLog) ConfigSent(_ uuid.UUID, version uint64, digest []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sent = append(s.sent, sentSeen{version, digest})
+}
+
+// A-r2-2: the role check is told each NodeConfig's version and role-address digest, before the message is queued, so the Heartbeat that
+// reports the version can never find it unknown.
+func TestTheRoleCheckHearsTheDigestOfEachNodeConfigSent(t *testing.T) {
+	log := &sentLog{roleSays: roleSays{held: true}}
+	w := newWorld(t, free{}, func(cfg *hubctl.Config) { cfg.Role = log })
+	n := newNode(t)
+	w.active(n)
+	done := w.open(n)
+	n.in <- heartbeat(0)
+	var cfg *hubv1.NodeConfig
+	for cfg == nil {
+		cfg = next(t, n).GetNodeConfig()
+	}
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	if len(log.sent) != 1 || log.sent[0].version != cfg.Version || string(log.sent[0].digest) != string(wire.RoleAddrsDigest(cfg)) {
+		t.Fatalf("the role check heard %+v for a NodeConfig of version %d", log.sent, cfg.Version)
+	}
+	n.cancel()
+	<-done
+}

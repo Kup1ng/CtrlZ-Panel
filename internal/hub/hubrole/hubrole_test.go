@@ -133,6 +133,9 @@ func TestTwoMatchingRoundsFreeAHeldNode(t *testing.T) {
 	n := node(true, true)
 	r := newRig(t, n)
 	straight(r, n)
+	// The node reports a version the hub sent for these addresses: only then is a clear said again (A-r2-2).
+	r.sent(n, 3)
+	r.chk.Heartbeat(n.ID, 3, true)
 	r.rounds(1)
 	if !r.st.nodes[0].Held || len(r.told) != 1 || !r.told[0].held {
 		t.Fatalf("after one matching round: held %v, told %+v", r.st.nodes[0].Held, r.told)
@@ -442,6 +445,7 @@ func TestANewConfigVersionSaysTheClearAgain(t *testing.T) {
 	r := newRig(t, n)
 	straight(r, n)
 	r.rounds(3)
+	r.sent(n, 5)
 	r.chk.Heartbeat(n.ID, 5, true)
 	r.told = nil
 	r.rounds(1)
@@ -586,5 +590,93 @@ func TestNoFaultSourceKeepsASilentFreeAddressHeld(t *testing.T) {
 	r.rounds(4)
 	if !r.st.nodes[0].Held {
 		t.Fatal("a node with a silent FREE_IP was freed with no fault source")
+	}
+}
+
+// sent tells the check that the hub sent the node's current row as config version ver, as hubctl does before it queues a NodeConfig.
+func (r *rig) sent(n store.HubRoleNode, ver uint64) {
+	r.chk.ConfigSent(n.ID, ver, wire.RoleAddrsDigestAddrs(n.DNSBind, n.DNSAdv, n.FreeBind, n.FreeAdv))
+}
+
+// gateQuery runs fn once, in the middle of the first probe, which is where a Heartbeat can land between a round's judge and its apply.
+type gateQuery struct {
+	fakeQuery
+	once sync.Once
+	fn   func()
+}
+
+func (q *gateQuery) Role(ctx context.Context, addr netip.Addr, zone, role string, want netip.Addr) hubprobe.Verdict {
+	v := q.fakeQuery.Role(ctx, addr, zone, role, want)
+	q.once.Do(q.fn)
+	return v
+}
+
+// A-r2-1: a probe answered by the listeners a node has just left must not count as one of the two fresh rounds the Heartbeat asks for.
+func TestAProbeFromBeforeTheRestartIsNotAFreshRound(t *testing.T) {
+	n := node(false, true)
+	r := newRig(t, n)
+	g := &gateQuery{fakeQuery: fakeQuery{by: map[string]hubprobe.Verdict{}}}
+	r.chk.cfg.Probe = g
+	straight(&rig{q: &g.fakeQuery}, n)
+	r.sent(n, 6)
+	r.chk.Heartbeat(n.ID, 5, true)
+	g.fn = func() {}
+	r.rounds(1)
+	// The Heartbeat of the restarted node lands after the probe of the next round answered and before that round applies it.
+
+	g.once = sync.Once{}
+	g.fn = func() { r.chk.Heartbeat(n.ID, 6, false) }
+	r.told = nil
+	r.rounds(1)
+	r.rounds(1)
+	if len(r.told) != 0 {
+		t.Fatalf("one genuine round after the restart said %+v: the probe of the old listeners counted", r.told)
+	}
+	r.rounds(1)
+	if len(r.told) != 1 || r.told[0].held {
+		t.Fatalf("two genuine rounds said %+v, want one clear", r.told)
+	}
+}
+
+// A-r2-2: the clear is repeated only while the version the node reports has the digest the verdict was decided for.
+func TestTheClearIsNotRepeatedForAConfigTheNodeDoesNotRun(t *testing.T) {
+	n := node(false, true)
+	r := newRig(t, n)
+	straight(r, n)
+	r.rounds(3)
+	r.told = nil
+	// Version 7 was sent for other addresses (an edit the row has since moved past): its digest is not the verdict's.
+	r.chk.ConfigSent(n.ID, 7, wire.RoleAddrsDigestAddrs(n.DNSBind, n.DNSAdv, n.FreeBind, netip.MustParseAddr("203.0.113.9")))
+	r.chk.Heartbeat(n.ID, 7, true)
+	r.rounds(4)
+	if len(r.told) != 0 {
+		t.Fatalf("a clear was repeated for a config with another digest: %+v", r.told)
+	}
+	// A version the hub never sent is no better.
+	r.chk.Heartbeat(n.ID, 8, false)
+	r.rounds(3)
+	if len(r.told) != 0 {
+		t.Fatalf("a clear was repeated for an unknown version: %+v", r.told)
+	}
+	r.sent(n, 9)
+	r.chk.Heartbeat(n.ID, 9, false)
+	r.rounds(3)
+	if len(r.told) == 0 || r.told[len(r.told)-1].held {
+		t.Fatalf("the clear was not said for the config that matches: %+v", r.told)
+	}
+}
+
+// The sent digests of a node stay bounded.
+func TestSentDigestsAreBounded(t *testing.T) {
+	n := node(false, true)
+	r := newRig(t, n)
+	for v := uint64(1); v <= 40; v++ {
+		r.sent(n, v)
+	}
+	if got := len(r.chk.nodes[n.ID].sent); got != sentKeep {
+		t.Fatalf("%d digests kept, want %d", got, sentKeep)
+	}
+	if r.chk.nodes[n.ID].sent[40] == nil || r.chk.nodes[n.ID].sent[1] != nil {
+		t.Fatal("the oldest versions were not the ones dropped")
 	}
 }

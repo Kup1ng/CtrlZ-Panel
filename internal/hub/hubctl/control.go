@@ -639,6 +639,10 @@ func (ss *session) configPass(ctx context.Context, now time.Time) {
 			s.sentVer[ss.node] = ver
 			s.mu.Unlock()
 			cfgMsg.Version = ver
+			if b, ok := s.cfg.Role.(RoleConfigSender); ok {
+				// Before the queueing, so the Heartbeat that reports this version finds its digest already known.
+				b.ConfigSent(ss.node, ver, wire.RoleAddrsDigest(cfgMsg))
+			}
 			if ss.put(&hubv1.HubMessage{Body: &hubv1.HubMessage_NodeConfig{NodeConfig: cfgMsg}}, false) {
 				ss.cfgHash, ss.cfgSent, ss.cfgVer, ss.cfgAt, ss.staleSaid = h, true, ver, now, false
 			}
@@ -761,4 +765,10 @@ func (ss *session) nextOut() *hubv1.HubMessage {
 // only answers a new stream stays a valid one.
 type RoleBeater interface {
 	Heartbeat(node uuid.UUID, version uint64, first bool)
+}
+
+// RoleConfigSender is what a role check may also hear: the version and role-address digest of each NodeConfig the hub sends, so it can
+// say a clear again only for the config the node reports (p4-nodes 7.9a).
+type RoleConfigSender interface {
+	ConfigSent(node uuid.UUID, version uint64, digest []byte)
 }

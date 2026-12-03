@@ -20,6 +20,7 @@
 package hubrole
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"net/netip"
@@ -104,7 +105,17 @@ type state struct {
 	// cfgVer is the node_config_version of the latest Heartbeat. A change of it, and the first Heartbeat of a stream, start both runs
 	// afresh: the verdict is said again for the config the node now runs (p4-nodes 7.9a).
 	cfgVer uint64
+	// gen counts the resets a Heartbeat made. A round reads it before it probes and apply drops a verdict whose generation moved: that
+	// probe ran against the listeners of the config the node has just left, and must not count as one of the two fresh rounds (A-r2-1).
+	gen uint64
+	// sent is the digest of the four addresses of each NodeConfig the hub sent the node, by version (the last sentKeep of them). The clear
+	// is said again only while the version the node reports has the digest the verdict was decided for (A-r2-2).
+	sent map[uint64][]byte
 }
+
+// sentKeep bounds how many sent configs a node's state remembers: the node reports the latest one it applied, and the hub sends a new
+// version only when the content changes, so a handful is more than a node can lag behind.
+const sentKeep = 8
 
 // Check runs the rounds and keeps what each node's streams were told.
 type Check struct {
@@ -175,6 +186,32 @@ func (c *Check) Heartbeat(node uuid.UUID, version uint64, first bool) {
 	if first || s.cfgVer != version {
 		s.cfgVer = version
 		s.match, s.mismatch = 0, 0
+		s.gen++
+	}
+}
+
+// ConfigSent is told, before a NodeConfig is queued to a node's stream, the version it carries and the digest of its four addresses
+// (wire.RoleAddrsDigest). It is called before the queueing so that the Heartbeat reporting that version can never arrive first.
+func (c *Check) ConfigSent(node uuid.UUID, version uint64, digest []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.nodes[node]
+	if s == nil {
+		s = &state{}
+		c.nodes[node] = s
+	}
+	if s.sent == nil {
+		s.sent = make(map[uint64][]byte, sentKeep)
+	}
+	s.sent[version] = digest
+	for len(s.sent) > sentKeep {
+		oldest, first := uint64(0), true
+		for v := range s.sent {
+			if first || v < oldest {
+				oldest, first = v, false
+			}
+		}
+		delete(s.sent, oldest)
 	}
 }
 
@@ -194,6 +231,14 @@ func (c *Check) Round(ctx context.Context) {
 		return
 	}
 	verdicts := make([]hubprobe.Verdict, len(nodes))
+	gens := make([]uint64, len(nodes))
+	c.mu.Lock()
+	for i, n := range nodes {
+		if s := c.nodes[n.ID]; s != nil {
+			gens[i] = s.gen
+		}
+	}
+	c.mu.Unlock()
 	var wg sync.WaitGroup
 	for i, n := range nodes {
 		wg.Add(1)
@@ -206,7 +251,7 @@ func (c *Check) Round(ctx context.Context) {
 	seen := make(map[uuid.UUID]bool, len(nodes))
 	for i, n := range nodes {
 		seen[n.ID] = true
-		c.apply(ctx, n, verdicts[i])
+		c.apply(ctx, n, verdicts[i], gens[i])
 	}
 	// A node that is gone or no longer active keeps no state: a node enrolled again starts its runs at zero. Its alert ends with it,
 	// because nothing else would: the alert names a node that no longer exists.
@@ -268,7 +313,9 @@ func (c *Check) judge(ctx context.Context, n store.HubRoleNode, zone string) hub
 	return hubprobe.NoResult
 }
 
-func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdict) {
+// apply counts the round's verdict v, which was probed while the node's generation was gen. A Heartbeat that reset the runs since then
+// makes v a probe of the old listeners, and it counts for nothing.
+func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdict, gen uint64) {
 	digest := wire.RoleAddrsDigestAddrs(n.DNSBind, n.DNSAdv, n.FreeBind, n.FreeAdv)
 	c.mu.Lock()
 	s := c.nodes[n.ID]
@@ -280,22 +327,26 @@ func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdi
 		s.match, s.mismatch = 0, 0
 		s.runsFor = digest
 	}
-	switch v {
-	case hubprobe.Mismatch:
-		s.mismatch++
-		s.match = 0
-	case hubprobe.Match:
-		s.match++
-		s.mismatch = 0
-	default:
-		s.match, s.mismatch = 0, 0
+	if s.gen == gen {
+		switch v {
+		case hubprobe.Mismatch:
+			s.mismatch++
+			s.match = 0
+		case hubprobe.Match:
+			s.match++
+			s.mismatch = 0
+		default:
+			s.match, s.mismatch = 0, 0
+		}
 	}
 	crossed := s.mismatch >= Runs
 	hold := crossed && !n.Held
 	free := s.match >= Runs && (n.Held || s.heldLocal)
 	// A node that is clear and matches is told again each round (7.9a): the node answers "already clear" and still judges the clear against
 	// its applied config and its restart debt, so this covers a clear it threw away or could not store.
-	again := s.match >= Runs && !n.Held && !s.heldLocal
+	// It is said only for a config the node reports and the hub sent: the node's own gate would discard a clear for any other, but the
+	// hub does not lean on that one gate alone (7.9a).
+	again := s.match >= Runs && !n.Held && !s.heldLocal && s.cfgVer != 0 && bytes.Equal(s.sent[s.cfgVer], digest)
 	c.mu.Unlock()
 
 	held := n.Held
