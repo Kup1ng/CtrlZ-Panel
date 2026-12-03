@@ -238,6 +238,44 @@ describe.each(["fa", "en"] as const)("StatsChart, %s", (lang) => {
     expect(screen.getByTestId("stats-chart").getAttribute("aria-busy")).toBe("true");
   });
 
+  it("keeps Reset zoom in a zoomed span that holds no queries", () => {
+    // The whole range has traffic; the last twelve steps are quiet.
+    const quiet = points.map((p, i) => (i < 12 ? p : {...p, blocked: 0, bypassed: 0, redirected: 0}));
+    render(wrap(lang, <StatsChart points={quiet} stepMs={HOUR} />));
+    fireEvent.keyDown(handle("start"), {key: "Home"});
+    for (let i = 0; i < 14; i++) fireEvent.keyDown(handle("start"), {key: later});
+    fireEvent.keyDown(handle("start"), {key: "Enter"});
+    expect(screen.getByTestId("stats-chart-empty")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", {name: m.zoom.reset}));
+    expect(screen.queryByTestId("stats-chart-empty")).toBeNull();
+    expect(screen.getByTestId("stats-plot")).not.toBeNull();
+  });
+
+  it("keeps the zoom when the parent hands over a new array with the same steps, and starts again for another series", () => {
+    const {rerender} = render(wrap(lang, <StatsChart points={points} stepMs={HOUR} />));
+    fireEvent.keyDown(handle("start"), {key: later});
+    fireEvent.keyDown(handle("start"), {key: "Enter"});
+    expect(handle("end").getAttribute("aria-valuenow")).toBe("22");
+    rerender(wrap(lang, <StatsChart points={points.map((p) => ({...p}))} stepMs={HOUR} />));
+    expect(screen.getByTestId("stats-range")).not.toBeNull();
+    expect(handle("end").getAttribute("aria-valuenow")).toBe("22");
+    rerender(wrap(lang, <StatsChart points={points.slice(0, 12)} stepMs={HOUR} />));
+    expect(screen.queryByTestId("stats-range")).toBeNull();
+  });
+
+  it("says so when the table stops at 2000 rows", () => {
+    const many = mockSeries(2001, 60_000);
+    render(wrap(lang, <StatsChart points={many} stepMs={60_000} />));
+    const disclosure = screen.getByTestId("stats-table-disclosure") as HTMLDetailsElement;
+    disclosure.open = true;
+    fireEvent(disclosure, new Event("toggle"));
+    const table = screen.getByRole("table", {name: m.table.caption});
+    expect(within(table).getAllByRole("row")).toHaveLength(2001);
+    expect(screen.getByRole("region", {name: m.table.caption}).textContent).toContain(
+      new Intl.NumberFormat(reactAriaLocale[lang]).format(2000),
+    );
+  });
+
   it("starts again at the whole span when new data arrives", () => {
     const {rerender} = render(wrap(lang, <StatsChart points={points} stepMs={HOUR} />));
     fireEvent.keyDown(handle("start"), {key: later});
@@ -300,6 +338,18 @@ describe.each(["fa", "en"] as const)("GeoView, %s", (lang) => {
     render(wrap(lang, <GeoView rows={mockGeo} />));
     expect(screen.getByTestId("geo-svg").querySelector('path[role="button"]')).toBeNull();
     expect(screen.getByTestId("geo-list").querySelector("button")).toBeNull();
+  });
+
+  it("does not fail on a row whose code is empty or not a country: it is counted as Unknown and cannot refine", () => {
+    const onSelect = vi.fn();
+    const rows = [...mockGeo, {code: "", count: 40}, {code: "T1", count: 30}];
+    render(wrap(lang, <GeoView rows={rows} onSelect={onSelect} />));
+    const list = screen.getByTestId("geo-list");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(rows.length);
+    expect(list.querySelector('[data-code="T1"]')!.textContent).toContain(messages[lang].geo.unknown);
+    expect(list.querySelector('[data-code=""]')!.textContent).toContain(messages[lang].geo.unknown);
+    expect(list.querySelector('[data-code="T1"] button')).toBeNull();
+    expect(list.querySelector('[data-code="T1"]')!.textContent).not.toContain(messages[lang].geo.noShape);
   });
 
   it("says so when there is no country", () => {

@@ -20,6 +20,9 @@ const WORLD = world as World;
 /** The ISO codes the map can draw. Tests and the page use it to know which rows have a shape. */
 export const MAP_CODES: readonly string[] = Object.keys(WORLD.paths);
 
+/** A code `Intl.DisplayNames` can name. '' (a node with no GeoIP yet) or 'T1' make `of()` throw, and one bad row must not fail the whole card. */
+const ISO_CODE = /^[A-Za-z]{2}$/;
+
 /** Fill of a country by level: the accent mixed into the neutral fill, darker for more traffic. */
 const levelFill = (level: number): string => `color-mix(in oklab, var(--accent) ${10 + level * 18}%, var(--default))`;
 
@@ -117,10 +120,13 @@ export function CountryList({rows, selected = null, onSelect}: Common) {
 
   return (
     <ol aria-label={t("geo.list")} className="flex flex-col gap-1" data-testid="geo-list">
-      {rows.map((row) => {
+      {rows.map((row, index) => {
         const code = row.code.toUpperCase();
-        const name = format.regionName(code);
+        const known = ISO_CODE.test(code);
+        // A row that is no country (no GeoIP yet) is still counted, but it cannot be named, drawn or used to refine the page.
+        const name = known ? format.regionName(code) : t("geo.unknown");
         const drawn = code in WORLD.paths;
+        const pick = onSelect && known ? onSelect : undefined;
         const body = (
           <>
             <Flag code={code} />
@@ -132,18 +138,18 @@ export function CountryList({rows, selected = null, onSelect}: Common) {
               <span aria-hidden className="bg-default h-1 overflow-hidden rounded-full">
                 <span className="bg-accent block h-full rounded-full" style={{width: `${max > 0 ? Math.max(2, (row.count / max) * 100) : 0}%`}} />
               </span>
-              {drawn ? null : <span className="text-muted text-xs">{t("geo.noShape")}</span>}
+              {drawn || !known ? null : <span className="text-muted text-xs">{t("geo.noShape")}</span>}
             </span>
           </>
         );
         return (
-          <li key={code} data-code={code}>
-            {onSelect ? (
+          <li key={known ? code : `${index}:${code}`} data-code={code}>
+            {pick ? (
               <button
                 title={t("geo.refine", {country: name})}
                 aria-pressed={selected === code}
                 className="hover:bg-default/60 aria-pressed:bg-default flex min-h-11 w-full items-center gap-3 rounded-(--radius) px-2 py-1.5 text-start outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus)]"
-                onClick={() => onSelect(code)}
+                onClick={() => pick(code)}
                 type="button"
               >
                 {body}

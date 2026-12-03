@@ -57,6 +57,10 @@ const DASH: Record<SeriesKey, string | undefined> = {blocked: undefined, bypasse
 export type ZoomEdges = {from: number; to: number};
 
 export type StatsChartProps = {
+  /**
+   * The steps of the range, oldest first. The zoom starts again when this is another series: a different step length, first step, last step or
+   * number of steps. A new array with the same content (built inline on each render) keeps the zoom, so the page need not memoise it.
+   */
   points: readonly ChartPoint[] | undefined;
   /** The length of one step in milliseconds, as the server answered it. */
   stepMs: number;
@@ -93,12 +97,15 @@ export function StatsChart({points, stepMs, isLoading = false, onZoom, height = 
 
   const all = points ?? [];
   // New data (another range, a refetch at a finer step) starts at its whole span: the view and the pending span belong to the data they were made on.
-  const [seen, setSeen] = useState(points);
+  // "New" is judged by the shape of the series, not by the identity of the array, so a parent that rebuilds the same array on every render (as it does
+  // when a zoom changes its own state) does not undo the zoom.
+  const shape = points === undefined ? "" : `${points.length}:${points[0]?.t ?? ""}:${points[points.length - 1]?.t ?? ""}:${stepMs}`;
+  const [seen, setSeen] = useState(shape);
   const [view, setView] = useState<View>(() => fullView(all.length));
   const [span, setSpan] = useState<Span>(() => fullSpan(all.length));
   const [tableOpen, setTableOpen] = useState(false);
-  if (seen !== points) {
-    setSeen(points);
+  if (seen !== shape) {
+    setSeen(shape);
     setView(fullView(all.length));
     setSpan(fullSpan(all.length));
     // React runs this render again at once with the new state. The rest of this pass would index the new data with the old span.
@@ -288,9 +295,17 @@ export function StatsChart({points, stepMs, isLoading = false, onZoom, height = 
         </ul>
 
         {n === 0 || !hasData ? (
-          <p className="text-muted py-10 text-center text-sm" data-testid="stats-chart-empty">
-            {t("chart.empty")}
-          </p>
+          <>
+            <p className="text-muted py-10 text-center text-sm" data-testid="stats-chart-empty">
+              {t("chart.empty")}
+            </p>
+            {/* A zoomed span can be all zero while the whole range is not: the way back must stay. */}
+            {zoomed ? (
+              <Button className="self-start" onPress={reset} size="sm" variant="tertiary">
+                {t("chart.zoom.reset")}
+              </Button>
+            ) : null}
+          </>
         ) : (
           <>
             {/* Time runs left to right in both languages. The wrapper also takes the drag: the chart keeps its own pointer events for the tooltip. */}
@@ -452,6 +467,7 @@ export function StatsChart({points, stepMs, isLoading = false, onZoom, height = 
                   ))}
                 </tbody>
               </table>
+              {visible.length > TABLE_MAX_ROWS ? <p className="text-muted py-2 text-xs">{t("chart.table.truncated", {count: TABLE_MAX_ROWS})}</p> : null}
             </div>
           ) : null}
         </details>

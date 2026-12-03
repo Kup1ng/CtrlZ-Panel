@@ -52,6 +52,7 @@
       "show": "Show as a table",
       "caption": "Queries in each step",
       "time": "Time",
+      "truncated": "Showing the first {count, number} steps. Zoom in to read the rest.",
       "total": "Total"
     }
   },
@@ -60,6 +61,7 @@
     "list": "Countries",
     "queries": "{count, plural, one {# query} other {# queries}}",
     "named": "{country}: {queries}",
+    "unknown": "Unknown",
     "noData": "No data",
     "empty": "No country in this range.",
     "noShape": "Too small to draw on the map; it is in the list.",
