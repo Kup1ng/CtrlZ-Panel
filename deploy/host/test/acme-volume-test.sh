@@ -25,6 +25,8 @@ expect_same "the backup holds the pair and the two snippets and nothing else" "$
 expect_same "the backup directory is closed" "$(stat -c %u:%a "$T/bk1")" "0:700"
 expect_rc 1 "backup into a directory that exists" renew -- --backup "$T/bk1"
 expect_rc 1 "backup into a relative directory" renew -- --backup rel
+expect_rc 1 "backup into a name that ends in a dot" renew -- --backup "$T/bkdot/."
+if [ -e "$T/bkdot" ]; then bad "backup into a name that ends in a dot left a directory behind"; else ok "no directory was left behind by the dotted name"; fi
 
 echo "== backup and restore wait for the lock of domain-apply, which writes the same directory"
 LK=/opt/ctrlz/deploy/compose/.env.domain-apply.lock
@@ -68,6 +70,8 @@ cp -a "$T/bk1" "$T/open"; chmod 777 "$T/open"
 expect_rc 1 "restore from a directory others can write" renew -- --restore "$T/open"
 ln -s "$T/bk1" "$T/link"
 expect_rc 1 "restore from a link to a directory" renew -- --restore "$T/link"
+expect_rc 1 "restore from a link to a directory, spelled with a trailing slash" renew -- --restore "$T/link/"
+expect_rc 1 "restore from a directory spelled with a final dot" renew -- --restore "$T/bk1/."
 expect_same "none of them changed the volume" "$(snap)" "$(cat "$T/s0")"
 
 echo "== a restore refuses a snippet whose pair would be gone (an uploaded pair that domain-apply pruned)"

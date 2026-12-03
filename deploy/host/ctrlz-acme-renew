@@ -264,12 +264,21 @@ vlist() { vol "$VLIST" 2>/dev/null </dev/null; }
 # the directory (an uploaded certificate of domain-apply, say) is neither copied nor touched.
 SAFE_NAME_RE='^(ctrlz-web-[0-9]{14}\.(crt|key)|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.caddy)$'
 safe_name() { printf '%s\n' "$1" | grep -Eq "$SAFE_NAME_RE"; }
+# "DIR/" and "DIR" are one name: with the slash, the partial directory would be made inside DIR and the final rename would move DIR
+# into itself (AC-r3-1), and "test -L DIR/" follows a link, so the no-link check of --restore would pass (AC-r4-1). Tab completion
+# adds the slash. A last component of . or .. is no name either: a backup would make the parent as a stray empty directory and then
+# fail to rename onto "." (AC-r4-3), and "DIR/." resolves a link the way the slash does. Both operations use this, so one spelling
+# means one directory.
+norm_dir() {
+  local d=$1
+  while [ "${#d}" -gt 1 ] && [ "${d%/}" != "$d" ]; do d=${d%/}; done
+  case "$d" in */. | */.. | . | ..) return 1 ;; esac
+  printf '%s\n' "$d"
+}
 tls_backup() { # <absolute dir that does not exist yet>
   local dir out rc n cnt other names; dir=$1; cnt=0; other=0
   case "$dir" in /?*) ;; *) logerr "backup: an absolute directory is needed"; return 1 ;; esac
-  # "DIR/" and "DIR" are one name: with the slash, the partial directory would be made inside DIR and the final rename would move DIR
-  # into itself (AC-r3-1). Tab completion adds the slash.
-  while [ "${#dir}" -gt 1 ] && [ "${dir%/}" != "$dir" ]; do dir=${dir%/}; done
+  dir=$(norm_dir "$dir") || { logerr "backup: $1 ends in . or .., which is not a name"; return 1; }
   if [ -e "$dir" ] || [ -L "$dir" ]; then logerr "backup: $dir exists already"; return 1; fi
   out=$(vlist); rc=$?
   [ "$rc" = 0 ] || { logerr "backup: the TLS directory could not be listed (exit $rc)"; return 1; }
@@ -299,6 +308,7 @@ tls_backup() { # <absolute dir that does not exist yet>
 }
 tls_restore() { # <backup dir made by tls_backup>
   local dir out rc n have bnames vnames; dir=$1; have=""
+  dir=$(norm_dir "$dir") || { logerr "restore: $1 ends in . or .., which is not a name"; return 1; }
   { [ -d "$dir" ] && [ ! -L "$dir" ]; } || { logerr "restore: $dir is not a directory"; return 1; }
   # What an interrupted --backup leaves; it may hold only some of the files, and a restore removes the rest from the volume.
   case "$dir" in *.partial.*) logerr "restore: $dir is an unfinished backup"; return 1 ;; esac
