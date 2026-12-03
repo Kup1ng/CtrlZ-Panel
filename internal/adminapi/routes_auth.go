@@ -411,7 +411,7 @@ func (s *Server) AdminTotpFresh(ctx context.Context, req gen.AdminTotpFreshReque
 		if target != "" {
 			// A step-up proof (p1-auth 3.5a): the same code check, the same throttle and the same step spending as the call that
 			// opens the window, and then a token in the session's slot instead of totp_verified_at.
-			tok, exp, err := s.d.Sessions.AdminStepUp(g, p.SessionID, target)
+			tok, exp, err := s.d.Sessions.AdminStepUp(g, p.SessionID, p.CookieHash, target)
 			if errors.Is(err, session.ErrGone) {
 				return httpx.SessionExpired()
 			}

@@ -167,23 +167,25 @@ func (r *rig) browser() *browser {
 
 // call sends a request to the admin host.
 func (b *browser) call(method, path string, body any, hdr ...map[string]string) *aresp {
-	own := false
-	for _, m := range hdr {
-		if m[stepUpHeader] != "" {
-			own = true
-		}
-	}
-	if !own {
-		if tok := b.autoStepUp(method, path); tok != "" {
-			hdr = append(hdr, map[string]string{stepUpHeader: tok})
-		}
-	}
 	return b.callOn(b.r.h, adminHost, method, path, body, hdr...)
 }
 
 func (b *browser) callOn(h http.Handler, host, method, path string, body any, hdr ...map[string]string) *aresp {
 	tt := b.tb()
 	tt.Helper()
+	// Here and not in call: a test that serves the request through its own handler (callOn with a handler built for the case) asks for the
+	// same proof, so it gets the same stand-in for the dialog.
+	own := false
+	for _, m := range hdr {
+		if m[stepUpHeader] != "" {
+			own = true
+		}
+	}
+	if !own && host == adminHost {
+		if tok := b.autoStepUp(method, path); tok != "" {
+			hdr = append(hdr, map[string]string{stepUpHeader: tok})
+		}
+	}
 	var rd io.Reader
 	switch v := body.(type) {
 	case nil:

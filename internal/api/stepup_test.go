@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -438,6 +439,28 @@ func TestAWeakPasswordKeepsTheProof(t *testing.T) {
 	c.withToken("POST", "/account/password", tok, map[string]any{"new_password": "short"}).want(422, "password_weak")
 	c.withToken("POST", "/account/password", tok, map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(204, "")
 	c.withToken("POST", "/account/password", tok, map[string]any{"new_password": "Cobalt-meadow-Falcon-4418"}).want(403, "step_up_required")
+}
+
+// TestAMadeUpTokenCostsNoHash: the password change looks at the token before it pays for the strength check and the Argon2 hash (rule
+// proof-before-work, AU2-r1-2): a value that is no live token for this route, or a live one made for another route, is refused at once,
+// and the real token of the same session still works afterwards.
+func TestAMadeUpTokenCostsNoHash(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A := f.env.A
+	c := f.client()
+	c.noStepUp = true
+	c.mustLogin(A.Phone, pwA)
+	other := c.mustStepUp("POST", "/api-tokens", map[string]any{"password": pwA})
+	f.clearThrottle()
+	before := f.hasher.Runs()
+	body := map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}
+	c.withToken("POST", "/account/password", strings.Repeat("A", 43), body).want(403, "step_up_required")
+	c.withToken("POST", "/account/password", other, body).want(403, "step_up_required")
+	if runs := f.hasher.Runs() - before; runs != 0 {
+		t.Fatalf("a refused token cost %d Argon2 runs", runs)
+	}
+	// The token made for the other route is still its own: a peek spends nothing.
+	c.withToken("POST", "/api-tokens", other, map[string]any{"name": "x", "kind": "read"}).want(201, "")
 }
 
 // TestPasskeyAddAsksOnce: the begin is class session (no window, no proof), and the proof is asked for at finish.

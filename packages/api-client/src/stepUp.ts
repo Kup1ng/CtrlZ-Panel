@@ -38,6 +38,17 @@ export function rememberStepUp(target: StepUpTarget, token: string): void {
   slot = {target: stepUpText(target), token};
 }
 
+/**
+ * Takes the waiting token for `target` out of the slot and hands it to the caller, or returns undefined when none waits for it. A page that
+ * must send the same token again after a refusal that keeps it (a weak new password) takes it here and sends it itself in the header.
+ */
+export function takeStepUp(target: StepUpTarget): string | undefined {
+  if (!slot || slot.target !== stepUpText(target)) return undefined;
+  const {token} = slot;
+  slot = null;
+  return token;
+}
+
 /** Forgets the token, if any. */
 export function forgetStepUp(): void {
   slot = null;

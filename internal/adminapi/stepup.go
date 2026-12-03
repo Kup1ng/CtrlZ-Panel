@@ -8,6 +8,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/apispec"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -36,7 +37,7 @@ func (s adminStepUps) Spend(ctx context.Context, target, tok string) (bool, erro
 // stepUpTarget turns the `for` of a fresh call into the text a token is bound to ("METHOD /path") and the operation id the audit row
 // carries. It runs before the code is counted (proof-before-work): a target that names no marked operation of the admin document is
 // 422 validation_failed. No `for` is no target: the call opens the window as before.
-func (s *Server) stepUpTarget(f *gen.StepUpTarget) (target, opID string, err error) {
+func (s *Server) stepUpTarget(f *gen.StepUpTarget) (target string, opID audit.StepUpFor, err error) {
 	if f == nil {
 		return "", "", nil
 	}
@@ -44,5 +45,5 @@ func (s *Server) stepUpTarget(f *gen.StepUpTarget) (target, opID string, err err
 	if !ok {
 		return "", "", errValidation("for", "invalid")
 	}
-	return string(f.Method) + " " + f.Path, op.ID, nil
+	return string(f.Method) + " " + f.Path, audit.StepUpFor(op.ID), nil
 }

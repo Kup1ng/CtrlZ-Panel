@@ -417,14 +417,18 @@ func (g GlobalTx) AdminSessionFresh(id uuid.UUID, now time.Time) (time.Time, boo
 
 // The admin's step-up slot is the tenant's (p1-auth 3.5a): the same three columns, the same two statements. A rotation clears it.
 const qAdminSessionStepUpPut = `UPDATE ctrlz.admin_sessions SET step_up_hash = $2, step_up_target = $3, step_up_until = $4
-WHERE id = $1 AND revoked_at IS NULL`
+WHERE id = $1 AND revoked_at IS NULL AND token_hash = $5::bytea`
 const qAdminSessionStepUpSpend = `UPDATE ctrlz.admin_sessions SET step_up_hash = NULL, step_up_target = NULL, step_up_until = NULL
 WHERE id = $1 AND revoked_at IS NULL AND step_up_hash = $2 AND step_up_target = $3 AND step_up_until > $4
 RETURNING id`
 
-// AdminSessionStepUpPut stores the token a fresh call made for target, replacing an unspent one.
-func (g GlobalTx) AdminSessionStepUpPut(id uuid.UUID, hash []byte, target string, until time.Time) (bool, error) {
-	tag, err := g.tx.Exec(g.ctx, qAdminSessionStepUpPut, id, hash, target, until)
+// AdminSessionStepUpPut stores the token a fresh call made for target, replacing an unspent one. cookie is the hash of the session cookie the
+// call was resolved with: a session that moved to another cookie since (a rotation) takes no token, as for a tenant.
+func (g GlobalTx) AdminSessionStepUpPut(id uuid.UUID, cookie, hash []byte, target string, until time.Time) (bool, error) {
+	if len(cookie) == 0 {
+		return false, nil
+	}
+	tag, err := g.tx.Exec(g.ctx, qAdminSessionStepUpPut, id, hash, target, until, cookie)
 	if err != nil {
 		return false, sanitize(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/api"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/apispec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/token"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -46,7 +47,7 @@ func (b *browser) autoStepUp(method, path string) string {
 	}
 	var tok string
 	err = b.r.adm.WithGlobal(b.r.env.Ctx, store.TxOpts{}, func(g store.GlobalTx) error {
-		t, _, err := b.r.m.AdminStepUp(g, info.SessionID, op.Method+" "+p)
+		t, _, err := b.r.m.AdminStepUp(g, info.SessionID, token.HashString(ck.Value), op.Method+" "+p)
 		tok = t.Reveal()
 		return err
 	})

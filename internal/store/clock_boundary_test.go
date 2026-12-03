@@ -112,7 +112,7 @@ var clockWindowTests = map[string][]string{
 
 func windowCases() []windowCase {
 	return []windowCase{
-		{[]string{"sessions.idle_expires_at", "sessions.absolute_expires_at", "sessions.reauth_at", "sessions.last_seen_at"}, func(e *windowEnv) {
+		{[]string{"sessions.idle_expires_at", "sessions.absolute_expires_at", "sessions.reauth_at", "sessions.last_seen_at", "sessions.step_up_until"}, func(e *windowEnv) {
 			f, s := e.f, e.f.db.Store(e.f.ctx, e.t, store.RoleTenant)
 			var idle, abs uuid.UUID
 			f.inTenant(e.t, s, f.A.Tenant, func(tx store.Tx) {
@@ -173,6 +173,27 @@ func windowCases() []windowCase {
 			})
 			e.sameInstant("sessions.last_seen_at after a touch", e.at("sessions", "last_seen_at", "id = $1", idle), e.app(10*time.Minute))
 			e.sameInstant("sessions.idle_expires_at after a touch", e.at("sessions", "idle_expires_at", "id = $1", idle), e.app(3*time.Hour))
+			// The step-up token lives to the application clock: the end is stamped by Go, and a spend a second late finds nothing while a
+			// spend a second early finds it, once (p1-auth 3.5a).
+			su := make([]byte, 32)
+			copy(su, "w-step-up")
+			f.inTenant(e.t, s, f.A.Tenant, func(tx store.Tx) {
+				if ok, err := tx.SessionStepUpPut(idle, hash("w-idle2"), su, "POST /x", e.app(5*time.Minute)); err != nil || !ok {
+					e.t.Fatal(ok, err)
+				}
+			})
+			e.sameInstant("sessions.step_up_until", e.at("sessions", "step_up_until", "id = $1", idle), e.app(5*time.Minute))
+			f.inTenant(e.t, s, f.A.Tenant, func(tx store.Tx) {
+				if ok, err := tx.SessionStepUpSpend(idle, su, "POST /x", e.app(5*time.Minute+time.Second)); err != nil || ok {
+					e.t.Errorf("a spend a second past the end: %v %v", ok, err)
+				}
+				if ok, err := tx.SessionStepUpSpend(idle, su, "POST /x", e.app(5*time.Minute-time.Second)); err != nil || !ok {
+					e.t.Errorf("a spend a second before the end: %v %v", ok, err)
+				}
+				if ok, err := tx.SessionStepUpSpend(idle, su, "POST /x", e.app(5*time.Minute-time.Second)); err != nil || ok {
+					e.t.Errorf("a second spend of the same token: %v %v", ok, err)
+				}
+			})
 		}},
 
 		{[]string{"refresh_tokens.rotated_at", "refresh_tokens.reuse_grace_until", "refresh_tokens.expires_at"}, func(e *windowEnv) {
@@ -210,7 +231,7 @@ func windowCases() []windowCase {
 			e.sameInstant("users.enforce_lift_at", e.at("users", "enforce_lift_at", "id = $1", f.A.User), e.app(72*time.Hour))
 		}},
 
-		{[]string{"admin_sessions.idle_expires_at", "admin_sessions.absolute_expires_at", "admin_sessions.totp_verified_at", "admin_sessions.created_at"}, func(e *windowEnv) {
+		{[]string{"admin_sessions.idle_expires_at", "admin_sessions.absolute_expires_at", "admin_sessions.totp_verified_at", "admin_sessions.created_at", "admin_sessions.step_up_until"}, func(e *windowEnv) {
 			f, s := e.f, e.f.db.Store(e.f.ctx, e.t, store.RoleAdmin)
 			var sid, old, fresh uuid.UUID
 			f.global(e.t, s, func(g store.GlobalTx) {
@@ -239,6 +260,23 @@ func windowCases() []windowCase {
 			e.sameInstant("admin_sessions.totp_verified_at", e.at("admin_sessions", "totp_verified_at", "id = $1", sid), e.app(2*time.Minute))
 			e.sameInstant("admin_sessions.absolute_expires_at", e.at("admin_sessions", "absolute_expires_at", "id = $1", sid), e.app(8*time.Hour))
 			e.sameInstant("admin_sessions.idle_expires_at", e.at("admin_sessions", "idle_expires_at", "id = $1", sid), e.app(3*time.Hour))
+			// The admin's step-up token is the tenant's on the same clock (p1-auth 3.5a).
+			su := make([]byte, 32)
+			copy(su, "wa-step-up")
+			f.global(e.t, s, func(g store.GlobalTx) {
+				if ok, err := g.AdminSessionStepUpPut(sid, hash("wa-1"), su, "POST /x", e.app(5*time.Minute)); err != nil || !ok {
+					e.t.Fatal(ok, err)
+				}
+			})
+			e.sameInstant("admin_sessions.step_up_until", e.at("admin_sessions", "step_up_until", "id = $1", sid), e.app(5*time.Minute))
+			f.global(e.t, s, func(g store.GlobalTx) {
+				if ok, err := g.AdminSessionStepUpSpend(sid, su, "POST /x", e.app(5*time.Minute+time.Second)); err != nil || ok {
+					e.t.Errorf("a spend a second past the end: %v %v", ok, err)
+				}
+				if ok, err := g.AdminSessionStepUpSpend(sid, su, "POST /x", e.app(5*time.Minute-time.Second)); err != nil || !ok {
+					e.t.Errorf("a spend a second before the end: %v %v", ok, err)
+				}
+			})
 			f.global(e.t, s, func(g store.GlobalTx) {
 				if _, err := g.AdminSessionsDeleteExpiredBatch(e.app(0), 1000); err != nil {
 					e.t.Fatal(err)

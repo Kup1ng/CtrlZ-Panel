@@ -156,8 +156,9 @@ func TestAnAdminProofCodeIsSpent(t *testing.T) {
 
 	// A code the step is free for makes one token, and the same code makes no second one.
 	r.freeStep(t)
-	b.post("/auth/totp/fresh", map[string]any{"code": totpNow(seed), "for": for_}).want(201, "")
-	b.post("/auth/totp/fresh", map[string]any{"code": totpNow(seed), "for": for_}).want(401, "totp_step_reused")
+	once := totpNow(seed)
+	b.post("/auth/totp/fresh", map[string]any{"code": once, "for": for_}).want(201, "")
+	b.post("/auth/totp/fresh", map[string]any{"code": once, "for": for_}).want(401, "totp_step_reused")
 	b.post("/auth/totp/fresh", map[string]any{"code": "000000", "for": for_}).want(401, "totp_invalid")
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/api"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/apispec"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
 )
 
@@ -391,5 +392,43 @@ func TestMatchTargetIsTheInverseOfFill(t *testing.T) {
 	}
 	if _, ok := apispec.MatchTarget(tenant, "POST", "/account/password"); !ok {
 		t.Error("changePassword is a target")
+	}
+}
+
+// TestStepUpForListsTheMarkedOperations: the audit rows of a step-up proof carry the operation id as a closed value (audit.StepUpFor), so
+// the list of that type is exactly the operations marked x-ctrlz-step-up in the two documents. A route marked later without a member would
+// make the audit write of its own proof refuse the row, and the proof would answer 500.
+func TestStepUpForListsTheMarkedOperations(t *testing.T) {
+	marked := map[string]bool{}
+	for svc, b := range map[ratelimit.Service][]byte{ratelimit.Tenant: api.Tenant(), ratelimit.Admin: api.Admin()} {
+		ops, err := apispec.Parse(b, svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range ops {
+			if o.StepUp {
+				marked[o.ID] = true
+			}
+		}
+	}
+	listed := map[string]bool{}
+	for _, f := range audit.StepUpForIDs() {
+		if !f.Valid() || f == "" {
+			t.Errorf("%q is in the list and is not a member", f)
+		}
+		listed[string(f)] = true
+	}
+	for id := range marked {
+		if !listed[id] {
+			t.Errorf("the operation %s is marked x-ctrlz-step-up and is not in audit.StepUpForIDs", id)
+		}
+	}
+	for id := range listed {
+		if !marked[id] {
+			t.Errorf("audit.StepUpForIDs names %s, which no document marks", id)
+		}
+	}
+	if audit.StepUpFor("deleteEverything").Valid() {
+		t.Error("an id off the list is a member")
 	}
 }

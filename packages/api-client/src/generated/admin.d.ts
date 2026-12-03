@@ -1408,6 +1408,7 @@ export interface components {
         StepUpTarget: {
             /** @enum {string} */
             method: "POST" | "PUT" | "PATCH" | "DELETE";
+            /** @example /nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve */
             path: string;
         };
         /** @description A step-up token (p1-auth 3.5a). The token is shown once; it opens no window. */

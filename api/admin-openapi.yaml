@@ -1928,7 +1928,7 @@ components:
         The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in, for example `{"method": "POST", "path": "/nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve"}`.
       properties:
         method: {type: string, maxLength: 6, enum: [POST, PUT, PATCH, DELETE]}
-        path: {type: string, minLength: 1, maxLength: 512, pattern: '^/[A-Za-z0-9._~:/-]*$'}
+        path: {type: string, minLength: 1, maxLength: 512, pattern: '^/[A-Za-z0-9._~:/-]*$', example: '/nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve'}
     StepUp:
       type: object
       required: [token, expires_at]

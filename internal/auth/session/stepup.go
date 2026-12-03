@@ -18,13 +18,13 @@ const StepUpLife = 5 * time.Minute
 // writes neither reauth_at nor the session token: a token never opens or extends a window, and it lives only with the cookie it was made
 // under, because a rotation or a refresh clears the slot in the same statement that moves token_hash. The token is returned once and only
 // its hash is stored.
-func (m *Manager) StepUp(tx store.Tx, session uuid.UUID, target string) (secret.String, time.Time, error) {
+func (m *Manager) StepUp(tx store.Tx, session uuid.UUID, cookie []byte, target string) (secret.String, time.Time, error) {
 	tok, err := token.New()
 	if err != nil {
 		return secret.String{}, time.Time{}, err
 	}
 	until := m.now().Add(StepUpLife)
-	ok, err := tx.SessionStepUpPut(session, token.Hash(tok), target, until)
+	ok, err := tx.SessionStepUpPut(session, cookie, token.Hash(tok), target, until)
 	if err != nil {
 		return secret.String{}, time.Time{}, err
 	}
@@ -35,13 +35,13 @@ func (m *Manager) StepUp(tx store.Tx, session uuid.UUID, target string) (secret.
 }
 
 // AdminStepUp is StepUp for an admin session.
-func (m *Manager) AdminStepUp(g store.GlobalTx, session uuid.UUID, target string) (secret.String, time.Time, error) {
+func (m *Manager) AdminStepUp(g store.GlobalTx, session uuid.UUID, cookie []byte, target string) (secret.String, time.Time, error) {
 	tok, err := token.New()
 	if err != nil {
 		return secret.String{}, time.Time{}, err
 	}
 	until := m.now().Add(StepUpLife)
-	ok, err := g.AdminSessionStepUpPut(session, token.Hash(tok), target, until)
+	ok, err := g.AdminSessionStepUpPut(session, cookie, token.Hash(tok), target, until)
 	if err != nil {
 		return secret.String{}, time.Time{}, err
 	}
@@ -77,4 +77,13 @@ func (m *Manager) ReauthUntil(at *time.Time) *time.Time {
 	}
 	u := at.Add(m.pol.Reauth)
 	return &u
+}
+
+// PeekStepUp is SpendStepUp without the spend: whether the session holds a live token for target. A handler that spends for itself (the
+// password change) asks it before any heavy work, so a made-up header costs one read and not a strength check and a hash.
+func (m *Manager) PeekStepUp(tx store.Tx, session uuid.UUID, tok, target string) (bool, error) {
+	if !token.Valid(tok) {
+		return false, nil
+	}
+	return tx.SessionStepUpPeek(session, token.HashString(tok), target, m.now())
 }

@@ -22,12 +22,14 @@ func TestAStepUpSpendsOnceForItsSessionAndTarget(t *testing.T) {
 	until := now.Add(5 * time.Minute)
 	const target = "POST /api-tokens"
 
+	cookies := map[uuid.UUID][]byte{}
 	mk := func(tx store.Tx, user uuid.UUID, name string) uuid.UUID {
 		id, err := tx.SessionCreate(store.NewSession{At: now, UserID: user, TokenHash: h32("cookie-" + name), IdleExpiresAt: now.Add(2 * time.Hour),
 			AbsoluteExpiresAt: now.Add(24 * time.Hour), AuthMethod: "password"})
 		if err != nil {
 			t.Fatal(err)
 		}
+		cookies[id] = h32("cookie-" + name)
 		return id
 	}
 	var a1, a2, a3, b1 uuid.UUID
@@ -38,7 +40,7 @@ func TestAStepUpSpendsOnceForItsSessionAndTarget(t *testing.T) {
 		var ok bool
 		f.inTenant(t, s, tenant, func(tx store.Tx) {
 			var err error
-			if ok, err = tx.SessionStepUpPut(id, hash, tg, until); err != nil {
+			if ok, err = tx.SessionStepUpPut(id, cookies[id], hash, tg, until); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -138,7 +140,7 @@ func TestAnAdminStepUpSpendsOnceForItsSessionAndTarget(t *testing.T) {
 		return ok
 	}
 	if !global(func(g store.GlobalTx) bool {
-		ok, _ := g.AdminSessionStepUpPut(s1, h32("one"), target, until)
+		ok, _ := g.AdminSessionStepUpPut(s1, h32("s1"), h32("one"), target, until)
 		return ok
 	}) {
 		t.Fatal("a live admin session refused a token")
@@ -188,7 +190,7 @@ func TestARotationAndARefreshDropTheStepUp(t *testing.T) {
 		}
 		rot, ref = mk("rot"), mk("ref")
 		for _, id := range []uuid.UUID{rot, ref} {
-			if ok, err := tx.SessionStepUpPut(id, h32("tok"), "POST /api-tokens", until); err != nil || !ok {
+			if ok, err := tx.SessionStepUpPut(id, h32(map[uuid.UUID]string{rot: "rot", ref: "ref"}[id]), h32("tok"), "POST /api-tokens", until); err != nil || !ok {
 				t.Fatal(ok, err)
 			}
 		}
@@ -228,7 +230,7 @@ func TestARotationAndARefreshDropTheStepUp(t *testing.T) {
 		if as, err = g.AdminSessionCreate(store.NewAdminSession{AdminID: admin, TokenHash: h32("as"), IdleExpiresAt: now.Add(15 * time.Minute), AbsoluteExpiresAt: now.Add(8 * time.Hour), At: now}); err != nil {
 			return err
 		}
-		if ok, err := g.AdminSessionStepUpPut(as, h32("tok"), "POST /certificates", until); err != nil || !ok {
+		if ok, err := g.AdminSessionStepUpPut(as, h32("as"), h32("tok"), "POST /certificates", until); err != nil || !ok {
 			t.Fatal(ok, err)
 		}
 		if ok, err := g.AdminSessionRotate(as, h32("as2"), now.Add(15*time.Minute)); err != nil || !ok {
@@ -241,5 +243,85 @@ func TestARotationAndARefreshDropTheStepUp(t *testing.T) {
 	}
 	if !empty("admin_sessions", as) {
 		t.Fatal("an admin rotation left the step-up slot of the old cookie")
+	}
+}
+
+// TestAStepUpIsWrittenOnlyForTheCookieItWasMadeUnder: a proof that finishes after a rotation (or a refresh) has moved the session to
+// another cookie writes nothing, for a tenant and for an admin (AU2-r1-5), and the peek reads the slot without spending it (AU2-r1-2).
+func TestAStepUpIsWrittenOnlyForTheCookieItWasMadeUnder(t *testing.T) {
+	f := newFixture(t)
+	s := f.db.Store(f.ctx, t, store.RoleTenant)
+	now := time.Now().UTC()
+	until := now.Add(5 * time.Minute)
+	const target = "POST /api-tokens"
+	var sid uuid.UUID
+	f.inTenant(t, s, f.A.Tenant, func(tx store.Tx) {
+		var err error
+		if sid, err = tx.SessionCreate(store.NewSession{At: now, UserID: f.A.User, TokenHash: h32("c1"), IdleExpiresAt: now.Add(2 * time.Hour),
+			AbsoluteExpiresAt: now.Add(24 * time.Hour), AuthMethod: "password"}); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := tx.SessionRotate(sid, h32("c2"), now.Add(2*time.Hour), store.ReauthKeep, now, false); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		// The proof was resolved under c1, and the rotation to c2 committed first.
+		if ok, err := tx.SessionStepUpPut(sid, h32("c1"), h32("tok"), target, until); err != nil || ok {
+			t.Fatalf("a put under the old cookie: %v %v", ok, err)
+		}
+		if ok, err := tx.SessionStepUpPut(sid, nil, h32("tok"), target, until); err != nil || ok {
+			t.Fatalf("a put with no cookie: %v %v", ok, err)
+		}
+		if live, err := tx.SessionStepUpPeek(sid, h32("tok"), target, now); err != nil || live {
+			t.Fatalf("the old cookie's put left a token: %v %v", live, err)
+		}
+		if ok, err := tx.SessionStepUpPut(sid, h32("c2"), h32("tok"), target, until); err != nil || !ok {
+			t.Fatalf("a put under the current cookie: %v %v", ok, err)
+		}
+		// The peek says what the spend would say, and changes nothing.
+		for name, c := range map[string]struct {
+			hash   []byte
+			target string
+			at     time.Time
+		}{
+			"the wrong hash":   {h32("other"), target, now},
+			"the wrong target": {h32("tok"), "DELETE /x", now},
+			"after it ended":   {h32("tok"), target, until},
+		} {
+			if live, err := tx.SessionStepUpPeek(sid, c.hash, c.target, c.at); err != nil || live {
+				t.Errorf("%s peeked as live: %v %v", name, live, err)
+			}
+		}
+		for i := 0; i < 2; i++ {
+			if live, err := tx.SessionStepUpPeek(sid, h32("tok"), target, now); err != nil || !live {
+				t.Fatalf("peek %d of the live token: %v %v", i, live, err)
+			}
+		}
+		if ok, err := tx.SessionStepUpSpend(sid, h32("tok"), target, now); err != nil || !ok {
+			t.Fatalf("the peeks used the token up: %v %v", ok, err)
+		}
+	})
+
+	a := f.db.Store(f.ctx, t, store.RoleAdmin)
+	var admin, as uuid.UUID
+	if err := f.superConn(t).QueryRow(f.ctx, `SELECT id FROM ctrlz.admin_users LIMIT 1`).Scan(&admin); err != nil {
+		t.Fatal(err)
+	}
+	err := a.WithGlobal(f.ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+		if as, err = g.AdminSessionCreate(store.NewAdminSession{AdminID: admin, TokenHash: h32("ac1"), IdleExpiresAt: now.Add(15 * time.Minute), AbsoluteExpiresAt: now.Add(8 * time.Hour), At: now}); err != nil {
+			return err
+		}
+		if ok, err := g.AdminSessionRotate(as, h32("ac2"), now.Add(15*time.Minute)); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		if ok, err := g.AdminSessionStepUpPut(as, h32("ac1"), h32("tok"), "POST /certificates", until); err != nil || ok {
+			t.Fatalf("an admin put under the old cookie: %v %v", ok, err)
+		}
+		if ok, err := g.AdminSessionStepUpPut(as, h32("ac2"), h32("tok"), "POST /certificates", until); err != nil || !ok {
+			t.Fatalf("an admin put under the current cookie: %v %v", ok, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

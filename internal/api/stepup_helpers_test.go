@@ -5,6 +5,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/apispec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/token"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -37,7 +38,7 @@ func (c *client) autoStepUp(method, path string) string {
 	}
 	var tok string
 	err = c.f.st.WithTenant(c.f.env.Ctx, info.TenantID, store.TxOpts{}, func(tx store.Tx) error {
-		t, _, err := c.f.m.StepUp(tx, info.SessionID, op.Method+" "+p)
+		t, _, err := c.f.m.StepUp(tx, info.SessionID, token.HashString(ck.Value), op.Method+" "+p)
 		tok = t.Reveal()
 		return err
 	})

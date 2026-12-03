@@ -3,7 +3,7 @@ import {afterEach, describe, expect, it} from "vitest";
 import {createApiClient} from "./core.ts";
 import {ApiError} from "./errors.ts";
 import type {paths} from "./generated/panel";
-import {forgetStepUp, hasStepUp, parseStepUpText, rememberStepUp, STEP_UP_HEADER, stepUpTargetOf, stepUpText} from "./stepUp.ts";
+import {forgetStepUp, hasStepUp, parseStepUpText, rememberStepUp, STEP_UP_HEADER, stepUpTargetOf, stepUpText, takeStepUp} from "./stepUp.ts";
 
 // AUTH 3.5a. The token of a step-up waits in memory for the request it was made for, goes out on that one request and is gone.
 
@@ -86,5 +86,17 @@ describe("a refused every-time route", () => {
     const failure = await api.POST("/account/totp/disable", {params: {header: {}}}).catch((e: unknown) => e);
     expect(failure).toMatchObject({code: "reauth_required"});
     expect((failure as ApiError).target).toBeUndefined();
+  });
+});
+
+describe("a page that keeps its own token (AU2-r1-3)", () => {
+  it("takes the token for its target out of the slot, and only that one", () => {
+    const target = {method: "POST", path: "/account/password"} as const;
+    rememberStepUp(target, "T".repeat(43));
+    expect(takeStepUp({method: "POST", path: "/api-tokens"})).toBeUndefined();
+    expect(hasStepUp()).toBe(true); // a take for another target left it
+    expect(takeStepUp(target)).toBe("T".repeat(43));
+    expect(hasStepUp()).toBe(false);
+    expect(takeStepUp(target)).toBeUndefined();
   });
 });

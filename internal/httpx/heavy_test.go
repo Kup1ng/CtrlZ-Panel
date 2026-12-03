@@ -91,7 +91,7 @@ func newHeavyRig(t *testing.T, cfg admission.Config) *heavyRig {
 	rig.lim = ratelimit.New(ratelimit.Config{Service: ratelimit.Tenant, LocalOnly: true, Now: func() time.Time { return now }})
 	pl := &httpx.Pipeline{
 		Log: slog.New(slog.DiscardHandler), Service: ratelimit.Tenant, Ops: ops, Doc: api.Tenant(), BaseURL: "/api/v1",
-		Limiter: rig.lim, Resolver: rig.res, Host: want, Admission: adm,
+		Limiter: rig.lim, Resolver: rig.res, Host: want, Admission: adm, StepUps: noStepUps{},
 		// The document has link-keyed routes (P3), which Build refuses without a reader. No request of these tests is for one.
 		Bearer: func(*http.Request, apispec.Operation) (string, bool) { return "", false },
 	}
@@ -460,3 +460,9 @@ func TestAHeavyBodyIsRefusedByItsLimitBeforeAnyPlace(t *testing.T) {
 		t.Fatalf("%d tokens left, want 200", got)
 	}
 }
+
+// noStepUps stands in for the spender of the real tenant document, which marks six operations x-ctrlz-step-up and which Build refuses
+// without one. The heavy and token paths these rigs test are not step-up routes, so it spends nothing and never succeeds.
+type noStepUps struct{}
+
+func (noStepUps) Spend(context.Context, string, string) (bool, error) { return false, nil }

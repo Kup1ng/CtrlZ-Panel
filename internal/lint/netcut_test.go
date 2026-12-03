@@ -319,6 +319,7 @@ var netCutAllowed = map[string]string{
 	"internal/httpx/pipeline.go#(API).perOp":            "charges the rate classes of the registry with the network keys httpx.Subject hands it; it makes no key of its own and keeps no bucket",
 	"internal/httpx/validate.go#(Validator).CheckHeavy": "reads the Content-Type header of a request body, which is a media type and not a client address",
 	"internal/httpx/pipeline.go#bearerCredential":       "reads the Authorization header of a request, which holds a credential and not a client address",
+	"internal/httpx/pipeline.go#stepUpCredential":       "reads the X-Ctrlz-Step-Up header of a request, which holds a single-use token of ours and not a client address",
 
 	// Part 6, the readers of the peer and of header text (round 17, tenant-r17-7 and -10). Each reads one header by a
 	// name that is not the client address, or the peer of a connection to judge it and keep nothing.

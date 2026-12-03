@@ -3803,7 +3803,7 @@ components:
         for example `{"method": "DELETE", "path": "/account/passkeys/0193f0e2-7c1a-7d00-8000-000000000000"}`.
       properties:
         method: {type: string, maxLength: 6, enum: [POST, PUT, PATCH, DELETE]}
-        path: {type: string, minLength: 1, maxLength: 512, pattern: '^/[A-Za-z0-9._~:/-]*$', x-ctrlz-rowref: false}
+        path: {type: string, minLength: 1, maxLength: 512, pattern: '^/[A-Za-z0-9._~:/-]*$', example: /account/passkeys/0193f0e2-7c1a-7d00-8000-000000000000, x-ctrlz-rowref: false}
     StepUp:
       type: object
       required: [token, expires_at]

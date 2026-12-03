@@ -543,10 +543,10 @@ mutants:
     edits:
       - file: api/admin-openapi.yaml
         old: |-
-          `totp_fresh_required`, `server_busy`.
+          `step_up_required`, `server_busy`.
                 x-ctrlz-auth: admin-fresh
         new: |-
-          `totp_fresh_required`, `server_busy`.
+          `step_up_required`, `server_busy`.
                 x-ctrlz-auth: admin
     must_fail:
       - pkg: ./internal/apispec

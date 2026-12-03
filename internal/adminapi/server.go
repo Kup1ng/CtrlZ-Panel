@@ -19,6 +19,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/throttle"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/token"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/budget"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
@@ -242,7 +243,9 @@ func (r resolver) Resolve(ctx context.Context, cookie string, op apispec.Operati
 	// A session that passed its gate is a proof: its hashes (a password change, a new account's
 	// one-time password, a re-issue) are served before any stranger's when the Argon2 gate is full
 	// (password.Proved, round 5 admin-r5-9).
-	res.Ctx = password.Proved(session.WithAdmin(ctx, session.AdminPrincipalOf(info)))
+	pr := session.AdminPrincipalOf(info)
+	pr.CookieHash = token.HashString(cookie)
+	res.Ctx = password.Proved(session.WithAdmin(ctx, pr))
 	return res, nil
 }
 

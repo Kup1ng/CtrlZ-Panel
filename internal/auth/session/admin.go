@@ -144,6 +144,8 @@ type AdminPrincipal struct {
 	TOTPVerifiedAt *time.Time
 	// AbsoluteExpiresAt caps the idle limit when the session is rotated.
 	AbsoluteExpiresAt time.Time
+	// CookieHash is the hash of the admin cookie the request was resolved with. A step-up token is written only while the session still has it.
+	CookieHash []byte
 }
 
 type adminKey struct{}

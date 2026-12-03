@@ -596,13 +596,28 @@ func (a *API) perOp(next http.Handler) http.Handler {
 // stepUpTarget is the text a step-up token is bound to: the method and the path of the matched route with its parameters filled in
 // from the request, in the form a client names in `for` (below BaseURL, no query).
 func (a *API) stepUpTarget(r *http.Request, op apispec.Operation) string {
-	return op.Method + " " + apispec.Fill(op.Path, func(n string) string { return chi.URLParam(r, n) })
+	// The route context and not chi.URLParam(r, ...): the request goes to no callee the netcut lint cannot read (validate.go reads it the same way).
+	rc := chi.RouteContext(r.Context())
+	return op.Method + " " + apispec.Fill(op.Path, func(n string) string {
+		if rc != nil {
+			for i, k := range rc.URLParams.Keys {
+				if k == n && i < len(rc.URLParams.Values) {
+					return rc.URLParams.Values[i]
+				}
+			}
+		}
+		return ""
+	})
 }
+
+// stepUpCredential reads the step-up header of a request: a token of our own that is shown once and means nothing to anyone else, and not a
+// client address. It is the one reader, so the netcut lint lists this function and no other.
+func stepUpCredential(r *http.Request) string { return r.Header.Get(StepUpHeader) }
 
 // spendStepUp is the pipeline step of p1-auth 3.5a. A missing header costs no database call. A fault of the database is a server
 // fault and not a refusal: the token is not used up, and the client may send the same request again.
 func (a *API) spendStepUp(w http.ResponseWriter, r *http.Request, op apispec.Operation, res Resolved) bool {
-	tok := r.Header.Get(StepUpHeader)
+	tok := stepUpCredential(r)
 	if tok == "" {
 		a.refuse(w, r, New(http.StatusForbidden, CodeStepUpRequired))
 		return false

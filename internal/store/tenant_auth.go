@@ -611,13 +611,18 @@ func (t Tx) SessionRefreshToken(id uuid.UUID, newHash []byte, idleExpiresAt, now
 
 // The step-up slot of a session (p1-auth 3.5a): one unspent token, bound to the session row, to the method and the path it was made
 // for, and to five minutes of the application clock. A rotation and a refresh clear it in their own statements (above), so a token
-// lives only with the cookie it was made under.
+// lives only with the cookie it was made under. The put names that cookie (token_hash in the WHERE clause), so a proof that finished after a
+// rotation or a refresh moved the session to another cookie writes nothing and leaves no token on a row its caller cannot use.
 const qSessionStepUpPut = `UPDATE ctrlz.sessions SET step_up_hash = $3, step_up_target = $4, step_up_until = $5
-WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND token_hash = $6::bytea`
 
-// SessionStepUpPut stores the token a reauth call made for target, replacing an unspent one. false for a revoked or foreign session.
-func (t Tx) SessionStepUpPut(id uuid.UUID, hash []byte, target string, until time.Time) (bool, error) {
-	tag, err := t.tx.Exec(t.ctx, qSessionStepUpPut, t.tenant, id, hash, target, until)
+// SessionStepUpPut stores the token a reauth call made for target, replacing an unspent one. cookie is the hash of the session cookie the
+// call was resolved with. false for a revoked or foreign session, and for one that has moved to another cookie since.
+func (t Tx) SessionStepUpPut(id uuid.UUID, cookie, hash []byte, target string, until time.Time) (bool, error) {
+	if len(cookie) == 0 {
+		return false, nil
+	}
+	tag, err := t.tx.Exec(t.ctx, qSessionStepUpPut, t.tenant, id, hash, target, until, cookie)
 	if err != nil {
 		return false, sanitize(err)
 	}
@@ -636,6 +641,18 @@ RETURNING id`
 func (t Tx) SessionStepUpSpend(id uuid.UUID, hash []byte, target string, now time.Time) (bool, error) {
 	var got uuid.UUID
 	err := t.tx.QueryRow(t.ctx, qSessionStepUpSpend, t.tenant, id, hash, target, now).Scan(&got)
+	return notFound(err)
+}
+
+// The peek is the spend's WHERE clause as a read: it changes nothing. A route that must look at the proof before it pays for heavy work and
+// spends it only after (changePassword: the strength check and the hash come first, so a weak password keeps the token) asks it first.
+const qSessionStepUpPeek = `SELECT true FROM ctrlz.sessions
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND step_up_hash = $3 AND step_up_target = $4 AND step_up_until > $5`
+
+// SessionStepUpPeek says whether SessionStepUpSpend would spend now. It is an answer for the moment: the spend decides.
+func (t Tx) SessionStepUpPeek(id uuid.UUID, hash []byte, target string, now time.Time) (bool, error) {
+	var got bool
+	err := t.tx.QueryRow(t.ctx, qSessionStepUpPeek, t.tenant, id, hash, target, now).Scan(&got)
 	return notFound(err)
 }
 
