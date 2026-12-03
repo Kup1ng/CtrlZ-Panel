@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"errors"
 	"sort"
 	"strings"
 
@@ -64,12 +65,18 @@ func (p *listParser) adblockLine(b []byte) {
 	}
 	if exception {
 		// The spellings of an allow rule that a resolver can still say, each read as a suffix exception on the name, which
-		// removes at least what upstream removes: a trailing end anchor ("name^|"), no separator at all ("name") and a
-		// leading wildcard label ("*.name^").
+		// removes at least what upstream removes: a trailing end anchor ("name^|", "name|") and a leading wildcard label
+		// ("*.name^"). A pattern with neither a separator nor an end anchor ("@@||name") is a prefix match upstream: it also
+		// covers name.tr and name-cdn.net, which a suffix exception does not remove, so the blocking rules that only the
+		// wider match removes would stay and the list would block more than upstream says (S1-r2-3). It is unreadable.
+		anchored := strings.HasSuffix(body, "|")
 		body = strings.TrimSuffix(body, "|")
 		if !strings.HasSuffix(body, "^") {
+			if !anchored {
+				st.UnreadExceptions++
+				return
+			}
 			body += "^"
-			exact = false
 		}
 		if rest := strings.TrimPrefix(body, "*."); rest != body {
 			body, exact = rest, false
@@ -80,6 +87,13 @@ func (p *listParser) adblockLine(b []byte) {
 		return
 	}
 	name := body[:len(body)-1]
+	if exception && neverBlocked(name) {
+		// An IP literal or a name with a numeric last label can never be an entry of this list (canonical refuses it on the
+		// blocking side too), so an allow rule for it removes nothing and failing the source for it would only hold the list
+		// (S1-r2-2).
+		st.drop(DropRule)
+		return
+	}
 	if name == "" || strings.ContainsAny(name, "/*^|$:?=&%\\") {
 		unreadable()
 		return
@@ -110,6 +124,13 @@ func (p *listParser) adblockLine(b []byte) {
 		wire: string(n.Wire()), exact: exact, exception: exception,
 		important: important, badfilter: badfilter, mods: mods,
 	})
+}
+
+// neverBlocked says whether a name is one that canonical refuses for being an address: an IP literal or a name whose last
+// label is a number. No entry of a list is ever such a name.
+func neverBlocked(name string) bool {
+	_, err := names.ParseUser(name)
+	return errors.Is(err, names.ErrIPLiteral) || errors.Is(err, names.ErrNumeric)
 }
 
 // parseMods reads the modifier list after "$". supported is false when one is outside the five of 6.2.

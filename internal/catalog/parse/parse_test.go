@@ -441,10 +441,9 @@ func FuzzParse(f *testing.F) {
 func TestAdblockExceptionSpellings(t *testing.T) {
 	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: 1 << 20}
 	for name, exc := range map[string]string{
-		"a trailing end anchor":     "@@||api.tracker.example.com^|",
-		"no separator":              "@@||api.tracker.example.com",
-		"a leading wildcard label":  "@@||*.api.tracker.example.com^",
-		"a single bar and no caret": "@@|api.tracker.example.com",
+		"a trailing end anchor":    "@@||api.tracker.example.com^|",
+		"an end anchor, no caret":  "@@||api.tracker.example.com|",
+		"a leading wildcard label": "@@||*.api.tracker.example.com^",
 	} {
 		got, st, err := run(t, "||tracker.example.com^\n||api.tracker.example.com^\n||x.api.tracker.example.com^\n||keep.example.net^\n"+exc+"\n", spec)
 		if err != nil {
@@ -466,11 +465,13 @@ func TestAdblockExceptionSpellings(t *testing.T) {
 func TestAdblockUnreadableExceptionFailsTheSource(t *testing.T) {
 	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: 1 << 20}
 	for name, exc := range map[string]string{
-		"a wildcard inside the name": "@@||ads*.example.com^",
-		"a regular expression":       "@@/ads[0-9]+/",
-		"no bar at all":              "@@example.com^",
-		"a name that is not valid":   "@@||bad name.example.com^",
-		"a port":                     "@@||a.example.com:8080^",
+		"a wildcard inside the name":             "@@||ads*.example.com^",
+		"a regular expression":                   "@@/ads[0-9]+/",
+		"no bar at all":                          "@@example.com^",
+		"a name that is not valid":               "@@||bad name.example.com^",
+		"a port":                                 "@@||a.example.com:8080^",
+		"no separator (a prefix match upstream)": "@@||a.example.com",
+		"a single bar and no separator":          "@@|a.example.com",
 	} {
 		emitted := 0
 		st, err := Parse(context.Background(), strings.NewReader("||a.example.com^\n"+exc+"\n"), spec, func(*Entry) error { emitted++; return nil })
@@ -572,5 +573,51 @@ func TestBudgetStopsTheFilesTogether(t *testing.T) {
 	}
 	if _, _, err := run(t, file, mk(b)); CodeOf(err) != CodeTooLarge {
 		t.Fatalf("second file over the bytes: %v", err)
+	}
+}
+
+// An allow rule with no separator is a prefix match upstream: it lets example.com.tr through too. A suffix exception would
+// leave that name blocked, so the rule fails the source instead of being read short (S1-r2-3).
+func TestAdblockPrefixExceptionIsNotReadAsSuffix(t *testing.T) {
+	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: 1 << 20}
+	for _, exc := range []string{"@@||example.com", "@@|example.com", "@@||example"} {
+		emitted := 0
+		st, err := Parse(context.Background(), strings.NewReader("||example.com.tr^\n||example.community^\n"+exc+"\n"), spec, func(*Entry) error { emitted++; return nil })
+		if CodeOf(err) != CodeException || emitted != 0 || st.UnreadExceptions != 1 {
+			t.Errorf("%s: code %q, emitted %d, unread %d", exc, CodeOf(err), emitted, st.UnreadExceptions)
+		}
+	}
+}
+
+// An allow rule that is too long to read is still an allow rule: dropping it as a bad line would leave blocked what upstream
+// lets through (S1-r2-1). A long blocking rule stays an ordinary bad line.
+func TestAdblockOverLongExceptionFailsTheSource(t *testing.T) {
+	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: 1 << 20}
+	long := "@@||cdn.example.com^$domain=" + strings.Repeat("a.com|", 200)
+	if len(long) < 1100 {
+		t.Fatalf("test line is %d bytes", len(long))
+	}
+	emitted := 0
+	st, err := Parse(context.Background(), strings.NewReader("||cdn.example.com^\n"+long+"\n"), spec, func(*Entry) error { emitted++; return nil })
+	if CodeOf(err) != CodeException || emitted != 0 || st.UnreadExceptions != 1 || st.Bad != 1 {
+		t.Fatalf("code %q, emitted %d, %+v", CodeOf(err), emitted, st)
+	}
+	// Leading blanks do not hide it, and a long line that is no exception is only Bad.
+	if _, err := Parse(context.Background(), strings.NewReader("  "+long+"\n"), spec, func(*Entry) error { return nil }); CodeOf(err) != CodeException {
+		t.Fatalf("indented: %v", err)
+	}
+	got, st, err := run(t, "||keep.example.net^\n||x.example.com^$domain="+strings.Repeat("a.com|", 200)+"\n", spec)
+	if err != nil || st.UnreadExceptions != 0 || st.Bad != 1 || strings.Join(got, " ") != "keep.example.net" {
+		t.Fatalf("long blocking rule: %v %v %+v", got, err, st)
+	}
+}
+
+// An allow rule for an address can remove nothing, because no entry is an address; it is counted as a dropped rule and the
+// source is not held for it (S1-r2-2).
+func TestAdblockExceptionOnAnAddressIsDropped(t *testing.T) {
+	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: 1 << 20}
+	got, st, err := run(t, "||a.example.com^\n@@||1.1.1.1^\n@@||192.168.0.1^$important\n@@||::1^\n@@||example.123^\n", spec)
+	if err != nil || st.UnreadExceptions != 0 || st.Drops[DropRule] != 4 || strings.Join(got, " ") != "a.example.com" {
+		t.Fatalf("%v %v %+v", got, err, st)
 	}
 }

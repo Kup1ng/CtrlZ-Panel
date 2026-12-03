@@ -40,7 +40,11 @@ func (p *listParser) line(b []byte, lineNo int64) error {
 
 func (p *listParser) finish() error {
 	if p.ad == nil {
-		return nil
+		// A list whose only adblock line was an over-long exception has no rules, but its exception still counts (S1-r2-1).
+		p.ad = &adblock{}
+		if p.spec.Format != source.FormatAdblockDNS {
+			return nil
+		}
 	}
 	return p.ad.resolve(p.st, p.emit)
 }

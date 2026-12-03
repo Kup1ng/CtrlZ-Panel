@@ -238,6 +238,9 @@ func Parse(ctx context.Context, r io.Reader, spec Spec, emit EmitFunc) (*Stats, 
 		if over {
 			st.Lines++
 			st.Bad++
+			if lr.overException && spec.Format == source.FormatAdblockDNS {
+				st.UnreadExceptions++
+			}
 			leading = false
 			continue
 		}
@@ -290,6 +293,10 @@ type lines struct {
 	br  *bufio.Reader
 	lim *limited
 	n   int64 // lines read
+	// overException says whether the line next just read starts with "@@". Parse looks at it only for a line that was too long
+	// and so discarded: counting that as an unreadable exception is needed because dropping an allow rule would leave blocked
+	// what the list lets through (S1-r2-1).
+	overException bool
 }
 
 type limited struct {
@@ -334,8 +341,14 @@ func (l *lines) bytes() int64 { return l.lim.n }
 // are then discarded and line is nil, so a hostile line costs no memory.
 func (l *lines) next() (line []byte, over bool, err error) {
 	var buf []byte
+	l.overException = false
+	first := true
 	for {
 		chunk, rerr := l.br.ReadSlice('\n')
+		if first {
+			first = false
+			l.overException = bytes.HasPrefix(bytes.TrimLeft(chunk, " \t\r"), []byte("@@"))
+		}
 		switch {
 		case rerr == nil:
 			l.n++
