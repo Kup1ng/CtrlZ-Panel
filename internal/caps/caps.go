@@ -330,5 +330,6 @@ func Bounds() []Bound {
 		{"maxRecordDepth", "nesting of one GeoIP record (10.1), checked on the decoded value in hand"},
 		{"maxRecordValues", "values in one GeoIP record (10.1), counted on the decoded value in hand; nothing shared that racing actors could spend"},
 		{"maxShownName", "longest name the GeoIP reader hands a page (10.3): a name is cut at it, checked on the decoded value in hand; nothing shared that racing actors could spend"},
+		{"maxTotalValues", "values the record walk of one GeoIP file may count over all its distinct records (geoip.Check, 10.1), counted in one check on one file in hand; nothing shared that racing actors could spend"},
 	}
 }
