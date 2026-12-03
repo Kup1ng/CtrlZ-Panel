@@ -18,7 +18,7 @@ import {cleanProse, nameLength} from "../../forms/invisible.ts";
 import {JobDialog} from "../../jobs/JobDialog.tsx";
 import {resultLines} from "../../jobs/jobModel.ts";
 import {toBase64, UPLOAD_MAX_BYTES} from "./rulesModel.ts";
-import {folderToRemove, uploadWasRefused} from "./uploadCleanup.ts";
+import {folderToRemove, uploadFailed, uploadFilled, uploadSent, type UploadProgress} from "./uploadCleanup.ts";
 import {useFormErrorText} from "./useFormErrorText.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 
@@ -64,9 +64,9 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
   // Done, Escape or the browser's Back alike (the unmount below), and only when the server refused the file: after an answer that was lost the
   // rules may be in the folder, and `ambiguous` keeps it (PF-r1-2).
   const fromFile = folderId === null;
-  const made = useRef<string | null>(null);
-  const filled = useRef(false);
-  const ambiguous = useRef(false);
+  const progress = useRef<UploadProgress>({made: null, filled: false, ambiguous: false});
+  // Set when the dialog is unmounted, for a folder that is still being made then.
+  const gone = useRef(false);
   const [nameLocked, setNameLocked] = useState(false);
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
@@ -88,14 +88,20 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
   const latest = useRef({remove: deleteFolder.mutateAsync, profileId});
   latest.current = {remove: deleteFolder.mutateAsync, profileId};
   const removeEmpty = () => {
-    const id = folderToRemove({made: made.current, filled: filled.current, ambiguous: ambiguous.current});
+    const id = folderToRemove(progress.current);
     if (id === null) return;
-    made.current = null;
+    progress.current.made = null;
     void latest.current.remove({profileId: latest.current.profileId, folderId: id}).catch(() => undefined);
   };
   const cleanup = useRef(removeEmpty);
   cleanup.current = removeEmpty;
-  useEffect(() => () => cleanup.current(), []);
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      cleanup.current();
+    };
+  }, []);
 
   const close = () => {
     removeEmpty();
@@ -110,22 +116,26 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
     if (fromFile && nameLength(newName) > FOLDER_NAME_MAX) return setNameError(fieldText("too_long", "name"));
     setNameError(null);
     setSaving(true);
-    let sent = false;
+    let before: boolean | null = null;
     try {
-      const target = fromFile ? (made.current ??= (await createFolder.mutateAsync({profileId, name: newName, kind: "standard"})).id) : folderId;
+      if (fromFile && progress.current.made === null) progress.current.made = (await createFolder.mutateAsync({profileId, name: newName, kind: "standard"})).id;
+      const target = fromFile ? progress.current.made! : folderId;
+      // The dialog went away while the folder was being made: take the empty folder away and send nothing.
+      if (gone.current) return removeEmpty();
       // The folder has the name asked for the first time, so a later edit of the field would be ignored: the field is locked from here on.
       if (fromFile) setNameLocked(true);
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (gone.current) return removeEmpty();
       const id = `${target}:${file.name}:${file.size}:${file.lastModified}:${mode}`;
       if (key.current?.for !== id) key.current = {for: id, value: newIdempotencyKey()};
-      sent = true;
+      before = uploadSent(progress.current);
       const answer = await upload.mutateAsync({profileId, folderId: target, document: toBase64(bytes), mode, key: key.current.value});
-      filled.current = true;
+      uploadFilled(progress.current);
       if (answer.kind === "job") setJob({id: answer.job.id, resume: false});
       else setResult(answer.data);
     } catch (e) {
       // Sticky: once an attempt ended with no answer, a later refusal (job_running for the job that attempt started) must not clear the doubt.
-      if (sent && !uploadWasRefused(e)) ambiguous.current = true;
+      if (before !== null) uploadFailed(progress.current, before, e);
       if (hasCode(e, "job_running")) setJob({resume: true});
       else setError(e);
     } finally {

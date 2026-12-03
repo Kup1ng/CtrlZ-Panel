@@ -411,10 +411,34 @@ for (const {lang, dir} of LANGS) {
       await box.fill("bad..name");
       await box.press("Enter");
       await expect(dialog.getByTestId("refused-tags")).toContainText(R(lang, "dialog.tagInvalid"));
+      // A refused name still in the box stops Add (PF-r1-3); once the box is clear the names that passed are sent.
+      await box.fill("");
       await dialog.getByRole("button", {name: addButton(lang)}).last().click();
       await expect(dialog).toBeHidden();
       const posts = mock.calls.filter((c) => c.method === "POST" && c.path.endsWith("/rules"));
       expect((posts[0]!.body as {patterns: string[]}).patterns).toEqual(["mended.test", "12.digits.test"]);
+    });
+
+    test("PF-r2-2: Add with a refused name left in the box sends nothing and says why, and sends the good names once the box is clear", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL, {rules: 20});
+      await page.goto(home(lang));
+      await page.getByRole("button", {name: R(lang, "list.addAria", {name: "Home"})}).click();
+      const dialog = dialogOf(page, lang, R(lang, "dialog.add"));
+      const box = dialog.getByRole("textbox", {name: R(lang, "dialog.domains")});
+      const posts = () => mock.calls.filter((c) => c.method === "POST" && c.path.endsWith("/rules"));
+      await box.fill("good.test");
+      await box.press("Enter");
+      // An IP address typed into the box is refused when the box commits, and it stays there.
+      await box.fill("10.0.0.1");
+      await dialog.getByRole("button", {name: addButton(lang)}).last().click();
+      await expect(dialog.getByTestId("refused-tags")).toContainText(R(lang, "dialog.tagIp"));
+      await expect(dialog).toBeVisible();
+      await holds(() => posts().length, 0, "a refused name in the box must stop Add");
+      await box.fill("");
+      await dialog.getByRole("button", {name: addButton(lang)}).last().click();
+      await expect(dialog).toBeHidden();
+      expect(posts()).toHaveLength(1);
+      expect((posts()[0]!.body as {patterns: string[]}).patterns).toEqual(["good.test"]);
     });
 
     test("FE-10: the rule dialog groups Action, Expiry and Folder as fieldsets, and asks before a typed name is thrown away", async ({page, context, baseURL}) => {
