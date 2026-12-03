@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/credstate"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/clockrule"
@@ -302,6 +304,88 @@ func windowCases() []windowCase {
 		// verifier of internal/auth/audit and `audit verify` fail for a row whose time differs from the hashed text).
 
 		// ---- database clock -------------------------------------------------
+
+		// tenants.deleted_at is written by tenant_begin_delete and compared with now() by worker_purge_tenant, both in SQL (P5 3.3, 7.4): the application
+		// clock takes no part, so a skew of three hours either way must change neither the stamp nor the day the purge waits for.
+		{[]string{"tenants.deleted_at"}, func(e *windowEnv) {
+			f := e.f
+			tenant := f.A.Tenant.String()
+			// call runs one statement in a transaction that is rolled back, as role and with the tenant setting, and returns what its first
+			// column holds after it (check, read as the superuser) and the SQLSTATE of a failure.
+			call := func(role, stmt, check string, arrange ...string) (string, string) {
+				tx, err := e.super.Begin(f.ctx)
+				if err != nil {
+					e.t.Fatal(err)
+				}
+				defer tx.Rollback(f.ctx)
+				for _, a := range arrange {
+					if _, err := tx.Exec(f.ctx, a); err != nil {
+						e.t.Fatalf("arrange %s: %v", a, err)
+					}
+				}
+				if _, err := tx.Exec(f.ctx, "SET LOCAL ROLE "+pgx.Identifier{role}.Sanitize()); err != nil {
+					e.t.Fatal(err)
+				}
+				if _, err := tx.Exec(f.ctx, "SELECT pg_catalog.set_config('ctrlz.tenant_id', $1, true)", tenant); err != nil {
+					e.t.Fatal(err)
+				}
+				if _, err := tx.Exec(f.ctx, stmt); err != nil {
+					var pe *pgconn.PgError
+					if errors.As(err, &pe) {
+						return "", pe.Code
+					}
+					e.t.Fatalf("%s: %v", stmt, err)
+				}
+				if _, err := tx.Exec(f.ctx, "RESET ROLE"); err != nil {
+					e.t.Fatal(err)
+				}
+				var out string
+				if err := tx.QueryRow(f.ctx, check, f.A.Tenant).Scan(&out); err != nil {
+					e.t.Fatalf("%s: %v", check, err)
+				}
+				return out, ""
+			}
+
+			// The stamp is the database's time, not the application's.
+			var at time.Time
+			tx, err := e.super.Begin(f.ctx)
+			if err != nil {
+				e.t.Fatal(err)
+			}
+			defer tx.Rollback(f.ctx)
+			if _, err := tx.Exec(f.ctx, "SET LOCAL ROLE ctrlz_tenant"); err != nil {
+				e.t.Fatal(err)
+			}
+			if _, err := tx.Exec(f.ctx, "SELECT pg_catalog.set_config('ctrlz.tenant_id', $1, true)", tenant); err != nil {
+				e.t.Fatal(err)
+			}
+			if _, err := tx.Exec(f.ctx, "SELECT ctrlz_fn.tenant_begin_delete(true)"); err != nil {
+				e.t.Fatal(err)
+			}
+			if _, err := tx.Exec(f.ctx, "RESET ROLE"); err != nil {
+				e.t.Fatal(err)
+			}
+			if err := tx.QueryRow(f.ctx, "SELECT deleted_at FROM ctrlz.tenants WHERE id = $1", f.A.Tenant).Scan(&at); err != nil {
+				e.t.Fatal(err)
+			}
+			e.nearDB("tenants.deleted_at after tenant_begin_delete", at, 0)
+			_ = tx.Rollback(f.ctx)
+
+			// The purge waits a day of the database's clock: 23 hours is refused (CZ003), 25 hours is purged, whatever the application says.
+			deleting := func(ago string) []string {
+				return []string{
+					"UPDATE ctrlz.tenants SET status = 'deleting', deleted_at = pg_catalog.now() - interval '" + ago + "', purge_seq = 1 WHERE id = '" + tenant + "'",
+				}
+			}
+			purge := "SELECT ctrlz_fn.worker_purge_tenant('" + tenant + "')"
+			gone := "SELECT count(*)::text FROM ctrlz.tenants WHERE id = $1"
+			if _, code := call("ctrlz_worker", purge, gone, deleting("23 hours")...); code != "CZ003" {
+				e.t.Errorf("a purge 23 hours after the account began to end: SQLSTATE %q, want CZ003", code)
+			}
+			if n, code := call("ctrlz_worker", purge, gone, deleting("25 hours")...); code != "" || n != "0" {
+				e.t.Errorf("a purge 25 hours after the account began to end: %q rows left, SQLSTATE %q, want none and no error", n, code)
+			}
+		}},
 
 		{[]string{"users.totp_pending_at", "users.password_expires_at"}, func(e *windowEnv) {
 			f, s := e.f, e.f.db.Store(e.f.ctx, e.t, store.RoleTenant)

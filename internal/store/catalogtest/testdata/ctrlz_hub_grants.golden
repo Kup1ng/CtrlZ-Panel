@@ -18,7 +18,8 @@ policy certificates hub_issue INSERT PERMISSIVE using=- check=((kind = ANY (ARRA
 policy certificates hub_read SELECT PERMISSIVE using=(kind = ANY (ARRAY['wildcard'::text, 'node_ca'::text, 'zone_ca'::text])) check=-
 policy certificates hub_retire UPDATE PERMISSIVE using=((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text)) check=((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))
 policy clients tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
-policy domain_tests hub_domain_tests ALL PERMISSIVE using=true check=true
+policy domain_tests hub_domain_tests_answer UPDATE PERMISSIVE using=true check=true
+policy domain_tests hub_domain_tests_read SELECT PERMISSIVE using=true check=-
 policy domain_tests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoint_ddns_hosts tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoint_groups tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())

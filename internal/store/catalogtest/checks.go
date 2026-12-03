@@ -1336,7 +1336,9 @@ WHERE n.nspname = 'river' AND c.relkind IN ('r', 'p', 'v', 'S') AND x.grantee <>
 // the last CREATE OR REPLACE is the one judged.
 func checkLockRanks(ctx context.Context, q Querier, fx *Fixtures) ([]string, error) {
 	out := diff("tables in the lock order", fx.AllTables(), lockrank.Tables())
-	inert, err := checkInertKeyReach(ctx, q, inertDeleteOwners(fx))
+	pairs, pairFindings := inertDeletePairs(fx)
+	out = append(out, pairFindings...)
+	inert, err := checkInertKeyReach(ctx, q, pairs)
 	if err != nil {
 		return nil, err
 	}
@@ -1426,9 +1428,11 @@ WHERE n.nspname IN ('ctrlz', 'ctrlz_fn') AND p.prolang IN (SELECT oid FROM pg_la
 // takes through its foreign key. No statement did it, so there was no deadlock, and the
 // statement guard would have classified the first one as an ordinary write.
 //
-// The one exemption of the grant half (P5 3.3 item 1) is the owner of a function whose functions.yaml entry says `inert_delete`: the purge
-// of a deleting tenant is one DELETE under a policy of its own (auth_purge), and its body half is judged in inertBodyFindings, which refuses a delete
-// in any other function. The owner is named by the entry, not by a list here, so a second such function has to say so in functions.yaml.
+// The one exemption of the grant half (P5 3.3 item 1) is a pair (owner of a function whose functions.yaml entry says `inert_delete`, a table
+// whose guarded.yaml delete entry names that function as fn:<name>): the purge of a deleting tenant is one DELETE under a policy of its own
+// (auth_purge), and its body half is judged in inertBodyFindings, which refuses a delete in any other function. The exemption is per role AND
+// table: ctrlz_auth owns most definer functions, and a role-wide exemption would let it hold DELETE on admin_users or on a table added later without
+// anyone seeing it (review P5C-r1-1). The pairs are named by the two files, not by a list here, so a second such delete has to say so there.
 //
 // The premise is a property of the roles, so it is read from them: for every table lockrank
 // calls inert, no login role (the table owner apart, as in check 22) may hold UPDATE on any
@@ -1443,6 +1447,7 @@ WHERE n.nspname IN ('ctrlz', 'ctrlz_fn') AND p.prolang IN (SELECT oid FROM pg_la
 // owner of the table are the only exemptions. The bodies of the functions are judged in
 // checkInertBodies, because a grant is only half of the reach.
 func checkInertKeyReach(ctx context.Context, q Querier, deleters []string) ([]string, error) {
+	// deleters holds role/table pairs (see inertDeletePairs).
 	var inert []string
 	for _, t := range lockrank.Tables() {
 		if lockrank.InertByRoles(t) {
@@ -1482,7 +1487,7 @@ FROM pg_roles r CROSS JOIN pg_class c
 WHERE NOT r.rolsuper AND r.rolname !~ '^pg_'
   AND c.relnamespace = 'ctrlz'::regnamespace AND c.relkind IN ('r', 'p') AND c.relname = ANY ($1)
   AND pg_get_userbyid(c.relowner) <> r.rolname
-  AND r.rolname::text <> ALL ($2::text[])
+  AND (r.rolname::text || '/' || c.relname::text) <> ALL ($2::text[])
   AND has_table_privilege(r.oid, c.oid, 'DELETE')
 ORDER BY 1, 2`, inert, deleters)
 	if err != nil {
@@ -1618,23 +1623,31 @@ ORDER BY 1`)
 	return out, rows.Err()
 }
 
-// inertDeleteOwners returns the roles that own a SECURITY DEFINER function declared inert_delete in functions.yaml: the only roles
-// whose DELETE grant on an inert table check 21 admits (spec P5 3.3 item 1).
-func inertDeleteOwners(fx *Fixtures) []string {
-	seen := map[string]bool{}
-	out := []string{}
+// inertDeletePairs returns the role/table pairs whose DELETE grant check 21 admits (spec P5 3.3 item 1): for every SECURITY DEFINER function
+// declared inert_delete in functions.yaml, its owner role paired with each table whose guarded.yaml delete entry names the function as
+// fn:<name>. An owner the checks do not know is a finding, not a silent default to ctrlz_scoped.
+func inertDeletePairs(fx *Fixtures) ([]string, []string) {
+	// Never nil: pgx sends a nil slice as NULL, and `<> ALL (NULL)` removes every row.
+	pairs, findings := []string{}, []string{}
 	for _, f := range fx.Functions.SecurityDefiner {
 		if f.InertDelete == "" {
 			continue
 		}
-		r := "ctrlz_scoped"
-		if f.Owner == "auth" {
-			r = "ctrlz_auth"
+		var role string
+		switch f.Owner {
+		case "auth":
+			role = "ctrlz_auth"
+		case "scoped":
+			role = "ctrlz_scoped"
+		default:
+			findings = append(findings, fmt.Sprintf("%s: inert_delete on a function whose owner is %q; the owner is auth or scoped", sdKey(f.Name, f.Args), f.Owner))
+			continue
 		}
-		if !seen[r] {
-			seen[r] = true
-			out = append(out, r)
+		for _, t := range sortedKeys(fx.Guarded.Delete) {
+			if _, ok := fx.Guarded.Delete[t]["fn:"+f.Name]; ok {
+				pairs = append(pairs, role+"/"+t)
+			}
 		}
 	}
-	return out
+	return pairs, findings
 }

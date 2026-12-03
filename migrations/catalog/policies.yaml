@@ -16,10 +16,12 @@ named:
   # minutes after it was asked and no earlier.
   - {table: tenants, name: hub_ingest, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
   - {table: tenants, name: worker_purge_seq, cmd: UPDATE, role: ctrlz_worker, qual: "(status = 'deleting'::text)", with_check: "(status = 'deleting'::text)"}
+  - {table: tenants, name: worker_purge_seq_bound, cmd: UPDATE, role: ctrlz_worker, restrictive: true, qual: "(status = 'deleting'::text)", with_check: "(status = 'deleting'::text)"}
   - {table: tenants, name: auth_purge, cmd: DELETE, role: ctrlz_auth, qual: "(status = 'deleting'::text)", with_check: null}
   - {table: analytics_read_floors, name: hub_ingest, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
   - {table: analytics_purges, name: worker_purges, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
-  - {table: domain_tests, name: hub_domain_tests, cmd: ALL, role: ctrlz_hub, qual: "true", with_check: "true"}
+  - {table: domain_tests, name: hub_domain_tests_read, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
+  - {table: domain_tests, name: hub_domain_tests_answer, cmd: UPDATE, role: ctrlz_hub, qual: "true", with_check: "true"}
   - {table: domain_tests, name: worker_expired, cmd: DELETE, role: ctrlz_worker, restrictive: true, qual: "(created_at < (now() - '00:10:00'::interval))", with_check: null}
   - {table: tenant_entitlements, name: auth_create, cmd: INSERT, role: ctrlz_auth, qual: null, with_check: "true"}
   - {table: tenant_entitlements, name: auth_limits, cmd: SELECT, role: ctrlz_auth, qual: "(tenant_id = ctrlz.current_tenant_id())", with_check: null}

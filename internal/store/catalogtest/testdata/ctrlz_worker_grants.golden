@@ -63,6 +63,7 @@ policy tenant_entitlements tenant_isolation ALL PERMISSIVE using=(tenant_id = ct
 policy tenants tenant_isolation ALL PERMISSIVE using=(id = ctrlz.current_tenant_id()) check=(id = ctrlz.current_tenant_id())
 policy tenants worker_list SELECT PERMISSIVE using=true check=-
 policy tenants worker_purge_seq UPDATE PERMISSIVE using=(status = 'deleting'::text) check=(status = 'deleting'::text)
+policy tenants worker_purge_seq_bound UPDATE RESTRICTIVE using=(status = 'deleting'::text) check=(status = 'deleting'::text)
 policy unblock_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())

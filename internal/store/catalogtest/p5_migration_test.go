@@ -60,13 +60,18 @@ func (h *harness) p5Run(role string, guc *string, arrange []string, query string
 
 // p5Then runs call as role (with the tenant setting guc), then check as the superuser in the same transaction, and returns the first column of
 // the check. It shows what a call wrote, which one statement cannot (it reads the snapshot of its start).
-func (h *harness) p5Then(role string, guc *string, call, check string) (string, string) {
+func (h *harness) p5Then(role string, guc *string, call, check string, arrange ...string) (string, string) {
 	h.t.Helper()
 	tx, err := h.super.Begin(h.ctx)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	defer tx.Rollback(h.ctx)
+	for _, s := range arrange {
+		if _, err := tx.Exec(h.ctx, s); err != nil {
+			h.t.Fatalf("arrange: %v\n%s", err, s)
+		}
+	}
 	if _, err := tx.Exec(h.ctx, "SET LOCAL ROLE "+pgx.Identifier{"ctrlz_" + role}.Sanitize()); err != nil {
 		h.t.Fatalf("set role %s: %v", role, err)
 	}
@@ -199,6 +204,10 @@ func TestP5BeginDelete(t *testing.T) {
 	// B's hold does not stop A, and A's call does not touch B.
 	got, code = h.p5Run("tenant", &a, []string{fmt.Sprintf(`UPDATE ctrlz.tenants SET admin_hold = true WHERE id = '%s'`, b)}, `SELECT ctrlz_fn.tenant_begin_delete(true)`)
 	wantVal(t, "A while B is held", got, code, "true", "")
+	// A purge_seq left from an earlier deletion (an admin put the tenant back to active) does not survive the next begin: the purge of the
+	// new deletion waits for its own sequence (review P5C-r1-8).
+	got, code = h.p5Then("tenant", &b, `SELECT ctrlz_fn.tenant_begin_delete(true)`, fmt.Sprintf(`SELECT (purge_seq IS NULL)::text FROM ctrlz.tenants WHERE id = '%s'`, b), fmt.Sprintf(`UPDATE ctrlz.tenants SET purge_seq = 5 WHERE id = '%s'`, b))
+	wantVal(t, "a stale purge_seq at the next begin", got, code, "true", "")
 	// The role itself cannot write the columns of the end of an account.
 	want(t, "tenant writes status", h.seq("tenant", &b, `UPDATE ctrlz.tenants SET status = 'deleting'`), "42501")
 	want(t, "tenant writes deleted_at", h.seq("tenant", &b, `UPDATE ctrlz.tenants SET deleted_at = now()`), "42501")
@@ -264,6 +273,16 @@ func TestP5PurgeTenant(t *testing.T) {
 	if code != "" || n != 0 {
 		t.Errorf("the worker sets purge_seq of an active tenant: %d rows, SQLSTATE %q (the policy shows it no row)", n, code)
 	}
+	// With a tenant setting tenant_isolation shows the worker the row of its own tenant whatever its status, and the restrictive policy
+	// worker_purge_seq_bound is what still keeps purge_seq off an active tenant (review P5C-r1-4, P5C-r1-8).
+	n, code = h.p5Rows("worker", &a, nil, `UPDATE ctrlz.tenants SET purge_seq = 9 WHERE id = $1`, a)
+	if code != "" || n != 0 {
+		t.Errorf("the worker sets purge_seq of an active tenant under its own tenant setting: %d rows, SQLSTATE %q", n, code)
+	}
+	n, code = h.p5Rows("worker", &b, []string{ready}, `UPDATE ctrlz.tenants SET purge_seq = 9 WHERE id = $1`, b)
+	if code != "" || n != 1 {
+		t.Errorf("the worker sets purge_seq of a deleting tenant under its own tenant setting: %d rows, SQLSTATE %q", n, code)
+	}
 	_, code = h.p5Rows("worker", nil, []string{ready}, `UPDATE ctrlz.tenants SET status = 'active'`)
 	want(t, "the worker sets the status", code, "42501")
 }
@@ -327,6 +346,11 @@ func TestP5ReadFloors(t *testing.T) {
 	got, code := h.p5Run("tenant", &b, []string{fmt.Sprintf(`UPDATE ctrlz.analytics_read_floors SET cleared_at = now() + interval '1 day' WHERE tenant_id = '%s'`, b)},
 		`WITH u AS (UPDATE ctrlz.analytics_read_floors SET cleared_at = now() - interval '1 day' RETURNING cleared_at) SELECT (cleared_at > now() + interval '1 hour')::text FROM u`)
 	wantVal(t, "a lower cleared_at", got, code, "true", "")
+	// A write cannot move the key of a floor: a scope turned from all to raw, or a floor of an Endpoint turned into the account's, would show
+	// again what the Clear hid (review P5C-r1-5, P5C-r1-11).
+	got, code = h.p5Then("tenant", &b, fmt.Sprintf(`UPDATE ctrlz.analytics_read_floors SET scope = 'raw', endpoint_id = NULL WHERE tenant_id = '%s' AND endpoint_id = '%s' AND scope = 'all'`, b, h.B.Endpoint),
+		fmt.Sprintf(`SELECT count(*)::text FROM ctrlz.analytics_read_floors WHERE tenant_id = '%s' AND endpoint_id = '%s' AND scope = 'all'`, b, h.B.Endpoint))
+	wantVal(t, "a floor whose key was written", got, code, "1", "")
 	// The floor stays when its Endpoint goes: no foreign key.
 	got, code = h.p5Run("", nil, []string{fmt.Sprintf(`DELETE FROM ctrlz.endpoints WHERE tenant_id = '%s'`, b)},
 		fmt.Sprintf(`SELECT count(*)::text FROM ctrlz.analytics_read_floors WHERE tenant_id = '%s'`, b))

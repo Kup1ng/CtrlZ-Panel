@@ -46,13 +46,20 @@ GRANT UPDATE (purge_seq) ON ctrlz.tenants TO ctrlz_worker;
 -- has been told it is ending.
 CREATE POLICY worker_purge_seq ON ctrlz.tenants AS PERMISSIVE FOR UPDATE TO ctrlz_worker
   USING (status = 'deleting') WITH CHECK (status = 'deleting');
+-- tenant_isolation is permissive too and permissive policies are ORed, so under a tenant setting (a job that works per tenant) the
+-- policy above alone would let the worker set purge_seq on an active tenant. This restrictive one is ANDed with whatever else shows the
+-- row, so the bound holds with or without a setting (review P5C-r1-4, P5C-r1-8).
+CREATE POLICY worker_purge_seq_bound ON ctrlz.tenants AS RESTRICTIVE FOR UPDATE TO ctrlz_worker
+  USING (status = 'deleting') WITH CHECK (status = 'deleting');
 -- The hub judges every row it takes against the retention of its tenant (5.4), and so reads every tenant's.
 GRANT SELECT (id, status, raw_retention_days, aggregate_retention_months) ON ctrlz.tenants TO ctrlz_hub;
 CREATE POLICY hub_ingest ON ctrlz.tenants AS PERMISSIVE FOR SELECT TO ctrlz_hub USING (true);
 -- tenant_begin_delete runs as ctrlz_scoped: it reads the hold of the tenant, of its Endpoints and of its claims, and writes the
 -- three columns of the end of an account. tenant_isolation bounds every one of those reads and writes to the tenant of the call.
 GRANT SELECT (admin_hold) ON ctrlz.tenants TO ctrlz_scoped;
-GRANT UPDATE (status, deleted_at, delete_analytics) ON ctrlz.tenants TO ctrlz_scoped;
+-- purge_seq is cleared when an account begins to end: a value left from an earlier deletion (an admin put the tenant back to active)
+-- must never satisfy the purge of this one, which waits for the outbox to drain and the nodes to apply (7.4 (a), (b)).
+GRANT UPDATE (status, deleted_at, delete_analytics, purge_seq) ON ctrlz.tenants TO ctrlz_scoped;
 GRANT SELECT (admin_hold) ON ctrlz.endpoints TO ctrlz_scoped;
 GRANT SELECT (tenant_id, state) ON ctrlz.ip_claims TO ctrlz_scoped;
 -- worker_purge_tenant runs as ctrlz_auth. The columns of its WHERE are readable (status, admin_hold and the endpoints and claims
@@ -60,6 +67,12 @@ GRANT SELECT (tenant_id, state) ON ctrlz.ip_claims TO ctrlz_scoped;
 GRANT SELECT (deleted_at, purge_seq) ON ctrlz.tenants TO ctrlz_auth;
 GRANT DELETE ON ctrlz.tenants TO ctrlz_auth;
 CREATE POLICY auth_purge ON ctrlz.tenants AS PERMISSIVE FOR DELETE TO ctrlz_auth USING (status = 'deleting');
+
+-- ctrlz_scoped owns the functions that act for one tenant but has no CREATE on ctrlz_fn: the schema owner grants it for the length of
+-- this file only, as 0055 and 0062 did, and takes it back below.
+SET ROLE ctrlz_auth;
+GRANT USAGE, CREATE ON SCHEMA ctrlz_fn TO ctrlz_scoped;
+RESET ROLE;
 
 SET ROLE ctrlz_scoped;
 -- +goose StatementBegin
@@ -81,7 +94,7 @@ BEGIN
   END IF;
   -- From active only: a suspended account is the admin's, and a deleting one has begun already.
   UPDATE ctrlz.tenants t
-     SET status = 'deleting', deleted_at = pg_catalog.now(), delete_analytics = p_delete_analytics
+     SET status = 'deleting', deleted_at = pg_catalog.now(), delete_analytics = p_delete_analytics, purge_seq = NULL
    WHERE t.id = v_tenant AND t.status = 'active';
   RETURN FOUND;
 END
@@ -89,6 +102,10 @@ $$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION ctrlz_fn.tenant_begin_delete(p_delete_analytics boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ctrlz_fn.tenant_begin_delete(p_delete_analytics boolean) TO ctrlz_tenant;
+RESET ROLE;
+
+SET ROLE ctrlz_auth;
+REVOKE USAGE, CREATE ON SCHEMA ctrlz_fn FROM ctrlz_scoped;
 RESET ROLE;
 
 SET ROLE ctrlz_auth;
@@ -226,7 +243,10 @@ CREATE INDEX domain_tests_endpoint_idx ON ctrlz.domain_tests (tenant_id, endpoin
 {{rls "ctrlz.domain_tests"}}
 -- The tenant asks for a test and reads its answer; the state, the node and the result are the hub's.
 GRANT SELECT, INSERT (tenant_id, id, endpoint_id, client_label, qname, qtype, source_ip) ON ctrlz.domain_tests TO ctrlz_tenant;
-CREATE POLICY hub_domain_tests ON ctrlz.domain_tests AS PERMISSIVE FOR ALL TO ctrlz_hub USING (true) WITH CHECK (true);
+-- The hub reads the queued tests of every tenant and writes the answer back; it inserts and deletes none (spec 3.3 item 5), so the
+-- policies are for those two commands only and a later grant of INSERT or DELETE reaches no row.
+CREATE POLICY hub_domain_tests_read ON ctrlz.domain_tests AS PERMISSIVE FOR SELECT TO ctrlz_hub USING (true);
+CREATE POLICY hub_domain_tests_answer ON ctrlz.domain_tests AS PERMISSIVE FOR UPDATE TO ctrlz_hub USING (true) WITH CHECK (true);
 GRANT SELECT, UPDATE (state, node_id, result, error) ON ctrlz.domain_tests TO ctrlz_hub;
 -- The sweep removes a test ten minutes after it was asked, and nothing younger.
 CREATE POLICY worker_expired ON ctrlz.domain_tests AS RESTRICTIVE FOR DELETE TO ctrlz_worker
@@ -271,6 +291,11 @@ BEGIN
   IF NEW.cleared_at < OLD.cleared_at THEN
     NEW.cleared_at := OLD.cleared_at;
   END IF;
+  -- The key of a floor never moves: an UPDATE that turned an 'all' floor into a 'raw' one, or a tenant-wide floor into one of an
+  -- Endpoint, would show again what the Clear hid (review P5C-r1-5, P5C-r1-11).
+  NEW.tenant_id := OLD.tenant_id;
+  NEW.endpoint_id := OLD.endpoint_id;
+  NEW.scope := OLD.scope;
   NEW.set_at := pg_catalog.now();
   RETURN NEW;
 END

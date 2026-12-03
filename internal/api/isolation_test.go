@@ -411,9 +411,20 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 				return result(b().sess.do("PUT", "/account/home-countries", e.forged(map[string]any{"countries": []string{"DE"}})))
 			}},
 		// POST /feedback (P3 9.2): B's message is B's row, and A's feedback_items stay as they were (the digest covers the table).
+		// The context of a report names an Endpoint and a Profile by id: A's ids are a 404 for B at each place, sorted body:context.endpoint_id
+		// (Cross), body:context.profile_id (CrossAt), and a refused report stores nothing for either tenant (review P5C-r1-7).
 		"createFeedback": {Effect: isolation.Changes, Status: 201, Arrange: plain,
 			Call: func() isolation.Result {
-				return result(b().sess.post("/feedback", e.forged(map[string]any{"kind": "feature", "body": "please add a dark theme"})))
+				return result(b().sess.post("/feedback", e.forged(map[string]any{"kind": "false_positive", "body": "please add a dark theme", "context": map[string]any{"domain": "example.com", "action": "block"}})))
+			},
+			CrossStatus: 404,
+			Cross: func() isolation.Result {
+				return result(b().sess.post("/feedback", map[string]any{"kind": "false_positive", "body": "x", "context": map[string]any{"endpoint_id": A.Endpoint.String()}}))
+			},
+			CrossAt: map[string]func() isolation.Result{
+				"body:context.profile_id": func() isolation.Result {
+					return result(b().sess.post("/feedback", map[string]any{"kind": "false_positive", "body": "x", "context": map[string]any{"profile_id": A.Profile.String()}}))
+				},
 			}},
 		"getLimits": {Effect: isolation.Shows, Status: 200, Arrange: plain,
 			Call: func() isolation.Result { return result(b().sess.get("/account/limits")) }},

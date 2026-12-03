@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/api/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -58,7 +60,27 @@ func (s *Server) CreateFeedback(ctx context.Context, req gen.CreateFeedbackReque
 	if len(bad) > 0 {
 		return nil, invalidFields(bad)
 	}
-	if err := s.inTenant(ctx, p.TenantID, func(tx store.Tx) error { return tx.FeedbackInsert(kind, message, stored) }); err != nil {
+	if err := s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
+		// endpoint_id and profile_id of the context are row references, and the operator's inbox (P7) opens the row they name: an id
+		// that is not this tenant's is refused as an id that does not exist (404), and nothing of it is stored (review P5C-r1-7).
+		if c := req.Body.Context; c != nil {
+			if c.EndpointId != nil {
+				if _, found, err := tx.EndpointGet(uuid.UUID(*c.EndpointId)); err != nil {
+					return err
+				} else if !found {
+					return httpx.NotFound()
+				}
+			}
+			if c.ProfileId != nil {
+				if have, err := tx.ProfilesExist([]uuid.UUID{uuid.UUID(*c.ProfileId)}); err != nil {
+					return err
+				} else if len(have) == 0 {
+					return httpx.NotFound()
+				}
+			}
+		}
+		return tx.FeedbackInsert(kind, message, stored)
+	}); err != nil {
 		return nil, err
 	}
 	return gen.CreateFeedback201Response{}, nil

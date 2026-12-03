@@ -49,8 +49,8 @@ write:
     declared:
       admin: [status, admin_hold]
       # The end of an account (P5 7.4): tenant_begin_delete (owned by ctrlz_scoped) writes the three columns of the choice and of the clock, and the
-      # worker sets the sequence that the purge waits for, on a tenant that is deleting (the policy worker_purge_seq).
-      scoped: [status, deleted_at, delete_analytics]
+      # worker sets the sequence that the purge waits for, on a tenant that is deleting (the policies worker_purge_seq and worker_purge_seq_bound), and tenant_begin_delete clears it.
+      scoped: [status, deleted_at, delete_analytics, purge_seq]
       worker: [purge_seq]
   sessions:
     free: [last_seen_at, created_at, updated_at, ip, user_agent]
@@ -421,6 +421,10 @@ personal:
   domain_tests:
     qname: [hub, tenant]
     source_ip: [hub, tenant]
+  # The names a change of a filter mode would have changed in the tenant's own recent queries (P5 9): what a person's devices asked for. The tenant reads
+  # it and the worker that computed it writes and removes it; the table is UNLOGGED and removed an hour after it was made (review P5C-r1-6).
+  filter_preview_results:
+    result: [tenant, worker]
   clients:
     hostname: [tenant, worker]
     ip: [tenant, worker]
@@ -743,10 +747,6 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
     columns: [error, filter_id, from_mode, status, to_mode]
-  filter_preview_results:
-    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
-    no_personal: "the names a change of a filter mode would have changed in the tenant's own recent queries, the answer of the preview (P5 9); read by that tenant and written by the worker that computed it, UNLOGGED and removed an hour after it was made"
-    columns: [result]
   domain_tests:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the tenant's own client label, a closed state, the answers a resolver gave for the name the tenant typed and an error code; the name and the address it was asked from are the personal columns qname and source_ip"
@@ -1029,6 +1029,6 @@ all_rows:
   users:
     admin: "the Users page lists every tenant's users to the operators (GET /users, filtered by phone prefix, no log data), and the invite and recovery flows look a user up across tenants; the policy is admin_read"
   domain_tests:
-    hub: "the hub looks for the queued tests of every tenant and sends each to a node of the pair, and writes the result back (the policy hub_domain_tests); a test names a domain a person typed, so it is UNLOGGED and removed ten minutes after it was asked"
+    hub: "the hub looks for the queued tests of every tenant and sends each to a node of the pair, and writes the result back (the policies hub_domain_tests_read and hub_domain_tests_answer); a test names a domain a person typed, so it is UNLOGGED and removed ten minutes after it was asked"
   ip_claims:
     admin: "the claims page lists every claim of every tenant to the operators and releases or suspends one (admin_read); a claim is a cidr, and an overlap across tenants is what the console exists to show"

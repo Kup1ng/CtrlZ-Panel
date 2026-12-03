@@ -7,7 +7,7 @@
 # A role with no entry has no privilege on the table. Nothing is granted to PUBLIC.
 tables:
   tenants:
-    scoped: "S(id,status,plan_id,admin_hold) U(status,deleted_at,delete_analytics)"
+    scoped: "S(id,status,plan_id,admin_hold) U(status,deleted_at,delete_analytics,purge_seq)"
     tenant: "S(-admin_hold-plan_id-delete_analytics-purge_seq) U(home_countries,raw_retention_days,aggregate_retention_months,client_cleanup_days,ip_cleanup_days)"
     hub: "S(id,status,raw_retention_days,aggregate_retention_months)"
     compiler: "S(id,status,admin_hold,plan_id)"

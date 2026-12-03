@@ -3439,9 +3439,11 @@ mutants:
       - file: internal/store/catalogtest/checks.go
         old: |-
           AND pg_get_userbyid(c.relowner) <> r.rolname
+            AND (r.rolname::text || '/' || c.relname::text) <> ALL ($2::text[])
             AND has_table_privilege(r.oid, c.oid, 'DELETE')
         new: |-
           AND pg_get_userbyid(c.relowner) <> r.rolname AND r.rolcanlogin
+            AND (r.rolname::text || '/' || c.relname::text) <> ALL ($2::text[])
             AND has_table_privilege(r.oid, c.oid, 'DELETE')
     must_fail:
       - pkg: ./internal/store/catalogtest
@@ -6020,6 +6022,7 @@ mutants:
 
           import (
           	"context"
+          	"errors"
           	"net/netip"
         new: |-
           //go:build windows
@@ -6028,6 +6031,7 @@ mutants:
 
           import (
           	"context"
+          	"errors"
           	"net/netip"
     must_fail:
       - pkg: ./internal/lint

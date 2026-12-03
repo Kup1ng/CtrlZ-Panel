@@ -86,7 +86,7 @@ table tenant_audit_log INSERT (action, params, target, tenant_id, user_id)
 table tenant_audit_log SELECT (action, at, tenant_id, user_id)
 table tenant_entitlements SELECT
 table tenants SELECT (admin_hold, id, plan_id, status)
-table tenants UPDATE (delete_analytics, deleted_at, status)
+table tenants UPDATE (delete_analytics, deleted_at, purge_seq, status)
 table users SELECT (enforce_passkey, id, locale, must_reset, password_expires_at, password_hash, phone_e164, phone_verified_at, tenant_id, totp_enabled_at, totp_pending_at, totp_secret_ct)
 table users UPDATE (enforce_passkey, must_reset, password_changed_at, password_expires_at, password_hash, phone_e164, phone_verified_at, totp_enabled_at, totp_last_step, totp_pending_at, totp_secret_ct)
 table webauthn_config SELECT (rp_id)

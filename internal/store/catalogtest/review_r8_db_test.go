@@ -72,8 +72,10 @@ func TestInertTablePremiseIsReadFromTheGrants(t *testing.T) {
 		// the grants never judged the role that writes most.
 		{"a rename granted to the NOLOGIN definer owner", "ctrlz_auth can UPDATE admin_users.username",
 			[]string{"GRANT UPDATE (username) ON ctrlz.admin_users TO ctrlz_auth"}},
-		{"a tenant delete granted to the NOLOGIN definer owner", "ctrlz_auth can DELETE from tenants",
-			[]string{"GRANT DELETE ON ctrlz.tenants TO ctrlz_auth"}},
+		// ctrlz_auth holds DELETE on tenants by design (the purge, auth_purge), so that pair is exempt and the other NOLOGIN definer owner is the case here;
+		// the exemption is per table, so ctrlz_auth on admin_users below is still reported (review P5C-r1-1).
+		{"a tenant delete granted to the other NOLOGIN definer owner", "ctrlz_scoped can DELETE from tenants",
+			[]string{"GRANT DELETE ON ctrlz.tenants TO ctrlz_scoped"}},
 		{"an admin delete granted to the NOLOGIN definer owner", "ctrlz_auth can DELETE from admin_users",
 			[]string{"GRANT DELETE ON ctrlz.admin_users TO ctrlz_auth"}},
 		{"the backfill role", "ctrlz_backfill can UPDATE tenants.id",

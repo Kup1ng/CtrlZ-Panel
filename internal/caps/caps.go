@@ -322,5 +322,6 @@ func Bounds() []Bound {
 		{"maxCursorSec", "range of a decoded cursor value of the counters list (the last second of the year 9999); checked on the value in hand"},
 		{"maxChain", "certificates read from one PEM (certcheck): checked on the value in hand; nothing shared that racing actors could spend"},
 		{"maxFile", "length of one install file the installer reads (nodeadmin), checked on the file in hand; nothing shared that racing actors could spend"},
+		{"maxFeedbackContextBytes", "size of the context of one feedback report (POST /feedback, P5 8.2), checked on the value in hand before the insert; nothing is shared between requests that racing actors could spend (the reports of a day are bounded by the feedback rate class)"},
 	}
 }
