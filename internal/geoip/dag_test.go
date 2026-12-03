@@ -3,6 +3,7 @@ package geoip
 import (
 	"encoding/binary"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,6 +195,43 @@ func TestCheckCountsEmptyContainersAsValues(t *testing.T) {
 	}
 }
 
+// mmdbPtr is a two-byte pointer, for data offsets under 2048.
+func mmdbPtr(off int) []byte { return []byte{0x20 | byte(off>>8), byte(off)} }
+
+// mmdbMapHeader is the control bytes of a map of n entries, with the size forms of the format: in
+// the control byte under 29, one more byte up to 284, two more up to 65820.
+func mmdbMapHeader(n int) []byte {
+	switch {
+	case n < 29:
+		return []byte{byte(7<<5 | n)}
+	case n < 285:
+		return []byte{byte(7<<5 | 29), byte(n - 29)}
+	}
+	n -= 285
+	return []byte{byte(7<<5 | 30), byte(n >> 8), byte(n)}
+}
+
+// completeTreeDB is a valid-looking IPv6 file whose search tree is complete: len(leafOffsets) leaves
+// (a power of two), the i-th of them reaching the data record at leafOffsets[i], an offset into the
+// data section. A record that no leaf reaches makes Verify refuse the file, so every top-level
+// value of data must have a leaf.
+func completeTreeDB(data []byte, leafOffsets []int, epoch int64) []byte {
+	leaves := len(leafOffsets)
+	nodeCount := leaves - 1
+	var tree []byte
+	rec := func(v int) { tree = append(tree, byte(v>>16), byte(v>>8), byte(v)) }
+	for node := 0; node < nodeCount; node++ {
+		for _, child := range []int{2*node + 1, 2*node + 2} {
+			if child < nodeCount {
+				rec(child)
+			} else {
+				rec(nodeCount + 16 + leafOffsets[child-nodeCount])
+			}
+		}
+	}
+	return mmdbFileData(tree, data, nodeCount, epoch)
+}
+
 // sharedPointerDB is a valid-looking IPv6 file for the walk of G0-r3-1. Its data section holds an
 // empty map S, one shared map B of bigEntries entries (each key an inline string, each value a
 // pointer to S) and 2^depth-2 records A_i, each a map of one entry whose value is a pointer to B.
@@ -202,45 +240,27 @@ func TestCheckCountsEmptyContainersAsValues(t *testing.T) {
 // the records is the size of B times their number, from a file of a few hundred kilobytes, and the
 // refusal of B itself comes only at the end of the walk.
 func sharedPointerDB(depth, bigEntries int, epoch int64) []byte {
-	ptr := func(off int) []byte { return []byte{0x20 | byte(off>>8), byte(off)} } // a two-byte pointer, offsets under 2048
-	data := mmdbCtrl(7, 0)                                                        // S at offset 0
+	data := mmdbCtrl(7, 0) // S at offset 0
 	bOff := len(data)
-	n := bigEntries - 285 // the size of a map of 285 entries or more is 285 plus two bytes
-	data = append(data, byte(7<<5|30), byte(n>>8), byte(n))
+	data = append(data, mmdbMapHeader(bigEntries)...)
 	for i := 0; i < bigEntries; i++ {
 		data = append(data, mmdbStr(fmt.Sprintf("k%05d", i))...)
-		data = append(data, ptr(0)...)
+		data = append(data, mmdbPtr(0)...)
 	}
 	leaves := 1 << depth
 	aOff := len(data)
+	const aSize = 1 + 2 + 2
 	for i := 0; i < leaves-2; i++ {
 		data = append(data, mmdbCtrl(7, 1)...)
 		data = append(data, mmdbStr("a")...)
-		data = append(data, ptr(bOff)...)
+		data = append(data, mmdbPtr(bOff)...)
 	}
-	const aSize = 1 + 2 + 2
-	nodeCount := leaves - 1
-	var tree []byte
-	rec := func(v int) { tree = append(tree, byte(v>>16), byte(v>>8), byte(v)) }
-	leafOff := func(i int) int {
-		switch i {
-		case leaves - 2:
-			return 0
-		case leaves - 1:
-			return bOff
-		}
-		return aOff + i*aSize
+	offs := make([]int, leaves)
+	for i := range offs {
+		offs[i] = aOff + i*aSize
 	}
-	for node := 0; node < nodeCount; node++ {
-		for _, child := range []int{2*node + 1, 2*node + 2} {
-			if child < nodeCount {
-				rec(child)
-			} else {
-				rec(nodeCount + 16 + leafOff(child-nodeCount))
-			}
-		}
-	}
-	return mmdbFileData(tree, data, nodeCount, epoch)
+	offs[leaves-2], offs[leaves-1] = 0, bOff
+	return completeTreeDB(data, offs, epoch)
 }
 
 // Many small records that point at one large shared value are judged by their own 64 values, not
@@ -256,4 +276,141 @@ func TestCheckRefusesRecordsThatAllPointAtOneLargeSharedValueInTime(t *testing.T
 	var got error
 	within(t, 3*time.Second, func() { got = Check(r, KindCountry, CheckParams{}) })
 	wantReason(t, got, ReasonRecord)
+}
+
+// The total bound of G0-r1-3: records that each pass the 64 values of a record (B of 63 entries and
+// the one of the record itself) still cost the file their sum, and the walk, which runs before
+// Verify, refuses the file when that sum passes the budget. The file has 262142 records of 64 values,
+// about 16.8 million; the real budget accepts it, the 4 million one refuses it after a fraction of
+// a second, where a walk without a total bound and then Verify take about ten seconds on it.
+func TestCheckRefusesManyRecordsThatTogetherPassTheValueBudgetInTime(t *testing.T) {
+	b := sharedPointerDB(18, 63, time.Now().Add(-48*time.Hour).Unix())
+	r, err := maxminddb.OpenBytes(b)
+	if err != nil {
+		t.Fatalf("the hand made file does not open: %v", err)
+	}
+	var got error
+	within(t, 3*time.Second, func() { got = Check(r, KindCountry, CheckParams{valueBudget: 1 << 22}) })
+	wantReason(t, got, ReasonRecord)
+}
+
+// The same shape with the records few enough for the budget is accepted, so the refusal above is
+// the budget and not the shape, and Verify then runs on the file and agrees with it.
+func TestCheckAcceptsSharedPointerRecordsUnderTheValueBudget(t *testing.T) {
+	b := sharedPointerDB(10, 60, time.Now().Add(-48*time.Hour).Unix())
+	r, err := maxminddb.OpenBytes(b)
+	if err != nil {
+		t.Fatalf("the hand made file does not open: %v", err)
+	}
+	var got error
+	within(t, 5*time.Second, func() { got = Check(r, KindCountry, CheckParams{valueBudget: 1 << 20}) })
+	if got != nil {
+		t.Fatalf("refused: %v", got)
+	}
+}
+
+// The count of a record runs over its siblings: two maps of 40 entries each fit the 64 alone and
+// not together.
+func TestCheckCountsSiblingContainersTogether(t *testing.T) {
+	forty := func() mmdbtype.Map {
+		m := mmdbtype.Map{}
+		for i := 0; i < 40; i++ {
+			m[mmdbtype.String(fmt.Sprintf("k%02d", i))] = mmdbtype.String("v")
+		}
+		return m
+	}
+	one := dbSpec{typ: "DBIP-City-Lite", nets: []netRec{{"8.8.8.0/24", mmdbtype.Map{"a": forty()}}}}.bytes(t)
+	if err := checkBytes(t, one, KindCity, CheckParams{}); err != nil {
+		t.Fatalf("one map of 40 entries was refused: %v", err)
+	}
+	two := dbSpec{typ: "DBIP-City-Lite", nets: []netRec{{"8.8.8.0/24", mmdbtype.Map{"a": forty(), "b": forty()}}}}.bytes(t)
+	wantReason(t, checkBytes(t, two, KindCity, CheckParams{}), ReasonRecord)
+}
+
+// A string or a byte string of 256 bytes is a name that fits, one of 257 does not, even when it
+// is the one value that many records share.
+func TestCheckHoldsStringsAndBytesToTheSizeOfAName(t *testing.T) {
+	for _, c := range []struct {
+		n  int
+		ok bool
+	}{{256, true}, {257, false}} {
+		rec := mmdbtype.Map{"s": mmdbtype.String(strings.Repeat("a", c.n)), "b": mmdbtype.Bytes(make([]byte, c.n))}
+		b := dbSpec{typ: "DBIP-City-Lite", nets: []netRec{{"8.8.8.0/24", rec}}}.bytes(t)
+		err := checkBytes(t, b, KindCity, CheckParams{})
+		if c.ok && err != nil {
+			t.Errorf("%d bytes refused: %v", c.n, err)
+		}
+		if !c.ok {
+			wantReason(t, err, ReasonRecord)
+		}
+	}
+}
+
+// What a real City file holds and the generic fixtures do not: an array of maps (subdivisions), a
+// float pair (location), one map that two records and two places in a record share by pointer, and
+// the integer widths of an AS number. All of it must pass the cursor judge, so that a later change
+// to its successor handling cannot refuse every real file unseen.
+func TestCheckAcceptsTheShapesOfARealFile(t *testing.T) {
+	str := mmdbStr
+	// Offsets into the data section: the shared names map N, then three records.
+	data := append(mmdbMapHeader(1), str("en")...)
+	data = append(data, str("Dublin")...) // N at 0
+	f64 := func() []byte { return append(mmdbCtrl(3, 8), 0x40, 0x4a, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66) }
+	country := func() []byte { // names first, so an entry follows the pointer to a container
+		c := append(mmdbMapHeader(2), str("names")...)
+		c = append(c, mmdbPtr(0)...)
+		c = append(c, str("iso_code")...)
+		return append(c, str("IE")...)
+	}
+	r1 := append(mmdbMapHeader(2), str("country")...)
+	r1 = append(r1, country()...)
+	r1 = append(r1, str("registered_country")...)
+	r1 = append(r1, country()...)
+	r2 := append(mmdbMapHeader(3), str("subdivisions")...)
+	r2 = append(r2, mmdbCtrl(11, 2)...)
+	for i := 0; i < 2; i++ {
+		r2 = append(r2, mmdbMapHeader(2)...)
+		r2 = append(r2, str("names")...)
+		r2 = append(r2, mmdbPtr(0)...)
+		r2 = append(r2, str("iso_code")...)
+		r2 = append(r2, str("L")...)
+	}
+	r2 = append(r2, str("location")...)
+	r2 = append(r2, mmdbMapHeader(2)...)
+	r2 = append(r2, str("latitude")...)
+	r2 = append(r2, f64()...)
+	r2 = append(r2, str("longitude")...)
+	r2 = append(r2, f64()...)
+	r2 = append(r2, str("city")...)
+	r2 = append(r2, mmdbMapHeader(1)...)
+	r2 = append(r2, str("names")...)
+	r2 = append(r2, mmdbPtr(0)...)
+	offs := []int{0, len(data), len(data) + len(r1), 0} // N is reached by two leaves
+	data = append(data, r1...)
+	data = append(data, r2...)
+	b := completeTreeDB(data, offs, time.Now().Add(-48*time.Hour).Unix())
+	r, err := maxminddb.OpenBytes(b)
+	if err != nil {
+		t.Fatalf("the hand made file does not open: %v", err)
+	}
+	if err := Check(r, KindCountry, CheckParams{}); err != nil {
+		t.Fatalf("a real-shaped record was refused: %v", err)
+	}
+}
+
+// The AS number may be written as any unsigned width or as a positive int32.
+func TestCheckAcceptsEveryIntegerWidthOfAnASNumber(t *testing.T) {
+	for name, n := range map[string]mmdbtype.DataType{
+		"uint16": mmdbtype.Uint16(4242),
+		"uint32": mmdbtype.Uint32(15169),
+		"uint64": mmdbtype.Uint64(15169),
+		"int32":  mmdbtype.Int32(15169),
+	} {
+		b := dbSpec{typ: "DBIP-ASN-Lite", nets: []netRec{{"8.8.8.0/24", mmdbtype.Map{"autonomous_system_number": n}}}}.bytes(t)
+		if err := checkBytes(t, b, KindASN, CheckParams{}); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	b := dbSpec{typ: "DBIP-ASN-Lite", nets: []netRec{{"8.8.8.0/24", mmdbtype.Map{"autonomous_system_number": mmdbtype.Int32(-5)}}}}.bytes(t)
+	wantReason(t, checkBytes(t, b, KindASN, CheckParams{}), ReasonRecord)
 }

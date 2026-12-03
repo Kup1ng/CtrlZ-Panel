@@ -57,6 +57,16 @@ const (
 	// maxDataOffset is the largest data offset the walk remembers, the cap of a file (256 MiB).
 	// The set of seen records is one bit per byte of it, 32 MiB at most.
 	maxDataOffset = maxFileSize
+	// maxTotalValues is the work the walk allows a whole file: the sum, over its distinct records,
+	// of one plus the values each holds with every pointer followed (G0-r1-3). The 64 of a record
+	// bound one record, and nothing bounded the file: millions of small records that each point at
+	// one 63-value map pass the 64 and cost the importer about twenty minutes, in the walk and again
+	// in Verify, whose generic decode expands the same total. The figure is 2^27, about 134 million:
+	// an estimate of seven times the expanded size of a DB-IP City Lite file (some 600 thousand
+	// distinct records of some 30 values), not a measurement of one, so the importer's first real
+	// run confirms it (10.1). At the walk's measured nine million values a second, a file that
+	// spends all of it costs about fifteen seconds here and a minute in Verify.
+	maxTotalValues = 1 << 27
 )
 
 // CheckParams are what a candidate is compared with.
@@ -65,13 +75,17 @@ type CheckParams struct {
 	ActiveEpoch uint
 	// Now is the clock of the check; the zero value reads the application clock.
 	Now time.Time
+	// valueBudget replaces maxTotalValues; a test sets a small one so that a file which exhausts it
+	// stays small enough to build in a unit test. Zero means the real bound.
+	valueBudget uint64
 }
 
 // Check runs the checks of 10.1 that need only the file itself and its predecessor's epoch, in
 // the order of their cost: DatabaseType begins with "DBIP-" and has the kind, IPVersion 6,
 // BuildEpoch newer than the active one and not in the future, a walk over every distinct record
 // (it stops at the first that fails: at most 64 values, a country code, if any, of two ASCII capital
-// letters, names of valid UTF-8 of at most 256 bytes, an AS number in range), and then Verify.
+// letters, names of valid UTF-8 of at most 256 bytes, an AS number in range, and at most
+// maxTotalValues values over all of them), and then Verify.
 // A panic in the library on a hostile file is a refusal, not a crash. The node count, the known
 // addresses and the IR coverage of 10.1 compare against other files and tables, and are the importer's
 // (CheckNodeCount is the first of them).
@@ -120,7 +134,9 @@ func check(r *maxminddb.Reader, k Kind, p CheckParams) error {
 	// (G0-r3-1). The walk judges a record by its own 64 values, pointers followed, so when it has
 	// passed, what Verify decodes is small. A file that Verify would refuse for its search tree
 	// is safe to walk: the iterator stops at 128 bits of depth and the yields are counted.
-	if err := walkRecords(r, k); err != nil {
+	// The walk also counts the values it judges over all records, which bounds Verify too, since
+	// Verify's generic decode expands the same total (G0-r1-3).
+	if err := walkRecords(r, k, p.valueBudget); err != nil {
 		return err
 	}
 	if err := r.Verify(); err != nil {
@@ -165,7 +181,7 @@ func OpenChecked(dir, name string, k Kind, p CheckParams) (*Mapped, error) {
 
 // walkRecords judges each distinct record of the file once, in place (recordJudge), so that the work
 // of one record is at most 64 steps whatever it points at, and the work of the walk is that times
-// the number of yields below.
+// the number of yields below. Their sum is bounded as well, by the budget (maxTotalValues).
 //
 // The walk is bounded in time by counting what the iterator yields. Verify accepts a node that two
 // parents share (it rejects only a cycle) and the iterator follows every path, so a file of 100
@@ -176,8 +192,12 @@ func OpenChecked(dir, name string, k Kind, p CheckParams) (*Mapped, error) {
 // walk stops at the limit. A real file reaches its IPv4 subtree once more for each alias
 // (::ffff:0:0/96 and 2002::/16), so the limit is four times the leaf count of a tree without
 // sharing, and not that count.
-func walkRecords(r *maxminddb.Reader, k Kind) error {
+func walkRecords(r *maxminddb.Reader, k Kind, budget uint64) error {
+	if budget == 0 {
+		budget = maxTotalValues
+	}
 	var seen bitset
+	var spent uint64
 	limit := 4 * (uint64(r.Metadata.NodeCount) + 1)
 	var leaves uint64
 	for res := range r.Networks(maxminddb.IncludeNetworksWithoutData(), maxminddb.IncludeAliasedNetworks()) {
@@ -199,7 +219,14 @@ func walkRecords(r *maxminddb.Reader, k Kind) error {
 			continue
 		}
 		seen.add(off)
-		if res.Decode(&recordJudge{kind: k}) != nil {
+		j := &recordJudge{kind: k}
+		if res.Decode(j) != nil {
+			return refuse(k, ReasonRecord)
+		}
+		// One plus the values, so that a record of no value is not free either. A record adds at
+		// most 65 and the walk stops at the budget, so the sum cannot overflow.
+		spent += 1 + uint64(j.values)
+		if spent > budget {
 			return refuse(k, ReasonRecord)
 		}
 	}
