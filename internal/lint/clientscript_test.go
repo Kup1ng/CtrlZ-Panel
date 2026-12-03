@@ -122,7 +122,7 @@ func (b *clBox) okDoH() {
 // dohProxy puts a stand-in dnscrypt-proxy on the PATH.
 func (b *clBox) dohProxy() {
 	b.t.Helper()
-	if err := os.WriteFile(filepath.Join(b.bin, "dnscrypt-proxy"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(b.bin, "dnscrypt-proxy"), []byte("#!/bin/sh\necho 2.1.5\n"), 0o755); err != nil {
 		b.t.Fatal(err)
 	}
 }
@@ -133,7 +133,9 @@ func (b *clBox) path(rel string) string { return filepath.Join(b.root, filepath.
 func (b *clBox) run(code string, args ...string) (string, int) {
 	b.t.Helper()
 	script := filepath.ToSlash(filepath.Join(repoRoot(b.t), "scripts", "client", "ctrlz-linux.sh"))
-	cmd := exec.Command(b.sh, append([]string{script}, args...)...)
+	// The program is the host shell, found with LookPath: dockerexec_test.go lists this file in execFromVariable.
+	sh := b.sh
+	cmd := exec.Command(sh, append([]string{script}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"CTRLZ_LINUX_ROOT="+filepath.ToSlash(b.root),
 		"PATH="+filepath.ToSlash(b.bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -629,8 +631,17 @@ func TestClientScriptDoHWritesTwoAddressStampsInARootOnlyConfigurationAndAUnit(t
 		}
 	}
 	unit := b.read("etc/systemd/system/ctrlz-doh.service")
-	if !strings.Contains(unit, "LoadCredential=ctrlz-doh.toml:/etc/ctrlz/ctrlz-doh.toml") || !strings.Contains(unit, "-config %d/ctrlz-doh.toml") ||
-		strings.Contains(unit, clToken) {
+	// The credentials directory comes from the environment of a shell, not from the %d specifier of newer systemd
+	// (O12-r1-2); "$$" is how a unit file spells one dollar sign, so the shell sees $CREDENTIALS_DIRECTORY.
+	execLine := ""
+	for _, l := range strings.Split(unit, "\n") {
+		if strings.HasPrefix(l, "ExecStart=") {
+			execLine = l
+		}
+	}
+	if !strings.Contains(unit, "\nLoadCredential=ctrlz-doh.toml:"+filepath.ToSlash(b.path("etc/ctrlz/ctrlz-doh.toml"))+"\n") ||
+		!strings.HasPrefix(execLine, "ExecStart=/bin/sh -c 'exec ") || !strings.HasSuffix(execLine, ` -config "$$CREDENTIALS_DIRECTORY/ctrlz-doh.toml"'`) ||
+		strings.Contains(execLine, "%") || strings.Contains(unit, clToken) {
 		t.Errorf("unit:\n%s", unit)
 	}
 	dropin := b.read("etc/systemd/resolved.conf.d/90-ctrlz.conf")
@@ -678,7 +689,8 @@ func TestClientScriptDoHNeedsItsPathAndTheDistributionsProxy(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := b.files()
-	if exec.Command(b.sh, "-c", "command -v dnscrypt-proxy").Run() == nil {
+	sh := b.sh
+	if exec.Command(sh, "-c", "command -v dnscrypt-proxy").Run() == nil {
 		t.Skip("a dnscrypt-proxy is installed here")
 	}
 	out, rc := b.run(clCode(clDoHJSON()), "install", "--doh")
@@ -717,6 +729,11 @@ type clCAOpts struct {
 	extraPermit []string
 	notCA       bool
 	extraExcl   bool
+	noEmailExcl bool
+	noURIExcl   bool
+	// eku overrides the extended key usage (serverAuth only by default); noEKU leaves it out.
+	eku   []x509.ExtKeyUsage
+	noEKU bool
 }
 
 func clZoneCA(t *testing.T, o clCAOpts) (certPEM string, der []byte) {
@@ -734,11 +751,17 @@ func clZoneCA(t *testing.T, o clCAOpts) (certPEM string, der []byte) {
 		NotBefore:             time.Now().Add(-time.Hour),
 		NotAfter:              time.Now().Add(24 * time.Hour),
 		KeyUsage:              x509.KeyUsageCertSign,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 		IsCA:                  !o.notCA,
 		MaxPathLen:            o.pathLen,
 		MaxPathLenZero:        o.pathLen == 0,
+	}
+	switch {
+	case o.noEKU:
+	case o.eku != nil:
+		tpl.ExtKeyUsage = o.eku
+	default:
+		tpl.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
 	}
 	if !o.noConstrain {
 		for _, z := range o.zones {
@@ -753,8 +776,12 @@ func clZoneCA(t *testing.T, o clCAOpts) (certPEM string, der []byte) {
 			}
 		}
 		// What the hub writes: an empty constraint excludes every e-mail address and URI.
-		tpl.ExcludedEmailAddresses = []string{""}
-		tpl.ExcludedURIDomains = []string{""}
+		if !o.noEmailExcl {
+			tpl.ExcludedEmailAddresses = []string{""}
+		}
+		if !o.noURIExcl {
+			tpl.ExcludedURIDomains = []string{""}
+		}
 		if o.extraExcl {
 			tpl.ExcludedDNSDomains = []string{"evil.example"}
 		}
@@ -851,15 +878,21 @@ func TestClientScriptRefusesACAThatCouldSignOutsideTheZone(t *testing.T) {
 	second, _ := clZoneCA(t, clCAOpts{pathLen: 0})
 	cases := map[string]string{}
 	for name, o := range map[string]clCAOpts{
-		"no name constraints":         {pathLen: 0, noConstrain: true},
-		"constraints not critical":    {pathLen: 0, notCritical: true},
-		"another zone":                {pathLen: 0, zones: []string{"dns.other.ir"}},
-		"one name more":               {pathLen: 0, extraPermit: []string{"example.com"}},
-		"no IP exclusion":             {pathLen: 0, noIPExclude: true},
-		"an exclusion we do not know": {pathLen: 0, extraExcl: true},
-		"pathlen 1":                   {pathLen: 1},
-		"no pathlen":                  {pathLen: -1},
-		"not a CA":                    {pathLen: -1, notCA: true},
+		"no name constraints":          {pathLen: 0, noConstrain: true},
+		"constraints not critical":     {pathLen: 0, notCritical: true},
+		"another zone":                 {pathLen: 0, zones: []string{"dns.other.ir"}},
+		"one name more":                {pathLen: 0, extraPermit: []string{"example.com"}},
+		"no IP exclusion":              {pathLen: 0, noIPExclude: true},
+		"an exclusion we do not know":  {pathLen: 0, extraExcl: true},
+		"no e-mail exclusion":          {pathLen: 0, noEmailExcl: true},
+		"no URI exclusion":             {pathLen: 0, noURIExcl: true},
+		"no extended key usage":        {pathLen: 0, noEKU: true},
+		"client auth only":             {pathLen: 0, eku: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}},
+		"server and e-mail protection": {pathLen: 0, eku: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageEmailProtection}},
+		"any extended key usage":       {pathLen: 0, eku: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}},
+		"pathlen 1":                    {pathLen: 1},
+		"no pathlen":                   {pathLen: -1},
+		"not a CA":                     {pathLen: -1, notCA: true},
 	} {
 		p, _ := clZoneCA(t, o)
 		cases[name] = p
@@ -990,7 +1023,8 @@ func TestClientScriptNeverWeakensStrictTLS(t *testing.T) {
 func TestClientScriptParsesWithShAndRunsNothingAtTop(t *testing.T) {
 	b := newClBox(t)
 	script := filepath.ToSlash(filepath.Join(repoRoot(t), "scripts", "client", "ctrlz-linux.sh"))
-	if out, err := exec.Command(b.sh, "-n", script).CombinedOutput(); err != nil {
+	sh := b.sh
+	if out, err := exec.Command(sh, "-n", script).CombinedOutput(); err != nil {
 		t.Fatalf("sh -n: %v\n%s", err, out)
 	}
 	src, _ := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "client", "ctrlz-linux.sh"))
@@ -1001,5 +1035,290 @@ func TestClientScriptParsesWithShAndRunsNothingAtTop(t *testing.T) {
 	bashism := regexp.MustCompile(`(?m)^\s*(local|declare|typeset|source)\s|\[\[ |<<<|echo -e|\$\{!|pipefail`)
 	if m := bashism.FindString(string(src)); m != "" {
 		t.Errorf("a bashism: %q", m)
+	}
+}
+
+// ---- review round 1 of O12 ----
+
+// stubCmd puts a stand-in command on the PATH that only records that it was called.
+func (b *clBox) stubCmd(name string) {
+	b.t.Helper()
+	body := "#!/bin/sh\necho \"" + name + " $*\" >> '" + filepath.ToSlash(b.stub) + "/calls.log'\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(b.bin, name), []byte(body), 0o755); err != nil {
+		b.t.Fatal(err)
+	}
+}
+
+func (b *clBox) exists(rel string) bool {
+	_, err := os.Lstat(b.path(rel))
+	return err == nil
+}
+
+// O12-r1-3: every spelling of the loopback and unspecified addresses is refused by value, IPv4 link-local is refused,
+// and an IPv6 address is kept in the form resolvectl prints, so the verification can find it.
+func TestClientScriptRefusesEverySpellingOfAnAddressNoResolverHasAndWritesTheCanonicalForm(t *testing.T) {
+	for name, addr := range map[string]string{
+		"expanded loopback":        "0:0:0:0:0:0:0:1",
+		"short loopback":           "0::1",
+		"padded loopback":          "0000:0000:0000:0000:0000:0000:0000:0001",
+		"loopback with a zero run": "::0001",
+		"unspecified with a zero":  "::0",
+		"expanded unspecified":     "0:0:0:0:0:0:0:0",
+		"zero then double colon":   "0:0::",
+		"IPv4 link-local":          "169.254.10.1",
+		"IPv4 link-local low":      "169.254.0.0",
+		"padded link-local v6":     "fe80:0:0:0:0:0:0:1",
+		"link-local v6 top of /10": "febf::1",
+		"multicast v6":             "ff02::1",
+	} {
+		// Both fields go through the same function; a sh run costs seconds on Windows, so the primary only gets the IPv4 case.
+		fields := []struct{ label, old string }{{"fallback", clFallback}}
+		if strings.HasPrefix(addr, "169.") {
+			fields = append(fields, struct{ label, old string }{"primary", clPrimary})
+		}
+		for _, field := range fields {
+			t.Run(name+" as "+field.label, func(t *testing.T) {
+				b := newClBox(t)
+				before := b.files()
+				out, rc := b.run(clCode(strings.Replace(clJSON(""), field.old, addr, 1)), "install", "--dry-run")
+				if rc == 0 {
+					t.Fatalf("accepted:\n%s", out)
+				}
+				if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+					t.Errorf("a refused code left %v", after)
+				}
+			})
+		}
+	}
+	// Spellings of an ordinary address: written the way inet_ntop prints them (RFC 5952 for the zero run: the first of the
+	// longest, at least two groups).
+	for in, want := range map[string]string{
+		"2001:0db8:0:0:0:0:0:2":     "2001:db8::2",
+		"2001:DB8::2":               "2001:db8::2",
+		"2001:db8:0:0:1:0:0:2":      "2001:db8::1:0:0:2",
+		"2001:db8:0:1:0:0:0:2":      "2001:db8:0:1::2",
+		"1:0:2:3:4:5:6:7":           "1:0:2:3:4:5:6:7",
+		"1:2:3:4:5:6:7:0":           "1:2:3:4:5:6:7:0",
+		"1:0:0:0:0:0:0:0":           "1::",
+		"0:0:0:0:0:0:0:2":           "::2",
+		"2001:db8::":                "2001:db8::",
+		"2001:0:0:0:0:0:0:0":        "2001::",
+		"fe7f:0:0:0:0:0:0:1":        "fe7f::1",
+		"2001:db8:1:2:3:4:5:6":      "2001:db8:1:2:3:4:5:6",
+		"0001:0002:0003::0000:0005": "1:2:3::5",
+	} {
+		b := newClBox(t)
+		out, rc := b.run(clCode(strings.Replace(clJSON(""), clFallback, in, 1)), "install", "--dry-run")
+		if rc != 0 {
+			t.Errorf("%s refused (%d):\n%s", in, rc, out)
+			continue
+		}
+		if !strings.Contains(out, "fallback "+want+"\n") && !strings.Contains(out, "fallback "+want+" ") {
+			t.Errorf("%s: want fallback %s in\n%s", in, want, out)
+		}
+		if strings.Contains(out, "DNS=") && !strings.Contains(out, clFallback) && !strings.Contains(out, want+"#"+clHost) {
+			t.Errorf("%s: the drop-in does not hold %s:\n%s", in, want, out)
+		}
+	}
+}
+
+// O12-r1-1: a CA that leaves e-mail addresses or URIs unconstrained, or that is valid for more than TLS servers, would be
+// trusted system-wide for them; the three cases are in TestClientScriptRefusesACAThatCouldSignOutsideTheZone, and this
+// one pins that the CA our hub writes (all four exclusions, serverAuth only) is still accepted.
+func TestClientScriptAcceptsTheCAOurHubWrites(t *testing.T) {
+	clNeedOpenSSL(t)
+	b := newClBox(t)
+	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
+	if out, rc := b.run(clCode(clCAJSON(t, "", caPEM)), "install", "--trust-ca", "--dry-run"); rc != 0 {
+		t.Fatalf("the hub's own CA (%d):\n%s", rc, out)
+	}
+}
+
+// O12-r1-4: a second install without --link-stub is refused when the first one linked resolv.conf, because the undo that
+// comes first would put the old file back and the install would link it again unasked.
+func TestClientScriptSecondInstallDoesNotRelinkResolvConfUnasked(t *testing.T) {
+	b := newClBox(t)
+	p := b.path("etc/resolv.conf")
+	_ = os.Remove(p)
+	const old = "nameserver 9.9.9.9\n"
+	if err := os.WriteFile(p, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, rc := b.run(clCode(clJSON("")), "install", "--link-stub"); rc != 0 {
+		t.Fatalf("first: %d\n%s", rc, out)
+	}
+	filesAfterFirst := b.files()
+	out, rc := b.run(clCode(clJSON("")), "install")
+	if rc == 0 || !strings.Contains(out, "--link-stub") {
+		t.Fatalf("second without --link-stub (%d), want a refusal naming it:\n%s", rc, out)
+	}
+	if after := b.files(); strings.Join(after, ",") != strings.Join(filesAfterFirst, ",") {
+		t.Errorf("the refusal changed %v to %v", filesAfterFirst, after)
+	}
+	if target, err := os.Readlink(p); err != nil || !strings.HasSuffix(target, "stub-resolv.conf") {
+		t.Errorf("the first install is not intact: %q, %v", target, err)
+	}
+	// With the option it goes through, and the old file still comes back at the end.
+	if out, rc := b.run(clCode(clJSON("")), "install", "--link-stub"); rc != 0 {
+		t.Fatalf("second with --link-stub: %d\n%s", rc, out)
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	if got, err := os.ReadFile(p); err != nil || string(got) != old {
+		t.Errorf("resolv.conf is %q, %v; want the old file", got, err)
+	}
+}
+
+// O12-r1-5: the CA goes to the directory the distribution's tool reads, and a system with none is refused with a message.
+func TestClientScriptPutsTheCAWhereTheDistributionsToolReadsIt(t *testing.T) {
+	clNeedOpenSSL(t)
+	if _, err := exec.LookPath("update-ca-certificates"); err == nil {
+		t.Skip("a real update-ca-certificates is on the PATH here")
+	}
+	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
+	code := clCode(clCAJSON(t, "", caPEM))
+	cases := []struct {
+		name, tool string
+		dirs       []string
+		dest       string // "" means refused
+	}{
+		{"SUSE", "update-ca-certificates", []string{"etc/pki/trust/anchors"}, "etc/pki/trust/anchors/ctrlz-zone-ca.crt"},
+		{"Debian", "update-ca-certificates", nil, "usr/local/share/ca-certificates/ctrlz-zone-ca.crt"},
+		{"Red Hat", "update-ca-trust", []string{"etc/pki/ca-trust/source/anchors"}, "etc/pki/ca-trust/source/anchors/ctrlz-zone-ca.pem"},
+		{"Arch", "update-ca-trust", []string{"etc/ca-certificates/trust-source/anchors"}, "etc/ca-certificates/trust-source/anchors/ctrlz-zone-ca.crt"},
+		{"a family we do not know", "update-ca-trust", nil, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newClBox(t)
+			if tc.tool != "update-ca-certificates" {
+				_ = os.Remove(filepath.Join(b.bin, "update-ca-certificates"))
+				b.stubCmd(tc.tool)
+			}
+			for _, d := range tc.dirs {
+				if err := os.MkdirAll(b.path(d), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := b.files()
+			out, rc := b.run(code, "install", "--trust-ca")
+			if tc.dest == "" {
+				if rc == 0 || !strings.Contains(out, "not supported here") {
+					t.Fatalf("exit %d, want a refusal saying so:\n%s", rc, out)
+				}
+				if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+					t.Errorf("a refusal left %v", after)
+				}
+				return
+			}
+			if rc != 0 {
+				t.Fatalf("exit %d\n%s", rc, out)
+			}
+			if got := b.read(tc.dest); got != caPEM {
+				t.Errorf("the certificate in %s differs", tc.dest)
+			}
+			if out, rc := b.run("", "uninstall"); rc != 0 {
+				t.Fatalf("uninstall %d\n%s", rc, out)
+			}
+			if b.exists(tc.dest) {
+				t.Errorf("%s was left", tc.dest)
+			}
+		})
+	}
+}
+
+// O12-r1-6: a directory that existed keeps its mode, and the levels this run creates are all removed again.
+func TestClientScriptTouchesNoDirectoryItDidNotCreate(t *testing.T) {
+	clNeedOpenSSL(t)
+	b := newClBox(t)
+	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
+	existing := b.path("usr/local/share/ca-certificates")
+	if err := os.MkdirAll(existing, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(existing, 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if out, rc := b.run(clCode(clCAJSON(t, "", caPEM)), "install", "--trust-ca"); rc != 0 {
+		t.Fatalf("exit %d\n%s", rc, out)
+	}
+	if runtime.GOOS != "windows" {
+		if st, err := os.Stat(existing); err != nil || st.Mode().Perm() != 0o775 {
+			t.Errorf("an existing directory changed its mode: %v, %v", st, err)
+		}
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	if _, err := os.Stat(existing); err != nil {
+		t.Errorf("a directory that existed was removed: %v", err)
+	}
+	// A path whose parents do not exist: every level made is recorded and removed (mkdir -p left them behind).
+	b2 := newClBox(t)
+	if out, rc := b2.run(clCode(clCAJSON(t, "", caPEM)), "install", "--trust-ca"); rc != 0 {
+		t.Fatalf("exit %d\n%s", rc, out)
+	}
+	if out, rc := b2.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	for _, d := range []string{"usr", "var/lib/ctrlz-linux", "etc/systemd"} {
+		if b2.exists(d) {
+			t.Errorf("%s was left after uninstall", d)
+		}
+	}
+}
+
+// O12-r1-2: the DoH configuration uses a key of dnscrypt-proxy 2.1, so an older one is refused before any file is written.
+func TestClientScriptDoHNeedsDnscryptProxy21(t *testing.T) {
+	for ver, wantRefused := range map[string]bool{"2.0.45": true, "1.9.4": true, "2.1.0": false, "3.0.0": false} {
+		t.Run(ver, func(t *testing.T) {
+			b := newClBox(t)
+			b.okDoH()
+			if err := os.WriteFile(filepath.Join(b.bin, "dnscrypt-proxy"), []byte("#!/bin/sh\necho "+ver+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			before := b.files()
+			out, rc := b.run(clCode(clDoHJSON()), "install", "--doh")
+			if wantRefused {
+				if rc == 0 || !strings.Contains(out, "too old") {
+					t.Fatalf("exit %d, want a refusal naming the age:\n%s", rc, out)
+				}
+				if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+					t.Errorf("a refusal left %v", after)
+				}
+				return
+			}
+			if rc != 0 {
+				t.Fatalf("exit %d\n%s", rc, out)
+			}
+		})
+	}
+}
+
+// O12-r1-7: a renderer that fails writes nothing, not a partial configuration.
+func TestClientScriptDoHWritesNoPartialConfigurationWhenTheRendererFails(t *testing.T) {
+	b := newClBox(t)
+	b.dohProxy()
+	b.okDoH()
+	real, err := exec.LookPath("base64")
+	if err != nil {
+		t.Skip("no base64 here")
+	}
+	// base64 decodes the setup code (-d) and fails on everything else, which is the encoding of a stamp.
+	body := "#!/bin/sh\ncase \"$1\" in -d) exec '" + filepath.ToSlash(real) + "' \"$@\" ;; esac\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(b.bin, "base64"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := b.files()
+	out, rc := b.run(clCode(clDoHJSON()), "install", "--doh")
+	if rc == 0 || !strings.Contains(out, "cannot render") {
+		t.Fatalf("exit %d, want a refusal naming the rendering:\n%s", rc, out)
+	}
+	if after := b.files(); strings.Join(after, ",") != strings.Join(before, ",") {
+		t.Errorf("a failed rendering left %v", after)
+	}
+	if b.exists("etc/ctrlz") {
+		t.Error("the configuration directory was made before the configuration was known good")
 	}
 }

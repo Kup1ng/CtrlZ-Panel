@@ -121,8 +121,9 @@ valid_ip4() {
   for vi_o in "$@"; do
     case $vi_o in 0 | [1-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5]) ;; *) return 1 ;; esac
   done
-  # Not an address a resolver can have: this host, loopback, multicast and the reserved top.
-  case $vi_addr in 0.* | 127.* | 22[4-9].* | 2[3-5][0-9].*) return 1 ;; esac
+  # Not an address a resolver can have: this host, loopback, link-local, multicast and the reserved top.
+  case $vi_addr in 0.* | 127.* | 169.254.* | 22[4-9].* | 2[3-5][0-9].*) return 1 ;; esac
+  IPC=$vi_addr
   return 0
 }
 
@@ -161,9 +162,81 @@ valid_ip6() {
       [ "$vx_n" -eq 8 ] || return 1
       ;;
   esac
-  # Unspecified, loopback, link-local (it needs a scope) and multicast are not resolver addresses.
-  case $1 in ::1 | :: | fe[89ab]* | ff*) return 1 ;; esac
-  return 0
+  canon_ip6 "$1"
+}
+
+# Sets IPC to the text of the valid IPv6 address $1 as inet_ntop (and so resolvectl) prints it: groups without leading
+# zeros, the longest run of two or more zero groups (the first of equals) as "::". Verify compares against that text,
+# so a hand-made 2001:0db8::1 would pass the checks and then fail the verification; and every spelling of the unspecified
+# and loopback addresses is found by value, not by text. Fails for an address that is not a resolver address.
+canon_ip6() {
+  c6_a=$1
+  case $c6_a in
+    *::*)
+      c6_l=${c6_a%%::*}
+      c6_r=${c6_a#*::}
+      ;;
+    *)
+      c6_l=$c6_a
+      c6_r=""
+      ;;
+  esac
+  c6_nl=$(count_groups "$c6_l")
+  c6_nr=$(count_groups "$c6_r")
+  c6_vals=""
+  c6_ifs=$IFS
+  IFS=:
+  set -f
+  for c6_g in $c6_l; do c6_vals="$c6_vals $((0x$c6_g))"; done
+  c6_z=$((8 - c6_nl - c6_nr))
+  while [ "$c6_z" -gt 0 ]; do
+    c6_vals="$c6_vals 0"
+    c6_z=$((c6_z - 1))
+  done
+  for c6_g in $c6_r; do c6_vals="$c6_vals $((0x$c6_g))"; done
+  set +f
+  IFS=$c6_ifs
+  # shellcheck disable=SC2086
+  set -- $c6_vals
+  [ "$#" -eq 8 ] || return 1
+  # Unspecified, loopback, link-local (fe80::/10, it needs a scope) and multicast (ff00::/8).
+  c6_first=$1
+  if [ $((c6_first & 65472)) -eq 65152 ] || [ $((c6_first & 65280)) -eq 65280 ]; then return 1; fi
+  c6_sum=0
+  for c6_x in "$@"; do c6_sum=$((c6_sum + c6_x)); done
+  [ "$c6_sum" -ne 0 ] || return 1
+  if [ "$c6_sum" -eq 1 ] && [ "$8" -eq 1 ]; then return 1; fi
+  c6_i=0 c6_bs=-1 c6_bl=0 c6_cs=-1 c6_cl=0
+  for c6_x in "$@"; do
+    if [ "$c6_x" -eq 0 ]; then
+      if [ "$c6_cs" -lt 0 ]; then
+        c6_cs=$c6_i
+        c6_cl=0
+      fi
+      c6_cl=$((c6_cl + 1))
+      if [ "$c6_cl" -gt "$c6_bl" ]; then
+        c6_bs=$c6_cs
+        c6_bl=$c6_cl
+      fi
+    else
+      c6_cs=-1
+    fi
+    c6_i=$((c6_i + 1))
+  done
+  [ "$c6_bl" -ge 2 ] || c6_bs=-1
+  c6_out=""
+  c6_i=0
+  for c6_x in "$@"; do
+    if [ "$c6_bs" -ge 0 ] && [ "$c6_i" -ge "$c6_bs" ] && [ "$c6_i" -lt $((c6_bs + c6_bl)) ]; then
+      if [ "$c6_i" -eq "$c6_bs" ]; then c6_out="$c6_out:"; fi
+    else
+      if [ "$c6_i" -ne 0 ]; then c6_out="$c6_out:"; fi
+      c6_out="$c6_out$(printf '%x' "$c6_x")"
+    fi
+    c6_i=$((c6_i + 1))
+  done
+  if [ "$c6_bs" -ge 0 ] && [ $((c6_bs + c6_bl)) -eq 8 ]; then c6_out="$c6_out:"; fi
+  IPC=$c6_out
 }
 
 valid_ip() {
@@ -216,6 +289,7 @@ decode_code() {
 jstr() { printf '%s' "$DOC" | sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'; }
 
 V_HOST="" V_PRIMARY="" V_FALLBACK="" V_DOH="" V_CA="" V_PREV="" V_ZONE=""
+IPC=""
 
 # Reads $DOC, the decoded JSON, into the V_ variables. Every refusal names the field and never shows its value.
 parse_code() {
@@ -253,7 +327,9 @@ parse_code() {
   V_ZONE=${V_HOST#*.}
   valid_zone "$V_ZONE" || { warn "the setup code has a host outside a dns. zone"; return 2; }
   valid_ip "$V_PRIMARY" || { warn "the setup code has a bad primary address"; return 2; }
+  V_PRIMARY=$IPC
   valid_ip "$V_FALLBACK" || { warn "the setup code has a bad fallback address"; return 2; }
+  V_FALLBACK=$IPC
   if [ -n "$V_PREV" ]; then
     valid_zone "$V_PREV" || { warn "the setup code has a bad prev_zone"; return 2; }
   fi
@@ -293,14 +369,16 @@ check_ca() {
   # One more pass in a form openssl rewrites, so the file that goes to the store is what was checked.
   openssl x509 -in "$CA_FILE" -noout >/dev/null 2>&1 || die "ca_pem is not a certificate"
   openssl x509 -in "$CA_FILE" -noout -checkend 0 >/dev/null 2>&1 || die "the CA certificate has expired"
-  cc_ext=$(openssl x509 -in "$CA_FILE" -noout -ext basicConstraints,nameConstraints 2>/dev/null) ||
+  cc_ext=$(openssl x509 -in "$CA_FILE" -noout -ext basicConstraints,nameConstraints,extendedKeyUsage 2>/dev/null) ||
     die "openssl 1.1.1 or newer is needed to check the CA certificate"
   cc_rep=$(printf '%s\n' "$cc_ext" | awk '
     function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
     /^[ \t]*X509v3 Basic Constraints:/ { sec = "bc"; next }
     /^[ \t]*X509v3 Name Constraints:/ { sec = "nc"; side = ""; if ($0 ~ /critical/) print "NCCRIT"; next }
+    /^[ \t]*X509v3 Extended Key Usage:/ { sec = "eku"; next }
     /^[ \t]*X509v3 / { sec = ""; next }
     sec == "bc" { print "BC " trim($0); next }
+    sec == "eku" { print "EKU " trim($0); next }
     sec == "nc" {
       t = trim($0)
       if (t == "Permitted:") side = "P"
@@ -318,24 +396,43 @@ check_ca() {
   cc_have=$(printf '%s\n' "$cc_rep" | sed -n 's/^P DNS://p' | sort)
   [ -z "$(printf '%s\n' "$cc_rep" | grep '^P ' | grep -v '^P DNS:')" ] || die "the CA certificate permits more than the zone"
   [ "$cc_want" = "$cc_have" ] || die "the CA certificate does not permit exactly the zone of this setup code"
-  # Excluded: all of IPv4 and IPv6; an empty e-mail and URI exclusion is what our hub writes, nothing else is allowed.
+  # Excluded: all of IPv4 and IPv6, every e-mail address and every URI (an empty constraint), nothing else. By RFC 5280 a name
+  # type with no permitted subtree is unconstrained, so a CA that lacks the last two could sign S/MIME and URI identities
+  # for anybody once it is in the system store; our hub always writes both (hubpki/zone.go).
   cc_ex=$(printf '%s\n' "$cc_rep" | sed -n 's/^E //p')
   printf '%s\n' "$cc_ex" | grep -qx 'IP:0.0.0.0/0.0.0.0' || die "the CA certificate does not exclude all of IPv4"
   printf '%s\n' "$cc_ex" | grep -qx 'IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0' || die "the CA certificate does not exclude all of IPv6"
+  printf '%s\n' "$cc_ex" | grep -qx 'email:' || die "the CA certificate does not exclude e-mail addresses"
+  printf '%s\n' "$cc_ex" | grep -qx 'URI:' || die "the CA certificate does not exclude URIs"
+  printf '%s\n' "$cc_rep" | grep '^EKU ' | grep -vqx 'EKU TLS Web Server Authentication' && die "the CA certificate is valid for more than TLS servers"
+  printf '%s\n' "$cc_rep" | grep -qx 'EKU TLS Web Server Authentication' || die "the CA certificate is not limited to TLS servers"
   cc_other=$(printf '%s\n' "$cc_ex" | grep -vx -e 'IP:0.0.0.0/0.0.0.0' -e 'IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0' -e 'email:' -e 'URI:' || true)
   [ -z "$cc_other" ] || die "the CA certificate excludes something this script does not know"
   CA_FPR=$(openssl x509 -in "$CA_FILE" -noout -fingerprint -sha256 2>/dev/null | sed 's/^[^=]*=//')
   [ -n "$CA_FPR" ] || die "cannot read the CA fingerprint"
 }
 
-# Where the system store keeps a local CA, by the tool the distribution has.
+# Where the system store keeps a local CA, by the tool the distribution has and the directory it reads: the same tool
+# name reads another directory on Debian and on SUSE, and update-ca-trust another on Red Hat and on Arch. A system whose
+# directory is not found is refused with a message, because a certificate written to a directory nothing reads would
+# pass the checks and then fail the verification with no hint why.
 ca_store() {
   if command -v update-ca-certificates >/dev/null 2>&1; then
     CA_KIND=deb
-    CA_DEST="$ROOT/usr/local/share/ca-certificates/ctrlz-zone-ca.crt"
+    if [ -d "$ROOT/etc/pki/trust/anchors" ]; then
+      CA_DEST="$ROOT/etc/pki/trust/anchors/ctrlz-zone-ca.crt"
+    else
+      CA_DEST="$ROOT/usr/local/share/ca-certificates/ctrlz-zone-ca.crt"
+    fi
   elif command -v update-ca-trust >/dev/null 2>&1; then
     CA_KIND=rh
-    CA_DEST="$ROOT/etc/pki/ca-trust/source/anchors/ctrlz-zone-ca.pem"
+    if [ -d "$ROOT/etc/pki/ca-trust/source/anchors" ]; then
+      CA_DEST="$ROOT/etc/pki/ca-trust/source/anchors/ctrlz-zone-ca.pem"
+    elif [ -d "$ROOT/etc/ca-certificates/trust-source/anchors" ]; then
+      CA_DEST="$ROOT/etc/ca-certificates/trust-source/anchors/ctrlz-zone-ca.crt"
+    else
+      die "cannot find the directory where this system keeps local CA certificates, so --trust-ca is not supported here; add the CA by hand"
+    fi
   else
     die "no system CA store tool found (update-ca-certificates or update-ca-trust)"
   fi
@@ -418,10 +515,12 @@ render_unit() {
   line ""
   line "[Service]"
   line "Type=simple"
-  line "# The configuration holds the DoH path token, so it is root 0600 and reaches the service as a credential: %d is the"
-  line "# credentials directory, and no command line or environment of the service holds the token."
-  line "LoadCredential=ctrlz-doh.toml:/etc/ctrlz/ctrlz-doh.toml"
-  line "ExecStart=$DOH_BIN -config %d/ctrlz-doh.toml"
+  line "# The configuration holds the DoH path token, so it is root 0600 and reaches the service as a credential."
+  line "# The %d specifier of the credentials directory is newer than the systemd this script accepts, so a shell reads the"
+  line '# CREDENTIALS_DIRECTORY variable that systemd 247 and newer sets; "$$" is how a unit file spells one dollar sign.'
+  line "# No command line or environment of the service holds the token."
+  line "LoadCredential=ctrlz-doh.toml:$DOH_CONF"
+  line "ExecStart=/bin/sh -c 'exec $DOH_BIN -config \"\$\$CREDENTIALS_DIRECTORY/ctrlz-doh.toml\"'"
   line "Restart=on-failure"
   line "RestartSec=2"
   line "DynamicUser=yes"
@@ -437,8 +536,12 @@ render_unit() {
 }
 
 render_doh_conf() {
-  rd_s1=$(doh_stamp "$V_PRIMARY")
-  rd_s2=$(doh_stamp "$V_FALLBACK")
+  # A failed stamp is caught here, not by set -e (it is off wherever the caller tests the status), and a stamp with no
+  # body is never written: the caller refuses to write a partial configuration.
+  rd_s1=$(doh_stamp "$V_PRIMARY") || return 1
+  rd_s2=$(doh_stamp "$V_FALLBACK") || return 1
+  case $rd_s1 in sdns://?*) ;; *) return 1 ;; esac
+  case $rd_s2 in sdns://?*) ;; *) return 1 ;; esac
   line "$MARK"
   line "# Only the two nodes of this resolver, primary first, as address stamps: no server list is downloaded, no plain DNS"
   line "# server is listed, and the certificate is always checked against the hostname inside each stamp."
@@ -476,11 +579,14 @@ put() {
   mv -f "$pu_tmp" "$pu_path"
 }
 
+# Makes a directory this run needs, and only that: one that exists keeps its owner and mode (a system directory such as
+# /usr/local/share/ca-certificates may be group-writable on purpose), and every level this run creates is recorded, parents
+# first, so the undo removes them leaf first and a level it did not create is never touched.
 ensure_dir() {
-  if [ ! -d "$1" ]; then
-    record "D $1"
-    mkdir -p "$1"
-  fi
+  [ -d "$1" ] && return 0
+  ensure_dir "$(dirname "$1")" 755
+  record "D $1"
+  mkdir "$1"
   chmod "$2" "$1"
 }
 
@@ -557,6 +663,12 @@ stub_ok() {
   return 1
 }
 
+# True when an earlier install of ours linked resolv.conf (L, F or N in its manifest): resolv.conf is our stub link now, but
+# the undo that comes first on a second install puts the old file back, and the install would link it again unasked.
+earlier_linked() {
+  [ -f "$MANIFEST" ] && grep -Eq '^(L .*|F|N)$' "$MANIFEST"
+}
+
 check_system() {
   command -v systemctl >/dev/null 2>&1 || die "systemd is needed: this machine has no systemctl"
   cs_ver=$(systemctl --version 2>/dev/null | { read -r _ v _; printf '%s' "$v"; })
@@ -564,11 +676,12 @@ check_system() {
   [ "$cs_ver" -ge 248 ] || die "systemd $cs_ver is too old: DNS over TLS with a server name needs 248 or newer"
   systemctl is-active --quiet systemd-resolved || die "systemd-resolved is not running; this script does not replace another resolver"
   command -v resolvectl >/dev/null 2>&1 || die "resolvectl is missing"
-  if ! stub_ok; then
-    if [ "$LINK_STUB" = 1 ]; then
-      :
-    else
+  if [ "$LINK_STUB" = 0 ]; then
+    if ! stub_ok; then
       die "/etc/resolv.conf is not the systemd-resolved stub; run again with --link-stub to link it (the old one is kept)"
+    fi
+    if earlier_linked; then
+      die "the earlier install linked /etc/resolv.conf to the stub; run again with --link-stub to keep it linked (the old one stays kept)"
     fi
   fi
 }
@@ -587,6 +700,28 @@ doh_install_hint() {
     *" suse "* | *" opensuse"*) say "  sudo zypper install dnscrypt-proxy" ;;
     *) say "  install the dnscrypt-proxy package of your distribution" ;;
   esac
+}
+
+# The configuration uses bootstrap_resolvers, a key of dnscrypt-proxy 2.1; 2.0.x (Ubuntu 22.04 ships 2.0.45) calls it
+# fallback_resolver and may refuse the unknown key, which would leave DoH not working on a common LTS with an error that
+# says nothing of the cause. A version that cannot be read is let through: the verification still decides.
+check_doh_version() {
+  dv_out=$("$DOH_BIN" -version 2>/dev/null | head -n 1 || true)
+  dv_v=${dv_out%% *}
+  case $dv_v in
+    [0-9]*.[0-9]*) ;;
+    *)
+      warn "cannot read the version of dnscrypt-proxy; continuing, the check at the end decides"
+      return 0
+      ;;
+  esac
+  dv_major=${dv_v%%.*}
+  dv_rest=${dv_v#*.}
+  dv_minor=${dv_rest%%.*}
+  case $dv_major$dv_minor in *[!0-9]* | '') return 0 ;; esac
+  if [ "$dv_major" -lt 2 ] || { [ "$dv_major" -eq 2 ] && [ "$dv_minor" -lt 1 ]; }; then
+    die "dnscrypt-proxy $dv_v is too old: the DoH client needs 2.1 or newer (install a newer package, or use DoT)"
+  fi
 }
 
 rand_label() { tr -dc 'a-z2-7' </dev/urandom | head -c 26; }
@@ -653,6 +788,7 @@ do_install() {
     fi
     case $DOH_BIN in /*) ;; *) die "cannot find the path of dnscrypt-proxy" ;; esac
     case $DOH_BIN in *[!A-Za-z0-9/._+-]*) die "the path of dnscrypt-proxy has unusual characters" ;; esac
+    check_doh_version
   fi
   CA_DEST="" CA_KIND=""
   if [ "$TRUST_CA" = 1 ]; then ca_store; fi
@@ -669,7 +805,7 @@ do_install() {
     say "ctrlz-linux: dry run, nothing is written."
     say "mode: $MODE, resolver: $V_HOST, primary $V_PRIMARY, fallback $V_FALLBACK"
     if [ -n "$V_CA" ]; then say "CA certificate sha256: $CA_FPR"; fi
-    if [ "$LINK_STUB" = 1 ] && ! stub_ok; then say "would link $RESOLV to $STUB_TARGET (the old one is kept)"; fi
+    if [ "$LINK_STUB" = 1 ] && { ! stub_ok || earlier_linked; }; then say "would link $RESOLV to $STUB_TARGET (the old one is kept)"; fi
     if [ -n "$CA_DEST" ]; then say "would add the CA certificate to the system store as $CA_DEST"; fi
     if [ "$MODE" = doh ]; then
       say "would write $DOH_CONF (root 0600; it holds the DoH path, not shown) and $UNIT:"
@@ -679,6 +815,11 @@ do_install() {
     if [ "$MODE" = doh ]; then render_dropin_doh; else render_dropin_dot; fi
     return 0
   fi
+
+  # Rendered before the first write: `render | put` cannot tell in POSIX sh that its first command failed, so a renderer that failed midway would
+  # still have its partial output renamed into place.
+  DOH_TEXT=""
+  if [ "$MODE" = doh ]; then DOH_TEXT=$(render_doh_conf) || die "cannot render the DoH configuration"; fi
 
   if [ -f "$MANIFEST" ]; then
     say "ctrlz-linux: an earlier install is removed first."
@@ -715,7 +856,7 @@ do_install() {
 
   if [ "$MODE" = doh ]; then
     ensure_dir "$CONF_DIR" 700
-    render_doh_conf | put "$DOH_CONF" 600
+    printf '%s\n' "$DOH_TEXT" | put "$DOH_CONF" 600
     ensure_dir "$(dirname "$UNIT")" 755
     render_unit | put "$UNIT" 644
     systemctl daemon-reload || die "systemctl daemon-reload failed"
