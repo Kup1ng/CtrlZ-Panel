@@ -259,6 +259,7 @@ func Bounds() []Bound {
 		{"maxValue", "length of one provider parameter"},
 		{"maxUserAgent", "length of one stored header"},
 		{"maxSessionData", "length of the WebAuthn session data one sealed ceremony ticket carries; checked on the value in hand"},
+		{"maxReportedAhead", "clamp on the node_config_version a node reports, applied to the value in hand when the hub numbers a NodeConfig (internal/hub/hubctl sendConfig): in process, one node's own number, nothing shared that racing actors could spend"},
 		{"maxSealedText", "length of a sealed ceremony ticket the api is willing to decode; checked on the value in hand"},
 		{"scriptMaxSlots", "slots of one limiter call, as the Valkey scripts bound them (admin-r14-4); a size of one request, not an amount that racing actors spend"},
 		{"scriptMaxCap", "largest capacity of a limiter bucket, as the Valkey scripts bound it (admin-r14-4); a range of one request field"},

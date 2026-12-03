@@ -127,6 +127,8 @@ type fakeStore struct {
 	sentCalls int
 	sentLog   []uint64
 	sentErr   error
+	// echo makes a recorded version come back in the next HubConfigLoad, as the row does once the gated read refreshes.
+	echo bool
 }
 
 func (f *fakeStore) HubConfigLoad(_ context.Context, id uuid.UUID) (store.HubConfigRead, error) {
@@ -769,6 +771,11 @@ func (f *fakeStore) HubConfigSent(_ context.Context, id uuid.UUID, v uint64) err
 		return f.sentErr
 	}
 	f.sentLog = append(f.sentLog, v)
+	if f.echo {
+		r := f.reads[id]
+		r.ConfigSent = max(r.ConfigSent, v)
+		f.reads[id] = r
+	}
 	return nil
 }
 
@@ -851,10 +858,16 @@ func TestNoNodeConfigIsSentWhenItsVersionCannotBeRecorded(t *testing.T) {
 	<-done
 }
 
-// A84-r1-2: a node that reopens Control over and over costs the control pool one write for the first NodeConfig and none while the next
-// versions stay under the number the row already holds, and every version is still above the one before it.
+// A84-r1-2, A84-r2-1: a node that reopens Control over and over costs the control pool one write for the first NodeConfig and none while
+// the next versions stay under the number the row already holds, and every version is still above the one before it. The row's record
+// comes back through the gated read (echo, and a clock that has passed the gate's 5 s), where it must not count as a send: taken as one it
+// would lift the next version by the whole reserve and write again.
 func TestAReopenedStreamWritesNothingWhileTheReserveHolds(t *testing.T) {
-	w := newWorld(t, free{}, nil)
+	var skew atomic.Int64 // ms the hub's clock is ahead of the real one
+	w := newWorld(t, free{}, func(cfg *hubctl.Config) {
+		cfg.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load()) * time.Millisecond) }
+	})
+	w.st.echo = true
 	n := newNode(t)
 	w.active(n)
 	w.open(n)
@@ -863,6 +876,7 @@ func TestAReopenedStreamWritesNothingWhileTheReserveHolds(t *testing.T) {
 	for first == nil {
 		first = next(t, n).GetNodeConfig()
 	}
+	skew.Store(6_000) // past the gate's 5 s, inside the 10 s reserve: the next gated read returns what the hub itself recorded
 	second := &node{id: n.id, key: n.key, peer: &peer{ctx: n.ctx, in: make(chan *hubv1.NodeMessage, 16), out: make(chan *hubv1.HubMessage, 64), release: make(chan struct{})}}
 	second.peer.ctx, second.peer.cancel = context.WithCancel(n.ctx)
 	w.open(second)
@@ -874,9 +888,15 @@ func TestAReopenedStreamWritesNothingWhileTheReserveHolds(t *testing.T) {
 	if again.Version <= first.Version {
 		t.Fatalf("the reopened stream got version %d, not above %d", again.Version, first.Version)
 	}
+	if again.Version >= first.Version+hubctl.ConfigReserve {
+		t.Fatalf("the reopened stream got version %d, a whole reserve above %d: the hub's own record was taken as a send", again.Version, first.Version)
+	}
 	w.st.mu.Lock()
-	calls := w.st.sentCalls
+	calls, loaded := w.st.sentCalls, w.st.loaded
 	w.st.mu.Unlock()
+	if loaded < 2 {
+		t.Fatalf("%d gated reads: the second stream did not read the row again, so the test did not exercise the record coming back", loaded)
+	}
 	if calls != 1 {
 		t.Fatalf("%d writes for two streams inside the reserve, want 1", calls)
 	}
@@ -885,8 +905,34 @@ func TestAReopenedStreamWritesNothingWhileTheReserveHolds(t *testing.T) {
 	}
 }
 
-// A84-r1-3: what a node reports does not lift the next version above what the hub knows it sent, nor, with nothing known, past a year
-// ahead of the clock, so no report can park the row's record where no later config fits.
+// A84-r2-2: a panel database restored from a backup holds a record below what the node applied; the node's honest report still lifts the
+// next version above it, so the node does not drop the config.
+func TestAnHonestReportAboveARestoredRecordStillLiftsTheNextVersion(t *testing.T) {
+	// The node applied a version a day ahead of the hub's clock (the clock was stepped back after the send), the restored record is old.
+	const restored = uint64(1_000_000_000_000)
+	applied := uint64(time.Now().Add(24 * time.Hour).UnixMilli())
+	w := newWorld(t, free{}, nil)
+	n := newNode(t)
+	w.active(n)
+	w.st.mu.Lock()
+	r := w.st.reads[n.id]
+	r.ConfigSent = restored
+	w.st.reads[n.id] = r
+	w.st.mu.Unlock()
+	done := w.open(n)
+	n.in <- heartbeat(applied)
+	var cfg *hubv1.NodeConfig
+	for cfg == nil {
+		cfg = next(t, n).GetNodeConfig()
+	}
+	if cfg.Version <= applied {
+		t.Fatalf("NodeConfig version %d is not above the %d the node reports", cfg.Version, applied)
+	}
+	n.cancel()
+	<-done
+}
+
+// A84-r1-3: what a node reports does not lift the next version past a year ahead of the clock or of what the hub knows it sent, so no report can park the row's record where no later config fits.
 func TestAReportedVersionCannotLiftTheNextOneOutOfRange(t *testing.T) {
 	const lie = uint64(math.MaxInt64 - 2)
 	for _, c := range []struct {

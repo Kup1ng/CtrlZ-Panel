@@ -669,12 +669,13 @@ func (ss *session) configPass(ctx context.Context, now time.Time) {
 
 // ConfigReserve is how far above a version the hub records the node's config_version_sent. A stream that reopens fast then costs no
 // write while its next version stays under what the row already holds: the stored value is only ever at or above a version sent, which
-// is all the floor needs, and the writes per node are bounded by one per ConfigReserve however often it reconnects.
+// is all the floor needs. Read back through the gated read, that reservation is not a send, so the writes per node stay at about one per ConfigReserve of clock time however often it reconnects (A84-r2-1).
 const ConfigReserve = 10_000 // ms of version numbers, the unit of NextVersion's clock floor
 
-// maxReportedAhead bounds how far above the hub's clock a reported node_config_version may lift the next version when the hub knows of
-// no send to the node (a fresh row, or a hub that never recorded one). The report is the node's own word: unbounded, it could push the
-// number to the top of int64, where no later config could be recorded.
+// maxReportedAhead bounds how far above the hub's clock (or above the hub's own floor, when that is higher) a reported
+// node_config_version may lift the next version. The report is the node's own word: unbounded, it could push the number to the top of
+// int64, where no later config could be recorded. It is a clamp on a value in hand, nothing in the database that racing actors could
+// spend (listed in caps.Bounds).
 const maxReportedAhead = 366 * 24 * time.Hour
 
 // sendConfig picks the version of a new NodeConfig, records it, and only then queues the message (4.4 L1). The floor is the highest of
@@ -687,18 +688,20 @@ func (ss *session) sendConfig(ctx context.Context, cfgMsg *hubv1.NodeConfig, h [
 	// The version is reserved in memory before the write, so one number never goes to two streams of a node; a failed write leaves a
 	// gap in the numbers, which nothing minds.
 	s.mu.Lock()
-	floor := max(s.sentVer[ss.node], stored)
-	// A node never holds a version the hub did not give it, so above a known floor its report adds nothing and is a lie or a restored
-	// backup; with no floor (a node that applied versions before the hub recorded any) it counts up to a year past the clock.
-	reported := ss.reported.Load()
-	if floor > 0 {
-		reported = min(reported, floor)
-	} else {
-		reported = min(reported, uint64(now.Add(maxReportedAhead).UnixMilli()))
+	ceil := s.sentCeil[ss.node]
+	// A stored value at or below what this run wrote is the hub's own reservation coming back through the gated read, not a send: taken
+	// as a floor it would lift every version by the whole reserve and make each send write again (A84-r2-1). Above it, the row holds
+	// something this run did not write (an earlier run, or a restored backup), which is what the floor is for.
+	floor := s.sentVer[ss.node]
+	if stored > ceil {
+		floor = max(floor, stored)
 	}
+	// The report is the node's own word, so it counts only up to the higher of the hub's floor and a year past its clock: an honest node
+	// that holds more than a restored row says (A84-r2-2) still lifts the number, and a lie cannot take it out of the range the row can
+	// hold (A84-r1-3).
+	reported := min(ss.reported.Load(), max(floor, uint64(now.Add(maxReportedAhead).UnixMilli())))
 	ver := NextVersion(reported, floor, now)
 	s.sentVer[ss.node] = ver
-	ceil := s.sentCeil[ss.node]
 	s.mu.Unlock()
 	if ver > ceil {
 		wctx, cancel := context.WithTimeout(ctx, readTimeout)
