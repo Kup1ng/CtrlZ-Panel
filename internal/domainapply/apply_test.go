@@ -979,3 +979,24 @@ func TestAnACMEInstallSurvivesAnApplyWithNoUploadedCertificate(t *testing.T) {
 		t.Errorf("the uploaded certificate did not replace the ACME snippet: %q", got)
 	}
 }
+
+// A snippet that cannot be read (a directory stands for any I/O fault: the open succeeds and the read fails) is neither
+// "no snippet" nor "not the script's": the apply stops with an error and removes nothing, as keepNamed does. Before
+// AC-r3-4 the snippet of a host with no uploaded certificate was removed on such a fault.
+func TestAnUnreadableSnippetStopsTheApplyAndIsNotRemoved(t *testing.T) {
+	w := newWorld(t)
+	snippet := filepath.Join(w.dir, "panel.example.ir.caddy")
+	if err := os.Mkdir(snippet, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	src := &fakeSource{settings: settings()}
+	if _, _, err := w.apply(src); err == nil {
+		t.Errorf("apply went on with a snippet it could not read")
+	}
+	if _, err := w.commit(src); err == nil {
+		t.Errorf("commit went on with a snippet it could not read")
+	}
+	if fi, err := os.Lstat(snippet); err != nil || !fi.IsDir() {
+		t.Errorf("the unreadable snippet was removed: %v", err)
+	}
+}

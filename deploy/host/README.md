@@ -115,7 +115,7 @@ timer when the install is over.
 
 `--backup` builds the kit in `DIR.partial.<pid>` and renames it to `DIR` only after the last file is copied, so a run that is
 cut off (an ssh drop, a signal) never leaves a directory under the kit's name that looks complete; delete the leftover
-`*.partial.*` directory and run `--backup` again. `--restore` refuses a directory with `.partial.` in its name.
+`*.partial.*` directory and run `--backup` again. A trailing slash on `DIR` is dropped, and the partial name is never reused: if an entry is there already, the run stops. `--restore` refuses a directory with `.partial.` in its name.
 
 After a rollback of the panel to the layout before D82, put the old script back too (it does not know `CLAIM_HOST`), together
 with the snippets of the same backup.

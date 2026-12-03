@@ -150,4 +150,42 @@ RES=$(
 )
 case "$RES" in *"unfinished backup"*"rc=1"*) ok "--restore refuses the unfinished directory" ;; *) bad "--restore did not refuse the unfinished directory: $RES" ;; esac
 
+# A trailing slash (tab completion) names the same kit: the partial directory stays beside it and the rename works (AC-r3-1).
+KIT=$T/kit-slash
+expect_same "a DIR with a trailing slash gives the kit under the name without it" "$(backup_run "$KIT/" 0 | tr "
+" " ")$(ls "$KIT" | tr "
+" " ")" "rc=0 a.example.ir.caddy ctrlz-web-20261203010203.crt ctrlz-web-20261203010203.key "
+expect_same "  and leaves no partial directory" "$(ls -d "$KIT".partial.* 2>/dev/null | wc -l)" "0"
+KIT=$T/kit-slashes
+expect_same "  also with several slashes" "$(backup_run "$KIT//" 0 | tr "
+" " ")" "rc=0 "
+# The partial name is predictable ($$ is the pid of this script in the subshell): an entry planted there is refused, not
+# followed, so nothing is chowned, chmodded or written through it (AC-r3-2).
+KIT=$T/kit-planted; VICTIM=$T/victim; mkdir "$VICTIM"; chmod 755 "$VICTIM"
+ln -s "$VICTIM" "$KIT.partial.$$"
+expect_same "an entry planted at the partial name fails the backup" "$(backup_run "$KIT" 0 | tr "
+" " ")" "rc=1 "
+expect_same "  nothing was written through it" "$(ls -A "$VICTIM" | wc -l)" "0"
+expect_same "  and its mode was left alone" "$(stat -c %a "$VICTIM")" "755"
+expect_same "  and no kit exists under the name" "$([ -e "$KIT" ] && echo there || echo none)" "none"
+# A missing parent is made, and an existing parent keeps its mode.
+KIT=$T/new-parent/kit
+expect_same "a missing parent directory is made" "$(backup_run "$KIT" 0 | tr "
+" " ")" "rc=0 "
+PM=$(stat -c %a "$T"); backup_run "$T/kit-mode" 0 >/dev/null
+expect_same "  an existing parent keeps its mode" "$(stat -c %a "$T")" "$PM"
+
+echo "== an inherited BACKUP_PARTIAL is never removed by the exit trap (AC-r3-3)"
+EARLY=$(sed -n "/^early_exit() {/,/^}/p" "$RENEW")
+INIT=$(sed -n "/^BACKUP_PARTIAL=/p" "$RENEW")
+[ -n "$EARLY" ] && [ -n "$INIT" ] || bad "early_exit or the BACKUP_PARTIAL initialisation was not found in the script"
+KEEP=$T/must-stay; mkdir "$KEEP"; : >"$KEEP/file"
+(
+  BACKUP_PARTIAL=$KEEP # what an inherited environment would have put there
+  eval "$INIT"; eval "$EARLY"
+  rearm_timer() { return 0; }
+  early_exit
+) >/dev/null 2>&1
+expect_same "the script starts with its own value, so the trap leaves the inherited directory alone" "$([ -f "$KEEP/file" ] && echo kept || echo removed)" "kept"
+
 finish

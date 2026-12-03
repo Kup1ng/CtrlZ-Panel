@@ -292,7 +292,10 @@ func Commit(ctx context.Context, in Inputs) error {
 	for _, t := range p.targets {
 		if t.inst != nil {
 			fmt.Fprintf(in.Log, "%s host %s: certificate %s\n", t.what(), t.host, t.inst.id)
-		} else if acmeInstalled(in.TLSDir, t.host) {
+		} else if ok, err := acmeInstalled(in.TLSDir, t.host); err != nil {
+			// The commit is recorded already: a log line is no reason to fail it, and no file is touched here.
+			fmt.Fprintf(in.Log, "%s host %s: no uploaded certificate, what serves it could not be read\n", t.what(), t.host)
+		} else if ok {
 			fmt.Fprintf(in.Log, "%s host %s: no uploaded certificate, the Let's Encrypt pair of ctrlz-acme-renew serves it\n", t.what(), t.host)
 		} else {
 			fmt.Fprintf(in.Log, "%s host %s: no usable certificate, Caddy's private CA serves it\n", t.what(), t.host)
@@ -427,7 +430,11 @@ func writeFiles(dir string, targets []*target) error {
 			// A host with no certificate that passes the rule has no snippet and runs on the private CA. A snippet left
 			// by an earlier plan would keep naming a certificate the rule no longer accepts. The one exception is the
 			// Let's Encrypt pair of the host script (acme.go): no plan of ours wrote it, and it is the host's certificate.
-			if acmeInstalled(dir, t.host) {
+			if ok, err := acmeInstalled(dir, t.host); err != nil {
+				// A snippet that cannot be read is not "no snippet" (keepNamed, R34-r3-3): removing it on an I/O
+				// fault would drop the host to Caddy's private CA. The apply stops and the files stay.
+				return fmt.Errorf("check the snippet of the %s host: %w", t.what(), err)
+			} else if ok {
 				continue
 			}
 			if err := os.Remove(snippetPath(dir, t.host)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -469,7 +476,17 @@ func Prune(in Inputs) error {
 func checkSnippet(dir string, t *target) error {
 	got, err := os.ReadFile(snippetPath(dir, t.host))
 	if t.inst == nil {
-		if err == nil && !acmeInstalled(dir, t.host) {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read the snippet of the %s host: %w", t.what(), err)
+		}
+		ok, aerr := acmeInstalled(dir, t.host)
+		if aerr != nil {
+			return fmt.Errorf("check the snippet of the %s host: %w", t.what(), aerr)
+		}
+		if !ok {
 			return fmt.Errorf("the %s host has a snippet but the plan has no certificate for it; run domain-apply.sh again", t.what())
 		}
 		return nil

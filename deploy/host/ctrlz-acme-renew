@@ -86,6 +86,8 @@ log() { logger -t ctrlz-acme -- "$*"; echo "$(date -u +%FT%TZ) $*"; }
 logerr() { logger -t ctrlz-acme -p daemon.err -- "$*"; echo "$(date -u +%FT%TZ) ERROR $*" >&2; }
 
 MODE=run; ARG=""
+# Never inherited: early_exit removes this directory with rm -rf, so only tls_backup may name it (AC-r3-3).
+BACKUP_PARTIAL=""
 case "${1:-}" in
   "") ;;
   --recover) MODE=recover ;;
@@ -265,14 +267,21 @@ safe_name() { printf '%s\n' "$1" | grep -Eq "$SAFE_NAME_RE"; }
 tls_backup() { # <absolute dir that does not exist yet>
   local dir out rc n cnt other names; dir=$1; cnt=0; other=0
   case "$dir" in /?*) ;; *) logerr "backup: an absolute directory is needed"; return 1 ;; esac
+  # "DIR/" and "DIR" are one name: with the slash, the partial directory would be made inside DIR and the final rename would move DIR
+  # into itself (AC-r3-1). Tab completion adds the slash.
+  while [ "${#dir}" -gt 1 ] && [ "${dir%/}" != "$dir" ]; do dir=${dir%/}; done
   if [ -e "$dir" ] || [ -L "$dir" ]; then logerr "backup: $dir exists already"; return 1; fi
   out=$(vlist); rc=$?
   [ "$rc" = 0 ] || { logerr "backup: the TLS directory could not be listed (exit $rc)"; return 1; }
   # The kit is built beside its final name and renamed when it holds every file: a run that is killed half way (ssh drop, SIGTERM)
   # leaves only "$dir.partial.<pid>", never a directory that looks like a complete kit and that --restore would trust (it would
   # then remove every snippet of the volume that the partial kit does not hold).
-  local part=$dir.partial.$$
-  install -d -m 700 -o root -g root "$part" || { logerr "backup: $dir could not be made"; return 1; }
+  local part parent; part=$dir.partial.$$
+  # The parent is made only when it is missing: install -d would chmod an existing one (/tmp, /root). The partial directory is made
+  # with mkdir (mode 0700 by the umask) and no -p, which refuses an existing entry of that predictable name and never follows a link planted there (AC-r3-2).
+  parent=$(dirname -- "$dir")
+  [ -d "$parent" ] || install -d -m 700 -o root -g root -- "$parent" || { logerr "backup: $parent could not be made"; return 1; }
+  (umask 077; mkdir -- "$part") || { logerr "backup: $part could not be made (it exists already, or $parent is not writable)"; return 1; }
   BACKUP_PARTIAL=$part
   mapfile -t names <<<"$out"
   for n in "${names[@]}"; do

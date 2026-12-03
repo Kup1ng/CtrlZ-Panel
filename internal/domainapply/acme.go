@@ -1,6 +1,8 @@
 package domainapply
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,21 +18,31 @@ var acmeSnippetRe = regexp.MustCompile(`^tls ` + regexp.QuoteMeta(caddyTLSDir) +
 
 // acmeInstalled says whether the snippet of the host is the ACME script's and its pair is on disk. A snippet that names two
 // different stamps, has other lines, or whose pair is gone is not: Caddy would not load it, so it is treated as any other
-// stale snippet.
-func acmeInstalled(dir, host string) bool {
+// stale snippet. A file that is missing is "no". A file that cannot be read or inspected is an error and never "no", as in
+// keepNamed: the caller would otherwise remove the snippet that is being served because of a passing I/O fault.
+func acmeInstalled(dir, host string) (bool, error) {
 	b, err := os.ReadFile(snippetPath(dir, host))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
 	if err != nil {
-		return false
+		return false, fmt.Errorf("read the snippet of the host %s: %w", host, err)
 	}
 	m := acmeSnippetRe.FindSubmatch(b)
 	if m == nil || string(m[1]) != string(m[2]) {
-		return false
+		return false, nil
 	}
 	for _, ext := range []string{".crt", ".key"} {
 		fi, err := os.Lstat(filepath.Join(dir, string(m[1])+ext))
-		if err != nil || !fi.Mode().IsRegular() {
-			return false
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("inspect the Let's Encrypt pair of the host %s: %w", host, err)
+		}
+		if !fi.Mode().IsRegular() {
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
