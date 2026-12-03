@@ -13,6 +13,8 @@ import (
 	"io/fs"
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/fetch"
 )
 
 // Kind names a bundle kind (SC 13): the same enum the manifests carry, so a class and a
@@ -66,6 +68,14 @@ type Importer interface {
 	// `:rollback` of filters, services and geoip to it, and nothing else publishes for it.
 	Rollback(ctx context.Context) (Result, error)
 }
+
+// FetchFunc is the online half of a class (p6-ops 6.4, p6-catalog 6.1): it fetches the class's
+// content through g and writes into dir exactly the files its Importer reads, and nothing else.
+// A source that failed is recorded in the directory by the class; an error return is for a run
+// that cannot continue, and an *fetch.Error keeps its code, so the scheduler stores it as it is.
+// The class's own state (the validators of its last bodies) is not an argument: CAT registers a
+// closure over its store, so the scheduler's registration does not change when a class needs more.
+type FetchFunc func(ctx context.Context, g fetch.Getter, dir string) error
 
 // Publisher is the function `updates.Publish` of p6-ops 6.4, as an interface, so CAT's tests give
 // it a fake. For geoip, CAT's importer calls it with the directory of `country.mmdb` and

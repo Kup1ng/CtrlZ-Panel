@@ -57,7 +57,8 @@ func TestGetWritesBodyAndReturnsHeaders(t *testing.T) {
 		w.Header().Set("ETag", `"abc"`)
 		w.Header().Set("X-Version", "7")
 		w.Header().Set("X-Other", "not asked for")
-		if got := r.Header.Get("User-Agent"); got != "ctrlz-fetch" {
+		// The agent is Go's default, so a list host cannot tell a Ctrl Z panel from another Go client.
+		if got := r.Header.Get("User-Agent"); !strings.HasPrefix(got, "Go-http-client/") {
 			t.Errorf("user agent %q", got)
 		}
 		if r.Header.Get("If-None-Match") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("Authorization") != "" {
@@ -108,6 +109,32 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// A deadline of the caller's own context is the caller's end, not a dead source: the scheduler must
+// not count it against the source (O3A-r1-5).
+func TestCallerDeadlineIsTheContextError(t *testing.T) {
+	release := make(chan struct{})
+	ts := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Date", dateHeader(epoch))
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}), "feeds.example")
+	t.Cleanup(func() { close(release) })
+	c := catalogClient(t, ts)
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	_, err := c.Get(ctx, Request{URL: "https://feeds.example/x", MaxBytes: 10}, io.Discard)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a caller deadline gave %v", err)
+	}
+	if _, isCode := CodeOf(err); isCode {
+		t.Fatal("a caller deadline was counted as a dead source")
+	}
+}
+
 func TestBadRequestShapesAreRefusedBeforeAnyDial(t *testing.T) {
 	ts := newTestServer(t, ok("x"), "feeds.example")
 	var dials atomic.Int32
@@ -124,6 +151,9 @@ func TestBadRequestShapesAreRefusedBeforeAnyDial(t *testing.T) {
 		"line break":     {URL: "https://feeds.example/x", MaxBytes: 10, ETag: "a\r\nX: y"},
 		"non-ASCII":      {URL: "https://feeds.example/x", MaxBytes: 10, ETag: "caf\u00e9"},
 		"long validator": {URL: "https://feeds.example/x", MaxBytes: 10, ETag: strings.Repeat("a", 2000)},
+		// A list's own comment keys are not HTTP headers; the mistake must show at once.
+		"comment key as header": {URL: "https://feeds.example/x", MaxBytes: 10, WantHeaders: []string{"Last modified"}},
+		"empty header name":     {URL: "https://feeds.example/x", MaxBytes: 10, WantHeaders: []string{""}},
 	} {
 		if _, err := c.Get(context.Background(), r, io.Discard); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -306,6 +336,41 @@ func TestConditionalGet(t *testing.T) {
 	wantCode(t, err, CodeRefused)
 }
 
+// An error answer that has no Date (a bare error page, a proxy page) is the source's failure and not
+// the panel's clock: the status is judged before the Date rule (O3A-r1-1, O3A-r1-6).
+func TestErrorStatusWithoutDateIsNotClockWrong(t *testing.T) {
+	ts := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header()["Date"] = nil
+		code, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
+		w.WriteHeader(code)
+	}), "feeds.example", "www.internic.net")
+	want := map[int]Code{503: CodeUnreachable, 500: CodeUnreachable, 429: CodeUnreachable, 408: CodeUnreachable, 404: CodeRefused, 403: CodeRefused}
+	for name, cfg := range map[string]Config{
+		"catalog": {Class: ClassCatalog, Hosts: []string{"feeds.example"}, Now: fixedNow},
+		"root":    {Class: ClassRoot, Now: fixedNow},
+	} {
+		host := "feeds.example"
+		if cfg.Class == ClassRoot {
+			host = "www.internic.net"
+		}
+		c := ts.client(t, cfg)
+		for status, code := range want {
+			_, _, err := get(t, c, "https://"+host+"/"+strconv.Itoa(status), 10)
+			if _, isCode := CodeOf(err); !isCode || mustCode(err) != code {
+				t.Errorf("%s %d: got %v, want %s", name, status, err, code)
+			}
+		}
+		// A 304 can be repeated and so still needs a good clock.
+		_, err := c.Get(context.Background(), Request{URL: "https://" + host + "/304", ETag: `"a"`, MaxBytes: 10}, io.Discard)
+		wantCode(t, err, CodeClockWrong)
+	}
+}
+
+func mustCode(err error) Code {
+	c, _ := CodeOf(err)
+	return c
+}
+
 func TestStatuses(t *testing.T) {
 	ts := newTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Date", dateHeader(epoch))
@@ -464,8 +529,14 @@ func TestClassHostLists(t *testing.T) {
 	check(ClassACME, "acme-v02.api.letsencrypt.org", "acme-staging-v02.api.letsencrypt.org", "acme.zerossl.com", "ari.trust-provider.com")
 	check(ClassRoot, "www.internic.net")
 	check(ClassRelease, "api.github.com")
-	if cl, _ := New(Config{Class: ClassCatalog}); len(cl.g.hosts) != 0 {
-		t.Errorf("a catalog client with no registry hosts lists %v", cl.g.hosts)
+	// A lab build adds Pebble's host to every class (lab.go), so the catalog list with no registry
+	// hosts is empty in a release build and exactly that one host in a lab build.
+	wantCatalog := 0
+	if labBuild {
+		wantCatalog = 1
+	}
+	if cl, _ := New(Config{Class: ClassCatalog}); len(cl.g.hosts) != wantCatalog || (labBuild && !cl.g.hosts["pebble"]) {
+		t.Errorf("a catalog client with no registry hosts lists %v (lab build %v)", cl.g.hosts, labBuild)
 	}
 	// A class's list is its own: the root zone client does not reach GitHub.
 	root, _ := New(Config{Class: ClassRoot})

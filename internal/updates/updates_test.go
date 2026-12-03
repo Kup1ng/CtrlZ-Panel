@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 
@@ -27,6 +28,8 @@ func (fakeImporter) Rollback(context.Context) (updates.Result, error) {
 var (
 	_ updates.Importer  = fakeImporter{}
 	_ updates.Publisher = updates.PublishFunc(nil)
+	// CAT writes its fetch functions to this shape and registers them with it (p6-ops 6.4).
+	_ updates.FetchFunc = func(context.Context, fetch.Getter, string) error { return nil }
 )
 
 func TestResultShapes(t *testing.T) {
@@ -62,6 +65,27 @@ func TestZeroAndInvalidResults(t *testing.T) {
 	}
 	if got := updates.Failed("").Code(); got != updates.CodeImportFailed {
 		t.Fatalf("empty code became %q", got)
+	}
+}
+
+// A cut inside a multi-byte character must back up to its start, or the status row holds invalid
+// UTF-8 (O3A-r1-2, O3A-r1-8).
+func TestHeldReasonIsCutOnACharacterBoundary(t *testing.T) {
+	// 63 ASCII bytes and then two-byte characters: byte 64 is the second half of one.
+	in := strings.Repeat("x", 63) + strings.Repeat("\u00e9", 5)
+	got := updates.Held(in).Reason()
+	if !utf8.ValidString(got) || len(got) > 64 || !strings.HasPrefix(in, got) {
+		t.Fatalf("reason %q (%d bytes)", got, len(got))
+	}
+	if len(got) != 63 {
+		t.Fatalf("expected the cut at the last whole character, got %d bytes", len(got))
+	}
+	// Persian text, three or four bytes a character in places, stays valid wherever it is cut.
+	for n := 60; n < 70; n++ {
+		r := updates.Held(strings.Repeat("x", n) + "\u0645\u062c\u0648\u0632\U0001F512\U0001F512").Reason()
+		if !utf8.ValidString(r) || len(r) > 64 {
+			t.Fatalf("n=%d: %q", n, r)
+		}
 	}
 }
 

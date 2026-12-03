@@ -103,9 +103,12 @@ type Request struct {
 	// most MaxBytesCeiling. A longer body is CodeTooLarge, and no byte past the cap reaches the
 	// writer.
 	MaxBytes int64
-	// WantHeaders names the response headers the caller needs (an upstream's `Last modified`,
-	// `Version`, `Number of entries`). The client returns the first value of each and keeps no
-	// other header, so a caller cannot read a header it did not name.
+	// WantHeaders names the HTTP response headers the caller needs (for example Last-Modified).
+	// Each must be a valid field name, or the request is refused. The client returns the first
+	// value of each and keeps no other header, so a caller cannot read a header it did not name.
+	// The `Last modified`, `Version` and `Number of entries` of a catalogue list are lines of the
+	// file's own comment block and not HTTP headers: CAT reads them from the body in its
+	// streaming writer.
 	WantHeaders []string
 }
 

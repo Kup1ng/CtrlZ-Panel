@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
@@ -186,7 +187,7 @@ func (t guardedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 // Get fetches req.URL into dst under every rule of 6.5. It makes one attempt: backoff and
 // retries are the scheduler's (6.6).
 func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response, error) {
-	if req.MaxBytes <= 0 || req.MaxBytes > MaxBytesCeiling || !validETag(req.ETag) {
+	if req.MaxBytes <= 0 || req.MaxBytes > MaxBytesCeiling || !validETag(req.ETag) || !validHeaderNames(req.WantHeaders) {
 		return Response{}, &Error{Code: CodeRefused}
 	}
 	u, err := url.Parse(req.URL)
@@ -200,8 +201,9 @@ func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response,
 	if err != nil {
 		return Response{}, &Error{Code: CodeRefused}
 	}
-	// No project data goes out: a fixed agent string and the validator, nothing else.
-	hr.Header.Set("User-Agent", "ctrlz-fetch")
+	// No project data goes out: only the validator is added to what net/http sends. The agent is
+	// left to Go's default on purpose: a string of ours would let a list host tell a Ctrl Z panel
+	// from any other Go client.
 	if req.ETag != "" {
 		hr.Header.Set("If-None-Match", req.ETag)
 	}
@@ -216,6 +218,24 @@ func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response,
 	if d, err := http.ParseTime(resp.Header.Get("Date")); err == nil {
 		out.Date = d
 	}
+
+	// The status is judged first: an error answer publishes nothing, so a missing or wrong Date
+	// on it must not be reported as the panel's own clock being wrong (p6-ops 6.5).
+	switch {
+	case resp.StatusCode == http.StatusNotModified:
+		// A 304 to a request that sent no validator is not an answer to it.
+		if req.ETag == "" {
+			return Response{}, &Error{Code: CodeRefused, Status: resp.StatusCode}
+		}
+		out.NotModified = true
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout:
+		return Response{}, &Error{Code: CodeUnreachable, Status: resp.StatusCode}
+	default:
+		return Response{}, &Error{Code: CodeRefused, Status: resp.StatusCode}
+	}
+
+	// Only a 200 or a 304 can be published or repeated, so only they need a good clock.
 	if c.spec.dateRule && !c.dateOK(out.Date) {
 		return Response{}, &Error{Code: CodeClockWrong, Status: resp.StatusCode}
 	}
@@ -227,20 +247,8 @@ func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response,
 			}
 		}
 	}
-
-	switch {
-	case resp.StatusCode == http.StatusNotModified:
-		// A 304 to a request that sent no validator is not an answer to it.
-		if req.ETag == "" {
-			return Response{}, &Error{Code: CodeRefused, Status: resp.StatusCode}
-		}
-		out.NotModified = true
+	if out.NotModified {
 		return out, nil
-	case resp.StatusCode == http.StatusOK:
-	case resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusRequestTimeout:
-		return Response{}, &Error{Code: CodeUnreachable, Status: resp.StatusCode}
-	default:
-		return Response{}, &Error{Code: CodeRefused, Status: resp.StatusCode}
 	}
 
 	if resp.ContentLength > req.MaxBytes {
@@ -265,7 +273,9 @@ func (c *Client) Get(ctx context.Context, req Request, dst io.Writer) (Response,
 // deadline is a timeout and so unreachable. The text of err is dropped on purpose: Go's errors
 // hold the full URL.
 func (c *Client) fail(parent context.Context, err error) error {
-	if perr := parent.Err(); perr != nil && !errors.Is(perr, context.DeadlineExceeded) {
+	// Any end of the caller's context is its own, a deadline included: the client's own time
+	// limit lives on a derived context, so it never shows here and stays unreachable below.
+	if perr := parent.Err(); perr != nil {
 		return perr
 	}
 	if errors.Is(err, errRefused) {
@@ -296,6 +306,27 @@ func validETag(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] < 0x20 || s[i] > 0x7e {
 			return false
+		}
+	}
+	return true
+}
+
+// validHeaderNames refuses a WantHeaders entry that is not an HTTP field name. A name such as
+// `Last modified` (a key of a list's own comment block, which CAT reads from the body) can never
+// match a header, and an empty answer for it would hide the mistake.
+func validHeaderNames(names []string) bool {
+	for _, n := range names {
+		if n == "" {
+			return false
+		}
+		for i := 0; i < len(n); i++ {
+			c := n[i]
+			switch {
+			case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+			case strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0:
+			default:
+				return false
+			}
 		}
 	}
 	return true

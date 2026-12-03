@@ -1,5 +1,7 @@
 package updates
 
+import "unicode/utf8"
+
 // Code is a `last_error` code of p6-ops 6.6. An importer answers with one in a Failed Result,
 // and the status page, the alerts and `bundles.error_code` store it as it is, so the set is
 // closed here and a class cannot invent a code the page has no text for. The values of the
@@ -97,7 +99,13 @@ func Activated(version uint64) Result {
 // that hands over something longer cannot put content in a status row.
 func Held(reason string) Result {
 	if len(reason) > maxHeldReasonBytes {
-		reason = reason[:maxHeldReasonBytes]
+		// Cut on a character boundary: a status row is Postgres text and JSON, and half a
+		// character is invalid in both.
+		cut := maxHeldReasonBytes
+		for cut > 0 && !utf8.RuneStart(reason[cut]) {
+			cut--
+		}
+		reason = reason[:cut]
 	}
 	return Result{outcome: OutcomeHeld, reason: reason}
 }
