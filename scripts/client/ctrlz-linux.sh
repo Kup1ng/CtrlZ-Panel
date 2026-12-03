@@ -1,0 +1,807 @@
+#!/bin/sh
+# ctrlz-linux.sh: point a Linux machine at its Ctrl Z resolver (spec p6-ops 9.9, T-367).
+#
+#   sudo sh ctrlz-linux.sh install [--doh] [--trust-ca] [--link-stub] [--keep] [--dry-run]
+#   sudo sh ctrlz-linux.sh status
+#   sudo sh ctrlz-linux.sh uninstall [--dry-run]
+#
+# `install` asks for the setup code on the terminal and never takes it as an argument: the code holds the DoH path
+# token, and an argument is in the process list and in the shell history. The code is base64url JSON
+#   {"v":1,"host":..,"primary":..,"fallback":..,"doh_path":..,"ca_pem":..,"prev_zone":..}
+# (the last three are optional) and every field is checked by its characters before it reaches a file, so a code from a
+# stranger can at worst be refused. The code is read from standard input; on a terminal the echo is off.
+#
+# DoT (the default) writes one systemd-resolved drop-in with DNSOverTLS=yes. DoH (--doh) runs the distribution's
+# dnscrypt-proxy under our own unit on 127.0.53.53 and points resolved at it. Nothing here downloads anything, and no
+# mode or flag gives a TLS mode that may fall back to plain text, a plain remote server or a skipped certificate check (S10).
+#
+# Everything written is recorded in /var/lib/ctrlz-linux/manifest before it is written, so `uninstall`, and a failed
+# verification, remove exactly that and a killed run can still be undone. The DoH config holds the path token inside
+# its stamps: it is root 0600, reaches the unit through LoadCredential, and no command here prints it.
+#
+# CTRLZ_LINUX_ROOT is a path prefix for every file this script touches and turns the root check off. It exists so the
+# tests run the real script against a scratch tree with stand-ins for systemctl, resolvectl and openssl; on a machine
+# it is never set.
+set -eu
+umask 077
+LC_ALL=C
+export LC_ALL
+PATH="$PATH:/usr/sbin:/sbin:/usr/bin:/bin"
+
+VERSION=1
+ROOT=${CTRLZ_LINUX_ROOT:-}
+RESOLV="$ROOT/etc/resolv.conf"
+DROPIN_DIR="$ROOT/etc/systemd/resolved.conf.d"
+DROPIN="$DROPIN_DIR/90-ctrlz.conf"
+STATE="$ROOT/var/lib/ctrlz-linux"
+MANIFEST="$STATE/manifest"
+INFO="$STATE/info"
+CONF_DIR="$ROOT/etc/ctrlz"
+DOH_CONF="$CONF_DIR/ctrlz-doh.toml"
+UNIT_NAME=ctrlz-doh.service
+UNIT="$ROOT/etc/systemd/system/$UNIT_NAME"
+STUB_TARGET=/run/systemd/resolve/stub-resolv.conf
+LOCAL_DOH=127.0.53.53
+MARK="# ctrlz-linux.sh"
+
+say() { printf '%s\n' "$*"; }
+warn() { printf 'ctrlz-linux: %s\n' "$*" >&2 || true; }
+die() { warn "$*"; exit 1; }
+usage() {
+  cat >&2 <<'EOF'
+usage: sudo sh ctrlz-linux.sh install [--doh] [--trust-ca] [--link-stub] [--keep] [--dry-run]
+       sudo sh ctrlz-linux.sh status
+       sudo sh ctrlz-linux.sh uninstall [--dry-run]
+The setup code is asked for on the terminal, never taken as an argument.
+EOF
+  exit 2
+}
+
+# ---- cleanup -----------------------------------------------------------------------------------------------------
+INSTALL_ACTIVE=0
+KEEP=0
+TTY_RESTORE=0
+TMPD=""
+cleanup() {
+  rc=$?
+  set +e
+  [ "$TTY_RESTORE" = 1 ] && stty echo 2>/dev/null
+  [ -n "$TMPD" ] && rm -rf "$TMPD"
+  if [ "$INSTALL_ACTIVE" = 1 ] && [ "$rc" -ne 0 ]; then
+    if [ "$KEEP" = 1 ]; then
+      warn "the failed install is left in place (--keep); run 'uninstall' to remove it"
+    else
+      INSTALL_ACTIVE=0
+      warn "undoing the install"
+      undo
+    fi
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+# ---- checks of the fields -----------------------------------------------------------------------------------------
+# A hostname in lower-case LDH form: labels of 1 to 63, at most 253 characters, no hyphen at a label's edge.
+valid_name() {
+  case $1 in
+    '' | *[!a-z0-9.-]* | .* | *. | *..* | -* | *- | *-.* | *.-*) return 1 ;;
+  esac
+  [ "${#1}" -le 253 ] || return 1
+  vn_ifs=$IFS
+  IFS=.
+  set -f
+  set -- $1
+  set +f
+  IFS=$vn_ifs
+  for vn_l in "$@"; do
+    [ "${#vn_l}" -le 63 ] || return 1
+  done
+}
+
+# A zone starts with dns. and has at least three labels (P4 9.4). The public-suffix part of that rule is the panel's.
+valid_zone() {
+  valid_name "$1" || return 1
+  case $1 in dns.*.*) return 0 ;; esac
+  return 1
+}
+
+valid_ip4() {
+  case $1 in '' | *[!0-9.]* | .* | *. | *..*) return 1 ;; esac
+  vi_addr=$1
+  vi_ifs=$IFS
+  IFS=.
+  set -f
+  set -- $1
+  set +f
+  IFS=$vi_ifs
+  [ "$#" -eq 4 ] || return 1
+  for vi_o in "$@"; do
+    case $vi_o in 0 | [1-9] | [1-9][0-9] | 1[0-9][0-9] | 2[0-4][0-9] | 25[0-5]) ;; *) return 1 ;; esac
+  done
+  # Not an address a resolver can have: this host, loopback, multicast and the reserved top.
+  case $vi_addr in 0.* | 127.* | 22[4-9].* | 2[3-5][0-9].*) return 1 ;; esac
+  return 0
+}
+
+# Number of colon-separated groups of $1, each 1 to 4 hex digits ("" is 0). Prints it; fails on a bad group.
+count_groups() {
+  if [ -z "$1" ]; then
+    printf '0'
+    return 0
+  fi
+  case $1 in :* | *:) return 1 ;; esac
+  cg_ifs=$IFS
+  IFS=:
+  set -f
+  set -- $1
+  set +f
+  IFS=$cg_ifs
+  for cg_g in "$@"; do
+    case $cg_g in '' | ?????*) return 1 ;; esac
+  done
+  printf '%s' "$#"
+}
+
+valid_ip6() {
+  case $1 in '' | *[!0-9a-f:]* | *:::*) return 1 ;; esac
+  case $1 in *:*) ;; *) return 1 ;; esac
+  case $1 in
+    *::*)
+      vx_right=${1#*::}
+      case $vx_right in *::*) return 1 ;; esac
+      vx_l=$(count_groups "${1%%::*}") || return 1
+      vx_r=$(count_groups "$vx_right") || return 1
+      [ $((vx_l + vx_r)) -le 7 ] || return 1
+      ;;
+    *)
+      vx_n=$(count_groups "$1") || return 1
+      [ "$vx_n" -eq 8 ] || return 1
+      ;;
+  esac
+  # Unspecified, loopback, link-local (it needs a scope) and multicast are not resolver addresses.
+  case $1 in ::1 | :: | fe[89ab]* | ff*) return 1 ;; esac
+  return 0
+}
+
+valid_ip() {
+  case $1 in
+    *:*) valid_ip6 "$1" ;;
+    *) valid_ip4 "$1" ;;
+  esac
+}
+
+# The DoH path of the resolver: one or two segments of [a-z0-9-] (the token, then the client label).
+valid_dohpath() {
+  case $1 in /*) ;; *) return 1 ;; esac
+  case $1 in *[!a-z0-9/-]* | *//* | */) return 1 ;; esac
+  [ "${#1}" -le 100 ] || return 1
+  vd_rest=${1#/}
+  case $vd_rest in */*/*) return 1 ;; esac
+  return 0
+}
+
+# ---- the setup code ----------------------------------------------------------------------------------------------
+read_code() {
+  rc_code=""
+  if [ -t 0 ]; then
+    printf 'Setup code: ' >&2
+    if stty -echo 2>/dev/null; then TTY_RESTORE=1; fi
+    read -r rc_code || true
+    if [ "$TTY_RESTORE" = 1 ]; then
+      stty echo 2>/dev/null || true
+      TTY_RESTORE=0
+    fi
+    printf '\n' >&2
+  else
+    read -r rc_code || true
+  fi
+  CODE=$rc_code
+}
+
+# base64url to text. The code is checked by its characters first, so nothing else reaches base64 -d.
+decode_code() {
+  dc_c=$(printf '%s' "$1" | tr -d ' \t\r\n')
+  [ -n "$dc_c" ] || return 1
+  [ "${#dc_c}" -le 16384 ] || return 1
+  case $dc_c in *[!A-Za-z0-9_=-]*) return 1 ;; esac
+  dc_c=$(printf '%s' "$dc_c" | tr -d '=')
+  case $((${#dc_c} % 4)) in 0) dc_pad='' ;; 2) dc_pad='==' ;; 3) dc_pad='=' ;; *) return 1 ;; esac
+  dc_std=$(printf '%s' "$dc_c" | tr '_-' '/+')
+  printf '%s%s' "$dc_std" "$dc_pad" | base64 -d 2>/dev/null
+}
+
+jstr() { printf '%s' "$DOC" | sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p'; }
+
+V_HOST="" V_PRIMARY="" V_FALLBACK="" V_DOH="" V_CA="" V_PREV="" V_ZONE=""
+
+# Reads $DOC, the decoded JSON, into the V_ variables. Every refusal names the field and never shows its value.
+parse_code() {
+  case $DOC in '{'*'}') ;; *) return 1 ;; esac
+  # Only these characters, and one line. A backslash is allowed only as the \n of ca_pem (checked below).
+  if printf '%s' "$DOC" | grep -q '[^A-Za-z0-9 .:,"{}_/+=\\-]'; then return 1; fi
+  [ "$(printf '%s' "$DOC" | wc -l | tr -d ' ')" = 0 ] || return 1
+  # Known keys, each once, and nothing between them but commas: so no value hides another key.
+  pc_keys=$(printf '%s' "$DOC" | grep -o '"[a-z_]*":') || return 1
+  pc_n=0
+  for pc_k in $pc_keys; do
+    case $pc_k in
+      '"v":' | '"host":' | '"primary":' | '"fallback":' | '"doh_path":' | '"ca_pem":' | '"prev_zone":') ;;
+      *) return 1 ;;
+    esac
+    pc_n=$((pc_n + 1))
+  done
+  [ -z "$(printf '%s\n' "$pc_keys" | sort | uniq -d)" ] || return 1
+  pc_rest=$(printf '%s' "$DOC" | sed 's/"[a-z_]*":"[^"]*"//g; s/"v":[0-9][0-9]*//g')
+  pc_rest=${pc_rest#'{'}
+  pc_rest=${pc_rest%'}'}
+  case $pc_rest in *[!,]*) return 1 ;; esac
+  [ "${#pc_rest}" -eq $((pc_n - 1)) ] || return 1
+  pc_v=$(printf '%s' "$DOC" | sed -n 's/.*"v":\([0-9][0-9]*\)[,}].*/\1/p')
+  [ "$pc_v" = 1 ] || { warn "this setup code is of another version (v), update this script"; return 2; }
+
+  V_HOST=$(jstr host)
+  V_PRIMARY=$(jstr primary | tr 'A-F' 'a-f')
+  V_FALLBACK=$(jstr fallback | tr 'A-F' 'a-f')
+  V_DOH=$(jstr doh_path)
+  V_CA=$(jstr ca_pem)
+  V_PREV=$(jstr prev_zone)
+
+  valid_name "$V_HOST" || { warn "the setup code has a bad host"; return 2; }
+  V_ZONE=${V_HOST#*.}
+  valid_zone "$V_ZONE" || { warn "the setup code has a host outside a dns. zone"; return 2; }
+  valid_ip "$V_PRIMARY" || { warn "the setup code has a bad primary address"; return 2; }
+  valid_ip "$V_FALLBACK" || { warn "the setup code has a bad fallback address"; return 2; }
+  if [ -n "$V_PREV" ]; then
+    valid_zone "$V_PREV" || { warn "the setup code has a bad prev_zone"; return 2; }
+  fi
+  if [ -n "$V_DOH" ]; then
+    case $V_DOH in /*) ;; *) V_DOH="/$V_DOH" ;; esac
+    valid_dohpath "$V_DOH" || { warn "the setup code has a bad doh_path"; return 2; }
+  fi
+  if [ -n "$V_CA" ]; then
+    # Only the \n of a PEM may carry a backslash.
+    if printf '%s' "$V_CA" | sed 's/\\n//g' | grep -q '\\'; then
+      warn "the setup code has a bad ca_pem"
+      return 2
+    fi
+    case $V_CA in *[!A-Za-z0-9+/=\ \\-]*) warn "the setup code has a bad ca_pem"; return 2 ;; esac
+  fi
+  return 0
+}
+
+# ---- the private CA ----------------------------------------------------------------------------------------------
+# Checks that ca_pem is one certificate whose constraints keep it inside our zones (P4 4.3), by what openssl prints.
+# It runs before any file is written, so a code from a stranger adds no CA for a name outside a dns. zone.
+check_ca() {
+  command -v openssl >/dev/null 2>&1 || die "openssl is needed to check the CA certificate; install it first"
+  TMPD=$(mktemp -d "${TMPDIR:-/tmp}/ctrlz-linux.XXXXXX") || die "cannot make a scratch directory"
+  CA_FILE="$TMPD/ca.pem"
+  printf '%s' "$V_CA" | sed 's/\\n/\
+/g' >"$CA_FILE"
+  # One BEGIN, one END, base64 lines between them, nothing else.
+  cc_bad=$(awk '
+    NR == 1 { if ($0 != "-----BEGIN CERTIFICATE-----") bad = 1; next }
+    $0 == "-----END CERTIFICATE-----" { ends++; if (seenend) bad = 1; seenend = 1; next }
+    seenend { if ($0 != "") bad = 1; next }
+    $0 !~ /^[A-Za-z0-9+\/]+=*$/ { bad = 1 }
+    END { if (!seenend || ends != 1) bad = 1; print bad + 0 }
+  ' "$CA_FILE")
+  [ "$cc_bad" = 0 ] || die "ca_pem is not exactly one certificate"
+  # One more pass in a form openssl rewrites, so the file that goes to the store is what was checked.
+  openssl x509 -in "$CA_FILE" -noout >/dev/null 2>&1 || die "ca_pem is not a certificate"
+  openssl x509 -in "$CA_FILE" -noout -checkend 0 >/dev/null 2>&1 || die "the CA certificate has expired"
+  cc_ext=$(openssl x509 -in "$CA_FILE" -noout -ext basicConstraints,nameConstraints 2>/dev/null) ||
+    die "openssl 1.1.1 or newer is needed to check the CA certificate"
+  cc_rep=$(printf '%s\n' "$cc_ext" | awk '
+    function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+    /^[ \t]*X509v3 Basic Constraints:/ { sec = "bc"; next }
+    /^[ \t]*X509v3 Name Constraints:/ { sec = "nc"; side = ""; if ($0 ~ /critical/) print "NCCRIT"; next }
+    /^[ \t]*X509v3 / { sec = ""; next }
+    sec == "bc" { print "BC " trim($0); next }
+    sec == "nc" {
+      t = trim($0)
+      if (t == "Permitted:") side = "P"
+      else if (t == "Excluded:") side = "E"
+      else if (t != "") print side " " t
+    }
+  ')
+  printf '%s\n' "$cc_rep" | grep -qx 'BC CA:TRUE, pathlen:0' || die "the CA certificate is not a CA with pathlen 0"
+  printf '%s\n' "$cc_rep" | grep -qx 'NCCRIT' || die "the CA certificate has no critical name constraints"
+  cc_want=$(
+    printf '%s\n.%s\n' "$V_ZONE" "$V_ZONE"
+    if [ -n "$V_PREV" ]; then printf '%s\n.%s\n' "$V_PREV" "$V_PREV"; fi
+  )
+  cc_want=$(printf '%s\n' "$cc_want" | sort)
+  cc_have=$(printf '%s\n' "$cc_rep" | sed -n 's/^P DNS://p' | sort)
+  [ -z "$(printf '%s\n' "$cc_rep" | grep '^P ' | grep -v '^P DNS:')" ] || die "the CA certificate permits more than the zone"
+  [ "$cc_want" = "$cc_have" ] || die "the CA certificate does not permit exactly the zone of this setup code"
+  # Excluded: all of IPv4 and IPv6; an empty e-mail and URI exclusion is what our hub writes, nothing else is allowed.
+  cc_ex=$(printf '%s\n' "$cc_rep" | sed -n 's/^E //p')
+  printf '%s\n' "$cc_ex" | grep -qx 'IP:0.0.0.0/0.0.0.0' || die "the CA certificate does not exclude all of IPv4"
+  printf '%s\n' "$cc_ex" | grep -qx 'IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0' || die "the CA certificate does not exclude all of IPv6"
+  cc_other=$(printf '%s\n' "$cc_ex" | grep -vx -e 'IP:0.0.0.0/0.0.0.0' -e 'IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0' -e 'email:' -e 'URI:' || true)
+  [ -z "$cc_other" ] || die "the CA certificate excludes something this script does not know"
+  CA_FPR=$(openssl x509 -in "$CA_FILE" -noout -fingerprint -sha256 2>/dev/null | sed 's/^[^=]*=//')
+  [ -n "$CA_FPR" ] || die "cannot read the CA fingerprint"
+}
+
+# Where the system store keeps a local CA, by the tool the distribution has.
+ca_store() {
+  if command -v update-ca-certificates >/dev/null 2>&1; then
+    CA_KIND=deb
+    CA_DEST="$ROOT/usr/local/share/ca-certificates/ctrlz-zone-ca.crt"
+  elif command -v update-ca-trust >/dev/null 2>&1; then
+    CA_KIND=rh
+    CA_DEST="$ROOT/etc/pki/ca-trust/source/anchors/ctrlz-zone-ca.pem"
+  else
+    die "no system CA store tool found (update-ca-certificates or update-ca-trust)"
+  fi
+}
+
+ca_refresh() {
+  case $1 in
+    deb) update-ca-certificates ${2:-} >/dev/null 2>&1 || return 1 ;;
+    rh) update-ca-trust >/dev/null 2>&1 || return 1 ;;
+  esac
+}
+
+# ---- DNS stamps (the format of internal/setup/stamp.go) -----------------------------------------------------------
+hexs() { printf '%s' "$1" | od -An -v -tx1 | tr -d ' \n'; }
+lp_hex() { printf '%02x%s' "${#1}" "$(hexs "$1")"; }
+vlp2_hex() { printf '%02x%s%02x%s' $((${#1} + 128)) "$(hexs "$1")" "${#2}" "$(hexs "$2")"; }
+
+hex_to_b64url() {
+  hb_h=$1
+  {
+    while [ -n "$hb_h" ]; do
+      hb_b=${hb_h%"${hb_h#??}"}
+      hb_h=${hb_h#??}
+      # shellcheck disable=SC2059
+      printf "\\$(printf '%03o' "0x$hb_b")"
+    done
+  } | base64 | tr -d '\n=' | tr '+/' '-_'
+}
+
+stamp_addr() {
+  case $1 in *:*) printf '[%s]' "$1" ;; *) printf '%s' "$1" ;; esac
+}
+
+# One DoH address stamp: no properties, no hashes, the node's address, the hostname, the path, then both nodes as
+# bootstrap (SC 8a.8). The hostname stamp is not written: dnscrypt-proxy takes the two address stamps.
+doh_stamp() {
+  ds_hex="02""0000000000000000"$(lp_hex "$(stamp_addr "$1")")"00"$(lp_hex "$V_HOST")$(lp_hex "$V_DOH")$(vlp2_hex "$(stamp_addr "$V_PRIMARY")" "$(stamp_addr "$V_FALLBACK")")
+  printf 'sdns://%s' "$(hex_to_b64url "$ds_hex")"
+}
+
+addr_port() {
+  case $1 in *:*) printf '[%s]:53' "$1" ;; *) printf '%s:53' "$1" ;; esac
+}
+
+# ---- what is written ---------------------------------------------------------------------------------------------
+# One line at a time, with echo: the secret-environment lint reads every line of a script as shell and takes a
+# `Key=value rest` line of a here-document for an environment assignment.
+line() { printf '%s\n' "$1"; }
+
+render_dropin_dot() {
+  line "$MARK: the resolver of this machine is Ctrl Z, over TLS. Remove it with 'ctrlz-linux.sh uninstall'."
+  line "[Resolve]"
+  line "DNS="
+  line "DNS=$V_PRIMARY#$V_HOST $V_FALLBACK#$V_HOST"
+  line "FallbackDNS="
+  line "Domains=~."
+  line "DNSOverTLS=yes"
+  line "DNSSEC=no"
+}
+
+# DNSOverTLS=no is only for the loopback hop to our own dnscrypt-proxy, which speaks plain DNS on 127.0.53.53 only;
+# what leaves this machine is DoH with the certificate checked.
+render_dropin_doh() {
+  line "$MARK: the local DoH client of Ctrl Z is the only resolver. Remove it with 'ctrlz-linux.sh uninstall'."
+  line "[Resolve]"
+  line "DNS="
+  line "DNS=$LOCAL_DOH"
+  line "FallbackDNS="
+  line "Domains=~."
+  line "DNSOverTLS=no"
+  line "DNSSEC=no"
+}
+
+render_unit() {
+  line "$MARK"
+  line "[Unit]"
+  line "Description=Ctrl Z DNS over HTTPS client"
+  line "After=network-online.target"
+  line "Wants=network-online.target"
+  line ""
+  line "[Service]"
+  line "Type=simple"
+  line "# The configuration holds the DoH path token, so it is root 0600 and reaches the service as a credential: %d is the"
+  line "# credentials directory, and no command line or environment of the service holds the token."
+  line "LoadCredential=ctrlz-doh.toml:/etc/ctrlz/ctrlz-doh.toml"
+  line "ExecStart=$DOH_BIN -config %d/ctrlz-doh.toml"
+  line "Restart=on-failure"
+  line "RestartSec=2"
+  line "DynamicUser=yes"
+  line "AmbientCapabilities=CAP_NET_BIND_SERVICE"
+  line "CapabilityBoundingSet=CAP_NET_BIND_SERVICE"
+  line "NoNewPrivileges=yes"
+  line "ProtectSystem=strict"
+  line "ProtectHome=yes"
+  line "PrivateTmp=yes"
+  line ""
+  line "[Install]"
+  line "WantedBy=multi-user.target"
+}
+
+render_doh_conf() {
+  rd_s1=$(doh_stamp "$V_PRIMARY")
+  rd_s2=$(doh_stamp "$V_FALLBACK")
+  line "$MARK"
+  line "# Only the two nodes of this resolver, primary first, as address stamps: no server list is downloaded, no plain DNS"
+  line "# server is listed, and the certificate is always checked against the hostname inside each stamp."
+  line "listen_addresses = ['$LOCAL_DOH:53']"
+  line "server_names = ['ctrlz-1', 'ctrlz-2']"
+  line "doh_servers = true"
+  line "dnscrypt_servers = false"
+  line "require_dnssec = false"
+  line "require_nolog = false"
+  line "require_nofilter = false"
+  line "ignore_system_dns = true"
+  line "bootstrap_resolvers = ['$(addr_port "$V_PRIMARY")', '$(addr_port "$V_FALLBACK")']"
+  line "netprobe_address = '$(addr_port "$V_PRIMARY")'"
+  line "cache = false"
+  line "use_syslog = false"
+  line ""
+  line "[static]"
+  line "  [static.'ctrlz-1']"
+  line "  stamp = '$rd_s1'"
+  line "  [static.'ctrlz-2']"
+  line "  stamp = '$rd_s2'"
+}
+
+# ---- the manifest and the undo -----------------------------------------------------------------------------------
+record() { printf '%s\n' "$*" >>"$MANIFEST"; }
+
+# A file we write: recorded first, written beside its place and renamed, so a half-written file is never read.
+put() {
+  pu_path=$1
+  pu_mode=$2
+  record "W $pu_path"
+  pu_tmp="$pu_path.ctrlz-new"
+  cat >"$pu_tmp"
+  chmod "$pu_mode" "$pu_tmp"
+  mv -f "$pu_tmp" "$pu_path"
+}
+
+ensure_dir() {
+  if [ ! -d "$1" ]; then
+    record "D $1"
+    mkdir -p "$1"
+  fi
+  chmod "$2" "$1"
+}
+
+# A file at one of our paths that is not ours is never overwritten.
+refuse_foreign() {
+  if [ -e "$1" ] && ! grep -q "^$MARK" "$1" 2>/dev/null; then
+    die "$1 exists and was not written by this script; move it away first"
+  fi
+}
+
+restart_resolved() {
+  systemctl restart systemd-resolved >/dev/null 2>&1 || return 1
+}
+
+# Removes exactly what the manifest lists, last write first. Every step is allowed to fail on its own: an undo that
+# stops at the first error leaves the rest of what we wrote behind.
+undo() {
+  [ -f "$MANIFEST" ] || return 0
+  un_reload=0
+  un_resolved=0
+  un_ca=""
+  un_fail=0
+  un_list=$(awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$MANIFEST")
+  while read -r un_kind un_arg; do
+    case $un_kind in
+      U)
+        systemctl disable --now "$un_arg" >/dev/null 2>&1 || true
+        un_reload=1
+        ;;
+      W)
+        rm -f "$un_arg" "$un_arg.ctrlz-new" || un_fail=1
+        case $un_arg in
+          */90-ctrlz.conf) un_resolved=1 ;;
+          */ctrlz-doh.service) un_reload=1 ;;
+        esac
+        ;;
+      D) rmdir "$un_arg" 2>/dev/null || true ;;
+      A) un_ca=$un_arg ;;
+      L)
+        ln -s "$un_arg" "$RESOLV.ctrlz-new" && mv -f "$RESOLV.ctrlz-new" "$RESOLV" || un_fail=1
+        ;;
+      F)
+        if cp -p "$STATE/resolv.conf.orig" "$RESOLV.ctrlz-new"; then
+          mv -f "$RESOLV.ctrlz-new" "$RESOLV" || un_fail=1
+        else
+          un_fail=1
+        fi
+        ;;
+      N) rm -f "$RESOLV" || un_fail=1 ;;
+    esac
+  done <<EOF
+$un_list
+EOF
+  if [ "$un_reload" = 1 ]; then systemctl daemon-reload >/dev/null 2>&1 || true; fi
+  if [ -n "$un_ca" ]; then ca_refresh "$un_ca" --fresh || { warn "the CA store was not refreshed; run its update tool by hand"; un_fail=1; }; fi
+  if [ "$un_resolved" = 1 ]; then restart_resolved || { warn "systemd-resolved was not restarted"; un_fail=1; }; fi
+  if [ "$un_fail" = 0 ]; then
+    rm -rf "$STATE"
+  else
+    warn "something could not be removed; the manifest $MANIFEST is kept, run uninstall again"
+  fi
+  return "$un_fail"
+}
+
+# ---- install -----------------------------------------------------------------------------------------------------
+MODE=dot
+TRUST_CA=0
+LINK_STUB=0
+DRY=0
+
+stub_ok() {
+  st_t=$(readlink "$RESOLV" 2>/dev/null) || return 1
+  case $st_t in "$STUB_TARGET" | */run/systemd/resolve/stub-resolv.conf) return 0 ;; esac
+  return 1
+}
+
+check_system() {
+  command -v systemctl >/dev/null 2>&1 || die "systemd is needed: this machine has no systemctl"
+  cs_ver=$(systemctl --version 2>/dev/null | { read -r _ v _; printf '%s' "$v"; })
+  case $cs_ver in '' | *[!0-9]*) die "cannot read the systemd version" ;; esac
+  [ "$cs_ver" -ge 248 ] || die "systemd $cs_ver is too old: DNS over TLS with a server name needs 248 or newer"
+  systemctl is-active --quiet systemd-resolved || die "systemd-resolved is not running; this script does not replace another resolver"
+  command -v resolvectl >/dev/null 2>&1 || die "resolvectl is missing"
+  if ! stub_ok; then
+    if [ "$LINK_STUB" = 1 ]; then
+      :
+    else
+      die "/etc/resolv.conf is not the systemd-resolved stub; run again with --link-stub to link it (the old one is kept)"
+    fi
+  fi
+}
+
+doh_install_hint() {
+  dh_id=""
+  dh_like=""
+  if [ -r "$ROOT/etc/os-release" ]; then
+    dh_id=$(sed -n 's/^ID=//p' "$ROOT/etc/os-release" | tr -d '"' | head -n1)
+    dh_like=$(sed -n 's/^ID_LIKE=//p' "$ROOT/etc/os-release" | tr -d '"' | head -n1)
+  fi
+  case " $dh_id $dh_like " in
+    *" debian "* | *" ubuntu "*) say "  sudo apt install dnscrypt-proxy" ;;
+    *" fedora "* | *" rhel "* | *" centos "*) say "  sudo dnf install dnscrypt-proxy" ;;
+    *" arch "*) say "  sudo pacman -S dnscrypt-proxy" ;;
+    *" suse "* | *" opensuse"*) say "  sudo zypper install dnscrypt-proxy" ;;
+    *) say "  install the dnscrypt-proxy package of your distribution" ;;
+  esac
+}
+
+rand_label() { tr -dc 'a-z2-7' </dev/urandom | head -c 26; }
+
+# resolvectl shows the servers and, in DoT, +DNSOverTLS (or the unit is active), and a fresh verify name answers with
+# one of the two node addresses (the nodes answer the answering node's own address, TTL 0).
+verify_once() {
+  vo_st=$(resolvectl status 2>/dev/null) || return 1
+  if [ "$MODE" = dot ]; then
+    printf '%s\n' "$vo_st" | grep -q '+DNSOverTLS' || return 1
+    vo_tok=$(printf '%s\n' "$vo_st" | tr -s ' \t' '\n\n')
+    printf '%s\n' "$vo_tok" | grep -qxF "$V_PRIMARY#$V_HOST" || return 1
+    printf '%s\n' "$vo_tok" | grep -qxF "$V_FALLBACK#$V_HOST" || return 1
+  else
+    systemctl is-active --quiet "$UNIT_NAME" || return 1
+    printf '%s\n' "$vo_st" | tr -s ' \t' '\n\n' | grep -qxF "$LOCAL_DOH" || return 1
+  fi
+  vo_label=$(rand_label)
+  [ "${#vo_label}" -eq 26 ] || return 1
+  vo_out=$(resolvectl query --legend=no "$vo_label.verify.$V_ZONE" 2>/dev/null) || return 1
+  printf '%s\n' "$vo_out" | tr -c '0-9a-f:.' '\n' | grep -qx -e "$V_PRIMARY" -e "$V_FALLBACK"
+}
+
+verify() {
+  vf_n=0
+  while ! verify_once; do
+    vf_n=$((vf_n + 1))
+    [ "$vf_n" -lt 10 ] || return 1
+    sleep 1
+  done
+}
+
+do_install() {
+  command -v base64 >/dev/null 2>&1 || die "base64 is needed to read the setup code"
+  for c in od tr sed awk grep sort mktemp; do
+    command -v "$c" >/dev/null 2>&1 || die "$c is needed"
+  done
+  if [ -z "$ROOT" ] && [ "$(id -u)" != 0 ]; then die "run it as root: sudo sh ctrlz-linux.sh install"; fi
+
+  read_code
+  DOC=$(decode_code "$CODE") || die "this is not a Ctrl Z setup code"
+  CODE=""
+  pc_status=0
+  parse_code || pc_status=$?
+  DOC=""
+  case $pc_status in
+    0) ;;
+    2) die "setup code refused" ;;
+    *) die "this is not a Ctrl Z setup code" ;;
+  esac
+
+  if [ "$MODE" = doh ] && [ -z "$V_DOH" ]; then die "the setup code has no DoH path: copy the DoH one from the panel"; fi
+  if [ "$TRUST_CA" = 1 ] && [ -z "$V_CA" ]; then die "--trust-ca given, but this setup code carries no CA certificate"; fi
+  if [ -n "$V_CA" ]; then check_ca; fi
+  check_system
+
+  DOH_BIN=""
+  if [ "$MODE" = doh ]; then
+    DOH_BIN=$(command -v dnscrypt-proxy 2>/dev/null || true)
+    if [ -z "$DOH_BIN" ]; then
+      warn "dnscrypt-proxy is not installed, and this script downloads nothing. Install it, then run this again:"
+      doh_install_hint >&2
+      exit 1
+    fi
+    case $DOH_BIN in /*) ;; *) die "cannot find the path of dnscrypt-proxy" ;; esac
+    case $DOH_BIN in *[!A-Za-z0-9/._+-]*) die "the path of dnscrypt-proxy has unusual characters" ;; esac
+  fi
+  CA_DEST="" CA_KIND=""
+  if [ "$TRUST_CA" = 1 ]; then ca_store; fi
+
+  # Nothing of ours or foreign is overwritten; this is the last check before the first write.
+  refuse_foreign "$DROPIN"
+  if [ "$MODE" = doh ]; then
+    refuse_foreign "$UNIT"
+    refuse_foreign "$DOH_CONF"
+  fi
+  if [ -n "$CA_DEST" ]; then refuse_foreign "$CA_DEST"; fi
+
+  if [ "$DRY" = 1 ]; then
+    say "ctrlz-linux: dry run, nothing is written."
+    say "mode: $MODE, resolver: $V_HOST, primary $V_PRIMARY, fallback $V_FALLBACK"
+    if [ -n "$V_CA" ]; then say "CA certificate sha256: $CA_FPR"; fi
+    if [ "$LINK_STUB" = 1 ] && ! stub_ok; then say "would link $RESOLV to $STUB_TARGET (the old one is kept)"; fi
+    if [ -n "$CA_DEST" ]; then say "would add the CA certificate to the system store as $CA_DEST"; fi
+    if [ "$MODE" = doh ]; then
+      say "would write $DOH_CONF (root 0600; it holds the DoH path, not shown) and $UNIT:"
+      render_unit
+    fi
+    say "would write $DROPIN:"
+    if [ "$MODE" = doh ]; then render_dropin_doh; else render_dropin_dot; fi
+    return 0
+  fi
+
+  if [ -f "$MANIFEST" ]; then
+    say "ctrlz-linux: an earlier install is removed first."
+    undo || die "the earlier install could not be removed"
+  fi
+
+  KEEP=$KEEP_REQ
+  mkdir -p "$STATE"
+  chmod 700 "$STATE"
+  : >"$MANIFEST"
+  INSTALL_ACTIVE=1
+
+  if ! stub_ok; then
+    # --link-stub: the old resolv.conf is kept (a link as its target, a file as a copy) and put back by uninstall.
+    if [ -L "$RESOLV" ]; then
+      record "L $(readlink "$RESOLV")"
+    elif [ -e "$RESOLV" ]; then
+      cp -p "$RESOLV" "$STATE/resolv.conf.orig"
+      record "F"
+    else
+      record "N"
+    fi
+    ln -s "$STUB_TARGET" "$RESOLV.ctrlz-new"
+    mv -f "$RESOLV.ctrlz-new" "$RESOLV"
+  fi
+
+  if [ -n "$CA_DEST" ]; then
+    say "CA certificate sha256: $CA_FPR"
+    ensure_dir "$(dirname "$CA_DEST")" 755
+    put "$CA_DEST" 644 <"$CA_FILE"
+    record "A $CA_KIND"
+    ca_refresh "$CA_KIND" || die "the system CA store was not refreshed"
+  fi
+
+  if [ "$MODE" = doh ]; then
+    ensure_dir "$CONF_DIR" 700
+    render_doh_conf | put "$DOH_CONF" 600
+    ensure_dir "$(dirname "$UNIT")" 755
+    render_unit | put "$UNIT" 644
+    systemctl daemon-reload || die "systemctl daemon-reload failed"
+    record "U $UNIT_NAME"
+    systemctl enable --now "$UNIT_NAME" >/dev/null 2>&1 || die "the $UNIT_NAME service did not start; see: systemctl status $UNIT_NAME"
+  fi
+
+  ensure_dir "$DROPIN_DIR" 755
+  if [ "$MODE" = doh ]; then render_dropin_doh | put "$DROPIN" 644; else render_dropin_dot | put "$DROPIN" 644; fi
+  {
+    line "version=$VERSION"
+    line "mode=$MODE"
+    line "host=$V_HOST"
+    line "zone=$V_ZONE"
+    line "primary=$V_PRIMARY"
+    line "fallback=$V_FALLBACK"
+    line "trust_ca=$TRUST_CA"
+  } >"$INFO"
+  restart_resolved || die "systemd-resolved did not restart"
+
+  if ! verify; then
+    warn "the check failed: this machine does not get answers from $V_HOST yet"
+    if [ -n "$V_CA" ] && [ "$TRUST_CA" = 0 ]; then
+      warn "the zone uses a private CA: run again with --trust-ca to install its certificate"
+    fi
+    exit 1
+  fi
+  INSTALL_ACTIVE=0
+  say "ctrlz-linux: done. This machine now uses $V_HOST ($MODE), primary $V_PRIMARY, fallback $V_FALLBACK."
+  say "Remove it with: sudo sh ctrlz-linux.sh uninstall"
+}
+
+do_status() {
+  if [ ! -f "$INFO" ]; then
+    say "ctrlz-linux: not installed"
+    return 3
+  fi
+  say "ctrlz-linux: installed"
+  # The info file holds the host and the two addresses, never the DoH path or the CA.
+  cat "$INFO"
+  if command -v resolvectl >/dev/null 2>&1; then
+    resolvectl status 2>/dev/null | grep -E 'Protocols|DNS Servers|Current DNS Server|DNS Domain' || true
+  fi
+  if [ -f "$UNIT" ] && command -v systemctl >/dev/null 2>&1; then
+    printf 'unit %s: ' "$UNIT_NAME"
+    systemctl is-active "$UNIT_NAME" 2>/dev/null || true
+  fi
+  return 0
+}
+
+do_uninstall() {
+  if [ ! -f "$MANIFEST" ]; then
+    say "ctrlz-linux: nothing to remove"
+    return 0
+  fi
+  if [ "$DRY" = 1 ]; then
+    say "ctrlz-linux: dry run, this would be removed:"
+    awk '{ a[NR] = $0 } END { for (i = NR; i > 0; i--) print a[i] }' "$MANIFEST"
+    return 0
+  fi
+  undo || die "not everything could be removed"
+  say "ctrlz-linux: removed"
+}
+
+# ---- main --------------------------------------------------------------------------------------------------------
+[ "$#" -ge 1 ] || usage
+CMD=$1
+shift
+KEEP_REQ=0
+for a in "$@"; do
+  case "$CMD:$a" in
+    install:--doh) MODE=doh ;;
+    install:--trust-ca) TRUST_CA=1 ;;
+    install:--link-stub) LINK_STUB=1 ;;
+    install:--keep) KEEP_REQ=1 ;;
+    install:--dry-run | uninstall:--dry-run) DRY=1 ;;
+    *) usage ;;
+  esac
+done
+
+case $CMD in
+  install) do_install ;;
+  status) do_status ;;
+  uninstall)
+    if [ -z "$ROOT" ] && [ "$(id -u)" != 0 ] && [ "$DRY" = 0 ]; then die "run it as root: sudo sh ctrlz-linux.sh uninstall"; fi
+    do_uninstall
+    ;;
+  *) usage ;;
+esac
