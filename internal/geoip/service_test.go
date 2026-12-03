@@ -251,12 +251,12 @@ func TestSwapAndTheDelayedClose(t *testing.T) {
 	}
 	// Until the close fires the old reader still answers, so a lookup that began on it finishes.
 	var rec countryRecord
-	res := oldSnap.country.r.Lookup(netip.MustParseAddr("8.8.8.0"))
+	res := oldSnap.country.r.Reader.Lookup(netip.MustParseAddr("8.8.8.0"))
 	if err := res.Decode(&rec); err != nil || rec.Country.Code != "US" {
 		t.Fatalf("old reader closed early: %v %q", err, rec.Country.Code)
 	}
 	l.fire()
-	if err := oldSnap.country.r.Lookup(netip.MustParseAddr("8.8.8.0")).Decode(&rec); err == nil {
+	if err := oldSnap.country.r.Reader.Lookup(netip.MustParseAddr("8.8.8.0")).Decode(&rec); err == nil {
 		t.Fatal("the old reader was not closed")
 	}
 	if got := s.Lookup(pfx("8.8.8.0/24")); got.Country != "CA" {
@@ -379,7 +379,7 @@ func TestCloseMakesLookupsEmpty(t *testing.T) {
 		t.Fatalf("scheduled %d closes with delays %v", len(l.fns), l.delays)
 	}
 	var rec countryRecord
-	if err := snap.country.r.Lookup(netip.MustParseAddr("8.8.8.0")).Decode(&rec); err != nil || rec.Country.Code != "US" {
+	if err := snap.country.r.Reader.Lookup(netip.MustParseAddr("8.8.8.0")).Decode(&rec); err != nil || rec.Country.Code != "US" {
 		t.Fatalf("a reader closed with the service, not after the delay: %v", err)
 	}
 }

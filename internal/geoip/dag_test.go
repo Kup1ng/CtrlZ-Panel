@@ -2,6 +2,7 @@ package geoip
 
 import (
 	"encoding/binary"
+	"fmt"
 	"testing"
 	"time"
 
@@ -69,9 +70,14 @@ func dagDB(levels int, epoch int64) []byte {
 // mmdbFile wraps a search tree of 24-bit records in a data section of one empty map and the
 // metadata of an IPv6 country file.
 func mmdbFile(tree []byte, nodeCount int, epoch int64) []byte {
+	return mmdbFileData(tree, mmdbCtrl(7, 0), nodeCount, epoch) // the one data record: an empty map
+}
+
+// mmdbFileData is mmdbFile with a data section of the caller's.
+func mmdbFileData(tree, data []byte, nodeCount int, epoch int64) []byte {
 	out := append([]byte{}, tree...)
 	out = append(out, make([]byte, 16)...)
-	out = append(out, mmdbCtrl(7, 0)...) // the one data record: an empty map
+	out = append(out, data...)
 	out = append(out, "\xab\xcd\xefMaxMind.com"...)
 	out = append(out, mmdbMap(
 		mmdbStr("binary_format_major_version"), mmdbUint(5, 2),
@@ -186,4 +192,68 @@ func TestCheckCountsEmptyContainersAsValues(t *testing.T) {
 		wantReason(t, checkBytes(t, b, KindCity, CheckParams{}), ReasonRecord)
 		t.Log(name)
 	}
+}
+
+// sharedPointerDB is a valid-looking IPv6 file for the walk of G0-r3-1. Its data section holds an
+// empty map S, one shared map B of bigEntries entries (each key an inline string, each value a
+// pointer to S) and 2^depth-2 records A_i, each a map of one entry whose value is a pointer to B.
+// Every record has a leaf of its own, B at the last (Verify wants every record reached by the
+// tree, so B cannot be hidden), which makes a generic decode of an A_i build all of B: the sum over
+// the records is the size of B times their number, from a file of a few hundred kilobytes, and the
+// refusal of B itself comes only at the end of the walk.
+func sharedPointerDB(depth, bigEntries int, epoch int64) []byte {
+	ptr := func(off int) []byte { return []byte{0x20 | byte(off>>8), byte(off)} } // a two-byte pointer, offsets under 2048
+	data := mmdbCtrl(7, 0)                                                        // S at offset 0
+	bOff := len(data)
+	n := bigEntries - 285 // the size of a map of 285 entries or more is 285 plus two bytes
+	data = append(data, byte(7<<5|30), byte(n>>8), byte(n))
+	for i := 0; i < bigEntries; i++ {
+		data = append(data, mmdbStr(fmt.Sprintf("k%05d", i))...)
+		data = append(data, ptr(0)...)
+	}
+	leaves := 1 << depth
+	aOff := len(data)
+	for i := 0; i < leaves-2; i++ {
+		data = append(data, mmdbCtrl(7, 1)...)
+		data = append(data, mmdbStr("a")...)
+		data = append(data, ptr(bOff)...)
+	}
+	const aSize = 1 + 2 + 2
+	nodeCount := leaves - 1
+	var tree []byte
+	rec := func(v int) { tree = append(tree, byte(v>>16), byte(v>>8), byte(v)) }
+	leafOff := func(i int) int {
+		switch i {
+		case leaves - 2:
+			return 0
+		case leaves - 1:
+			return bOff
+		}
+		return aOff + i*aSize
+	}
+	for node := 0; node < nodeCount; node++ {
+		for _, child := range []int{2*node + 1, 2*node + 2} {
+			if child < nodeCount {
+				rec(child)
+			} else {
+				rec(nodeCount + 16 + leafOff(child-nodeCount))
+			}
+		}
+	}
+	return mmdbFileData(tree, data, nodeCount, epoch)
+}
+
+// Many small records that point at one large shared value are judged by their own 64 values, not
+// by what they point at: the check refuses the first of them at once.
+func TestCheckRefusesRecordsThatAllPointAtOneLargeSharedValueInTime(t *testing.T) {
+	b := sharedPointerDB(14, 8000, time.Now().Add(-48*time.Hour).Unix())
+	r, err := maxminddb.OpenBytes(b)
+	if err != nil {
+		t.Fatalf("the hand made file does not open: %v", err)
+	}
+	// Verify of the library is not called here: it decodes every record in full and takes minutes
+	// on this file, which is why Check judges the records first.
+	var got error
+	within(t, 3*time.Second, func() { got = Check(r, KindCountry, CheckParams{}) })
+	wantReason(t, got, ReasonRecord)
 }

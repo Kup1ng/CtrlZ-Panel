@@ -102,6 +102,8 @@ func TestCheckRefusesHostileRecords(t *testing.T) {
 		{"bad UTF-8 organisation", KindASN, asnRec(1, "Org\xc3")},
 		{"record that is not a map", KindCity, mmdbtype.String("x")},
 		{"nesting too deep", KindCity, deep(12)},
+		{"bytes over 256", KindCity, mmdbtype.Map{"blob": mmdbtype.Bytes(make([]byte, 300))}},
+		{"AS number that is text", KindASN, mmdbtype.Map{"autonomous_system_number": mmdbtype.String("15169")}},
 	}
 	for _, c := range cases {
 		b := dbSpec{typ: "DBIP-" + string(c.kind) + "-Lite", nets: []netRec{{"8.8.8.0/24", c.rec}}}.bytes(t)
@@ -165,7 +167,7 @@ func TestOpenCheckedAcceptsAndReturnsAReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rd.Close()
-	if rd.Metadata.DatabaseType != "DBIP-Country-Lite" {
+	if rd.Reader.Metadata.DatabaseType != "DBIP-Country-Lite" {
 		t.Fatal("wrong reader")
 	}
 }

@@ -132,6 +132,8 @@ third_party:
     why: types of the generated API code
   - path: github.com/oschwald/maxminddb-golang/v2
     why: "the reader of the DB-IP Lite mmdb files (internal/geoip, p6-catalog 10). Pure Go and memory mapped, and it decodes a field under a maxsize tag so a longer value costs no memory"
+  - path: github.com/oschwald/maxminddb-golang/v2/mmdbdata
+    why: "the cursor of one data record, which the check of a candidate file reads under a budget of its own: the generic decode bounds one record only by 2 MiB of work, and a hostile file can point a million records at one large shared value (internal/geoip, G0-r3-1)"
   - path: github.com/pressly/goose/v3
     why: migrations
   - path: github.com/pressly/goose/v3/lock

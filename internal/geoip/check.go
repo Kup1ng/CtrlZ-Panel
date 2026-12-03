@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/oschwald/maxminddb-golang/v2"
 
@@ -70,9 +69,9 @@ type CheckParams struct {
 
 // Check runs the checks of 10.1 that need only the file itself and its predecessor's epoch, in
 // the order of their cost: DatabaseType begins with "DBIP-" and has the kind, IPVersion 6,
-// BuildEpoch newer than the active one and not in the future, Verify, and then a walk over every
-// distinct record (the walk stops at the first that fails): at most 64 values, a country code, if any,
-// of two ASCII capital letters, names of valid UTF-8 of at most 256 bytes, an AS number in range.
+// BuildEpoch newer than the active one and not in the future, a walk over every distinct record
+// (it stops at the first that fails: at most 64 values, a country code, if any, of two ASCII capital
+// letters, names of valid UTF-8 of at most 256 bytes, an AS number in range), and then Verify.
 // A panic in the library on a hostile file is a refusal, not a crash. The node count, the known
 // addresses and the IR coverage of 10.1 compare against other files and tables, and are the importer's
 // (CheckNodeCount is the first of them).
@@ -115,10 +114,19 @@ func check(r *maxminddb.Reader, k Kind, p CheckParams) error {
 	if md.BuildEpoch == 0 || md.BuildEpoch > uint(math.MaxInt64) || int64(md.BuildEpoch) > now.Unix() {
 		return refuse(k, ReasonFuture)
 	}
+	// The walk comes before Verify, and not after it. Verify decodes every top-level record of the
+	// data section in the generic form with a fresh budget for each, so a file whose records all
+	// point at one large shared value costs it the whole value once per record, minutes of work
+	// (G0-r3-1). The walk judges a record by its own 64 values, pointers followed, so when it has
+	// passed, what Verify decodes is small. A file that Verify would refuse for its search tree
+	// is safe to walk: the iterator stops at 128 bits of depth and the yields are counted.
+	if err := walkRecords(r, k); err != nil {
+		return err
+	}
 	if err := r.Verify(); err != nil {
 		return refuse(k, ReasonVerify)
 	}
-	return walkRecords(r, k)
+	return nil
 }
 
 // CheckNodeCount is the size rule of 10.1: the node count within 30% of the active file's. A
@@ -155,8 +163,9 @@ func OpenChecked(dir, name string, k Kind, p CheckParams) (*Mapped, error) {
 	return rd, nil
 }
 
-// walkRecords decodes each distinct record of the file once, in the generic form, which the
-// library limits to 32,768 children and 2 MiB of strings, and judges it.
+// walkRecords judges each distinct record of the file once, in place (recordJudge), so that the work
+// of one record is at most 64 steps whatever it points at, and the work of the walk is that times
+// the number of yields below.
 //
 // The walk is bounded in time by counting what the iterator yields. Verify accepts a node that two
 // parents share (it rejects only a cycle) and the iterator follows every path, so a file of 100
@@ -190,8 +199,7 @@ func walkRecords(r *maxminddb.Reader, k Kind) error {
 			continue
 		}
 		seen.add(off)
-		var v any
-		if res.Decode(&v) != nil || !recordOK(k, v) {
+		if res.Decode(&recordJudge{kind: k}) != nil {
 			return refuse(k, ReasonRecord)
 		}
 	}
@@ -216,72 +224,9 @@ func (b *bitset) add(i uint64) {
 	(*b)[w] |= 1 << (i & 63)
 }
 
-// recordOK judges one decoded record.
-func recordOK(k Kind, v any) bool {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return false
-	}
-	values := 0
-	if !walkValue(m, 0, &values) {
-		return false
-	}
-	switch k {
-	case KindASN:
-		if n, present := m["autonomous_system_number"]; present && !asnInRange(n) {
-			return false
-		}
-	case KindCity, KindCountry:
-		for _, key := range []string{"country", "registered_country", "represented_country"} {
-			c, present := m[key].(map[string]any)
-			if !present {
-				continue
-			}
-			if code, has := c["iso_code"]; has && !capitalCode(code) {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// walkValue visits every value under v and counts each map entry and array element, containers
-// too: an empty map is a value, so a record of thousands of empty ones is not under the bound. It
-// refuses a string that is not valid UTF-8 or is over 256 bytes (a map key included), nesting
-// beyond the depth bound and more than 64 values.
-func walkValue(v any, depth int, values *int) bool {
-	if depth > maxRecordDepth {
-		return false
-	}
-	switch t := v.(type) {
-	case map[string]any:
-		for key, e := range t {
-			*values++
-			if *values > maxRecordValues || !shortUTF8(key) || !walkValue(e, depth+1, values) {
-				return false
-			}
-		}
-	case []any:
-		for _, e := range t {
-			*values++
-			if *values > maxRecordValues || !walkValue(e, depth+1, values) {
-				return false
-			}
-		}
-	case string:
-		if !shortUTF8(t) {
-			return false
-		}
-	}
-	return true
-}
-
-func shortUTF8(s string) bool { return len(s) <= maxDecodedName && utf8.ValidString(s) }
-
 // capitalCode is a country code: two ASCII capital letters.
-func capitalCode(v any) bool {
-	s, ok := v.(string)
-	if !ok || len(s) != 2 {
+func capitalCode(s string) bool {
+	if len(s) != 2 {
 		return false
 	}
 	for i := 0; i < 2; i++ {
@@ -290,19 +235,4 @@ func capitalCode(v any) bool {
 		}
 	}
 	return true
-}
-
-// asnInRange accepts an unsigned integer of 32 bits, whatever width the file stored it in.
-func asnInRange(v any) bool {
-	switch n := v.(type) {
-	case uint64:
-		return n <= math.MaxUint32
-	case uint32, uint16, uint8:
-		return true
-	case int:
-		return n >= 0 && int64(n) <= math.MaxUint32
-	case int32:
-		return n >= 0
-	}
-	return false
 }

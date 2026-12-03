@@ -91,10 +91,14 @@ func openRegular(root *os.Root, name string, limit int64) (*os.File, os.FileInfo
 }
 
 // Mapped is an open mmdb file: the reader and the mapping it reads. Close ends both, once.
+//
+// Reader is a named field and not an embedded one. The repository's lints type-check with the
+// maxminddb package stubbed, and a struct that embeds a stubbed type looks to them like a net.Addr,
+// so every use of a file was judged as the address of a client.
 type Mapped struct {
-	*maxminddb.Reader
-	unmap func() error
-	once  sync.Once
+	Reader *maxminddb.Reader
+	unmap  func() error
+	once   sync.Once
 }
 
 // Close closes the reader and unmaps the file.
