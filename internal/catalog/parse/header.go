@@ -192,27 +192,27 @@ func CheckStamps(now time.Time, got, accepted Stamps) error {
 	return nil
 }
 
-// Checksum reads a published SHA-256 file: "<64 hex> [*]<name>" on its first line, or the hash alone. When name is not
-// empty and the file names one, the two must be the same file name (6.2: a file with a published SHA-256 must match it).
-func Checksum(b []byte, name string) ([32]byte, error) {
-	var out [32]byte
+// Checksum reads a published SHA-256 file: "<64 hex> [*]<name>" on its first line, or the hash alone. When name is not empty and the
+// file names one, the two must be the same file name (6.2: a file with a published SHA-256 must match it). The 32 bytes come
+// back as a slice, because a fixed array in a signature is judged by the by-value lint and a hash is compared with bytes.Equal
+// anyway.
+func Checksum(b []byte, name string) ([]byte, error) {
 	if len(b) == 0 || len(b) > 4096 {
-		return out, fail(CodeText, 0, "checksum file has a bad size")
+		return nil, fail(CodeText, 0, "checksum file has a bad size")
 	}
 	line, _, _ := bytes.Cut(b, []byte("\n"))
 	f := strings.Fields(string(line))
 	if len(f) == 0 || len(f) > 2 {
-		return out, fail(CodeText, 0, "checksum file has a bad line")
+		return nil, fail(CodeText, 0, "checksum file has a bad line")
 	}
 	raw, err := hex.DecodeString(strings.ToLower(f[0]))
 	if err != nil || len(raw) != 32 || len(f[0]) != 64 {
-		return out, fail(CodeText, 0, "checksum is not 64 hex digits")
+		return nil, fail(CodeText, 0, "checksum is not 64 hex digits")
 	}
 	if len(f) == 2 && name != "" {
 		if path.Base(strings.TrimPrefix(f[1], "*")) != path.Base(name) {
-			return out, fail(CodeText, 0, "checksum names another file")
+			return nil, fail(CodeText, 0, "checksum names another file")
 		}
 	}
-	copy(out[:], raw)
-	return out, nil
+	return raw, nil
 }

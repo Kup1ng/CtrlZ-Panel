@@ -37,6 +37,16 @@ func (p *listParser) adblockLine(b []byte) {
 	line := string(b)
 	exception := strings.HasPrefix(line, "@@")
 	body := strings.TrimPrefix(line, "@@")
+	// A blocking rule that cannot be said exactly is dropped, which blocks less. An exception that cannot be read must not be
+	// dropped, because the entries it would remove stay blocked and the list would block more than upstream says; it is
+	// counted instead and fails the source (resolve).
+	unreadable := func() {
+		if exception {
+			st.UnreadExceptions++
+		} else {
+			st.drop(DropRule)
+		}
+	}
 	var exact bool
 	switch {
 	case strings.HasPrefix(body, "||"):
@@ -45,20 +55,33 @@ func (p *listParser) adblockLine(b []byte) {
 		exact = true
 		body = body[1:]
 	default:
-		st.drop(DropRule)
+		unreadable()
 		return
 	}
 	var modText string
 	if i := strings.LastIndexByte(body, '$'); i >= 0 {
 		modText, body = body[i+1:], body[:i]
 	}
+	if exception {
+		// The spellings of an allow rule that a resolver can still say, each read as a suffix exception on the name, which
+		// removes at least what upstream removes: a trailing end anchor ("name^|"), no separator at all ("name") and a
+		// leading wildcard label ("*.name^").
+		body = strings.TrimSuffix(body, "|")
+		if !strings.HasSuffix(body, "^") {
+			body += "^"
+			exact = false
+		}
+		if rest := strings.TrimPrefix(body, "*."); rest != body {
+			body, exact = rest, false
+		}
+	}
 	if !strings.HasSuffix(body, "^") {
-		st.drop(DropRule)
+		p.st.drop(DropRule)
 		return
 	}
 	name := body[:len(body)-1]
 	if name == "" || strings.ContainsAny(name, "/*^|$:?=&%\\") {
-		st.drop(DropRule)
+		unreadable()
 		return
 	}
 	mods, supported, important, badfilter := parseMods(modText)
@@ -66,9 +89,14 @@ func (p *listParser) adblockLine(b []byte) {
 		st.drop(DropRule)
 		return
 	}
-	n, short, ok := canonical([]byte(name), p.spec.AnySuffixOK)
+	// An exception only removes, so a single label is fine for it: "@@||org^" lets all of .org through, as upstream says.
+	n, short, ok := canonical([]byte(name), p.spec.AnySuffixOK || exception)
 	if !ok {
-		st.Bad++
+		if exception {
+			st.UnreadExceptions++
+		} else {
+			st.Bad++
+		}
 		return
 	}
 	if short {
@@ -138,15 +166,15 @@ func forEachSuffix(wire string, f func(s string) bool) {
 	}
 }
 
-// excSet holds the exceptions that one kind of blocking rule is judged against.
+// excSet holds the exceptions that one kind of blocking rule is judged against: the names of @@||E^ and of @@|E^. Its size
+// is the number of exceptions, never more.
 type excSet struct {
 	suffix map[string]struct{} // @@||E^
 	exact  map[string]struct{} // @@|E^
-	above  map[string]struct{} // every parent of any E: a suffix entry there would block E
 }
 
 func newExcSet() *excSet {
-	return &excSet{suffix: map[string]struct{}{}, exact: map[string]struct{}{}, above: map[string]struct{}{}}
+	return &excSet{suffix: map[string]struct{}{}, exact: map[string]struct{}{}}
 }
 
 func (e *excSet) add(r *adRule) {
@@ -155,19 +183,10 @@ func (e *excSet) add(r *adRule) {
 	} else {
 		e.suffix[r.wire] = struct{}{}
 	}
-	first := true
-	forEachSuffix(r.wire, func(s string) bool {
-		if !first {
-			e.above[s] = struct{}{}
-		}
-		first = false
-		return false
-	})
 }
 
-// removes reports whether the exceptions take a blocking rule out. A rule is out when it is the excepted name or under a
-// suffix exception, and a suffix entry is out when it is above an exception: it would block the excepted name, and the list
-// cannot say "all of it but that", so the entry goes whole and the panel blocks less.
+// removes reports whether the exceptions take a blocking rule out because it is the excepted name or under a suffix
+// exception. The other half of the rule, a suffix entry above an exception, is aboveIndex's.
 func (e *excSet) removes(r *adRule) bool {
 	if _, ok := e.exact[r.wire]; ok {
 		return true
@@ -179,19 +198,60 @@ func (e *excSet) removes(r *adRule) bool {
 		}
 		return hit
 	})
-	if hit {
-		return true
-	}
-	if !r.exact {
-		if _, ok := e.above[r.wire]; ok {
-			return true
+	return hit
+}
+
+// Which kinds of live suffix rule a wire holds, and which of them an exception above it has taken out.
+const (
+	kindPlain     uint8 = 1 << iota // a suffix rule without important: every exception applies to it
+	kindImportant                   // a suffix rule marked important: only an important exception applies to it
+)
+
+// aboveIndex finds the suffix entries that lie above an exception. Such an entry would block the excepted name, and the list
+// cannot say "all of it but that", so the entry goes whole and the panel blocks less (6.2). It is built from the live rules
+// and walks the parents of each exception, so its size is at most the number of live rules; the earlier index that held every
+// parent of every exception grew with the depth of the names, about 100 times the input on a hostile list (S1-r1-1, S1-r1-7).
+// The returned map holds, for each wire of a live suffix rule, the kinds that are taken out.
+func aboveIndex(live []*adRule, exceptions []*adRule) map[string]uint8 {
+	kinds := make(map[string]uint8, len(live))
+	for _, r := range live {
+		if r.exact {
+			continue
+		}
+		if r.important {
+			kinds[r.wire] |= kindImportant
+		} else {
+			kinds[r.wire] |= kindPlain
 		}
 	}
-	return false
+	hit := map[string]uint8{}
+	for _, e := range exceptions {
+		mask := kindPlain
+		if e.important {
+			mask |= kindImportant
+		}
+		first := true
+		forEachSuffix(e.wire, func(s string) bool {
+			if first {
+				first = false // the exception's own name is not above itself
+				return false
+			}
+			if k := kinds[s] & mask; k != 0 {
+				hit[s] |= k
+			}
+			return false
+		})
+	}
+	return hit
 }
 
 // resolve applies the badfilter and @@ rules and emits what is left.
 func (a *adblock) resolve(st *Stats, emit EmitFunc) error {
+	// An exception that could not be read would leave blocked what the list lets through, so the source fails and nothing is
+	// emitted from it (S1-r1-9).
+	if st.UnreadExceptions > 0 {
+		return fail(CodeException, 0, "%d @@ rules cannot be read exactly", st.UnreadExceptions)
+	}
 	bad := map[string]struct{}{}
 	for i := range a.rules {
 		if r := &a.rules[i]; r.badfilter {
@@ -200,6 +260,7 @@ func (a *adblock) resolve(st *Stats, emit EmitFunc) error {
 	}
 	all, imp := newExcSet(), newExcSet()
 	live := make([]*adRule, 0, len(a.rules))
+	var exceptions []*adRule
 	for i := range a.rules {
 		r := &a.rules[i]
 		if r.badfilter {
@@ -214,17 +275,19 @@ func (a *adblock) resolve(st *Stats, emit EmitFunc) error {
 			if r.important {
 				imp.add(r)
 			}
+			exceptions = append(exceptions, r)
 			continue
 		}
 		live = append(live, r)
 	}
+	above := aboveIndex(live, exceptions)
 	for _, r := range live {
-		set := all
+		set, kind := all, kindPlain
 		if r.important {
 			// A rule marked important is overridden only by an important exception.
-			set = imp
+			set, kind = imp, kindImportant
 		}
-		if set.removes(r) {
+		if set.removes(r) || (!r.exact && above[r.wire]&kind != 0) {
 			st.drop(DropException)
 			continue
 		}

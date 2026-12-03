@@ -390,16 +390,21 @@ func S9(in S9Input) (Result, float64) {
 			covered++
 		}
 	}
-	share := 1.0
+	share := 0.0
 	if len(in.Sample) > 0 {
 		share = float64(covered) / float64(len(in.Sample))
 	}
 	r.info("sample", len(in.Sample))
 	r.info("covered", covered)
-	if share < MinSample {
+	// An empty sample measures nothing: a missing or misread eval file must not turn the line green (S1-r1-3), so it fails
+	// here and the share rules below, which would only repeat it, are skipped.
+	switch {
+	case len(in.Sample) == 0:
+		r.add("the held-out sample is empty: nothing was measured")
+	case share < MinSample:
 		r.add("held-out sample covered %d of %d, under %.0f%%", covered, len(in.Sample), MinSample*100)
 	}
-	if in.Before >= 0 && share+1e-9 < in.Before {
+	if len(in.Sample) > 0 && in.Before >= 0 && share+1e-9 < in.Before {
 		r.add("held-out sample covered %.1f%%, was %.1f%%", share*100, in.Before*100)
 	}
 	for _, row := range in.Rows {

@@ -69,7 +69,7 @@ var (
 // printable ASCII, and calls visit for each rule. Stats.Lines counts rules, Stats.Names those that parsed to a name.
 func Geosite(ctx context.Context, r io.Reader, spec Spec, visit GeoFunc) (*Stats, error) {
 	st := &Stats{}
-	lr := newLines(r, spec.MaxBytes)
+	lr := newLines(r, spec.MaxBytes, nil)
 	const (
 		sStart = iota
 		sLists
@@ -254,10 +254,16 @@ func indexAttr(s string) int {
 // keyword: and regexp: (counted by kind, so a person can read what was left out). The whole export is still checked, so a
 // list cannot be cut from a file whose other lists are damaged. Stats.Lines and Stats.Bad count the rules of the cut list
 // only, which is what the accept rules of 6.3 judge.
-func Cut(ctx context.Context, r io.Reader, spec Spec, list string, emit EmitFunc) (*Stats, error) {
+//
+// Two specs, because two sources are in play (S1-r1-5): export is the Spec of the export itself (SpecFor of `geosite`), which
+// bounds the bytes and rules of the whole file as it streams, and cutSpec is the Spec of the list's own source (SpecFor of
+// `geosite/<list>`), which says whether a single label is allowed (AnySuffixOK) and how many entries the list may hold. Passing
+// the cut's Spec for both would fail every cut once the export is larger than one list, and passing the export's for both
+// would lose the cut's own flags.
+func Cut(ctx context.Context, r io.Reader, export, cutSpec Spec, list string, emit EmitFunc) (*Stats, error) {
 	cut := &Stats{}
 	found := false
-	whole, err := Geosite(ctx, r, spec, func(l string, rule *GeoRule) error {
+	whole, err := Geosite(ctx, r, export, func(l string, rule *GeoRule) error {
 		if l != list {
 			return nil
 		}
@@ -282,12 +288,15 @@ func Cut(ctx context.Context, r io.Reader, spec Spec, list string, emit EmitFunc
 		case rule.HasAttr("ads"):
 			cut.drop(DropAds)
 			return nil
-		case rule.Short && !spec.AnySuffixOK:
+		case rule.Short && !cutSpec.AnySuffixOK:
 			cut.drop(DropShort)
 			return nil
 		}
 		e := Entry{Name: rule.Name, Exact: rule.Kind == GeoFull}
 		cut.Entries++
+		if cutSpec.MaxEntries > 0 && cut.Entries > cutSpec.MaxEntries {
+			return fail(CodeTooLarge, 0, "list %q holds more than %d entries", list, cutSpec.MaxEntries)
+		}
 		return emit(&e)
 	})
 	cut.Bytes, cut.Lists = whole.Bytes, whole.Lists

@@ -397,6 +397,11 @@ func TestS8(t *testing.T) {
 }
 
 func TestS9(t *testing.T) {
+	// An empty or missing held-out sample measures nothing and fails the line (S1-r1-3).
+	for _, sample := range [][]string{nil, {}} {
+		r, _ := S9(S9Input{Sample: sample, NoRedirect: NewNoRedirect(nil), Before: -1})
+		mustFail(t, r, "sample is empty")
+	}
 	nr := NewNoRedirect([]Row{{"a.com", ScopeDomain, OriginBase}, {"b.com", ScopeDomain, OriginBase}})
 	sample := []string{"a.com", "x.a.com", "b.com", "c.ir", "d.com"}
 	foreign := NewSet("evil.example")

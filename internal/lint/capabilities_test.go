@@ -133,6 +133,7 @@ var escapeImports = map[string]string{
 var moduleStdSafe = map[string]string{
 	"bufio":           "buffered I/O",
 	"bytes":           "bytes",
+	"compress/gzip":   "the reader of the catalogue's stored raw files (internal/catalog/parse.Gunzip): a codec over bytes in memory, whose output the parser bounds as it streams",
 	"container/list":  "a list",
 	"context":         "deadlines and cancellation",
 	"crypto/aes":      "AES for the key ring",

@@ -43,6 +43,9 @@ internal/auth/totp
 internal/budget
 internal/cachex
 internal/caps
+internal/catalog/check
+internal/catalog/parse
+internal/catalog/source
 internal/catalogfx
 internal/certcheck
 internal/clockrule

@@ -18,7 +18,7 @@ func geoSpec() Spec {
 func cut(t *testing.T, text, list string) ([]string, *Stats, error) {
 	t.Helper()
 	var got []string
-	st, err := Cut(context.Background(), strings.NewReader(text), geoSpec(), list, func(e *Entry) error {
+	st, err := Cut(context.Background(), strings.NewReader(text), geoSpec(), geoSpec(), list, func(e *Entry) error {
 		s := e.Name.String()
 		if e.Exact {
 			s = "=" + s
@@ -168,7 +168,7 @@ func TestGeositeLimitsAndStops(t *testing.T) {
 	spec.AnySuffixOK = true
 	var n int
 	text := "lists:\n  - name: x\n    length: 1\n    rules:\n      - domain:com\n"
-	if _, err := Cut(context.Background(), strings.NewReader(text), spec, "x", func(*Entry) error { n++; return nil }); err != nil || n != 1 {
+	if _, err := Cut(context.Background(), strings.NewReader(text), geoSpec(), spec, "x", func(*Entry) error { n++; return nil }); err != nil || n != 1 {
 		t.Fatalf("%d %v", n, err)
 	}
 }
@@ -179,7 +179,7 @@ func FuzzGeosite(f *testing.F) {
 	f.Add([]byte("lists:\n  - name: \n    length:\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		spec := geoSpec()
-		_, _ = Cut(context.Background(), strings.NewReader(string(data)), spec, "x", func(e *Entry) error { return nil })
+		_, _ = Cut(context.Background(), strings.NewReader(string(data)), spec, spec, "x", func(e *Entry) error { return nil })
 	})
 }
 
@@ -189,4 +189,37 @@ func fixtureBytes(name string) string {
 		panic(err)
 	}
 	return string(b)
+}
+
+// Cut bounds the whole export by the export's Spec and reads the list's own flags and entry limit from the cut's Spec
+// (S1-r1-5). A cut-sized Spec for the export would fail every cut once the export holds more rules than one list may.
+func TestCutTakesTheExportsLimitsAndTheCutsFlags(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString("lists:\n  - name: big\n    length: 20\n    rules:\n")
+	for i := 0; i < 20; i++ {
+		sb.WriteString("      - domain:b" + strings.Repeat("c", i) + ".example\n")
+	}
+	sb.WriteString("  - name: x\n    length: 3\n    rules:\n      - domain:a.example\n      - domain:b.example\n      - domain:com\n")
+	text := sb.String()
+	export := geoSpec() // 1000 rules: the whole file fits
+	cutSpec := Spec{Format: source.FormatGeositePlan, MaxBytes: 1 << 20, MaxEntries: 3, AnySuffixOK: true}
+	n := 0
+	if _, err := Cut(context.Background(), strings.NewReader(text), export, cutSpec, "x", func(*Entry) error { n++; return nil }); err != nil || n != 3 {
+		t.Fatalf("the cut with its own flags: %d entries, %v", n, err)
+	}
+	// The export holds 23 rules, more than the cut's 3: the cut's Spec as the export's limit fails, which is why Cut takes two.
+	if _, err := Cut(context.Background(), strings.NewReader(text), cutSpec, cutSpec, "x", func(*Entry) error { return nil }); CodeOf(err) != CodeTooLarge {
+		t.Fatalf("a cut-sized export spec: %v", err)
+	}
+	// The cut's own entry limit.
+	cutSpec.MaxEntries = 2
+	if _, err := Cut(context.Background(), strings.NewReader(text), export, cutSpec, "x", func(*Entry) error { return nil }); CodeOf(err) != CodeTooLarge {
+		t.Fatalf("a list over its own limit: %v", err)
+	}
+	// Without AnySuffixOK the one-label rule is dropped, not emitted.
+	cutSpec.MaxEntries, cutSpec.AnySuffixOK = 3, false
+	n = 0
+	if _, err := Cut(context.Background(), strings.NewReader(text), export, cutSpec, "x", func(*Entry) error { n++; return nil }); err != nil || n != 2 {
+		t.Fatalf("without AnySuffixOK: %d entries, %v", n, err)
+	}
 }

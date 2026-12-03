@@ -34,12 +34,17 @@ func NRD(files []NRDFile, accepted []parse.Stamps, now time.Time) error {
 			}
 		}
 	}
-	day := func(t time.Time) [3]int { y, m, d := t.UTC().Date(); return [3]int{y, int(m), d} }
+	// Compared as a date and not as a fixed array: the by-value lint refuses an array result, even a function literal's.
+	sameDay := func(a, b time.Time) bool {
+		ay, am, ad := a.UTC().Date()
+		by, bm, bd := b.UTC().Date()
+		return ay == by && am == bm && ad == bd
+	}
 	for i, f := range files {
 		if f.Stamps.Version.IsZero() {
 			return fmt.Errorf("check: %s has no Version", f.Name)
 		}
-		if day(f.Stamps.Version) != day(files[0].Stamps.Version) {
+		if !sameDay(f.Stamps.Version, files[0].Stamps.Version) {
 			return fmt.Errorf("check: %s has the Version of another day than %s", f.Name, files[0].Name)
 		}
 		var acc parse.Stamps

@@ -321,5 +321,29 @@ func Bounds() []Bound {
 		{"maxCursorSec", "range of a decoded cursor value of the counters list (the last second of the year 9999); checked on the value in hand"},
 		{"maxChain", "certificates read from one PEM (certcheck): checked on the value in hand; nothing shared that racing actors could spend"},
 		{"maxFile", "length of one install file the installer reads (nodeadmin), checked on the file in hand; nothing shared that racing actors could spend"},
+		// P6 S1: the limits of p6-catalog.md 14 that the catalogue packages read. Each is checked on a body, a registry or a bundle in
+		// hand, by one import or one build (a single staged catalog_versions row at a time), before anything is written, so no
+		// transaction decides them and nothing is spent that racing actors could win.
+		{"MaxSourcesJSON", "size of one sources.json manifest the fetch reads (p6-catalog 6.1, 14): checked on the file in hand"},
+		{"MaxServices", "services of one base bundle (p6-catalog 14): counted by the importer on the bundle in hand; past it the import keeps rows by 8.2 item 5, and no tenant request spends it"},
+		{"MaxServiceDomains", "effective domains of one service (p6-catalog 14): counted on the service in hand by the importer"},
+		{"MaxServiceDomainsTotal", "effective domains of all services of one bundle (p6-catalog 14): counted on the bundle in hand by the importer"},
+		{"MaxSentinels", "rows of sentinels.yaml (p6-catalog 14): a file of the base read whole by one build, counted on the value in hand"},
+		{"maxHeaderFields", "header keys one list parse remembers (internal/catalog/parse): the leading comment lines of one body in hand"},
+		{"maxHeaderKey", "length of one header key one list parse reads: one line of one body in hand"},
+		{"maxHeaderValue", "length of one header value one list parse reads: one line of one body in hand"},
+		{"MaxLine", "longest line a list parser reads (p6-catalog 6.2): a longer one is counted and never buffered; one line of one body in hand"},
+		{"MaxBytesCeiling", "largest max_bytes a registry entry may ask for (p6-catalog 14): checked when the embedded registry loads, on the value in hand"},
+		{"MaxBytesNRD", "largest max_bytes of the New Domains source (p6-catalog 14): checked when the embedded registry loads, on the value in hand"},
+		{"MaxRawBytes", "raw files of the catalogue on disk (p6-catalog 14): measured by the one fetch in its own process before a file is kept, a disk bound that no transaction decides"},
+		{"MaxNoRedirect", "rows of the never-proxied list (p6-catalog 14): counted on the base bundle in hand by the importer"},
+		{"MaxNoRedirectLabels", "labels of one never-proxied row (p6-catalog 9.1): checked on the row in hand"},
+		{"MaxProtected", "rows of the protected list (p6-catalog 14): counted on the base bundle in hand by the importer"},
+		{"MaxDenylist", "rows of the denylist (p6-catalog 14): counted on the base bundle in hand by the importer"},
+		{"MaxAliases", "rows of the aliases file (p6-catalog 14): counted on the base bundle in hand by the importer"},
+		{"MaxRewrites", "rows of the rewrites file (p6-catalog 14): counted on the base bundle in hand by the importer"},
+		{"MaxLicenceText", "size of one licence text (p6-catalog 3.2 item 2): checked on the bytes in hand"},
+		{"MaxSamples", "names one gate Result keeps as samples (p6-catalog 6.4): a size of one report in memory, nothing shared"},
+		{"DefaultMaxAge", "default of max_age for a registry entry that names none (p6-catalog 5.2): a duration read when the registry loads; no counter, nothing shared"},
 	}
 }

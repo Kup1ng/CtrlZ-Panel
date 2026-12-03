@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"sync/atomic"
 
 	"github.com/Kup1ng/CtrlZ-Shared/names"
 
@@ -29,16 +30,17 @@ import (
 type Code string
 
 const (
-	CodeTooLarge    Code = "too_large"      // more bytes or entries than the registry allows
-	CodeHeader      Code = "header"         // a required header key is missing
-	CodeCount       Code = "count_mismatch" // Number of entries differs from the lines that parsed
-	CodeShape       Code = "shape"          // a geosite export that is not in the upstream shape
-	CodeStamp       Code = "bad_date"       // a Version or Last modified that does not parse, is ahead or is older
-	CodeListMissing Code = "list_missing"   // a cut of the export whose list is not in it
-	CodeTimeout     Code = "timeout"        // the context ended
-	CodeRead        Code = "read"           // the reader failed (a truncated gzip, for one)
-	CodeUnsupported Code = "unsupported"    // a format this package does not read
-	CodeText        Code = "text"           // a licence text that is not UTF-8, holds a NUL or is too long
+	CodeTooLarge    Code = "too_large"        // more bytes or entries than the registry allows
+	CodeHeader      Code = "header"           // a required header key is missing
+	CodeCount       Code = "count_mismatch"   // Number of entries differs from the lines that parsed
+	CodeShape       Code = "shape"            // a geosite export that is not in the upstream shape
+	CodeStamp       Code = "bad_date"         // a Version or Last modified that does not parse, is ahead or is older
+	CodeListMissing Code = "list_missing"     // a cut of the export whose list is not in it
+	CodeTimeout     Code = "timeout"          // the context ended
+	CodeRead        Code = "read"             // the reader failed (a truncated gzip, for one)
+	CodeUnsupported Code = "unsupported"      // a format this package does not read
+	CodeText        Code = "text"             // a licence text that is not UTF-8, holds a NUL or is too long
+	CodeException   Code = "exception_unread" // an @@ rule that cannot be read exactly: applying none of it would block more than the list
 )
 
 // Error is the failure of one source.
@@ -92,8 +94,8 @@ type Entry struct {
 
 // Key is the 8-byte table key of the entry under a table key (SC 2.3): what the build writes and what two revisions are
 // compared by.
-func (e *Entry) Key(key [16]byte) uint64 {
-	h := names.Hash64(key, e.Name.Wire())
+func (e *Entry) Key(key *[16]byte) uint64 {
+	h := names.Hash64(*key, e.Name.Wire())
 	if e.Exact {
 		return names.ExactKey(h)
 	}
@@ -113,6 +115,9 @@ type Stats struct {
 	Drops   map[Drop]int64
 	Header  Header
 	Lists   int64 // geosite: lists in the export
+	// UnreadExceptions counts @@ rules of an adblock-dns list that could not be read exactly. Ignoring one would block more than the
+	// list does, so any makes the source fail with CodeException (S1-r1-9).
+	UnreadExceptions int64
 }
 
 func (s *Stats) drop(d Drop) {
@@ -133,9 +138,13 @@ type Spec struct {
 	MaxBytes    int64
 	MaxEntries  int64
 	Header      source.Header
+	// Budget is shared by the parses of one source that has several files (New Domains), so the four files together stay within
+	// the one source's limits of 14, not four times over. Nil for a source of one file.
+	Budget *Budget
 }
 
-// SpecFor reads a registry entry. A source with expect_modes (New Domains) may hold the largest of its modes.
+// SpecFor reads a registry entry of one file. A source with expect_modes holds the largest of its modes. A source of several
+// files (New Domains) is read with SpecForFiles, which also bounds the files together.
 func SpecFor(s source.Source) Spec {
 	max := s.Expect.Max
 	for _, e := range s.ExpectModes {
@@ -144,6 +153,46 @@ func SpecFor(s source.Source) Spec {
 		}
 	}
 	return Spec{Format: s.Format, Match: s.Match, AnySuffixOK: s.AnySuffixOK, MaxBytes: s.MaxBytes, MaxEntries: max, Header: s.Header}
+}
+
+// firstFileMode is the mode that is the first file of a source alone: Last Week is nrd7.txt (p6-catalog.md 7 item 1).
+const firstFileMode = "last_week"
+
+// Budget is what the files of one source may spend together, decompressed bytes and entries. It is shared by pointer between
+// the Specs of the files and charged while each body streams, so the source stops at its limit and not after the fourth file
+// has been read in full. It is safe for parses that run at once.
+type Budget struct {
+	bytes, entries atomic.Int64
+}
+
+// NewBudget returns a Budget of that many bytes and entries.
+func NewBudget(bytes, entries int64) *Budget {
+	b := &Budget{}
+	b.bytes.Store(bytes)
+	b.entries.Store(entries)
+	return b
+}
+
+// SpecForFiles returns one Spec for each file of a source, in the order of its URLs (S1-r1-4, S1-r1-8). The limits of 14 and
+// of 7 item 3 are the source's, not each file's: the four files of New Domains share the entries of the largest mode and the
+// bytes of max_bytes through one Budget, and the first file alone may not exceed the first mode (Last Week), which is a hard
+// stop of its own. A source of one file gets the Spec of SpecFor and no Budget.
+func SpecForFiles(s source.Source) []Spec {
+	n := len(s.URLs)
+	if n <= 1 {
+		return []Spec{SpecFor(s)}
+	}
+	base := SpecFor(s)
+	b := NewBudget(base.MaxBytes, base.MaxEntries)
+	out := make([]Spec, n)
+	for i := range out {
+		out[i] = base
+		out[i].Budget = b
+	}
+	if e, ok := s.ExpectModes[firstFileMode]; ok && e.Max > 0 && e.Max < out[0].MaxEntries {
+		out[0].MaxEntries = e.Max
+	}
+	return out
 }
 
 // Gunzip opens a gzip file as the stored raw files are. The bound on its output is the reader's, not the gzip's: Parse
@@ -165,10 +214,11 @@ func Parse(ctx context.Context, r io.Reader, spec Spec, emit EmitFunc) (*Stats, 
 		return nil, fail(CodeUnsupported, 0, "format %q has no list parser here", spec.Format)
 	}
 	st := &Stats{}
-	lr := newLines(r, spec.MaxBytes)
+	lr := newLines(r, spec.MaxBytes, spec.Budget)
 	p := &listParser{spec: spec, st: st, emit: emit}
 	hdr := newHeaderCollector()
 	leading := true
+	var charged int64 // entries already taken from the shared budget
 	for n := int64(0); ; n++ {
 		if n&1023 == 0 && ctx.Err() != nil {
 			return st, fail(CodeTimeout, lr.n, "context ended")
@@ -207,6 +257,16 @@ func Parse(ctx context.Context, r io.Reader, spec Spec, emit EmitFunc) (*Stats, 
 			st.Bytes = lr.bytes()
 			return st, fail(CodeTooLarge, lr.n, "more than %d entries", spec.MaxEntries)
 		}
+		if spec.Budget != nil {
+			c := p.collected()
+			if d := c - charged; d > 0 {
+				charged = c
+				if spec.Budget.entries.Add(-d) < 0 {
+					st.Bytes = lr.bytes()
+					return st, fail(CodeTooLarge, lr.n, "the files of this source hold more entries together than it may")
+				}
+			}
+		}
 	}
 	st.Bytes = lr.bytes()
 	if err := p.finish(); err != nil {
@@ -233,9 +293,10 @@ type lines struct {
 }
 
 type limited struct {
-	r   io.Reader
-	n   int64
-	max int64
+	r      io.Reader
+	n      int64
+	max    int64
+	budget *Budget // bytes of the other files of the source, nil for a source of one file
 }
 
 var errTooManyBytes = errors.New("byte cap")
@@ -255,11 +316,15 @@ func (l *limited) Read(p []byte) (int, error) {
 	}
 	k, err := l.r.Read(p)
 	l.n += int64(k)
+	if l.budget != nil && l.budget.bytes.Add(-int64(k)) < 0 {
+		// The source as a whole is past its max_bytes; the overshoot is at most one read.
+		return 0, errTooManyBytes
+	}
 	return k, err
 }
 
-func newLines(r io.Reader, max int64) *lines {
-	lim := &limited{r: r, max: max}
+func newLines(r io.Reader, max int64, budget *Budget) *lines {
+	lim := &limited{r: r, max: max, budget: budget}
 	return &lines{br: bufio.NewReaderSize(lim, 4096), lim: lim}
 }
 
@@ -294,7 +359,7 @@ func (l *lines) next() (line []byte, over bool, err error) {
 			}
 			return append(buf, chunk...), false, nil
 		case errors.Is(rerr, errTooManyBytes):
-			return nil, false, fail(CodeTooLarge, l.n+1, "more than %d bytes", l.lim.max)
+			return nil, false, fail(CodeTooLarge, l.n+1, "more than %d bytes (this file, or the files of the source together)", l.lim.max)
 		default:
 			return nil, false, fail(CodeRead, l.n+1, "read failed")
 		}

@@ -260,9 +260,12 @@ func Parse(b []byte) (*Registry, error) {
 		if p.Cut != nil {
 			return nil, fmt.Errorf("source %s: a cut of a cut", s.ID)
 		}
-		if s.Licence == "" {
-			s.Licence, s.LicenceURL, s.LicenceSHA256, s.Notice = p.Licence, p.LicenceURL, p.LicenceSHA256, p.Notice
+		// A cut never states its own licence (5.6 item 2): accepting one licence text accepts every cut of the same file, and
+		// a cut with a text of its own could be held or accepted apart from the export its notice and bytes come from.
+		if s.Licence != "" || s.LicenceURL != "" || s.LicenceSHA256 != "" || s.Notice != "" {
+			return nil, fmt.Errorf("source %s: a cut takes licence, licence_url, licence_sha256 and notice from %s and states none of them", s.ID, s.Cut.From)
 		}
+		s.Licence, s.LicenceURL, s.LicenceSHA256, s.Notice = p.Licence, p.LicenceURL, p.LicenceSHA256, p.Notice
 	}
 	for i := range r.sources {
 		s := &r.sources[i]
@@ -555,18 +558,17 @@ func MonthURL(raw string, t time.Time) string {
 	return strings.ReplaceAll(raw, monthHole, t.UTC().Format("2006-01"))
 }
 
-// LicenceHash decodes licence_sha256, or reports that the registry does not hold one yet.
-func (s *Source) LicenceHash() ([32]byte, bool) {
-	var out [32]byte
+// LicenceHash decodes licence_sha256 (32 bytes, as a slice: the by-value lint refuses a fixed array in a signature), or reports
+// that the registry does not hold one yet.
+func (s *Source) LicenceHash() ([]byte, bool) {
 	if s.LicenceSHA256 == "" {
-		return out, false
+		return nil, false
 	}
 	b, err := hex.DecodeString(s.LicenceSHA256)
 	if err != nil || len(b) != 32 {
-		return out, false
+		return nil, false
 	}
-	copy(out[:], b)
-	return out, true
+	return b, true
 }
 
 // NearMax reports whether n is above 80% of the hard stop of an expectation (7 item 3: the source list marks such a mode).

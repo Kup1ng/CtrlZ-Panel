@@ -479,7 +479,7 @@ sources:
     max_age: 365d
     expect: {min: 1, max: 100000}
     max_bytes: 8388608
-    match: exact
+    match: suffix
   - id: phishing-database
     class: filters
     urls:

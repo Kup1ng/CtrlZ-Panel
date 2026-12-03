@@ -5,7 +5,9 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -348,9 +350,9 @@ func TestKeyMatchesTheTableKey(t *testing.T) {
 	copy(key[:], "0123456789abcdef")
 	var suffix, exact uint64
 	_, err := Parse(context.Background(), strings.NewReader("a.example\n"), Spec{Format: source.FormatDomains, Match: source.MatchSuffix, MaxBytes: 100}, func(e *Entry) error {
-		suffix = e.Key(key)
+		suffix = e.Key(&key)
 		e.Exact = true
-		exact = e.Key(key)
+		exact = e.Key(&key)
 		return nil
 	})
 	if err != nil {
@@ -432,4 +434,143 @@ func FuzzParse(f *testing.F) {
 			t.Fatalf("limits not held: %+v", st)
 		}
 	})
+}
+
+// The readable spellings of an exception remove what upstream removes (S1-r1-9): an allow rule that the parser dropped would
+// leave blocked what the list lets through, which is the one direction 6.2 forbids.
+func TestAdblockExceptionSpellings(t *testing.T) {
+	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: 1 << 20}
+	for name, exc := range map[string]string{
+		"a trailing end anchor":     "@@||api.tracker.example.com^|",
+		"no separator":              "@@||api.tracker.example.com",
+		"a leading wildcard label":  "@@||*.api.tracker.example.com^",
+		"a single bar and no caret": "@@|api.tracker.example.com",
+	} {
+		got, st, err := run(t, "||tracker.example.com^\n||api.tracker.example.com^\n||x.api.tracker.example.com^\n||keep.example.net^\n"+exc+"\n", spec)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		// The suffix entry above the excepted name goes whole, as for any exception (6.2).
+		if strings.Join(got, " ") != "keep.example.net" || st.UnreadExceptions != 0 {
+			t.Errorf("%s: got %v, unread %d", name, got, st.UnreadExceptions)
+		}
+	}
+	// An exception on a single label is applied: it only removes.
+	got, _, err := run(t, "||a.example.org^\n||b.example.com^\n@@||org^\n", spec)
+	if err != nil || strings.Join(got, " ") != "b.example.com" {
+		t.Fatalf("single label exception: %v %v", got, err)
+	}
+}
+
+// An exception that cannot be read fails the source and emits nothing: dropping it would block more than the list does.
+func TestAdblockUnreadableExceptionFailsTheSource(t *testing.T) {
+	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: 1 << 20}
+	for name, exc := range map[string]string{
+		"a wildcard inside the name": "@@||ads*.example.com^",
+		"a regular expression":       "@@/ads[0-9]+/",
+		"no bar at all":              "@@example.com^",
+		"a name that is not valid":   "@@||bad name.example.com^",
+		"a port":                     "@@||a.example.com:8080^",
+	} {
+		emitted := 0
+		st, err := Parse(context.Background(), strings.NewReader("||a.example.com^\n"+exc+"\n"), spec, func(*Entry) error { emitted++; return nil })
+		if CodeOf(err) != CodeException || emitted != 0 || st.UnreadExceptions != 1 {
+			t.Errorf("%s: code %q, emitted %d, unread %d", name, CodeOf(err), emitted, st.UnreadExceptions)
+		}
+	}
+	// A blocking rule that cannot be read is only dropped, as before.
+	if _, st, err := run(t, "||a.example.com^\n||ads*.example.com^\n/re/\n", spec); err != nil || st.Drops[DropRule] != 2 {
+		t.Fatalf("blocking rules: %v %+v", err, st)
+	}
+}
+
+// The exception index is bounded by the rules, not by the depth of their names (S1-r1-1, S1-r1-7): 20,000 exceptions of 100
+// labels each used to put about two million parents into two maps, hundreds of megabytes for 4 MB of input.
+func TestAdblockExceptionIndexIsBoundedByTheRules(t *testing.T) {
+	const n = 20000
+	deep := strings.Repeat("a.", 100)
+	var sb strings.Builder
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&sb, "@@||%st%06d.example^$important\n", deep, i)
+	}
+	sb.WriteString("||t000007.example^\n||example^\n||" + deep + "t000007.example^$important\n||keep.example.net^\n")
+	text := sb.String()
+	spec := Spec{Format: source.FormatAdblockDNS, MaxBytes: int64(len(text)) + 1}
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got, _, err := run(t, text, spec)
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// "||t000007.example^" is above a deep name and goes; "||example^" is a single label and is dropped as short; the important
+	// rule is under an important exception and goes. Only keep.example.net stays.
+	if strings.Join(got, " ") != "keep.example.net" {
+		t.Fatalf("got %v", got)
+	}
+	// Reading a 200-byte name costs about 4 KB in the name package; the old index added two maps of 100 parents each, about
+	// 16 KB more a line. 8 KB a line tells the two apart with room on both sides.
+	if spent := after.TotalAlloc - before.TotalAlloc; spent > 8000*n {
+		t.Fatalf("the parse allocated %d bytes for %d exceptions", spent, n)
+	}
+}
+
+// The four files of New Domains share the limits of 14 as one source (S1-r1-4, S1-r1-8): 384 MiB and the entries of the
+// largest mode together, and the first file alone is held to Last Week's maximum.
+func TestSpecForFilesGivesTheFilesOneBudget(t *testing.T) {
+	reg, err := source.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, ok := reg.Get("hagezi-nrd")
+	if !ok {
+		t.Fatal("no hagezi-nrd")
+	}
+	specs := SpecForFiles(s)
+	if len(specs) != 4 {
+		t.Fatalf("%d specs", len(specs))
+	}
+	if specs[0].MaxEntries != s.ExpectModes["last_week"].Max || specs[1].MaxEntries != s.ExpectModes["last_month"].Max {
+		t.Fatalf("per-file entry limits: %d %d", specs[0].MaxEntries, specs[1].MaxEntries)
+	}
+	for i := range specs {
+		if specs[i].Budget == nil || specs[i].Budget != specs[0].Budget {
+			t.Fatalf("file %d does not share the budget", i)
+		}
+	}
+	if got := specs[0].Budget.bytes.Load(); got != s.MaxBytes {
+		t.Fatalf("byte budget %d, max_bytes %d", got, s.MaxBytes)
+	}
+	if got := specs[0].Budget.entries.Load(); got != s.ExpectModes["last_month"].Max {
+		t.Fatalf("entry budget %d", got)
+	}
+	// A source of one file has no budget.
+	one, _ := reg.Get("hagezi/pro")
+	if sp := SpecForFiles(one); len(sp) != 1 || sp[0].Budget != nil {
+		t.Fatalf("one file: %+v", sp)
+	}
+}
+
+func TestBudgetStopsTheFilesTogether(t *testing.T) {
+	file := "a1.example\na2.example\na3.example\n"
+	mk := func(b *Budget) Spec {
+		return Spec{Format: source.FormatDomains, Match: source.MatchSuffix, MaxBytes: 1 << 20, MaxEntries: 100, Budget: b}
+	}
+	// Each file is within its own limits; the second goes over the entries of the source.
+	b := NewBudget(1<<20, 5)
+	if _, _, err := run(t, file, mk(b)); err != nil {
+		t.Fatalf("first file: %v", err)
+	}
+	if _, _, err := run(t, file, mk(b)); CodeOf(err) != CodeTooLarge {
+		t.Fatalf("second file over the entries: %v", err)
+	}
+	// The same for bytes.
+	b = NewBudget(int64(len(file))+4, 100)
+	if _, _, err := run(t, file, mk(b)); err != nil {
+		t.Fatalf("first file: %v", err)
+	}
+	if _, _, err := run(t, file, mk(b)); CodeOf(err) != CodeTooLarge {
+		t.Fatalf("second file over the bytes: %v", err)
+	}
 }

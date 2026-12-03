@@ -237,3 +237,34 @@ func TestDurationForms(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A cut takes all four licence fields from its parent and may state none of them (S1-r1-11); a cut that did would be
+// accepted or held apart from the export it is read from.
+func TestACutMayNotStateItsOwnLicence(t *testing.T) {
+	doc := func(extra string) string {
+		return "version: 1\nsources:\n" +
+			"  - id: p\n    class: filters\n    urls: [https://example.org/p.yml]\n    format: geosite-plain\n    licence: MIT\n    licence_url: https://example.org/L\n    notice: n\n    expect: {min: 1, max: 9}\n    max_bytes: 9\n" +
+			"  - id: p/x\n    class: filters\n    format: geosite-plain\n    cut: {from: p, list: x}\n    expect: {min: 1, max: 9}\n    max_bytes: 9\n    match: suffix\n" + extra + "modes: {}\n"
+	}
+	if _, err := Parse([]byte(doc(""))); err != nil {
+		t.Fatalf("the base case must pass: %v", err)
+	}
+	for name, extra := range map[string]string{
+		"licence":        "    licence: CC0-1.0\n",
+		"licence_url":    "    licence_url: https://example.org/other\n",
+		"licence_sha256": "    licence_sha256: " + strings.Repeat("ab", 32) + "\n",
+		"notice":         "    notice: mine\n",
+	} {
+		if _, err := Parse([]byte(doc(extra))); err == nil {
+			t.Errorf("a cut stating %s was accepted", name)
+		}
+	}
+}
+
+// 5.2 marks exact where it means it; Perflyst's SmartTV.txt is not marked, so the default suffix applies (S1-r1-2).
+func TestPerflystSmartTVIsASuffixList(t *testing.T) {
+	s, ok := mustLoad(t).Get("perflyst/smarttv")
+	if !ok || s.Match != MatchSuffix {
+		t.Fatalf("perflyst/smarttv: %+v", s)
+	}
+}
