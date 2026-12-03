@@ -251,7 +251,11 @@ func TestResolverRefusals(t *testing.T) {
 	// The loop rule: an upstream may not be an address of a node (SC 5.2a). The seeded node answers on 93.184.216.1.
 	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), edit(func(d map[string]any) { firstUp(d)["bootstrap_ip"] = "93.184.216.1" })).want(409, "upstream_loop"), "groups/0/upstreams/0/bootstrap_ip")
 	// A numeric host is its own bootstrap, so there the loop is the address the admin typed.
-	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), edit(func(d map[string]any) { firstUp(d)["address"] = "93.184.216.1/dns-query" })).want(409, "upstream_loop"), "groups/0/upstreams/0/address")
+	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), edit(func(d map[string]any) {
+		firstUp(d)["address"] = "93.184.216.1/dns-query"
+		// The node-side rule judges first: a bootstrap that differs from a numeric host is 422, so the loop check is reached only without it.
+		delete(firstUp(d), "bootstrap_ip")
+	})).want(409, "upstream_loop"), "groups/0/upstreams/0/address")
 	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode2), edit(func(d map[string]any) {
 		d["groups"].([]any)[0].(map[string]any)["upstreams"].([]any)[1].(map[string]any)["address"] = "93.184.216.2:5353"
 	})).want(409, "upstream_loop"), "groups/0/upstreams/1/address")
