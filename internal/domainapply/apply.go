@@ -292,6 +292,8 @@ func Commit(ctx context.Context, in Inputs) error {
 	for _, t := range p.targets {
 		if t.inst != nil {
 			fmt.Fprintf(in.Log, "%s host %s: certificate %s\n", t.what(), t.host, t.inst.id)
+		} else if acmeInstalled(in.TLSDir, t.host) {
+			fmt.Fprintf(in.Log, "%s host %s: no uploaded certificate, the Let's Encrypt pair of ctrlz-acme-renew serves it\n", t.what(), t.host)
 		} else {
 			fmt.Fprintf(in.Log, "%s host %s: no usable certificate, Caddy's private CA serves it\n", t.what(), t.host)
 		}
@@ -423,7 +425,11 @@ func writeFiles(dir string, targets []*target) error {
 	for _, t := range targets {
 		if t.inst == nil {
 			// A host with no certificate that passes the rule has no snippet and runs on the private CA. A snippet left
-			// by an earlier plan would keep naming a certificate the rule no longer accepts.
+			// by an earlier plan would keep naming a certificate the rule no longer accepts. The one exception is the
+			// Let's Encrypt pair of the host script (acme.go): no plan of ours wrote it, and it is the host's certificate.
+			if acmeInstalled(dir, t.host) {
+				continue
+			}
 			if err := os.Remove(snippetPath(dir, t.host)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("remove the snippet of the %s host: %w", t.what(), err)
 			}
@@ -463,7 +469,7 @@ func Prune(in Inputs) error {
 func checkSnippet(dir string, t *target) error {
 	got, err := os.ReadFile(snippetPath(dir, t.host))
 	if t.inst == nil {
-		if err == nil {
+		if err == nil && !acmeInstalled(dir, t.host) {
 			return fmt.Errorf("the %s host has a snippet but the plan has no certificate for it; run domain-apply.sh again", t.what())
 		}
 		return nil

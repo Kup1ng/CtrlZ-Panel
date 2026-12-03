@@ -71,4 +71,83 @@ expect_same "whole snippets are not touched" "$(clean 0 1 0 0)" "rc=0,calls=star
 expect_same "snippets that cannot go back fail the run, caddy still starts" "$(clean 1 1 1 0)" "rc=1,calls=restore,start, marker=0"
 expect_same "caddy that cannot start fails the run and keeps the marker" "$(clean 0 1 0 1)" "rc=1,calls=start, marker=1"
 
+echo "== a stale stop marker met by --backup or --restore: caddy is recovered, the parked timer is left alone"
+BRANCH=$(sed -n '/^if \[ "\$MODE" = backup \] || \[ "\$MODE" = restore \]; then/,/^fi$/p' "$RENEW")
+[ -n "$BRANCH" ] || bad "the backup and restore branch was not found in the script"
+# branch <mode> <marker 0|1>: the branch runs in a subshell with stubs; prints the calls and the exit status.
+branch() {
+  : >"$CALLS"; rm -f "$T/mark"; [ "$2" = 1 ] && : >"$T/mark"
+  (
+    log() { :; }; logerr() { :; }
+    flock() { return 0; }
+    take_apply_lock() { return 0; }
+    recover() { echo "recover rearm=$REARM" >>"$CALLS"; return 0; }
+    tls_backup() { echo backup >>"$CALLS"; return 0; }
+    tls_restore() { echo restore >>"$CALLS"; return 0; }
+    rearm_timer() { echo REARM-TIMER >>"$CALLS"; }
+    MODE=$1; ARG=/x/dir; MARK=$T/mark; REARM=0
+    eval "$BRANCH"
+  )
+  echo "rc=$? calls=$(tr '\n' ',' <"$CALLS")"
+}
+expect_same "backup with a marker recovers caddy, and does not arm the timer" "$(branch backup 1)" "rc=0 calls=recover rearm=0,backup,"
+expect_same "restore with a marker recovers caddy, and does not arm the timer" "$(branch restore 1)" "rc=0 calls=recover rearm=0,restore,"
+expect_same "backup without a marker touches no caddy" "$(branch backup 0)" "rc=0 calls=backup,"
+
+echo "== a failed install or activation after an issuance starts the backoff"
+TAIL=$(sed -n '/^install_pair "\$crt" "\$key" ||/,/^activate "\$crt" start ||/p' "$RENEW")
+[ "$(printf '%s\n' "$TAIL" | wc -l)" = 2 ] || bad "the install and activate lines were not found in the script"
+# tail <install rc> <activate rc>: prints the calls and the exit status of the two lines.
+tail_run() {
+  : >"$CALLS"
+  (
+    crt=/c; key=/k
+    ipc=$1; acc=$2
+    install_pair() { echo install >>"$CALLS"; return "$ipc"; }
+    activate() { echo activate >>"$CALLS"; return "$acc"; }
+    note_failure() { echo NOTE >>"$CALLS"; }
+    eval "$TAIL"
+    echo reached >>"$CALLS"
+  ) >/dev/null 2>&1
+  echo "calls=$(tr '\n' ',' <"$CALLS")"
+}
+expect_same "a failed install notes the failure and stops" "$(tail_run 1 0)" "calls=install,NOTE,"
+expect_same "a failed activation notes the failure and stops" "$(tail_run 0 1)" "calls=install,activate,NOTE,"
+expect_same "both fine: no note" "$(tail_run 0 0)" "calls=install,activate,reached,"
+
+echo "== --backup builds the kit beside its name; an interrupted run leaves no kit that --restore would trust"
+SAFE_RE_LINE=$(sed -n '/^SAFE_NAME_RE=/p' "$RENEW")
+SAFE_FN=$(sed -n '/^safe_name() {/p' "$RENEW")
+BACKUP=$(sed -n '/^tls_backup() {/,/^}/p' "$RENEW")
+RESTORE=$(sed -n '/^tls_restore() {/,/^}/p' "$RENEW")
+[ -n "$BACKUP" ] && [ -n "$RESTORE" ] && [ -n "$SAFE_RE_LINE" ] || bad "tls_backup, tls_restore or the name rule was not found"
+# backup <dir> <die after N reads, 0 = never>: tls_backup in a subshell; a "die" ends the subshell hard in the middle of the copy.
+backup_run() {
+  (
+    eval "$SAFE_RE_LINE"; eval "$SAFE_FN"; eval "$BACKUP"
+    log() { :; }; logerr() { :; }
+    install() { mkdir -p -- "${@: -1}"; chmod 700 "${@: -1}"; }
+    vlist() { printf '%s\n' ctrlz-web-20261203010203.crt ctrlz-web-20261203010203.key a.example.ir.caddy; }
+    reads=0
+    vread() { reads=$((reads + 1)); [ "$DIE" = 0 ] || [ "$reads" -lt "$DIE" ] || kill -KILL $BASHPID; echo "data-$1"; }
+    DIE=$2
+    tls_backup "$1"
+  ) 2>/dev/null
+  echo "rc=$?"
+}
+KIT=$T/kit-ok
+expect_same "a finished backup puts the kit under its name" "$(backup_run "$KIT" 0 | tr '\n' ' ')$(ls "$KIT" | tr '\n' ' ')" "rc=0 a.example.ir.caddy ctrlz-web-20261203010203.crt ctrlz-web-20261203010203.key "
+expect_same "  and leaves no partial directory beside it" "$(ls -d "$KIT".partial.* 2>/dev/null | wc -l)" "0"
+KIT=$T/kit-cut
+{ backup_run "$KIT" 3 >/dev/null; } 2>/dev/null
+expect_same "a backup killed after two files leaves no directory under the kit's name" "$([ -e "$KIT" ] && echo there || echo none)" "none"
+PARTIAL=$(ls -d "$KIT".partial.* 2>/dev/null | head -n1)
+expect_same "  only an unfinished one beside it" "$([ -d "$PARTIAL" ] && echo yes || echo no)" "yes"
+RES=$(
+  eval "$SAFE_RE_LINE"; eval "$SAFE_FN"; eval "$RESTORE"
+  log() { :; }; logerr() { echo "$*"; }; vput() { echo WRITTEN; }; vlist() { :; }; vrm() { echo REMOVED; }
+  tls_restore "$PARTIAL"; echo "rc=$?"
+)
+case "$RES" in *"unfinished backup"*"rc=1"*) ok "--restore refuses the unfinished directory" ;; *) bad "--restore did not refuse the unfinished directory: $RES" ;; esac
+
 finish

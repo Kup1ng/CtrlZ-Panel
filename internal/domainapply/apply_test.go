@@ -897,3 +897,85 @@ func TestTheClaimHostFollowsThePanelHost(t *testing.T) {
 		}
 	}
 }
+
+// A host that the Let's Encrypt script of deploy/host serves keeps its snippet and pair when the plan has no uploaded
+// certificate for it: removing them dropped the host to Caddy's private CA. Anything that is not exactly that script's
+// snippet with its pair on disk is a stale snippet and goes as before.
+func TestAnACMEInstallSurvivesAnApplyWithNoUploadedCertificate(t *testing.T) {
+	const stem = "ctrlz-web-20261203010203"
+	line := "tls /data/ctrlz-tls/" + stem + ".crt /data/ctrlz-tls/" + stem + ".key\n"
+	put := func(w *world, name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(w.dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(w *world) (map[string]string, string) {
+		t.Helper()
+		src := &fakeSource{settings: settings()}
+		out, _, err := w.apply(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.writeEnv(out)
+		lg, err := w.commit(src)
+		if err != nil {
+			t.Fatalf("commit refused an ACME snippet: %v", err)
+		}
+		if err := w.prune(); err != nil {
+			t.Fatal(err)
+		}
+		return w.files(), lg
+	}
+
+	w := newWorld(t)
+	put(w, stem+".crt", "c")
+	put(w, stem+".key", "k")
+	put(w, "panel.example.ir.caddy", line)
+	put(w, "admin.example.ir.caddy", line)
+	files, lg := run(w)
+	for _, n := range []string{stem + ".crt", stem + ".key", "panel.example.ir.caddy", "admin.example.ir.caddy"} {
+		if files[n] == "" {
+			t.Errorf("%s of the ACME install was removed", n)
+		}
+	}
+	if !strings.Contains(lg, "Let's Encrypt") {
+		t.Errorf("the log does not say the ACME pair serves the host: %q", lg)
+	}
+
+	// A snippet that is not exactly the script's line, one whose two stamps differ, and one whose pair is gone are stale.
+	for name, body := range map[string]string{
+		"extra line":      line + "# more\n",
+		"different pair":  "tls /data/ctrlz-tls/" + stem + ".crt /data/ctrlz-tls/ctrlz-web-20261203010204.key\n",
+		"other directory": "tls /etc/x/" + stem + ".crt /etc/x/" + stem + ".key\n",
+	} {
+		w := newWorld(t)
+		put(w, stem+".crt", "c")
+		put(w, stem+".key", "k")
+		put(w, "panel.example.ir.caddy", body)
+		files, _ := run(w)
+		if files["panel.example.ir.caddy"] != "" || files[stem+".crt"] != "" {
+			t.Errorf("%s: a snippet that is not the script's survived: %v", name, keysOf(files))
+		}
+	}
+	w = newWorld(t)
+	put(w, "panel.example.ir.caddy", line)
+	if files, _ := run(w); files["panel.example.ir.caddy"] != "" {
+		t.Errorf("a snippet whose pair is gone survived")
+	}
+
+	// An uploaded certificate for the host replaces the ACME snippet, as it replaces any snippet.
+	w = newWorld(t)
+	put(w, stem+".crt", "c")
+	put(w, stem+".key", "k")
+	put(w, "panel.example.ir.caddy", line)
+	up, _ := w.cert([]string{"panel.example.ir"}, 30*24*time.Hour, nil)
+	up.Kind = "panel"
+	src := &fakeSource{settings: settings(), certs: []store.DomainApplyCert{up}}
+	if _, _, err := w.apply(src); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.files()["panel.example.ir.caddy"]; got != snippetText(certcheck.Panel, up.ID) {
+		t.Errorf("the uploaded certificate did not replace the ACME snippet: %q", got)
+	}
+}

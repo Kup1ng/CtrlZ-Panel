@@ -70,12 +70,13 @@ systemctl enable ctrlz-acme-renew.timer ctrlz-acme-recover.service
 - `ctrlz-acme-recover.service` runs `--recover` after boot, after Docker. It starts Caddy when the marker exists, and starts the
   renew timer when it is enabled but not running (a run that was killed outright never got to).
 
-The first order for the three names, as a transient unit with the same properties (no `FORCE`: the old two-name copy does not
+The first order for the three names, as a transient unit with the same properties (the 360 s stop timeout is a safety setting: the cleanup puts the snippets back and starts Caddy again, with up to six tries; no `FORCE`: the old two-name copy does not
 cover the claim host, so no throttle applies, and `FORCE` would turn the backoff off):
 
 ```sh
 systemd-run --unit=ctrlz-acme-first --wait --collect --setenv=CTRLZ_ACME_FIRST=1 \
   --property=RuntimeDirectory=ctrlz-acme --property=TimeoutStartSec=900 \
+  --property=TimeoutStopSec=360 --property=KillMode=control-group \
   --property=ExecStopPost="/usr/local/sbin/ctrlz-acme-renew --recover" /usr/local/sbin/ctrlz-acme-renew; rc=$?
 echo "rc=$rc"; journalctl -t ctrlz-acme --since "-10 min" --no-pager -o cat
 ```
@@ -108,8 +109,13 @@ removed since the backup would otherwise make Caddy fail to load its TLS configu
 the run lock and the `domain-apply` lock, so neither a timer run nor an admin's save can write while they copy or put back (a
 restore would otherwise let a prune delete a pair before its snippet is back), and both go through the uid 65532 helper, so a
 link planted in the volume cannot make root read or write a path outside it. Neither touches Caddy, except that a call that
-wins the lock while a killed run's stop marker is still there starts Caddy first, as `--recover` would (and starts the timer if
-it is enabled): restart Caddy yourself after a restore.
+wins the lock while a killed run's stop marker is still there starts Caddy first, as `--recover` would, but never touches the
+renew timer (the D82 install parks it on purpose while it takes the kit): restart Caddy yourself after a restore, and start the
+timer when the install is over.
+
+`--backup` builds the kit in `DIR.partial.<pid>` and renames it to `DIR` only after the last file is copied, so a run that is
+cut off (an ssh drop, a signal) never leaves a directory under the kit's name that looks complete; delete the leftover
+`*.partial.*` directory and run `--backup` again. `--restore` refuses a directory with `.partial.` in its name.
 
 After a rollback of the panel to the layout before D82, put the old script back too (it does not know `CLAIM_HOST`), together
 with the snippets of the same backup.
@@ -122,7 +128,9 @@ renewal of the one public certificate and shares that directory, so the two agre
 
 - they share the lock `deploy/compose/.env.domain-apply.lock` (this script waits up to 120 s for it, so a recreate of Caddy and
   an issuance never race for port 80, and `domain-apply --prune` never deletes a pair that no snippet names yet);
-- `domain-apply` keeps whatever the snippets of the served hosts name, so the pair this script installed survives its prune;
+- `domain-apply` keeps whatever the snippets of the served hosts name, so the pair this script installed survives its prune, and
+  a host with no uploaded certificate keeps a snippet that is exactly this script's one line (with its pair on disk) instead of
+  losing it to Caddy's private CA; an uploaded certificate for the host replaces it;
 - an uploaded certificate rewrites that host's snippet, which this script then reads as "not ours" and leaves alone (exit 1,
   loudly); a later `CTRLZ_ACME_FIRST=1` run hands the host back to Let's Encrypt;
 - both read the host names from `.env`; this script accepts only a key that stands on exactly one plain `KEY=value` line,

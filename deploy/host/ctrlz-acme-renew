@@ -131,7 +131,12 @@ rearm_timer() {
 }
 # Set before anything can exit, so that even a failed .env read or a skipped run leaves the timer armed. The trap below
 # (cleanup) replaces this one once the work directory exists and calls rearm_timer itself.
-early_exit() { rc=$?; rearm_timer || [ "$rc" -ne 0 ] || rc=1; exit "$rc"; }
+early_exit() {
+  rc=$?
+  # An unfinished backup directory (tls_backup) never keeps the name of a kit.
+  [ -z "${BACKUP_PARTIAL:-}" ] || rm -rf -- "$BACKUP_PARTIAL"
+  rearm_timer || [ "$rc" -ne 0 ] || rc=1; exit "$rc"
+}
 trap early_exit EXIT
 
 # The production lego state belongs to the real CA on the real volume (see ACME_DIR above), so any other run that is pointed at
@@ -263,22 +268,31 @@ tls_backup() { # <absolute dir that does not exist yet>
   if [ -e "$dir" ] || [ -L "$dir" ]; then logerr "backup: $dir exists already"; return 1; fi
   out=$(vlist); rc=$?
   [ "$rc" = 0 ] || { logerr "backup: the TLS directory could not be listed (exit $rc)"; return 1; }
-  install -d -m 700 -o root -g root "$dir" || { logerr "backup: $dir could not be made"; return 1; }
+  # The kit is built beside its final name and renamed when it holds every file: a run that is killed half way (ssh drop, SIGTERM)
+  # leaves only "$dir.partial.<pid>", never a directory that looks like a complete kit and that --restore would trust (it would
+  # then remove every snippet of the volume that the partial kit does not hold).
+  local part=$dir.partial.$$
+  install -d -m 700 -o root -g root "$part" || { logerr "backup: $dir could not be made"; return 1; }
+  BACKUP_PARTIAL=$part
   mapfile -t names <<<"$out"
   for n in "${names[@]}"; do
     [ -n "$n" ] || continue
     if ! safe_name "$n"; then other=$((other + 1)); continue; fi
     # A listed name that cannot be read as a regular file (a planted link, a directory) fails the backup: better no kit than
     # a kit that looks complete.
-    vread "$n" 65536 >"$dir/$n"; rc=$?
-    if [ "$rc" != 0 ] || [ ! -s "$dir/$n" ]; then rm -rf -- "$dir"; logerr "backup: $n could not be read (exit $rc); the incomplete copy was removed"; return 1; fi
+    vread "$n" 65536 >"$part/$n"; rc=$?
+    if [ "$rc" != 0 ] || [ ! -s "$part/$n" ]; then rm -rf -- "$part"; BACKUP_PARTIAL=""; logerr "backup: $n could not be read (exit $rc); the incomplete copy was removed"; return 1; fi
     cnt=$((cnt + 1))
   done
+  mv -T -- "$part" "$dir" || { rm -rf -- "$part"; BACKUP_PARTIAL=""; logerr "backup: $dir could not be put in place"; return 1; }
+  BACKUP_PARTIAL=""
   log "backup: $cnt files copied to $dir ($other other entries left alone)"
 }
 tls_restore() { # <backup dir made by tls_backup>
   local dir out rc n have bnames vnames; dir=$1; have=""
   { [ -d "$dir" ] && [ ! -L "$dir" ]; } || { logerr "restore: $dir is not a directory"; return 1; }
+  # What an interrupted --backup leaves; it may hold only some of the files, and a restore removes the rest from the volume.
+  case "$dir" in *.partial.*) logerr "restore: $dir is an unfinished backup"; return 1 ;; esac
   # What is put back becomes what caddy serves: only a directory that root alone can write may be the source.
   case "$(stat -c %u:%a -- "$dir")" in 0:700|0:500|0:600|0:400) ;; *) logerr "restore: $dir must be owned by root and closed to group and others"; return 1 ;; esac
   mapfile -t bnames < <(ls -1A "$dir")
@@ -384,10 +398,13 @@ if [ "$MODE" = backup ] || [ "$MODE" = restore ]; then
   if ! flock -w 60 9; then logerr "$MODE: another run holds the lock"; exit 1; fi
   rc=0
   # A killed run's --recover gives up after 10 s when this call holds the lock, and a SIGKILL releases the lock at once, so
-  # this call may be the one that wins it with the marker still there: it recovers like --recover does (caddy first, then the
-  # timer if the operator keeps it enabled). Without a marker nothing of caddy or the timer is touched.
+  # this call may be the one that wins it with the marker still there: it starts caddy like --recover does. The renew timer is
+  # never touched here (REARM stays 0): the D82 install parks it on purpose while it takes this kit, and a Persistent catch-up
+  # run in the middle of the stack replacement could stop Caddy again. The operator arms it when the install is over.
   op=$MODE
-  if [ -e "$MARK" ]; then MODE=recover; REARM=1; recover || rc=1; fi
+  # A signal ends the run through the EXIT trap, which removes an unfinished backup directory.
+  trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP
+  if [ -e "$MARK" ]; then log "a stop marker was found: caddy is started again, the renew timer is not touched"; recover || rc=1; fi
   if ! take_apply_lock; then logerr "$op: domain-apply holds its lock"; exit 1; fi
   if [ "$op" = backup ]; then tls_backup "$ARG" || rc=1; else tls_restore "$ARG" || rc=1; fi
   exit $rc
