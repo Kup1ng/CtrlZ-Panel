@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math"
@@ -122,6 +123,12 @@ type fakeStore struct {
 	mu     sync.Mutex
 	reads  map[uuid.UUID]store.HubConfigRead
 	loaded int
+	// sentCalls counts HubConfigSent calls, sentLog holds the versions it took, sentErr makes it fail.
+	sentCalls int
+	sentLog   []uint64
+	sentErr   error
+	// echo makes a recorded version come back in the next HubConfigLoad, as the row does once the gated read refreshes.
+	echo bool
 }
 
 func (f *fakeStore) HubConfigLoad(_ context.Context, id uuid.UUID) (store.HubConfigRead, error) {
@@ -753,4 +760,209 @@ func TestTheRoleCheckHearsTheDigestOfEachNodeConfigSent(t *testing.T) {
 	}
 	n.cancel()
 	<-done
+}
+
+// ConfigSent is the store half of N4-r1-5: the hub records each NodeConfig version before it queues the message.
+func (f *fakeStore) HubConfigSent(_ context.Context, id uuid.UUID, v uint64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sentCalls++
+	if f.sentErr != nil {
+		return f.sentErr
+	}
+	f.sentLog = append(f.sentLog, v)
+	if f.echo {
+		r := f.reads[id]
+		r.ConfigSent = max(r.ConfigSent, v)
+		f.reads[id] = r
+	}
+	return nil
+}
+
+func (f *fakeStore) setSentErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sentErr = err
+}
+
+func (f *fakeStore) recorded() []uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]uint64(nil), f.sentLog...)
+}
+
+// L1, N4-r1-5: a hub that restarted with its clock a day behind the version it sent last reads that version from the node's row, so
+// the new NodeConfig is above it even though the node, whose dns restart keeps failing, still reports 0 (the version dns runs on).
+func TestAFreshHubSendsAboveTheVersionStoredForTheNodeWhateverItsClockSays(t *testing.T) {
+	const stored = uint64(2_000_000_000_000) // ms, year 2033
+	start := time.Now()
+	clock := func() time.Time { return time.UnixMilli(int64(stored)).Add(-24 * time.Hour).Add(time.Since(start)) }
+	w := newWorld(t, free{}, func(cfg *hubctl.Config) { cfg.Now = clock })
+	n := newNode(t)
+	w.active(n)
+	w.st.mu.Lock()
+	r := w.st.reads[n.id]
+	r.ConfigSent = stored
+	w.st.reads[n.id] = r
+	w.st.mu.Unlock()
+	done := w.open(n)
+	n.in <- heartbeat(0)
+	var cfg *hubv1.NodeConfig
+	for cfg == nil {
+		cfg = next(t, n).GetNodeConfig()
+	}
+	if cfg.Version <= stored {
+		t.Fatalf("NodeConfig version %d is not above the stored %d", cfg.Version, stored)
+	}
+	if got := w.st.recorded(); len(got) != 1 || got[0] != cfg.Version+hubctl.ConfigReserve {
+		t.Fatalf("recorded %v for a NodeConfig of version %d (the record is the version plus the reserve)", got, cfg.Version)
+	}
+	n.cancel()
+	<-done
+}
+
+// A write the database refuses sends no NodeConfig; the next pass tries again and, once the write goes through, the same config goes out
+// with the version that was recorded.
+func TestNoNodeConfigIsSentWhenItsVersionCannotBeRecorded(t *testing.T) {
+	w := newWorld(t, free{}, nil)
+	w.st.setSentErr(errors.New("database down"))
+	n := newNode(t)
+	w.active(n)
+	done := w.open(n)
+	n.in <- heartbeat(0)
+	// Two calls mean the first failed and the hub came back to the same config on a later pass.
+	testwait.Until(t, wait, "the hub to try the refused write a second time", func() bool {
+		w.st.mu.Lock()
+		defer w.st.mu.Unlock()
+		return w.st.sentCalls > 1
+	})
+	// Whatever the hub queued meanwhile (ServerTime, HeadNotice) is read now; a NodeConfig among it fails the test.
+	for {
+		m, ok := testwait.TryReceive(n.out, 20*time.Millisecond)
+		if !ok {
+			break
+		}
+		if m.GetNodeConfig() != nil {
+			t.Fatal("a NodeConfig was sent though its version was not recorded")
+		}
+	}
+	w.st.setSentErr(nil)
+	var cfg *hubv1.NodeConfig
+	for cfg == nil {
+		cfg = next(t, n).GetNodeConfig()
+	}
+	if got := w.st.recorded(); len(got) != 1 || got[0] != cfg.Version+hubctl.ConfigReserve {
+		t.Fatalf("recorded %v for a NodeConfig of version %d (the record is the version plus the reserve)", got, cfg.Version)
+	}
+	n.cancel()
+	<-done
+}
+
+// A84-r1-2, A84-r2-1: a node that reopens Control over and over costs the control pool one write for the first NodeConfig and none while
+// the next versions stay under the number the row already holds, and every version is still above the one before it. The row's record
+// comes back through the gated read (echo, and a clock that has passed the gate's 5 s), where it must not count as a send: taken as one it
+// would lift the next version by the whole reserve and write again.
+func TestAReopenedStreamWritesNothingWhileTheReserveHolds(t *testing.T) {
+	var skew atomic.Int64 // ms the hub's clock is ahead of the real one
+	w := newWorld(t, free{}, func(cfg *hubctl.Config) {
+		cfg.Now = func() time.Time { return time.Now().Add(time.Duration(skew.Load()) * time.Millisecond) }
+	})
+	w.st.echo = true
+	n := newNode(t)
+	w.active(n)
+	w.open(n)
+	n.in <- heartbeat(0)
+	var first *hubv1.NodeConfig
+	for first == nil {
+		first = next(t, n).GetNodeConfig()
+	}
+	skew.Store(6_000) // past the gate's 5 s, inside the 10 s reserve: the next gated read returns what the hub itself recorded
+	second := &node{id: n.id, key: n.key, peer: &peer{ctx: n.ctx, in: make(chan *hubv1.NodeMessage, 16), out: make(chan *hubv1.HubMessage, 64), release: make(chan struct{})}}
+	second.peer.ctx, second.peer.cancel = context.WithCancel(n.ctx)
+	w.open(second)
+	second.in <- heartbeat(0)
+	var again *hubv1.NodeConfig
+	for again == nil {
+		again = next(t, second).GetNodeConfig()
+	}
+	if again.Version <= first.Version {
+		t.Fatalf("the reopened stream got version %d, not above %d", again.Version, first.Version)
+	}
+	if again.Version >= first.Version+hubctl.ConfigReserve {
+		t.Fatalf("the reopened stream got version %d, a whole reserve above %d: the hub's own record was taken as a send", again.Version, first.Version)
+	}
+	w.st.mu.Lock()
+	calls, loaded := w.st.sentCalls, w.st.loaded
+	w.st.mu.Unlock()
+	if loaded < 2 {
+		t.Fatalf("%d gated reads: the second stream did not read the row again, so the test did not exercise the record coming back", loaded)
+	}
+	if calls != 1 {
+		t.Fatalf("%d writes for two streams inside the reserve, want 1", calls)
+	}
+	if got := w.st.recorded(); len(got) != 1 || got[0] < again.Version {
+		t.Fatalf("recorded %v, below the version %d that was sent", got, again.Version)
+	}
+}
+
+// A84-r2-2: a panel database restored from a backup holds a record below what the node applied; the node's honest report still lifts the
+// next version above it, so the node does not drop the config.
+func TestAnHonestReportAboveARestoredRecordStillLiftsTheNextVersion(t *testing.T) {
+	// The node applied a version a day ahead of the hub's clock (the clock was stepped back after the send), the restored record is old.
+	const restored = uint64(1_000_000_000_000)
+	applied := uint64(time.Now().Add(24 * time.Hour).UnixMilli())
+	w := newWorld(t, free{}, nil)
+	n := newNode(t)
+	w.active(n)
+	w.st.mu.Lock()
+	r := w.st.reads[n.id]
+	r.ConfigSent = restored
+	w.st.reads[n.id] = r
+	w.st.mu.Unlock()
+	done := w.open(n)
+	n.in <- heartbeat(applied)
+	var cfg *hubv1.NodeConfig
+	for cfg == nil {
+		cfg = next(t, n).GetNodeConfig()
+	}
+	if cfg.Version <= applied {
+		t.Fatalf("NodeConfig version %d is not above the %d the node reports", cfg.Version, applied)
+	}
+	n.cancel()
+	<-done
+}
+
+// A84-r1-3: what a node reports does not lift the next version past a year ahead of the clock or of what the hub knows it sent, so no report can park the row's record where no later config fits.
+func TestAReportedVersionCannotLiftTheNextOneOutOfRange(t *testing.T) {
+	const lie = uint64(math.MaxInt64 - 2)
+	for _, c := range []struct {
+		name   string
+		stored uint64
+		limit  func() uint64
+	}{
+		{"floor known", 2_000_000_000_000, func() uint64 { return 2_000_000_000_001 }},
+		{"no floor", 0, func() uint64 { return uint64(time.Now().Add(367 * 24 * time.Hour).UnixMilli()) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t, free{}, nil)
+			n := newNode(t)
+			w.active(n)
+			w.st.mu.Lock()
+			r := w.st.reads[n.id]
+			r.ConfigSent = c.stored
+			w.st.reads[n.id] = r
+			w.st.mu.Unlock()
+			done := w.open(n)
+			n.in <- heartbeat(lie)
+			var cfg *hubv1.NodeConfig
+			for cfg == nil {
+				cfg = next(t, n).GetNodeConfig()
+			}
+			if cfg.Version > c.limit() {
+				t.Fatalf("a reported %d lifted the version to %d, above %d", lie, cfg.Version, c.limit())
+			}
+			n.cancel()
+			<-done
+		})
+	}
 }

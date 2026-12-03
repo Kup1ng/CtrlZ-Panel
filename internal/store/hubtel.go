@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
+	"math"
 	"net/netip"
 	"sort"
 	"time"
@@ -23,7 +25,29 @@ type HubBeat struct {
 	At time.Time
 }
 
-const qHubBeat = `UPDATE ctrlz.nodes SET last_heartbeat_at = COALESCE($4::timestamptz, pg_catalog.now()), version_info = $2::jsonb, applied_seq = $3 WHERE id = $1 AND status = 'active'`
+// qHubBeat replaces version_info with the Heartbeat's summary but keeps the hub's own key config_version_sent (3.2 item 8, 4.4 L1):
+// the key is taken out of what the node's summary holds (a node cannot set it) and put back from the row as it is when the statement
+// runs, so a write that raced qHubConfigSent keeps the newer value. jsonb_strip_nulls turns a missing key into no key.
+const qHubBeat = `UPDATE ctrlz.nodes SET last_heartbeat_at = COALESCE($4::timestamptz, pg_catalog.now()),
+  version_info = ($2::jsonb - 'config_version_sent') || jsonb_strip_nulls(jsonb_build_object('config_version_sent', version_info -> 'config_version_sent')),
+  applied_seq = $3 WHERE id = $1 AND status = 'active'`
+
+// qHubConfigSent raises version_info.config_version_sent to the greater of the stored value and $2 in one statement, so it only ever
+// rises, in whatever order two writers reach the row.
+const qHubConfigSent = `UPDATE ctrlz.nodes SET version_info = jsonb_set(version_info, '{config_version_sent}',
+  to_jsonb(GREATEST(COALESCE((version_info ->> 'config_version_sent')::bigint, 0), $2::bigint))) WHERE id = $1`
+
+// HubConfigSent records that the hub is about to send node a NodeConfig of this version (4.4 L1). The hub calls it before it queues
+// the message and sends nothing when it fails, so the stored value is never below a version a node was given.
+func (s *Store) HubConfigSent(ctx context.Context, node uuid.UUID, version uint64) error {
+	if version > math.MaxInt64 {
+		return errors.New("store: node config version out of range")
+	}
+	return s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error {
+		_, err := g.tx.Exec(g.ctx, qHubConfigSent, node, int64(version))
+		return sanitize(err)
+	})
+}
 
 // HubWriteBeat writes the Heartbeat fields of one active node (5.3). A node that is not active writes nothing.
 func (s *Store) HubWriteBeat(ctx context.Context, node uuid.UUID, in HubBeat) error {

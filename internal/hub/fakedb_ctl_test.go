@@ -84,3 +84,6 @@ func (d *fakeDB) HubLogEntries(_ context.Context, after, upTo uint64, limit, _ i
 func (d *fakeDB) HubSnapshots(context.Context, int) ([]store.SnapshotRow, error) { return nil, nil }
 
 func (d *fakeDB) HubLeaseTake(context.Context, string, string, int) (bool, error) { return true, nil }
+
+// HubConfigSent takes no row of its own here: the checks of this package do not read the version back.
+func (d *fakeDB) HubConfigSent(context.Context, uuid.UUID, uint64) error { return nil }
