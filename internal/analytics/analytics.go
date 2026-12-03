@@ -162,19 +162,30 @@ func New(c Config) (*Reader, error) {
 func (r *Reader) Now() time.Time { return r.now() }
 
 // LoadAccess reads what Open needs, in one short transaction that ends before ClickHouse is asked. It is the first step of
-// every request, and it takes a Postgres slot of the admission point for as long as it reads.
+// every request, and it takes a Postgres slot of the admission point for as long as it reads. It holds no analytics turn, so
+// what keeps it from being a way round the turns is the slot: one of a tenant, a bounded line and a bounded wait there
+// (internal/admission), and the reader's deadline here, so that a read that hangs ends and frees the slot. An end of either
+// is ErrAnalyticsBusy, the page's "try again", and a client that leaves leaves with its own error.
 func (r *Reader) LoadAccess(ctx context.Context, tenant uuid.UUID) (Access, error) {
 	if tenant == uuid.Nil {
 		return Access{}, ErrBadRequest
 	}
+	ctx, cancel := context.WithTimeout(ctx, r.deadline)
+	defer cancel()
+	busy := func(err error) error {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return admission.ErrAnalyticsBusy
+		}
+		return err
+	}
 	release, err := r.adm.Postgres(ctx, tenant.String())
 	if err != nil {
-		return Access{}, err
+		return Access{}, busy(err)
 	}
 	defer release()
 	acc, err := r.dir.Access(ctx, tenant)
 	if err != nil {
-		return Access{}, err
+		return Access{}, busy(err)
 	}
 	acc.Now = r.now()
 	return acc, nil
@@ -239,6 +250,33 @@ func (s *Scope) beginUnmetered(ctx context.Context, statements int) (*call, erro
 }
 
 func (c *call) end() { c.release() }
+
+// pg takes the tenant's Postgres slot for a read of this call, waiting under the call's own context: the one deadline of the
+// call covers the wait and the read, so a turn that is held here is held for 10 s at most, which the fairness of 6.2 rests on.
+// The caller defers the release it returns, and passes c.ctx to the read.
+func (c *call) pg() (func(), error) {
+	rel, err := c.s.r.adm.Postgres(c.ctx, c.s.tenant.String())
+	if err != nil {
+		return nil, c.ctxError(err)
+	}
+	return rel, nil
+}
+
+// ctxError says what the end of a Postgres step is, as classify says it for a statement: a deadline, the call's or the
+// caller's, is a call that ran out of the time it was given (ErrTooHeavy), and a caller that left is its own error. Anything
+// else, the busy error of the admission point and a failure of the database, passes unchanged.
+func (c *call) ctxError(err error) error {
+	if perr := c.parent.Err(); perr != nil {
+		if errors.Is(perr, context.DeadlineExceeded) {
+			return ErrTooHeavy
+		}
+		return perr
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(c.ctx.Err(), context.DeadlineExceeded) {
+		return ErrTooHeavy
+	}
+	return err
+}
 
 // stmt is one statement and its named parameters. Its text is made by builder.go only.
 type stmt struct {

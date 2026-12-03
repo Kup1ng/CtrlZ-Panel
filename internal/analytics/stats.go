@@ -60,7 +60,7 @@ type CountryCount struct {
 }
 
 // resolve checks the filters and turns the client into what the tables hold.
-func (s *Scope) resolve(ctx context.Context, f Filters) (resolved, error) {
+func (s *Scope) resolve(c *call, f Filters) (resolved, error) {
 	if err := f.Validate(); err != nil {
 		return resolved{}, err
 	}
@@ -68,7 +68,7 @@ func (s *Scope) resolve(ctx context.Context, f Filters) (resolved, error) {
 	if f.ClientID == uuid.Nil {
 		return out, nil
 	}
-	ref, ok, err := s.clientRef(ctx, f.ClientID)
+	ref, ok, err := s.clientRef(c, f.ClientID)
 	if err != nil {
 		return resolved{}, err
 	}
@@ -84,15 +84,15 @@ func (s *Scope) resolve(ctx context.Context, f Filters) (resolved, error) {
 }
 
 // clientRef reads one client row under a Postgres slot.
-func (s *Scope) clientRef(ctx context.Context, id uuid.UUID) (ClientRef, bool, error) {
-	release, err := s.r.adm.Postgres(ctx, s.tenant.String())
+func (s *Scope) clientRef(c *call, id uuid.UUID) (ClientRef, bool, error) {
+	release, err := c.pg()
 	if err != nil {
 		return ClientRef{}, false, err
 	}
 	defer release()
-	m, err := s.r.dir.ClientsByID(ctx, s.tenant, []uuid.UUID{id})
+	m, err := s.r.dir.ClientsByID(c.ctx, s.tenant, []uuid.UUID{id})
 	if err != nil {
-		return ClientRef{}, false, err
+		return ClientRef{}, false, c.ctxError(err)
 	}
 	ref, ok := m[id]
 	return ref, ok, nil
@@ -158,7 +158,7 @@ func (s *Scope) Summary(ctx context.Context, rng Range, f Filters) (Summary, err
 	if err != nil {
 		return Summary{}, err
 	}
-	rf, err := s.resolve(ctx, f)
+	rf, err := s.resolve(c, f)
 	if err != nil {
 		return Summary{}, err
 	}
@@ -292,7 +292,7 @@ func (s *Scope) Series(ctx context.Context, rng Range, f Filters) (Series, error
 	if err != nil {
 		return Series{}, err
 	}
-	rf, err := s.resolve(ctx, f)
+	rf, err := s.resolve(c, f)
 	if err != nil {
 		return Series{}, err
 	}
@@ -382,7 +382,7 @@ func (s *Scope) Top(ctx context.Context, req TopRequest) (Top, error) {
 	if err != nil {
 		return Top{}, err
 	}
-	rf, err := s.resolve(ctx, req.Filters)
+	rf, err := s.resolve(c, req.Filters)
 	if err != nil {
 		return Top{}, err
 	}
@@ -455,7 +455,7 @@ func (s *Scope) Top(ctx context.Context, req TopRequest) (Top, error) {
 			}
 		}
 	}
-	names, err := s.names(ctx, nq)
+	names, err := s.names(c, nq)
 	if err != nil {
 		return Top{}, err
 	}
@@ -542,7 +542,7 @@ func lookup(m map[uuid.UUID]string, id uuid.UUID) (label string, deleted bool) {
 }
 
 // names resolves the ids of an answer in one transaction of its own, under a Postgres slot, with at most 1,000 of each kind.
-func (s *Scope) names(ctx context.Context, q NameQuery) (Names, error) {
+func (s *Scope) names(c *call, q NameQuery) (Names, error) {
 	q.Endpoints = distinctIDs(q.Endpoints)
 	q.Profiles = distinctIDs(q.Profiles)
 	q.Rules = distinctIDs(q.Rules)
@@ -550,12 +550,16 @@ func (s *Scope) names(ctx context.Context, q NameQuery) (Names, error) {
 	if len(q.Endpoints)+len(q.Profiles)+len(q.Rules)+len(q.Clients) == 0 {
 		return Names{Clients: map[ClientKey]ClientRef{}}, nil
 	}
-	release, err := s.r.adm.Postgres(ctx, s.tenant.String())
+	release, err := c.pg()
 	if err != nil {
 		return Names{}, err
 	}
 	defer release()
-	return s.r.dir.Names(ctx, s.tenant, q)
+	n, err := s.r.dir.Names(c.ctx, s.tenant, q)
+	if err != nil {
+		return Names{}, c.ctxError(err)
+	}
+	return n, nil
 }
 
 func distinctIDs(in []uuid.UUID) []uuid.UUID {

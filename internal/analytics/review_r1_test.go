@@ -301,7 +301,11 @@ func TestNamesPastAThousandAreResolvedNotDropped(t *testing.T) {
 		dir.profiles[id] = "p"
 		rows = append(rows, LogRow{ProfileID: id})
 	}
-	if err := s.attachNames(context.Background(), rows, newNameCache()); err != nil {
+	c, err := s.beginUnmetered(context.Background(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.attachNames(c, rows, newNameCache()); err != nil {
 		t.Fatal(err)
 	}
 	for i, r := range rows {

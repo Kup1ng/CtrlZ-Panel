@@ -86,18 +86,18 @@ type clientSel struct {
 
 // logClients resolves the client filter of a log query: each id of a clients row becomes the ClientHash of its label on its
 // own Endpoint, and the client `default` also takes that Endpoint's rows with no label.
-func (s *Scope) logClients(ctx context.Context, ids []uuid.UUID) ([]clientSel, error) {
+func (s *Scope) logClients(c *call, ids []uuid.UUID) ([]clientSel, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	release, err := s.r.adm.Postgres(ctx, s.tenant.String())
+	release, err := c.pg()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	m, err := s.r.dir.ClientsByID(ctx, s.tenant, ids)
+	m, err := s.r.dir.ClientsByID(c.ctx, s.tenant, ids)
 	if err != nil {
-		return nil, err
+		return nil, c.ctxError(err)
 	}
 	var sels []clientSel
 	for _, id := range ids {
@@ -148,7 +148,7 @@ func (s *Scope) Logs(ctx context.Context, q LogQuery) (LogPage, error) {
 		return LogPage{}, err
 	}
 	defer c.end()
-	clients, err := s.logClients(ctx, q.ClientIDs)
+	clients, err := s.logClients(c, q.ClientIDs)
 	if err != nil {
 		return LogPage{}, err
 	}
@@ -167,7 +167,7 @@ func (s *Scope) Logs(ctx context.Context, q LogQuery) (LogPage, error) {
 		last := rows[len(rows)-1]
 		out.Next = Cursor{TS: uint32(last.TS.Unix()), RowID: last.RowID}.Encode()
 	}
-	if err := s.attachNames(ctx, rows, newNameCache()); err != nil {
+	if err := s.attachNames(c, rows, newNameCache()); err != nil {
 		return LogPage{}, err
 	}
 	out.Rows = rows
@@ -195,7 +195,7 @@ func (s *Scope) Tail(ctx context.Context, q LogQuery, pos StreamPos, limit int) 
 		return nil, pos, err
 	}
 	defer c.end()
-	clients, err := s.logClients(ctx, q.ClientIDs)
+	clients, err := s.logClients(c, q.ClientIDs)
 	if err != nil {
 		return nil, pos, err
 	}
@@ -209,7 +209,7 @@ func (s *Scope) Tail(ctx context.Context, q LogQuery, pos StreamPos, limit int) 
 	if err != nil {
 		return nil, pos, err
 	}
-	if err := s.attachNames(ctx, rows, newNameCache()); err != nil {
+	if err := s.attachNames(c, rows, newNameCache()); err != nil {
 		return nil, pos, err
 	}
 	if n := len(rows); n > 0 {
@@ -244,7 +244,7 @@ func (s *Scope) Export(ctx context.Context, q LogQuery, emit func(LogRow) error)
 		return false, err
 	}
 	defer c.end()
-	clients, err := s.logClients(ctx, q.ClientIDs)
+	clients, err := s.logClients(c, q.ClientIDs)
 	if err != nil {
 		return false, err
 	}
@@ -267,7 +267,7 @@ func (s *Scope) Export(ctx context.Context, q LogQuery, emit func(LogRow) error)
 		more := want == room+1 && len(rows) == want
 		full := len(rows) == want
 		rows = rows[:min(len(rows), room)]
-		if err := s.attachNames(ctx, rows, cache); err != nil {
+		if err := s.attachNames(c, rows, cache); err != nil {
 			return false, err
 		}
 		for _, x := range rows {
@@ -304,7 +304,7 @@ func newNameCache() *nameCache {
 
 // attachNames fills the names of the rows: the Endpoint, the client, the two profiles and the reason. An id the tenant has no
 // row for is flagged deleted.
-func (s *Scope) attachNames(ctx context.Context, rows []LogRow, cache *nameCache) error {
+func (s *Scope) attachNames(c *call, rows []LogRow, cache *nameCache) error {
 	var nq NameQuery
 	askE := func(id uuid.UUID) {
 		if id != uuid.Nil && !cache.asked["e"+id.String()] {
@@ -333,7 +333,7 @@ func (s *Scope) attachNames(ctx context.Context, rows []LogRow, cache *nameCache
 	// One statement holds at most 1,000 keys of a kind (6.2), and an id that was asked is never asked again, so the ids past the
 	// first thousand of a block are sent in more statements and not dropped (they would come out as deleted).
 	for _, chunk := range splitNames(nq) {
-		got, err := s.names(ctx, chunk)
+		got, err := s.names(c, chunk)
 		if err != nil {
 			return err
 		}
