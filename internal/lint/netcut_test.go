@@ -389,6 +389,8 @@ var netCutAllowed = map[string]string{
 	"internal/nodeadmin/addr.go#CheckAdvertised":                      "asks shared/netclass for the class of an operator's node address (public, private, reserved); infrastructure of the operator, never a client's",
 	"internal/nodeadmin/install.go#(Installer).Command":               "writes the four addresses of a new node into the install command the admin pastes on the host; infrastructure of the operator",
 	"internal/adminapi/routes_nodes.go#(Server).CreateNodeEnrollment": "hands the four addresses of a new node to the install command and reads the optional source address a token is bound to; infrastructure of the operator",
+	"internal/adminapi/routes_xray.go#locationRows":                   "orders the node rows of the admin's Locations page by slot, which sort.SliceStable takes as a slice the checker cannot follow; the rows are the operator's nodes and the code reads no address of them",
+	"internal/adminapi/xray_logic.go#probeURLOK":                      "asks shared/netclass whether a probe address the admin typed is public; the operator's own setting for what an exit is probed through, never a client's address",
 	"internal/adminapi/routes_nodes.go#addrText":                      "renders an optional address of a node row or an enrolment record for the admin API; infrastructure of the operator",
 	"internal/adminapi/routes_nodes.go#(Server).ListAddressesGivenUp": "reads back the old node addresses an audit row recorded and renders them for the admin; infrastructure of the operator",
 	"internal/nodeadmin/addr.go#embedsIPv4":                           "asks shared/netclass whether an operator's node address is one of the embedded-IPv4 forms; infrastructure of the operator, never a client's",

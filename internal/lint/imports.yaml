@@ -88,8 +88,12 @@ third_party:
     why: rules.Parse and MergeUpload, the one validator of a rule token
   - path: github.com/Kup1ng/CtrlZ-Shared/schedule
     why: the weekly grid (Cells) and the cell of an instant in a zone, which the lock-password check of internal/endpoints evaluates the stack that applies by
+  - path: github.com/Kup1ng/CtrlZ-Shared/sharelink
+    why: the reader of share links (vless, vmess, trojan, ss, socks) and of one Xray outbound into the normal form, which the admin's import route (p4b-proxy 7.3) runs on a paste; the node never parses a link
   - path: github.com/Kup1ng/CtrlZ-Shared/wire
     why: the validators and the hash chain of the entries the compiler writes, the one judge the node uses too; ValidatePairTable and ZoneInput in internal/nodeadmin
+  - path: github.com/Kup1ng/CtrlZ-Shared/xrayschema
+    why: the allow-list of one Xray release, its check and normal form of a fragment, and the grammar of an accepted path and a release tag (p4b-proxy 7.2); the admin routes judge every fragment with the table the node would, and the audit rows take their closed grammars from it
   - path: github.com/Kup1ng/CtrlZ-Shared/zone
     why: zone.Build, run on every PairTable the compiler is about to write (SC 8a.4, Valid table); the other judge of a PairTable in internal/nodeadmin
   - path: github.com/ccojocar/zxcvbn-go

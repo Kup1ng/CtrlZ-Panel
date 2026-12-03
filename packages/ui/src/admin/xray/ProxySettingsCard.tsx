@@ -14,7 +14,7 @@ import {NodeCard} from "../nodes/NodeCard.tsx";
 import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
-import {probeFormProblem, WIDTHS, type Width} from "./xrayParts.ts";
+import {normalizeProbe, probeFormProblem, WIDTHS, type Width} from "./xrayParts.ts";
 
 // p4b-proxy 13.1 and 14.1, "Settings": `PUT /settings/proxy`. The grant width and the one or two addresses the agent probes an exit with.
 // Admin-fresh, and one draft of a server value, so a setting another admin changed meanwhile is a conflict and not a silent overwrite.
@@ -22,7 +22,7 @@ import {probeFormProblem, WIDTHS, type Width} from "./xrayParts.ts";
 type Draft = {width: Width; first: string; second: string};
 
 const draftOf = (p: ProxySettings): Draft => ({width: p.grant_width, first: p.probe_urls[0] ?? "", second: p.probe_urls[1] ?? ""});
-const bodyOf = (d: Draft): ProxySettings => ({grant_width: d.width, probe_urls: [d.first.trim(), d.second.trim()].filter((u) => u !== "")});
+const bodyOf = (d: Draft): ProxySettings => ({grant_width: d.width, probe_urls: [d.first, d.second].map(normalizeProbe).filter((u) => u !== "")});
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(bodyOf(a)) === JSON.stringify(bodyOf(b));
 
 export function ProxySettingsCard() {

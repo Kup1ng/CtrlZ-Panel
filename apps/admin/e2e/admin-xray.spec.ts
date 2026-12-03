@@ -72,6 +72,32 @@ for (const {lang, dir} of LANGS) {
       expect(sent).not.toHaveProperty("fragment");
     });
 
+    test("turning off the last exit of a location the pair uses asks first, with the number of profiles", async ({page, context, baseURL}) => {
+      const w = world();
+      const row = xrayConfigFixture(w.a.id, {tag: "de-one"});
+      const locations = xrayLocationRowFixture([w.a.id, w.b.id], {
+        location: row.location,
+        profiles: 7,
+        nodes: [
+          {node_id: w.a.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: true},
+          {node_id: w.b.id, configs: 1, enabled_configs: 1, available: true, pair_peer_has: true},
+        ],
+      });
+      const handlers = fresh({...w.handlers, "GET /locations": {body: {items: [locations]}}, "GET /nodes/{id}/xray-configs": {body: {items: [row]}}}, "PUT /xray-configs/{id}", {
+        body: {config: row, location_removed: true},
+      });
+      const mock = await openAdmin(context, baseURL, {handlers});
+      await goto(page, `/nodes/${w.a.id}?tab=locations`, "tehran-1");
+      await page.getByRole("switch", {name: N("xray.locations.actions.switchLabel", {tag: "de-one"})}).locator("xpath=ancestor::label").click();
+      // Nothing is sent before the answer: the dialog holds the number of profiles.
+      const confirm = page.getByTestId("xray-switch-off-confirm");
+      await expect(page.getByTestId("xray-removal-warning")).toContainText(lang === "fa" ? "۷" : "7");
+      expect(bodies(mock, "PUT", `/xray-configs/${row.id}`)).toHaveLength(0);
+      await confirm.click();
+      await typeFresh(page);
+      await expect.poll(() => bodies(mock, "PUT", `/xray-configs/${row.id}`).length).toBe(1);
+    });
+
     test("the import reads a paste, shows what is refused and what is unknown, and saves the chosen ones with the accepted paths", async ({page, context, baseURL}) => {
       const w = world();
       const parsed = {

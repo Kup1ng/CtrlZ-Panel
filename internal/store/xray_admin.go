@@ -383,6 +383,38 @@ func (g GlobalTx) LocationAvailAll() ([]LocationAvail, error) {
 	return out, sanitize(rows.Err())
 }
 
+// qLocationProfileCounts counts, for each location, the profiles of every tenant with a target that names it: a rule, a folder, a service
+// or the Default Rule. A profile counts once however many of its targets name the location. The admin role reads the four columns this
+// needs and nothing else of those tables (migration 0109), so what leaves here is a number for each location and no tenant's data.
+const qLocationProfileCounts = `SELECT t.location_id, pg_catalog.count(DISTINCT (t.tenant_id, t.profile_id))
+FROM (
+  SELECT tenant_id, profile_id, target_location_id AS location_id FROM ctrlz.rules WHERE target_kind = 'location'
+  UNION ALL SELECT tenant_id, profile_id, target_location_id FROM ctrlz.rule_folders WHERE target_kind = 'location'
+  UNION ALL SELECT tenant_id, profile_id, target_location_id FROM ctrlz.profile_services WHERE target_kind = 'location'
+  UNION ALL SELECT tenant_id, profile_id, default_target_location_id FROM ctrlz.profile_options WHERE default_target_kind = 'location'
+) t
+GROUP BY t.location_id`
+
+// LocationProfileCounts reads how many profiles target each location (13.1: the page warns with this number before a change that empties a
+// location a pair uses). A location no profile targets is absent.
+func (g GlobalTx) LocationProfileCounts() (map[uuid.UUID]int, error) {
+	rows, err := g.tx.Query(g.ctx, qLocationProfileCounts)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]int{}
+	for rows.Next() {
+		var loc uuid.UUID
+		var n int64
+		if err := rows.Scan(&loc, &n); err != nil {
+			return nil, sanitize(err)
+		}
+		out[loc] = int(n)
+	}
+	return out, sanitize(rows.Err())
+}
+
 const qLocationAvailable = `SELECT EXISTS (SELECT 1 FROM ctrlz.location_availability WHERE node_id = $1 AND location_id = $2)`
 
 // LocationAvailable says whether the node has the location available now.

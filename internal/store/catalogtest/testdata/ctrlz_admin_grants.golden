@@ -48,13 +48,17 @@ policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = 
 policy policy_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_download_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_filters tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy profile_options admin_location_use SELECT PERMISSIVE using=true check=-
 policy profile_options tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy profile_services admin_location_use SELECT PERMISSIVE using=true check=-
 policy profile_services tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profiles admin_read SELECT PERMISSIVE using=true check=-
 policy profiles tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy recovery_codes tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy refresh_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy rule_folders admin_location_use SELECT PERMISSIVE using=true check=-
 policy rule_folders tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy rules admin_location_use SELECT PERMISSIVE using=true check=-
 policy rules tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy schedule_windows tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy sessions tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -205,9 +209,11 @@ table pair_event_state SELECT
 table plans SELECT
 table policy_artifacts SELECT
 table policy_outbox INSERT
+table profile_options SELECT (default_target_kind, default_target_location_id, profile_id, tenant_id)
 table profile_presets INSERT
 table profile_presets SELECT
 table profile_presets UPDATE
+table profile_services SELECT (profile_id, target_kind, target_location_id, tenant_id)
 table profiles SELECT (id, kind, lock_state, locked_at, name, tenant_id)
 table profiles UPDATE (lock_message, lock_password_hash, lock_state, locked_at, locked_by)
 table proxy_settings SELECT
@@ -215,6 +221,8 @@ table proxy_settings UPDATE (grant_width, probe_urls)
 table public_settings SELECT
 table public_settings UPDATE
 table refresh_tokens SELECT (id, revoked_at, tenant_id, user_id)
+table rule_folders SELECT (profile_id, target_kind, target_location_id, tenant_id)
+table rules SELECT (profile_id, target_kind, target_location_id, tenant_id)
 table sessions SELECT (created_at, id, last_seen_at, revoked_at, tenant_id, user_id)
 table sms_deliveries SELECT
 table sms_gateways INSERT

@@ -1,11 +1,15 @@
 package adminapi
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 // The tests of the location and Xray config routes (p4b-proxy 13.1, package B8). Like the node routes' they run against Postgres through the
@@ -47,7 +51,6 @@ type xrayView struct {
 	} `json:"location"`
 	SchemaVersion   string   `json:"schema_version"`
 	AcceptedUnknown []string `json:"accepted_unknown"`
-	FragmentSha256  string   `json:"fragment_sha256"`
 	Summary         struct {
 		Protocol string `json:"protocol"`
 		Network  string `json:"network"`
@@ -97,6 +100,15 @@ func (r *rig) xrayRows(t *testing.T, node string) int {
 	return r.count(t, `SELECT count(*) FROM ctrlz.node_location_configs WHERE node_id = $1`, node)
 }
 
+// xrayDigest is the SHA-256 of a stored fragment as the node hashes it. No route returns it any more (B8 review round 1: an unkeyed digest of
+// a credential-bearing text is a dictionary oracle), so a test that asks whether the fragment changed reads it from the row.
+func (r *rig) xrayDigest(t *testing.T, id string) string {
+	t.Helper()
+	var d string
+	r.env.Scan(t, `SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(fragment::text, 'UTF8')), 'hex') FROM ctrlz.node_location_configs WHERE id = $1`, []any{id}, &d)
+	return d
+}
+
 // TestXrayConfigLifecycle covers create, list, reveal, update and delete of one config: what each answers, what is stored, and that the
 // fragment leaves only through the reveal.
 func TestXrayConfigLifecycle(t *testing.T) {
@@ -117,9 +129,11 @@ func TestXrayConfigLifecycle(t *testing.T) {
 		t.Fatal("no locations_changed job was queued with the new availability")
 	}
 
-	// No read returns a fragment or its credential.
+	digest0 := r.xrayDigest(t, c.ID)
+
+	// No read returns a fragment or its credential, nor a digest of it.
 	list := b.get(fmt.Sprintf("/nodes/%s/xray-configs", seedNode1)).want(200, "")
-	if strings.Contains(string(list.Body), xrayExitID) || strings.Contains(string(list.Body), `"fragment"`) {
+	if strings.Contains(string(list.Body), xrayExitID) || strings.Contains(string(list.Body), `"fragment"`) || strings.Contains(string(list.Body), "sha256") {
 		t.Fatalf("the list holds a fragment: %s", list.Body)
 	}
 	var l xrayList
@@ -150,7 +164,7 @@ func TestXrayConfigLifecycle(t *testing.T) {
 	b.put(fmt.Sprintf("/xray-configs/%s", c.ID), map[string]any{
 		"location": map[string]any{"country_code": "DE", "city": "frankfurt"}, "tag": "de-one", "priority": 7, "enabled": false, "note": "off",
 	}).want(200, "").json(&w)
-	if w.Config.Priority != 7 || w.Config.Enabled || w.Config.Note != "off" || w.Config.FragmentSha256 != c.FragmentSha256 || w.Config.Location.ID != c.Location.ID {
+	if w.Config.Priority != 7 || w.Config.Enabled || w.Config.Note != "off" || r.xrayDigest(t, c.ID) != digest0 || w.Config.Location.ID != c.Location.ID {
 		t.Fatalf("after a change without the fragment: %+v", w.Config)
 	}
 	if r.count(t, `SELECT count(*) FROM ctrlz.location_availability WHERE node_id = $1`, seedNode1) != 0 {
@@ -161,11 +175,14 @@ func TestXrayConfigLifecycle(t *testing.T) {
 		"location": map[string]any{"country_code": "DE", "city": "Frankfurt"}, "tag": "de-one", "priority": 7, "enabled": true,
 		"fragment": xrayFragment("198.51.100.9", ""),
 	}).want(200, "").json(&w)
-	if w.Config.FragmentSha256 == c.FragmentSha256 || w.Config.Summary.Server != "198.51.100.9" || !w.Config.Enabled {
+	if r.xrayDigest(t, c.ID) == digest0 || w.Config.Summary.Server != "198.51.100.9" || !w.Config.Enabled {
 		t.Fatalf("after a new fragment: %+v", w.Config)
 	}
 	if r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE params::text LIKE '%' || $1 || '%'`, "5783a3e7") != 0 {
 		t.Fatal("an audit row holds the credential of an exit")
+	}
+	if r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action LIKE 'xray_config.%' AND params::text LIKE '%sha256%'`) != 0 {
+		t.Fatal("an audit row of a config holds a digest of the fragment")
 	}
 	if r.auditCount(t, "xray_config.create") != 1 || r.auditCount(t, "xray_config.update") != 2 {
 		t.Fatalf("audit rows: create %d, update %d", r.auditCount(t, "xray_config.create"), r.auditCount(t, "xray_config.update"))
@@ -426,7 +443,7 @@ func TestCopyXrayConfigs(t *testing.T) {
 	var l xrayList
 	b.post(fmt.Sprintf("/nodes/%s/xray-configs:copy", seedNode1), map[string]any{"to_node_id": seedNode2, "ids": []string{src.ID}}).want(201, "").json(&l)
 	if len(l.Items) != 1 || l.Items[0].Tag != "de-one-2" || l.Items[0].NodeID != seedNode2 || l.Items[0].Location.ID != src.Location.ID ||
-		l.Items[0].FragmentSha256 != src.FragmentSha256 || l.Items[0].ID == src.ID {
+		r.xrayDigest(t, l.Items[0].ID) != r.xrayDigest(t, src.ID) || l.Items[0].ID == src.ID {
 		t.Fatalf("copy: %+v", l.Items)
 	}
 	if r.auditCount(t, "xray_config.copy") != 1 {
@@ -471,7 +488,7 @@ func TestXrayStateAndLocations(t *testing.T) {
 
 	// What a node reports is shown for the fragment it reports on; a report on another fragment is the one before an edit.
 	r.env.Exec(t, `INSERT INTO ctrlz.node_location_config_state (config_id, node_id, fragment_sha256, state, healthy, latency_ms)
-VALUES ($1, $2, decode($3, 'hex'), 'applied', true, 42)`, a.ID, seedNode1, a.FragmentSha256)
+VALUES ($1, $2, decode($3, 'hex'), 'applied', true, 42)`, a.ID, seedNode1, r.xrayDigest(t, a.ID))
 	r.env.Exec(t, `INSERT INTO ctrlz.node_location_config_state (config_id, node_id, fragment_sha256, state, healthy)
 VALUES ($1, $2, decode(repeat('ab', 32), 'hex'), 'applied', true)`, c.ID, seedNode2)
 	var l xrayList
@@ -653,7 +670,7 @@ func TestProxySettings(t *testing.T) {
 	if r.auditCount(t, "settings.proxy") != 0 {
 		t.Fatal("a refused change left an audit row")
 	}
-	good := map[string]any{"grant_width": "prefix24", "probe_urls": []string{"http://probe.example.org/204", "http://198.51.100.20/204"}}
+	good := map[string]any{"grant_width": "prefix24", "probe_urls": []string{"http://probe.example.org/204", "http://8.8.4.4/204"}}
 	b.put("/settings/proxy", good).want(200, "").json(&p)
 	if p.GrantWidth != "prefix24" || len(p.ProbeURLs) != 2 || r.auditCount(t, "settings.proxy") != 1 {
 		t.Fatalf("after the change: %+v", p)
@@ -688,5 +705,141 @@ func TestNodeViewCarriesTheProxyState(t *testing.T) {
 	b.get("/nodes/"+seedNode2).want(200, "").json(&n)
 	if n.ProxyUnreachable == nil || *n.ProxyUnreachable {
 		t.Fatalf("the alert of another node was shown: %+v", n)
+	}
+}
+
+// TestXrayPutReportsARemovedLocation: the switch and a move empty a location the pair still used as a delete does, and the answer says
+// so; a revoked node takes no edit of a config it already holds.
+func TestXrayPutReportsARemovedLocation(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	a := r.xrayCreate(t, b, seedNode1, "de-a")
+	r.xrayCreate(t, b, seedNode2, "de-b") // the peer of the global pair has Frankfurt too
+	put := func(id string, loc map[string]any, enabled bool) (w struct {
+		LocationRemoved bool `json:"location_removed"`
+	}) {
+		t.Helper()
+		xrayPutReq(b, id, map[string]any{"location": loc, "tag": "de-a", "priority": 0, "enabled": enabled}).want(200, "").json(&w)
+		return w
+	}
+	frankfurt := map[string]any{"country_code": "DE", "city": "Frankfurt"}
+
+	if !put(a.ID, frankfurt, false).LocationRemoved {
+		t.Fatal("a switch that empties Frankfurt on a node whose pair peer has it did not say so")
+	}
+	if put(a.ID, frankfurt, true).LocationRemoved {
+		t.Fatal("a switch on says a location was removed")
+	}
+	if !put(a.ID, map[string]any{"label": "Lab exit"}, true).LocationRemoved {
+		t.Fatal("a move that empties Frankfurt on the node did not say so")
+	}
+	// The label is a location no peer has: leaving it takes nothing from a pair.
+	if put(a.ID, frankfurt, true).LocationRemoved {
+		t.Fatal("leaving a location the peer lacks says a location was removed")
+	}
+
+	// A revoked node takes no edit: the node moves from active to revoked only.
+	n := r.addNode(t, 3, "active", "93.184.230.3", "93.184.230.103", "xray-gone")
+	c := r.xrayCreate(t, b, n, "gone")
+	r.env.Exec(t, `UPDATE ctrlz.nodes SET status = 'revoked' WHERE id = $1`, n)
+	xrayPutReq(b, c.ID, map[string]any{"location": frankfurt, "tag": "gone", "priority": 1, "enabled": true}).want(409, "node_state")
+}
+
+// TestXrayWriteErrNamesTheField: a tag race on a PUT names the field the page maps ("tag"), and on a list the place of the config.
+func TestXrayWriteErrNamesTheField(t *testing.T) {
+	for field, want := range map[string]string{"": "tag", "configs/3": "configs/3/tag"} {
+		err := xrayWriteErr(store.ErrConflict, field)
+		var he *httpx.Error
+		if !errors.As(err, &he) || he.Code != httpx.CodeTagTaken || len(he.Fields) != 1 || he.Fields[0].Name != want {
+			t.Fatalf("field %q: %#v", field, err)
+		}
+	}
+}
+
+// TestProbeURLOK: the probe address is http only, with a public host, and a host of digits is no name (the inet_aton forms that netip
+// refuses and a resolver may read as loopback or private).
+func TestProbeURLOK(t *testing.T) {
+	for _, ok := range []string{"http://probe.example.org/204", "http://8.8.4.4/204", "http://a.b.co:8080/x", "http://xn--p1ai.xn--p1ai/x"} {
+		if !probeURLOK(ok) {
+			t.Errorf("%q refused", ok)
+		}
+	}
+	for _, bad := range []string{"HTTP://probe.example.org/204", "https://example.org/x", "http://127.1/", "http://10.0.0.010/admin", "http://0x7f.0.0.1/",
+		"http://1.2.3.0xff/", "http://example.0x1/", "http://12345678/", "http://127.0.0.1/", "http://localhost/x", "http://a.example.org\x00/"} {
+		if probeURLOK(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}
+
+// TestLocationsCountTheProfilesThatTargetThem: GET /locations carries, for each location, how many profiles of every tenant have a target
+// that names it (13.1, the number of the warning before a removal), once for a profile however many targets it has, across two tenants,
+// and nothing of those tenants. pair_peer_has says whether the node's pair partner has the location.
+func TestLocationsCountTheProfilesThatTargetThem(t *testing.T) {
+	r := newRig(t)
+	b, _ := r.admin(t)
+	a := r.xrayCreate(t, b, seedNode1, "de-a")
+	lab := xrayInput("lab", "", "")
+	lab["location"] = map[string]any{"label": "Lab exit"}
+	xrayCreateReq(b, seedNode1, map[string]any{"configs": []any{lab}}).want(201, "")
+	loc := a.Location.ID
+
+	target := func(tenant, profile any, key string) {
+		r.env.Exec(t, `INSERT INTO ctrlz.rules (tenant_id, profile_id, rule_key, match_kind, action, target_kind, target_location_id)
+VALUES ($1, $2, $3, 'domain', 'redirect', 'location', $4)`, tenant, profile, key, loc)
+	}
+	// Tenant A: one profile with two rules and a folder; tenant B: one profile with one rule. Three targets, two profiles.
+	target(r.env.A.Tenant, r.env.A.Profile, "one.example.com")
+	target(r.env.A.Tenant, r.env.A.Profile, "two.example.com")
+	r.env.Exec(t, `INSERT INTO ctrlz.rule_folders (tenant_id, profile_id, name, action, target_kind, target_location_id)
+VALUES ($1, $2, 'moved', 'redirect', 'location', $3)`, r.env.A.Tenant, r.env.A.Profile, loc)
+	target(r.env.B.Tenant, r.env.B.Profile, "one.example.com")
+	// A profile of tenant A that targets another place does not count, nor does Auto, which names no location.
+	r.env.Exec(t, `INSERT INTO ctrlz.rules (tenant_id, profile_id, rule_key, match_kind, action, target_kind)
+VALUES ($1, $2, 'auto.example.com', 'domain', 'redirect', 'auto')`, r.env.A.Tenant, r.env.A.Profile2)
+
+	type row struct {
+		Location struct {
+			ID    string `json:"id"`
+			Label string `json:"label"`
+		} `json:"location"`
+		Profiles int `json:"profiles"`
+		Nodes    []struct {
+			NodeID      string `json:"node_id"`
+			PairPeerHas bool   `json:"pair_peer_has"`
+		} `json:"nodes"`
+	}
+	var locs struct {
+		Items []row `json:"items"`
+	}
+	res := b.get("/locations").want(200, "")
+	res.json(&locs)
+	seen := 0
+	for _, it := range locs.Items {
+		switch it.Location.ID {
+		case loc:
+			seen++
+			if it.Profiles != 2 {
+				t.Fatalf("profiles that target Frankfurt: %d, want 2 (A once, B once)", it.Profiles)
+			}
+			for _, n := range it.Nodes {
+				// Node 1 has Frankfurt and node 2 does not: node 1's partner lacks it, and node 2's partner has it.
+				if want := n.NodeID == seedNode2; n.PairPeerHas != want {
+					t.Fatalf("pair_peer_has of node %s is %v", n.NodeID, n.PairPeerHas)
+				}
+			}
+		default:
+			if it.Location.Label == "Lab exit" && it.Profiles != 0 {
+				t.Fatalf("a location no profile targets has %d", it.Profiles)
+			}
+		}
+	}
+	if seen != 1 {
+		t.Fatalf("Frankfurt appears %d times", seen)
+	}
+	for _, secret := range []string{r.env.A.Tenant.String(), r.env.B.Tenant.String(), r.env.A.Profile.String(), r.env.B.Profile.String(), "one.example.com"} {
+		if strings.Contains(string(res.Body), secret) {
+			t.Fatalf("GET /locations shows %q of a tenant", secret)
+		}
 	}
 }

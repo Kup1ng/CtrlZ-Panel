@@ -1,4 +1,4 @@
-import type {XrayCandidate, XrayConfigView, XrayLocation} from "@ctrlz/api-client/admin/hooks/xray.ts";
+import type {XrayCandidate, XrayConfigView, XrayLocation, XrayLocationRow} from "@ctrlz/api-client/admin/hooks/xray.ts";
 import type {GeneralIconName} from "@ctrlz/icons/hugeicons.ts";
 
 // The parts of the Xray screens that need no DOM (p4b-proxy 14.1): the grouping of configs by country, the tag grammar, the place of a JSON
@@ -138,4 +138,57 @@ export function probeFormProblem(first: string, second: string): "first-invalid"
   if (s === "") return undefined;
   if (!ok(s)) return "second-invalid";
   return s.toLowerCase() === first.trim().toLowerCase() ? "second-same" : undefined;
+}
+
+/** A probe address as the route takes it: the scheme in lower case, which is all the schema's pattern lets through, and no blank around it. */
+export const normalizeProbe = (u: string) => u.trim().replace(/^http:\/\//i, "http://");
+
+const encoder = new TextEncoder();
+const bytesOf = (text: string) => encoder.encode(text).length;
+
+/**
+ * The size of the request that parses a paste, which is what the route's 64 KiB bound counts: the bytes of the JSON body, where a quote or a
+ * newline of the paste takes two and a letter of Persian takes two or three. The count of characters said "within the limit" for a paste
+ * the route then refused.
+ */
+export const pasteBodyBytes = (node: string, text: string) => bytesOf(JSON.stringify({node_id: node, text}));
+
+/**
+ * Splits configs into requests the routes take: at most `maxCount` of them and about `maxBytes` of JSON each (the body bound is 64 KiB; the
+ * rest is room for the envelope). Each request is all or none, so the order is kept and a request that fails leaves the ones before it saved.
+ * One config that alone passes the byte bound goes alone: the route says whether it is too large.
+ */
+export function batchConfigs<T>(configs: readonly T[], maxCount: number, maxBytes: number): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [];
+  let size = 0;
+  for (const c of configs) {
+    const n = bytesOf(JSON.stringify(c)) + 1;
+    if (cur.length > 0 && (cur.length >= maxCount || size + n > maxBytes)) {
+      out.push(cur);
+      cur = [];
+      size = 0;
+    }
+    cur.push(c);
+    size += n;
+  }
+  if (cur.length > 0) out.push(cur);
+  return out;
+}
+
+/** The largest request body of a save that is not the one of a single config (13.1: no body is above 64 KiB, so the page splits at about 48). */
+export const SAVE_BATCH_BYTES = 48 * 1024;
+
+/**
+ * What taking an exit out of its location does to the pair, from the rows of `GET /locations` (13.1: the page warns before, with the number
+ * of profiles). `empties` is true when this config is the only one that is turned on for its location on this node, the node has the
+ * location, and a node that shares a pair with it has it too: the pair then stops sharing it at once. `profiles` is how many profiles of
+ * every tenant target the location. Rows not loaded yet say nothing, so a page that has no rows does not warn, and the answer of the route
+ * (`location_removed`) is still shown after the change.
+ */
+export function removalImpact(rows: readonly XrayLocationRow[] | undefined, node: string, c: Pick<XrayConfigView, "location" | "enabled">): {empties: boolean; profiles: number} {
+  const row = rows?.find((r) => r.location.id === c.location.id);
+  const mine = row?.nodes.find((n) => n.node_id === node);
+  if (!row || !mine) return {empties: false, profiles: 0};
+  return {empties: c.enabled && mine.available && mine.enabled_configs === 1 && mine.pair_peer_has, profiles: row.profiles};
 }

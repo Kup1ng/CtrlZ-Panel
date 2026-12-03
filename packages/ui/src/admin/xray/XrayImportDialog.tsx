@@ -1,6 +1,6 @@
 "use client";
 
-import {useCreateXrayConfigs, useParseXray, XRAY_PASTE_MAX, type XrayCandidate, type XrayConfigInput, type XrayConfigView, type XrayParseResult} from "@ctrlz/api-client/admin/hooks/xray.ts";
+import {useCreateXrayConfigs, useParseXray, XRAY_CONFIGS_MAX, XRAY_PASTE_MAX, type XrayCandidate, type XrayConfigInput, type XrayConfigView, type XrayParseResult} from "@ctrlz/api-client/admin/hooks/xray.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Button, Card, Checkbox, Chip, Input, Label, TextField, toast} from "@heroui/react";
@@ -20,13 +20,16 @@ import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {JsonField, LocationFields, UnknownKeys} from "./xrayFields.tsx";
 import {
+  batchConfigs,
   candidateFragment,
   candidateSavable,
   candidateStatus,
   emptyLocation,
   locationDraftError,
   locationKeyOf,
+  pasteBodyBytes,
   PRIORITY_MAX,
+  SAVE_BATCH_BYTES,
   suggestTag,
   validTag,
   type CandidateStatus,
@@ -35,7 +38,7 @@ import {
 
 // p4b-proxy 14.1, "Import": `?dialog=xrayImport`. A paste box; the candidates of `POST /xray-configs:parse` as rows, each with what was left
 // out, its unknown keys (each with its own check box, D11) and the reasons for a refusal; a country and a tag for each; Save writes the chosen
-// ones in one request, all or none. The paste and the candidates hold credentials, so they live in the state of this dialog and are dropped when
+// ones in requests of at most 64 exits and about 48 KiB (each request all or none, and the page says how many were saved when one is refused). The paste and the candidates hold credentials, so they live in the state of this dialog and are dropped when
 // it closes. Parse and Save both need the fresh code, and the dialog asks for it as every admin write does.
 
 export const XRAY_IMPORT_DIALOG = "xrayImport";
@@ -82,7 +85,9 @@ function ImportForm({taken, node, onClose, onBusy}: {taken: readonly XrayConfigV
   const takenTags = new Set(taken.map((c) => c.tag));
 
   const trimmed = text.trim();
-  const tooLarge = trimmed.length > XRAY_PASTE_MAX;
+  // The route bounds the bytes of the request body, so the size is the encoded body and not the number of characters.
+  const pasteBytes = pasteBodyBytes(node, trimmed);
+  const tooLarge = pasteBytes > XRAY_PASTE_MAX;
 
   function patchRow(i: number, patch: Partial<Row>) {
     setRows((all) => all.map((r, k) => (k === i ? {...r, ...patch} : r)));
@@ -108,7 +113,8 @@ function ImportForm({taken, node, onClose, onBusy}: {taken: readonly XrayConfigV
       setRows(initialRows(got, takenTags));
       setLeftOut(false);
     } catch (error) {
-      if (hasCode(error, "xray_too_large")) form.fail(error, {field: "paste", message: errorText(error)});
+      // `xray_too_large` is more than 100 links; a body above the bound is the pipeline's own `too_large` (the page counts bytes to avoid it).
+      if (hasCode(error, "xray_too_large") || hasCode(error, "too_large")) form.fail(error, {field: "paste", message: errorText(error)});
       else form.fail(error);
     } finally {
       parse.reset();
@@ -131,7 +137,10 @@ function ImportForm({taken, node, onClose, onBusy}: {taken: readonly XrayConfigV
   const chosen = result ? result.candidates.map((c, i) => ({c, r: rows[i]!, i})).filter((x) => x.r?.include) : [];
   const incomplete = chosen.filter((x) => problems(x.c, x.r, x.i).length > 0).length;
   const needsLeftOut = (result?.left_out.length ?? 0) > 0 && !leftOut;
-  const canSave = chosen.length > 0 && incomplete === 0 && !needsLeftOut;
+  // A node holds 64 exits in all, so what is chosen has to fit in the room the stored ones leave.
+  const room = Math.max(0, XRAY_CONFIGS_MAX - taken.length);
+  const overRoom = chosen.length > room;
+  const canSave = chosen.length > 0 && incomplete === 0 && !needsLeftOut && !overRoom;
 
   async function save() {
     if (busy.current || form.blocked || !result) return;
@@ -152,12 +161,23 @@ function ImportForm({taken, node, onClose, onBusy}: {taken: readonly XrayConfigV
       accept_left_out: leftOut,
     }));
     let done = false;
+    let saved = 0;
     try {
-      await send(() => create.mutateAsync({node, configs: body}));
+      // Each request is all or none. A longer list than one request takes goes in several, in order, and a refusal stops the rest.
+      for (const batch of batchConfigs(body, XRAY_CONFIGS_MAX, SAVE_BATCH_BYTES)) {
+        await send(() => create.mutateAsync({node, configs: batch}));
+        saved += batch.length;
+      }
       done = true;
       toast.success(t("xray.import.saved", {count: format.number(body.length)}));
       onClose();
     } catch (error) {
+      if (saved > 0) {
+        // The first `saved` chosen rows are on the node. They leave the choice, so another press sends the rest and not the whole list again.
+        const stored = new Set(chosen.slice(0, saved).map((x) => x.i));
+        setRows((all) => all.map((r, k) => (stored.has(k) ? {...r, include: false} : r)));
+        toast.warning(t("xray.import.partial", {saved: format.number(saved), left: format.number(body.length - saved)}));
+      }
       form.fail(error);
     } finally {
       if (!done) {
@@ -176,7 +196,7 @@ function ImportForm({taken, node, onClose, onBusy}: {taken: readonly XrayConfigV
           <JsonField
             name="paste"
             label={t("xray.import.paste")}
-            description={t("xray.import.pasteCount", {count: format.number(trimmed.length), max: format.number(XRAY_PASTE_MAX)})}
+            description={t("xray.import.pasteCount", {count: format.number(pasteBytes), max: format.number(XRAY_PASTE_MAX)})}
             value={text}
             onChange={(value) => {
               setText(value);
@@ -236,6 +256,11 @@ function ImportForm({taken, node, onClose, onBusy}: {taken: readonly XrayConfigV
           <FormError error={form.formError} onRetry={() => keepFocus(() => save())} />
           <OfflineNotice />
           {incomplete > 0 ? <p className="text-muted text-sm">{t("xray.import.left", {count: format.number(incomplete)})}</p> : null}
+          {overRoom ? (
+            <p role="alert" className="text-sm text-(--danger-text)" data-testid="xray-import-over-room">
+              {t("xray.import.overRoom", {count: format.number(chosen.length), room: format.number(room)})}
+            </p>
+          ) : null}
           <EditorActions
             submitLabel={t("xray.import.save", {count: format.number(chosen.length)})}
             isPending={pending}

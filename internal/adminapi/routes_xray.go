@@ -302,7 +302,7 @@ func readNodeConfigsOf(g store.GlobalTx, node uuid.UUID, made []madeConfig) ([]g
 
 func auditCreate(c store.XrayConfig) audit.XrayConfigCreate {
 	return audit.XrayConfigCreate{Config: c.ID, Node: c.NodeID, Tag: audit.XrayTagOf(c.Tag), Priority: c.Priority, Enabled: c.Enabled,
-		SHA256: audit.XrayHashOf(c.SHA256), Unknown: auditPaths(c.AcceptedUnknown)}
+		Unknown: auditPaths(c.AcceptedUnknown)}
 }
 
 func auditPaths(in []string) []audit.XrayPath {
@@ -332,12 +332,19 @@ func lockedNode(g store.GlobalTx, id uuid.UUID) (store.NodeRow, error) {
 
 // xrayWriteErr maps what the database refuses on a config: the tag taken (a race the lock should have made impossible) and the limits
 // of the trigger of 3.2 item 2.
+//
+// field is the place of the config in a list request ("configs/0"), or empty for the single config of a PUT, whose fields are named bare:
+// the page maps "tag" to the input and would never match "/tag".
 func xrayWriteErr(err error, field string) error {
+	tagField, limitField := "tag", "config"
+	if field != "" {
+		tagField, limitField = field+"/tag", field
+	}
 	switch {
 	case errors.Is(err, store.ErrConflict):
-		return errXray(httpx.CodeTagTaken, field+"/tag", "taken")
+		return errXray(httpx.CodeTagTaken, tagField, "taken")
 	case errors.Is(err, store.ErrConstraint):
-		return errXray(httpx.CodeXrayConfigLimit, field, "refused")
+		return errXray(httpx.CodeXrayConfigLimit, limitField, "refused")
 	}
 	return err
 }
@@ -459,7 +466,7 @@ func (s *Server) UpdateXrayConfig(ctx context.Context, req gen.UpdateXrayConfigR
 			return store.ErrConflict
 		}
 		ev := audit.XrayConfigUpdate{Config: next.ID, Node: next.NodeID, Tag: audit.XrayTagOf(next.Tag), Priority: next.Priority, Enabled: next.Enabled,
-			FragmentChanged: next.SHA256 != cur.SHA256, SHA256: audit.XrayHashOf(next.SHA256), Unknown: auditPaths(next.AcceptedUnknown)}
+			FragmentChanged: next.SHA256 != cur.SHA256, Unknown: auditPaths(next.AcceptedUnknown)}
 		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), ev); err != nil {
 			return err
 		}
@@ -533,7 +540,7 @@ func (s *Server) DeleteXrayConfig(ctx context.Context, req gen.DeleteXrayConfigR
 		}
 		removed = oldAvail && !newAvail && peerHas
 		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()),
-			audit.XrayConfigDelete{Config: cur.ID, Node: cur.NodeID, Tag: audit.XrayTagOf(cur.Tag), SHA256: audit.XrayHashOf(cur.SHA256)})
+			audit.XrayConfigDelete{Config: cur.ID, Node: cur.NodeID, Tag: audit.XrayTagOf(cur.Tag)})
 		return err
 	})
 	if err != nil {
@@ -650,7 +657,7 @@ func (s *Server) CopyXrayConfigs(ctx context.Context, req gen.CopyXrayConfigsReq
 			if !ok {
 				return store.ErrConflict
 			}
-			ev := audit.XrayConfigCopy{Config: c.ID, From: m.from, Node: c.NodeID, Tag: audit.XrayTagOf(c.Tag), SHA256: audit.XrayHashOf(c.SHA256), Unknown: auditPaths(c.AcceptedUnknown)}
+			ev := audit.XrayConfigCopy{Config: c.ID, From: m.from, Node: c.NodeID, Tag: audit.XrayTagOf(c.Tag), Unknown: auditPaths(c.AcceptedUnknown)}
 			if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), ev); err != nil {
 				return err
 			}
@@ -778,7 +785,11 @@ func (s *Server) ListLocations(ctx context.Context, _ gen.ListLocationsRequestOb
 		if err != nil {
 			return err
 		}
-		out.Items = locationRows(locs, nodes, facts, avail, pairs)
+		uses, err := g.LocationProfileCounts()
+		if err != nil {
+			return err
+		}
+		out.Items = locationRows(locs, nodes, facts, avail, pairs, uses)
 		return nil
 	})
 	if err != nil {
@@ -792,7 +803,7 @@ type nodeLoc struct{ node, loc uuid.UUID }
 // locationRows puts the facts together: per location and node, the counts, availability and the node's report; per pair, whether both
 // of its nodes have the location. Health is the best of the enabled configs of the lowest priority number that the node reports healthy,
 // as 6.4 has it for a location, and latency is that config's.
-func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []store.LocationConfigFact, avail []store.LocationAvail, pairs []store.PairRow) []gen.XrayLocationRow {
+func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []store.LocationConfigFact, avail []store.LocationAvail, pairs []store.PairRow, uses map[uuid.UUID]int) []gen.XrayLocationRow {
 	configs, enabled := map[nodeLoc]int{}, map[nodeLoc]int{}
 	reported := map[nodeLoc]*store.LocationConfigFact{}
 	healthyBest := map[nodeLoc]*store.LocationConfigFact{}
@@ -840,10 +851,10 @@ func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []sto
 	sort.SliceStable(shown, func(i, j int) bool { return shown[i].Slot < shown[j].Slot })
 	rows := make([]gen.XrayLocationRow, 0, len(locs))
 	for _, l := range locs {
-		row := gen.XrayLocationRow{Location: locationView(l), Nodes: []gen.XrayLocationNode{}, Pairs: []gen.XrayLocationPair{}}
+		row := gen.XrayLocationRow{Location: locationView(l), Profiles: uses[l.ID], Nodes: []gen.XrayLocationNode{}, Pairs: []gen.XrayLocationPair{}}
 		for _, n := range shown {
 			k := nodeLoc{n.ID, l.ID}
-			v := gen.XrayLocationNode{NodeId: n.ID, Configs: configs[k], EnabledConfigs: enabled[k], Available: has[k]}
+			v := gen.XrayLocationNode{NodeId: n.ID, Configs: configs[k], EnabledConfigs: enabled[k], Available: has[k], PairPeerHas: peerHas(pairs, has, n.ID, l.ID)}
 			if r := reported[k]; r != nil {
 				v.ReportedAt = timePtr(r.ReportedAt)
 			}
@@ -873,6 +884,23 @@ func locationRows(locs []store.AdminLocation, nodes []store.NodeRow, facts []sto
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// peerHas says whether a node that shares a pair with this one has the location available (store.LocationPeerHas, for every node at once).
+func peerHas(pairs []store.PairRow, has map[nodeLoc]bool, node, loc uuid.UUID) bool {
+	for _, p := range pairs {
+		switch node {
+		case p.Primary:
+			if has[nodeLoc{p.Fallback, loc}] {
+				return true
+			}
+		case p.Fallback:
+			if has[nodeLoc{p.Primary, loc}] {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func proxyView(p store.ProxySettings) gen.ProxySettings {

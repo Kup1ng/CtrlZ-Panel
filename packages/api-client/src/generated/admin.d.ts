@@ -2034,7 +2034,6 @@ export interface components {
             note: string;
             schema_version: string;
             accepted_unknown: string[];
-            fragment_sha256: string;
             summary: components["schemas"]["XrayConfigSummary"];
             state: components["schemas"]["XrayConfigState"];
             /** Format: date-time */
@@ -2119,6 +2118,7 @@ export interface components {
             left_out: string[];
         };
         XrayFetchRequest: {
+            /** @example v26.11.9 */
             version: string;
         };
         XrayFetchAccepted: {
@@ -2132,6 +2132,8 @@ export interface components {
             configs: number;
             enabled_configs: number;
             available: boolean;
+            /** @description A node that shares a pair with this one has the location available: taking it from this node takes it from that pair, which is what the warning before a delete or a switch asks. */
+            pair_peer_has: boolean;
             healthy?: boolean;
             latency_ms?: number;
             /** Format: date-time */
@@ -2150,6 +2152,8 @@ export interface components {
         };
         XrayLocationRow: {
             location: components["schemas"]["XrayLocation"];
+            /** @description How many profiles of every tenant have a target that names this location. A number and nothing of any tenant: the page shows it before a change that would send those profiles to Bypass (6.3). */
+            profiles: number;
             nodes: components["schemas"]["XrayLocationNode"][];
             pairs: components["schemas"]["XrayLocationPair"][];
         };

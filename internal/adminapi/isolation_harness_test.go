@@ -371,6 +371,7 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 		"listNodeXrayConfigs": e.reads(func() { e.login(); e.id = seedNode1 }, "/nodes/{id}/xray-configs", nil),
 		"parseXrayText": {
 			Effect: isolation.Shows, Status: 200,
+			Reason: "checks a pasted text against a node's release and writes nothing; the answer holds no row of a tenant",
 			Arrange: func(w isolation.Who) {
 				if w == isolation.B {
 					e.login()

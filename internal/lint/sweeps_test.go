@@ -90,6 +90,7 @@ var sweepNotASweep = map[string]string{
 	"qDomainApplyCommit":                sweepSingle,
 	"qDomainSet":                        sweepSingle,
 	"qFreeDNSSet":                       sweepSingle,
+	"qProxySettingsSet":                 sweepSingle,
 	"qGlobalPairSet":                    sweepSingle,
 	"qAdminJobsSupersedeParams":         sweepSubject,
 	"qFreeCountersSweep":                "deletes only the counters older than 30 days (PS 5): one day's rows leave each day, a few hundred at most (a node writes a bucket a minute), which the hub never touches again; the worker can read only bucket_start, so a keyed subselect is not possible",

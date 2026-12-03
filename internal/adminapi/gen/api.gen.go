@@ -1379,7 +1379,6 @@ type XrayConfigView struct {
 	AcceptedUnknown []string           `json:"accepted_unknown"`
 	CreatedAt       time.Time          `json:"created_at"`
 	Enabled         bool               `json:"enabled"`
-	FragmentSha256  string             `json:"fragment_sha256"`
 	Id              openapi_types.UUID `json:"id"`
 	Location        XrayLocation       `json:"location"`
 	NodeId          openapi_types.UUID `json:"node_id"`
@@ -1463,7 +1462,10 @@ type XrayLocationNode struct {
 	Healthy        *bool              `json:"healthy,omitempty"`
 	LatencyMs      *int               `json:"latency_ms,omitempty"`
 	NodeId         openapi_types.UUID `json:"node_id"`
-	ReportedAt     *time.Time         `json:"reported_at,omitempty"`
+
+	// PairPeerHas A node that shares a pair with this one has the location available: taking it from this node takes it from that pair, which is what the warning before a delete or a switch asks.
+	PairPeerHas bool       `json:"pair_peer_has"`
+	ReportedAt  *time.Time `json:"reported_at,omitempty"`
 }
 
 // XrayLocationPair defines model for XrayLocationPair.
@@ -1481,6 +1483,9 @@ type XrayLocationRow struct {
 	Location XrayLocation       `json:"location"`
 	Nodes    []XrayLocationNode `json:"nodes"`
 	Pairs    []XrayLocationPair `json:"pairs"`
+
+	// Profiles How many profiles of every tenant have a target that names this location. A number and nothing of any tenant: the page shows it before a change that would send those profiles to Bypass (6.3).
+	Profiles int `json:"profiles"`
 }
 
 // XrayNodeRefused defines model for XrayNodeRefused.

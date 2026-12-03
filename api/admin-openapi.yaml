@@ -2672,7 +2672,7 @@ components:
         reported_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
     XrayConfigView:
       type: object
-      required: [id, node_id, location, tag, priority, enabled, note, schema_version, accepted_unknown, fragment_sha256, summary, state, created_at, updated_at]
+      required: [id, node_id, location, tag, priority, enabled, note, schema_version, accepted_unknown, summary, state, created_at, updated_at]
       properties:
         id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
         node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
@@ -2684,9 +2684,8 @@ components:
         schema_version: {type: string, maxLength: 32, pattern: *text}
         accepted_unknown:
           type: array
-          maxItems: 256
-          items: {type: string, maxLength: 256, pattern: *xraypath}
-        fragment_sha256: {type: string, maxLength: 64, pattern: *hex}
+          maxItems: 64
+          items: {type: string, maxLength: 256, pattern: *xraypath, example: "outbounds[0].streamSettings.extra"}
         summary: {$ref: "#/components/schemas/XrayConfigSummary"}
         state: {$ref: "#/components/schemas/XrayConfigState"}
         created_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
@@ -2729,8 +2728,8 @@ components:
         fragment: {type: string, minLength: 2, maxLength: 32768, pattern: *multiline}
         accept_unknown:
           type: array
-          maxItems: 256
-          items: {type: string, minLength: 1, maxLength: 256, pattern: *xraypath}
+          maxItems: 64
+          items: {type: string, minLength: 1, maxLength: 256, pattern: *xraypath, example: "outbounds[0].streamSettings.extra"}
         accept_left_out: {type: boolean}
     XrayCreateRequest:
       type: object
@@ -2755,8 +2754,8 @@ components:
         fragment: {type: string, minLength: 2, maxLength: 32768, pattern: *multiline}
         accept_unknown:
           type: array
-          maxItems: 256
-          items: {type: string, minLength: 1, maxLength: 256, pattern: *xraypath}
+          maxItems: 64
+          items: {type: string, minLength: 1, maxLength: 256, pattern: *xraypath, example: "outbounds[0].streamSettings.extra"}
         accept_left_out: {type: boolean}
     XrayCopyRequest:
       type: object
@@ -2835,7 +2834,7 @@ components:
       additionalProperties: false
       required: [version]
       properties:
-        version: {type: string, minLength: 6, maxLength: 32, pattern: *release}
+        version: {type: string, minLength: 6, maxLength: 32, pattern: *release, example: "v26.11.9"}
     XrayFetchAccepted:
       type: object
       required: [node_id, version]
@@ -2844,12 +2843,13 @@ components:
         version: {type: string, maxLength: 32, pattern: *release}
     XrayLocationNode:
       type: object
-      required: [node_id, configs, enabled_configs, available]
+      required: [node_id, configs, enabled_configs, available, pair_peer_has]
       properties:
         node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
         configs: {type: integer, minimum: 0, maximum: 64}
         enabled_configs: {type: integer, minimum: 0, maximum: 64}
         available: {type: boolean}
+        pair_peer_has: {type: boolean, description: "A node that shares a pair with this one has the location available: taking it from this node takes it from that pair, which is what the warning before a delete or a switch asks."}
         healthy: {type: boolean}
         latency_ms: {type: integer, minimum: 0, maximum: 2147483647}
         reported_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
@@ -2863,9 +2863,10 @@ components:
         missing_node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid, description: "A node of the pair that has no enabled config of the location: the reason it is not shared. Absent when both lack it."}
     XrayLocationRow:
       type: object
-      required: [location, nodes, pairs]
+      required: [location, profiles, nodes, pairs]
       properties:
         location: {$ref: "#/components/schemas/XrayLocation"}
+        profiles: {type: integer, minimum: 0, maximum: 2147483647, description: "How many profiles of every tenant have a target that names this location. A number and nothing of any tenant: the page shows it before a change that would send those profiles to Bypass (6.3)."}
         nodes:
           type: array
           maxItems: 4
@@ -2933,6 +2934,6 @@ components:
           type: array
           minItems: 1
           maxItems: 2
-          items: {type: string, minLength: 8, maxLength: 255, pattern: *probeurl}
+          items: {type: string, minLength: 8, maxLength: 255, pattern: *probeurl, example: "http://probe.example.org/204"}
 security:
   - admin: []

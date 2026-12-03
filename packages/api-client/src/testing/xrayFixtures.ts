@@ -36,7 +36,6 @@ export function xrayConfigFixture(node: string, over: Partial<XrayConfigView> = 
     note: "first exit",
     schema_version: "v26.11.9",
     accepted_unknown: [],
-    fragment_sha256: "ab".repeat(32),
     summary: {protocol: "vless", network: "tcp", security: "reality", server: "203.0.113.77", port: 443},
     state: {state: "applied", healthy: true, latency_ms: 48, reported_at: new Date(Date.now() - 20_000).toISOString()},
     created_at: "2026-12-01T08:00:00Z",
@@ -49,7 +48,8 @@ export function xrayLocationRowFixture(nodes: string[], over: Partial<XrayLocati
   const location = over.location ?? {id: uuid(), wire_id: 1, country_code: "DE", city: "Frankfurt"};
   return {
     location,
-    nodes: nodes.map((node) => ({node_id: node, configs: 1, enabled_configs: 1, available: true, healthy: true, latency_ms: 48})),
+    profiles: 0,
+    nodes: nodes.map((node) => ({node_id: node, configs: 1, enabled_configs: 1, available: true, pair_peer_has: false, healthy: true, latency_ms: 48})),
     pairs: [],
     ...over,
   };

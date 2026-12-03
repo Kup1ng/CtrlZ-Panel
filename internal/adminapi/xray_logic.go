@@ -414,7 +414,7 @@ func configView(c store.XrayConfig, states map[uuid.UUID]store.XrayState) gen.Xr
 	st, ok := states[c.ID]
 	return gen.XrayConfigView{
 		Id: c.ID, NodeId: c.NodeID, Location: locationView(c.Location), Tag: c.Tag, Priority: c.Priority, Enabled: c.Enabled, Note: c.Note,
-		SchemaVersion: c.SchemaVersion, AcceptedUnknown: append([]string{}, c.AcceptedUnknown...), FragmentSha256: c.SHA256,
+		SchemaVersion: c.SchemaVersion, AcceptedUnknown: append([]string{}, c.AcceptedUnknown...),
 		Summary: summarize(c.Fragment), State: stateView(c, st, ok), CreatedAt: c.CreatedAt.UTC(), UpdatedAt: c.UpdatedAt.UTC(),
 	}
 }
@@ -448,6 +448,10 @@ func probeURLOK(raw string) bool {
 			return false
 		}
 	}
+	// url.Parse lower-cases the scheme, so the prefix is checked on the text: the schema and the CHECK of the table take lower case only.
+	if !strings.HasPrefix(raw, "http://") {
+		return false
+	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "http" || u.User != nil || u.Host == "" || u.Fragment != "" {
 		return false
@@ -470,7 +474,13 @@ func probeURLOK(raw string) bool {
 			return false
 		}
 	}
-	for _, label := range strings.Split(host, ".") {
+	// The last label is a top-level domain, which has a letter. A host of digits only (127.1, 10.0.0.010) or one that starts with 0x is an
+	// inet_aton form that netip refuses and a resolver on the exit side may read as a loopback or private address.
+	labels := strings.Split(host, ".")
+	if last := labels[len(labels)-1]; !strings.ContainsAny(last, "abcdefghijklmnopqrstuvwxyz") || strings.HasPrefix(last, "0x") {
+		return false
+	}
+	for _, label := range labels {
 		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
 			return false
 		}

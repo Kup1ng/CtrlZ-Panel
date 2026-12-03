@@ -965,7 +965,7 @@
       "title": "Paste exits",
       "intro": "Share links, one a line (at most 100), a whole Xray configuration, or one outbound. Nothing is saved until you press Save.",
       "paste": "What you paste",
-      "pasteCount": "{count} of {max} characters",
+      "pasteCount": "{count} of {max} bytes",
       "read": "Read",
       "reading": "Reading",
       "clear": "Start again",
@@ -981,7 +981,9 @@
       "saved": "Saved {count} exits",
       "nothing": "Choose at least one exit that is ready.",
       "left": "{count} left to complete",
-      "tooLarge": "The paste is too large: at most {max} characters, and 100 links.",
+      "tooLarge": "The paste is too large: at most {max} bytes, and 100 links.",
+      "overRoom": "You chose {count} exits, and this node has room for {room}: a node holds 64 in all. Turn some off.",
+      "partial": "{saved} saved, {left} not saved. The rest were not accepted: fix the cause and press Save again.",
       "candidate": {
         "include": "Save this one",
         "line": "Line {line}",
@@ -1046,6 +1048,13 @@
       "none": "There is no other node that can take them.",
       "confirm": "Copy {count}",
       "which": "Which exits"
+    },
+    "removal": {
+      "warning": "{count, plural, =0 {No profile targets this location.} one {# profile targets this location and will act as Bypass until it is back.} other {# profiles target this location and will act as Bypass until it is back.}} The other node of the pair has it now, and the pair stops sharing it as soon as this is done.",
+      "switchTitle": "Turn off {tag}?",
+      "switchConfirm": "Turn off",
+      "editTitle": "This takes the location from its pair",
+      "again": "Press Save again to go on."
     },
     "delete": {
       "title": "Delete {tag}?",

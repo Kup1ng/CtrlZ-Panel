@@ -322,6 +322,8 @@ func Bounds() []Bound {
 		{"counterMaxPage", "page size of the free DNS counters list; reads only"},
 		{"maxCursorSec", "range of a decoded cursor value of the counters list (the last second of the year 9999); checked on the value in hand"},
 		{"maxChain", "certificates read from one PEM (certcheck): checked on the value in hand; nothing shared that racing actors could spend"},
+		{"maxNodeConfigs", "exits one node holds (p4b-proxy 3.2 item 2, 64): every writer of a config takes the node's row first (lockedNode, NodeFormLock) and counts under it, and the trigger node_location_configs_limit counts again under the same lock when the row is written, so two racing writers are ordered and neither passes the limit on a stale count; the admin's own write, with no tenant request and no Won to return"},
+		{"maxNodeBytes", "fragment bytes one node holds (p4b-proxy 3.2 item 2, 2 MiB): counted under the node's row like maxNodeConfigs and again by the trigger node_location_configs_limit under the same lock, so racing writers are ordered; the admin's own write, with no tenant request and no Won to return"},
 		{"maxFile", "length of one install file the installer reads (nodeadmin), checked on the file in hand; nothing shared that racing actors could spend"},
 	}
 }

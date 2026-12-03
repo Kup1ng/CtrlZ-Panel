@@ -28,8 +28,9 @@ export type XrayConfigRevealed = S["XrayConfigRevealed"];
 
 /** The most configs a node holds (3.2 item 2, D31). */
 export const XRAY_CONFIGS_MAX = 64;
-/** The most share links in one paste (7.3), and the largest paste: the route's body is 64 KiB. */
+/** The most share links in one paste (7.3). */
 export const XRAY_LINKS_MAX = 100;
+/** The largest body of the parse request, in bytes: the route bounds 64 KiB of the JSON body, so a page counts encoded bytes and not characters. */
 export const XRAY_PASTE_MAX = 64 * 1024;
 /** The nodes report their configs every 30 s, so the page asks again about as often (6.4). */
 export const XRAY_POLL_MS = 30_000;

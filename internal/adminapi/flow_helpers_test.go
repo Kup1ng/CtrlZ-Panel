@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -100,6 +101,11 @@ type aresp struct {
 
 func (r *aresp) json(v any) {
 	r.t.Helper()
+	// Unmarshal into a value that already holds an earlier answer keeps every field the new answer omits, and reuses the elements of a
+	// slice, so a test that decodes twice into one variable would read the first answer's omitted fields in the second.
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && !rv.IsNil() {
+		rv.Elem().Set(reflect.Zero(rv.Elem().Type()))
+	}
 	if err := json.Unmarshal(r.Body, v); err != nil {
 		r.t.Fatalf("not JSON (status %d): %q", r.Code, r.Body)
 	}

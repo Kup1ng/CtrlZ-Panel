@@ -373,10 +373,16 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       for (const c of state.xrayConfigs) places.set(c.location.id, c.location);
       const items = [...places.values()].map((location) => ({
         location,
+        // The mock holds no profiles, so a spec that wants the warning of a removal sets the count in its own handler.
+        profiles: 0,
         nodes: state.nodes.map((n) => {
           const mine = state.xrayConfigs.filter((c) => c.node_id === n.id && c.location.id === location.id);
           const on = mine.filter((c) => c.enabled);
-          return {node_id: n.id, configs: mine.length, enabled_configs: on.length, available: on.length > 0};
+          const peerHas = state.pairs.some((p) => {
+            const peer = p.primary_node_id === n.id ? p.fallback_node_id : p.fallback_node_id === n.id ? p.primary_node_id : null;
+            return peer !== null && state.xrayConfigs.some((c) => c.node_id === peer && c.enabled && c.location.id === location.id);
+          });
+          return {node_id: n.id, configs: mine.length, enabled_configs: on.length, available: on.length > 0, pair_peer_has: peerHas};
         }),
         pairs: state.pairs.map((p) => {
           const has = (id: string) => state.xrayConfigs.some((c) => c.node_id === id && c.enabled && c.location.id === location.id);

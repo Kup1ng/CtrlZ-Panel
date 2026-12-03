@@ -1,14 +1,19 @@
-import type {XrayCandidate, XrayConfigView} from "@ctrlz/api-client/admin/hooks/xray.ts";
+import type {XrayCandidate, XrayConfigView, XrayLocationRow} from "@ctrlz/api-client/admin/hooks/xray.ts";
 import {describe, expect, it} from "vitest";
 
 import {
+  batchConfigs,
   candidateSavable,
   candidateStatus,
   groupByCountry,
   isStale,
   locationDraftError,
   locationKeyOf,
+  normalizeProbe,
+  pasteBodyBytes,
+  probeFormProblem,
   refusedCount,
+  removalImpact,
   stateKeyOf,
   STALE_AFTER_MS,
   suggestTag,
@@ -111,5 +116,72 @@ describe("state", () => {
   it("counts a refused config once whatever the number of releases", () => {
     expect(refusedCount([{config_ids: ["a", "b"]}, {config_ids: ["b", "c"]}])).toBe(3);
     expect(refusedCount([])).toBe(0);
+  });
+});
+
+describe("the warning before a removal", () => {
+  const row = (over: Partial<XrayLocationRow["nodes"][number]>, profiles = 3): XrayLocationRow => ({
+    location: {id: "L", wire_id: 1, country_code: "DE", city: "Frankfurt"},
+    profiles,
+    nodes: [{node_id: "n", configs: 1, enabled_configs: 1, available: true, pair_peer_has: true, ...over}],
+    pairs: [],
+  });
+  const config = {location: {id: "L", wire_id: 1, country_code: "DE", city: "Frankfurt"}, enabled: true};
+
+  it("warns, with the number, when the last exit of a location a pair uses goes", () => {
+    expect(removalImpact([row({})], "n", config)).toEqual({empties: true, profiles: 3});
+  });
+
+  it("does not warn when another exit of the node keeps the location, the partner lacks it, or the exit is already off", () => {
+    expect(removalImpact([row({enabled_configs: 2})], "n", config).empties).toBe(false);
+    expect(removalImpact([row({pair_peer_has: false})], "n", config).empties).toBe(false);
+    expect(removalImpact([row({})], "n", {...config, enabled: false}).empties).toBe(false);
+  });
+
+  it("says nothing while the rows are not loaded or do not name the location", () => {
+    expect(removalImpact(undefined, "n", config)).toEqual({empties: false, profiles: 0});
+    expect(removalImpact([row({})], "other", config).empties).toBe(false);
+    expect(removalImpact([row({})], "n", {...config, location: {...config.location, id: "M"}}).empties).toBe(false);
+  });
+});
+
+describe("a long save", () => {
+  const cfg1 = (n: number, size = 10) => ({tag: `t${n}`, fragment: "x".repeat(size)});
+
+  it("splits at 64 configs and keeps the order", () => {
+    const all = Array.from({length: 150}, (_, i) => cfg1(i));
+    const batches = batchConfigs(all, 64, 48 * 1024);
+    expect(batches.map((b) => b.length)).toEqual([64, 64, 22]);
+    expect(batches.flat()).toEqual(all);
+  });
+
+  it("splits at the byte bound when the fragments are long", () => {
+    const all = Array.from({length: 10}, (_, i) => cfg1(i, 10_000));
+    const batches = batchConfigs(all, 64, 48 * 1024);
+    expect(batches.length).toBeGreaterThan(1);
+    for (const b of batches) expect(new TextEncoder().encode(JSON.stringify(b)).length).toBeLessThanOrEqual(48 * 1024 + 64);
+    expect(batches.flat()).toEqual(all);
+  });
+
+  it("sends one config that alone passes the bound by itself, and nothing for nothing", () => {
+    expect(batchConfigs([cfg1(1, 60_000), cfg1(2)], 64, 48 * 1024).map((b) => b.length)).toEqual([1, 1]);
+    expect(batchConfigs([], 64, 48 * 1024)).toEqual([]);
+  });
+});
+
+describe("the paste", () => {
+  it("is counted in the bytes of the body, where a quote or a letter of Persian takes more than one", () => {
+    const plain = pasteBodyBytes("n", "a".repeat(100));
+    expect(pasteBodyBytes("n", '"'.repeat(100))).toBe(plain + 100);
+    expect(pasteBodyBytes("n", "ب".repeat(100))).toBe(plain + 100);
+  });
+});
+
+describe("the probe addresses", () => {
+  it("the scheme is written in lower case before it is sent, which is all the schema takes", () => {
+    expect(normalizeProbe("  HTTP://probe.example.org/204 ")).toBe("http://probe.example.org/204");
+    expect(normalizeProbe("")).toBe("");
+    expect(probeFormProblem("HTTP://probe.example.org/204", "")).toBeUndefined();
+    expect(probeFormProblem("https://probe.example.org/204", "")).toBe("first-invalid");
   });
 });

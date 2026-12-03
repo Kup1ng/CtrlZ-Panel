@@ -27,6 +27,10 @@ named:
   - {table: endpoints, name: hold_blocks_delete, cmd: DELETE, role: ctrlz_tenant, restrictive: true, qual: "((NOT admin_hold) AND (NOT (EXISTS ( SELECT 1\n   FROM ctrlz.ip_claims c\n  WHERE ((c.tenant_id = endpoints.tenant_id) AND (c.endpoint_id = endpoints.id) AND (c.state = 'suspended'::text))))))", with_check: null}
   - {table: webauthn_credentials, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: profiles, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: rules, name: admin_location_use, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: rule_folders, name: admin_location_use, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: profile_services, name: admin_location_use, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: profile_options, name: admin_location_use, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: ip_claims, name: auth_claims, cmd: ALL, role: ctrlz_auth, qual: "true", with_check: null}
   - {table: ip_claims, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: feedback_items, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}

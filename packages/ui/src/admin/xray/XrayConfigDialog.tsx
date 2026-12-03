@@ -1,6 +1,6 @@
 "use client";
 
-import {useCreateXrayConfigs, useParseXray, useRevealXrayConfig, useUpdateXrayConfig, type XrayConfigView} from "@ctrlz/api-client/admin/hooks/xray.ts";
+import {useCreateXrayConfigs, useLocations, useParseXray, useRevealXrayConfig, useUpdateXrayConfig, type XrayConfigView} from "@ctrlz/api-client/admin/hooks/xray.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {Alert, Button, Checkbox, Description, FieldError, Input, Label, Skeleton, Switch, TextField, toast} from "@heroui/react";
 import {useTranslations} from "next-intl";
@@ -19,7 +19,7 @@ import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {jsonErrorAt} from "./jsonError.ts";
 import {JsonField, LocationFields, UnknownKeys} from "./xrayFields.tsx";
-import {draftOfLocation, emptyLocation, locationDraftError, locationKeyOf, NOTE_MAX, PRIORITY_MAX, validTag, type LocationDraft} from "./xrayParts.ts";
+import {draftOfLocation, emptyLocation, locationDraftError, locationKeyOf, NOTE_MAX, PRIORITY_MAX, removalImpact, validTag, type LocationDraft} from "./xrayParts.ts";
 
 // p4b-proxy 14.1, "Editor": `?dialog=xrayConfig` makes a new exit and `?dialog=xrayConfig&configId=<id>` edits one. An edit opens through
 // `:reveal`, which asks for a fresh code first: no list holds a fragment, and this is the one place a fragment is read back. The fragment is
@@ -97,6 +97,11 @@ function EditorForm({
   const [accepted, setAccepted] = useState<ReadonlySet<string>>(new Set());
   const [leftOut, setLeftOut] = useState<"unasked" | "asked" | "accepted">("unasked");
   const [pending, setPending] = useState(false);
+  // 13.1: an edit that takes the last exit of a location away from a pair that uses it (turned off, or moved elsewhere) says so with the number of
+  // profiles, and goes on with the second press of Save.
+  const locations = useLocations().data;
+  const impact = existing ? removalImpact(locations, node, existing) : {empties: false, profiles: 0};
+  const [warned, setWarned] = useState(false);
   const busy = useRef(false);
   const started = useRef(false);
 
@@ -129,8 +134,12 @@ function EditorForm({
   const changed = original === null ? false : text.trim() !== original.trim();
   const sendsFragment = existing === undefined || changed;
 
+  const movesAway = existing !== undefined && JSON.stringify(locationKeyOf(draft.location)).toLowerCase() !== JSON.stringify(locationKeyOf(draftOfLocation(existing.location))).toLowerCase();
+  const leaves = impact.empties && (!draft.enabled || movesAway);
+
   function edit(next: Partial<Draft>) {
     setDraft((d) => ({...d, ...next}));
+    setWarned(false);
     form.clear();
   }
 
@@ -146,6 +155,7 @@ function EditorForm({
       if (text.trim() === "") return form.setFieldError("fragment", t("xray.editor.fragmentRequired"));
       if (jsonErrorAt(text)) return; // the field shows the line and the column
     }
+    if (leaves && !warned) return setWarned(true);
     busy.current = true;
     setPending(true);
     onBusy(true);
@@ -161,14 +171,14 @@ function EditorForm({
             priority: draft.priority!,
             enabled: draft.enabled,
             note: draft.note.trim(),
-            ...(changed ? {fragment: text, accept_unknown: accept, accept_left_out: leftOut === "accepted"} : {}),
+            ...(changed ? {fragment: text.trim(), accept_unknown: accept, accept_left_out: leftOut === "accepted"} : {}),
           }),
         );
       } else {
         await send(() =>
           create.mutateAsync({
             node,
-            configs: [{location: key, tag, priority: draft.priority!, enabled: draft.enabled, note: draft.note.trim(), fragment: text, accept_unknown: accept, accept_left_out: leftOut === "accepted"}],
+            configs: [{location: key, tag, priority: draft.priority!, enabled: draft.enabled, note: draft.note.trim(), fragment: text.trim(), accept_unknown: accept, accept_left_out: leftOut === "accepted"}],
           }),
         );
       }
@@ -196,7 +206,7 @@ function EditorForm({
   // The paths of the unknown keys come from the same check the import runs; the answer holds a fragment, so it stays in this function.
   async function showUnknown(original: unknown) {
     try {
-      const result = await send(() => parse.mutateAsync({node, text}));
+      const result = await send(() => parse.mutateAsync({node, text: text.trim()}));
       const found = result.candidates.flatMap((c) => c.warnings);
       setWarnings(found);
       if (found.length === 0) form.fail(original);
@@ -271,6 +281,17 @@ function EditorForm({
           {t("xray.editor.on")}
         </Switch.Content>
       </Switch>
+      {leaves ? (
+        <Alert status="warning" data-testid="xray-removal-warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{t("xray.removal.editTitle")}</Alert.Title>
+            <Alert.Description>
+              {t("xray.removal.warning", {count: impact.profiles})} {warned ? t("xray.removal.again") : null}
+            </Alert.Description>
+          </Alert.Content>
+        </Alert>
+      ) : null}
       {!loading && loadError === null ? (
         <>
           <JsonField

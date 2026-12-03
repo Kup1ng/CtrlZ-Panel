@@ -39,7 +39,6 @@ func registeredGrammarHelpers() map[string]string {
 		"nodeNameGrammar":    "audit: the grammar of a node name (ASCII letters, digits and a few marks, few digits), which cannot spell a phone number",
 		"nodeAddrGrammar":    "audit: an IP address with no zone, which a phone number or a token does not parse as",
 		"xrayTagGrammar":     "audit: the tag of an Xray config (lower case letters, digits and hyphens, few digits), which cannot spell a phone number",
-		"xrayHashGrammar":    "audit: 64 lower case hex characters, the digest of a fragment, which is no phone number and no secret",
 		"xrayPathGrammar":    "audit: the path of an accepted unknown key (xrayschema.ValidPath, few digits), a name from the fragment the admin read and accepted",
 		"xrayReleaseGrammar": "audit: an Xray release tag v<major>.<minor>.<patch> (xrayschema.ValidReleaseTag)",
 		"ValidTemplate":      "sms: the five template keys",

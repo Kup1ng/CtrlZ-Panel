@@ -1,7 +1,7 @@
 "use client";
 
 import {contactState, useNodes, type NodeView} from "@ctrlz/api-client/admin/hooks/nodes.ts";
-import {useCopyXrayConfigs, useDeleteXrayConfig, useNodeXrayConfigs, useUpdateXrayConfig, XRAY_CONFIGS_MAX, type XrayConfigView} from "@ctrlz/api-client/admin/hooks/xray.ts";
+import {useCopyXrayConfigs, useDeleteXrayConfig, useLocations, useNodeXrayConfigs, useUpdateXrayConfig, XRAY_CONFIGS_MAX, type XrayConfigView, type XrayLocationRow} from "@ctrlz/api-client/admin/hooks/xray.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Flag} from "@ctrlz/icons/Flag.tsx";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
@@ -21,18 +21,23 @@ import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {StateChip} from "./xrayFields.tsx";
 import {XRAY_CONFIG_DIALOG, XrayConfigDialog} from "./XrayConfigDialog.tsx";
 import {XRAY_IMPORT_DIALOG, XrayImportDialog} from "./XrayImportDialog.tsx";
-import {draftOfLocation, groupByCountry, locationKeyOf, PRIORITY_MAX, placeName, stateKeyOf, type CountryGroup} from "./xrayParts.ts";
+import {draftOfLocation, groupByCountry, locationKeyOf, PRIORITY_MAX, placeName, removalImpact, stateKeyOf, type CountryGroup} from "./xrayParts.ts";
 
 // p4b-proxy 14.1, "Node, Locations" (`/nodes/[id]?tab=locations`): the exits of one node by country with their flag, city, tag, priority,
 // state (applied, refused with its error, last good, pending), health and latency; paste or add, edit, copy to another node, the switch and
 // the priority (both without the fragment, so neither asks the node for a credential), and delete. States: loading, empty with the next step,
-// error with a retry, and stale (the node has not reported: the last values with their time). No row holds a fragment.
+// error with a retry, and stale (the node has not reported: the last values with their time). No row holds a fragment. A delete or a switch
+// that would empty a location the pair still uses asks first, with the number of profiles that target it (13.1; the count comes with
+// `GET /locations`, which holds no tenant data), and the answer's `location_removed` is shown after it as before.
 
 export function NodeLocationsTab({node}: {node: NodeView}) {
   const t = useTranslations("nodes");
   const format = useAppFormat();
   const query = useNodeXrayConfigs(node.id);
   const configs = query.data;
+  // The rows of the locations page carry the number of profiles that target each location and whether a pair partner has it. A page that has
+  // not got them yet warns of nothing, and the route's own answer is shown after the change.
+  const locations = useLocations().data;
   const groups = useMemo(() => (configs ? groupByCountry(configs, format.compare, format.regionName) : []), [configs, format]);
 
   const heard = node.last_heartbeat_at;
@@ -90,7 +95,7 @@ export function NodeLocationsTab({node}: {node: NodeView}) {
         </div>
       ) : null}
       {groups.map((g) => (
-        <CountryCard key={g.key} group={g} node={node} others={configs ?? []} />
+        <CountryCard key={g.key} group={g} node={node} locations={locations} />
       ))}
 
       <XrayImportDialog node={node.id} configs={configs ?? []} />
@@ -99,7 +104,7 @@ export function NodeLocationsTab({node}: {node: NodeView}) {
   );
 }
 
-function CountryCard({group, node}: {group: CountryGroup; node: NodeView; others: readonly XrayConfigView[]}) {
+function CountryCard({group, node, locations}: {group: CountryGroup; node: NodeView; locations: readonly XrayLocationRow[] | undefined}) {
   const t = useTranslations("nodes");
   const format = useAppFormat();
   const name = group.country ? format.regionName(group.country) : t("xray.locations.withoutCountry");
@@ -126,7 +131,7 @@ function CountryCard({group, node}: {group: CountryGroup; node: NodeView; others
           </thead>
           <tbody>
             {group.configs.map((c) => (
-              <ConfigRow key={c.id} c={c} node={node} />
+              <ConfigRow key={c.id} c={c} node={node} locations={locations} />
             ))}
           </tbody>
         </table>
@@ -145,12 +150,13 @@ const quickBody = (c: XrayConfigView, patch: {enabled?: boolean; priority?: numb
   note: c.note,
 });
 
-function ConfigRow({c, node}: {c: XrayConfigView; node: NodeView}) {
+function ConfigRow({c, node, locations}: {c: XrayConfigView; node: NodeView; locations: readonly XrayLocationRow[] | undefined}) {
   const t = useTranslations("nodes");
   const format = useAppFormat();
   const update = useUpdateXrayConfig();
   const {send, pending} = useCheckedWrite();
-  const [confirm, setConfirm] = useState<"copy" | "delete" | null>(null);
+  const [confirm, setConfirm] = useState<"copy" | "delete" | "off" | null>(null);
+  const impact = removalImpact(locations, node.id, c);
   const state = stateKeyOf(c);
   const s = c.state;
   const summary = c.summary;
@@ -220,7 +226,7 @@ function ConfigRow({c, node}: {c: XrayConfigView; node: NodeView}) {
         )}
       </td>
       <td className="py-2 pe-3">
-        <Switch aria-label={t("xray.locations.actions.switchLabel", {tag: c.tag})} isSelected={c.enabled} isDisabled={pending || revoked} onChange={(enabled) => void change({enabled})}>
+        <Switch aria-label={t("xray.locations.actions.switchLabel", {tag: c.tag})} isSelected={c.enabled} isDisabled={pending || revoked} onChange={(enabled) => (!enabled && impact.empties ? setConfirm("off") : void change({enabled}))}>
           <Switch.Content>
             <Switch.Control>
               <Switch.Thumb />
@@ -241,13 +247,48 @@ function ConfigRow({c, node}: {c: XrayConfigView; node: NodeView}) {
           </Button>
         </div>
         {confirm === "copy" ? <CopyDialog c={c} from={node} onClose={() => setConfirm(null)} /> : null}
-        {confirm === "delete" ? <DeleteDialog c={c} onClose={() => setConfirm(null)} /> : null}
+        {confirm === "delete" ? <DeleteDialog c={c} profiles={impact.empties ? impact.profiles : undefined} onClose={() => setConfirm(null)} /> : null}
+        {confirm === "off" ? <SwitchOffDialog c={c} profiles={impact.profiles} onClose={() => setConfirm(null)} /> : null}
       </td>
     </tr>
   );
 }
 
-function DeleteDialog({c, onClose}: {c: XrayConfigView; onClose: () => void}) {
+/** The warning of 13.1: the exit is the last one of its location on this node and the pair still uses it, so the pair stops sharing it at once. */
+function RemovalWarning({profiles}: {profiles: number}) {
+  const t = useTranslations("nodes");
+  return (
+    <p className="border-warning rounded-(--radius-box) border p-3 text-sm" role="note" data-testid="xray-removal-warning">
+      {t("xray.removal.warning", {count: profiles})}
+    </p>
+  );
+}
+
+/** Turning off the last exit of a location the pair uses: asked first, with the number of profiles that target it. */
+function SwitchOffDialog({c, profiles, onClose}: {c: XrayConfigView; profiles: number; onClose: () => void}) {
+  const t = useTranslations("nodes");
+  const update = useUpdateXrayConfig();
+  return (
+    <ActionDialog
+      open
+      onClose={onClose}
+      status="warning"
+      icon={<Icon name="warning" className="size-5" />}
+      title={t("xray.removal.switchTitle", {tag: c.tag})}
+      confirmLabel={t("xray.removal.switchConfirm")}
+      testId="xray-switch-off-confirm"
+      run={async () => {
+        const out = await update.mutateAsync(quickBody(c, {enabled: false}));
+        if (out.location_removed) toast.warning(t("xray.locations.toast.locationRemoved"));
+        else toast.success(t("xray.locations.toast.changed"));
+      }}
+    >
+      <RemovalWarning profiles={profiles} />
+    </ActionDialog>
+  );
+}
+
+function DeleteDialog({c, profiles, onClose}: {c: XrayConfigView; profiles: number | undefined; onClose: () => void}) {
   const t = useTranslations("nodes");
   const del = useDeleteXrayConfig();
   return (
@@ -266,6 +307,7 @@ function DeleteDialog({c, onClose}: {c: XrayConfigView; onClose: () => void}) {
       }}
     >
       <p className="text-sm">{t("xray.delete.text")}</p>
+      {profiles !== undefined ? <RemovalWarning profiles={profiles} /> : null}
     </ActionDialog>
   );
 }

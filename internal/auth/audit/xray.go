@@ -9,7 +9,9 @@ import (
 
 // The admin events of the Xray config and proxy settings routes (p4b-proxy 7.3, 13.1). They sit in a file of their own so that P4b
 // adds events without touching the P1 or the P4 list. An Xray fragment is a credential of an exit, so no row holds one: a row holds
-// ids, the tag the admin chose, the SHA-256 of the fragment and the paths D11 lets through. The exit's host, port and keys are never here.
+// ids, the tag the admin chose and the paths D11 lets through. The exit's host, port and keys are never here, and neither is a digest of the
+// fragment: an unkeyed hash of a credential-bearing text of a public form can be tried against a dictionary offline (B8 review round 1), and a
+// keyed one would need a new label of the key registry for a value that nothing reads. Whether a fragment changed is a flag.
 
 // XrayTag is the tag of a config as the audit row records it: the grammar of the column (lower case letters, digits and hyphens, at most 32)
 // with fewer digits than a phone number has. Empty when the event has no tag. A tag outside the grammar is XrayTagInvalid and never a
@@ -40,33 +42,6 @@ func xrayTagGrammar(s string) bool {
 		case c >= 'a' && c <= 'z', c >= '0' && c <= '9':
 		case c == '-' && i > 0:
 		default:
-			return false
-		}
-	}
-	return true
-}
-
-// XrayHash is the lower case hex SHA-256 of a fragment: 64 hex characters, or empty when the event has none.
-type XrayHash string
-
-// XrayHashOf maps the text of a digest to its member; anything that is not 64 lower case hex characters is empty.
-func XrayHashOf(s string) XrayHash {
-	if xrayHashGrammar(s) {
-		return XrayHash(s)
-	}
-	return ""
-}
-
-// Valid reports membership.
-func (h XrayHash) Valid() bool { return h == "" || xrayHashGrammar(string(h)) }
-
-func xrayHashGrammar(s string) bool {
-	if len(s) != 64 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
 			return false
 		}
 	}
@@ -132,7 +107,7 @@ func (w GrantWidthName) Valid() bool {
 }
 
 type (
-	// XrayConfigCreate records a config added to a node: its place, the tag, whether it is on, the SHA-256 of the fragment and the
+	// XrayConfigCreate records a config added to a node: its place, the tag, whether it is on and the
 	// paths of unknown keys the admin accepted (D11). Never the fragment.
 	XrayConfigCreate struct {
 		Config   uuid.UUID  `json:"-"`
@@ -140,10 +115,9 @@ type (
 		Tag      XrayTag    `json:"tag"`
 		Priority int        `json:"priority"`
 		Enabled  bool       `json:"enabled"`
-		SHA256   XrayHash   `json:"fragment_sha256"`
 		Unknown  []XrayPath `json:"accepted_unknown"`
 	}
-	// XrayConfigUpdate records a change of a config, with the digest of the fragment after it and whether the fragment itself changed.
+	// XrayConfigUpdate records a change of a config and whether the fragment itself changed.
 	XrayConfigUpdate struct {
 		Config          uuid.UUID  `json:"-"`
 		Node            uuid.UUID  `json:"node_id"`
@@ -151,7 +125,6 @@ type (
 		Priority        int        `json:"priority"`
 		Enabled         bool       `json:"enabled"`
 		FragmentChanged bool       `json:"fragment_changed"`
-		SHA256          XrayHash   `json:"fragment_sha256"`
 		Unknown         []XrayPath `json:"accepted_unknown"`
 	}
 	// XrayConfigDelete records the delete of a config.
@@ -159,7 +132,6 @@ type (
 		Config uuid.UUID `json:"-"`
 		Node   uuid.UUID `json:"node_id"`
 		Tag    XrayTag   `json:"tag"`
-		SHA256 XrayHash  `json:"fragment_sha256"`
 	}
 	// XrayConfigReveal records that an admin with a fresh code read a config's fragment. Ids only: what was read is not in the row.
 	XrayConfigReveal struct {
@@ -172,7 +144,6 @@ type (
 		From    uuid.UUID  `json:"from_config_id"`
 		Node    uuid.UUID  `json:"node_id"`
 		Tag     XrayTag    `json:"tag"`
-		SHA256  XrayHash   `json:"fragment_sha256"`
 		Unknown []XrayPath `json:"accepted_unknown"`
 	}
 	// XrayFetch records the request that a node fetch an Xray release.
