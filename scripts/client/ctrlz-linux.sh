@@ -26,7 +26,9 @@ set -eu
 umask 077
 LC_ALL=C
 export LC_ALL
-PATH="$PATH:/usr/sbin:/sbin:/usr/bin:/bin"
+# The standard directories are added for a root shell that was started with a short PATH. Under CTRLZ_LINUX_ROOT the
+# caller owns the PATH: a test that hides a tool from it would find the tool again here.
+[ -n "${CTRLZ_LINUX_ROOT:-}" ] || PATH="$PATH:/usr/sbin:/sbin:/usr/bin:/bin"
 
 VERSION=1
 ROOT=${CTRLZ_LINUX_ROOT:-}

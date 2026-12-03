@@ -49,11 +49,15 @@ type clBox struct {
 	bin  string
 	// hidePath, when set, replaces the inherited PATH: the same directories with some commands left out (see hide).
 	hidePath string
+	// shDir is the directory of the Git sh found by the fallback; the script no longer adds its own standard directories
+	// under CTRLZ_LINUX_ROOT, so a Windows run needs the tools next to that sh on the PATH.
+	shDir string
 }
 
 // newClBox builds the scratch tree: a resolv.conf that is the resolved stub, the stand-in commands and their knobs.
 func newClBox(t *testing.T) *clBox {
 	t.Helper()
+	fallbackDir := ""
 	sh, err := exec.LookPath("sh")
 	if err != nil {
 		git := `C:\Program Files\Git\usr\bin\sh.exe`
@@ -61,8 +65,9 @@ func newClBox(t *testing.T) *clBox {
 			t.Skip("no sh on PATH")
 		}
 		sh = git
+		fallbackDir = filepath.Dir(git)
 	}
-	b := &clBox{t: t, sh: sh, root: t.TempDir(), stub: t.TempDir(), bin: t.TempDir()}
+	b := &clBox{t: t, sh: sh, shDir: fallbackDir, root: t.TempDir(), stub: t.TempDir(), bin: t.TempDir()}
 	for _, d := range []string{"etc", "run/systemd/resolve"} {
 		if err := os.MkdirAll(filepath.Join(b.root, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -140,7 +145,7 @@ func (b *clBox) run(code string, args ...string) (string, int) {
 	cmd := exec.Command(sh, append([]string{script}, args...)...)
 	cmd.Env = append(os.Environ(),
 		"CTRLZ_LINUX_ROOT="+filepath.ToSlash(b.root),
-		"PATH="+filepath.ToSlash(b.bin)+string(os.PathListSeparator)+b.inheritedPath())
+		"PATH="+filepath.ToSlash(b.bin)+string(os.PathListSeparator)+b.inheritedPath()+b.shDirSuffix())
 	cmd.Stdin = strings.NewReader(code + "\n")
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -1443,4 +1448,12 @@ func TestClientScriptLinkStubSurvivesALeftoverNewLink(t *testing.T) {
 	if _, err := os.Lstat(leftover); err == nil {
 		t.Error("the leftover link was not removed")
 	}
+}
+
+// shDirSuffix is the PATH tail that makes the tools of the fallback Git sh reachable; empty on a machine whose PATH has sh.
+func (b *clBox) shDirSuffix() string {
+	if b.shDir == "" {
+		return ""
+	}
+	return string(os.PathListSeparator) + filepath.ToSlash(b.shDir)
 }
