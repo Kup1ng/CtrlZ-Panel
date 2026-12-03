@@ -911,6 +911,10 @@ func TestClientScriptRefusesACAThatCouldSignOutsideTheZone(t *testing.T) {
 	cases["no end line"] = strings.Replace(good, "-----END CERTIFICATE-----\n", "", 1)
 	cases["a blank line inside"] = strings.Replace(good, "\n", "\n\n", 2)
 	_ = other
+	textOnly := map[string]bool{
+		"two certificates": true, "text before the certificate": true, "text after the certificate": true,
+		"a key in the file": true, "not base64": true, "no end line": true, "a blank line inside": true,
+	}
 	for name, p := range cases {
 		t.Run(name, func(t *testing.T) {
 			b := newClBox(t)
@@ -925,9 +929,14 @@ func TestClientScriptRefusesACAThatCouldSignOutsideTheZone(t *testing.T) {
 			if strings.Contains(b.calls(), "update-ca-certificates") {
 				t.Errorf("the store was touched:\n%s", b.calls())
 			}
-			// A code that carries such a certificate is refused even without the option: it is checked, not trusted.
-			if out, rc := b.run(clCode(clCAJSON(t, "", p)), "install", "--dry-run"); rc == 0 {
-				t.Errorf("without the option a bad certificate passed:\n%s", out)
+			// Without the option nothing is installed, so only what needs no openssl is checked: a text that is not exactly
+			// one certificate is refused, a certificate with the wrong constraints is not looked at (p6-ops 9.9).
+			_, rc = b.run(clCode(clCAJSON(t, "", p)), "install", "--dry-run")
+			if textOnly[name] && rc == 0 {
+				t.Errorf("without the option a text that is not one certificate passed")
+			}
+			if !textOnly[name] && rc != 0 {
+				t.Errorf("without the option a certificate that is not trusted was refused")
 			}
 		})
 	}
@@ -1075,6 +1084,11 @@ func TestClientScriptRefusesEverySpellingOfAnAddressNoResolverHasAndWritesTheCan
 		"padded link-local v6":     "fe80:0:0:0:0:0:0:1",
 		"link-local v6 top of /10": "febf::1",
 		"multicast v6":             "ff02::1",
+		"mapped loopback":          "::ffff:7f00:1",
+		"mapped link-local":        "::ffff:a9fe:1",
+		"mapped multicast":         "::ffff:e000:1",
+		"compatible loopback":      "::7f00:1",
+		"mapped this host":         "0:0:0:0:0:ffff:0:1",
 	} {
 		// Both fields go through the same function; a sh run costs seconds on Windows, so the primary only gets the IPv4 case.
 		fields := []struct{ label, old string }{{"fallback", clFallback}}
@@ -1105,12 +1119,13 @@ func TestClientScriptRefusesEverySpellingOfAnAddressNoResolverHasAndWritesTheCan
 		"1:0:2:3:4:5:6:7":           "1:0:2:3:4:5:6:7",
 		"1:2:3:4:5:6:7:0":           "1:2:3:4:5:6:7:0",
 		"1:0:0:0:0:0:0:0":           "1::",
-		"0:0:0:0:0:0:0:2":           "::2",
+		"0:0:0:0:0:1:0:2":           "::1:0:2",
 		"2001:db8::":                "2001:db8::",
 		"2001:0:0:0:0:0:0:0":        "2001::",
 		"fe7f:0:0:0:0:0:0:1":        "fe7f::1",
 		"2001:db8:1:2:3:4:5:6":      "2001:db8:1:2:3:4:5:6",
 		"0001:0002:0003::0000:0005": "1:2:3::5",
+		"::ffff:808:808":            "::ffff:808:808",
 	} {
 		b := newClBox(t)
 		out, rc := b.run(clCode(strings.Replace(clJSON(""), clFallback, in, 1)), "install", "--dry-run")
@@ -1456,4 +1471,29 @@ func (b *clBox) shDirSuffix() string {
 		return ""
 	}
 	return string(os.PathListSeparator) + filepath.ToSlash(b.shDir)
+}
+
+// O12-full-r2-1: the openssl checks belong to --trust-ca. A plain install of a code that carries a CA needs no openssl
+// (a minimal image has none) and installs nothing of the CA; with the option the same machine is refused.
+func TestClientScriptNeedsNoOpenSSLWithoutTrustCA(t *testing.T) {
+	b := newClBox(t)
+	caPEM, _ := clZoneCA(t, clCAOpts{pathLen: 0})
+	// A stand-in that fails stands for a missing or unusable openssl on a machine that never reads the certificate.
+	if err := os.WriteFile(filepath.Join(b.bin, "openssl"), []byte("#!/bin/sh\nexit 127\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code := clCode(clCAJSON(t, "", caPEM))
+	out, rc := b.run(code, "install")
+	if rc != 0 {
+		t.Fatalf("a plain install died on the CA (%d):\n%s", rc, out)
+	}
+	if strings.Contains(b.calls(), "update-ca-certificates") {
+		t.Errorf("the store was touched without the option:\n%s", b.calls())
+	}
+	if out, rc := b.run("", "uninstall"); rc != 0 {
+		t.Fatalf("uninstall %d\n%s", rc, out)
+	}
+	if out, rc := b.run(code, "install", "--trust-ca"); rc == 0 {
+		t.Errorf("--trust-ca passed with an openssl that fails:\n%s", out)
+	}
 }

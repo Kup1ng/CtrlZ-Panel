@@ -64,6 +64,7 @@ INSTALL_ACTIVE=0
 KEEP=0
 TTY_RESTORE=0
 TMPD=""
+CA_FPR=""
 cleanup() {
   rc=$?
   set +e
@@ -204,6 +205,11 @@ canon_ip6() {
   # Unspecified, loopback, link-local (fe80::/10, it needs a scope) and multicast (ff00::/8).
   c6_first=$1
   if [ $((c6_first & 65472)) -eq 65152 ] || [ $((c6_first & 65280)) -eq 65280 ]; then return 1; fi
+  # An IPv4-mapped (::ffff:a.b.c.d) or IPv4-compatible (::a.b.c.d) address in hex groups is the IPv4 address it holds, so
+  # the IPv4 refusals apply to it by value too: ::ffff:7f00:1 is 127.0.0.1.
+  if [ $(($1 + $2 + $3 + $4 + $5)) -eq 0 ] && { [ "$6" -eq 0 ] || [ "$6" -eq 65535 ]; }; then
+    valid_ip4 "$(($7 / 256)).$(($7 % 256)).$(($8 / 256)).$(($8 % 256))" || return 1
+  fi
   c6_sum=0
   for c6_x in "$@"; do c6_sum=$((c6_sum + c6_x)); done
   [ "$c6_sum" -ne 0 ] || return 1
@@ -353,8 +359,9 @@ parse_code() {
 # ---- the private CA ----------------------------------------------------------------------------------------------
 # Checks that ca_pem is one certificate whose constraints keep it inside our zones (P4 4.3), by what openssl prints.
 # It runs before any file is written, so a code from a stranger adds no CA for a name outside a dns. zone.
+# Without --trust-ca nothing is installed, so only the text checks run (they need no openssl, and an expired CA that is
+# never trusted is no reason to refuse a DoT or DoH install); the openssl checks belong to the option (p6-ops 9.9).
 check_ca() {
-  command -v openssl >/dev/null 2>&1 || die "openssl is needed to check the CA certificate; install it first"
   TMPD=$(mktemp -d "${TMPDIR:-/tmp}/ctrlz-linux.XXXXXX") || die "cannot make a scratch directory"
   CA_FILE="$TMPD/ca.pem"
   printf '%s' "$V_CA" | sed 's/\\n/\
@@ -368,6 +375,8 @@ check_ca() {
     END { if (!seenend || ends != 1) bad = 1; print bad + 0 }
   ' "$CA_FILE")
   [ "$cc_bad" = 0 ] || die "ca_pem is not exactly one certificate"
+  [ "$TRUST_CA" = 1 ] || return 0
+  command -v openssl >/dev/null 2>&1 || die "openssl is needed to check the CA certificate; install it first"
   # One more pass in a form openssl rewrites, so the file that goes to the store is what was checked.
   openssl x509 -in "$CA_FILE" -noout >/dev/null 2>&1 || die "ca_pem is not a certificate"
   openssl x509 -in "$CA_FILE" -noout -checkend 0 >/dev/null 2>&1 || die "the CA certificate has expired"
@@ -811,7 +820,7 @@ do_install() {
   if [ "$DRY" = 1 ]; then
     say "ctrlz-linux: dry run, nothing is written."
     say "mode: $MODE, resolver: $V_HOST, primary $V_PRIMARY, fallback $V_FALLBACK"
-    if [ -n "$V_CA" ]; then say "CA certificate sha256: $CA_FPR"; fi
+    if [ -n "$CA_FPR" ]; then say "CA certificate sha256: $CA_FPR"; fi
     if [ "$LINK_STUB" = 1 ] && { ! stub_ok || earlier_linked; }; then say "would link $RESOLV to $STUB_TARGET (the old one is kept)"; fi
     if [ -n "$CA_DEST" ]; then say "would add the CA certificate to the system store as $CA_DEST"; fi
     if [ "$MODE" = doh ]; then
