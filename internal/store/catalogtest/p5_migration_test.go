@@ -208,6 +208,12 @@ func TestP5BeginDelete(t *testing.T) {
 	// new deletion waits for its own sequence (review P5C-r1-8).
 	got, code = h.p5Then("tenant", &b, `SELECT ctrlz_fn.tenant_begin_delete(true)`, fmt.Sprintf(`SELECT (purge_seq IS NULL)::text FROM ctrlz.tenants WHERE id = '%s'`, b), fmt.Sprintf(`UPDATE ctrlz.tenants SET purge_seq = 5 WHERE id = '%s'`, b))
 	wantVal(t, "a stale purge_seq at the next begin", got, code, "true", "")
+	// The same case with the trigger tenants_deleting_stamp off (session_replication_role = replica skips ordinary triggers and takes no table
+	// lock). The clear is kept in the function on purpose as a second line, and with the trigger doing it too the case above cannot tell if the
+	// function's own `purge_seq = NULL` or ctrlz_scoped's UPDATE(purge_seq) grant were dropped (review P5C-r3-1). Here only the function can do it.
+	got, code = h.p5Then("tenant", &b, `SELECT ctrlz_fn.tenant_begin_delete(true)`, fmt.Sprintf(`SELECT (purge_seq IS NULL)::text FROM ctrlz.tenants WHERE id = '%s'`, b),
+		`SET LOCAL session_replication_role = replica`, fmt.Sprintf(`UPDATE ctrlz.tenants SET purge_seq = 5 WHERE id = '%s'`, b))
+	wantVal(t, "a stale purge_seq at the next begin, trigger off", got, code, "true", "")
 	// The role itself cannot write the columns of the end of an account.
 	want(t, "tenant writes status", h.seq("tenant", &b, `UPDATE ctrlz.tenants SET status = 'deleting'`), "42501")
 	want(t, "tenant writes deleted_at", h.seq("tenant", &b, `UPDATE ctrlz.tenants SET deleted_at = now()`), "42501")
