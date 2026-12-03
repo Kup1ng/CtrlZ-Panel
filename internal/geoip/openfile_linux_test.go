@@ -39,7 +39,7 @@ func TestTheCheckedDescriptorIsTheOneMapped(t *testing.T) {
 			return
 		}
 		defer rd.Close()
-		got = lookup(nil, rd, nil, pfx("8.8.8.0/24"))
+		got = lookup(nil, rd.Reader, nil, pfx("8.8.8.0/24"))
 	})
 	if got.Country != "US" {
 		t.Fatalf("the reader mapped the swapped name, not the checked file: %+v", got)
@@ -62,13 +62,45 @@ func TestALookupOnATruncatedMappingIsUnknownAndDoesNotCrash(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rd.Close()
-	if lookup(nil, rd, nil, pfx("8.8.8.0/24")).Country != "US" {
+	if lookup(nil, rd.Reader, nil, pfx("8.8.8.0/24")).Country != "US" {
 		t.Fatal("the file does not answer before it is truncated")
 	}
 	if err := os.Truncate(filepath.Join(dir, name), 0); err != nil {
 		t.Fatal(err)
 	}
-	if got := lookup(nil, rd, nil, pfx("8.8.8.0/24")); got != (Info{}) {
+	if got := lookup(nil, rd.Reader, nil, pfx("8.8.8.0/24")); got != (Info{}) {
 		t.Fatalf("a truncated mapping answered: %+v", got)
+	}
+}
+
+// The size the descriptor had at the check is the size that is mapped: a file the worker grows in
+// place after the check is not mapped at its new length (the library's own Open would stat it
+// again and map whatever it found, however large).
+func TestAFileGrownAfterTheCheckIsMappedAtTheCheckedSize(t *testing.T) {
+	dir := t.TempDir()
+	h := put(t, dir, KindCountry, dbSpec{typ: "DBIP-Country-Lite", nets: []netRec{{"8.8.8.0/24", countryRec("US")}}}.bytes(t))
+	name := FileName(KindCountry, h)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	grow := func() {
+		if err := os.Truncate(filepath.Join(dir, name), 64<<20); err != nil {
+			t.Error(err)
+		}
+	}
+	var got Info
+	within(t, 10*time.Second, func() {
+		rd, err := openMMDBAfterCheck(root, dir, name, grow)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer rd.Close()
+		got = lookup(nil, rd.Reader, nil, pfx("8.8.8.0/24"))
+	})
+	if got.Country != "US" {
+		t.Fatalf("a file grown after the check was refused or misread: %+v", got)
 	}
 }

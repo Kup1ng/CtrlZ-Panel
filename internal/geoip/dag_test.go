@@ -63,6 +63,12 @@ func dagDB(levels int, epoch int64) []byte {
 		rec(b) // B_i left
 		rec(b) // B_i right
 	}
+	return mmdbFile(tree, nodeCount, epoch)
+}
+
+// mmdbFile wraps a search tree of 24-bit records in a data section of one empty map and the
+// metadata of an IPv6 country file.
+func mmdbFile(tree []byte, nodeCount int, epoch int64) []byte {
 	out := append([]byte{}, tree...)
 	out = append(out, make([]byte, 16)...)
 	out = append(out, mmdbCtrl(7, 0)...) // the one data record: an empty map
@@ -79,6 +85,44 @@ func dagDB(levels int, epoch int64) []byte {
 		mmdbStr("record_size"), mmdbUint(5, 24),
 	)...)
 	return out
+}
+
+// aliasDagDB is a valid-looking IPv6 file whose paths all end at the IPv4 start node, outside
+// ::/96, where the library's iterator drops the path without yielding anything. Nodes 0 to 95 are
+// a chain of left pointers, so node 96 is the IPv4 start (it points at the one data record, which Verify wants reached); the right side of the root leads to
+// `levels` levels of two nodes each (the shape of dagDB), and the last level points at node 96.
+// Verify accepts it, and the number of paths from the root is about 2^levels.
+func aliasDagDB(levels int, epoch int64) []byte {
+	const ipv4Start = 96
+	first := ipv4Start + 1 // node of the first level
+	nodeCount := first + 2*levels
+	var tree []byte
+	rec := func(v int) { tree = append(tree, byte(v>>16), byte(v>>8), byte(v)) }
+	for i := 0; i < ipv4Start; i++ { // the chain: left goes down, right is empty (or the DAG at the root)
+		rec(i + 1)
+		if i == 0 {
+			rec(first)
+		} else {
+			rec(nodeCount)
+		}
+	}
+	rec(nodeCount + 16) // the IPv4 start: the one data record on the left, empty on the right
+	rec(nodeCount)
+	for i := 0; i < levels; i++ {
+		a, b := first+2*i, first+2*i+1
+		if i == levels-1 {
+			rec(ipv4Start)
+			rec(ipv4Start)
+			rec(ipv4Start)
+			rec(ipv4Start)
+			continue
+		}
+		rec(a + 2) // A_i left
+		rec(b + 2) // A_i right
+		rec(b + 2) // B_i left
+		rec(b + 2) // B_i right
+	}
+	return mmdbFile(tree, nodeCount, epoch)
 }
 
 // within fails the test when f does not return in d: a hostile file must never hang a check.
@@ -103,6 +147,20 @@ func TestCheckRefusesASearchTreeWithSharedNodesInTime(t *testing.T) {
 		t.Fatalf("the hand made file does not open: %v", err)
 	}
 	// The premise of the finding: the library's own check accepts the file.
+	if err := r.Verify(); err != nil {
+		t.Fatalf("Verify refuses the file, so it does not show the hang: %v", err)
+	}
+	var got error
+	within(t, 10*time.Second, func() { got = Check(r, KindCountry, CheckParams{}) })
+	wantReason(t, got, ReasonRecord)
+}
+
+func TestCheckRefusesASearchTreeWhosePathsEndAtTheIPv4AliasInTime(t *testing.T) {
+	b := aliasDagDB(100, time.Now().Add(-48*time.Hour).Unix())
+	r, err := maxminddb.OpenBytes(b)
+	if err != nil {
+		t.Fatalf("the hand made file does not open: %v", err)
+	}
 	if err := r.Verify(); err != nil {
 		t.Fatalf("Verify refuses the file, so it does not show the hang: %v", err)
 	}

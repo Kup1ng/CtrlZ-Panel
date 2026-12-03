@@ -306,9 +306,9 @@ var osMembers = map[string][]string{
 // the scheduler to whoever imports them, judged by member like os (a bare syscall.Syscall, Mmap or
 // LoadLibrary is as good as unsafe).
 var syscallMembers = map[string][]string{
-	"cmd/ctrlz":             {"SIGTERM"},                  // the stop signal of the service
-	"internal/geoip":        {"O_NOFOLLOW", "O_NONBLOCK"}, // the flags of every open in the directory the worker writes (OPS 6.2 item 8): no final symlink, and a FIFO planted there cannot hang the open
-	"internal/hub/hubtrust": {"Stat_t"},                   // the group id of the NTS key file, so a renewed key (a new inode) keeps the group chrony reads it by
+	"cmd/ctrlz":             {"SIGTERM"},                                                               // the stop signal of the service
+	"internal/geoip":        {"MAP_SHARED", "Mmap", "Munmap", "O_NOFOLLOW", "O_NONBLOCK", "PROT_READ"}, // the flags of every open in the directory the worker writes (OPS 6.2 item 8): no final symlink, and a FIFO planted there cannot hang the open; and the read-only mapping of the checked descriptor at the checked size (G0-r2-4), because the library's own Open maps whatever size the inode has by then
+	"internal/hub/hubtrust": {"Stat_t"},                                                                // the group id of the NTS key file, so a renewed key (a new inode) keeps the group chrony reads it by
 }
 
 var runtimeMembers = map[string][]string{

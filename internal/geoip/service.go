@@ -60,14 +60,14 @@ type Options struct {
 // source is one open file and the hash it was opened under.
 type source struct {
 	hash string
-	r    *maxminddb.Reader
+	r    *Mapped
 }
 
 func (s *source) reader() *maxminddb.Reader {
 	if s == nil {
 		return nil
 	}
-	return s.r
+	return s.r.Reader
 }
 
 // snapshot is what lookups read: three optional files and the names of the ASN file's networks.
@@ -163,7 +163,7 @@ func (s *Service) Reload() (changed bool) {
 		return false
 	}
 	defer s.busy.Store(false)
-	var opened []*maxminddb.Reader
+	var opened []*Mapped
 	stored := false
 	defer func() {
 		if panicked := recover(); panicked != nil {
@@ -189,7 +189,7 @@ func (s *Service) Reload() (changed bool) {
 
 	old := s.cur.Load()
 	next := &snapshot{}
-	var retire []*maxminddb.Reader
+	var retire []*Mapped
 	for _, k := range []Kind{KindCity, KindCountry, KindASN} {
 		want := act.Hash(k)
 		have := old.src(k)
@@ -197,7 +197,7 @@ func (s *Service) Reload() (changed bool) {
 		if have == nil || have.hash != want {
 			rd, err := openMMDB(root, s.opt.Dir, FileName(k, want))
 			if err == nil {
-				err = typeOK(rd, k)
+				err = typeOK(rd.Reader, k)
 				if err != nil {
 					_ = rd.Close()
 				}
@@ -242,6 +242,11 @@ func (s *Service) Reload() (changed bool) {
 		if s.cur.CompareAndSwap(next, nil) {
 			s.retireSnapshot(next)
 		}
+		// The readers this pass replaced are in no snapshot Close can see: the one it took was
+		// next. They are retired here, or they stay mapped.
+		for _, r := range retire {
+			s.later(r)
+		}
 		return false
 	}
 	for _, r := range retire {
@@ -252,7 +257,7 @@ func (s *Service) Reload() (changed bool) {
 }
 
 // closeAll closes readers nobody else can be using.
-func closeAll(rs []*maxminddb.Reader) {
+func closeAll(rs []*Mapped) {
 	for _, r := range rs {
 		_ = r.Close()
 	}
@@ -280,7 +285,7 @@ func (s *Service) namesFor(root *os.Root, old *snapshot, asn *source) (*Names, s
 }
 
 // later closes r after the close delay.
-func (s *Service) later(r *maxminddb.Reader) {
+func (s *Service) later(r *Mapped) {
 	if s.opt.Retire != nil {
 		s.opt.Retire(s.opt.CloseDelay, r)
 		return

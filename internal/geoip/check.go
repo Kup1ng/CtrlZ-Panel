@@ -138,7 +138,7 @@ func CheckNodeCount(k Kind, active, next uint) error {
 // OpenChecked opens the file name of dir through the same root rules as the readers and runs
 // Check on it. It is what the importer calls on a decompressed candidate; the caller closes the
 // reader when err is nil, and an error leaves nothing open.
-func OpenChecked(dir, name string, k Kind, p CheckParams) (*maxminddb.Reader, error) {
+func OpenChecked(dir, name string, k Kind, p CheckParams) (*Mapped, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, refuse(k, ReasonOpen)
@@ -148,7 +148,7 @@ func OpenChecked(dir, name string, k Kind, p CheckParams) (*maxminddb.Reader, er
 	if err != nil {
 		return nil, refuse(k, ReasonOpen)
 	}
-	if err := Check(rd, k, p); err != nil {
+	if err := Check(rd.Reader, k, p); err != nil {
 		_ = rd.Close()
 		return nil, err
 	}
@@ -158,16 +158,20 @@ func OpenChecked(dir, name string, k Kind, p CheckParams) (*maxminddb.Reader, er
 // walkRecords decodes each distinct record of the file once, in the generic form, which the
 // library limits to 32,768 children and 2 MiB of strings, and judges it.
 //
-// The walk counts every network it is given, empty ones included, and stops at NodeCount+1: a
-// search tree has exactly that many leaves. Verify accepts a node that two parents share (it
-// rejects only a cycle) and the iterator follows every path, so a file of 100 levels of two nodes
-// each has 2^100 paths. Empty networks are skipped by default and would never reach the loop body,
-// so only counting them bounds the time a hostile file can take.
+// The walk is bounded in time by counting what the iterator yields. Verify accepts a node that two
+// parents share (it rejects only a cycle) and the iterator follows every path, so a file of 100
+// levels of two nodes each has 2^100 paths. Two options make every path end in something counted:
+// IncludeNetworksWithoutData yields an empty leaf, and IncludeAliasedNetworks stops the iterator
+// from dropping, unseen, a path that ends at the IPv4 start node outside ::/96, which a hostile
+// file can make 2^100 paths end at. Then the work is at most a few steps for each yield, and the
+// walk stops at the limit. A real file reaches its IPv4 subtree once more for each alias
+// (::ffff:0:0/96 and 2002::/16), so the limit is four times the leaf count of a tree without
+// sharing, and not that count.
 func walkRecords(r *maxminddb.Reader, k Kind) error {
 	var seen bitset
-	limit := uint64(r.Metadata.NodeCount) + 1
+	limit := 4 * (uint64(r.Metadata.NodeCount) + 1)
 	var leaves uint64
-	for res := range r.Networks(maxminddb.IncludeNetworksWithoutData()) {
+	for res := range r.Networks(maxminddb.IncludeNetworksWithoutData(), maxminddb.IncludeAliasedNetworks()) {
 		if res.Err() != nil {
 			return refuse(k, ReasonRecord)
 		}

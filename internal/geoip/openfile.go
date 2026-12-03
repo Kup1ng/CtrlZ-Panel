@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"sync"
 
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
 )
@@ -68,7 +69,6 @@ func NamesFileName(asnHash string) string {
 
 var (
 	errNotRegular = errors.New("geoip: not a regular file or outside the size cap")
-	errSwapped    = errors.New("geoip: the file changed while it was opened")
 	errPanic      = errors.New("geoip: the reader panicked on the file")
 )
 
@@ -90,19 +90,39 @@ func openRegular(root *os.Root, name string, limit int64) (*os.File, os.FileInfo
 	return f, st, nil
 }
 
+// Mapped is an open mmdb file: the reader and the mapping it reads. Close ends both, once.
+type Mapped struct {
+	*maxminddb.Reader
+	unmap func() error
+	once  sync.Once
+}
+
+// Close closes the reader and unmaps the file.
+func (m *Mapped) Close() error {
+	var err error
+	m.once.Do(func() {
+		err = m.Reader.Close()
+		if m.unmap != nil {
+			if uerr := m.unmap(); err == nil {
+				err = uerr
+			}
+		}
+	})
+	return err
+}
+
 // openMMDB opens one mmdb file of dir by name and returns its reader, memory mapped. The file is
-// checked through the root, and the library then maps that same descriptor (mapPath), so what is
-// mapped is what was checked: nothing the worker does to the name after the check reaches it. The
-// size is read once more from the descriptor after the library has mapped, so a file grown in
-// place between the two is refused. The library parses the metadata under safego.Run, so a file
-// that makes it panic is an error.
-func openMMDB(root *os.Root, dir, name string) (*maxminddb.Reader, error) {
+// checked through the root, and the mapping is then made from that same descriptor at the size
+// that was checked (mapFile), so what is mapped is what was checked: nothing the worker does to
+// the name or to the length of the file after the check reaches it. The library parses the
+// metadata under safego.Run, so a file that makes it panic is an error.
+func openMMDB(root *os.Root, dir, name string) (*Mapped, error) {
 	return openMMDBAfterCheck(root, dir, name, nil)
 }
 
 // openMMDBAfterCheck is openMMDB with a step run between the check and the open, which is where
 // a test puts the swap of the name that the descriptor must make harmless.
-func openMMDBAfterCheck(root *os.Root, dir, name string, between func()) (*maxminddb.Reader, error) {
+func openMMDBAfterCheck(root *os.Root, dir, name string, between func()) (*Mapped, error) {
 	f, st, err := openRegular(root, name, maxFileSize)
 	if err != nil {
 		return nil, err
@@ -112,18 +132,15 @@ func openMMDBAfterCheck(root *os.Root, dir, name string, between func()) (*maxmi
 		between()
 	}
 	var rd *maxminddb.Reader
+	var unmap func() error
 	var openErr error
-	if panicked := runKept(func() { rd, openErr = maxminddb.Open(mapPath(f, dir, name)) }); panicked {
+	if panicked := runKept(func() { rd, unmap, openErr = mapFile(f, st.Size(), dir, name) }); panicked {
 		return nil, errPanic
 	}
 	if openErr != nil {
 		return nil, openErr
 	}
-	if st2, err := f.Stat(); err != nil || st2.Size() != st.Size() {
-		_ = rd.Close()
-		return nil, errSwapped
-	}
-	return rd, nil
+	return &Mapped{Reader: rd, unmap: unmap}, nil
 }
 
 // readSmall reads a whole file of at most limit bytes through the root.

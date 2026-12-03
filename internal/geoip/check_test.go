@@ -2,6 +2,7 @@ package geoip
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -239,5 +240,23 @@ func TestCleanName(t *testing.T) {
 	two := strings.Repeat("a", 127) + "é" + "tail"
 	if got := CleanName(two); got != strings.Repeat("a", 127) {
 		t.Errorf("cut inside a letter gave %q", got)
+	}
+}
+
+// A real file has its IPv4 subtree reached by the iterator once more for every IPv4 alias, so the
+// walk's bound must be well above the node count. A dense IPv4 file (alternating records, so no
+// two neighbours merge) is the heaviest shape and must be accepted.
+func TestCheckAcceptsADenseIPv4FileWithItsAliases(t *testing.T) {
+	var nets []netRec
+	for i := 0; i < 4000; i++ {
+		rec := countryRec("US")
+		if i%2 == 1 {
+			rec = countryRec("CA")
+		}
+		nets = append(nets, netRec{fmt.Sprintf("%d.%d.%d.0/24", 20+i/256, i%256, i%7), rec})
+	}
+	b := dbSpec{typ: "DBIP-Country-Lite", nets: nets}.bytes(t)
+	if err := checkBytes(t, b, KindCountry, CheckParams{}); err != nil {
+		t.Fatalf("a dense file with aliases was refused: %v", err)
 	}
 }
