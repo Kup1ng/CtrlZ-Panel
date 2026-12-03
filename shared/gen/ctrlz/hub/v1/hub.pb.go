@@ -1075,7 +1075,13 @@ type Heartbeat struct {
 	PeerView       []byte                 `protobuf:"bytes,12,opt,name=peer_view,json=peerView,proto3" json:"peer_view,omitempty"`
 	// The three fields below are P4 additions (p4-nodes 3.2 item 8 and 4.4 L1). A P0 node
 	// sends none of them, and a zero reads as "not reported".
-	NodeConfigVersion uint64 `protobuf:"varint,13,opt,name=node_config_version,json=nodeConfigVersion,proto3" json:"node_config_version,omitempty"` // the highest NodeConfig.version the node applied
+	// node_config_version is the NodeConfig.version dns on the node runs. It equals the highest
+	// version applied, except while a dns restart is owed, under way or failing, when it is the
+	// version dns still serves; a node that starts with an owed restart reports 0 until dns has
+	// restarted. The hub floors a new version on its own record (p4-nodes 4.4 L1, D84). This report
+	// is the node's untrusted word: it may lift the next version only within the hub's bound
+	// (maxReportedAhead), so a reader must never stop bounding it.
+	NodeConfigVersion uint64 `protobuf:"varint,13,opt,name=node_config_version,json=nodeConfigVersion,proto3" json:"node_config_version,omitempty"` // the NodeConfig.version dns on the node runs
 	Qps               uint32 `protobuf:"varint,14,opt,name=qps,proto3" json:"qps,omitempty"`                                                        // queries a second, node-wide, over the last 60 s
 	CacheHitPermille  uint32 `protobuf:"varint,15,opt,name=cache_hit_permille,json=cacheHitPermille,proto3" json:"cache_hit_permille,omitempty"`    // cache hits per 1000 queries over the same 60 s, 0 to 1000
 	// P4b additions (p4b-proxy 3.4). A node of an earlier build sends none of them.
