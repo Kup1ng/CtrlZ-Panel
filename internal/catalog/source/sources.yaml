@@ -1,0 +1,759 @@
+# The source registry of p6-catalog.md 5. One entry per list the panel may read.
+#
+# Everything here is provisional until the real-data run (17.7):
+#  - expect and max_bytes are estimates with wide bounds. A first revision outside expect is held for a person, never
+#    accepted, so a wrong guess costs a look and nothing else. The run replaces them with measured values (max about four
+#    times the count).
+#  - licence_url paths and licence_sha256 are not read yet. A source with an empty "announced" is never fetched (5.1), and the
+#    loader requires licence_sha256 from the day a source is announced, so a hash that was never read cannot reach a run.
+#  - the date forms (hagezi, rfc3339) are those the spec names; the run checks them against a real header.
+#
+# Cuts (cut:) take their licence and notice from their parent. Own files are cuts of base and arrive in the services bundle.
+version: 1
+defs: {}
+sources:
+  - id: hagezi/light
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/multi
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/multi-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/pro
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/pro.plus
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/pro.plus-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/ultimate
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/ultimate-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/tif
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/tif.medium
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/tif.mini
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/nsfw
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/fake
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/fake-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/social
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/social-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/anti.piracy
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/anti.piracy-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/urlshortener
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/urlshortener-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 1, max: 100000}
+    max_bytes: 8388608
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/doh-vpn-proxy-bypass
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-vpn-proxy-bypass-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/gambling
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/dyndns
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/dyndns-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 1, max: 100000}
+    max_bytes: 8388608
+    match: suffix
+    private_suffix_ok: true
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/native.amazon
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.amazon-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/native.lgwebos
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.lgwebos-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/native.roku
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.roku-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/native.samsung
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.samsung-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/native.xiaomi
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.xiaomi-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/native.huawei
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.huawei-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/native.vivo
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.vivo-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: hagezi/native.oppo-realme
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/native.oppo-realme-onlydomains.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi DNS blocklists, GPL-3.0, https://github.com/hagezi/dns-blocklists"
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    header: {required: ["Last modified", "Version", "Number of entries"], date_form: hagezi}
+  - id: shadowwhisperer/adult
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Adult
+    format: domains
+    licence: Unlicense
+    licence_url: https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE
+    notice: "ShadowWhisperer BlockLists, Unlicense, https://github.com/ShadowWhisperer/BlockLists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: shadowwhisperer/ai
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/AI
+    format: domains
+    licence: Unlicense
+    licence_url: https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE
+    notice: "ShadowWhisperer BlockLists, Unlicense, https://github.com/ShadowWhisperer/BlockLists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: shadowwhisperer/cryptocurrency
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Cryptocurrency
+    format: domains
+    licence: Unlicense
+    licence_url: https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE
+    notice: "ShadowWhisperer BlockLists, Unlicense, https://github.com/ShadowWhisperer/BlockLists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: shadowwhisperer/dating
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Dating
+    format: domains
+    licence: Unlicense
+    licence_url: https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE
+    notice: "ShadowWhisperer BlockLists, Unlicense, https://github.com/ShadowWhisperer/BlockLists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: shadowwhisperer/scam
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/RAW/Scam
+    format: domains
+    licence: Unlicense
+    licence_url: https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/LICENSE
+    notice: "ShadowWhisperer BlockLists, Unlicense, https://github.com/ShadowWhisperer/BlockLists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: ut1/dating
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/dating/domains
+    format: domains
+    licence: CC-BY-SA-4.0
+    licence_url: https://raw.githubusercontent.com/olbat/ut1-blacklists/master/LICENSE
+    notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: ut1/drogue
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/drogue/domains
+    format: domains
+    licence: CC-BY-SA-4.0
+    licence_url: https://raw.githubusercontent.com/olbat/ut1-blacklists/master/LICENSE
+    notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: ut1/filehosting
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/filehosting/domains
+    format: domains
+    licence: CC-BY-SA-4.0
+    licence_url: https://raw.githubusercontent.com/olbat/ut1-blacklists/master/LICENSE
+    notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: ut1/games
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/olbat/ut1-blacklists/master/blacklists/games/domains
+    format: domains
+    licence: CC-BY-SA-4.0
+    licence_url: https://raw.githubusercontent.com/olbat/ut1-blacklists/master/LICENSE
+    notice: "Universite Toulouse Capitole blacklists (UT1), CC BY-SA 4.0, https://dsi.ut-capitole.fr/blacklists/ , daily mirror https://github.com/olbat/ut1-blacklists"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: oisd/nsfw
+    class: filters
+    urls:
+      - https://nsfw.oisd.nl/domainswild2
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://oisd.nl/licence
+    notice: "OISD blocklist, GPL-3.0, https://oisd.nl"
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+  - id: oisd/small
+    class: filters
+    urls:
+      - https://small.oisd.nl/domainswild2
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://oisd.nl/licence
+    notice: "OISD blocklist, GPL-3.0, https://oisd.nl"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: oisd/big
+    class: filters
+    urls:
+      - https://big.oisd.nl/domainswild2
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://oisd.nl/licence
+    notice: "OISD blocklist, GPL-3.0, https://oisd.nl"
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+  - id: stevenblack/fakenews
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews-only/hosts
+    format: hosts
+    licence: MIT
+    licence_url: https://raw.githubusercontent.com/StevenBlack/hosts/master/license.txt
+    notice: "StevenBlack/hosts, MIT, https://github.com/StevenBlack/hosts"
+    max_age: 180d
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: exact
+  - id: stevenblack/unified
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
+    format: hosts
+    licence: MIT
+    licence_url: https://raw.githubusercontent.com/StevenBlack/hosts/master/license.txt
+    notice: "StevenBlack/hosts, MIT, https://github.com/StevenBlack/hosts"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: exact
+  - id: nocoin
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/hosts.txt
+    format: hosts
+    licence: MIT
+    licence_url: https://raw.githubusercontent.com/hoshsadiq/adblock-nocoin-list/master/LICENSE
+    notice: "NoCoin adblock list, MIT, https://github.com/hoshsadiq/adblock-nocoin-list"
+    max_age: 365d
+    expect: {min: 1, max: 100000}
+    max_bytes: 8388608
+    match: exact
+  - id: perflyst/smarttv
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/SmartTV.txt
+    format: domains
+    licence: MIT
+    licence_url: https://raw.githubusercontent.com/Perflyst/PiHoleBlocklist/master/LICENSE
+    notice: "Perflyst PiHoleBlocklist, MIT, https://github.com/Perflyst/PiHoleBlocklist"
+    max_age: 365d
+    expect: {min: 1, max: 100000}
+    max_bytes: 8388608
+    match: exact
+  - id: phishing-database
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt
+    format: domains
+    licence: MIT
+    licence_url: https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/LICENSE
+    notice: "Phishing.Database, MIT, https://github.com/Phishing-Database/Phishing.Database"
+    max_age: 120d
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: exact
+  - id: durablenapkin
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/hosts.txt
+    format: hosts
+    licence: MIT
+    licence_url: https://raw.githubusercontent.com/durablenapkin/scamblocklist/master/LICENSE
+    notice: "durablenapkin scamblocklist, MIT, https://github.com/durablenapkin/scamblocklist"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: exact
+  - id: 1hosts/lite
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/badmojr/1Hosts/master/Lite/adblock.txt
+    format: adblock-dns
+    licence: MPL-2.0
+    licence_url: https://raw.githubusercontent.com/badmojr/1Hosts/master/LICENSE
+    notice: "1Hosts, MPL-2.0, https://github.com/badmojr/1Hosts"
+    max_age: 180d
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+  - id: 1hosts/xtra
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/badmojr/1Hosts/master/Xtra/adblock.txt
+    format: adblock-dns
+    licence: MPL-2.0
+    licence_url: https://raw.githubusercontent.com/badmojr/1Hosts/master/LICENSE
+    notice: "1Hosts, MPL-2.0, https://github.com/badmojr/1Hosts"
+    max_age: 180d
+    expect: {min: 10000, max: 5000000}
+    max_bytes: 201326592
+    match: suffix
+  - id: adguard-dns
+    class: filters
+    urls:
+      - https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt
+    format: adblock-dns
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/AdguardTeam/AdGuardSDNSFilter/master/LICENSE
+    notice: "AdGuard DNS filter, GPL-3.0, https://github.com/AdguardTeam/AdGuardSDNSFilter"
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    match: suffix
+    header: {required: ["Title", "Last modified"], date_form: rfc3339}
+  - id: hagezi-nrd
+    class: filters
+    urls:
+      - https://raw.githubusercontent.com/hagezi/nrd/main/domains/nrd7.txt
+      - https://raw.githubusercontent.com/hagezi/nrd/main/domains/nrd14-8.txt
+      - https://raw.githubusercontent.com/hagezi/nrd/main/domains/nrd21-15.txt
+      - https://raw.githubusercontent.com/hagezi/nrd/main/domains/nrd28-22.txt
+    format: domains
+    licence: GPL-3.0
+    licence_url: https://raw.githubusercontent.com/hagezi/dns-blocklists/main/LICENSE
+    notice: "HaGeZi Newly Registered Domains, GPL-3.0, https://github.com/hagezi/nrd"
+    period: 24h
+    max_age: 72h
+    expect_modes:
+      last_week: {min: 1200000, max: 10000000}
+      last_month: {min: 6000000, max: 20000000}
+    max_bytes: 402653184
+    match: suffix
+    header: {required: ["Last modified", "Version"], date_form: hagezi}
+  - id: geosite
+    class: filters
+    urls:
+      - https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat_plain.yml
+    checksum_url: https://github.com/v2fly/domain-list-community/releases/latest/download/dlc.dat_plain.yml.sha256sum
+    format: geosite-plain
+    licence: MIT
+    licence_url: https://raw.githubusercontent.com/v2fly/domain-list-community/master/LICENSE
+    notice: "v2fly domain-list-community, MIT, https://github.com/v2fly/domain-list-community"
+    expect: {min: 50000, max: 5000000}
+    max_bytes: 100663296
+  - id: geosite/category-porn
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-porn"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-ai-!cn
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-ai-!cn"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-ai-cn
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-ai-cn"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-cryptocurrency
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-cryptocurrency"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-ddns
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-ddns"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+    private_suffix_ok: true
+  - id: geosite/category-netdisk-!cn
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-netdisk-!cn"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-games
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-games"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-public-tracker
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-public-tracker"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-pt
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-pt"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-urlshortner
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-urlshortner"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-vpnservices
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-vpnservices"}
+    expect: {min: 100, max: 1000000}
+    max_bytes: 33554432
+    match: suffix
+  - id: geosite/category-ir
+    class: filters
+    format: geosite-plain
+    cut: {from: "geosite", list: "category-ir"}
+    max_age: 120d
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    limits: {removed_pct: 5, added_pct: 10}
+    match: suffix
+  - id: bootmortis
+    class: services
+    urls:
+      - https://github.com/bootmortis/iran-hosted-domains/releases/latest/download/domains.txt
+    checksum_url: https://github.com/bootmortis/iran-hosted-domains/releases/latest/download/domains.txt.sha256
+    format: domains
+    licence: MIT
+    licence_url: https://raw.githubusercontent.com/bootmortis/iran-hosted-domains/main/LICENSE
+    notice: "bootmortis iran-hosted-domains, MIT, https://github.com/bootmortis/iran-hosted-domains"
+    period: 168h
+    max_age: 120d
+    expect: {min: 1000, max: 2000000}
+    max_bytes: 100663296
+    limits: {removed_pct: 5, added_pct: 10}
+    match: suffix
+  - id: base
+    class: services
+    format: base
+    licence: own
+    notice: "Ctrl Z base catalogue: services, Iranian lists and rewrites written by the project"
+    max_bytes: 16777216
+  - id: own/clickbait
+    class: services
+    format: domains
+    cut: {from: "base", file: "clickbait.txt"}
+    expect: {min: 1, max: 100000}
+    max_bytes: 8388608
+    match: suffix
+  - id: own/drugs
+    class: services
+    format: domains
+    cut: {from: "base", file: "drugs.txt"}
+    expect: {min: 1, max: 100000}
+    max_bytes: 8388608
+    match: suffix
+  - id: own/government
+    class: services
+    format: domains
+    cut: {from: "base", file: "government.txt"}
+    expect: {min: 1, max: 100000}
+    max_bytes: 8388608
+    match: suffix
+    any_suffix_ok: true
+  - id: dbip
+    class: geoip
+    urls:
+      - https://download.db-ip.com/free/dbip-city-lite-{yyyy-mm}.mmdb.gz
+      - https://download.db-ip.com/free/dbip-asn-lite-{yyyy-mm}.mmdb.gz
+      - https://download.db-ip.com/free/dbip-country-lite-{yyyy-mm}.mmdb.gz
+    format: mmdb
+    licence: CC-BY-4.0
+    licence_url: https://creativecommons.org/licenses/by/4.0/legalcode.txt
+    notice: "IP Geolocation by DB-IP, CC BY 4.0, https://db-ip.com"
+    period: 720h
+    max_age: 120d
+    expect_modes:
+      ir_ipv4: {min: 5000000, max: 60000000}
+      ir_ipv6_64s: {min: 1000000, max: 1000000000000}
+    max_bytes: 268435456
+
+# The filter modes of the seed (migrations/seed/catalog_filter_mode.json) and the sources behind each (5.2, 5.3). A list two
+# filters use is one source with one revision.
+modes:
+  ads-trackers/relaxed: ["hagezi/light"]
+  ads-trackers/balanced: ["hagezi/pro"]
+  ads-trackers/strict: ["hagezi/pro.plus"]
+  adult/relaxed: ["hagezi/nsfw"]
+  adult/strict: ["hagezi/nsfw", "oisd/nsfw", "shadowwhisperer/adult", "geosite/category-porn"]
+  ai/standard: ["shadowwhisperer/ai", "geosite/category-ai-!cn", "geosite/category-ai-cn"]
+  clickbait/standard: ["stevenblack/fakenews", "own/clickbait"]
+  crypto/standard: ["geosite/category-cryptocurrency", "shadowwhisperer/cryptocurrency", "nocoin"]
+  dating/standard: ["shadowwhisperer/dating", "ut1/dating"]
+  drugs/standard: ["ut1/drogue", "own/drugs"]
+  dynamic-dns/standard: ["hagezi/dyndns", "geosite/category-ddns"]
+  file-hosting/standard: ["ut1/filehosting", "geosite/category-netdisk-!cn"]
+  gambling/standard: ["hagezi/gambling"]
+  games/standard: ["geosite/category-games", "ut1/games"]
+  government/standard: ["own/government"]
+  iot-telemetry/standard: ["hagezi/native.amazon", "hagezi/native.lgwebos", "hagezi/native.roku", "hagezi/native.samsung", "hagezi/native.xiaomi", "hagezi/native.huawei", "hagezi/native.vivo", "hagezi/native.oppo-realme", "perflyst/smarttv"]
+  malware/relaxed: ["hagezi/tif.mini"]
+  malware/balanced: ["hagezi/tif.medium"]
+  malware/strict: ["hagezi/tif"]
+  new-domains/last_week: ["hagezi-nrd"]
+  new-domains/last_month: ["hagezi-nrd"]
+  phishing/standard: ["hagezi/fake", "hagezi/tif.medium", "phishing-database", "shadowwhisperer/scam", "durablenapkin"]
+  social/standard: ["hagezi/social"]
+  torrents/standard: ["hagezi/anti.piracy", "geosite/category-public-tracker", "geosite/category-pt"]
+  url-shorteners/standard: ["hagezi/urlshortener", "geosite/category-urlshortner"]
+  vpn-dns/standard: ["hagezi/doh-vpn-proxy-bypass", "geosite/category-vpnservices"]
+  1hosts-lite/standard: ["1hosts/lite"]
+  1hosts-xtra/standard: ["1hosts/xtra"]
+  adguard-dns/standard: ["adguard-dns"]
+  hagezi-light/standard: ["hagezi/light"]
+  hagezi-normal/standard: ["hagezi/multi"]
+  hagezi-pro/standard: ["hagezi/pro"]
+  hagezi-pro-plus/standard: ["hagezi/pro.plus"]
+  hagezi-tif/standard: ["hagezi/tif"]
+  hagezi-ultimate/standard: ["hagezi/ultimate"]
+  oisd-basic/standard: ["oisd/small"]
+  oisd-full/standard: ["oisd/big"]
+  stevenblack-unified/standard: ["stevenblack/unified"]
