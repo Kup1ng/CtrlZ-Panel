@@ -129,7 +129,7 @@ func (t Tx) AnalyticsAccess() (AnalyticsAccessRow, error) {
 // ClientKey names one client of one Endpoint by the hash of its label, which is what the log rows carry (R16).
 type ClientKey struct {
 	EndpointID uuid.UUID
-	Hash       [16]byte
+	Hash       uuid.UUID
 }
 
 // ClientName is what a ClientKey resolves to.
@@ -143,7 +143,7 @@ const qAnalyticsClientByID = `SELECT endpoint_id, label_hash, label FROM ctrlz.c
 
 // AnalyticsClientByID reads the Endpoint and the label hash of a client row, for the client filter. ok is false for an id
 // that is not the tenant's, which the caller answers as an unknown id.
-func (t Tx) AnalyticsClientByID(id uuid.UUID) (endpoint uuid.UUID, hash [16]byte, label string, ok bool, err error) {
+func (t Tx) AnalyticsClientByID(id uuid.UUID) (endpoint uuid.UUID, hash uuid.UUID, label string, ok bool, err error) {
 	var h []byte
 	e := t.tx.QueryRow(t.ctx, qAnalyticsClientByID, t.tenant, id).Scan(&endpoint, &h, &label)
 	found, err := notFound(e)
@@ -170,7 +170,7 @@ func (t Tx) AnalyticsClientsByHash(keys []ClientKey) (map[ClientKey]ClientName, 
 	hs := make([][]byte, len(keys))
 	for i, k := range keys {
 		eps[i] = k.EndpointID
-		h := k.Hash
+		h := k.Hash // a copy, so that the slice does not alias the loop variable
 		hs[i] = h[:]
 	}
 	rows, err := t.tx.Query(t.ctx, qAnalyticsClientsByHash, t.tenant, eps, hs)

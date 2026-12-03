@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/admission"
 	"github.com/Kup1ng/CtrlZ-Shared/identity"
 )
 
@@ -52,5 +53,13 @@ func TestSecurityCategoriesAreTheSeedsWireIDs(t *testing.T) {
 	}
 	if want := fmt.Sprintf("%d, %d, %d", CatMalware, CatNewDomains, CatPhishing); !strings.Contains(securityCats, fmt.Sprint(CatMalware)) || securityCats != want {
 		t.Errorf("securityCats %q, want %q", securityCats, want)
+	}
+}
+
+// A turn the admission point grants must find a connection: with fewer connections than turns the statements past the pool
+// wait DialTimeout and fail as "analytics unavailable" although they were admitted.
+func TestPoolHoldsEveryProcessTurn(t *testing.T) {
+	if poolConns < admission.AnalyticsProcessTurns {
+		t.Fatalf("the pool has %d connections for %d turns", poolConns, admission.AnalyticsProcessTurns)
 	}
 }

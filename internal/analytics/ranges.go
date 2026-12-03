@@ -132,12 +132,18 @@ func (e Effective) previous() (from, to time.Time) {
 	return e.From.Add(-(e.To.Sub(e.From))), e.From
 }
 
-// bucketBounds are the instants a query over 30 minute rollups sends for the range. They are the edges rounded down to the
-// bucket, so a day of a zone that is not a multiple of 30 minutes takes the bucket that holds its midnight (TZSnapped); an
-// upper edge is exclusive and a bucket that begins at it belongs to the next day.
-func bucketBounds(from, to time.Time, step Step) (time.Time, time.Time) {
+// bucketBounds are the instants a query over table t sends for the range. The raw log and the five minute table take the
+// edges as they are at a five minute step. Every other table has 30 minute buckets: at a five minute step the range is widened
+// to the buckets that hold it (the one that holds From is read whole, as is the one that holds To), so that a list over a short
+// range is not a bucket short of the counters. At any other step the edges are rounded down to the bucket, so a day of a zone
+// that is not a multiple of 30 minutes takes the bucket that holds its midnight (TZSnapped); an upper edge is exclusive and a
+// bucket that begins at it belongs to the next day.
+func bucketBounds(from, to time.Time, step Step, t Table) (time.Time, time.Time) {
 	if step == Step5m {
-		return from, to
+		if t == TableRaw || t == TableCounts5m {
+			return from, to
+		}
+		return from.UTC().Truncate(30 * time.Minute), ceilTo(to, 30*time.Minute)
 	}
 	return from.UTC().Truncate(30 * time.Minute), to.UTC().Truncate(30 * time.Minute)
 }

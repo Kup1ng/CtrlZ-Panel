@@ -73,9 +73,6 @@ type resolved struct {
 	clientVals []uuid.UUID
 }
 
-// hashOf is the id a table holds for a ClientHash: its 16 bytes as a UUID.
-func hashOf(h [16]byte) uuid.UUID { return uuid.UUID(h) }
-
 // defaultLabel is the label of the client that takes every query with no label.
 const defaultLabel = "default"
 

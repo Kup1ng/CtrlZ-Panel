@@ -77,9 +77,16 @@ type LogPage struct {
 	Coverage Coverage
 }
 
-// logClients resolves the client filter of a log query: each id of a clients row becomes the ClientHash of its label, and the
-// client `default` also takes the rows with no label.
-func (s *Scope) logClients(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, error) {
+// clientSel is one client of a log filter: the rows of its Endpoint that carry one of its hashes. The hash alone is the label's
+// (the same label on two Endpoints has the same hash), so the Endpoint is part of the selection.
+type clientSel struct {
+	Endpoint uuid.UUID
+	Hashes   []uuid.UUID
+}
+
+// logClients resolves the client filter of a log query: each id of a clients row becomes the ClientHash of its label on its
+// own Endpoint, and the client `default` also takes that Endpoint's rows with no label.
+func (s *Scope) logClients(ctx context.Context, ids []uuid.UUID) ([]clientSel, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -92,18 +99,19 @@ func (s *Scope) logClients(ctx context.Context, ids []uuid.UUID) ([]uuid.UUID, e
 	if err != nil {
 		return nil, err
 	}
-	var vals []uuid.UUID
+	var sels []clientSel
 	for _, id := range ids {
 		ref, ok := m[id]
 		if !ok {
 			return nil, ErrNotFound
 		}
-		vals = append(vals, ref.Hash)
+		sel := clientSel{Endpoint: ref.EndpointID, Hashes: []uuid.UUID{ref.Hash}}
 		if ref.Label == defaultLabel {
-			vals = append(vals, uuid.Nil)
+			sel.Hashes = append(sel.Hashes, uuid.Nil)
 		}
+		sels = append(sels, sel)
 	}
-	return vals, nil
+	return sels, nil
 }
 
 // coverageScope is the filters of a log query the coverage can use: one Endpoint, when exactly one is named.
@@ -231,7 +239,7 @@ func (s *Scope) Export(ctx context.Context, q LogQuery, emit func(LogRow) error)
 	if q.From.Before(s.acc.retentionStart(TableRaw)) {
 		return false, ErrRangeOutsideRetention
 	}
-	c, err := s.begin(ctx, exportStatements)
+	c, err := s.beginUnmetered(ctx, exportStatements)
 	if err != nil {
 		return false, err
 	}
@@ -322,8 +330,10 @@ func (s *Scope) attachNames(ctx context.Context, rows []LogRow, cache *nameCache
 			}
 		}
 	}
-	if len(nq.Endpoints)+len(nq.Profiles)+len(nq.Clients) > 0 {
-		got, err := s.names(ctx, nq)
+	// One statement holds at most 1,000 keys of a kind (6.2), and an id that was asked is never asked again, so the ids past the
+	// first thousand of a block are sent in more statements and not dropped (they would come out as deleted).
+	for _, chunk := range splitNames(nq) {
+		got, err := s.names(ctx, chunk)
 		if err != nil {
 			return err
 		}
@@ -381,4 +391,29 @@ func refName(ref, prefix string, name func(uint64) (string, bool)) string {
 	}
 	label, _ := name(n)
 	return label
+}
+
+// splitNames cuts a name query into parts of at most maxNames keys of each kind.
+func splitNames(q NameQuery) []NameQuery {
+	n := max(chunks(len(q.Endpoints)), chunks(len(q.Profiles)), chunks(len(q.Rules)), chunks(len(q.Clients)))
+	out := make([]NameQuery, n)
+	for i := range out {
+		out[i] = NameQuery{
+			Endpoints: part(q.Endpoints, i),
+			Profiles:  part(q.Profiles, i),
+			Rules:     part(q.Rules, i),
+			Clients:   part(q.Clients, i),
+		}
+	}
+	return out
+}
+
+func chunks(n int) int { return (n + maxNames - 1) / maxNames }
+
+func part[T any](s []T, i int) []T {
+	lo := i * maxNames
+	if lo >= len(s) {
+		return nil
+	}
+	return s[lo:min(len(s), lo+maxNames)]
 }

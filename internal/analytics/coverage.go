@@ -58,8 +58,7 @@ func (s *Scope) coverage(c *call, t Table, from, to time.Time, f resolved, rawOn
 	}
 	if fedByRaw(t) {
 		b := s.builder()
-		lo, hi := from.UTC().Truncate(30*time.Minute), ceilTo(to, 30*time.Minute)
-		key := [2]int64{lo.Unix(), hi.Unix()}
+		lo, hi, key := shareWindow(from, to)
 		if share, ok := c.shares[key]; ok {
 			cov.Share = share
 			cov.Reasons = reasonsWithShed(reasons, share)
@@ -98,3 +97,12 @@ func reasonsWithShed(reasons []string, share float64) []string {
 func scanOne(dst *uint64) func(driver.Rows) error {
 	return func(r driver.Rows) error { return r.Scan(dst) }
 }
+
+// shareWindow is the window a share of raw rows is asked over: the range widened to 30 minute edges, and its cache key.
+func shareWindow(from, to time.Time) (lo, hi time.Time, key shareKey) {
+	lo, hi = from.UTC().Truncate(30*time.Minute), ceilTo(to, 30*time.Minute)
+	return lo, hi, shareKey{lo.Unix(), hi.Unix()}
+}
+
+// shareKey names a window of a share in the cache of one call.
+type shareKey struct{ lo, hi int64 }

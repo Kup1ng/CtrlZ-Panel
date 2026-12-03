@@ -102,17 +102,39 @@ func (s *Scope) clientRef(ctx context.Context, id uuid.UUID) (ClientRef, bool, e
 // range cut to the raw retention, which is the reason raw_only; the cut is returned in the effective range.
 func (s *Scope) windowOf(e Effective, src source) (Effective, time.Time, time.Time, time.Time) {
 	if src.rawOnly {
-		if start := ceilTo(s.acc.retentionStart(TableRaw), 30*time.Minute); e.From.Before(start) {
+		// The cut is moved up to an edge of the step, not only of 30 minutes: the SQL keys of a 3 hour or a day point begin at
+		// the step's own edges, and a series built from a From that is not one of them would look every key up and miss it.
+		if start := ceilToStep(ceilTo(s.acc.retentionStart(TableRaw), 30*time.Minute), e); e.From.Before(start) {
 			e.From = start
 			if !e.To.After(e.From) {
-				e.To = e.From.Add(e.Step.Duration())
+				e.To = nextStep(e.From, e)
 			}
 		}
 	}
 	prevFrom, _ := e.previous()
-	from, to := bucketBounds(e.From, e.To, e.Step)
-	prevFrom, _ = bucketBounds(prevFrom, prevFrom, e.Step)
+	from, to := bucketBounds(e.From, e.To, e.Step, src.table)
+	prevFrom, _ = bucketBounds(prevFrom, prevFrom, e.Step, src.table)
 	return e, prevFrom, from, to
+}
+
+// ceilToStep moves an instant up to the next edge of the step of e (the instant itself when it is one).
+func ceilToStep(t time.Time, e Effective) time.Time {
+	if e.Step == StepDay {
+		d := startOfDay(t, e.TZ)
+		if d.Equal(t.UTC()) {
+			return d
+		}
+		return nextDay(d, e.TZ)
+	}
+	return ceilTo(t, e.Step.Duration())
+}
+
+// nextStep is the edge one step after an edge.
+func nextStep(t time.Time, e Effective) time.Time {
+	if e.Step == StepDay {
+		return nextDay(t, e.TZ)
+	}
+	return t.Add(e.Step.Duration())
 }
 
 // countsTable is the table of the counters for a step.
@@ -199,6 +221,16 @@ func (s *Scope) Summary(ctx context.Context, rng Range, f Filters) (Summary, err
 	// Home Country Traffic: the queries whose answer points to a home country, over the queries whose answer has a country.
 	hsrc := choose(TableGeo, "dst", f)
 	_, _, hfrom, hto := s.windowOf(base, hsrc)
+	if ksrc.rawOnly && !hsrc.rawOnly {
+		// A destination filter sends the counters to the raw log, cut to its retention, while the geography rollup answers it
+		// over the whole range. The share of raw rows is the same ingest fact for both, so the home widget takes the share the
+		// counters asked for rather than asking a second window: that would be seven statements, and the bound is five (6.1).
+		_, _, kkey := shareWindow(from, to)
+		_, _, hkey := shareWindow(hfrom, hto)
+		if v, ok := c.shares[kkey]; ok {
+			c.shares[hkey] = v
+		}
+	}
 	if len(s.acc.HomeCountries) > 0 {
 		home := map[string]bool{}
 		for _, cc := range s.acc.HomeCountries {

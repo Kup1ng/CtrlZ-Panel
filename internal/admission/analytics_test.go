@@ -3,6 +3,8 @@ package admission_test
 import (
 	"context"
 	"errors"
+	"fmt"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -76,10 +78,10 @@ func TestAnalyticsFreedTurnGoesToTheTenantThatHoldsNone(t *testing.T) {
 			_ = r
 		}()
 	}
-	start("hog")                      // asks first
-	time.Sleep(20 * time.Millisecond) // the hog request is in its line
+	start("hog") // asks first
+	waitFor(t, func() bool { return a.Waiting("hog") == 1 })
 	start("honest")
-	time.Sleep(20 * time.Millisecond)
+	waitFor(t, func() bool { return a.Waiting("honest") == 1 })
 	hogs[0]()
 	select {
 	case got := <-order:
@@ -91,10 +93,6 @@ func TestAnalyticsFreedTurnGoesToTheTenantThatHoldsNone(t *testing.T) {
 	}
 }
 
-// queued is a crude probe: the hog's second request is in line once a request beyond its three turns is refused at once
-// by a full line of length 0 is not possible, so the test only gives the goroutine time to enqueue.
-func queued(_ *admission.Analytics, _ string) bool { time.Sleep(20 * time.Millisecond); return true }
-
 func waitFor(t *testing.T, f func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -102,6 +100,7 @@ func waitFor(t *testing.T, f func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatal("condition not reached")
 		}
+		runtime.Gosched()
 	}
 }
 
@@ -172,7 +171,7 @@ func TestAnalyticsPostgresSlots(t *testing.T) {
 		}
 		got <- err
 	}()
-	time.Sleep(20 * time.Millisecond)
+	waitFor(t, func() bool { return a.PostgresWaiting() == 1 })
 	r()
 	select {
 	case err := <-got:
@@ -181,5 +180,80 @@ func TestAnalyticsPostgresSlots(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the waiting tenant was not given the slot")
+	}
+}
+
+// A turn that ran longer than the budget is paid back at the budget's rate, not forgiven when a window slides past it: four
+// turns of 50 s are 200 s of debt, and with 60 s paid back in each minute the tenant is refused until the debt is under 60 s.
+func TestAnalyticsLongTurnsAreNotForgiven(t *testing.T) {
+	clk := newClock()
+	a := admission.NewAnalytics(admission.AnalyticsConfig{TenantTurns: 4, Budget: time.Minute, Window: time.Minute, Now: clk.now})
+	var rel []func()
+	for i := 0; i < 4; i++ {
+		r, err := a.Turn(context.Background(), "t1")
+		if err != nil {
+			t.Fatal(err) // all four are admitted at once: nothing has been spent yet
+		}
+		rel = append(rel, r)
+	}
+	clk.add(50 * time.Second)
+	for _, r := range rel {
+		r()
+	}
+	clk.add(61 * time.Second) // a slot-per-second window would be empty here
+	if _, err := a.Turn(context.Background(), "t1"); !errors.Is(err, admission.ErrAnalyticsBudget) {
+		t.Fatalf("a minute after four turns of 50 s: %v, want ErrAnalyticsBudget", err)
+	}
+	clk.add(85 * time.Second) // 146 s after the turns ended, the 200 s of debt is under 60
+	r, err := a.Turn(context.Background(), "t1")
+	if err != nil {
+		t.Fatalf("after the debt was paid back: %v", err)
+	}
+	r()
+}
+
+// The time a running turn has used counts before it ends, so a tenant that holds a long turn cannot start another.
+func TestAnalyticsRunningTurnsCountAgainstTheBudget(t *testing.T) {
+	clk := newClock()
+	a := admission.NewAnalytics(admission.AnalyticsConfig{TenantTurns: 4, Budget: time.Minute, Window: time.Minute, Now: clk.now})
+	r, err := a.Turn(context.Background(), "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(61 * time.Second)
+	if _, err := a.Turn(context.Background(), "t1"); !errors.Is(err, admission.ErrAnalyticsBudget) {
+		t.Fatalf("a turn that has run 61 s of a 60 s budget: %v, want ErrAnalyticsBudget", err)
+	}
+	if _, err := a.Turn(context.Background(), "t2"); err != nil {
+		t.Fatalf("another tenant: %v", err)
+	}
+	r()
+}
+
+// A tenant that is idle and has paid its debt back is forgotten, so the point keeps state for the tenants of the last two
+// windows and not for every tenant that ever asked.
+func TestAnalyticsForgetsIdleTenants(t *testing.T) {
+	clk := newClock()
+	a := admission.NewAnalytics(admission.AnalyticsConfig{Budget: time.Minute, Window: time.Minute, Now: clk.now})
+	for i := 0; i < 50; i++ {
+		r, err := a.Turn(context.Background(), fmt.Sprintf("tenant-%d", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		clk.add(time.Second)
+		r()
+	}
+	if n := a.Tenants(); n == 0 {
+		t.Fatal("tenants that still owe time were forgotten")
+	}
+	clk.add(5 * time.Minute)
+	r, err := a.Turn(context.Background(), "late")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clk.add(time.Second)
+	r() // the release sweeps
+	if n := a.Tenants(); n != 1 {
+		t.Fatalf("%d tenants are kept after five idle minutes, want only the one that just ended a turn", n)
 	}
 }

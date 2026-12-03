@@ -358,5 +358,16 @@ func Bounds() []Bound {
 		{"maxRecordValues", "values in one GeoIP record (10.1), counted on the decoded value in hand; nothing shared that racing actors could spend"},
 		{"maxShownName", "longest name the GeoIP reader hands a page (10.3): a name is cut at it, checked on the decoded value in hand; nothing shared that racing actors could spend"},
 		{"maxTotalValues", "values the record walk of one GeoIP file may count over all its distinct records (geoip.Check, 10.1), counted in one check on one file in hand; nothing shared that racing actors could spend"},
+		// P5 B3: the limits of the analytics reader (p5-analytics.md 6.1, 6.2, 8.2, 9.2). Each is checked on the request or the
+		// answer in hand, in one process, before or while one request reads; ClickHouse and Postgres hold nothing a transaction
+		// decides here, and the shared bounds of tenants are the admission point's.
+		{"maxStatements", "statements one analytics request may send (p5-analytics 6.1): counted on the request in hand by the reader; the quota sizes of 6.2 assume it"},
+		{"maxRange", "longest range one analytics request may name (p5-analytics 6.4): checked on the value in hand"},
+		{"maxNames", "keys of one kind one name lookup sends to Postgres (p5-analytics 6.2): the size of one statement, a larger query is cut into several"},
+		{"maxFilterValues", "values one log filter takes (p5-analytics 8.2): the items of one request, checked on the value in hand"},
+		{"maxTail", "rows one Real-Time poll returns (p5-analytics 8.3): the size of one read; reads only"},
+		{"MaxExportRows", "rows one CSV export reads (p5-analytics 8.4): the size of one read of the log, counted in the request; reads only, and the exports a tenant may run are limited by the heavy place and the analytics-export rate class"},
+		{"PreviewMaxNames", "groups one filter-mode preview reads (p5-analytics 9.2): the size of one read by the worker; reads only"},
+		{"PreviewMaxBytes", "bytes of names one filter-mode preview holds (p5-analytics 9.2): counted on the rows in hand while they stream; nothing shared that racing actors could spend"},
 	}
 }

@@ -133,6 +133,7 @@ type fakeDir struct {
 	rules     map[uuid.UUID]string
 	byKey     map[ClientKey]ClientRef
 	tenants   []uuid.UUID // the tenant of each call, in order
+	nameCalls []int       // the profile ids of each Names call, in order
 }
 
 func (d *fakeDir) Access(_ context.Context, t uuid.UUID) (Access, error) {
@@ -153,6 +154,7 @@ func (d *fakeDir) ClientsByID(_ context.Context, t uuid.UUID, ids []uuid.UUID) (
 
 func (d *fakeDir) Names(_ context.Context, t uuid.UUID, q NameQuery) (Names, error) {
 	d.tenants = append(d.tenants, t)
+	d.nameCalls = append(d.nameCalls, len(q.Profiles))
 	n := Names{Endpoints: map[uuid.UUID]string{}, Profiles: map[uuid.UUID]string{}, Rules: map[uuid.UUID]string{}, Clients: map[ClientKey]ClientRef{}}
 	for _, id := range q.Endpoints {
 		if v, ok := d.endpoints[id]; ok {

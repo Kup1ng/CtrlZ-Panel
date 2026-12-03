@@ -86,6 +86,10 @@ func TestEveryStatementObeysTheRulesOfTheReader(t *testing.T) {
 		{Category: &ten},
 		{Filter: &flt, Service: &svc, Rule: strings.Repeat("ab", 16)},
 		{SourceCountry: "DE", DestinationCountry: "US", SourceASN: 1, DestinationASN: 2},
+		// A destination filter alone sends the counters to the raw log, cut to its retention, and keeps the geography rollup for
+		// the home widget, over the whole range (B3-r1-2).
+		{DestinationCountry: "US"},
+		{DestinationASN: 2},
 	}
 	ranges := []Range{
 		day(),
@@ -782,7 +786,8 @@ func TestStatementErrorsAreClassed(t *testing.T) {
 
 // A tenant that holds its turns, or has spent its time, gets the refusals of the admission point and sends nothing.
 func TestScopeTakesATurnAndTheBudget(t *testing.T) {
-	adm := admission.NewAnalytics(admission.AnalyticsConfig{TenantTurns: 1, Wait: 20 * time.Millisecond, Budget: time.Nanosecond})
+	clk := &stepClock{t: testNow}
+	adm := admission.NewAnalytics(admission.AnalyticsConfig{TenantTurns: 1, Wait: 20 * time.Millisecond, Budget: time.Second, Now: clk.now})
 	conn, dir := &fakeConn{}, newDir()
 	r := newTestReader(t, conn, dir, adm)
 	s := r.Open(context.Background(), tenA, dir.access)
@@ -796,12 +801,20 @@ func TestScopeTakesATurnAndTheBudget(t *testing.T) {
 	if len(conn.seen) != 0 {
 		t.Error("a request with no turn reached ClickHouse")
 	}
-	time.Sleep(2 * time.Millisecond)
+	clk.t = clk.t.Add(2 * time.Second) // the turn ran for longer than the budget
 	hold()
 	if _, err := s.Series(context.Background(), day(), Filters{}); !errors.Is(err, admission.ErrAnalyticsBudget) {
 		t.Errorf("a spent budget: %v", err)
 	}
+	if len(conn.seen) != 0 {
+		t.Error("a request over its budget reached ClickHouse")
+	}
 }
+
+// stepClock is the application clock of a test, moved by hand.
+type stepClock struct{ t time.Time }
+
+func (c *stepClock) now() time.Time { return c.t }
 
 func TestACategoryIsInOneGroup(t *testing.T) {
 	cases := map[uint16]Group{0: GroupUncategorized, 1: GroupContent, 14: GroupSecurity, 15: GroupSecurity, 16: GroupSecurity, 17: GroupContent, 20: GroupContent,

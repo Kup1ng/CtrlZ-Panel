@@ -36,7 +36,7 @@ func (s *Scope) PreviewNames(ctx context.Context, profile uuid.UUID, from, to ti
 	if profile == uuid.Nil || !to.After(from) || to.Sub(from) > 7*24*time.Hour {
 		return false, ErrBadRequest
 	}
-	c, err := s.begin(ctx, 1)
+	c, err := s.beginUnmetered(ctx, 1)
 	if err != nil {
 		return false, err
 	}
@@ -87,7 +87,7 @@ func (s *Scope) PreviewSeries(ctx context.Context, profile uuid.UUID, names []st
 	if profile == uuid.Nil || !to.After(from) || len(names) == 0 || len(names) > 2000 {
 		return nil, ErrBadRequest
 	}
-	c, err := s.begin(ctx, 1)
+	c, err := s.beginUnmetered(ctx, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func (s *Scope) PreviewCoverage(ctx context.Context, profile uuid.UUID, from, to
 	if profile == uuid.Nil || !to.After(from) {
 		return Coverage{}, ErrBadRequest
 	}
-	c, err := s.begin(ctx, maxStatements)
+	c, err := s.beginUnmetered(ctx, maxStatements)
 	if err != nil {
 		return Coverage{}, err
 	}

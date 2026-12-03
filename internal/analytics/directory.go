@@ -104,7 +104,7 @@ func (d StoreDirectory) ClientsByID(ctx context.Context, tenant uuid.UUID, ids [
 				return err
 			}
 			if ok {
-				out[id] = ClientRef{ID: id, EndpointID: ep, Hash: hashOf(hash), Label: label}
+				out[id] = ClientRef{ID: id, EndpointID: ep, Hash: hash, Label: label}
 			}
 		}
 		return nil
@@ -131,14 +131,14 @@ func (d StoreDirectory) Names(ctx context.Context, tenant uuid.UUID, q NameQuery
 		}
 		keys := make([]store.ClientKey, len(q.Clients))
 		for i, k := range q.Clients {
-			keys[i] = store.ClientKey{EndpointID: k.EndpointID, Hash: [16]byte(k.Hash)}
+			keys[i] = store.ClientKey{EndpointID: k.EndpointID, Hash: k.Hash}
 		}
 		found, err := tx.AnalyticsClientsByHash(keys)
 		if err != nil {
 			return err
 		}
 		for k, n := range found {
-			ck := ClientKey{EndpointID: k.EndpointID, Hash: hashOf(k.Hash)}
+			ck := ClientKey{EndpointID: k.EndpointID, Hash: k.Hash}
 			out.Clients[ck] = ClientRef{ID: n.ID, EndpointID: k.EndpointID, Hash: ck.Hash, Label: n.Label, Alias: n.Alias}
 		}
 		return nil

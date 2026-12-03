@@ -75,6 +75,10 @@ type Analytics struct {
 	seq     uint64
 	pg      int // Postgres slots held in the process
 	pgWait  []*pgWaiter
+	// t0 is the zero of the held-since sums of the tenants, so that they stay small; nextSweep is when the map is next walked
+	// for tenants that are idle and owe nothing.
+	t0        time.Time
+	nextSweep time.Time
 }
 
 // aTenant is a tenant's analytics state, made on its first request and dropped when it has nothing left in it.
@@ -83,18 +87,22 @@ type aTenant struct {
 	line    []*waiter
 	streams int
 	pgHeld  bool
-	// spent is the wall time released in each second of the window, indexed by the second modulo the window's seconds.
-	spent [60]spentSlot
-}
-
-type spentSlot struct {
-	sec int64
-	d   time.Duration
+	// debt is the wall time the tenant has used and not yet paid back, as of debtAt. It is a leaky bucket: it falls by
+	// Budget for each Window that passes, so that the time of a turn is forgotten at the budget's own rate and not all at once
+	// when a window slides past it. A slot per second would forgive everything above Budget a minute after a turn ended, and
+	// four turns that ran 50 s each would cost one minute of refusal instead of three.
+	debt   time.Duration
+	debtAt time.Time
+	// heldSince is the sum of the start times (since the admission point's t0) of the turns the tenant holds now, so that the
+	// time they have run so far is held*now - heldSince, and counts against the budget before they end.
+	heldSince time.Duration
 }
 
 type waiter struct {
 	ch      chan struct{}
 	granted bool
+	// start is when the turn was handed out.
+	start time.Time
 	// seq orders the heads of the lines of two tenants that hold the same number of turns: the older request goes first.
 	seq uint64
 }
@@ -131,7 +139,8 @@ func NewAnalytics(c AnalyticsConfig) *Analytics {
 	if c.ProcessPG <= 0 {
 		c.ProcessPG = AnalyticsPGProcess
 	}
-	return &Analytics{cfg: c, now: appclock.Or(c.Now), tenants: map[string]*aTenant{}}
+	now := appclock.Or(c.Now)
+	return &Analytics{cfg: c, now: now, tenants: map[string]*aTenant{}, t0: now()}
 }
 
 // tenant returns the tenant's state, making it. The caller holds mu.
@@ -144,72 +153,93 @@ func (a *Analytics) tenant(id string) *aTenant {
 	return t
 }
 
-// drop forgets a tenant that holds and waits for nothing and has spent nothing in the window, so the map is as long as
-// the tenants that are doing something. The caller holds mu.
+// settle pays the tenant's debt back for the time since it was last looked at, at the budget's rate. The caller holds mu.
+func (a *Analytics) settle(t *aTenant, now time.Time) {
+	if el := now.Sub(t.debtAt); el > 0 && t.debt > 0 {
+		t.debt -= time.Duration(float64(el) * float64(a.cfg.Budget) / float64(a.cfg.Window))
+		if t.debt < 0 {
+			t.debt = 0
+		}
+	}
+	if now.After(t.debtAt) {
+		t.debtAt = now
+	}
+}
+
+// owed is what the tenant has used of its budget: the debt of the turns that ended, and the time the turns it still holds
+// have run so far. The caller holds mu.
+func (a *Analytics) owed(t *aTenant, now time.Time) time.Duration {
+	a.settle(t, now)
+	return t.debt + time.Duration(t.held)*now.Sub(a.t0) - t.heldSince
+}
+
+// idle says a tenant holds, waits for and owes nothing. The caller holds mu.
+func (a *Analytics) idle(t *aTenant, now time.Time) bool {
+	return t.held == 0 && len(t.line) == 0 && t.streams == 0 && !t.pgHeld && a.owed(t, now) == 0
+}
+
+// drop forgets a tenant that is idle, so the map is as long as the tenants that are doing something. A tenant that has just
+// ended a turn still owes for it, so the release also sweeps (see sweep). The caller holds mu.
 func (a *Analytics) drop(id string, t *aTenant, now time.Time) {
-	if t.held == 0 && len(t.line) == 0 && t.streams == 0 && !t.pgHeld && a.spentIn(t, now) == 0 {
+	if a.idle(t, now) {
 		delete(a.tenants, id)
 	}
 }
 
-// spentIn is the wall time released by the tenant in the last Window. The caller holds mu.
-func (a *Analytics) spentIn(t *aTenant, now time.Time) time.Duration {
-	secs := int64(a.cfg.Window / time.Second)
-	if secs < 1 {
-		secs = 1
-	}
-	if secs > int64(len(t.spent)) {
-		secs = int64(len(t.spent))
-	}
-	cur := now.Unix()
-	var sum time.Duration
-	for _, s := range t.spent {
-		if s.d > 0 && s.sec > cur-secs && s.sec <= cur {
-			sum += s.d
-		}
-	}
-	return sum
-}
-
-// charge adds the time of a turn that ended to the slot of the second it ended in. The caller holds mu.
-func (a *Analytics) charge(t *aTenant, now time.Time, d time.Duration) {
-	if d <= 0 {
+// sweep forgets every tenant that has paid its debt back and is idle. It runs at most once a Window, from a release, which
+// keeps the map to the tenants of the last two windows and the walk of dispatch short. The caller holds mu.
+func (a *Analytics) sweep(now time.Time) {
+	if now.Before(a.nextSweep) {
 		return
 	}
-	sec := now.Unix()
-	s := &t.spent[sec%int64(len(t.spent))]
-	if s.sec != sec {
-		*s = spentSlot{sec: sec}
+	a.nextSweep = now.Add(a.cfg.Window)
+	for id, t := range a.tenants {
+		a.drop(id, t, now)
 	}
-	s.d += d
+}
+
+// charge adds the time of a turn that ended to the tenant's debt. The caller holds mu.
+func (a *Analytics) charge(t *aTenant, now time.Time, d time.Duration) {
+	a.settle(t, now)
+	if d > 0 {
+		t.debt += d
+	}
+}
+
+// take counts one more held turn of the tenant, started now. The caller holds mu.
+func (a *Analytics) take(t *aTenant, now time.Time) {
+	t.held++
+	a.held++
+	t.heldSince += now.Sub(a.t0)
 }
 
 // Turn takes an analytics turn for the tenant: at most AnalyticsTenantTurns of a tenant and ProcessTurns of the process
 // work at once. A request that finds none waits in its tenant's own line, first in first out, holding no connection, for at
 // most Wait in all; a line that is full, or a wait that ends, is ErrAnalyticsBusy. A freed process turn goes to the waiting
-// tenant that holds the fewest, so no tenant's line is ahead of another's. A tenant that has spent its Budget of wall time
-// in the Window is refused with ErrAnalyticsBudget before it takes anything, and again when its turn comes after a wait.
-// The release adds the time the turn was held to the budget (also on an error, a timeout and a cancel, which is why the
+// tenant that holds the fewest, so no tenant's line is ahead of another's. A tenant that has used its Budget of wall time
+// is refused with ErrAnalyticsBudget before it takes anything, and again when its turn comes after a wait; what counts is
+// the time its ended turns left unpaid (the debt falls by Budget in each Window) and the time its running turns have run.
+// The release adds the time the turn was held to the debt (also on an error, a timeout and a cancel, which is why the
 // caller defers it) and is safe to call more than once. A client that leaves leaves the line with the error of ctx.
 func (a *Analytics) Turn(ctx context.Context, tenant string) (release func(), err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	a.mu.Lock()
+	now := a.now()
 	t := a.tenant(tenant)
-	if a.spentIn(t, a.now()) >= a.cfg.Budget {
-		a.drop(tenant, t, a.now())
+	if a.owed(t, now) >= a.cfg.Budget {
+		a.drop(tenant, t, now)
 		a.mu.Unlock()
 		return nil, ErrAnalyticsBudget
 	}
 	if len(t.line) == 0 && t.held < a.cfg.TenantTurns && a.held < a.cfg.ProcessTurns {
-		t.held++
-		a.held++
+		a.take(t, now)
 		a.mu.Unlock()
-		return a.releaser(tenant), nil
+		return a.releaser(tenant, now), nil
 	}
 	if len(t.line) >= a.cfg.Line {
-		a.drop(tenant, t, a.now())
+		a.drop(tenant, t, now)
 		a.mu.Unlock()
 		return nil, ErrAnalyticsBusy
 	}
@@ -231,13 +261,15 @@ func (a *Analytics) Turn(ctx context.Context, tenant string) (release func(), er
 		// Granted at the moment the wait ended, or exactly when it did not: the turn is held and counted, so either the
 		// request works or it gives the turn back at once.
 		a.mu.Unlock()
-		rel := a.releaser(tenant)
+		rel := a.releaser(tenant, w.start)
 		if err := ctx.Err(); err != nil {
 			rel()
 			return nil, err
 		}
 		a.mu.Lock()
-		over := a.spentIn(a.tenant(tenant), a.now()) >= a.cfg.Budget
+		now = a.now()
+		// The turn just granted has run no time, so this is the debt and the other turns of the tenant.
+		over := a.owed(a.tenant(tenant), now) >= a.cfg.Budget
 		a.mu.Unlock()
 		if over {
 			rel()
@@ -259,10 +291,9 @@ func (a *Analytics) Turn(ctx context.Context, tenant string) (release func(), er
 	return nil, ErrAnalyticsBusy
 }
 
-// releaser makes the release of one held turn. The time starts when the turn is handed out, which is the moment this
-// function runs (for a waiter, after the wait: the line costs a tenant nothing of its budget).
-func (a *Analytics) releaser(tenant string) func() {
-	start := a.now()
+// releaser makes the release of one held turn that began at start (for a waiter, when it was handed the turn: the line costs
+// a tenant nothing of its budget).
+func (a *Analytics) releaser(tenant string, start time.Time) func() {
 	var once sync.Once
 	return func() {
 		once.Do(func() {
@@ -270,18 +301,21 @@ func (a *Analytics) releaser(tenant string) func() {
 			defer a.mu.Unlock()
 			t := a.tenant(tenant)
 			now := a.now()
+			// The running time leaves the sum of the held turns and goes to the debt in one step.
 			a.charge(t, now, now.Sub(start))
+			t.heldSince -= start.Sub(a.t0)
 			t.held--
 			a.held--
-			a.dispatch()
+			a.dispatch(now)
 			a.drop(tenant, t, now)
+			a.sweep(now)
 		})
 	}
 }
 
 // dispatch hands the free process turns to waiting requests: each goes to the waiting tenant that holds the fewest turns
 // (the older head request breaks a tie), and a tenant that holds its own maximum is passed over. The caller holds mu.
-func (a *Analytics) dispatch() {
+func (a *Analytics) dispatch(now time.Time) {
 	for a.held < a.cfg.ProcessTurns {
 		var best *aTenant
 		for _, t := range a.tenants {
@@ -297,8 +331,8 @@ func (a *Analytics) dispatch() {
 		}
 		w := best.line[0]
 		best.line = best.line[1:]
-		best.held++
-		a.held++
+		a.take(best, now)
+		w.start = now
 		w.granted = true
 		close(w.ch)
 	}
@@ -421,7 +455,7 @@ func (a *Analytics) Spent(tenant string) time.Duration {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if t := a.tenants[tenant]; t != nil {
-		return a.spentIn(t, a.now())
+		return a.owed(t, a.now())
 	}
 	return 0
 }
@@ -434,4 +468,28 @@ func (a *Analytics) Held(tenant string) (process, of int) {
 		return a.held, t.held
 	}
 	return a.held, 0
+}
+
+// Waiting is how many requests of the tenant stand in its line for a turn, for the tests and the status route.
+func (a *Analytics) Waiting(tenant string) int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if t := a.tenants[tenant]; t != nil {
+		return len(t.line)
+	}
+	return 0
+}
+
+// PostgresWaiting is how many requests wait for a Postgres slot, for the tests and the status route.
+func (a *Analytics) PostgresWaiting() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.pgWait)
+}
+
+// Tenants is how many tenants the point keeps state for: the ones that hold, wait for or still owe something.
+func (a *Analytics) Tenants() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.tenants)
 }

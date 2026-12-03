@@ -142,13 +142,21 @@ const logColumns = "toUInt32(ts), row_id, endpoint_id, client_id, profile_id, pr
 	"toString(action), toString(decision_stage), toString(ref_kind), decision_ref, location, toString(protocol), source_ip, " +
 	"source_country, source_asn, answer_country, asn, cname_chain, config_seq, catalog_version, traffic_cat, latency_us, ingest_seq"
 
-// logWhere writes the filters of a log query. clientVals are the ids the tables hold for the clients of ClientIDs.
-func (q *qb) logWhere(f LogQuery, clientVals []uuid.UUID) {
+// logWhere writes the filters of a log query. clients are the clients of ClientIDs as the tables hold them.
+func (q *qb) logWhere(f LogQuery, clients []clientSel) {
 	if len(f.EndpointIDs) > 0 {
 		q.w(" AND endpoint_id IN " + q.p("Array(UUID)", strs(f.EndpointIDs)))
 	}
-	if len(clientVals) > 0 {
-		q.w(" AND client_id IN " + q.p("Array(UUID)", strs(clientVals)))
+	if len(clients) > 0 {
+		// One group for each client: its Endpoint and its hashes, so that a label two Endpoints share selects only one of them.
+		q.w(" AND (")
+		for i, c := range clients {
+			if i > 0 {
+				q.w(" OR ")
+			}
+			q.w("(endpoint_id = " + q.p("UUID", c.Endpoint.String()) + " AND client_id IN " + q.p("Array(UUID)", strs(c.Hashes)) + ")")
+		}
+		q.w(")")
 	}
 	if len(f.ProfileIDs) > 0 {
 		p := q.p("Array(UUID)", strs(f.ProfileIDs))
@@ -216,7 +224,7 @@ func enumList(ok func(string) bool, vals []string) string {
 }
 
 // logs is one page of the log, newest first. It asks for one row more than the page, which says whether there is a next one.
-func (b builder) logs(f LogQuery, clientVals []uuid.UUID, cur *Cursor, limit int) stmt {
+func (b builder) logs(f LogQuery, clients []clientSel, cur *Cursor, limit int) stmt {
 	q := newQB(b.tenant, b.acc)
 	q.w("SELECT " + logColumns + " ")
 	q.from(TableRaw)
@@ -225,7 +233,7 @@ func (b builder) logs(f LogQuery, clientVals []uuid.UUID, cur *Cursor, limit int
 		ts := q.p("UInt32", cur.TS)
 		q.w(" AND (ts < toDateTime(" + ts + ", 'UTC') OR (ts = toDateTime(" + ts + ", 'UTC') AND row_id < " + q.p("UInt64", cur.RowID) + "))")
 	}
-	q.logWhere(f, clientVals)
+	q.logWhere(f, clients)
 	q.w(" ORDER BY ts DESC, row_id DESC LIMIT " + q.p("UInt32", uint32(limit)))
 	return q.stmt()
 }
@@ -241,14 +249,14 @@ type StreamPos struct {
 
 // tail reads the rows that came after pos, oldest first. A block becomes visible whole and in the order of ingest_seq (5.4),
 // so no row is skipped between two polls.
-func (b builder) tail(f LogQuery, clientVals []uuid.UUID, pos StreamPos, since time.Time, limit int) stmt {
+func (b builder) tail(f LogQuery, clients []clientSel, pos StreamPos, since time.Time, limit int) stmt {
 	q := newQB(b.tenant, b.acc)
 	q.w("SELECT " + logColumns + " ")
 	q.from(TableRaw)
 	q.w(" AND ts >= toDateTime(" + q.p("UInt32", u32(since)) + ", 'UTC')")
 	seq := q.p("UInt64", pos.IngestSeq)
 	q.w(" AND (ingest_seq > " + seq + " OR (ingest_seq = " + seq + " AND row_id > " + q.p("UInt64", pos.RowID) + "))")
-	q.logWhere(f, clientVals)
+	q.logWhere(f, clients)
 	q.w(" ORDER BY ingest_seq ASC, row_id ASC LIMIT " + q.p("UInt32", uint32(limit)))
 	return q.stmt()
 }

@@ -22,7 +22,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
+	// Named on purpose: the lints type-check a third-party package as an empty stub whose name is the last path element ("v2"),
+	// so only an explicit name lets them see that clickhouse.Open is a package function and not a method of the keyring.
+	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/google/uuid"
 
@@ -89,6 +91,11 @@ type ConnConfig struct {
 	TLS *tls.Config
 }
 
+// poolConns is the pool of one reader user. Every turn the admission point grants may hold a connection at once, and a connection
+// that is not free within DialTimeout is an error the page would show as maintenance for a request that was admitted, so the
+// pool is never smaller than the process turns; a few more cover a statement that outlives its turn by a moment.
+const poolConns = admission.AnalyticsProcessTurns + 4
+
 // Connect opens the connection pool of one reader user. Nothing is dialled until the first statement, so a ClickHouse that
 // is down at start stops nothing (3.4): the first request is analytics_unavailable.
 func Connect(c ConnConfig) (clickhouse.Conn, error) {
@@ -99,7 +106,7 @@ func Connect(c ConnConfig) (clickhouse.Conn, error) {
 		// No setting of the connection's own: the user's profile holds the limits as constants (6.3), and a setting the
 		// connection sent would be refused for a readonly user.
 		DialTimeout:     5 * time.Second,
-		MaxOpenConns:    8,
+		MaxOpenConns:    poolConns,
 		MaxIdleConns:    4,
 		ConnMaxLifetime: 30 * time.Minute,
 	})
@@ -195,16 +202,20 @@ const maxStatements = 5
 
 // call is one request: it holds the turn, counts the statements and carries the tenant's settings.
 type call struct {
-	s       *Scope
+	s *Scope
+	// parent is the context the caller passed, and ctx the one the statements use: the parent with one deadline for the whole
+	// call (6.3), so that five statements of 10 s cannot hold a turn for 50 s and make the next free turn later than 10 s,
+	// which the fairness of 6.2 rests on. A call that holds no turn (an export, a preview) has the parent in both.
+	parent  context.Context
 	ctx     context.Context
 	release func()
 	left    int
 	// shares remembers the share of raw rows of a range, so two widgets of one request over the same range ask for it once.
-	shares map[[2]int64]float64
+	shares map[shareKey]float64
 }
 
 // begin takes the tenant's analytics turn. The caller defers end, which gives the turn back with its wall time on an error,
-// a timeout and a cancel too.
+// a timeout and a cancel too. The call has one deadline, the reader's.
 func (s *Scope) begin(ctx context.Context, statements int) (*call, error) {
 	if s.tenant == uuid.Nil {
 		return nil, ErrBadRequest
@@ -213,7 +224,18 @@ func (s *Scope) begin(ctx context.Context, statements int) (*call, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &call{s: s, ctx: ctx, release: rel, left: statements, shares: map[[2]int64]float64{}}, nil
+	cctx, cancel := context.WithTimeout(ctx, s.r.deadline)
+	return &call{s: s, parent: ctx, ctx: cctx, release: func() { cancel(); rel() }, left: statements, shares: map[shareKey]float64{}}, nil
+}
+
+// beginUnmetered starts a call that holds no analytics turn and charges no wall time: the CSV export, which is a heavy
+// operation of the `place` pool (8.2) bounded by its own place and work limit, and the preview of the worker, whose user has
+// no quota (9.2). Each statement still has the reader's deadline.
+func (s *Scope) beginUnmetered(ctx context.Context, statements int) (*call, error) {
+	if s.tenant == uuid.Nil {
+		return nil, ErrBadRequest
+	}
+	return &call{s: s, parent: ctx, ctx: ctx, release: func() {}, left: statements, shares: map[shareKey]float64{}}, nil
 }
 
 func (c *call) end() { c.release() }
@@ -255,8 +277,13 @@ func (c *call) query(q stmt, scan func(driver.Rows) error) error {
 
 // classify says what a failed statement is without repeating its text.
 func (c *call) classify(dctx context.Context, err error) error {
-	if c.ctx.Err() != nil {
-		return c.ctx.Err() // the client left
+	if perr := c.parent.Err(); perr != nil {
+		// A deadline of the caller is a query that ran out of the time it was given, which the page answers by asking for a
+		// shorter range; anything else is a client that left.
+		if errors.Is(perr, context.DeadlineExceeded) {
+			return ErrTooHeavy
+		}
+		return perr
 	}
 	var ex *clickhouse.Exception
 	if errors.As(err, &ex) {
