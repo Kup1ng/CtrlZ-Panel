@@ -1,0 +1,93 @@
+package hubctl
+
+import (
+	"bytes"
+	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+
+	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/identity"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubblock"
+)
+
+// BlockKeySender answers a node's BlockKeyRequest (p4b-proxy 10.3): it signs the short-lived intermediate of an account under the
+// stored root, seals its key to the node's own key and puts the bundle on the node's stream. The key of the intermediate is made per
+// issue and dropped at once; nothing about the account, the key or the bundle is logged.
+type BlockKeySender struct {
+	Server *Server
+	Auth   *hubblock.Authority
+	Now    func() time.Time
+}
+
+// Present says spki is the digest of the root key this hub derives for the tenant: a row written under another block_root_key waits
+// for the pass of the roots (hubblock.Roots.Start) and gets no intermediate meanwhile.
+func (b *BlockKeySender) Present(tenant uuid.UUID, spki []byte) bool {
+	want, err := b.Auth.RootSPKI(tenant)
+	return err == nil && bytes.Equal(want, spki)
+}
+
+// errNoStream is returned when the node has no open stream or its row no longer allows one.
+var errNoStream = errors.New("hubctl: no usable stream for the node")
+
+// Send builds and queues the bundle. The caller has judged the pair rule and read the root; here the node's own standing is judged
+// again from the gated read (G2: active, and the key of the stream is the row's), so a node revoked a moment ago gets nothing.
+func (b *BlockKeySender) Send(ctx context.Context, node, tenant uuid.UUID, rootDER []byte) error {
+	s := b.Server
+	if s == nil {
+		return errNoStream
+	}
+	s.mu.Lock()
+	ss := s.sessions[node]
+	s.mu.Unlock()
+	if ss == nil || ss.pub == nil {
+		return errNoStream
+	}
+	now := b.Now()
+	r, err := s.gatedRead(ctx, node, now)
+	if err != nil {
+		return err
+	}
+	if !r.Found || r.Status != "active" || string(r.SPKI) != string(ss.spki) {
+		return errNoStream
+	}
+	// What the intermediate must not be able to sign: the live zones, the applied panel and admin hosts, and (by the authority) every
+	// IP range.
+	excluded := append(s.cfg.Config.Zones(r), r.PanelHost, r.AdminHost)
+	im, err := b.Auth.IssueIntermediate(tenant, rootDER, excluded, now)
+	if err != nil {
+		return err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(im.Key)
+	if err != nil {
+		return errors.New("hubctl: the intermediate key cannot be encoded")
+	}
+	sealed, err := Seal(ss.pub, keyDER)
+	clear(keyDER)
+	if err != nil {
+		return err
+	}
+	root, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		return err
+	}
+	chain := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: im.DER}), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw})...)
+	msg := &hubv1.CertBundle{
+		Kind: signv1.Kind_KIND_CERTS, WrappedKey: sealed, ChainPem: chain, NotAfter: im.NotAfter.Unix(),
+		Use: hubv1.CertUse_CERT_USE_BLOCK_INTERMEDIATE, AccountHash: identity.AccountHash(tenant[:]), BlockRootEpoch: b.Auth.Epoch(),
+	}
+	if err := wire.ValidateCertBundle(msg); err != nil {
+		return err
+	}
+	if !ss.put(&hubv1.HubMessage{Body: &hubv1.HubMessage_CertBundle{CertBundle: msg}}, false) {
+		return errNoStream
+	}
+	return nil
+}
