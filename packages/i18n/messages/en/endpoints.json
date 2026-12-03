@@ -497,7 +497,7 @@
       "sharedNote": "If other Ctrl Z accounts use the same internet connection, the last one to open its link gets the address. Use DoH or DoT to be sure.",
       "qrTitle": "QR code of the link",
       "scriptLabel": "Command for a server or router (no browser)",
-      "scriptText": "Run this line on the machine whose internet address (IPv4) should be linked, a VPS for example. It links that address at once and needs no browser. A router or server whose address changes can run it from its scheduler.",
+      "scriptText": "Run this line on the machine whose internet address (IPv4) should be linked, a VPS for example. It links that address at once and needs no browser. Run it only on your own machine, with the link of your own panel, and never run a line someone else sent you. A router or server whose address changes can run it from its scheduler.",
       "new": "New link",
       "newAria": "Make a new link for {name}",
       "newTitle": "Make a new link for {name}?",

@@ -24,6 +24,12 @@ var (
 	claimValuePh = "{http.regexp.claim_val.1}"
 	claimHostEnv = "{$CTRLZ_CLAIM_HOST:verify.localhost}"
 	claimJSON    = bs + "{" + bs + `"link` + bs + `":` + bs + `"` + claimValuePh + bs + `",` + bs + `"confirm` + bs + `":true}`
+	// The unconfirmed press: it writes nothing and answers the account code, so it comes first (spec p3 7.5 Two presses).
+	claimJSONAsk = bs + "{" + bs + `"link` + bs + `":` + bs + `"` + claimValuePh + bs + `"}`
+	claimCurlAsk = "curl -4 -sS -H 'Content-Type: application/json' -d '" + claimJSONAsk + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
+	claimWgetAsk = "wget -qO- --header='Content-Type: application/json' --post-data='" + claimJSONAsk + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
+	claimWarnEn  = "Your account code is at the top of your panel. If this is not your code, stop here."
+	claimWarnFa  = "کد حساب شما بالای پنل شماست. اگر این کد مال شما نیست، همینجا متوقف شوید."
 	claimCurl    = "curl -4 -sS -H 'Content-Type: application/json' -d '" + claimJSON + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
 	claimWget    = "wget -qO- --header='Content-Type: application/json' --post-data='" + claimJSON + "' https://" + claimHostEnv + "/api/v1/public/claim-link"
 )
@@ -48,11 +54,17 @@ func claimTextProblems(block string) []string {
 	body := h[1]
 	for _, want := range []string{
 		`Content-Type "text/plain; charset=utf-8"`, `Cache-Control "no-store"`, `X-Robots-Tag "noindex"`, `Referrer-Policy "no-referrer"`, `" 200`,
-		claimCurl, claimWget,
+		claimCurl, claimWget, claimCurlAsk, claimWgetAsk, claimWarnEn, claimWarnFa,
 	} {
 		if !strings.Contains(body, want) {
 			out = append(out, "the command text does not say: "+want)
 		}
+	}
+	// The confirmed line is the tenant's last step. A one-step confirm on our own domain would let a tenant send someone else its link as "run what
+	// it prints" and link the reader's server with the account code never shown, so the unconfirmed press and the warning must come before it.
+	ask, warnEn, warnFa, confirm := strings.Index(body, claimCurlAsk), strings.Index(body, claimWarnEn), strings.Index(body, claimWarnFa), strings.Index(body, claimCurl)
+	if !(0 <= ask && ask < warnEn && warnEn < warnFa && warnFa < confirm) {
+		out = append(out, "the command text must give the unconfirmed press and the account code warning (English, then Persian) before the confirmed line")
 	}
 	// It is a static answer: nothing is proxied or served from disk, so a GET writes nothing and reads nothing from the api.
 	for _, bad := range []string{"reverse_proxy", "file_server", "rewrite", "wget -4", "curl -fsS"} {
@@ -71,8 +83,8 @@ func claimTextProblems(block string) []string {
 	if strings.Contains(rest, "{") {
 		out = append(out, "the command text reads a placeholder other than the value and the claim host")
 	}
-	if strings.Count(text, claimValuePh) != 2 || strings.Count(text, claimHostEnv) != 2 {
-		out = append(out, "the command text must name the value once and the host once in each of its two lines")
+	if strings.Count(text, claimValuePh) != 4 || strings.Count(text, claimHostEnv) != 4 {
+		out = append(out, "the command text must name the value once and the host once in each of its four lines")
 	}
 	return out
 }
@@ -91,6 +103,10 @@ func claimTextCases(page, cf string) map[string]claimTextCase {
 		"the text for a browser too":  {page, strings.Replace(cf, "\t\tnot header Accept *text/html*\n", "", 1), "Accept header"},
 		"the page for every client":   {page, strings.Replace(cf, "\t\theader Accept *text/html*\n\t}\n\t@claim_text", "\t}\n\t@claim_text", 1), "Accept header"},
 		"the branch lost altogether":  {page, strings.Replace(cf, "handle @claim_text {", "handle @claim_gone {", 1), "lacks"},
+		"the warning dropped":         {page, strings.Replace(cf, claimWarnEn, "Be careful.", 1), "account code warning"},
+		"the persian warning dropped": {page, strings.Replace(cf, claimWarnFa, "", 1), "account code warning"},
+		"no unconfirmed press":        {page, strings.Replace(cf, claimJSONAsk+"' https://"+claimHostEnv, claimJSON+"' https://"+claimHostEnv, 2), "does not say"},
+		"the warning after the press": {page, moveWarningAfterPress(cf), "account code warning"},
 		"the text in plain brace use": {page, strings.Replace(cf, bs+"{"+bs+`"link`, `{`+bs+`"link`, 1), "placeholder"},
 	}
 }
@@ -105,4 +121,13 @@ func TestClaimTextBranchLintCanFail(t *testing.T) {
 			t.Errorf("%s: not caught (%q)", name, p)
 		}
 	}
+}
+
+// moveWarningAfterPress takes both warning lines out of their place between the two steps and appends them after the last line, so the confirmed
+// line comes before them.
+func moveWarningAfterPress(cf string) string {
+	both := claimWarnEn + "\n" + claimWarnFa + "\n"
+	out := strings.Replace(cf, both, "", 1)
+	end := "/api/v1/public/claim-link\n\" 200"
+	return strings.Replace(out, end, "/api/v1/public/claim-link\n"+both+"\" 200", 1)
 }

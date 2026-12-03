@@ -64,6 +64,10 @@ func TestClaimHostAnswersAClientWithoutABrowser(t *testing.T) {
 	curl := "curl -4 -sS -H 'Content-Type: application/json' -d '{\"link\":\"" + value + "\",\"confirm\":true}' https://verify.localhost/api/v1/public/claim-link"
 	wget := "wget -qO- --header='Content-Type: application/json' --post-data='{\"link\":\"" + value + "\",\"confirm\":true}' https://verify.localhost/api/v1/public/claim-link"
 
+	askCurl := "curl -4 -sS -H 'Content-Type: application/json' -d '{\"link\":\"" + value + "\"}' https://verify.localhost/api/v1/public/claim-link"
+	askWget := "wget -qO- --header='Content-Type: application/json' --post-data='{\"link\":\"" + value + "\"}' https://verify.localhost/api/v1/public/claim-link"
+	const warnEn = "Your account code is at the top of your panel. If this is not your code, stop here."
+
 	for _, accept := range []string{"*/*", "", "text/plain", "application/json"} {
 		resp, body := do("GET", "/c/"+value+"?CANARYQUERYVALUE=1", accept)
 		if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
@@ -74,10 +78,14 @@ func TestClaimHostAnswersAClientWithoutABrowser(t *testing.T) {
 				t.Errorf("Accept %q: %s is %q, want %q", accept, k, got, want)
 			}
 		}
-		for _, want := range []string{curl, wget} {
+		for _, want := range []string{askCurl, askWget, curl, wget} {
 			if !strings.Contains(body, want+"\n") {
 				t.Errorf("Accept %q: the text lacks the line %q:\n%s", accept, want, body)
 			}
+		}
+		// The unconfirmed press and the warning come before the confirmed line, so a lured reader sees the account code first.
+		if a, w, c := strings.Index(body, askCurl), strings.Index(body, warnEn), strings.Index(body, curl); !(0 <= a && a < w && w < c) {
+			t.Errorf("Accept %q: the unconfirmed press, the warning and the confirmed line are out of order:\n%s", accept, body)
 		}
 		if strings.Contains(body, "CANARYQUERYVALUE") || strings.Contains(body, "\\") {
 			t.Errorf("Accept %q: the text repeats the query or holds an escape:\n%s", accept, body)

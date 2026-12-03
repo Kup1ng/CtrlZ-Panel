@@ -378,6 +378,9 @@
 	# and tells nothing about the value. The claim host in it comes from the same variable as the site address, never from the request's Host header,
 	# and the only part of the request it repeats is the value the path matcher took (26 characters of [A-Za-z2-7]). \{ is a literal brace: the body
 	# is read for placeholders when it is sent, and the JSON braces must not be read as one. No -f on curl, so a person sees the JSON of a refusal.
+	# The text gives the unconfirmed press first and the warning of the page ("your account code ... if this is not your code, stop") before the
+	# confirmed line, because this is our own domain: a tenant can send someone else its own link with "run what it prints", and a one-step
+	# confirm would link the reader's server to that tenant with the account code never shown (the reason of spec p3 7.5 Two presses).
 	handle @claim_text {
 		header {
 			Content-Type "text/plain; charset=utf-8"
@@ -387,7 +390,18 @@
 		}
 		respond "This request wrote nothing. Opening or fetching this address never links an address.
 
-To link the IPv4 address of the machine you run this on, run:
+Step 1. On the machine whose IPv4 address you want to link, run this. It writes nothing and shows the account code and the address Ctrl Z sees:
+
+curl -4 -sS -H 'Content-Type: application/json' -d '\{\"link\":\"{http.regexp.claim_val.1}\"}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
+
+On a machine without curl (GNU or BusyBox wget):
+
+wget -qO- --header='Content-Type: application/json' --post-data='\{\"link\":\"{http.regexp.claim_val.1}\"}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
+
+Your account code is at the top of your panel. If this is not your code, stop here.
+کد حساب شما بالای پنل شماست. اگر این کد مال شما نیست، همینجا متوقف شوید.
+
+Step 2. Only if the code is yours, run this to link that address:
 
 curl -4 -sS -H 'Content-Type: application/json' -d '\{\"link\":\"{http.regexp.claim_val.1}\",\"confirm\":true}' https://{$CTRLZ_CLAIM_HOST:verify.localhost}/api/v1/public/claim-link
 
