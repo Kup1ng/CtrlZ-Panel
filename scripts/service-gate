@@ -1,0 +1,36 @@
+#!/bin/sh
+# The service gate of p6-catalog.md 8.7: runs `ctrlz catalog gate` offline over the base, the built version and the names of
+# the Control D file, prints the report, keeps it in the workspace, and exits non-zero on any failed line.
+#
+# It reads the workspace next to this repository: catalog-data/base (8.1), catalog-data/eval (9.1 item 7) and
+# docs/research (the names, the Iranian brands). CTRLZ_CATALOG_DATA overrides the first two, and CTRLZ_GATE_PREVIOUS names the
+# base it replaces, so a slug or a wire id that moved is caught. Nothing is fetched and nothing is written but the report.
+#
+# Every input is required: a line that had nothing to read is a failure here (--require-all), so a missing eval directory or
+# logo manifest cannot make a green report.
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+ws=$(cd "$here/.." && pwd)
+data=${CTRLZ_CATALOG_DATA:-$ws/catalog-data}
+report=${CTRLZ_GATE_REPORT:-$ws/docs/research/service-gate-report.txt}
+
+logos=$(mktemp)
+trap 'rm -f "$logos"' EXIT INT TERM
+node --eval '
+const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+console.log(JSON.stringify(m.map((e) => (typeof e === "string" ? e : e.slug))));
+' "$here/packages/icons/logos/manifest.json" > "$logos"
+
+previous=
+[ -n "${CTRLZ_GATE_PREVIOUS:-}" ] && previous="--previous $CTRLZ_GATE_PREVIOUS"
+
+status=0
+# shellcheck disable=SC2086
+(cd "$here" && go run ./cmd/ctrlz catalog gate \
+  --base "$data/base" --eval "$data/eval" \
+  --names "$ws/docs/research/control-d-service-names.json" \
+  --brands "$ws/docs/research/consensus/iran-brands.json" \
+  --logos "$logos" --now "$(date -u +%F)" --require-all $previous "$@") > "$report" || status=$?
+cat "$report"
+echo "service-gate: report kept in $report" >&2
+exit "$status"
