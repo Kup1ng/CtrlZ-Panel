@@ -139,7 +139,7 @@ const (
 	// Allow: the operation runs.
 	Allow
 	// Fresh: the operation runs inside the realm's fresh window (the reauth window of
-	// a tenant session, the five minutes after an admin's TOTP check).
+	// a tenant session, the 2 hours after an admin's TOTP check).
 	Fresh
 	// FreshUnlessPassword: Fresh, waived for a session that opened with the one-time
 	// password itself, the one proof it carries (4.4). A session opened by an SMS code or

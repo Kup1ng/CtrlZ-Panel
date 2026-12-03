@@ -17,7 +17,7 @@ import (
 )
 
 // TestSMSPendingNamesTheStagerThroughAFloodOfCostRows is admin-r21-4. Every cost-only PUT writes an
-// sms.gateway_change row, and a stolen session has a five-minute window of them, so a fixed number of
+// sms.gateway_change row, and a stolen session has a 2 hour window of them, so a fixed number of
 // newest rows let it push the row of its own staging out of sight. The console pages back until it
 // finds the staging row of the gateway.
 func TestSMSPendingNamesTheStagerThroughAFloodOfCostRows(t *testing.T) {

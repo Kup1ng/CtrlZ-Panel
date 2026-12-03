@@ -21,7 +21,7 @@ func within(t *testing.T, what string, a, b time.Time, d time.Duration) {
 	}
 }
 
-// TestAdminSessionClocksUseTheApplicationClock covers admin-r4-1. The five minute
+// TestAdminSessionClocksUseTheApplicationClock covers admin-r4-1. The 2 hour
 // window and the notice cutoff are compared with the application clock, so the
 // session columns they read must be stamped with it. They were stamped by the
 // database's now(): a database 3 hours ahead kept the window open for hours, one

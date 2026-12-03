@@ -2,7 +2,7 @@
 
 import {Button, Modal} from "@heroui/react";
 import {useTranslations} from "next-intl";
-import {useEffect, useState, type ReactNode} from "react";
+import {useState, type ReactNode} from "react";
 
 import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 import {ConfirmFrame} from "./ConfirmFrame.tsx";
@@ -47,10 +47,9 @@ export function DialogFrame({isOpen, onClose, title, children, footer, isDismiss
   // under it with no click of ours (browser Back takes the URL parameter away) or be locked by a call that starts, and
   // then a leftover question would hang over the bare page, and its Discard would call `onClose` of a dialog that is
   // not open, which for a URL dialog goes back in the history a second time (I6-r1-1, I6-r1-4). The effect forgets
-  // the question; `ask` below also keeps it from showing in the render before the effect runs.
-  useEffect(() => {
-    if (!isOpen || !isDirty || isLocked) setAsking(false);
-  }, [isOpen, isDirty, isLocked]);
+  // the question while rendering (the way PemField drops its reveal), because react-hooks/set-state-in-effect refuses
+  // a setState in an effect body; `ask` below also keeps it from showing in the render that still holds the stale value.
+  if (asking && !(isOpen && isDirty && !isLocked)) setAsking(false);
   const ask = asking && isOpen && isDirty && !isLocked;
   return (
     <>
