@@ -21,16 +21,17 @@ const m = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
 console.log(JSON.stringify(m.map((e) => (typeof e === "string" ? e : e.slug))));
 ' "$here/packages/icons/logos/manifest.json" > "$logos"
 
-previous=
-[ -n "${CTRLZ_GATE_PREVIOUS:-}" ] && previous="--previous $CTRLZ_GATE_PREVIOUS"
+# The flag goes into the argument list, never into a string that is split again: a path under the workspace holds a space.
+if [ -n "${CTRLZ_GATE_PREVIOUS:-}" ]; then
+  set -- --previous "$CTRLZ_GATE_PREVIOUS" "$@"
+fi
 
 status=0
-# shellcheck disable=SC2086
 (cd "$here" && go run ./cmd/ctrlz catalog gate \
   --base "$data/base" --eval "$data/eval" \
   --names "$ws/docs/research/control-d-service-names.json" \
   --brands "$ws/docs/research/consensus/iran-brands.json" \
-  --logos "$logos" --now "$(date -u +%F)" --require-all $previous "$@") > "$report" || status=$?
+  --logos "$logos" --now "$(date -u +%F)" --require-all "$@") > "$report" || status=$?
 cat "$report"
 echo "service-gate: report kept in $report" >&2
 exit "$status"

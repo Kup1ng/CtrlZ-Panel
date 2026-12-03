@@ -146,22 +146,6 @@ func BuildServices(in ServiceInput) *ServicesOutput {
 	}
 	sort.Slice(states, func(i, j int) bool { return states[i].wire < states[j].wire })
 
-	// Base domains of every service, to find the patterns that another service's import row may not take (item 3).
-	baseDomain := map[string][]string{} // kind domain: matches the name and below
-	baseFull := map[string][]string{}   // kind full: matches the name alone
-	for _, s := range states {
-		for _, d := range s.cs.Domains {
-			if d.Origin != check.OriginBase {
-				continue
-			}
-			if d.Kind == check.KindFull {
-				baseFull[d.Pattern] = append(baseFull[d.Pattern], s.cs.Slug)
-			} else {
-				baseDomain[d.Pattern] = append(baseDomain[d.Pattern], s.cs.Slug)
-			}
-		}
-	}
-
 	// Step 1: the domains a service owns (base and admin), and the never-proxied rows its Iranian ones give.
 	rows := append([]check.Row(nil), in.Rows...)
 	for _, s := range states {
@@ -196,6 +180,20 @@ func BuildServices(in ServiceInput) *ServicesOutput {
 			kept = append(kept, d)
 		}
 		s.own = kept
+	}
+	// The domains a service owns, to find the patterns that another service's import row may not take (item 3). They are the
+	// effective own domains, after the admin's removes and the drops of step 1 and 2, and they hold the admin's domains as well as
+	// the base's: a pattern two services carry fails S3 whichever of them added it, and the release would be refused for good.
+	baseDomain := map[string][]string{} // kind domain: matches the name and below
+	baseFull := map[string][]string{}   // kind full: matches the name alone
+	for _, s := range states {
+		for _, d := range s.own {
+			if d.Kind == check.KindFull {
+				baseFull[d.Pattern] = append(baseFull[d.Pattern], s.cs.Slug)
+			} else {
+				baseDomain[d.Pattern] = append(baseDomain[d.Pattern], s.cs.Slug)
+			}
+		}
 	}
 	sent := check.NewSet()
 	for _, sn := range in.Sentinels {
@@ -540,20 +538,50 @@ func decide(states []*svcState, in ServiceInput, strong *check.NoRedirect, sent 
 	for _, h := range heldBy {
 		rep.Held = append(rep.Held, *h)
 	}
-	// A kept previous row may now be claimed by another service's final row: the first service by wire id keeps it.
-	seen := map[string]string{}
+	// A kept previous row may be claimed by another service's final row, which item 3 and 4 judged without it: a held service's
+	// rows are its previous ones, and the other service may hold the pattern by its fresh ones. Item 4 decides it again over the
+	// final rows of every service (the one a base row names, else the fewest rules, else the lowest wire id), so no pattern has two
+	// owners in the effective lists.
+	claimants := map[string][]*svcState{}
+	ownedBy := map[string]string{}
 	for _, s := range states {
 		for _, d := range s.own {
-			seen[d.Pattern] = s.cs.Slug
+			ownedBy[d.Pattern] = s.cs.Slug
 		}
 	}
 	for _, s := range states {
-		if heldBy[s.cs.Slug] == nil || len(s.final) == 0 {
+		for _, r := range s.final {
+			if !s.ownPat[r.Pattern] { // a row of a pattern the service owns is not an import row (finish skips it)
+				claimants[r.Pattern] = append(claimants[r.Pattern], s)
+			}
+		}
+	}
+	lost := map[*svcState]map[string]bool{}
+	for _, p := range sortedKeys(claimants) {
+		list := claimants[p]
+		if _, owned := ownedBy[p]; owned {
+			// Defence in depth: item 3 already drops a row equal to another service's own domain, and a claimant never owns it.
+			for _, s := range list {
+				markLost(lost, s, p)
+			}
 			continue
 		}
-		kept := s.final[:0]
+		if len(list) > 1 {
+			win := pickOwner(p, list)
+			for _, s := range list {
+				if s != win {
+					markLost(lost, s, p)
+				}
+			}
+		}
+	}
+	for _, s := range states {
+		if len(lost[s]) == 0 {
+			continue
+		}
+		kept := make([]ImportRow, 0, len(s.final))
 		for _, r := range s.final {
-			if o, ok := seen[r.Pattern]; ok && o != s.cs.Slug {
+			if lost[s][r.Pattern] {
 				rep.Drops.add("owner", s.cs.Slug+" "+r.Pattern, check.MaxSamples)
 				continue
 			}
@@ -561,13 +589,13 @@ func decide(states []*svcState, in ServiceInput, strong *check.NoRedirect, sent 
 		}
 		s.final = kept
 	}
-	for _, s := range states {
-		for _, r := range s.final {
-			if _, ok := seen[r.Pattern]; !ok {
-				seen[r.Pattern] = s.cs.Slug
-			}
-		}
+}
+
+func markLost(lost map[*svcState]map[string]bool, s *svcState, p string) {
+	if lost[s] == nil {
+		lost[s] = map[string]bool{}
 	}
+	lost[s][p] = true
 }
 
 // newRowsOutside counts the rows that add a domain: a pattern a service owns already is one row (the admin's, else the base's).

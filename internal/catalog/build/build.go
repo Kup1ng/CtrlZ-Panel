@@ -34,7 +34,7 @@ type Input struct {
 	// Version and Key are the version number (6.4: the greater of max + 1 and the database clock in Unix seconds) and the 16 random
 	// bytes every table of the version shares. A zero Key is drawn from crypto/rand.
 	Version uint64
-	Key     [16]byte
+	Key     []byte
 	// Now is the database clock.
 	Now time.Time
 	// Lab turns the floors of S11 off.
@@ -67,7 +67,7 @@ type Input struct {
 
 // TableRef names a table the build wrote.
 type TableRef struct {
-	Hash    [32]byte
+	Hash    []byte
 	Size    int64
 	Entries int
 }
@@ -88,7 +88,7 @@ type Report struct {
 // Output is a built version. The tables are in the store; the rows are for the database.
 type Output struct {
 	Version uint64
-	Key     [16]byte
+	Key     []byte
 
 	Filters  []ModeTable
 	Service  TableRef
@@ -113,10 +113,15 @@ func (e *RefusedError) Error() string { return "build refused: " + strings.Join(
 // Run builds a version. It returns the Output, with its report, also when the build is refused, so the importer can store the report
 // with the `failed` version.
 func Run(ctx context.Context, in Input) (*Output, error) {
-	if in.Key == ([16]byte{}) {
-		if _, err := rand.Read(in.Key[:]); err != nil {
+	switch len(in.Key) {
+	case 0:
+		in.Key = make([]byte, 16)
+		if _, err := rand.Read(in.Key); err != nil {
 			return nil, err
 		}
+	case 16:
+	default:
+		return nil, errors.New("the key of a version is 16 bytes")
 	}
 	lists := ApplyOverrides(in.Base, in.Over)
 
@@ -162,15 +167,25 @@ func Run(ctx context.Context, in Input) (*Output, error) {
 		return nil, err
 	}
 
+	// A table that opened and answered wrongly refuses the release, and the build still ends, so the report reaches the importer.
+	refusal := append([]string(nil), fo.Refused...)
+	tableErr := func(err error) error {
+		var pf *probeFailure
+		if errors.As(err, &pf) {
+			refusal = append(refusal, pf.Error())
+			return nil
+		}
+		return err
+	}
 	out := &Output{Version: in.Version, Key: in.Key, Filters: fo.Tables, Services: svc.Services, Rows: rows, Imported: svc.Imported,
 		Protected: sortedNames(lists.Protected), Denylist: sortedNames(lists.Denylist), Common: sortedNames(common), Rewrites: in.Base.Rewrites}
-	if out.Service, err = writeServiceTable(in, svc.Services); err != nil {
+	if out.Service, err = writeServiceTable(in, svc.Services); tableErr(err) != nil {
 		return nil, err
 	}
-	if out.NoRedir, err = writeNoRedirect(in, rows); err != nil {
+	if out.NoRedir, err = writeNoRedirect(in, rows); tableErr(err) != nil {
 		return nil, err
 	}
-	if out.Category, err = writeCategories(in, fo, svc.Services); err != nil {
+	if out.Category, err = writeCategories(in, fo, svc.Services); tableErr(err) != nil {
 		return nil, err
 	}
 
@@ -185,7 +200,6 @@ func Run(ctx context.Context, in Input) (*Output, error) {
 	rep.Lines = gateLines(in, out, lists, fo)
 	out.Report = rep
 
-	refusal := append([]string(nil), fo.Refused...)
 	for _, l := range rep.Lines {
 		if l.Required && l.Failed() {
 			refusal = append(refusal, fmt.Sprintf("line %s failed: %d violations", l.ID, l.Total))
@@ -287,8 +301,20 @@ func readExport(ctx context.Context, in Input) (*Export, error) {
 	return ReadExport(ctx, r, parse.SpecFor(src), want)
 }
 
+// keyArray copies the key of a version into a local array for the functions of shared/ that take one. The copy is a local of the
+// caller, never an argument or a result of ours (the by-value lint), which is why this fills a pointer.
+func keyArray(dst *[16]byte, key []byte) error {
+	if copy(dst[:], key) != 16 || len(key) != 16 {
+		return errors.New("the key of a version is 16 bytes")
+	}
+	return nil
+}
+
 func writeServiceTable(in Input, services []Service) (TableRef, error) {
-	b := gtable.Builder{Kind: gtable.KindService, CatalogVersion: in.Version, Key: in.Key}
+	b := gtable.Builder{Kind: gtable.KindService, CatalogVersion: in.Version}
+	if err := keyArray(&b.Key, in.Key); err != nil {
+		return TableRef{}, err
+	}
 	for _, s := range services {
 		for _, d := range s.Domains {
 			n, err := names.ParseUser(d.Pattern)
@@ -314,27 +340,27 @@ func writeServiceTable(in Input, services []Service) (TableRef, error) {
 	if err != nil {
 		return TableRef{}, err
 	}
-	if err := probeServices(in, h, services); err != nil {
-		return TableRef{}, err
-	}
-	return TableRef{Hash: h, Size: size, Entries: len(b.Entries)}, nil
+	// A probe failure comes with the ref: the build goes on and the release is refused (6.4 item 4).
+	ref := TableRef{Hash: h, Size: size, Entries: len(b.Entries)}
+	return ref, probeServices(in, h, services)
 }
 
-// probeServices opens the service table as a node does and asks it for the wire ids of up to 100 of its names.
-func probeServices(in Input, h [32]byte, services []Service) error {
+// probeServices opens the service table as a node does and asks it for the wire ids of up to 100 of its names, and for 100 names
+// no service has.
+func probeServices(in Input, h []byte, services []Service) error {
 	data, err := in.Store.Open(h)
 	if err != nil {
 		return err
 	}
 	t, err := gtable.Open(data)
 	if err != nil {
-		return fmt.Errorf("the service table does not open: %w", err)
+		return probeFailed("the service table does not open: %v", err)
 	}
 	asked := 0
 	for _, s := range services {
 		for _, d := range s.Domains {
 			if asked >= probeNames {
-				return nil
+				break
 			}
 			asked++
 			found := false
@@ -343,11 +369,18 @@ func probeServices(in Input, h [32]byte, services []Service) error {
 				return true
 			})
 			if !found {
-				return fmt.Errorf("the service table lacks %s of %s", d.Pattern, s.Slug)
+				return probeFailed("the service table lacks %s of %s", d.Pattern, s.Slug)
 			}
 		}
 	}
-	return nil
+	if t.Count() == 0 {
+		return nil
+	}
+	return probeAbsent(in.Key, func(k uint64) bool {
+		held := false
+		t.Services(k, func(uint32) bool { held = true; return false })
+		return held
+	})
 }
 
 func writeNoRedirect(in Input, rows []check.Row) (TableRef, error) {
@@ -369,10 +402,11 @@ func writeNoRedirect(in Input, rows []check.Row) (TableRef, error) {
 	if err != nil {
 		return TableRef{}, fmt.Errorf("never-proxied table: %w", err)
 	}
+	ref := TableRef{Hash: h, Size: size, Entries: len(keys)}
 	if err := probeTable(in.Store, h, in.Key, probes); err != nil {
-		return TableRef{}, fmt.Errorf("never-proxied table: %w", err)
+		return ref, fmt.Errorf("never-proxied table: %w", err)
 	}
-	return TableRef{Hash: h, Size: size, Entries: len(keys)}, nil
+	return ref, nil
 }
 
 // broadest picks the mode of a filter whose table gives its category: Strict, Last Month, else the one mode (6.4 item 3).
@@ -390,12 +424,21 @@ func broadest(modes []ModeTable) (ModeTable, bool) {
 	return modes[0], true
 }
 
+// catalogProbe is a service name the category table must answer with its category (6.4 item 4).
+type catalogProbe struct {
+	name   string
+	exact  bool
+	svcCat uint8
+}
+
 func writeCategories(in Input, fo *FiltersOutput, services []Service) (TableRef, error) {
 	byFilter := map[string][]ModeTable{}
 	for _, m := range fo.Tables {
 		byFilter[m.Key.Filter()] = append(byFilter[m.Key.Filter()], m)
 	}
 	var inputs []gtable.CategoryInput
+	// filterProbes are the first keys of each filter table taken as input: each must carry some filter bit in the merged table.
+	var filterProbes [][]uint64
 	for _, id := range sortedKeys(byFilter) {
 		meta, ok := in.Filters[id]
 		if !ok || !meta.Native || meta.WireID == 0 || meta.WireID > 20 {
@@ -415,9 +458,17 @@ func writeCategories(in Input, fo *FiltersOutput, services []Service) (TableRef,
 		}
 		// The bit of filter n is 1<<(n-1): the lowest filter id wins a name that several filters hold (SC 9.5 level 4).
 		inputs = append(inputs, gtable.CategoryInput{Filter: t, Mask: 1 << (meta.WireID - 1)})
+		var ks []uint64
+		for i := 0; i < min(t.Count(), probeNames); i++ {
+			if k, ok := t.KeyAt(i); ok {
+				ks = append(ks, k)
+			}
+		}
+		filterProbes = append(filterProbes, ks)
 	}
 	perCat := map[uint8][]uint64{}
 	deep := map[uint8]int{}
+	var svcProbes []catalogProbe
 	for _, s := range services {
 		wc, ok := check.CategoryWire(s.Category)
 		if !ok {
@@ -427,6 +478,9 @@ func writeCategories(in Input, fo *FiltersOutput, services []Service) (TableRef,
 			c := uint8(wc)
 			perCat[c] = append(perCat[c], nameKey(d.Pattern, d.Kind == check.KindFull, in.Key))
 			deep[c] = max(deep[c], check.LabelCount(d.Pattern))
+			if len(svcProbes) < probeNames {
+				svcProbes = append(svcProbes, catalogProbe{name: d.Pattern, exact: d.Kind == check.KindFull, svcCat: c})
+			}
 		}
 	}
 	for c := uint8(101); c <= 112; c++ {
@@ -437,12 +491,16 @@ func writeCategories(in Input, fo *FiltersOutput, services []Service) (TableRef,
 		slices.Sort(k)
 		inputs = append(inputs, gtable.CategoryInput{Keys: slices.Compact(k), MaxLabels: deep[c], SvcCat: c})
 	}
+	var key [16]byte
+	if err := keyArray(&key, in.Key); err != nil {
+		return TableRef{}, err
+	}
 	w, err := in.Store.Create()
 	if err != nil {
 		return TableRef{}, err
 	}
 	defer w.Abort()
-	if err := gtable.WriteCategories(w, in.Version, in.Key, inputs); err != nil {
+	if err := gtable.WriteCategories(w, in.Version, key, inputs); err != nil {
 		return TableRef{}, fmt.Errorf("category table: %w", err)
 	}
 	h, size, err := w.Commit()
@@ -455,21 +513,41 @@ func writeCategories(in Input, fo *FiltersOutput, services []Service) (TableRef,
 	}
 	t, err := gtable.Open(data)
 	if err != nil {
-		return TableRef{}, fmt.Errorf("the category table does not open: %w", err)
+		return TableRef{Hash: h, Size: size}, probeFailed("the category table does not open: %v", err)
 	}
-	return TableRef{Hash: h, Size: size, Entries: t.Count()}, nil
+	ref := TableRef{Hash: h, Size: size, Entries: t.Count()}
+	// 6.4 item 4: the merged file answers with the category of a service domain, a filter bit for a name of a filter, and nothing
+	// for a name no list holds.
+	for _, p := range svcProbes {
+		if _, svc, ok := t.Category(nameKey(p.name, p.exact, in.Key)); !ok || svc != p.svcCat {
+			return ref, probeFailed("the category table does not give %s the category %d", p.name, p.svcCat)
+		}
+	}
+	for _, ks := range filterProbes {
+		for _, k := range ks {
+			if mask, _, ok := t.Category(k); !ok || mask == 0 {
+				return ref, probeFailed("the category table lacks a name of a native filter")
+			}
+		}
+	}
+	if t.Count() > 0 {
+		if err := probeAbsent(in.Key, func(k uint64) bool { _, _, ok := t.Category(k); return ok }); err != nil {
+			return ref, err
+		}
+	}
+	return ref, nil
 }
 
 // CatalogRef is the reference of the version for the hub (4): its tables by hash and its rewrites, with the key. The locations and
 // the system names version are the hub's.
 func (o *Output) CatalogRef(modeWire map[source.ModeKey]uint32) (*policyv1.CatalogRef, error) {
-	ref := &policyv1.CatalogRef{CatalogVersion: o.Version, Key: o.Key[:]}
+	ref := &policyv1.CatalogRef{CatalogVersion: o.Version, Key: o.Key}
 	for _, m := range o.Filters {
 		id, ok := modeWire[m.Key]
 		if !ok {
 			return nil, fmt.Errorf("mode %s has no wire id", m.Key)
 		}
-		ref.Tables = append(ref.Tables, &policyv1.TableRef{WireId: id, Kind: policyv1.TableKind_TABLE_KIND_FILTER, Hash: m.Hash[:], Size: uint64(m.Size)})
+		ref.Tables = append(ref.Tables, &policyv1.TableRef{WireId: id, Kind: policyv1.TableKind_TABLE_KIND_FILTER, Hash: m.Hash, Size: uint64(m.Size)})
 	}
 	for _, t := range []struct {
 		kind policyv1.TableKind
@@ -478,7 +556,7 @@ func (o *Output) CatalogRef(modeWire map[source.ModeKey]uint32) (*policyv1.Catal
 		{policyv1.TableKind_TABLE_KIND_SERVICE, o.Service}, {policyv1.TableKind_TABLE_KIND_CATEGORY, o.Category},
 		{policyv1.TableKind_TABLE_KIND_NO_REDIRECT, o.NoRedir},
 	} {
-		ref.Tables = append(ref.Tables, &policyv1.TableRef{Kind: t.kind, Hash: t.ref.Hash[:], Size: uint64(t.ref.Size)})
+		ref.Tables = append(ref.Tables, &policyv1.TableRef{Kind: t.kind, Hash: t.ref.Hash, Size: uint64(t.ref.Size)})
 	}
 	for _, r := range o.Rewrites {
 		n, err := names.ParseUser(r.Name)

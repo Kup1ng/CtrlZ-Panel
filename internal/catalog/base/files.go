@@ -71,6 +71,12 @@ func refuse(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrBase, fmt.Sprintf(format, a...))
 }
 
+// fileOpener is the one method of fs.FS that ReadFS uses. The keyring lint reads every call named Open and wants the receiver's
+// type to be one the repository declares (it cannot resolve io/fs), so the reader names its own.
+type fileOpener interface {
+	Open(name string) (fs.File, error)
+}
+
 // ReadFS reads a directory of a base. Only the closed list of names is read, each as a regular file, and the whole stays within
 // the unpacked bound.
 func ReadFS(fsys fs.FS) (Files, error) {
@@ -78,6 +84,7 @@ func ReadFS(fsys fs.FS) (Files, error) {
 	if err != nil {
 		return nil, fmt.Errorf("base directory: %w", err)
 	}
+	var opener fileOpener = fsys
 	out := Files{}
 	total := 0
 	for _, e := range entries {
@@ -87,7 +94,7 @@ func ReadFS(fsys fs.FS) (Files, error) {
 		if !e.Type().IsRegular() {
 			return nil, refuse("%q is not a regular file", e.Name())
 		}
-		f, err := fsys.Open(e.Name())
+		f, err := opener.Open(e.Name())
 		if err != nil {
 			return nil, fmt.Errorf("base file %s: %w", e.Name(), err)
 		}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -23,15 +24,21 @@ import (
 const probeNames = 100
 
 // Alert is an event of 6.6 that the build raises; the importer turns it into an `alerts` row.
+//
+// An alert is keyed by its filter and carries a count, never a name (6.6: its params are closed values). A hostile list that
+// repeats a sentinel host a million times is one alert with a count, so the report stays the size of the registry and not of the
+// input; the names that were dropped are in the drops of the mode, at most 20 each.
 type Alert struct {
 	Kind   string `json:"kind"`
-	Detail string `json:"detail"`
+	Filter string `json:"filter"`
+	Count  int    `json:"count"`
 }
 
 // ModeTable is the table of one filter mode.
 type ModeTable struct {
-	Key     source.ModeKey
-	Hash    [32]byte
+	Key source.ModeKey
+	// Hash is the 32-byte SHA-256 of the file. It is a slice because the by-value lint keeps arrays out of signatures.
+	Hash    []byte
 	Size    int64
 	Entries int
 }
@@ -59,8 +66,9 @@ type FilterInput struct {
 	Store TableStore
 	// Version and Key are those of the whole catalogue version: every table carries them (SC 2.3).
 	Version uint64
-	Key     [16]byte
-	Now     time.Time
+	// Key is 16 bytes; a slice so that no frame holds them as an array (the by-value lint).
+	Key []byte
+	Now time.Time
 
 	Protected *check.Set
 	Common    *check.Set
@@ -89,6 +97,13 @@ type probe struct {
 // with WriteKeys, so what the build holds for a mode is eight bytes an entry.
 func BuildFilters(ctx context.Context, in FilterInput) (*FiltersOutput, error) {
 	out := &FiltersOutput{Report: map[source.ModeKey]*ModeReport{}, Found: map[string]bool{}}
+	if len(in.Key) != 16 {
+		return nil, errors.New("the key of a version is 16 bytes")
+	}
+	// The hash functions of shared/ take the key as an array; a local one is no argument of a frame of ours.
+	var key [16]byte
+	copy(key[:], in.Key)
+	sentinelAlerts := map[string]int{}
 	sentinelHosts := check.NewSet()
 	for _, sn := range in.Sentinels {
 		if check.IsCanonical(sn.Host) {
@@ -129,7 +144,7 @@ func BuildFilters(ctx context.Context, in FilterInput) (*FiltersOutput, error) {
 				rep.Before++
 				rep.PerSource[id]++
 				name := e.Name.String()
-				if why := dropOf(filter, name, e.Exact, src, in, sentinelHosts, out, m.Key); why != "" {
+				if why := dropOf(filter, name, e.Exact, src, in, sentinelHosts, sentinelAlerts); why != "" {
 					rep.Drops.add(why, name, check.MaxSamples)
 					if why == "ir" {
 						rep.IR++
@@ -139,7 +154,7 @@ func BuildFilters(ctx context.Context, in FilterInput) (*FiltersOutput, error) {
 				if mode == check.ModeLastMonth && in.Watch.Has(name) && len(rep.Registered) < check.MaxSamples {
 					rep.Registered = append(rep.Registered, name)
 				}
-				h := e.Key(&in.Key)
+				h := e.Key(&key)
 				keys = append(keys, h)
 				if l := e.Name.Labels(); l > maxLabels {
 					maxLabels = l
@@ -167,15 +182,24 @@ func BuildFilters(ctx context.Context, in FilterInput) (*FiltersOutput, error) {
 		}
 		out.Tables = append(out.Tables, ModeTable{Key: m.Key, Hash: hash, Size: size, Entries: len(keys)})
 		if err := probeTable(in.Store, hash, in.Key, samples); err != nil {
-			return nil, fmt.Errorf("%s: %w", m.Key, err)
+			var pf *probeFailure
+			if !errors.As(err, &pf) {
+				return nil, fmt.Errorf("%s: %w", m.Key, err)
+			}
+			out.Refused = append(out.Refused, fmt.Sprintf("%s: %v", m.Key, pf))
 		}
+	}
+	for _, f := range sortedKeys(sentinelAlerts) {
+		out.Alerts = append(out.Alerts, Alert{Kind: "catalog_sentinel", Filter: f, Count: sentinelAlerts[f]})
 	}
 	return out, nil
 }
 
 // dropOf is the rules of 6.4 item 1 for one entry of a source. The order is the order of the report's names: the first rule that
 // applies is the one counted.
-func dropOf(filter, name string, exact bool, src source.Source, in FilterInput, sentinels *check.Set, out *FiltersOutput, mode source.ModeKey) string {
+//
+// A sentinel hit is counted in alerts by filter.
+func dropOf(filter, name string, exact bool, src source.Source, in FilterInput, sentinels *check.Set, alerts map[string]int) string {
 	if filter == "new-domains" && check.DropIR(name) {
 		return "ir"
 	}
@@ -196,7 +220,7 @@ func dropOf(filter, name string, exact bool, src source.Source, in FilterInput, 
 	if sentinels.Len() > 0 && (exact && sentinels.Has(name) || !exact && sentinels.HasBelow(name)) {
 		for _, sn := range in.Sentinels {
 			if matchesHost(name, exact, sn.Host) && !slices.Contains(sn.Filters, filter) {
-				out.Alerts = append(out.Alerts, Alert{Kind: "catalog_sentinel", Detail: fmt.Sprintf("%s: %s would match %s", mode, name, sn.Host)})
+				alerts[filter]++
 				return "sentinel"
 			}
 		}
@@ -228,6 +252,13 @@ func closeAll(c []io.Closer) {
 func openSource(ctx context.Context, in FilterInput, src source.Source) (*openedSource, bool, error) {
 	switch {
 	case src.Cut != nil && src.Cut.File != "":
+		// The accepted revision of the cut says whether the source is on (5.5: a source that is off gives nothing, its modes are
+		// built from their other sources). Only then is the file of the base read: the base is what the services bundle carried.
+		files, found, err := in.Revs.Files(ctx, src.ID)
+		closeReaders(files)
+		if err != nil || !found {
+			return nil, false, err
+		}
 		b, ok := in.Base.Files[src.Cut.File]
 		if !ok {
 			return nil, false, nil
@@ -293,56 +324,75 @@ func toClosers(f []io.ReadCloser) []io.Closer {
 }
 
 // writeKeyTable writes a table of kind 1 or 4 from sorted keys through the store.
-func writeKeyTable(st TableStore, kind gtable.Kind, version uint64, key [16]byte, maxLabels int, keys []uint64) ([32]byte, int64, error) {
+func writeKeyTable(st TableStore, kind gtable.Kind, version uint64, key []byte, maxLabels int, keys []uint64) ([]byte, int64, error) {
+	var k [16]byte
+	if copy(k[:], key) != 16 {
+		return nil, 0, errors.New("the key of a version is 16 bytes")
+	}
 	w, err := st.Create()
 	if err != nil {
-		return [32]byte{}, 0, err
+		return nil, 0, err
 	}
 	defer w.Abort()
-	if err := gtable.WriteKeys(w, kind, version, key, maxLabels, keys); err != nil {
-		return [32]byte{}, 0, err
+	if err := gtable.WriteKeys(w, kind, version, k, maxLabels, keys); err != nil {
+		return nil, 0, err
 	}
 	return w.Commit()
 }
 
 // probeTable opens a written table the way a node does and asks it for names it must hold and names it must not (6.4 item 4). A
 // table that answers wrongly is a build that wrote something the node would read differently from what the build meant.
-func probeTable(st TableStore, hash [32]byte, key [16]byte, held []probe) error {
+func probeTable(st TableStore, hash []byte, key []byte, held []probe) error {
 	data, err := st.Open(hash)
 	if err != nil {
 		return err
 	}
 	t, err := gtable.Open(data)
 	if err != nil {
-		return fmt.Errorf("the table does not open: %w", err)
+		return probeFailed("the table does not open: %v", err)
 	}
 	for _, p := range held {
 		if !t.Contains(nameKey(p.name, p.exact, key)) {
-			return fmt.Errorf("the table lacks %s", p.name)
+			return probeFailed("the table lacks %s", p.name)
 		}
 	}
 	if t.Count() == 0 {
 		return nil
 	}
+	return probeAbsent(key, func(k uint64) bool { return t.Contains(k) })
+}
+
+// probeFailure is a table that opened and answered wrongly. It is a refusal of the release (6.4: a build whose file a node would
+// read differently), not an error of the build, so the importer still gets the report to store with the failed version.
+type probeFailure struct{ msg string }
+
+func (e *probeFailure) Error() string { return e.msg }
+
+func probeFailed(format string, a ...any) error { return &probeFailure{msg: fmt.Sprintf(format, a...)} }
+
+// probeAbsent asks a table for probeNames random names that no list holds, in both forms, and fails when it knows one.
+func probeAbsent(key []byte, has func(uint64) bool) error {
 	for i := 0; i < probeNames; i++ {
 		var b [12]byte
 		if _, err := rand.Read(b[:]); err != nil {
 			return err
 		}
 		n := "probe-" + hex.EncodeToString(b[:]) + ".invalid"
-		if t.Contains(nameKey(n, false, key)) || t.Contains(nameKey(n, true, key)) {
-			return fmt.Errorf("the table holds a name no list has")
+		if has(nameKey(n, false, key)) || has(nameKey(n, true, key)) {
+			return probeFailed("the table holds a name no list has")
 		}
 	}
 	return nil
 }
 
-func nameKey(name string, exact bool, key [16]byte) uint64 {
+func nameKey(name string, exact bool, key []byte) uint64 {
 	n, err := names.ParseUser(name)
 	if err != nil {
 		return 0
 	}
-	h := names.Hash64(key, n.Wire())
+	var k [16]byte
+	copy(k[:], key)
+	h := names.Hash64(k, n.Wire())
 	if exact {
 		return names.ExactKey(h)
 	}

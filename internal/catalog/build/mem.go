@@ -54,7 +54,11 @@ type memWriter struct {
 func (m *MemTables) Create() (TableWriter, error) { return &memWriter{st: m}, nil }
 
 // Open implements TableStore.
-func (m *MemTables) Open(h [32]byte) ([]byte, error) {
+func (m *MemTables) Open(hash []byte) ([]byte, error) {
+	var h [32]byte
+	if copy(h[:], hash) != 32 || len(hash) != 32 { // a short hash must not pad to a zero table name
+		return nil, errors.New("a table hash is 32 bytes")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	b, ok := m.Tables[h]
@@ -66,7 +70,7 @@ func (m *MemTables) Open(h [32]byte) ([]byte, error) {
 
 func (w *memWriter) Write(p []byte) (int, error) { return w.buf.Write(p) }
 
-func (w *memWriter) Commit() ([32]byte, int64, error) {
+func (w *memWriter) Commit() ([]byte, int64, error) {
 	b := append([]byte(nil), w.buf.Bytes()...)
 	h := sha256.Sum256(b)
 	w.st.mu.Lock()
@@ -75,7 +79,7 @@ func (w *memWriter) Commit() ([32]byte, int64, error) {
 		w.st.Tables = map[[32]byte][]byte{}
 	}
 	w.st.Tables[h] = b
-	return h, int64(len(b)), nil
+	return h[:], int64(len(b)), nil
 }
 
 func (w *memWriter) Abort() { w.buf.Reset() }

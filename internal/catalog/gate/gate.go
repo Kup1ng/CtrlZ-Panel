@@ -50,8 +50,11 @@ type Report struct {
 	Coverage check.Coverage
 	// Share is the part of the held-out sample the built list covers, -1 when S9 did not run.
 	Share float64
-	// Skipped names the lines that had nothing to read and were left out.
+	// Skipped names the lines that had nothing to read and were left out; --require-all turns each into a failure.
 	Skipped []string
+	// LeftOut names the lines this run cannot compute at all: S8 needs the accepted revisions of a panel, and 8.7 says it is left
+	// out offline. They are not skipped, so --require-all does not fail on them.
+	LeftOut []string
 	Counts  struct{ Services, NeverProxied, Protected, Denylist int }
 }
 
@@ -110,8 +113,20 @@ func Run(in Input) Report {
 	for _, s := range in.Base.Services {
 		services = append(services, s.Check())
 	}
+	// A sentinel that names a filter the registry lacks would drop that filter's entries for the host with an alert (6.4 item 1),
+	// so the registry's ids are what Judge checks the names against.
+	var filters []string
+	if in.Registry != nil {
+		seen := map[string]bool{}
+		for _, m := range in.Registry.Modes() {
+			if f := m.Key.Filter(); !seen[f] {
+				seen[f] = true
+				filters = append(filters, f)
+			}
+		}
+	}
 	j := base.Judge(base.JudgeInput{
-		Base: in.Base, History: hist, Now: in.Now, Lab: in.Lab, Brands: brandSlugs(services, in.BrandNames),
+		Base: in.Base, History: hist, Now: in.Now, Lab: in.Lab, Brands: brandSlugs(services, in.BrandNames), Filters: filters,
 	})
 	rep := Report{Lines: append([]check.Result(nil), j.Lines...), Share: -1}
 
@@ -132,10 +147,23 @@ func Run(in Input) Report {
 	if in.Registry != nil && in.Status != nil {
 		rep.Lines = append(rep.Lines, check.S8(in.Registry, in.Status))
 	} else {
-		rep.Skipped = append(rep.Skipped, "S8")
+		rep.LeftOut = append(rep.LeftOut, "S8")
 	}
 	if len(in.Sample) > 0 {
-		s9, share := check.S9(check.S9Input{Sample: in.Sample, NoRedirect: nr, Before: in.Before, Foreign: check.NewSet(in.Foreign...), Rows: rows})
+		before := in.Before
+		if before < 0 && in.Previous != nil {
+			// S9 holds the new list to the share the list it replaces covered (8.7); the previous base is judged as it was built.
+			pj := base.Judge(base.JudgeInput{Base: in.Previous, Now: in.Now, Lab: true})
+			pnr := check.NewNoRedirect(pj.Rows)
+			covered := 0
+			for _, n := range in.Sample {
+				if pnr.Covers(n) {
+					covered++
+				}
+			}
+			before = float64(covered) / float64(len(in.Sample))
+		}
+		s9, share := check.S9(check.S9Input{Sample: in.Sample, NoRedirect: nr, Before: before, Foreign: check.NewSet(in.Foreign...), Rows: rows})
 		rep.Lines = append(rep.Lines, s9)
 		rep.Share = share
 	} else {
@@ -192,6 +220,9 @@ func (r Report) Text() string {
 	}
 	for _, s := range r.Skipped {
 		fmt.Fprintf(&b, "%-8s skipped (nothing to read)\n", s)
+	}
+	for _, s := range r.LeftOut {
+		fmt.Fprintf(&b, "%-8s left out offline (it reads the accepted revisions of a panel)\n", s)
 	}
 	if r.Share >= 0 {
 		fmt.Fprintf(&b, "held-out sample covered: %.1f%%\n", r.Share*100)

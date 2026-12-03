@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -383,9 +384,13 @@ func TestFiltersDropByTheRulesOfSection64(t *testing.T) {
 		"nocoin": {Files: [][]byte{gz(t, strings.Join([]string{
 			"0.0.0.0 coinhive.com", "0.0.0.0 mining.example", "0.0.0.0 co.uk", "0.0.0.0 www.bank.example", "0.0.0.0 google.com",
 			"0.0.0.0 apple.com", "0.0.0.0 localhost"}, "\n"))}},
-		"hagezi-nrd": {Modified: now.Add(-24 * time.Hour), Files: [][]byte{nrd(t, "a.example", "b.ir"), nrd(t, "c.example"), nrd(t, "d.example"), nrd(t, "e.example")}},
+		// An own cut has an accepted revision when it is on; its bytes are the base file, which the build reads.
+		"own/clickbait": {Files: [][]byte{gz(t, "")}},
+		"hagezi-nrd":    {Modified: now.Add(-24 * time.Hour), Files: [][]byte{nrd(t, "a.example", "b.ir"), nrd(t, "c.example"), nrd(t, "d.example"), nrd(t, "e.example")}},
 	}}
-	key := [16]byte{1, 2, 3}
+	key := []byte{1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	var karr [16]byte
+	copy(karr[:], key)
 	out, err := BuildFilters(context.Background(), FilterInput{Reg: reg, Revs: revs, Base: b, Store: st, Version: 7, Key: key, Now: now,
 		Protected: l.Protected, Common: common, Sentinels: b.Sentinels, Watch: check.NewSet("c.example")})
 	if err != nil {
@@ -423,11 +428,11 @@ func TestFiltersDropByTheRulesOfSection64(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if tab.Count() != 2 || tab.CatalogVersion() != 7 || tab.Key() != key {
+		if tab.Count() != 2 || tab.CatalogVersion() != 7 || tab.Key() != karr {
 			t.Errorf("table: count %d version %d", tab.Count(), tab.CatalogVersion())
 		}
 		n, _ := names.ParseUser("coinhive.com")
-		if !tab.Contains(names.ExactKey(names.Hash64(key, n.Wire()))) {
+		if !tab.Contains(names.ExactKey(names.Hash64(karr, n.Wire()))) {
 			t.Error("an exact entry is not in the table under its exact key")
 		}
 	}
@@ -440,7 +445,7 @@ func TestNewDomainsIsEmptiedByItsRetention(t *testing.T) {
 	revs := &MemRevisions{Sources: map[string]MemSource{
 		"hagezi-nrd": {Modified: now.Add(-20 * 24 * time.Hour), Files: [][]byte{nrd(t, "a.example"), nrd(t, "c.example"), nrd(t), nrd(t)}},
 	}}
-	out, err := BuildFilters(context.Background(), FilterInput{Reg: reg, Revs: revs, Base: b, Store: &MemTables{}, Version: 1, Key: [16]byte{9},
+	out, err := BuildFilters(context.Background(), FilterInput{Reg: reg, Revs: revs, Base: b, Store: &MemTables{}, Version: 1, Key: []byte{9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
 		Now: now, Protected: l.Protected})
 	if err != nil {
 		t.Fatal(err)
@@ -484,7 +489,7 @@ func runInput(t *testing.T) fixtureRun {
 	}
 	st := &MemTables{}
 	return fixtureRun{st: st, in: Input{
-		Version: 42, Key: [16]byte{7, 7, 7}, Now: now, Lab: true, Reg: reg, Base: b, Store: st, ModeWire: modeWire, Filters: filters,
+		Version: 42, Key: []byte{7, 7, 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, Now: now, Lab: true, Reg: reg, Base: b, Store: st, ModeWire: modeWire, Filters: filters,
 		Revs: &MemRevisions{Sources: map[string]MemSource{
 			"nocoin":              {Files: [][]byte{gz(t, "0.0.0.0 coinhive.com\n0.0.0.0 mining.example\n")}},
 			"geosite":             {Files: [][]byte{exp}},
@@ -507,8 +512,9 @@ func TestRunBuildsAVersionANodeCanRead(t *testing.T) {
 	if ref.CatalogVersion != 42 || len(ref.Tables) != len(r.in.Reg.Modes())+3 || len(ref.Rewrites) != 2 {
 		t.Errorf("catalog ref: version %d tables %d rewrites %d", ref.CatalogVersion, len(ref.Tables), len(ref.Rewrites))
 	}
-	key := r.in.Key
-	open := func(h [32]byte) *gtable.Table {
+	var key [16]byte
+	copy(key[:], r.in.Key)
+	open := func(h []byte) *gtable.Table {
 		data, _ := r.st.Open(h)
 		tab, err := gtable.Open(data)
 		if err != nil {
@@ -562,7 +568,7 @@ func TestTheSameInputsGiveTheSameBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Service != b.Service || a.Category != b.Category || a.NoRedir != b.NoRedir || !slices.Equal(a.Filters, b.Filters) {
+	if !reflect.DeepEqual(a.Service, b.Service) || !reflect.DeepEqual(a.Category, b.Category) || !reflect.DeepEqual(a.NoRedir, b.NoRedir) || !reflect.DeepEqual(a.Filters, b.Filters) {
 		t.Fatal("two builds of one input differ: the compiler's hashes would move without a change")
 	}
 }
@@ -618,3 +624,140 @@ func nrd(t *testing.T, names ...string) []byte {
 }
 
 func specOf(src source.Source) parse.Spec { return parse.SpecFor(src) }
+
+// A held service keeps its previous rows. When another service now owns one of them (it holds fewer rules), the kept row goes: a
+// pattern with two owners fails S3 and every later build would be refused (S2-r1-1).
+func TestAHeldServiceDoesNotKeepARowAnotherServiceNowOwns(t *testing.T) {
+	b := parsedBase(t,
+		svcJSON("held", 10, "tools", false, []string{"h"}, "held.example"),
+		svcJSON("other", 11, "tools", false, []string{"u"}, "other.example"))
+	ex := exportOf(t, map[string][]string{
+		"google": {}, "gmail": {}, "youtube": {},
+		"h": append(bigList("g", 20), "domain:shared.example.net"),
+		"u": {"domain:shared.example.net"},
+	}, "google", "gmail", "youtube", "h", "u")
+	in := serviceInput(b, ex)
+	in.Previous = map[string][]ImportRow{"held": {{check.KindDomain, "shared.example.net"}, {check.KindDomain, "g0.example.net"}, {check.KindDomain, "g1.example.net"},
+		{check.KindDomain, "g2.example.net"}, {check.KindDomain, "g3.example.net"}}}
+	out := BuildServices(in)
+	if len(out.Report.Held) != 1 || out.Report.Held[0].Slug != "held" {
+		t.Fatalf("held = %+v, want the one service that grows", out.Report.Held)
+	}
+	if !slices.Contains(domainsOf(out, "other"), "shared.example.net") {
+		t.Errorf("the service with fewer rules lost the pattern: %v", domainsOf(out, "other"))
+	}
+	if slices.Contains(domainsOf(out, "held"), "shared.example.net") {
+		t.Errorf("the held service kept a row another service owns: %v", domainsOf(out, "held"))
+	}
+	if got := len(domainsOf(out, "held")); got != 1+4 {
+		t.Errorf("the held service has %d domains, want its own and the 4 previous rows it still owns", got)
+	}
+	seen := map[string]string{}
+	for _, s := range out.Services {
+		for _, d := range s.Domains {
+			if o, ok := seen[d.Pattern]; ok {
+				t.Errorf("%s is the domain of %s and of %s", d.Pattern, o, s.Slug)
+			}
+			seen[d.Pattern] = s.Slug
+		}
+	}
+}
+
+// An admin's domain of one service is a pattern it owns: another service's import row at or under it is dropped, not left to make
+// two owners (S2-r1-2).
+func TestAnImportRowOfAnAdminDomainOfAnotherServiceIsDropped(t *testing.T) {
+	b := parsedBase(t, svcJSON("x", 10, "tools", false, []string{"x"}, "x.example"))
+	ex := exportOf(t, map[string][]string{
+		"google": {}, "gmail": {}, "youtube": {},
+		"x": {"domain:foo.example.net", "domain:sub.foo.example.net", "domain:fine.example.net"},
+	}, "google", "gmail", "youtube", "x")
+	in := serviceInput(b, ex)
+	in.Over = Overrides{DomainAdd: map[string][]check.Domain{"gmail": {{Pattern: "foo.example.net", Kind: check.KindDomain}}}}
+	out := BuildServices(in)
+	if got, want := domainsOf(out, "x"), []string{"fine.example.net", "x.example"}; !slices.Equal(got, want) {
+		t.Errorf("x = %v, want %v", got, want)
+	}
+	if !slices.Contains(domainsOf(out, "gmail"), "foo.example.net") {
+		t.Error("the admin's domain is missing")
+	}
+	if out.Report.Drops.Total("other_base") != 2 {
+		t.Errorf("drops = %v", out.Report.Drops)
+	}
+	// A domain the admin removed is nobody's, so another service may import it.
+	in.Over.DomainRemove = map[string][]string{"gmail": {"foo.example.net"}}
+	if got := domainsOf(BuildServices(in), "x"); !slices.Contains(got, "foo.example.net") {
+		t.Errorf("a removed admin domain still blocks the import: %v", got)
+	}
+}
+
+// 6.6: an alert names a filter and counts; a list that repeats a sentinel host a million times is one alert (S2-r1-5).
+func TestSentinelAlertsAreCountedPerFilterAndNameNoDomain(t *testing.T) {
+	reg, _ := source.Load()
+	b := parsedBase(t)
+	l := ApplyOverrides(b, Overrides{})
+	lines := strings.Repeat("0.0.0.0 google.com\n", 500)
+	revs := &MemRevisions{Sources: map[string]MemSource{"nocoin": {Files: [][]byte{gz(t, lines+"0.0.0.0 mining.example\n")}}}}
+	out, err := BuildFilters(context.Background(), FilterInput{Reg: reg, Revs: revs, Base: b, Store: &MemTables{}, Version: 1,
+		Key: make([]byte, 16), Now: now, Protected: l.Protected, Sentinels: b.Sentinels})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Alerts) != 1 || out.Alerts[0] != (Alert{Kind: "catalog_sentinel", Filter: "crypto", Count: 500}) {
+		t.Errorf("alerts = %+v, want one for the filter with the count", out.Alerts)
+	}
+}
+
+// 5.5: a source that is off gives nothing, and that holds for the own files too (S2-r1-6).
+func TestAnOwnCutThatIsOffGivesNothing(t *testing.T) {
+	reg, _ := source.Load()
+	b := parsedBase(t)
+	l := ApplyOverrides(b, Overrides{})
+	build := func(revs *MemRevisions) *FiltersOutput {
+		out, err := BuildFilters(context.Background(), FilterInput{Reg: reg, Revs: revs, Base: b, Store: &MemTables{}, Version: 1,
+			Key: make([]byte, 16), Now: now, Protected: l.Protected})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	on := build(&MemRevisions{Sources: map[string]MemSource{"own/drugs": {Files: [][]byte{gz(t, "")}}}})
+	if on.Report["drugs/standard"] == nil || on.Report["drugs/standard"].After != 1 || !on.Found["own/drugs"] {
+		t.Fatalf("with the cut on: %+v", on.Report["drugs/standard"])
+	}
+	off := build(&MemRevisions{})
+	if off.Found["own/drugs"] || off.Report["drugs/standard"].After != 0 {
+		t.Errorf("a switched-off own cut was built: %+v found %v", off.Report["drugs/standard"], off.Found["own/drugs"])
+	}
+}
+
+// wrongCategories is a store that hands back, for the category table, another valid table: one that knows a single made-up key.
+type wrongCategories struct{ *MemTables }
+
+func (w *wrongCategories) Open(h []byte) ([]byte, error) {
+	data, err := w.MemTables.Open(h)
+	if err != nil {
+		return nil, err
+	}
+	if tab, err := gtable.Open(data); err != nil || tab.Kind() != gtable.KindCategory {
+		return data, nil
+	}
+	var buf bytes.Buffer
+	if err := gtable.WriteCategories(&buf, 42, [16]byte{1}, []gtable.CategoryInput{{Keys: []uint64{2}, MaxLabels: 1, SvcCat: 101}}); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// 6.4 item 4: a table that opens and answers wrongly refuses the release, and Run still returns the report with it (S2-r1-8).
+func TestAWrongCategoryTableRefusesTheReleaseWithTheReport(t *testing.T) {
+	r := runInput(t)
+	r.in.Store = &wrongCategories{MemTables: r.st}
+	out, err := Run(context.Background(), r.in)
+	var re *RefusedError
+	if !errors.As(err, &re) || out == nil || len(out.Report.Lines) == 0 {
+		t.Fatalf("err = %v, out = %v: a wrong table must refuse with the report", err, out != nil)
+	}
+	if !strings.Contains(re.Error(), "category table") {
+		t.Errorf("the refusal does not name the table: %v", re)
+	}
+}

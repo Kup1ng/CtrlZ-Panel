@@ -131,3 +131,51 @@ func TestUsageAndReadErrorsExitTwo(t *testing.T) {
 		}
 	}
 }
+
+// scripts/service-gate always passes --require-all, and 8.7 leaves S8 out offline, so a complete input must exit 0 with it (S2-r1-4).
+func TestACompleteInputPassesRequireAllWithoutS8(t *testing.T) {
+	code, out, errOut := run(t, tree(nil), append(full, "--require-all")...)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s\n%s", code, out, errOut)
+	}
+	if !strings.Contains(out, "S8       left out offline") || strings.Contains(out, "S8       FAIL") {
+		t.Errorf("S8 is reported as left out, not as a failure:\n%s", out)
+	}
+}
+
+// The new list must cover the sample at least as well as the one it replaces (S9, 8.7), which needs the previous base's share (S2-r1-10).
+func TestAListThatCoversLessThanThePreviousOneFailsS9(t *testing.T) {
+	sample := "a.example\nb.example\nc.example\nd.example\ne.example\nf.example\ng.example\nh.example\ni.example\nj.example\n"
+	rows := func(n int) string {
+		var b strings.Builder
+		for _, c := range "abcdefghij"[:n] {
+			b.WriteString("domain " + string(c) + ".example\n")
+		}
+		return b.String()
+	}
+	m := tree(func(m fstest.MapFS) {
+		m["eval/held-out.txt"] = &fstest.MapFile{Data: []byte(sample)}
+		m["base/no-redirect.txt"] = &fstest.MapFile{Data: []byte(rows(8))}
+		m["prev/services.json"] = &fstest.MapFile{Data: []byte(services)}
+		m["prev/protected.txt"] = &fstest.MapFile{Data: []byte("shaparak.ir\n")}
+		m["prev/no-redirect.txt"] = &fstest.MapFile{Data: []byte(rows(10))}
+	})
+	if code, out, _ := run(t, m, full...); code != 0 {
+		t.Fatalf("80%% of the sample is over the floor, exit %d\n%s", code, out)
+	}
+	code, out, _ := run(t, m, append(full, "--previous", "prev")...)
+	if code != 1 || !strings.Contains(out, "was 100.0%") {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}
+
+// A sentinel that names a filter the registry lacks would drop that filter's entries with an alert at every build (S2-r1-10).
+func TestASentinelThatNamesAnUnknownFilterFails(t *testing.T) {
+	m := tree(func(m fstest.MapFS) {
+		m["base/sentinels.yaml"] = &fstest.MapFile{Data: []byte("sentinels:\n  - host: google.com\n    filters: [ads-trackerz]\n")}
+	})
+	code, out, _ := run(t, m, full...)
+	if code != 1 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+}

@@ -236,6 +236,10 @@ func TestEachLineFailsAlone(t *testing.T) {
 		{"base", true, func(f Files) {
 			f[FileServices] = bytes.ReplaceAll(f[FileServices], []byte(`"date":"2026-11-20"`), []byte(`"date":"2026-01-01"`))
 		}},
+		// An answer with no date has no age, so the 90-day rule of 8.1 cannot hold for it (S2-r1-7).
+		{"base", true, func(f Files) {
+			f[FileServices] = bytes.ReplaceAll(f[FileServices], []byte(`"state":"alive","date":"2026-11-20"`), []byte(`"state":"alive"`))
+		}},
 	}
 	for _, c := range cases {
 		f := fixture()

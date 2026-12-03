@@ -256,6 +256,10 @@ func shape(in JudgeInput) check.Result {
 				add("%s: %s has the state %q", s.Slug, d.Pattern, d.Checked.State)
 			}
 			if d.Checked.Date == "" {
+				// An answer of alive or dead with no date has no age, so the 90-day rule of 8.1 cannot hold for it.
+				if d.Checked.State == check.StateAlive || d.Checked.State == check.StateDead {
+					add("%s: %s is %s with no date", s.Slug, d.Pattern, d.Checked.State)
+				}
 				continue
 			}
 			day, ok := parseDay(d.Checked.Date)

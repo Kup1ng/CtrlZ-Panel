@@ -14,6 +14,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/base"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/check"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 )
 
 // Env is what the command reads. The caller (internal/app) owns the file system, so this package opens nothing itself and a test
@@ -64,7 +65,11 @@ func Main(args []string, env Env, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "gate: %s: %v\n", what, err)
 		return 2
 	}
-	in := Input{Now: now, Lab: *lab, Before: -1}
+	reg, err := source.Load()
+	if err != nil {
+		return fail("registry", err)
+	}
+	in := Input{Now: now, Lab: *lab, Before: -1, Registry: reg}
 	if in.Base, err = loadBase(env, *baseDir); err != nil {
 		return fail("base", err)
 	}

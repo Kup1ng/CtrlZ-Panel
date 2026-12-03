@@ -34,8 +34,8 @@ type Revisions interface {
 // it to its hash (3.3), so no reader sees half of one.
 type TableWriter interface {
 	io.Writer
-	// Commit ends the file and returns its SHA-256 and size.
-	Commit() (hash [32]byte, size int64, err error)
+	// Commit ends the file and returns its SHA-256 (32 bytes, a slice because of the by-value lint) and size.
+	Commit() (hash []byte, size int64, err error)
 	// Abort drops the file. It is safe after Commit.
 	Abort()
 }
@@ -45,7 +45,7 @@ type TableStore interface {
 	Create() (TableWriter, error)
 	// Open returns the bytes of a committed table. The importer may map the file read-only instead of reading it, which is why
 	// the category merge and the probe of 6.4 item 4 take their input from here and not from memory the build holds.
-	Open(hash [32]byte) ([]byte, error)
+	Open(hash []byte) ([]byte, error)
 }
 
 // Overrides are the admin's overrides as the build applies them (3.2 item 8, 15.1). Each is a row of `catalog_overrides`
