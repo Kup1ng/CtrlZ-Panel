@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubwal"
@@ -145,3 +147,30 @@ var errNoCheckpoint = errors.New("hubingest: no checkpoint")
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func join(elem ...string) string { return filepath.Join(elem...) }
+
+// pruneAttempts drops the attempts of a node's stream that the position has passed: a record before the position is stored or skipped for
+// good, so its count is never read again, and without this the file grows with every panic or killed start for the life of the hub
+// (B2-r3-3). With drop set, every attempt of the node's stream goes (its WAL is gone).
+func (d *cpFile) pruneAttempts(stream string, node string, pos hubwal.Pos, drop bool) {
+	prefix := stream + "/" + node + "/"
+	for k := range d.Attempts {
+		rest, ok := strings.CutPrefix(k, prefix)
+		if !ok {
+			continue
+		}
+		if drop {
+			delete(d.Attempts, k)
+			continue
+		}
+		seg, off, ok := strings.Cut(rest, "/")
+		if !ok {
+			continue
+		}
+		sg, e1 := strconv.ParseUint(seg, 10, 64)
+		of, e2 := strconv.ParseInt(off, 10, 64)
+		if e1 != nil || e2 != nil || sg > pos.Seg || (sg == pos.Seg && of >= pos.Off) {
+			continue
+		}
+		delete(d.Attempts, k)
+	}
+}

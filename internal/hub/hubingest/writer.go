@@ -56,6 +56,17 @@ type streamWriter struct {
 	// cur is the record being judged: a panic in judging counts an attempt against it, so a record that always panics is skipped after
 	// MaxOpeningTry passes as one that kills the opening is, and does not stop the stream for every node (B2-r2-6).
 	cur curRecord
+	// held is the piece this writer has named in the checkpoint and not yet finished. It keeps the piece's charges so they can be taken back
+	// when the piece file is lost and the records are judged again (B2-r3-2). A piece found in the checkpoint at start has none: that case
+	// is a restart, and a charge a lost caps.bin forgot is the accepted direction.
+	held *heldPiece
+}
+
+type heldPiece struct {
+	p *pieceBuilder
+	// applied is false while the checkpoint file is behind the memory: the charges wait for a save that has gone through, so a restart that
+	// finds the old file (and sweeps the piece) has charged nothing for a piece it will judge again.
+	applied bool
 }
 
 type curRecord struct {
@@ -169,8 +180,11 @@ func (w *streamWriter) step(ctx context.Context) (bool, error) {
 		}
 	})
 	if inflight != nil {
+		// A save that failed in commit has gone through now, so the file names the piece and its charges are made (B2-r3-2).
+		w.applyHeld()
 		return true, w.insertInFlight(ctx, inflight)
 	}
+	w.held = nil
 	p := w.build(ctx)
 	if p == nil {
 		in.judging[i].Store(0)
@@ -327,6 +341,7 @@ func (w *streamWriter) commit(ctx context.Context, p *pieceBuilder) error {
 	}
 	if len(blocks) == 0 {
 		in.applyPiece(p) // nothing to store, so the positions move now and the piece's charges are made with them
+		w.held = nil
 		return in.finishPiece(w.s, p.ends, nil, w.seq)
 	}
 	file, _ := in.codec.encode(w.s.name(), blocks)
@@ -338,12 +353,14 @@ func (w *streamWriter) commit(ctx context.Context, p *pieceBuilder) error {
 		s.LastSeq = w.seq
 		s.Piece = &cpPiece{Ends: ends, FirstSeq: blocks[0].seq, Blocks: len(blocks), MapsAt: p.mapsAt.Unix()}
 	})
-	// The in-memory checkpoint names the piece whether or not the file was written, and the piece is inserted from it, so its charges are
-	// made now and only now: a pass that failed before this line is judged again and must find the ceilings as they were (B2-r2-1).
-	in.applyPiece(p)
+	// The charges are made once the file names the piece, and only then: a pass that failed before this line is judged again and must find
+	// the ceilings as they were (B2-r2-1). When the save failed they wait in held for the flush at the next step, because a hub that dies
+	// before the file is saved sweeps the piece and judges its records again, on top of whatever caps.bin had saved (B2-r3-2).
+	w.held = &heldPiece{p: p}
 	if err != nil {
 		return err
 	}
+	w.applyHeld()
 	return w.insertInFlight(ctx, &cpPiece{Ends: ends, FirstSeq: blocks[0].seq, Blocks: len(blocks), MapsAt: p.mapsAt.Unix()})
 }
 
@@ -363,6 +380,10 @@ func (w *streamWriter) insertInFlight(ctx context.Context, pc *cpPiece) error {
 		// so the records are judged afresh; a block already inserted may then be stored once more, which is chosen over losing them.
 		in.st.add("piece_lost", 1)
 		in.alert.fire("critical", store.HubAlertIngestCheckpointLost, "piece")
+		// The records are judged again, so what the first judging charged is taken back, or the same rows meet ceilings that already hold
+		// their cost (B2-r3-1). The names the piece added to the domain arrays stay: a name already in an array is let through again, so
+		// the second judging decides the same way. A piece found at start (a restart) has nothing held, and then a block may be stored twice.
+		w.unapplyHeld()
 		uerr := in.cp.update(func(d *cpFile) { d.stream(w.s.name()).Piece = nil })
 		// The readers stand at the piece's ends. Back to the positions, or the next piece steps over its records for good (B2-r2-2).
 		w.afterFailure()
@@ -391,6 +412,7 @@ func (w *streamWriter) insertInFlight(ctx context.Context, pc *cpPiece) error {
 	if newest > 0 {
 		in.newest[w.s-1].Store(newest)
 	}
+	w.held = nil // the in-memory checkpoint moves on, whether or not the file can be written
 	if err := in.finishPiece(w.s, ends, blocks, w.seq); err != nil {
 		return err
 	}
@@ -398,6 +420,25 @@ func (w *streamWriter) insertInFlight(ctx context.Context, pc *cpPiece) error {
 	w.last.Store(in.cfg.Now().UnixNano())
 	in.lastInsert[w.s-1].Store(in.cfg.Now().Unix())
 	return nil
+}
+
+// applyHeld makes the charges of the piece this writer named, once.
+func (w *streamWriter) applyHeld() {
+	if h := w.held; h != nil && !h.applied {
+		w.in.applyPiece(h.p)
+		h.applied = true
+	}
+}
+
+// unapplyHeld takes back the charges of a piece that is dropped from the checkpoint, when they were made.
+func (w *streamWriter) unapplyHeld() {
+	if h := w.held; h != nil && h.applied {
+		w.in.caps.unapply(h.p.caps)
+		for reason, n := range h.p.refused {
+			w.in.st.sub("refused_"+reason, n)
+		}
+	}
+	w.held = nil
 }
 
 // applyPiece makes what judging a piece charged to the ceilings and counted as refused: the piece is named in the checkpoint, so it will be
@@ -434,6 +475,7 @@ func (in *Ingest) finishPiece(s streamKind, ends map[uuid.UUID]hubwal.Pos, _ []*
 		st.Piece, st.LastSeq = nil, max(st.LastSeq, seq)
 		for _, m := range ms {
 			*d.node(m.ns.node.String()).of(s.name()) = cpPos{Pos: m.pos, Ring: m.ids}
+			d.pruneAttempts(s.name(), m.ns.node.String(), m.pos, false)
 		}
 	})
 	// The in-memory checkpoint moved whether or not the file was written, so the positions follow it: a reader that is reset after a failed

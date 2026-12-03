@@ -147,6 +147,8 @@ type capsDelta struct {
 	ctr     map[slotKey]uint32
 	nodeCtr map[uuid.UUID]uint64
 	names   map[domKey]map[uint64]struct{}
+	// day is the hub day apply made the charges on, so unapply leaves the node counts alone once a roll has restarted them.
+	day int64
 }
 
 type slotKey struct {
@@ -229,6 +231,7 @@ func (c *caps) apply(d *capsDelta) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	d.day = c.day
 	for k, v := range d.log {
 		s := c.node(k.node).slot(k.tenant, k.day)
 		s.log = satAdd(s.log, v)
@@ -253,6 +256,36 @@ func (c *caps) apply(d *capsDelta) {
 			if !arr.has(h) {
 				arr.add(h)
 			}
+		}
+	}
+}
+
+// unapply takes back what apply charged, for a piece whose records are judged again because its file was lost. It makes no row (a pruned
+// tenant stays pruned) and stops at zero, because a roll may have freed a slot in between. Domain names are not taken back: a hash array
+// cannot drop one, and a name that is in it is let through when the rows are judged again, as it was the first time.
+func (c *caps) unapply(d *capsDelta) {
+	if d == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sub := func(a *uint32, v uint32) { *a -= min(*a, v) }
+	for k, v := range d.log {
+		if nc := c.nodes[k.node]; nc != nil && nc.tenants[k.tenant] != nil {
+			sub(&nc.slot(k.tenant, k.day).log, v)
+		}
+	}
+	for k, v := range d.ctr {
+		if nc := c.nodes[k.node]; nc != nil && nc.tenants[k.tenant] != nil {
+			sub(&nc.slot(k.tenant, k.day).ctr, v)
+		}
+	}
+	if d.day != c.day {
+		return
+	}
+	for n, v := range d.nodeCtr {
+		if nc := c.nodes[n]; nc != nil {
+			nc.ctrRows -= min(nc.ctrRows, v)
 		}
 	}
 }

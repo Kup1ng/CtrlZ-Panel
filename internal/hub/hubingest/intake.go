@@ -46,6 +46,13 @@ func (s *stats) add(k string, n uint64) {
 	s.mu.Unlock()
 }
 
+// sub takes back a count that was made for work that is done again; it never goes below zero.
+func (s *stats) sub(k string, n uint64) {
+	s.mu.Lock()
+	s.m[k] -= min(n, s.m[k])
+	s.mu.Unlock()
+}
+
 func (s *stats) snapshot() map[string]uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()

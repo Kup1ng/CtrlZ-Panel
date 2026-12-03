@@ -42,6 +42,9 @@ func (w *streamWriter) dropGone() {
 			if nd := d.Nodes[id.String()]; nd != nil {
 				*nd.of(w.s.name()) = cpPos{}
 			}
+			if len(d.Attempts) > 0 {
+				d.pruneAttempts(w.s.name(), id.String(), hubwal.Pos{}, true)
+			}
 		})
 	}
 }
