@@ -12,6 +12,11 @@
 // answer) is neither. Two mismatch rounds in a row hold the node and raise node_address_role; two match rounds in a row free it and end
 // that alert. A round that is neither resets both runs, so an attacker who keeps every probe of a held node at no result keeps it held,
 // which stops Plain DNS on that node and leaks nothing.
+//
+// Two rules sit beside it. A node whose dns cannot open the FREE_IP listeners yet (the host has not attached the address) answers no
+// probe on FREE_IP for as long as that holds; D83 choice (2) lets its DNS_IP match end the hold when the node reports that fault, and a
+// crossed mapping still counts as a mismatch. And a clear is said again whenever the node reports a new config version (Heartbeat),
+// because the node throws away a clear that arrives before its config and its dns restart are done (p4-nodes 7.9a).
 package hubrole
 
 import (
@@ -72,11 +77,14 @@ type Config struct {
 	Zone func() string
 	// Notify is told each change of what a node's streams must hear, with the node, the hold and the digest of the four addresses the
 	// decision was made for. It must not block (hubctl.Server.RoleHold queues).
-	Notify  func(node uuid.UUID, held bool, digest []byte)
-	Raise   Raiser
-	Resolve hubalert.Resolve
-	Now     func() time.Time
-	Log     *slog.Logger
+	Notify func(node uuid.UUID, held bool, digest []byte)
+	// FreeBindFailed says whether the node reports that its dns cannot open the FREE_IP listeners (D83 choice 2). Nil means the hub has
+	// no such signal, and then a FREE_IP probe without a result keeps the node held, which is the safe side.
+	FreeBindFailed func(node uuid.UUID) bool
+	Raise          Raiser
+	Resolve        hubalert.Resolve
+	Now            func() time.Time
+	Log            *slog.Logger
 	// Every replaces the 5 s of 8a.4, for tests.
 	Every time.Duration
 }
@@ -90,6 +98,12 @@ type state struct {
 	// has decided anything for the node in this process yet.
 	held   bool
 	digest []byte
+	// heldLocal is a hold the check decided but could not write: the node is told held and stays so until two matching rounds end it,
+	// whatever the row says (a failing control pool must not turn a crossed node back into a free one).
+	heldLocal bool
+	// cfgVer is the node_config_version of the latest Heartbeat. A change of it, and the first Heartbeat of a stream, start both runs
+	// afresh: the verdict is said again for the config the node now runs (p4-nodes 7.9a).
+	cfgVer uint64
 }
 
 // Check runs the rounds and keeps what each node's streams were told.
@@ -145,6 +159,23 @@ func (c *Check) Role(ctx context.Context, node uuid.UUID) (held bool, digest []b
 		return true, nil
 	}
 	return n.Held, wire.RoleAddrsDigestAddrs(n.DNSBind, n.DNSAdv, n.FreeBind, n.FreeAdv)
+}
+
+// Heartbeat is told each Heartbeat's node_config_version. The node reports the version dns runs on, so a change of it (or the first
+// Heartbeat of a stream) is the signal that new bind addresses are live: the runs start at zero, and the clear that follows two fresh
+// matching rounds is sent again, even when role_held did not change, because the node threw away the earlier one.
+func (c *Check) Heartbeat(node uuid.UUID, version uint64, first bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	s := c.nodes[node]
+	if s == nil {
+		s = &state{}
+		c.nodes[node] = s
+	}
+	if first || s.cfgVer != version {
+		s.cfgVer = version
+		s.match, s.mismatch = 0, 0
+	}
 }
 
 // Round probes every active node once, in parallel, and applies what it finds.
@@ -229,6 +260,11 @@ func (c *Check) judge(ctx context.Context, n store.HubRoleNode, zone string) hub
 	if all {
 		return hubprobe.Match
 	}
+	// D83 choice (2): a node whose dns cannot open the FREE_IP listeners has no second role to cross, so DNS_IP matching and FREE_IP saying
+	// nothing is a match when the node reports that fault. A FREE_IP that answered another role returned above as a mismatch.
+	if len(verdicts) == 2 && verdicts[0] == hubprobe.Match && verdicts[1] == hubprobe.NoResult && c.cfg.FreeBindFailed != nil && c.cfg.FreeBindFailed(n.ID) {
+		return hubprobe.Match
+	}
 	return hubprobe.NoResult
 }
 
@@ -256,7 +292,10 @@ func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdi
 	}
 	crossed := s.mismatch >= Runs
 	hold := crossed && !n.Held
-	free := s.match >= Runs && n.Held
+	free := s.match >= Runs && (n.Held || s.heldLocal)
+	// A node that is clear and matches is told again each round (7.9a): the node answers "already clear" and still judges the clear against
+	// its applied config and its restart debt, so this covers a clear it threw away or could not store.
+	again := s.match >= Runs && !n.Held && !s.heldLocal
 	c.mu.Unlock()
 
 	held := n.Held
@@ -264,7 +303,12 @@ func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdi
 	case hold:
 		changed, err := c.set(ctx, n, true)
 		if err != nil {
-			return
+			// A hold needs no database row to be right: the node is told at once and keeps it on disk, and the check keeps it until two
+			// matching rounds end it. Only the alert and the runs wait for the write, which the next round tries again.
+			c.mu.Lock()
+			s.heldLocal = true
+			c.mu.Unlock()
+			break
 		}
 		if changed {
 			c.raise(n)
@@ -272,15 +316,20 @@ func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdi
 		}
 		held = true
 	case free:
-		changed, err := c.set(ctx, n, false)
-		if err != nil {
-			return
-		}
-		if !changed {
-			// The addresses moved since the read, or another writer did it: the row says what it says and the next round reads it.
-			return
+		if n.Held {
+			changed, err := c.set(ctx, n, false)
+			if err != nil {
+				return
+			}
+			if !changed {
+				// The addresses moved since the read, or another writer did it: the row says what it says and the next round reads it.
+				return
+			}
 		}
 		// A freed node must earn its next hold, and its next clear, with two rounds of its own.
+		c.mu.Lock()
+		s.heldLocal = false
+		c.mu.Unlock()
 		c.resetRuns(n.ID)
 		held = false
 	case crossed && n.Held:
@@ -288,11 +337,20 @@ func (c *Check) apply(ctx context.Context, n store.HubRoleNode, v hubprobe.Verdi
 		// every address change) changes nothing here, yet the crossed mapping is what the alert tells the operator to fix.
 		c.raise(n)
 	}
+	c.mu.Lock()
+	if s.heldLocal {
+		held = true
+		if n.Held {
+			// The row caught up with the hold.
+			s.heldLocal = false
+		}
+	}
+	c.mu.Unlock()
 	if !held {
 		// The first look at a node after a start closes an alert an earlier process left open; later looks cost nothing.
 		c.open.Good(n.ID.String())
 	}
-	c.tell(n, held, digest)
+	c.tell(n, held, digest, again && !held)
 }
 
 // resetRuns starts both runs of the node at zero, after a hold or a clear was applied.
@@ -339,11 +397,12 @@ func addrText(a netip.Addr) string {
 	return a.Unmap().String()
 }
 
-// tell remembers what the node's streams should hear and sends it when it is not what they were last told.
-func (c *Check) tell(n store.HubRoleNode, held bool, digest []byte) {
+// tell remembers what the node's streams should hear and sends it when it is not what they were last told, or when again says the node
+// must hear a clear once more.
+func (c *Check) tell(n store.HubRoleNode, held bool, digest []byte, again bool) {
 	c.mu.Lock()
 	s := c.nodes[n.ID]
-	same := s.digest != nil && s.held == held && string(s.digest) == string(digest)
+	same := s.digest != nil && s.held == held && string(s.digest) == string(digest) && !again
 	s.held, s.digest = held, digest
 	c.mu.Unlock()
 	if same || c.cfg.Notify == nil {

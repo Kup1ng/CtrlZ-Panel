@@ -660,3 +660,57 @@ func TestTwoRoleHoldsBeforeTheWriterTakesThemLeaveTheNewest(t *testing.T) {
 	n.cancel()
 	<-done
 }
+
+// beatLog is a role check that also hears the Heartbeats (hubctl.RoleBeater).
+type beatLog struct {
+	roleSays
+	mu    sync.Mutex
+	beats []beatSeen
+}
+
+type beatSeen struct {
+	node    uuid.UUID
+	version uint64
+	first   bool
+}
+
+func (b *beatLog) Heartbeat(node uuid.UUID, version uint64, first bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.beats = append(b.beats, beatSeen{node, version, first})
+}
+
+func (b *beatLog) seen() []beatSeen {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]beatSeen(nil), b.beats...)
+}
+
+// A-r1-3 (p4-nodes 7.9a): the role check hears each Heartbeat's node_config_version, with the first Heartbeat of a stream marked, so it can
+// say its verdict again for the config the node now runs.
+func TestTheRoleCheckHearsEachHeartbeatsConfigVersion(t *testing.T) {
+	log := &beatLog{roleSays: roleSays{held: true}}
+	w := newWorld(t, free{}, func(cfg *hubctl.Config) { cfg.Role = log })
+	n := newNode(t)
+	w.active(n)
+	done := w.open(n)
+	n.in <- heartbeat(3)
+	n.in <- heartbeat(3)
+	n.in <- heartbeat(8)
+	deadline := time.Now().Add(wait)
+	for len(log.seen()) < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := log.seen()
+	if len(got) != 3 {
+		t.Fatalf("the role check heard %d Heartbeats, want 3", len(got))
+	}
+	want := []beatSeen{{n.id, 3, true}, {n.id, 3, false}, {n.id, 8, false}}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("Heartbeat %d: %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	n.cancel()
+	<-done
+}

@@ -353,6 +353,7 @@ type session struct {
 
 	hb       chan struct{}             // a Heartbeat arrived
 	reported atomic.Uint64             // node_config_version of the latest Heartbeat
+	beaten   bool                      // a Heartbeat was read on this stream; the read loop alone touches it
 	timed    atomic.Bool               // the first ServerTime and the push behind it are queued; Broadcast waits for it
 	why      atomic.Pointer[endReason] // the first reason the stream was ended for, for the closing line
 
@@ -483,6 +484,11 @@ func (ss *session) beat(h *hubv1.Heartbeat) {
 	ss.recheckFree(h)
 	ss.s.cfg.Roll.Heartbeat(ss.node, rollout.Health{ResolveHealthy: resolveHealthy(h), Quarantined: int(h.Quarantined)})
 	ss.reported.Store(h.NodeConfigVersion)
+	if b, ok := ss.s.cfg.Role.(RoleBeater); ok {
+		// The role check says its verdict again for a config the node newly runs, and for the first Heartbeat of a stream (p4-nodes 7.9a).
+		b.Heartbeat(ss.node, h.NodeConfigVersion, !ss.beaten)
+	}
+	ss.beaten = true
 	select {
 	case ss.hb <- struct{}{}:
 	default:
@@ -749,4 +755,10 @@ func (ss *session) nextOut() *hubv1.HubMessage {
 		return m
 	}
 	return ss.out.take()
+}
+
+// RoleBeater is what a role check may also do: hear each Heartbeat's node_config_version. It is separate from Config.Role so a check that
+// only answers a new stream stays a valid one.
+type RoleBeater interface {
+	Heartbeat(node uuid.UUID, version uint64, first bool)
 }

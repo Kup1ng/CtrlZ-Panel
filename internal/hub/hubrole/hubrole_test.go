@@ -2,6 +2,7 @@ package hubrole
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"sync"
 	"testing"
@@ -20,6 +21,8 @@ type fakeStore struct {
 	// moved makes HubRoleSet find the addresses changed since the read: it changes nothing, as the guarded UPDATE does.
 	moved bool
 	sets  int
+	// fail makes HubRoleSet return an error, as a saturated control pool does.
+	fail bool
 }
 
 func (f *fakeStore) HubRoleNodes(context.Context) ([]store.HubRoleNode, error) {
@@ -32,6 +35,9 @@ func (f *fakeStore) HubRoleSet(_ context.Context, n store.HubRoleNode, held bool
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sets++
+	if f.fail {
+		return false, errors.New("control pool down")
+	}
 	if f.moved {
 		return false, nil
 	}
@@ -147,8 +153,15 @@ func TestTwoMatchingRoundsFreeAHeldNode(t *testing.T) {
 	if r.st.sets != 1 {
 		t.Errorf("%d writes, want 1: a node that is free is not written again", r.st.sets)
 	}
-	if len(r.told) != 2 {
-		t.Errorf("told %d times, want 2 (the first read, the clear): a repeat is not said again", len(r.told))
+	// p4-nodes 7.9a: a clear is said again on every matching round, because the node may have thrown the first away; the node answers
+	// "already clear". The first matching round after the clear is a run of one and says nothing.
+	if len(r.told) != 4 {
+		t.Errorf("told %d times, want 4 (the first read, the clear, and a repeat on each of the two matching rounds that follow two fresh ones)", len(r.told))
+	}
+	for _, x := range r.told[1:] {
+		if x.held {
+			t.Errorf("told a hold on a node that is free: %+v", x)
+		}
 	}
 }
 
@@ -418,5 +431,160 @@ func TestARoleOfAnUnjudgedNodeComesFromItsRow(t *testing.T) {
 	r.st.nodes = append(r.st.nodes, h)
 	if held, _ := r.chk.Role(context.Background(), h.ID); !held {
 		t.Fatal("a held row was told free")
+	}
+}
+
+// A-r1-3 (p4-nodes 7.9a): the node throws away a clear that reaches it before its new config runs, and tell() alone would never say it
+// again. A new node_config_version, or the first Heartbeat of a stream, starts the runs afresh, and the clear is sent again after two
+// fresh matching rounds even though role_held did not change.
+func TestANewConfigVersionSaysTheClearAgain(t *testing.T) {
+	n := node(false, true)
+	r := newRig(t, n)
+	straight(r, n)
+	r.rounds(3)
+	r.chk.Heartbeat(n.ID, 5, true)
+	r.told = nil
+	r.rounds(1)
+	if len(r.told) != 0 {
+		t.Fatalf("one round after the version moved said %+v, want nothing: the runs start afresh", r.told)
+	}
+	r.rounds(1)
+	if len(r.told) != 1 || r.told[0].held || len(r.told[0].digest) != 32 {
+		t.Fatalf("two fresh matching rounds said %+v, want one clear with its digest", r.told)
+	}
+	// The same version again changes nothing: only a change or a new stream starts the runs afresh.
+	r.chk.Heartbeat(n.ID, 5, false)
+	r.told = nil
+	r.rounds(1)
+	if len(r.told) != 1 {
+		t.Fatalf("a Heartbeat with the same version reset the runs: %+v", r.told)
+	}
+	r.chk.Heartbeat(n.ID, 6, false)
+	r.told = nil
+	r.rounds(1)
+	if len(r.told) != 0 {
+		t.Fatalf("a new version said %+v at once", r.told)
+	}
+	if r.st.sets != 0 {
+		t.Errorf("%d writes: saying the verdict again writes no row", r.st.sets)
+	}
+}
+
+// A version change must not delay the hold of a crossed node by more than its two rounds, and a held row stays held until two fresh matches.
+func TestAConfigVersionChangeDoesNotFreeAHeldNode(t *testing.T) {
+	n := node(true, true)
+	r := newRig(t, n)
+	straight(r, n)
+	r.rounds(1)
+	r.chk.Heartbeat(n.ID, 9, false)
+	r.rounds(1)
+	if !r.st.nodes[0].Held {
+		t.Fatal("a run counted before the version moved was kept")
+	}
+	r.rounds(1)
+	if r.st.nodes[0].Held {
+		t.Fatal("two fresh matching rounds did not free the node")
+	}
+}
+
+// A-r1-5: a crossed node is told to hold even when the role_held write fails; the alert waits for the write; the hold stands until two
+// matching rounds end it, whatever the row says.
+func TestAHoldIsToldWhenTheWriteFails(t *testing.T) {
+	n := node(false, true)
+	r := newRig(t, n)
+	r.q.by["dns "+n.DNSAdv.String()] = hubprobe.Mismatch
+	r.q.by["free "+n.FreeAdv.String()] = hubprobe.Mismatch
+	r.st.fail = true
+	r.rounds(2)
+	last := r.told[len(r.told)-1]
+	if !last.held || last.node != n.ID {
+		t.Fatalf("the hold was not told while the write failed: %+v", r.told)
+	}
+	if len(r.raised) != 0 {
+		t.Error("an alert was raised before the hold was written")
+	}
+	if held, _ := r.chk.Role(context.Background(), n.ID); !held {
+		t.Error("a new stream of a crossed node was told it is free")
+	}
+	// The roles straighten while the pool is still failing: one matching round must not turn the node free, and two do.
+	straight(r, n)
+	r.rounds(1)
+	if last := r.told[len(r.told)-1]; !last.held {
+		t.Fatalf("one matching round freed a node whose hold was never written: %+v", last)
+	}
+	r.rounds(1)
+	if last := r.told[len(r.told)-1]; last.held {
+		t.Fatalf("two matching rounds did not end a hold that was never written: %+v", last)
+	}
+	// With the pool back, a crossed node is written and the alert is raised.
+	r.st.fail = false
+	r.q.by["dns "+n.DNSAdv.String()] = hubprobe.Mismatch
+	r.q.by["free "+n.FreeAdv.String()] = hubprobe.Mismatch
+	r.rounds(2)
+	if !r.st.nodes[0].Held || len(r.raised) != 1 {
+		t.Fatalf("after the pool came back: held %v, %d alerts", r.st.nodes[0].Held, len(r.raised))
+	}
+}
+
+// D83 choice (2), the four cases. The signal is the node's open free_bind_failed fault.
+func TestAFreeBindFailureLetsDNSMatchEndTheHold(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		dns, free  hubprobe.Verdict
+		fault      bool
+		wantFreed  bool
+		wantHolded bool // a free node becomes held
+	}{
+		{"dns matches, free silent, fault open: freed", hubprobe.Match, hubprobe.NoResult, true, true, false},
+		{"dns matches, free silent, no fault: stays held", hubprobe.Match, hubprobe.NoResult, false, false, false},
+		{"dns silent, free silent, fault open: stays held", hubprobe.NoResult, hubprobe.NoResult, true, false, false},
+		{"dns matches, free crossed, fault open: still a mismatch", hubprobe.Match, hubprobe.Mismatch, true, false, true},
+		{"dns crossed, free silent, fault open: still a mismatch", hubprobe.Mismatch, hubprobe.NoResult, true, false, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// A held node that may be freed.
+			n := node(true, true)
+			r := newRig(t, n)
+			var asked []uuid.UUID
+			r.chk.cfg.FreeBindFailed = func(id uuid.UUID) bool { asked = append(asked, id); return c.fault }
+			r.q.by["dns "+n.DNSAdv.String()] = c.dns
+			r.q.by["free "+n.FreeAdv.String()] = c.free
+			r.rounds(1)
+			if !r.st.nodes[0].Held {
+				t.Fatal("one round decided a clear")
+			}
+			r.rounds(1)
+			if freed := !r.st.nodes[0].Held; freed != c.wantFreed {
+				t.Fatalf("freed %v, want %v", freed, c.wantFreed)
+			}
+			for _, id := range asked {
+				if id != n.ID {
+					t.Fatalf("the fault of another node was asked: %v", id)
+				}
+			}
+
+			// A free node that may be held.
+			m := node(false, true)
+			r2 := newRig(t, m)
+			r2.chk.cfg.FreeBindFailed = func(uuid.UUID) bool { return c.fault }
+			r2.q.by["dns "+m.DNSAdv.String()] = c.dns
+			r2.q.by["free "+m.FreeAdv.String()] = c.free
+			r2.rounds(2)
+			if got := r2.st.nodes[0].Held; got != c.wantHolded {
+				t.Fatalf("a free node: held %v, want %v", got, c.wantHolded)
+			}
+		})
+	}
+}
+
+// With no fault source at all (a hub that cannot read the fault) a silent FREE_IP keeps the node held: the safe side.
+func TestNoFaultSourceKeepsASilentFreeAddressHeld(t *testing.T) {
+	n := node(true, true)
+	r := newRig(t, n)
+	r.q.by["dns "+n.DNSAdv.String()] = hubprobe.Match
+	r.q.by["free "+n.FreeAdv.String()] = hubprobe.NoResult
+	r.rounds(4)
+	if !r.st.nodes[0].Held {
+		t.Fatal("a node with a silent FREE_IP was freed with no fault source")
 	}
 }

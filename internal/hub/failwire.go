@@ -263,6 +263,8 @@ func (h *Hub) wireRole(d Deps) {
 				h.ctl.RoleHold(node, held, digest)
 			}
 		},
+		// FreeBindFailed (D83 choice 2) is left unset on purpose: the node reports free_bind_failed only to its own journal, and the Panel has
+		// no wire signal for it yet (it needs a NodeFault value in shared). Until then a silent FREE_IP keeps a node held.
 		Raise: h.raiseNoted, Resolve: h.resolve, Now: d.Now, Log: d.Log,
 	})
 }
