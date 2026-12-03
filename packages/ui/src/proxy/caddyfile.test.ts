@@ -116,7 +116,8 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
 
   it("a body over 9999 bytes is refused at the edge, an unsized POST is a 411, and each web reverse_proxy buffers more than the cap (merge-r2-4, merge-r3-5, merge-r3-6)", () => {
     expect(rules()).toMatch(/request_body \{\n\t\tmax_size 9999B\n\t\}/);
-    const sites = [...blocks()].filter(([name]) => name.startsWith("{$CTRLZ_"));
+    // The claim site (D82) proxies to the api only and has its own 1 KB cap, so this rule is read on the two web sites.
+    const sites = [...blocks()].filter(([name]) => name.startsWith("{$CTRLZ_PANEL_HOST:") || name.startsWith("{$CTRLZ_ADMIN_HOST:"));
     expect(sites).toHaveLength(2);
     for (const [name, body] of sites) {
       const web = /reverse_proxy web-(?:panel|admin):3000 \{\n\t\t\trequest_buffers (\d+)KB\n\t\t\}/.exec(body.join("\n"));
@@ -127,8 +128,11 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
       // The API keeps its own limits: a body cap here would break a real request.
       expect(body.join("\n")).not.toMatch(/reverse_proxy (?:api|admin):808\d \{[^}]*request_buffers/);
     }
-    // The cap sits in the web rules only: it must not reach /api.
-    expect(lines.join(String.fromCharCode(10)).match(/request_body/g)).toHaveLength(1);
+    // The cap sits in the web rules only: it must not reach /api. The claim site has one more, a 1 KB cap on its own press route.
+    const claim = [...blocks()].find(([name]) => name.startsWith("{$CTRLZ_CLAIM_HOST:"))![1].join(String.fromCharCode(10));
+    expect(claim.match(/request_body/g), "the claim site caps its press body").toHaveLength(1);
+    expect(claim).toContain("request_body {\n\t\t\tmax_size 1KB\n\t\t}");
+    expect(lines.join(String.fromCharCode(10)).match(/request_body/g), "one cap in the web rules and one on the claim press").toHaveLength(2);
     expect(rules()).toContain('@post_unsized {\n\t\tmethod POST\n\t\tnot header Content-Length *\n\t}\n\trespond @post_unsized "Length Required" 411');
     // On Caddy 2.11.8+ request_body answers an announced length over the cap first; this line stays as the defence for an older Caddy.
     expect(rules()).toContain('respond @body_too_large "Payload Too Large" 413');
@@ -138,7 +142,8 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
   it("the global block sets a header and a body read deadline", () => {
     // The first block of the file has no name, so blocks() does not read it: it ends at the first closing brace in column 0.
     const global = text.slice(0, text.indexOf("\n}\n"));
-    expect(global).toMatch(/servers \{\n\t\tmax_header_size 1MB\n\t\ttimeouts \{\n\t\t\tread_header 10s\n\t\t\tread_body 15s\n\t\t\}\n\t\}/);
+    // HTTP/1.1 and HTTP/2 only (D82): no HTTP/3 listener and no Alt-Svc, because only a completed TCP handshake proves the address a claim press names.
+    expect(global).toMatch(/servers \{\n(?:\t\t#.*\n)*\t\tprotocols h1 h2\n\t\tmax_header_size 1MB\n\t\ttimeouts \{\n\t\t\tread_header 10s\n\t\t\tread_body 15s\n\t\t\}\n\t\}/);
   });
 
   // merge-r3-4. A target that is not origin-form never reaches Next. It is the first respond of the rules, so nothing is judged on it first.

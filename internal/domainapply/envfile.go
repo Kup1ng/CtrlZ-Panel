@@ -7,10 +7,13 @@ import (
 	"strings"
 )
 
-// The three variables the apply step owns in deploy/compose/.env (10.4). Every other line of the file is kept as it is.
+// The four variables the apply step owns in deploy/compose/.env (10.4). Every other line of the file is kept as it is.
 const (
-	envPanelHost    = "CTRLZ_PANEL_HOST"
-	envAdminHost    = "CTRLZ_ADMIN_HOST"
+	envPanelHost = "CTRLZ_PANEL_HOST"
+	envAdminHost = "CTRLZ_ADMIN_HOST"
+	// envClaimHost is the name Compose reads for the claim link host (the api's CTRLZ_CLAIM_HOST and the Caddy site of the claim page, D82). It
+	// is derived from the panel host and never requested, so no settings column holds it.
+	envClaimHost    = "CLAIM_HOST"
 	envVerifyOrigin = "CTRLZ_VERIFY_ORIGIN"
 )
 

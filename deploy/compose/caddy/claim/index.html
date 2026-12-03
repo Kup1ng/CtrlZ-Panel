@@ -269,6 +269,29 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
     show("s-start");
   }
 
+  // The answer of a first press: the account code, the address the press came from and the ticket. A confirm that the server takes for a first
+  // press (the ticket is older than 15 minutes, or the network changed) is answered the same way, so both buttons end here: the person sees the
+  // code and the address again, and the new ticket replaces the old one.
+  function showConfirm(data) {
+    address = String(data.address || "");
+    ticket = data.ticket || null;
+    $("code").textContent = data.account_code;
+    var q = $("t-question");
+    q.textContent = "";
+    var parts = T.question.split("%a");
+    q.appendChild(document.createTextNode(parts[0]));
+    var addr = document.createElement("span");
+    addr.className = "addr";
+    addr.textContent = address;
+    q.appendChild(addr);
+    q.appendChild(document.createTextNode(parts[1] || ""));
+    show("s-confirm");
+    // The server answers a confirm sent sooner than 1.5 seconds after the ticket as a first press, so the button waits a little longer.
+    var c = $("b-connect");
+    c.disabled = true;
+    window.setTimeout(function () { c.disabled = false; }, 2000);
+  }
+
   $("b-continue").addEventListener("click", function () {
     var b = $("b-continue");
     if (b.disabled || !link) return;
@@ -280,23 +303,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
         b.disabled = false;
         return;
       }
-      address = String(a.data.address || "");
-      ticket = a.data.ticket || null;
-      $("code").textContent = a.data.account_code;
-      var q = $("t-question");
-      q.textContent = "";
-      var parts = T.question.split("%a");
-      q.appendChild(document.createTextNode(parts[0]));
-      var addr = document.createElement("span");
-      addr.className = "addr";
-      addr.textContent = address;
-      q.appendChild(addr);
-      q.appendChild(document.createTextNode(parts[1] || ""));
-      show("s-confirm");
-      // The server answers a confirm sent sooner than 1.5 seconds after the ticket as a first press, so the button waits a little longer.
-      var c = $("b-connect");
-      c.disabled = true;
-      window.setTimeout(function () { c.disabled = false; }, 2000);
+      showConfirm(a.data);
     }, function () {
       fail("network");
       b.disabled = false;
@@ -311,6 +318,10 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
     var body = { link: link, confirm: true };
     if (ticket) body.ticket = ticket;
     post(body).then(function (a) {
+      if (a.ok && a.data && !a.data.outcome && a.data.account_code && a.data.ticket) {
+        showConfirm(a.data);
+        return;
+      }
       if (!a.ok || !a.data || !a.data.outcome) {
         fail(codeOf(a));
         b.disabled = false;

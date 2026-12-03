@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {claimLinkParts, claimScriptLine, emptiesRequire, hasActiveClaim, hostDeleteEmptiesStack, isDnsName, looksLikeCidr, parseCidrs, protectionOf, releaseEmptiesStack, setBySupport} from "./ipModel.ts";
+import {claimLinkParts, claimScriptLine, emptiesRequire, hasActiveClaim, hasAutoDelete, hostDeleteEmptiesStack, isDnsName, looksLikeCidr, parseCidrs, protectionOf, releaseEmptiesStack, setBySupport} from "./ipModel.ts";
 
 describe("an address or a subnet (T-262)", () => {
   it("accepts IPv4 and IPv6 addresses and prefixes", () => {
@@ -69,6 +69,11 @@ describe("the claim link and its script line (D82, p3 7.5)", () => {
     expect(hasActiveClaim([{state: "suspended"}])).toBe(false);
     expect(hasActiveClaim([{state: "suspended"}, {state: "active"}])).toBe(true);
     expect(hasActiveClaim([])).toBe(false);
+  });
+  it("offers auto-delete on an active address made by a link only, because the sweep never ends a range set by support (W-r1-2)", () => {
+    expect(hasAutoDelete({source: "link", state: "active"})).toBe(true);
+    expect(hasAutoDelete({source: "admin", state: "active"})).toBe(false);
+    expect(hasAutoDelete({source: "link", state: "suspended"})).toBe(false);
   });
 });
 

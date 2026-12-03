@@ -61,6 +61,12 @@ Free DNS answers Plain DNS queries from a source with no identity as a public re
 - The host's own resolver. The system resolver of a node host must never be the DNS address of a node. The agent warns when it is. Point the host's resolver at another address.
 - A second address for the free resolver. Both Unbound processes of a node send from the host's address, so an authoritative server that limits responses per address sees them as one source, and a flood of random names through the free resolver can make those servers limit the address the node's own checks use. When the host has an address in another /24 network that is neither the node's DNS, proxy nor identified-resolver address, give it to the free resolver as its outgoing interface by repeating the install with `--free-outgoing-ip <address>`; the agent renders it as `outgoing-interface`. With one shared address the risk stays, and the shared contract records it (8a.9, the F2 case).
 
+## Claim link host
+
+The claim link of each Endpoint lives on its own name, `verify.<domain>` (D82, owner answer 68). `ctrlz domain-apply` writes it to `.env` as `CLAIM_HOST` from the panel host: a leading `panel.` is dropped (`panel.example.ir` gives `verify.example.ir`), any other panel host is kept whole (`cp.example.ir` gives `verify.cp.example.ir`). Until a domain is applied the name is `verify.localhost`, which no other device can open, so a link made before that is useless.
+
+Two steps are outside the panel. Give the name an A record to the panel's address and no AAAA record, so a dual-stack browser reaches it over IPv4 and the press names an IPv4 address. Upload a certificate of the panel kind that names it (a wildcard of the domain, or one with `verify.<domain>` among its names); without one Caddy serves the name on its private CA and every phone shows a certificate warning. Run `domain-apply.sh` again after the upload.
+
 ## Outside the panel
 
 A packet-filter rule or another limit on packets to the DNS listeners that anyone but Ctrl Z puts on a node host, and the block of a source, are steps at the host or at the provider. The panel does not see or enforce them. The same holds for an address given back before its date, a parent NS or glue record left pointing at it, and a device that still holds the address after its date: such a device sends its queries to whoever holds the address next, Plain DNS in plaintext and a hostname client's identifier in SNI. The warning on the Nodes page and this runbook are the remedy.

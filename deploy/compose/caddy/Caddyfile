@@ -369,7 +369,7 @@
 			Cache-Control "no-store"
 			X-Robots-Tag "noindex"
 			Referrer-Policy "no-referrer"
-			Content-Security-Policy "default-src 'none'; script-src 'sha256-KTTOBmw7r4IT8DgzljXV3Lg5x0kSKbJRMRLPSVifFpE='; style-src 'sha256-3O5lpRXBd/xImfhS8rpnafleK3xR7no/ulercOKYAps='; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+			Content-Security-Policy "default-src 'none'; script-src 'sha256-Sru5d01Z+6GGms9OmJ8C9v4loG5LgOL20C1ufTRCLUU='; style-src 'sha256-3O5lpRXBd/xImfhS8rpnafleK3xR7no/ulercOKYAps='; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
 		}
 		# The directory, not /index.html: file_server redirects a request for the index file itself to its directory.
 		rewrite * /

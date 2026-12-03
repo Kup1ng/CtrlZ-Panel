@@ -62,6 +62,8 @@ for (const {lang, dir} of LANGS) {
       const toggle = first.getByRole("switch", {name: text("ips.claims.autoDeleteAria", {cidr: "203.0.113.7/32"})});
       await expect(toggle).not.toBeChecked();
       await expect(claimRow(page, "198.51.100.9/32").getByRole("switch")).toBeChecked();
+      // The sweep never ends a range set by support, so its row has no switch (W-r1-2).
+      await expect(claimRow(page, "192.0.2.0/28").getByRole("switch")).toHaveCount(0);
       await first.getByText(text("ips.claims.autoDelete"), {exact: true}).click();
       await expect.poll(() => callsTo(mock.calls, "PATCH", `/endpoints/${ENDPOINT.home}/ip-claims/${CLAIM.active}`).length).toBe(1);
       expect(callsTo(mock.calls, "PATCH", `/endpoints/${ENDPOINT.home}/ip-claims/${CLAIM.active}`)[0]!.body).toEqual({auto_delete: true});

@@ -20,7 +20,7 @@ import {useApiForm} from "../../forms/useApiForm.ts";
 import {FreeDnsLegacyOff} from "../../freeDns/FreeDnsNotices.tsx";
 import {Cancelled, useGuardedWrite} from "../useGuardedWrite.tsx";
 import {ClaimLinkCard, copyClaimLink, useMakeLink} from "./ClaimLinkCard.tsx";
-import {hasActiveClaim, releaseEmptiesStack, setBySupport} from "./ipModel.ts";
+import {hasActiveClaim, hasAutoDelete, releaseEmptiesStack, setBySupport} from "./ipModel.ts";
 
 // The Plain DNS addresses of an Endpoint (spec p3 4.6 Screens, 10; D82, owner answers 66 and 73). An address gets here only by a press of the Endpoint's
 // link from its network, so the section is the link (ClaimLinkCard) and the list of what the link has made: each address with when it was
@@ -157,7 +157,7 @@ function ClaimRow({endpoint, claim, onDelete}: {endpoint: Endpoint; claim: IPCla
             <span>{t("ips.claims.registered", {when: format.dateTime(claim.created_at)})}</span>
             <span>{claim.last_seen_at ? t("ips.claims.lastActivity", {when: format.relative(claim.last_seen_at)}) : t("ips.claims.noActivity")}</span>
           </div>
-          {claim.state === "active" ? (
+          {hasAutoDelete(claim) ? (
             <div className="flex items-center gap-1">
               <Switch size="sm" isSelected={claim.auto_delete} isDisabled={patch.isPending} onChange={toggle} aria-label={t("ips.claims.autoDeleteAria", {cidr: claim.cidr})} aria-describedby={hintId}>
                 <Switch.Content>

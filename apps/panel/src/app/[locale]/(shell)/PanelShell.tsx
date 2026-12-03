@@ -1,4 +1,3 @@
-import {AccountCode} from "@ctrlz/ui/shell/AccountCode.tsx";
 import {AppShell} from "@ctrlz/ui/shell/AppShell.tsx";
 import {panelNav} from "@ctrlz/ui/shell/panelNav.ts";
 import {cookies} from "next/headers";
@@ -27,7 +26,7 @@ export async function PanelShell({children}: {children: ReactNode}) {
   });
 
   return (
-    <AppShell nav={nav} defaultSidebarOpen={defaultSidebarOpen} userMenu={<AccountCode />} accountCode={<AccountCode />}>
+    <AppShell nav={nav} defaultSidebarOpen={defaultSidebarOpen} showAccountCode>
       {children}
     </AppShell>
   );

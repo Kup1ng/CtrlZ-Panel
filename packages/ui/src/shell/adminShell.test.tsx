@@ -24,7 +24,7 @@ import {AppShell} from "./AppShell.tsx";
 import {FreshTotpProvider} from "../auth/FreshTotpDialog.tsx";
 import {adminClockKeys} from "@ctrlz/api-client/admin/clockSkew.ts";
 import {adminMeKeys} from "@ctrlz/api-client/admin/session.ts";
-import {adminMeFixture} from "@ctrlz/api-client/testing/fixtures.ts";
+import {adminMeFixture, meFixture} from "@ctrlz/api-client/testing/fixtures.ts";
 
 type ShellApp = "panel" | "admin";
 
@@ -137,5 +137,32 @@ describe("the admin shell's clock banner", () => {
 
   it("shows nothing at 30 s, with no answer yet, or when the answer had no Date", () => {
     for (const offset of [30_000, -30_000, undefined, null]) expect(bannersFor(offset)).not.toContain("seconds");
+  });
+});
+
+// W-r1-7, W-r1-9: the claim page tells a person to compare the code with the one at the top of the panel, so a wide screen draws it in a strip above
+// every page (the sidebar may be a rail), and a phone in its bar. The admin shell draws none.
+describe("the account code of the tenant shell", () => {
+  const render = (app: ShellApp, show: boolean) => {
+    const client = new QueryClient();
+    client.setQueryData(["me"], meFixture());
+    return renderToString(
+      <Shell app={app} client={client}>
+        <AppShell nav={[]} defaultSidebarOpen={false} showAccountCode={show}>
+          <p>page</p>
+        </AppShell>
+      </Shell>,
+    );
+  };
+
+  it("is in the strip of every page and in the phone bar, whatever the sidebar's state", () => {
+    const html = render("panel", true);
+    expect(html).toMatch(/class="shell-account-bar"[^>]*><span[^>]*data-testid="account-code-desktop"/);
+    expect(html).toContain('data-testid="account-code-phone"');
+    expect(html).toContain(meFixture().tenant.account_code);
+  });
+
+  it("is not drawn when the shell is not asked for it", () => {
+    expect(render("panel", false)).not.toContain("account-code");
   });
 });

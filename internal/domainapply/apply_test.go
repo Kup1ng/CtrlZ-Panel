@@ -848,3 +848,52 @@ func TestPruneStopsWhenAServedSnippetCannotBeRead(t *testing.T) {
 		t.Errorf("the key of the served host was removed")
 	}
 }
+
+// W-r1-4, W-r1-8: the claim link's name is written beside the panel's, so the api builds https://verify.<domain>/c/... and Caddy serves that name on a
+// certificate that names it. Without this the link of a real install pointed at verify.localhost.
+func TestTheClaimHostIsWrittenAndServedOnACertificateThatNamesIt(t *testing.T) {
+	w := newWorld(t)
+	cc, _ := w.cert([]string{"verify.example.ir"}, 60*24*time.Hour, nil)
+	cc.Kind = "panel"
+	pc, _ := w.cert([]string{"panel.example.ir"}, 60*24*time.Hour, nil)
+	pc.Kind = "panel"
+	src := &fakeSource{settings: settings(), certs: []store.DomainApplyCert{cc, pc}}
+	newEnv, log, err := w.apply(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(newEnv, "CLAIM_HOST=verify.example.ir\n") || strings.Count(newEnv, "CLAIM_HOST") != 1 {
+		t.Errorf("the claim host is not written once as verify.<domain>:\n%s", newEnv)
+	}
+	crt, key := pairNames(certcheck.Panel, cc.ID)
+	files := w.files()
+	if want := "tls " + caddyTLSDir + "/" + crt + " " + caddyTLSDir + "/" + key; !strings.Contains(files[snippetName("verify.example.ir")], want) {
+		t.Errorf("the claim host's snippet is %q, want it to hold %q", files[snippetName("verify.example.ir")], want)
+	}
+	if log != "" && !strings.Contains(log, "claim host verify.example.ir: certificate") {
+		t.Errorf("the log does not name the claim host: %q", log)
+	}
+	w.writeEnv(newEnv)
+	commitLog, err := w.commit(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(commitLog, "claim host verify.example.ir: certificate") {
+		t.Errorf("the commit log does not name the claim host: %q", commitLog)
+	}
+	// The clean-up keeps what the claim host's snippet names: the .env now names that host as served.
+	if err := w.prune(); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.files(); got[snippetName("verify.example.ir")] == "" || got[crt] == "" || got[key] == "" {
+		t.Errorf("the clean-up removed the claim host's files: %v", keysOf(got))
+	}
+}
+
+func TestTheClaimHostFollowsThePanelHost(t *testing.T) {
+	for panel, want := range map[string]string{"panel.example.ir": "verify.example.ir", "example.ir": "verify.example.ir", "panel.localhost": "verify.localhost", "cp.example.ir": "verify.cp.example.ir"} {
+		if got := claimHostFor(panel); got != want {
+			t.Errorf("claimHostFor(%q) = %q, want %q", panel, got, want)
+		}
+	}
+}

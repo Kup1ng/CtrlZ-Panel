@@ -528,8 +528,8 @@ func TestNoPasswordIsAnEnvironmentOfALongRunningProcess(t *testing.T) {
 			if err != nil || d.IsDir() {
 				return err
 			}
-			if strings.HasSuffix(p, ".example") || strings.HasSuffix(p, ".conf") || strings.HasSuffix(p, ".lua") || strings.HasSuffix(p, ".env") || strings.HasSuffix(p, ".go") {
-				return nil // a template or a file of values is data, not a command
+			if strings.HasSuffix(p, ".example") || strings.HasSuffix(p, ".conf") || strings.HasSuffix(p, ".lua") || strings.HasSuffix(p, ".env") || strings.HasSuffix(p, ".go") || strings.HasSuffix(p, ".html") {
+				return nil // a template or a file of values is data, not a command; a page is markup, and its class=... and id=... are attributes, not assignments (the claim page)
 			}
 			// A Node script is not shell: its `export` is the ES module keyword (the .d.mts files declare exports in
 			// nearly every line) and this lint reads a line as the shell would. What a Node script puts in a child's

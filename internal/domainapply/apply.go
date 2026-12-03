@@ -70,6 +70,7 @@ const caddyTLSDir = "/data/ctrlz-tls"
 const (
 	defaultPanelHost = "panel.localhost"
 	defaultAdminHost = "admin.localhost"
+	defaultClaimHost = "verify.localhost"
 )
 
 // Source is the database side of the apply step; *store.Store is the real one.
@@ -107,11 +108,22 @@ type install struct {
 	key   []byte
 }
 
-// target is one of the two hosts.
+// target is one of the hosts that get a certificate: the panel, the admin and the claim host.
 type target struct {
 	kind certcheck.Kind
+	// name is what the logs call the host when it is not the kind: the claim host takes a panel-kind certificate (one that names its host), so
+	// its kind alone would read as the panel host.
+	name string
 	host string
 	inst *install // nil: no certificate, the host runs on Caddy's private CA
+}
+
+// what is the word the messages use for the host.
+func (t *target) what() string {
+	if t.name != "" {
+		return t.name
+	}
+	return string(t.kind)
 }
 
 // plan is the decision of steps 1 and 2.
@@ -123,6 +135,7 @@ type plan struct {
 	targets   []*target
 	panelHost string
 	adminHost string
+	claimHost string
 }
 
 // wipe clears the keys the plan holds.
@@ -165,6 +178,11 @@ func makePlan(ctx context.Context, in Inputs) (*plan, error) {
 		// One name cannot serve both dashboards: they have separate cookies, containers and certificates.
 		return nil, errors.New("the panel host and the admin host are the same name")
 	}
+	claimHost := claimHostFor(panelHost)
+	if claimHost == adminHost || len(claimHost) > nodeadmin.MaxServedHost {
+		// The claim page's site and the admin's would be one Caddy site, which serves only the claim routes.
+		return nil, errors.New("the claim host " + claimHost + " (verify. and the panel host without its first label) is the admin host or too long")
+	}
 	for _, z := range []string{settings.DNSZone, settings.PrevDNSZone} {
 		if z != "" && !validZone(z) {
 			return nil, errors.New("a DNS zone in the settings is not a zone name")
@@ -173,7 +191,7 @@ func makePlan(ctx context.Context, in Inputs) (*plan, error) {
 	// A host the nodes' zone covers would be answered by a node (R17). The route judges the same at the PUT; this is the
 	// judgment at the moment a host is put in force, whichever of the four sources it came from.
 	live := nodeadmin.DomainState{DNSZone: settings.DNSZone, PrevDNSZone: settings.PrevDNSZone, TransitionUntil: settings.TransitionUntil}.LiveZones(in.Now)
-	for _, h := range []struct{ what, host string }{{"panel", panelHost}, {"admin", adminHost}} {
+	for _, h := range []struct{ what, host string }{{"panel", panelHost}, {"admin", adminHost}, {"claim", claimHost}} {
 		for _, z := range live {
 			if nodeadmin.Below(h.host, z) {
 				return nil, fmt.Errorf("the %s host %s lies under the DNS zone %s", h.what, h.host, z)
@@ -185,8 +203,10 @@ func makePlan(ctx context.Context, in Inputs) (*plan, error) {
 	if roots == nil {
 		roots = certcheck.EmbeddedRoots()
 	}
-	p := &plan{settings: settings, envText: envText, panelHost: panelHost, adminHost: adminHost,
-		targets: []*target{{kind: certcheck.Panel, host: panelHost}, {kind: certcheck.Admin, host: adminHost}}}
+	// The claim host is served on a certificate of the panel kind that names it: a wildcard of the domain, or a certificate with
+	// verify.<domain> among its names. With none it runs on Caddy's private CA, as the panel host does.
+	p := &plan{settings: settings, envText: envText, panelHost: panelHost, adminHost: adminHost, claimHost: claimHost,
+		targets: []*target{{kind: certcheck.Panel, host: panelHost}, {kind: certcheck.Admin, host: adminHost}, {kind: certcheck.Panel, name: "claim", host: claimHost}}}
 	for _, t := range p.targets {
 		if t.inst, err = choose(certs, t, in, roots); err != nil {
 			p.wipe()
@@ -196,6 +216,7 @@ func makePlan(ctx context.Context, in Inputs) (*plan, error) {
 	p.pairs = []envPair{
 		{envPanelHost, panelHost},
 		{envAdminHost, adminHost},
+		{envClaimHost, claimHost},
 		{envVerifyOrigin, verifyOrigins(settings.DNSZone, settings.PrevDNSZone, settings.TransitionUntil, in.Now, func(zone string) bool { return zoneCovered(certs, zone, in.Now, roots) })},
 	}
 	if p.envOut, err = setEnv(envText, p.pairs); err != nil {
@@ -270,9 +291,9 @@ func Commit(ctx context.Context, in Inputs) error {
 	}
 	for _, t := range p.targets {
 		if t.inst != nil {
-			fmt.Fprintf(in.Log, "%s host %s: certificate %s\n", t.kind, t.host, t.inst.id)
+			fmt.Fprintf(in.Log, "%s host %s: certificate %s\n", t.what(), t.host, t.inst.id)
 		} else {
-			fmt.Fprintf(in.Log, "%s host %s: no usable certificate, Caddy's private CA serves it\n", t.kind, t.host)
+			fmt.Fprintf(in.Log, "%s host %s: no usable certificate, Caddy's private CA serves it\n", t.what(), t.host)
 		}
 	}
 	return nil
@@ -393,10 +414,10 @@ func writeFiles(dir string, targets []*target) error {
 		}
 		crt, key := pairNames(t.kind, t.inst.id)
 		if err := writeAtomic(dir, crt, t.inst.chain, 0o600); err != nil {
-			return fmt.Errorf("write the certificate of the %s host: %w", t.kind, err)
+			return fmt.Errorf("write the certificate of the %s host: %w", t.what(), err)
 		}
 		if err := writeAtomic(dir, key, t.inst.key, 0o600); err != nil {
-			return fmt.Errorf("write the key of the %s host: %w", t.kind, err)
+			return fmt.Errorf("write the key of the %s host: %w", t.what(), err)
 		}
 	}
 	for _, t := range targets {
@@ -404,12 +425,12 @@ func writeFiles(dir string, targets []*target) error {
 			// A host with no certificate that passes the rule has no snippet and runs on the private CA. A snippet left
 			// by an earlier plan would keep naming a certificate the rule no longer accepts.
 			if err := os.Remove(snippetPath(dir, t.host)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("remove the snippet of the %s host: %w", t.kind, err)
+				return fmt.Errorf("remove the snippet of the %s host: %w", t.what(), err)
 			}
 			continue
 		}
 		if err := writeAtomic(dir, snippetName(t.host), []byte(snippetText(t.kind, t.inst.id)), 0o600); err != nil {
-			return fmt.Errorf("write the snippet of the %s host: %w", t.kind, err)
+			return fmt.Errorf("write the snippet of the %s host: %w", t.what(), err)
 		}
 	}
 	return nil
@@ -443,12 +464,12 @@ func checkSnippet(dir string, t *target) error {
 	got, err := os.ReadFile(snippetPath(dir, t.host))
 	if t.inst == nil {
 		if err == nil {
-			return fmt.Errorf("the %s host has a snippet but the plan has no certificate for it; run domain-apply.sh again", t.kind)
+			return fmt.Errorf("the %s host has a snippet but the plan has no certificate for it; run domain-apply.sh again", t.what())
 		}
 		return nil
 	}
 	if err != nil || string(got) != snippetText(t.kind, t.inst.id) {
-		return fmt.Errorf("the snippet of the %s host is not the one this run plans (the certificates changed since the first run); run domain-apply.sh again", t.kind)
+		return fmt.Errorf("the snippet of the %s host is not the one this run plans (the certificates changed since the first run); run domain-apply.sh again", t.what())
 	}
 	return nil
 }
@@ -462,5 +483,5 @@ func servedHosts(envText []byte) []string {
 		}
 		return def
 	}
-	return []string{h(envPanelHost, defaultPanelHost), h(envAdminHost, defaultAdminHost)}
+	return []string{h(envPanelHost, defaultPanelHost), h(envAdminHost, defaultAdminHost), h(envClaimHost, defaultClaimHost)}
 }

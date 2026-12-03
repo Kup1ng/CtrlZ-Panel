@@ -86,6 +86,9 @@ export function claimScriptLine(url: string): string | null {
 /** An address registered by support (a range, `source` admin): it is shown marked, and no press moves it. */
 export const setBySupport = (claim: Pick<IPClaim, "source">): boolean => claim.source === "admin";
 
+/** Whether the auto-delete switch is drawn: the sweep releases an active address made by a link and never a range set by support (spec 4.6), so a switch there would promise what never happens. */
+export const hasAutoDelete = (claim: Pick<IPClaim, "source" | "state">): boolean => claim.state === "active" && !setBySupport(claim);
+
 /** Whether Plain DNS answers any network of the Endpoint: it is on and an active claim holds an address. Judged only once the list is read. */
 export const hasActiveClaim = (claims: readonly Pick<IPClaim, "state">[]): boolean => claims.some((c) => c.state === "active");
 

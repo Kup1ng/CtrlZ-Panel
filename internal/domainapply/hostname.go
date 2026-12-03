@@ -27,6 +27,14 @@ func validHost(h string) bool {
 	return true
 }
 
+// claimHostFor is the claim link's name (D82, owner answer 68): verify.<domain>. The panel host is panel.<domain> by the runbook, so a leading
+// "panel" label is dropped (panel.example.ir gives verify.example.ir, and the default panel.localhost gives the default verify.localhost); any
+// other panel host is kept whole (verify.example.ir for example.ir, verify.cp.example.ir for cp.example.ir), which is still a name the operator
+// gives an A record and no AAAA (runbook). A suffix rule over the registry (co.ir) is not needed: nothing here guesses where the domain begins.
+func claimHostFor(panelHost string) string {
+	return "verify." + strings.TrimPrefix(panelHost, "panel.")
+}
+
 // validZone is a DNS zone of the service: a hostname that starts with "dns." and has more after it (the CHECK's LIKE
 // 'dns.%').
 func validZone(z string) bool {
