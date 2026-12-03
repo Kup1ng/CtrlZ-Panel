@@ -1,6 +1,8 @@
 package profiles
 
 import (
+	"errors"
+
 	"github.com/google/uuid"
 
 	policyv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/policy/v1"
@@ -100,6 +102,11 @@ func (e *Env) SetBlockPage(tx store.Tx, profile uuid.UUID, in BlockPageIn) (stor
 	}
 	row := store.BlockPageRow{LogoAssetID: in.LogoAssetID, Title: in.Title, Message: in.Message, UnblockMode: in.UnblockMode, UnblockURL: in.UnblockURL}
 	if err := tx.BlockPageSet(w.pw, row); err != nil {
+		// A 23503 here is the logo deleted by the daily asset sweep between AssetExists and the write: the same answer as a
+		// logo that was never there, not a 500.
+		if in.LogoAssetID != uuid.Nil && errors.Is(err, store.ErrConstraint) {
+			return store.BlockPageRow{}, invalid(Field{"/logo_asset_id", CodeInvalid})
+		}
 		return store.BlockPageRow{}, err
 	}
 	if err := w.mark(); err != nil {
