@@ -45,10 +45,8 @@ func (j *recordJudge) UnmarshalMaxMindDBCursor(c mmdbdata.Cursor) (mmdbdata.Curs
 	return j.value(c, 0, roleRecord)
 }
 
-var (
-	containerKinds = mmdbdata.NewKindSet(mmdbdata.KindMap, mmdbdata.KindSlice)
-	bytesKind      = mmdbdata.NewKindSet(mmdbdata.KindBytes)
-)
+// The kind sets are built where they are used, not held in package variables: the repository
+// allows no package-level mutable state, and a set is a small bit mask that costs nothing to build.
 
 // value judges the value at c and returns the cursor after it.
 func (j *recordJudge) value(c mmdbdata.Cursor, depth int, r role) (mmdbdata.Cursor, error) {
@@ -66,7 +64,7 @@ func (j *recordJudge) value(c mmdbdata.Cursor, depth int, r role) (mmdbdata.Curs
 		}
 		// The size is read from the header only. Opening a large container makes the library
 		// check all of it, which is the cost this type exists to avoid.
-		if c.CheckMaxSize(containerKinds, uint64(maxRecordValues-j.values)) != nil {
+		if c.CheckMaxSize(mmdbdata.NewKindSet(mmdbdata.KindMap, mmdbdata.KindSlice), uint64(maxRecordValues-j.values)) != nil {
 			return mmdbdata.Cursor{}, errRecord
 		}
 		if kind == mmdbdata.KindMap {
@@ -100,7 +98,7 @@ func (j *recordJudge) value(c mmdbdata.Cursor, depth int, r role) (mmdbdata.Curs
 	// A scalar of any other kind is a value like the rest and is not read, but a byte string is
 	// held to the size of a name: the decode that Verify makes copies it, once for every record
 	// that points at it.
-	if kind == mmdbdata.KindBytes && c.CheckMaxSize(bytesKind, maxDecodedName) != nil {
+	if kind == mmdbdata.KindBytes && c.CheckMaxSize(mmdbdata.NewKindSet(mmdbdata.KindBytes), maxDecodedName) != nil {
 		return mmdbdata.Cursor{}, errRecord
 	}
 	next, err := c.Skip()
