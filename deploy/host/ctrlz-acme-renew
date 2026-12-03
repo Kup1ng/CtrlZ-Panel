@@ -1,0 +1,666 @@
+#!/bin/bash
+# Public Let's Encrypt certificate for the three web hosts of the panel stack (panel, admin and the claim page host), until P6
+# builds ACME into the panel (T-346). D82 added the claim host (CLAIM_HOST in .env) to the one certificate.
+#
+# Why a host script: HTTP-01 needs port 80, which only Caddy holds (Docker's published port), and the firewall gives Caddy no
+# egress on purpose. So an issuance stops caddy for the length of one lego run and starts it again by a trap, by ExecStopPost
+# and, after a reboot, by ctrlz-acme-recover.service (the marker file says "this script stopped caddy").
+#
+# Trust boundary (security review, round 2): the Caddy data volume is writable by Caddy (uid 65532), the one process on this
+# host that faces the internet. Root must therefore never open a path inside it: a symlink planted there would be followed by
+# root's open, chown and chmod. Every read and write of the volume goes through a one-shot busybox container that runs as
+# 65532 with no network, no capabilities, a read-only root and the volume as its only mount. Root only reads its own lego state
+# and hands the bytes over a pipe. A planted link can then reach nothing Caddy cannot already reach.
+#
+# It renews only a pair it installed itself: when a host's snippet names anything else (an uploaded certificate that
+# domain-apply installed), is missing, or the three snippets name different pairs, it does nothing, so the admin's own choice is
+# never overwritten. It says so as a failure (exit 1, see below), never as a success. The first installation is asked for with
+# CTRLZ_ACME_FIRST=1 (needed once for the claim host, whose snippet does not exist yet).
+#
+# What "due" means: the pair Caddy SERVES (the file the snippet names) is judged, not lego's copy. When the served one is due
+# and lego's copy is valid for all three hosts and different, lego's copy is installed again without a new issuance.
+#
+# Exit status: 0 for "not due" and for a finished renewal or reinstall; 1 whenever a due renewal could not be done (CA
+# unreachable, clock off, throttled, backing off, install failed, caddy not back), whenever a run SKIPPED the renewal (a lock
+# held by another run, snippets that are not ours, missing or name different pairs) and whenever the volume cannot be read or the
+# served certificate is not what the snippet names. That makes `systemctl --failed` the alert until T-346: a skipped renewal
+# must never look like a success. A helper failure is never read as "not ours": only the helper's exit 66 (no such file) means
+# "missing".
+#
+# Renew timer (D82): the install stops ctrlz-acme-renew.timer while it replaces the stack. Every production run of this script
+# (not a staging or scratch run) therefore starts the timer again when it is not active, from its EXIT trap, so a run that fails
+# or is skipped still leaves renewal armed. The locks are let go first, so that a catch-up run of the Persistent timer does not
+# meet this run's lock, and a timer that cannot be started makes the run fail (exit 1). A staging run does not do it: a staging
+# certificate may be what caddy serves, and the timer must not run on it until a production run has replaced it.
+# A run that was killed outright (SIGKILL) never reaches its trap; the ExecStopPost `--recover` of the unit then arms the timer
+# too, but only when the timer is enabled (an operator who disabled it keeps it off) and without ever failing the stop.
+#
+# Staging and trust (D82 security review): the production lego state directory belongs to the real CA on the real volume and to
+# nothing else; every other run (a test CA, or a scratch volume) gets staging/ and refuses the production directory by any
+# spelling. On the real volume a run for another CA refuses to run at all unless CTRLZ_ACME_ALLOW_UNTRUSTED_LIVE=1, and a
+# scratch volume never orders from the real CA. On the real volume with the real CA a certificate counts as valid (served,
+# lego's copy, the fresh order) only if this host's own CA bundle verifies its chain (openssl verify, offline), so a staging or
+# foreign certificate is never "not due" and never reinstalled.
+#
+# Rollback kit: `--backup DIR` copies the files this script writes (<host>.caddy snippets and ctrlz-web-<stamp>.crt/.key pairs)
+# out of the TLS volume into a new root 0700 directory, and `--restore DIR` puts exactly that state back and removes every file of
+# those names that DIR does not hold. Both go through the same uid-65532 helper container as everything else: root never opens
+# a path inside the volume, so a planted link cannot make a backup read a secret or a restore write through it.
+#
+# Round 3: the helper image is the one the stack keeps anyway (the caddy-init busybox, pinned by digest, held by its stopped
+# container so an image prune keeps it) and nothing is ever pulled (--pull never; rule 9: no registry at runtime). Root reads
+# at most 64 KiB (a snippet at most 512 bytes) from what Caddy can write. After a failed attempt that stopped caddy, the next
+# attempts back off (24 h, doubling, at most 4 days) so a validation that keeps failing does not take the dashboards down
+# twice a day. The work directory is a systemd RuntimeDirectory, so a killed run leaves nothing behind.
+#
+# The log (journal tag ctrlz-acme) holds outcomes only: never a key, a token or an ACME account detail.
+set -u
+umask 077
+RUNTIME_DIRECTORY=${RUNTIME_DIRECTORY:-}
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+
+IMAGE='goacme/lego@sha256:9fe6151508c0e1ddc51a6d3e474353520f4b008782bf0c6d31676da72e6d4766' # lego v5.7.0
+HELPER='busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec' # the caddy-init image of docker-compose.yml: sh, mktemp, stat, head
+STATE_DIR=/var/lib/ctrlz-acme
+SERVER=${CTRLZ_ACME_SERVER:-letsencrypt}
+TLS_VOLUME=${CTRLZ_TLS_VOLUME:-ctrlz_caddy_data}
+LIVE=0; [ "$TLS_VOLUME" = ctrlz_caddy_data ] && LIVE=1 # only the real volume is what caddy serves
+# lego writes certificates/ctrlz-web.{crt,key} and the throttle stamp under --path whatever the CA is, so the production
+# directory is for the real CA (the word "letsencrypt"; a directory URL is a test CA) on the real volume only: a test CA or a
+# scratch volume would otherwise replace lego's trusted copy and the throttle stamp that the next production run reads.
+if [ "$LIVE" = 1 ] && [ "$SERVER" = letsencrypt ]; then ACME_SUB=production; else ACME_SUB=staging; fi
+ACME_DIR=${CTRLZ_ACME_DIR:-$STATE_DIR/$ACME_SUB}
+COMPOSE_DIR=/opt/ctrlz/deploy/compose
+FORCE=${CTRLZ_ACME_FORCE:-0}
+FIRST=${CTRLZ_ACME_FIRST:-0}
+STAMP_OVERRIDE=${CTRLZ_STAMP:-} # tests only: a fixed name for the pair, so a planted link can be aimed at it
+CERT=ctrlz-web
+SEEN_DIR=/data/ctrlz-tls          # where Caddy (and the helper container) sees the TLS directory
+MARK=$STATE_DIR/caddy-stopped     # exists from just before caddy is stopped until it is verified running again
+LEGO_NAME=ctrlz-lego
+# Only the real CA on the real volume is held to "this host trusts the chain": a staging or scratch run cannot pass it.
+REQUIRE_TRUST=0; [ "$LIVE" = 1 ] && [ "$SERVER" = letsencrypt ] && REQUIRE_TRUST=1
+
+log() { logger -t ctrlz-acme -- "$*"; echo "$(date -u +%FT%TZ) $*"; }
+logerr() { logger -t ctrlz-acme -p daemon.err -- "$*"; echo "$(date -u +%FT%TZ) ERROR $*" >&2; }
+
+MODE=run; ARG=""
+case "${1:-}" in
+  "") ;;
+  --recover) MODE=recover ;;
+  --backup) MODE=backup; ARG=${2:-} ;;
+  --restore) MODE=restore; ARG=${2:-} ;;
+  # A typo (--recvoer, --help) must not start a real run, which stops caddy.
+  *) echo "usage: ctrlz-acme-renew [--recover | --backup DIR | --restore DIR]" >&2; exit 2 ;;
+esac
+if { [ "$MODE" = backup ] || [ "$MODE" = restore ]; } && [ -z "$ARG" ]; then echo "usage: ctrlz-acme-renew $1 DIR" >&2; exit 2; fi
+# The CA is the word letsencrypt or a directory URL; it is handed to lego as one argument and to curl, so nothing else (a
+# word like "staging", which lego cannot read, or a value that looks like a flag) is accepted. Not for --recover, which must
+# always start caddy.
+if [ "$MODE" = run ] && [ "$SERVER" != letsencrypt ] && ! [[ $SERVER =~ ^https?://[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]]; then
+  echo "failed: CTRLZ_ACME_SERVER must be letsencrypt or a directory URL" >&2; exit 2
+fi
+
+# Start the renew timer again if it is off (the D82 install stops it). Only a production run on the real volume does it, and
+# a --recover after the lock was won (REARM=1). --no-block: this must not wait for, or be blocked by, a job of the timer unit.
+# A run returns 1 when the timer could not be started: the callers turn that into a failed run, so renewal is never silently
+# off. --recover never fails over it (it is an ExecStopPost, whose job is caddy) and never turns on a timer that was disabled.
+REARM=0; [ "$MODE" = run ] && REARM=1
+rearm_timer() {
+  [ "$REARM" = 1 ] && [ "$LIVE" = 1 ] && [ "$SERVER" = letsencrypt ] || return 0
+  # Let go of the run lock and the domain-apply lock first: the timer is Persistent, so it may fire a missed run at once, and
+  # that run must not find this one's lock (a skipped run is a failed run). Nothing below needs them.
+  exec 9>&- 8>&-
+  if [ "$MODE" = recover ]; then
+    systemctl is-enabled --quiet ctrlz-acme-renew.timer 2>/dev/null || return 0
+  fi
+  systemctl is-active --quiet ctrlz-acme-renew.timer 2>/dev/null && return 0
+  if timeout 30 systemctl start --no-block ctrlz-acme-renew.timer >/dev/null 2>&1; then log "renew timer armed again"; return 0; fi
+  logerr "FAILED to arm the renew timer"; [ "$MODE" = recover ]
+}
+# Set before anything can exit, so that even a failed .env read or a skipped run leaves the timer armed. The trap below
+# (cleanup) replaces this one once the work directory exists and calls rearm_timer itself.
+early_exit() { rc=$?; rearm_timer || [ "$rc" -ne 0 ] || rc=1; exit "$rc"; }
+trap early_exit EXIT
+
+# The production lego state belongs to the real CA on the real volume (see ACME_DIR above), so any other run that is pointed at
+# it, by any spelling of the path, is refused. A run for another CA must also not be installed on the real volume unless the
+# operator says so. Not for --recover: it runs as ExecStopPost with the run's environment and must always start caddy.
+if [ "$MODE" = run ]; then
+  if { [ "$SERVER" != letsencrypt ] || [ "$LIVE" != 1 ]; } && [ "$(realpath -m -- "$ACME_DIR")" = "$STATE_DIR/production" ]; then
+    logerr "failed: a test CA or a scratch volume must not use the production lego state; set CTRLZ_ACME_DIR to another directory"; exit 1
+  fi
+  if [ "$SERVER" != letsencrypt ] && [ "$LIVE" = 1 ] && [ "${CTRLZ_ACME_ALLOW_UNTRUSTED_LIVE:-0}" != 1 ]; then
+    logerr "failed: a run for another CA would install an untrusted certificate on the live volume; use a scratch CTRLZ_TLS_VOLUME"; exit 1
+  fi
+fi
+
+# Only the three host names are read from .env, and only a plain host name is accepted (they become file names). CLAIM_HOST is
+# the key docker-compose.yml and domain-apply.sh use for the claim page host. Compose reads the LAST assignment of a key and
+# accepts `export`, quotes and comments; this script reads a plain line and nothing else, so a key that is not on exactly one
+# plain line is refused (a name Caddy does not serve would be issued, installed, fail the handshake and roll back twice a day).
+env_value() { # env_value KEY: the value of the one plain KEY=value line; empty when there is not exactly one
+  local n
+  n=$(grep -c -- "^[[:space:]]*\(export[[:space:]]\+\)\?$1[[:space:]]*=" "$COMPOSE_DIR/.env" 2>/dev/null)
+  [ "$n" = 1 ] && sed -n "s/^$1=//p" "$COMPOSE_DIR/.env" | head -n1
+}
+PANEL=$(env_value CTRLZ_PANEL_HOST)
+ADMIN=$(env_value CTRLZ_ADMIN_HOST)
+CLAIM=$(env_value CLAIM_HOST)
+host_re='^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$'
+# --backup and --restore work on file names only and need no host name.
+if [ "$MODE" = run ]; then
+  if ! [[ $PANEL =~ $host_re ]] || ! [[ $ADMIN =~ $host_re ]] || ! [[ $CLAIM =~ $host_re ]]; then logerr "failed: the three host names are not in .env"; exit 1; fi
+  # One snippet and one -d name each: two equal names would share a snippet file and make the "same pair" test meaningless
+  # (compared in lower case, because a host name is).
+  if [ "${PANEL,,}" = "${ADMIN,,}" ] || [ "${PANEL,,}" = "${CLAIM,,}" ] || [ "${ADMIN,,}" = "${CLAIM,,}" ]; then logerr "failed: the three host names are not distinct"; exit 1; fi
+elif [ "$MODE" = recover ]; then
+  # Recovery only has to start caddy. A name that cannot be read from .env (a panel rolled back to a layout without CLAIM_HOST)
+  # is not verified, and must never be the reason caddy stays down.
+  [[ $PANEL =~ $host_re ]] || PANEL=""; [[ $ADMIN =~ $host_re ]] || ADMIN=""; [[ $CLAIM =~ $host_re ]] || CLAIM=""
+fi
+
+# ---- the Caddy data volume, only ever touched as uid 65532 inside a container -----------------------------------------
+vol() { # vol <sh script> [args...]; stdin and stdout pass through
+  docker run --pull never --rm -i --network none --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+    --pids-limit 32 --memory 32m --entrypoint sh -v "$TLS_VOLUME:/data" "$HELPER" -c "$1" sh "${@:2}"
+}
+NAME_OK='case "$n" in ""|*[!A-Za-z0-9._-]*|.*) exit 64;; esac'
+# Exit codes of VREAD: 66 = there is no such file (the only "missing"); 65 = the directory is a link or not a directory;
+# 70 = the file is over the cap; 64 = bad name. Anything else is a failure of the helper itself. The cap is checked and also
+# enforced by head, so a file that grows between the check and the read still cannot send more than the cap to root.
+VREAD='set -eu; n=$1; max=${2:-65536}; '"$NAME_OK"'
+d=/data/ctrlz-tls; f=$d/$n
+[ ! -L "$d" ] || exit 65
+[ -e "$d" ] || exit 66
+[ -d "$d" ] || exit 65
+{ [ -f "$f" ] && [ ! -L "$f" ]; } || exit 66
+[ "$(stat -c %s "$f")" -le "$max" ] || exit 70
+head -c "$max" "$f"'
+# A fresh random temporary name (O_EXCL), rename over the final name (rename replaces a link, it does not follow it), then
+# the result is checked: a regular file, one link, owner 65532, mode 0600.
+VPUT='set -eu; umask 077; n=$1; '"$NAME_OK"'
+d=/data/ctrlz-tls
+[ ! -L "$d" ] || exit 65
+[ -d "$d" ] || mkdir -m 700 "$d"
+{ [ -d "$d" ] && [ ! -L "$d" ] && [ "$(stat -c %u "$d")" = 65532 ]; } || exit 65
+[ ! -d "$d/$n" ] || exit 69
+# A link at the final name is removed itself (unlink never follows); mv would stat its target first and can fail on it.
+if [ -L "$d/$n" ]; then rm -f "$d/$n"; fi
+t=$(mktemp "$d/.tmp-XXXXXXXXXX") || exit 67
+trap "rm -f \"$t\"" EXIT
+cat >"$t"
+[ -s "$t" ] || exit 68
+chmod 600 "$t"
+mv -f "$t" "$d/$n"
+trap - EXIT
+{ [ -f "$d/$n" ] && [ ! -L "$d/$n" ] && [ "$(stat -c %u:%g:%a:%h "$d/$n")" = 65532:65532:600:1 ]; } || exit 69'
+VPRUNE='set -eu; keep=$1
+case "$keep" in ctrlz-web-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) ;; *) exit 64;; esac
+d=/data/ctrlz-tls
+{ [ -d "$d" ] && [ ! -L "$d" ]; } || exit 65
+for f in "$d"/ctrlz-web-[0-9]*.crt "$d"/ctrlz-web-[0-9]*.key "$d"/.tmp-*; do
+  { [ -e "$f" ] || [ -L "$f" ]; } || continue
+  case "$f" in "$d/$keep.crt"|"$d/$keep.key") continue;; esac
+  rm -f -- "$f"
+done'
+# Removes one file this script writes (a *.caddy snippet or a ctrlz-web-<stamp>.crt/.key), so that a rollback can undo the
+# creation of a snippet that did not exist before the run. A missing directory or file is fine; a link is unlinked, never followed.
+VRM='set -eu; n=$1; '"$NAME_OK"'
+case "$n" in
+  *.caddy|ctrlz-web-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].crt|ctrlz-web-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].key) ;;
+  *) exit 64;;
+esac
+d=/data/ctrlz-tls
+[ ! -L "$d" ] || exit 65
+[ -d "$d" ] || exit 0
+rm -f -- "$d/$n"'
+# The names of the directory (nothing else is read). 65 = a link or not a directory; a missing directory lists nothing.
+VLIST='set -eu; d=/data/ctrlz-tls
+[ ! -L "$d" ] || exit 65
+[ -e "$d" ] || exit 0
+[ -d "$d" ] || exit 65
+ls -1A "$d"'
+# Every helper call reads nothing from the caller's stdin unless it is meant to (</dev/null): inside a loop over a here-string,
+# `docker run -i` would otherwise swallow the rest of the list.
+vread() { vol "$VREAD" "$1" "${2:-65536}" 2>/dev/null </dev/null; } # vread <name> [max bytes]; returns the helper's own exit status
+# vread_text <name> <max>: puts the content in VREAD_OUT; "" for a missing file (66); anything else fails the run.
+VREAD_RC=0
+vread_text() { # sets VREAD_OUT; returns 0 for content or missing, 1 for a failure (already logged)
+  local out rc
+  out=$(vread "$1" "$2"); rc=$?
+  VREAD_RC=$rc
+  case "$rc" in
+    0) VREAD_OUT=$out ;;
+    66) VREAD_OUT="" ;;
+    *) logerr "failed: the TLS volume could not be read ($1, exit $rc)"; return 1 ;;
+  esac
+}
+vput() { vol "$VPUT" "$1" 2>/dev/null; }
+vprune() { vol "$VPRUNE" "$1" 2>/dev/null </dev/null; }
+vrm() { vol "$VRM" "$1" 2>/dev/null </dev/null; }
+vlist() { vol "$VLIST" 2>/dev/null </dev/null; }
+
+# ---- backup and restore of the files this script writes (the rollback kit of the D82 install) -------------------------------
+# Only these names are ever copied or removed: <host>.caddy snippets and ctrlz-web-<14 digits>.crt/.key pairs. Anything else in
+# the directory (an uploaded certificate of domain-apply, say) is neither copied nor touched.
+SAFE_NAME_RE='^(ctrlz-web-[0-9]{14}\.(crt|key)|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.caddy)$'
+safe_name() { printf '%s\n' "$1" | grep -Eq "$SAFE_NAME_RE"; }
+tls_backup() { # <absolute dir that does not exist yet>
+  local dir out rc n cnt other names; dir=$1; cnt=0; other=0
+  case "$dir" in /?*) ;; *) logerr "backup: an absolute directory is needed"; return 1 ;; esac
+  if [ -e "$dir" ] || [ -L "$dir" ]; then logerr "backup: $dir exists already"; return 1; fi
+  out=$(vlist); rc=$?
+  [ "$rc" = 0 ] || { logerr "backup: the TLS directory could not be listed (exit $rc)"; return 1; }
+  install -d -m 700 -o root -g root "$dir" || { logerr "backup: $dir could not be made"; return 1; }
+  mapfile -t names <<<"$out"
+  for n in "${names[@]}"; do
+    [ -n "$n" ] || continue
+    if ! safe_name "$n"; then other=$((other + 1)); continue; fi
+    # A listed name that cannot be read as a regular file (a planted link, a directory) fails the backup: better no kit than
+    # a kit that looks complete.
+    vread "$n" 65536 >"$dir/$n"; rc=$?
+    if [ "$rc" != 0 ] || [ ! -s "$dir/$n" ]; then rm -rf -- "$dir"; logerr "backup: $n could not be read (exit $rc); the incomplete copy was removed"; return 1; fi
+    cnt=$((cnt + 1))
+  done
+  log "backup: $cnt files copied to $dir ($other other entries left alone)"
+}
+tls_restore() { # <backup dir made by tls_backup>
+  local dir out rc n have bnames vnames; dir=$1; have=""
+  { [ -d "$dir" ] && [ ! -L "$dir" ]; } || { logerr "restore: $dir is not a directory"; return 1; }
+  # What is put back becomes what caddy serves: only a directory that root alone can write may be the source.
+  case "$(stat -c %u:%a -- "$dir")" in 0:700|0:500|0:600|0:400) ;; *) logerr "restore: $dir must be owned by root and closed to group and others"; return 1 ;; esac
+  mapfile -t bnames < <(ls -1A "$dir")
+  for n in "${bnames[@]}"; do
+    [ -n "$n" ] || continue
+    if ! safe_name "$n" || [ ! -f "$dir/$n" ] || [ -L "$dir/$n" ] || [ ! -s "$dir/$n" ]; then
+      logerr "restore: $n in $dir is not a file this script writes"; return 1
+    fi
+    have="$have $n"
+  done
+  # An empty backup would make the removal below wipe every pair and snippet: never restore from one.
+  [ -n "$have" ] || { logerr "restore: $dir holds no file to restore"; return 1; }
+  # Pairs first, snippets last: a snippet must never name a pair that is not there yet.
+  for n in $have; do case "$n" in *.caddy) ;; *) vput "$n" <"$dir/$n" || { logerr "restore: $n was not written"; return 1; } ;; esac; done
+  for n in $have; do case "$n" in *.caddy) vput "$n" <"$dir/$n" || { logerr "restore: $n was not written"; return 1; } ;; esac; done
+  out=$(vlist); rc=$?
+  [ "$rc" = 0 ] || { logerr "restore: the TLS directory could not be listed (exit $rc)"; return 1; }
+  mapfile -t vnames <<<"$out"
+  for n in "${vnames[@]}"; do
+    safe_name "$n" || continue
+    case " $have " in *" $n "*) continue ;; esac
+    vrm "$n" || { logerr "restore: $n was not removed"; return 1; }
+    log "restore: removed $n (the backup does not hold it)"
+  done
+  # Check the result: the same set of names, the same bytes.
+  out=$(vlist); rc=$?
+  [ "$rc" = 0 ] || { logerr "restore: the TLS directory could not be listed again (exit $rc)"; return 1; }
+  mapfile -t vnames <<<"$out"
+  for n in "${vnames[@]}"; do
+    safe_name "$n" || continue
+    case " $have " in *" $n "*) ;; *) logerr "restore: $n is still there"; return 1 ;; esac
+  done
+  for n in $have; do
+    vread "$n" 65536 | cmp -s - "$dir/$n" || { logerr "restore: $n differs from the backup"; return 1; }
+  done
+  log "restore: the TLS directory holds exactly the files of $dir ($(printf '%s\n' $have | wc -l) files)"
+}
+
+# ---- caddy ------------------------------------------------------------------------------------------------------------
+caddy_cid() { (cd "$COMPOSE_DIR" && docker compose -p ctrlz ps -a -q caddy 2>/dev/null | head -n1); }
+caddy_running() { local c; c=$(caddy_cid); [ -n "$c" ] && [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ]; }
+handshake_fp() { # fingerprint of what caddy serves on loopback for this server name
+  echo | timeout 10 openssl s_client -connect 127.0.0.1:443 -servername "$1" 2>/dev/null |
+    openssl x509 -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//'
+}
+caddy_verify() { # <expected fingerprint or empty>: all three hosts answer a handshake, with that certificate if one is named
+  local want h got; want=$1
+  for h in "$PANEL" "$ADMIN" "$CLAIM"; do
+    [ -n "$h" ] || continue # --recover on an .env that lost a name still starts caddy
+    got=$(handshake_fp "$h"); [ -n "$got" ] || return 1
+    [ -z "$want" ] || [ "$got" = "$want" ] || return 1
+  done
+}
+caddy_bring_up() { # <start|restart> <expected fingerprint or empty>; retried, because a port can lag behind a stop
+  local verb want i; verb=$1; want=$2
+  for i in 1 2 3 4 5 6; do
+    (cd "$COMPOSE_DIR" && docker compose -p ctrlz "$verb" caddy >/dev/null 2>&1) || true
+    sleep 2
+    if caddy_running && caddy_verify "$want"; then return 0; fi
+    verb=start # a restart that left it down is followed only by starts
+    sleep 3
+  done
+  return 1
+}
+caddy_start() { caddy_bring_up start ""; }
+port80_free() { local i; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [ -z "$(ss -Htln 'sport = :80')" ] && return 0; sleep 1; done; return 1; }
+
+recover() { # a previous run died between the stop and the verified start
+  [ -e "$MARK" ] || return 0
+  logerr "recovering: a previous run left caddy stopped"
+  docker rm -f "$LEGO_NAME" >/dev/null 2>&1
+  if caddy_start; then rm -f "$MARK"; log "caddy started again"; return 0; fi
+  logerr "FAILED to start caddy again"; return 1
+}
+
+exec 9>/run/ctrlz-acme.lock
+if [ "$MODE" = backup ] || [ "$MODE" = restore ]; then
+  # Under the run lock, so a timer run cannot write the directory while it is copied or put back. Nothing here touches caddy;
+  # the operator restarts it after a restore.
+  if ! flock -w 60 9; then logerr "$MODE: another run holds the lock"; exit 1; fi
+  if [ "$MODE" = backup ]; then tls_backup "$ARG"; else tls_restore "$ARG"; fi
+  exit $?
+fi
+if [ "$MODE" = recover ]; then
+  # No long wait: from ExecStopPost the main process is already gone, and a live run holding the lock recovers by itself.
+  # systemd's stop timeout bounds this whole step, so it must get on with starting caddy.
+  if ! flock -w 10 9; then log "skipped: another run holds the lock; it recovers by itself"; exit 0; fi
+  REARM=1 # the lock is ours: the EXIT trap may arm the timer (a run killed outright never did)
+  recover; exit $?
+fi
+# A skipped run is a failed run (exit 1): the other run may be stuck, and a unit that says "success" hides that.
+if ! flock -n 9; then logerr "skipped: another run holds the lock; nothing renewed this run"; exit 1; fi
+recover || exit 1
+# The domain-apply lock too: its prune deletes any pair that no snippet names yet, and a recreate of caddy would race for :80.
+exec 8>>"$COMPOSE_DIR/.env.domain-apply.lock"
+if ! flock -w 120 8; then logerr "skipped: domain-apply holds its lock; nothing renewed this run"; exit 1; fi
+
+# ---- certificate helpers ----------------------------------------------------------------------------------------------
+crt=$ACME_DIR/certificates/$CERT.crt
+key=$ACME_DIR/certificates/$CERT.key
+STAMP_FILE=$ACME_DIR/last-issued
+snip_re="^tls $SEEN_DIR/$CERT-[0-9]{14}\.crt $SEEN_DIR/$CERT-[0-9]{14}\.key\$"
+
+fp() { openssl x509 -in "$1" -noout -fingerprint -sha256 2>/dev/null | sed 's/.*=//'; }
+covers() {
+  openssl x509 -in "$1" -noout -checkhost "$PANEL" 2>/dev/null | grep -q 'does match' &&
+    openssl x509 -in "$1" -noout -checkhost "$ADMIN" 2>/dev/null | grep -q 'does match' &&
+    openssl x509 -in "$1" -noout -checkhost "$CLAIM" 2>/dev/null | grep -q 'does match'
+}
+epoch() { date -u -d "$(openssl x509 -in "$1" -noout "$2" | cut -d= -f2)" +%s; }
+# Renew when less than 30 days are left, or less than a third of the lifetime (a shorter certificate than 90 days).
+window() {
+  local nb na win
+  nb=$(epoch "$1" -startdate) && na=$(epoch "$1" -enddate) || return 1
+  win=$(( (na - nb) / 3 )); [ "$win" -gt 2592000 ] && win=2592000
+  echo "$win"
+}
+days_left() { local na; na=$(epoch "$1" -enddate) || return 1; echo $(( (na - $(date -u +%s)) / 86400 )); }
+# Does this host's own CA bundle verify the chain in the file (leaf first, intermediates after it)? Offline, so rule 9 holds.
+# The time is not judged here: the window and checkend tests do that. A staging chain fails this, a Let's Encrypt chain passes.
+trusted() { openssl verify -purpose sslserver -no_check_time -CAfile /etc/ssl/certs/ca-certificates.crt -untrusted "$1" "$1" >/dev/null 2>&1; }
+cert_ok() { # a certificate for all three hosts, chaining to a root this host trusts (real CA on the real volume), outside its window
+  local win
+  [ -s "$1" ] && covers "$1" && win=$(window "$1") && openssl x509 -in "$1" -noout -checkend "$win" >/dev/null &&
+    { [ "$REQUIRE_TRUST" != 1 ] || trusted "$1"; }
+}
+key_matches() { [ "$(openssl x509 -in "$1" -noout -pubkey 2>/dev/null | sha256sum)" = "$(openssl pkey -in "$2" -pubout 2>/dev/null | sha256sum)" ]; }
+lego_ok() { [ -s "$crt" ] && [ -s "$key" ] && cert_ok "$crt" && key_matches "$crt" "$key"; }
+
+# Under systemd the work directory lives in the unit's RuntimeDirectory (/run/ctrlz-acme), which systemd removes when the unit
+# stops, even after a SIGKILL. Outside systemd (a manual run) it is a /run/ctrlz-acme.* directory; leftovers of killed manual
+# runs are swept here, under the lock.
+STATE_RUN=${RUNTIME_DIRECTORY%%:*}
+if [ -n "$STATE_RUN" ] && [ -d "$STATE_RUN" ]; then
+  work=$(mktemp -d "$STATE_RUN/work.XXXXXXXX") || { logerr "failed: no work directory"; exit 1; }
+else
+  find /run -maxdepth 1 -type d -name 'ctrlz-acme.*' -exec rm -rf -- {} + 2>/dev/null
+  work=$(mktemp -d /run/ctrlz-acme.XXXXXXXX) || { logerr "failed: no work directory"; exit 1; }
+fi
+caddy_stopped=0
+lego_started=0
+cleanup() {
+  local rc=$1
+  rm -rf -- "$work"
+  [ "$lego_started" = 1 ] && docker rm -f "$LEGO_NAME" >/dev/null 2>&1
+  # Always start caddy again, whatever happened; a failure here makes the unit fail.
+  if [ "$caddy_stopped" = 1 ]; then
+    if caddy_start; then rm -f "$MARK"; log "caddy started again"
+    else logerr "FAILED to start caddy again"; rc=1; fi
+  fi
+  rearm_timer || [ "$rc" -ne 0 ] || rc=1 # after caddy: the public edge first, renewal second; a timer that stays off is a failure
+  exit "$rc"
+}
+trap 'cleanup $?' EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
+# What caddy serves: all three snippets must be ours and name one pair.
+OURS=1; SERVED_BASE=""
+for h in "$PANEL" "$ADMIN" "$CLAIM"; do
+  vread_text "$h.caddy" 512 || exit 1 # a missing snippet reads as ""; a helper failure is a failed run, never "not ours"
+  t=$VREAD_OUT
+  if [ "$(printf '%s\n' "$t" | wc -l)" = 1 ] && printf '%s\n' "$t" | grep -Eq "$snip_re"; then
+    b=$(printf '%s\n' "$t" | sed -E "s#^tls $SEEN_DIR/($CERT-[0-9]{14})\.crt $SEEN_DIR/($CERT-[0-9]{14})\.key\$#\1 \2#")
+    [ "${b% *}" = "${b#* }" ] || OURS=0
+    # Three snippets that name different pairs are not "ours": after a partial rollback a run must not pick one of them and
+    # silently undo the operator's choice, it must stop and say so (exit 1 below, unless a first installation is asked for).
+    if [ "$h" = "$PANEL" ]; then SERVED_BASE=${b% *}; elif [ "$SERVED_BASE" != "${b% *}" ]; then OURS=0; SERVED_BASE=""; fi
+  else OURS=0; SERVED_BASE=""; fi
+done
+if [ "$FIRST" != 1 ] && [ "$OURS" != 1 ]; then
+  # Exit 1, not 0: after a partial rollback the three snippets can name different pairs, and a success here would let the
+  # certificate run out unseen. Fix the snippets, or ask for a first installation with CTRLZ_ACME_FIRST=1.
+  logerr "skipped: a snippet of $PANEL, $ADMIN or $CLAIM is not one this script installed, is missing or names another pair; nothing renewed"
+  exit 1
+fi
+SERVED=""
+if [ -n "$SERVED_BASE" ]; then
+  vread "$SERVED_BASE.crt" 65536 >"$work/served.crt"; rc=$?
+  case "$rc" in
+    0) [ -s "$work/served.crt" ] && SERVED=$work/served.crt ;;
+    66) : ;; # the snippet names a file that is gone: the run below repairs it
+    *) logerr "failed: the TLS volume could not be read ($SERVED_BASE.crt, exit $rc)"; exit 1 ;;
+  esac
+fi
+# A served certificate that this host does not trust is due, whatever its dates say (a staging certificate behind HSTS would
+# otherwise be "not due" for two months). cert_ok enforces it; this line says why.
+if [ "$REQUIRE_TRUST" = 1 ] && [ -n "$SERVED" ] && ! trusted "$SERVED"; then
+  logerr "the served certificate does not chain to a root this host trusts (a test or foreign certificate?): treated as due"
+fi
+
+# ---- the CA, and the clock -----------------------------------------------------------------------------------------------
+case "$SERVER" in
+  letsencrypt) PROBE=https://acme-v02.api.letsencrypt.org/directory ;;
+  http*) PROBE=$SERVER ;;
+  *) PROBE="" ;;
+esac
+# ca_skew: sets SKEW (host clock minus the CA's, in seconds) from the Date header of the CA's directory. This host has no
+# external time source ("synchronised" in timedatectl is never true here), so the CA's own clock is the reference. Returns 1
+# when the CA did not answer at all (SKEW empty) and 2 when it answered without a usable Date.
+SKEW=""
+ca_skew() {
+  local hdr cad cas
+  SKEW=""
+  [ -n "$PROBE" ] && hdr=$(curl -fsS --max-time 10 -D - -o /dev/null "$PROBE" 2>/dev/null)
+  [ -n "${hdr:-}" ] || return 1
+  cad=$(printf '%s' "$hdr" | tr -d '\r' | sed -n 's/^[Dd]ate: //p' | head -n1)
+  cas=$(date -u -d "$cad" +%s 2>/dev/null) || return 2
+  SKEW=$(( $(date -u +%s) - cas ))
+}
+
+# Backoff: a stamp "<epoch> <count>" of failed attempts that stopped caddy. After the n-th failure in a row no new attempt for
+# 24 h, then 48 h, then 4 days at most, so a validation that keeps failing (inbound HTTP-01 blocked, say) costs the dashboards
+# a few minutes once a day at first and then less, not four minutes twice a day. A success removes the stamp.
+FAIL_FILE=$ACME_DIR/last-failed
+note_failure() {
+  local t=0 n=0
+  { read -r t n <"$FAIL_FILE"; } 2>/dev/null
+  [[ ${n:-} =~ ^[0-9]+$ ]] || n=0
+  install -d -m 700 "$ACME_DIR" && printf '%s %s\n' "$(date -u +%s)" $(( n + 1 )) >"$FAIL_FILE"
+}
+backoff_left() { # seconds until the next attempt may run; 0 when none is pending
+  local t n d left
+  { read -r t n <"$FAIL_FILE"; } 2>/dev/null || { echo 0; return; }
+  { [[ ${t:-} =~ ^[0-9]+$ ]] && [[ ${n:-} =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ]; } || { echo 0; return; }
+  d=$(( 86400 * (1 << ( n > 3 ? 2 : n - 1 )) ))
+  left=$(( t + d - $(date -u +%s) )); [ "$left" -gt "$d" ] && left=$d # a clock stepped back must not lock it out for longer than the delay
+  [ "$left" -gt 0 ] && echo "$left" || echo 0
+}
+
+if [ "$FORCE" != 1 ] && [ -n "$SERVED" ] && cert_ok "$SERVED"; then
+  left=$(days_left "$SERVED")
+  if [ "$LIVE" = 1 ]; then
+    # Not due on paper is not enough: caddy must be running and serve the certificate the snippet names, for all three hosts.
+    want=$(fp "$SERVED"); ok=0
+    for i in 1 2 3; do
+      if caddy_running && caddy_verify "$want"; then ok=1; break; fi
+      sleep 5
+    done
+    if [ "$ok" != 1 ]; then
+      logerr "failed: not due ($left days left), but caddy is not running or does not serve the certificate its snippets name (${want:0:11})"
+      exit 1
+    fi
+  fi
+  # The clock check also runs when nothing is due, once a day and always under 45 days: a clock stepped back would make a
+  # certificate look not due for ever.
+  CLOCK_FILE=$ACME_DIR/last-clock-check
+  last_clock=$(cat "$CLOCK_FILE" 2>/dev/null); [[ ${last_clock:-} =~ ^[0-9]+$ ]] || last_clock=0
+  if [ "$left" -lt 45 ] || [ $(( $(date -u +%s) - last_clock )) -ge 86400 ]; then
+    ca_skew; crc=$?
+    if [ "$crc" = 0 ]; then
+      if [ "${SKEW#-}" -gt 300 ]; then
+        logerr "failed: this host's clock differs from the CA's by ${SKEW}s; the served certificate has $left days by this clock"; exit 1
+      fi
+      install -d -m 700 "$ACME_DIR" && date -u +%s >"$CLOCK_FILE"
+    elif [ "$left" -lt 14 ]; then
+      logerr "failed: $left days left on the served certificate and the CA's clock could not be read (exit $crc)"; exit 1
+    else
+      log "note: the CA's clock could not be read this time (exit $crc); $left days left"
+    fi
+  fi
+  log "not due: $left days left on the served certificate ($(fp "$SERVED" | cut -c1-11))"
+  exit 0
+fi
+
+# The last error line of lego's own log for the journal. An ACME error can carry the HTTP-01 token of the challenge or an
+# account or order URL; the journal keeps outcomes only, so those parts are cut out of the line before it is logged.
+lego_error_line() {
+  grep -a 'ERROR' "$work/lego.log" | tail -n1 |
+    sed -E 's#/\.well-known/acme-challenge/[A-Za-z0-9_-]+#/.well-known/acme-challenge/<token>#g; s#/acme/(acct|authz|chall|order|finalize|cert)[A-Za-z0-9_/-]*#/acme/\1/<id>#g' | cut -c1-300
+}
+
+# ---- install: the pair first (chain before key), the snippets last; then bring caddy up on it -------------------------
+NEWBASE=""; OLD_P=""; OLD_A=""; OLD_C=""
+# Put the three snippets back as they were before this run; one that did not exist before (an empty OLD_*, the claim host's on
+# its first installation) is removed again, so that a rollback never leaves snippets that name different pairs.
+restore_one() { # <host> <old content or empty>
+  if [ -n "$2" ]; then printf '%s\n' "$2" | vput "$1.caddy"; else vrm "$1.caddy"; fi
+}
+restore_snippets() {
+  local rc=0
+  restore_one "$PANEL" "$OLD_P" || rc=1
+  restore_one "$ADMIN" "$OLD_A" || rc=1
+  restore_one "$CLAIM" "$OLD_C" || rc=1
+  return $rc
+}
+install_pair() { # <crt> <key>
+  local stamp h; stamp=${STAMP_OVERRIDE:-$(date -u +%Y%m%d%H%M%S)}
+  NEWBASE=$CERT-$stamp
+  vread_text "$PANEL.caddy" 512 || return 1; OLD_P=$VREAD_OUT
+  vread_text "$ADMIN.caddy" 512 || return 1; OLD_A=$VREAD_OUT
+  vread_text "$CLAIM.caddy" 512 || return 1; OLD_C=$VREAD_OUT
+  vput "$NEWBASE.crt" <"$1" || { logerr "failed: the chain was not written"; return 1; }
+  vput "$NEWBASE.key" <"$2" || { logerr "failed: the key was not written"; return 1; }
+  for h in "$PANEL" "$ADMIN" "$CLAIM"; do
+    printf 'tls %s/%s.crt %s/%s.key\n' "$SEEN_DIR" "$NEWBASE" "$SEEN_DIR" "$NEWBASE" | vput "$h.caddy" || {
+      logerr "failed: snippet of $h not written"
+      restore_snippets || logerr "failed: the previous snippets were not all put back"
+      return 1
+    }
+  done
+}
+activate() { # <crt> <verb>: caddy reads its files at start only, so it must be started or restarted on the new pair
+  local want="" verb=$2
+  [ "$LIVE" = 1 ] && want=$(fp "$1")
+  if [ "$verb" = restart ] && [ "$LIVE" != 1 ]; then return 0; fi # a scratch volume is not what caddy serves
+  if caddy_bring_up "$verb" "$want"; then return 0; fi
+  logerr "failed: caddy does not serve the new pair"
+  # Put the previous snippets back (their pair is still on disk, vprune has not run); a snippet that did not exist is removed.
+  if restore_snippets; then caddy_bring_up restart "" && log "rolled back to the previous snippets"
+  else logerr "failed: the previous snippets were not all put back"; fi
+  return 1
+}
+
+# A reinstall restarts caddy, so it backs off like an issuance: a copy that caddy cannot serve (a name its own configuration does
+# not know) would otherwise be installed, rolled back and tried again at every timer run, for ever. Backing off falls through to
+# the issuance section below, which says so and stops.
+if [ "$FORCE" != 1 ] && lego_ok && [ "$(fp "$crt")" != "$(fp "${SERVED:-/dev/null}")" ] && [ "$(backoff_left)" = 0 ]; then
+  log "reinstall: the served certificate is due or missing and lego's copy is valid for all three hosts; no new issuance"
+  install_pair "$crt" "$key" || exit 1
+  activate "$crt" restart || { note_failure; exit 1; }
+  rm -f "$FAIL_FILE"
+  vprune "$NEWBASE" || log "note: older pairs were not pruned"
+  log "reinstalled: $NEWBASE, notAfter=$(openssl x509 -in "$crt" -noout -enddate | cut -d= -f2), $(days_left "$crt") days"
+  exit 0
+fi
+
+# ---- issuance ---------------------------------------------------------------------------------------------------------
+# A scratch volume is for tests: it never orders from the real CA (a rate limit spent, a real certificate nobody serves).
+if [ "$LIVE" != 1 ] && [ "$SERVER" = letsencrypt ]; then logerr "failed: a scratch volume does not order from the real CA; nothing was ordered"; exit 1; fi
+if [ "$FORCE" != 1 ]; then
+  bl=$(backoff_left)
+  if [ "$bl" -gt 0 ]; then
+    sv=none; [ -n "$SERVED" ] && sv="$(days_left "$SERVED") days left"
+    logerr "failed: backing off after failed attempts; the next may run in $(( (bl + 3599) / 3600 )) h (served certificate: $sv); caddy was not stopped"
+    exit 1
+  fi
+fi
+# The CA must answer before caddy is stopped, and its clock must agree with ours.
+ca_skew; crc=$?
+if [ "$crc" != 0 ]; then logerr "failed: the CA did not answer or sent no Date (exit $crc); caddy was not stopped and nothing was renewed"; exit 1; fi
+if [ "${SKEW#-}" -gt 300 ]; then logerr "failed: this host's clock differs from the CA's by ${SKEW}s; no issuance"; exit 1; fi
+
+# Throttle: no second production issuance for the same names within 7 days (or a third of the lifetime, if shorter), or
+# a loop would run into the CA's duplicate-certificate limit and lock out the real renewal.
+if [ "$FORCE" != 1 ] && [ -s "$crt" ] && covers "$crt"; then
+  last=$(cat "$STAMP_FILE" 2>/dev/null); [[ ${last:-} =~ ^[0-9]+$ ]] || last=$(epoch "$crt" -startdate)
+  gap=604800; w=$(window "$crt") && [ "$w" -lt "$gap" ] && gap=$w
+  if [ $(( $(date -u +%s) - last )) -lt "$gap" ]; then
+    logerr "failed: throttled, the last issuance for these names is under $((gap / 86400)) days old; no new one"; exit 1
+  fi
+fi
+
+install -d -m 700 "$ACME_DIR"
+extra=()
+[ -s "$crt" ] && extra+=(--renew-force)
+
+# Nothing may be pulled while caddy is down (rule 9), so the lego image must already be here.
+docker image inspect "$IMAGE" >/dev/null 2>&1 || { logerr "failed: the lego image is not on this host; caddy was not stopped"; exit 1; }
+
+log "start: server=$SERVER hosts=$PANEL,$ADMIN,$CLAIM existing=$([ -s "$crt" ] && echo yes || echo no)"
+: >"$MARK"; caddy_stopped=1
+docker rm -f "$LEGO_NAME" >/dev/null 2>&1
+(cd "$COMPOSE_DIR" && docker compose -p ctrlz stop -t 10 caddy >/dev/null 2>&1) || { note_failure; logerr "failed: caddy did not stop"; exit 1; }
+if ! port80_free; then note_failure; logerr "failed: port 80 is still held after caddy stopped; lego not started"; exit 1; fi
+
+# Everything after the first flag belongs to `run`; --no-random-sleep because caddy is down while lego waits.
+lego_started=1
+timeout -k 10 240 docker run --pull never --rm --name "$LEGO_NAME" --network host --cap-drop ALL --cap-add NET_BIND_SERVICE \
+  --security-opt no-new-privileges:true --read-only --tmpfs /tmp:size=8m --pids-limit 64 --memory 128m \
+  -v "$ACME_DIR:/acme" "$IMAGE" \
+  --log.format text run --path /acme --server "$SERVER" --accept-tos --account-id ctrlz --key-type EC256 --cert.name "$CERT" \
+  -d "$PANEL" -d "$ADMIN" -d "$CLAIM" --http --http.address :80 --no-random-sleep "${extra[@]}" >"$work/lego.log" 2>&1
+rc=$?
+docker rm -f "$LEGO_NAME" >/dev/null 2>&1; lego_started=0
+if [ "$rc" -ne 0 ]; then
+  note_failure
+  logerr "failed: lego exit $rc: $(lego_error_line)"
+  exit 1
+fi
+if ! port80_free; then note_failure; logerr "failed: port 80 is held after lego exited; not installing, caddy is not started onto it"; exit 1; fi
+# The new certificate must name all three hosts, match its key and not be about to expire, or it is not installed.
+if [ ! -s "$crt" ] || [ ! -s "$key" ] || ! covers "$crt" || ! key_matches "$crt" "$key" ||
+   ! openssl x509 -in "$crt" -noout -checkend 86400 >/dev/null ||
+   { [ "$REQUIRE_TRUST" = 1 ] && ! trusted "$crt"; }; then
+  note_failure; logerr "failed: lego left no usable and trusted pair for the three hosts; not installed"; exit 1
+fi
+date -u +%s >"$STAMP_FILE"; rm -f "$FAIL_FILE"
+
+install_pair "$crt" "$key" || exit 1
+activate "$crt" start || exit 1
+rm -f "$MARK"; caddy_stopped=0
+vprune "$NEWBASE" || log "note: older pairs were not pruned"
+log "installed: $NEWBASE, notAfter=$(openssl x509 -in "$crt" -noout -enddate | cut -d= -f2), $(days_left "$crt") days"
+exit 0
