@@ -74,7 +74,7 @@ func (o *Open) Good(key string) {
 	}
 	o.mu.Lock()
 	need := o.open[key] || !o.looked[key]
-	wasOpen := o.open[key]
+	wasOpen, at := o.open[key], o.gen[key]
 	if need && o.waiting(key) {
 		need = false // the last try failed a moment ago: the state stays as it is for the look that follows the wait
 	}
@@ -83,10 +83,10 @@ func (o *Open) Good(key string) {
 		o.looked[key] = true
 	}
 	o.mu.Unlock()
-	if !need || o.resolve(o.kind, key, func() { o.failed(key, wasOpen) }) {
+	if !need || o.resolve(o.kind, key, func() { o.failed(key, wasOpen, at) }) {
 		return
 	}
-	o.again(key, wasOpen)
+	o.again(key, wasOpen, at)
 }
 
 // Raising is Bad for a caller that is about to raise the alert, and it returns the undo of that raise, for the case that the raise did
@@ -110,6 +110,10 @@ func (o *Open) Raising(key string) (notRaised func()) {
 		}
 		delete(o.open, key)
 		delete(o.looked, key)
+		// The undo changes the key like a Bad does: a resolution queued before it carries the old number and must not put the
+		// raise back (B7-r3-1).
+		o.seq++
+		o.gen[key] = o.seq
 	}
 }
 
@@ -130,13 +134,13 @@ func (o *Open) waiting(key string) bool {
 // Both happen under one lock, and only when no Bad has come since the Good that queued the resolution. A Bad means the condition has
 // begun again: the wait is over and a new resolution is owed when that run ends, so a late failure note of the old one must neither
 // set a wait over the new run nor put the old state back (HA-r1-1, HA-r1-4).
-func (o *Open) failed(key string, wasOpen bool) {
+func (o *Open) failed(key string, wasOpen bool, at uint64) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.open[key] {
 		return // Good removes the key's open flag when it queues, so a set flag is a Bad that came after it
 	}
-	o.restore(key, wasOpen)
+	o.restore(key, wasOpen, at)
 	if o.now != nil {
 		o.retryAt[key] = o.now().Add(RetryAfter)
 	}
@@ -144,15 +148,17 @@ func (o *Open) failed(key string, wasOpen bool) {
 
 // again puts the state of key back as it was before Good, so the next Good asks for the resolution once more. A Bad that came in
 // between has set open already, and stays.
-func (o *Open) again(key string, wasOpen bool) {
+func (o *Open) again(key string, wasOpen bool, at uint64) {
 	o.mu.Lock()
-	o.restore(key, wasOpen)
+	o.restore(key, wasOpen, at)
 	o.mu.Unlock()
 }
 
-// restore is again for a caller that holds the lock.
-func (o *Open) restore(key string, wasOpen bool) {
-	if wasOpen {
+// restore is again for a caller that holds the lock. at is the number of the key when Good took its state. When the undo of a raise has
+// changed the key since, the raise that made wasOpen true has no row (its insert failed), and putting open back would make the hub
+// believe in an alert that does not exist, so no later look would raise it while the fault lasts (B7-r3-1).
+func (o *Open) restore(key string, wasOpen bool, at uint64) {
+	if wasOpen && o.gen[key] == at {
 		o.open[key] = true
 	} else if !o.open[key] {
 		delete(o.looked, key)

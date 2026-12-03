@@ -139,6 +139,11 @@ func buildRanks() map[string]Rank {
 		// The profile and its content (spec 3.1).
 		"profiles": RankProfile, "profile_options": RankProfile, "profile_filters": RankProfile,
 		"profile_services": RankProfile, "rule_folders": RankProfile, "rules": RankProfile, "block_pages": RankProfile,
+		// A logo is the parent of block_pages.logo_asset_id (ON DELETE SET NULL), so the sweep's DELETE of an asset reaches block_pages,
+		// a profile-rank table: an asset ranked in the config band would be locked before the page and the guard refuses the sweep
+		// (B7 red run). At the profile rank the two share a band; the insert of an asset never raises the highest rank held, so it is
+		// unchanged.
+		"tenant_assets": RankProfile,
 
 		"policy_outbox": RankOutbox, "batch_jobs": RankOutbox, "job_outbox": RankJobOutbox,
 
@@ -195,7 +200,7 @@ func configBand() []string {
 		"nodes", "pair_event_state", "plans", "policy_artifacts", "profile_download_tokens",
 		"profile_presets", "proxy_settings", "public_settings",
 		"schedule_windows", "schema_migrations", "setup_share_tokens",
-		"tenant_assets", "unblock_requests", "update_status",
+		"unblock_requests", "update_status",
 	}
 }
 

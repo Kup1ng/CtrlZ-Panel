@@ -235,3 +235,29 @@ func TestTheUndoOfTheLatestRaiseClearsTheKey(t *testing.T) {
 		t.Error("the key stayed raised after its raise did not happen")
 	}
 }
+
+// TestAResolutionThatFailsAfterTheUndoOfItsRaiseDoesNotRaiseTheKeyAgain (B7-r3-1): the condition holds (raise queued), ends (resolution
+// queued), and the database is down for both writes. The insert fails first and is undone; the resolution then fails. The hub must not
+// believe in the alert it never wrote, or a condition that holds again is never raised while the fault lasts. Fails if: failed puts
+// open back for a raise the undo has taken away.
+func TestAResolutionThatFailsAfterTheUndoOfItsRaiseDoesNotRaiseTheKeyAgain(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	s := &sink{accept: true}
+	o := hubalert.NewOpen(store.HubAlertNodeStreamLost, s.resolve, func() time.Time { return now })
+	undo := o.Raising("a")
+	o.Good("a") // the condition ended: the resolution is queued behind the insert
+	resolutionFailed := s.failed
+	undo()             // the writer's insert failed
+	resolutionFailed() // and so did its resolution
+	if o.Raised("a") {
+		t.Fatal("a failed resolution put back the mark of a raise that was undone")
+	}
+	undo2 := o.Raising("a") // the condition holds again: the next look raises
+	if !o.Raised("a") {
+		t.Fatal("Raising did not mark the key")
+	}
+	undo2()
+	if o.Raised("a") {
+		t.Error("the undo of the new raise left the key raised")
+	}
+}

@@ -275,6 +275,19 @@ func TestTheOrderOfSpec44(t *testing.T) {
 	}
 }
 
+// The asset sweep deletes a logo, and the foreign key from block_pages.logo_asset_id (ON DELETE SET NULL) writes block_pages in the same
+// statement. The asset therefore may not rank above the page, or the guard refuses the daily sweep (B7 red run).
+func TestAssetDeleteDoesNotRankAbovePages(t *testing.T) {
+	var st lockrank.State
+	const sweep = `DELETE FROM ctrlz.tenant_assets a WHERE a.created_at < $1::timestamptz AND a.id = ANY (ARRAY(SELECT a.id FROM ctrlz.tenant_assets a ORDER BY a.id LIMIT $2))`
+	if err := apply(t, &st, sweep); err != nil {
+		t.Fatalf("the asset sweep is refused: %v", err)
+	}
+	if mustRank(t, "tenant_assets") > mustRank(t, "block_pages") {
+		t.Error("tenant_assets ranks above block_pages, its child through logo_asset_id")
+	}
+}
+
 func targetList(ts []lockrank.Target) string {
 	var out []string
 	for _, t := range ts {
