@@ -16,8 +16,9 @@ D82 added the claim host).
 HTTP-01 needs port 80, which only Caddy holds, and the firewall gives Caddy no egress on purpose. So an issuance stops Caddy
 for the length of one lego run (about 30 seconds on the test server), runs lego in a container with the host network, writes
 the new pair into Caddy's TLS directory and starts Caddy again. Every path that stops Caddy starts it again: the EXIT trap, the
-unit's `ExecStopPost=... --recover`, and after a reboot `ctrlz-acme-recover.service` (a marker file,
+the stop step of the unit (`--recover`), and after a reboot `ctrlz-acme-recover.service` (a marker file,
 `/var/lib/ctrlz-acme/caddy-stopped`, says "this script stopped Caddy").
+A reinstall of lego's copy (a restart of Caddy, no issuance) sets the marker too, and a failed install or activation after an issuance counts as a failed attempt, so the next attempts back off.
 
 ### What it touches
 
@@ -51,14 +52,23 @@ On the panel server, as root, after the `docker-compose.yml` stack is up and `go
 install -m 700 -o root -g root deploy/host/ctrlz-acme-renew /usr/local/sbin/ctrlz-acme-renew
 ```
 
-Units, as surveyed on the test server (they are not in this repository; recreate them like this):
+The three units are in `deploy/host/systemd/` and are installed from there, because the safety of the script depends on their
+settings (a missing `ExecStopPost`, a `KillMode` other than `control-group` or a missing boot recovery leaves Caddy down after
+a killed run):
 
-- `ctrlz-acme-renew.service`: `Type=oneshot`, `ExecStart=/usr/local/sbin/ctrlz-acme-renew`,
-  `ExecStopPost=/usr/local/sbin/ctrlz-acme-renew --recover`, `TimeoutStartSec=900`, `TimeoutStopSec=360`,
-  `RuntimeDirectory=ctrlz-acme` (the work directory lives there, so a killed run leaves nothing behind).
-- `ctrlz-acme-renew.timer`: `OnCalendar=*-*-* 03,15:00:00`, `RandomizedDelaySec=3h`, `Persistent=true`, enabled.
-- `ctrlz-acme-recover.service`: `Type=oneshot`, runs the script with `--recover` after boot, enabled. It starts Caddy when the
-  marker exists, and starts the renew timer when it is enabled but not running (a run that was killed outright never got to).
+```sh
+install -m 644 -o root -g root deploy/host/systemd/ctrlz-acme-renew.service deploy/host/systemd/ctrlz-acme-renew.timer \
+  deploy/host/systemd/ctrlz-acme-recover.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable ctrlz-acme-renew.timer ctrlz-acme-recover.service
+```
+
+- `ctrlz-acme-renew.service` runs the script once. Its stop step runs `--recover`, so a stop or a kill of a run starts Caddy
+  again; its runtime directory holds the work directory, so a killed run leaves nothing behind; the stop timeout is long enough
+  for that recovery.
+- `ctrlz-acme-renew.timer` fires twice a day with a random delay of up to three hours and catches up a missed run.
+- `ctrlz-acme-recover.service` runs `--recover` after boot, after Docker. It starts Caddy when the marker exists, and starts the
+  renew timer when it is enabled but not running (a run that was killed outright never got to).
 
 The first order for the three names, as a transient unit with the same properties (no `FORCE`: the old two-name copy does not
 cover the claim host, so no throttle applies, and `FORCE` would turn the backoff off):
@@ -76,9 +86,9 @@ echo "rc=$rc"; journalctl -t ctrlz-acme --since "-10 min" --no-pager -o cat
 |---|---|
 | `CTRLZ_ACME_FIRST=1` | accept a first installation: snippets that are missing or not ours do not skip the run |
 | `CTRLZ_ACME_FORCE=1` | ignore "not due", the throttle and the backoff. Needs a decision: it also turns off the protection against Let's Encrypt's failed-validation limit |
-| `CTRLZ_ACME_SERVER` | `letsencrypt` (default) or a directory URL of a test CA. Anything else is refused |
+| `CTRLZ_ACME_SERVER` | `letsencrypt` (default) or a directory URL of a test CA. Anything else is refused, and so is the directory URL of the real CA (the real CA is the word) |
 | `CTRLZ_ACME_DIR` | lego state directory; defaults to `production/` for the real CA on the real volume and `staging/` otherwise |
-| `CTRLZ_TLS_VOLUME` | the Docker volume; only the default is the live one. A scratch volume never orders from the real CA |
+| `CTRLZ_TLS_VOLUME` | the Docker volume, by name (a path is refused); only the default name is the live one. A scratch volume never orders from the real CA |
 | `CTRLZ_ACME_ALLOW_UNTRUSTED_LIVE=1` | let a test CA install on the live volume (a certificate browsers do not trust); not for the timer |
 
 ### Rollback kit: `--backup` and `--restore`
@@ -92,9 +102,14 @@ ctrlz-acme-renew --restore /root/stage/tls-pre
 uploaded certificate of `domain-apply` is left alone) out of the TLS directory into a new root-only directory. `--restore DIR`
 puts exactly that state back and removes every file of those names that `DIR` does not hold, pairs first and snippets last, then
 reads the volume again and compares. It refuses an empty backup, a foreign file name, a link, and a directory that is not owned
-by root and closed to group and others. Both take the run lock, so a timer run cannot write while they copy, and both go through
-the uid 65532 helper, so a link planted in the volume cannot make root read or write a path outside it. Neither touches Caddy:
-restart it yourself after a restore.
+by root and closed to group and others. It also refuses, before it writes anything, a snippet that names a file that neither the
+backup nor the volume would hold after the restore: a snippet of `domain-apply` for an uploaded pair that `domain-apply --prune`
+removed since the backup would otherwise make Caddy fail to load its TLS configuration on the restart that follows. Both take
+the run lock and the `domain-apply` lock, so neither a timer run nor an admin's save can write while they copy or put back (a
+restore would otherwise let a prune delete a pair before its snippet is back), and both go through the uid 65532 helper, so a
+link planted in the volume cannot make root read or write a path outside it. Neither touches Caddy, except that a call that
+wins the lock while a killed run's stop marker is still there starts Caddy first, as `--recover` would (and starts the timer if
+it is enabled): restart Caddy yourself after a restore.
 
 After a rollback of the panel to the layout before D82, put the old script back too (it does not know `CLAIM_HOST`), together
 with the snippets of the same backup.
@@ -111,7 +126,7 @@ renewal of the one public certificate and shares that directory, so the two agre
 - an uploaded certificate rewrites that host's snippet, which this script then reads as "not ours" and leaves alone (exit 1,
   loudly); a later `CTRLZ_ACME_FIRST=1` run hands the host back to Let's Encrypt;
 - both read the host names from `.env`; this script accepts only a key that stands on exactly one plain `KEY=value` line,
-  because Compose reads the last one and `export` and quotes too, and a name Caddy does not serve would never pass the handshake.
+  because Compose reads the last one, and also keys written in exported form and quoted values, and a name Caddy does not serve would never pass the handshake.
 
 ### Checks
 
@@ -119,9 +134,10 @@ renewal of the one public certificate and shares that directory, so the two agre
 
 ```sh
 bash deploy/host/test/acme-args-test.sh     # arguments, refusals, timer re-arm against a stub; no Docker
+bash deploy/host/test/acme-fault-test.sh    # the stop marker of a reinstall and the half-written snippets, one function at a time against stubs; no Docker
 bash deploy/host/test/acme-volume-test.sh   # backup, restore and the skip paths on a scratch Docker volume (root, Docker)
 ```
 
-They refuse the name of the live volume and remove their scratch volume. Neither reaches an issuance. The path that stops
-Caddy and starts it again (lego, `caddy_bring_up`, the rollback of the snippets) has no check here: it is exercised only by
+They refuse the name of the live volume and remove their scratch volume. None reaches an issuance. The path that stops
+Caddy and starts it again has checks only function by function (the fault test above, with a stub for Caddy); lego, `caddy_bring_up` itself and the whole run are exercised only by
 the first order and by the renewals on a test server.

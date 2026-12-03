@@ -14,6 +14,13 @@ expect_rc 2 "--restore without a directory" run_renew -- --restore
 expect_rc 2 "the word staging is not a CA" run_renew server:staging
 expect_rc 2 "a CA that looks like a flag" run_renew server:--evil
 expect_rc 2 "a CA that is a file" run_renew server:file:///etc/passwd
+expect_rc 2 "the real CA by its directory URL" run_renew vol:"$V" server:https://acme-v02.api.letsencrypt.org/directory
+expect_out "with the word letsencrypt" "  the reason is said"
+expect_rc 2 "the real CA by its directory URL, spelled in capitals with a dot" run_renew vol:"$V" server:HTTPS://ACME-V02.API.LETSENCRYPT.ORG./directory
+expect_rc 1 "the staging CA of Let's Encrypt is a test CA, not refused as the real one" run_renew vol:"$V" server:https://acme-staging-v02.api.letsencrypt.org/directory dir:/var/lib/ctrlz-acme/production
+expect_rc 2 "the live volume by the path of its files" run_renew vol:/var/lib/docker/volumes/ctrlz_caddy_data/_data
+expect_out "not a path" "  the reason is said"
+expect_rc 2 "a volume path for a backup" run_renew vol:/var/lib/docker/volumes/ctrlz_caddy_data/_data -- --backup /root/never-made
 
 echo "== the production lego state and the live volume"
 for d in /var/lib/ctrlz-acme/production /var/lib/ctrlz-acme/production/ /var/lib/ctrlz-acme/../ctrlz-acme/./production; do
@@ -67,6 +74,6 @@ rearm_case "recover before the lock was won"         0 0 recover 1 letsencrypt 0
 rearm_case "recover, timer disabled by the operator" 0 0 recover 1 letsencrypt 1
 rearm_case "recover, timer enabled and off"          0 1 recover 1 letsencrypt 1 enabled
 rearm_case "recover never fails over the timer"      0 1 recover 1 letsencrypt 1 enabled failstart
-rearm_case "backup never arms"                       0 0 backup  1 letsencrypt 1 enabled
+rearm_case "backup never arms (REARM is 0 outside a run and a recover)" 0 0 backup 1 letsencrypt 0 enabled
 
 finish

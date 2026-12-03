@@ -169,6 +169,8 @@ func shellWords(text string) []envWord {
 
 var (
 	assignmentWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
+	// unitEnvironmentKey is a systemd key that gives the unit's processes an environment or a credential from the unit file itself.
+	unitEnvironmentKey = regexp.MustCompile(`^[ \t]*(Environment|EnvironmentFile|PassEnvironment|SetCredential|SetCredentialEncrypted)=`)
 	// beforeCommand are the words after which a command starts.
 	beforeCommand = map[string]bool{"{": true, "then": true, "do": true, "else": true, "elif": true, "if": true, "while": true, "until": true, "!": true, "time": true, "exec": true}
 	// dashENeutral are the commands whose `-e` is known NOT to be a container's environment: test's file check,
@@ -537,6 +539,22 @@ func TestNoPasswordIsAnEnvironmentOfALongRunningProcess(t *testing.T) {
 			}
 			if strings.HasSuffix(p, ".example") || strings.HasSuffix(p, ".conf") || strings.HasSuffix(p, ".lua") || strings.HasSuffix(p, ".env") || strings.HasSuffix(p, ".go") || strings.HasSuffix(p, ".html") {
 				return nil // a template or a file of values is data, not a command; a page is markup, and its class=... and id=... are attributes, not assignments (the claim page)
+			}
+			// A systemd unit is settings, not a shell line: `Description=Ctrl Z renewal` or `ExecStopPost=/x --recover` would
+			// read as an assignment before a command. What the rule is about, an environment for a process, has its own keys in a
+			// unit, and none of them may be set in a unit of this tree (a password goes through a credential file, never here).
+			if strings.HasSuffix(p, ".service") || strings.HasSuffix(p, ".timer") {
+				b, rerr := os.ReadFile(p)
+				if rerr != nil {
+					return rerr
+				}
+				for n, ln := range strings.Split(string(b), "\n") {
+					if unitEnvironmentKey.MatchString(ln) {
+						rel, _ := filepath.Rel(root, p)
+						t.Errorf("%s:%d: a systemd unit gives its process an environment (%s)", filepath.ToSlash(rel), n+1, strings.TrimSpace(ln))
+					}
+				}
+				return nil
 			}
 			// A Node script is not shell: its `export` is the ES module keyword (the .d.mts files declare exports in
 			// nearly every line) and this lint reads a line as the shell would. What a Node script puts in a child's

@@ -101,6 +101,16 @@ if { [ "$MODE" = backup ] || [ "$MODE" = restore ]; } && [ -z "$ARG" ]; then ech
 if [ "$MODE" = run ] && [ "$SERVER" != letsencrypt ] && ! [[ $SERVER =~ ^https?://[A-Za-z0-9][A-Za-z0-9._:/-]*$ ]]; then
   echo "failed: CTRLZ_ACME_SERVER must be letsencrypt or a directory URL" >&2; exit 2
 fi
+# The real CA is recognised by the word letsencrypt and the live volume by its name, so no other spelling may reach them: a
+# directory URL of the real CA would count as a test CA (no trust check, a real order from a scratch run), and a path to the
+# volume's files (/var/lib/docker/volumes/.../_data) would count as scratch although the helper mounts and writes the live files.
+if [ "$MODE" = run ] && [ "$SERVER" != letsencrypt ] && [[ ${SERVER,,} =~ ^https?://acme-v0[0-9]\.api\.letsencrypt\.org\.?([:/]|$) ]]; then
+  echo "failed: the real CA is asked for with the word letsencrypt, not with its directory URL" >&2; exit 2
+fi
+# Not for --recover: it starts caddy and never reads the volume.
+if [ "$MODE" != recover ] && ! [[ $TLS_VOLUME =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then
+  echo "failed: CTRLZ_TLS_VOLUME must be a Docker volume name, not a path" >&2; exit 2
+fi
 
 # Start the renew timer again if it is off (the D82 install stops it). Only a production run on the real volume does it, and
 # a --recover after the lock was won (REARM=1). --no-block: this must not wait for, or be blocked by, a job of the timer unit.
@@ -155,8 +165,8 @@ if [ "$MODE" = run ]; then
   # One snippet and one -d name each: two equal names would share a snippet file and make the "same pair" test meaningless
   # (compared in lower case, because a host name is).
   if [ "${PANEL,,}" = "${ADMIN,,}" ] || [ "${PANEL,,}" = "${CLAIM,,}" ] || [ "${ADMIN,,}" = "${CLAIM,,}" ]; then logerr "failed: the three host names are not distinct"; exit 1; fi
-elif [ "$MODE" = recover ]; then
-  # Recovery only has to start caddy. A name that cannot be read from .env (a panel rolled back to a layout without CLAIM_HOST)
+else
+  # Recovery only has to start caddy (a --backup or --restore that finds a marker does the same, see below). A name that cannot be read from .env (a panel rolled back to a layout without CLAIM_HOST)
   # is not verified, and must never be the reason caddy stays down.
   [[ $PANEL =~ $host_re ]] || PANEL=""; [[ $ADMIN =~ $host_re ]] || ADMIN=""; [[ $CLAIM =~ $host_re ]] || CLAIM=""
 fi
@@ -281,6 +291,25 @@ tls_restore() { # <backup dir made by tls_backup>
   done
   # An empty backup would make the removal below wipe every pair and snippet: never restore from one.
   [ -n "$have" ] || { logerr "restore: $dir holds no file to restore"; return 1; }
+  # A snippet that names a file the volume would not hold after the restore makes Caddy fail to load its TLS configuration on
+  # the restart that follows. The backup carries only the pairs this script writes, so a snippet of domain-apply that names an
+  # uploaded pair is fine only while that pair is still on the volume; one that domain-apply has pruned since is not.
+  # Nothing has been written yet, so a refusal leaves the volume as it is.
+  local sn m
+  for sn in $have; do
+    case "$sn" in *.caddy) ;; *) continue ;; esac
+    for m in $(grep -o "$SEEN_DIR/[^[:space:]]*" "$dir/$sn" | sed "s#^$SEEN_DIR/##"); do
+      [[ $m =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { logerr "restore: $sn names a file with an unusable name; nothing was restored"; return 1; }
+      case " $have " in *" $m "*) continue ;; esac
+      if safe_name "$m"; then logerr "restore: $sn names $m, which the backup does not hold and this restore would remove; nothing was restored"; return 1; fi
+      vread "$m" 65536 >/dev/null; rc=$?
+      case "$rc" in
+        0 | 70) ;; # there (70: over the cap, still a file)
+        66) logerr "restore: $sn names $m, which is neither in the backup nor on the volume (domain-apply pruned it?); nothing was restored"; return 1 ;;
+        *) logerr "restore: the TLS volume could not be read ($m, exit $rc); nothing was restored"; return 1 ;;
+      esac
+    done
+  done
   # Pairs first, snippets last: a snippet must never name a pair that is not there yet.
   for n in $have; do case "$n" in *.caddy) ;; *) vput "$n" <"$dir/$n" || { logerr "restore: $n was not written"; return 1; } ;; esac; done
   for n in $have; do case "$n" in *.caddy) vput "$n" <"$dir/$n" || { logerr "restore: $n was not written"; return 1; } ;; esac; done
@@ -345,12 +374,23 @@ recover() { # a previous run died between the stop and the verified start
 }
 
 exec 9>/run/ctrlz-acme.lock
+# The domain-apply lock (fd 8), always taken after the run lock. Its prune deletes any pair that no snippet names yet and its
+# recreate of caddy races for :80, so every writer of the TLS directory (a run, a backup, a restore) holds it.
+take_apply_lock() { exec 8>>"$COMPOSE_DIR/.env.domain-apply.lock" && flock -w 120 8; }
 if [ "$MODE" = backup ] || [ "$MODE" = restore ]; then
-  # Under the run lock, so a timer run cannot write the directory while it is copied or put back. Nothing here touches caddy;
-  # the operator restarts it after a restore.
+  # Under both locks, so neither a timer run nor domain-apply can write the directory while it is copied or put back (a
+  # backup would capture a half state, a restore would let a prune delete a pair before its snippet is back). Nothing here
+  # touches caddy; the operator restarts it after a restore.
   if ! flock -w 60 9; then logerr "$MODE: another run holds the lock"; exit 1; fi
-  if [ "$MODE" = backup ]; then tls_backup "$ARG"; else tls_restore "$ARG"; fi
-  exit $?
+  rc=0
+  # A killed run's --recover gives up after 10 s when this call holds the lock, and a SIGKILL releases the lock at once, so
+  # this call may be the one that wins it with the marker still there: it recovers like --recover does (caddy first, then the
+  # timer if the operator keeps it enabled). Without a marker nothing of caddy or the timer is touched.
+  op=$MODE
+  if [ -e "$MARK" ]; then MODE=recover; REARM=1; recover || rc=1; fi
+  if ! take_apply_lock; then logerr "$op: domain-apply holds its lock"; exit 1; fi
+  if [ "$op" = backup ]; then tls_backup "$ARG" || rc=1; else tls_restore "$ARG" || rc=1; fi
+  exit $rc
 fi
 if [ "$MODE" = recover ]; then
   # No long wait: from ExecStopPost the main process is already gone, and a live run holding the lock recovers by itself.
@@ -363,8 +403,7 @@ fi
 if ! flock -n 9; then logerr "skipped: another run holds the lock; nothing renewed this run"; exit 1; fi
 recover || exit 1
 # The domain-apply lock too: its prune deletes any pair that no snippet names yet, and a recreate of caddy would race for :80.
-exec 8>>"$COMPOSE_DIR/.env.domain-apply.lock"
-if ! flock -w 120 8; then logerr "skipped: domain-apply holds its lock; nothing renewed this run"; exit 1; fi
+if ! take_apply_lock; then logerr "skipped: domain-apply holds its lock; nothing renewed this run"; exit 1; fi
 
 # ---- certificate helpers ----------------------------------------------------------------------------------------------
 crt=$ACME_DIR/certificates/$CERT.crt
@@ -409,11 +448,18 @@ else
   work=$(mktemp -d /run/ctrlz-acme.XXXXXXXX) || { logerr "failed: no work directory"; exit 1; }
 fi
 caddy_stopped=0
+# 1 from the first snippet write of an install until the new pair is served (or the snippets are back): a stop (SIGTERM) in
+# between must not leave the three snippets naming different pairs, which every later run would read as "not ours".
+snippets_dirty=0
 lego_started=0
 cleanup() {
   local rc=$1
   rm -rf -- "$work"
   [ "$lego_started" = 1 ] && docker rm -f "$LEGO_NAME" >/dev/null 2>&1
+  # Snippets that were half written go back first, so that caddy starts on a pair that is whole and named by all three.
+  if [ "$snippets_dirty" = 1 ]; then
+    if restore_snippets; then log "the previous snippets were put back"; else logerr "FAILED to put the previous snippets back"; rc=1; fi
+  fi
   # Always start caddy again, whatever happened; a failure here makes the unit fail.
   if [ "$caddy_stopped" = 1 ]; then
     if caddy_start; then rm -f "$MARK"; log "caddy started again"
@@ -563,22 +609,35 @@ install_pair() { # <crt> <key>
   vread_text "$CLAIM.caddy" 512 || return 1; OLD_C=$VREAD_OUT
   vput "$NEWBASE.crt" <"$1" || { logerr "failed: the chain was not written"; return 1; }
   vput "$NEWBASE.key" <"$2" || { logerr "failed: the key was not written"; return 1; }
+  snippets_dirty=1
   for h in "$PANEL" "$ADMIN" "$CLAIM"; do
     printf 'tls %s/%s.crt %s/%s.key\n' "$SEEN_DIR" "$NEWBASE" "$SEEN_DIR" "$NEWBASE" | vput "$h.caddy" || {
       logerr "failed: snippet of $h not written"
-      restore_snippets || logerr "failed: the previous snippets were not all put back"
+      # Left dirty when they did not all go back: the EXIT trap tries once more.
+      if restore_snippets; then snippets_dirty=0; else logerr "failed: the previous snippets were not all put back"; fi
       return 1
     }
   done
 }
 activate() { # <crt> <verb>: caddy reads its files at start only, so it must be started or restarted on the new pair
-  local want="" verb=$2
+  local want="" verb=$2 armed=0
   [ "$LIVE" = 1 ] && want=$(fp "$1")
   if [ "$verb" = restart ] && [ "$LIVE" != 1 ]; then return 0; fi # a scratch volume is not what caddy serves
-  if caddy_bring_up "$verb" "$want"; then return 0; fi
+  # A restart stops caddy for a moment as the issuance does, so it gets the same marker: a restart that never brings caddy back,
+  # or a run killed in the middle of it, is then started again by the EXIT trap, ExecStopPost and the boot recovery. (A start
+  # is the end of an issuance, whose marker the caller already holds.)
+  if [ "$verb" = restart ]; then
+    : >"$MARK" || { logerr "failed: the stop marker could not be written; caddy was not restarted"; return 1; }
+    caddy_stopped=1; armed=1
+  fi
+  if caddy_bring_up "$verb" "$want"; then
+    if [ "$armed" = 1 ]; then rm -f "$MARK"; caddy_stopped=0; fi
+    return 0
+  fi
   logerr "failed: caddy does not serve the new pair"
   # Put the previous snippets back (their pair is still on disk, vprune has not run); a snippet that did not exist is removed.
-  if restore_snippets; then caddy_bring_up restart "" && log "rolled back to the previous snippets"
+  # caddy_stopped stays 1 on purpose: the EXIT trap then starts caddy once more and clears the marker, whatever the rollback did.
+  if restore_snippets; then snippets_dirty=0; caddy_bring_up restart "" && log "rolled back to the previous snippets"
   else logerr "failed: the previous snippets were not all put back"; fi
   return 1
 }
@@ -590,7 +649,7 @@ if [ "$FORCE" != 1 ] && lego_ok && [ "$(fp "$crt")" != "$(fp "${SERVED:-/dev/nul
   log "reinstall: the served certificate is due or missing and lego's copy is valid for all three hosts; no new issuance"
   install_pair "$crt" "$key" || exit 1
   activate "$crt" restart || { note_failure; exit 1; }
-  rm -f "$FAIL_FILE"
+  snippets_dirty=0; rm -f "$FAIL_FILE"
   vprune "$NEWBASE" || log "note: older pairs were not pruned"
   log "reinstalled: $NEWBASE, notAfter=$(openssl x509 -in "$crt" -noout -enddate | cut -d= -f2), $(days_left "$crt") days"
   exit 0
@@ -656,11 +715,13 @@ if [ ! -s "$crt" ] || [ ! -s "$key" ] || ! covers "$crt" || ! key_matches "$crt"
    { [ "$REQUIRE_TRUST" = 1 ] && ! trusted "$crt"; }; then
   note_failure; logerr "failed: lego left no usable and trusted pair for the three hosts; not installed"; exit 1
 fi
-date -u +%s >"$STAMP_FILE"; rm -f "$FAIL_FILE"
+date -u +%s >"$STAMP_FILE"
 
-install_pair "$crt" "$key" || exit 1
-activate "$crt" start || exit 1
-rm -f "$MARK"; caddy_stopped=0
+# Caddy is already down and is started again by the trap whatever happens here, so a failure of the install or the activation
+# counts as a failed attempt (backoff), like a failed lego run; the backoff is cleared only once caddy serves the new pair.
+install_pair "$crt" "$key" || { note_failure; exit 1; }
+activate "$crt" start || { note_failure; exit 1; }
+snippets_dirty=0; rm -f "$MARK" "$FAIL_FILE"; caddy_stopped=0
 vprune "$NEWBASE" || log "note: older pairs were not pruned"
 log "installed: $NEWBASE, notAfter=$(openssl x509 -in "$crt" -noout -enddate | cut -d= -f2), $(days_left "$crt") days"
 exit 0

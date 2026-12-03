@@ -26,6 +26,19 @@ expect_same "the backup directory is closed" "$(stat -c %u:%a "$T/bk1")" "0:700"
 expect_rc 1 "backup into a directory that exists" renew -- --backup "$T/bk1"
 expect_rc 1 "backup into a relative directory" renew -- --backup rel
 
+echo "== backup and restore wait for the lock of domain-apply, which writes the same directory"
+LK=/opt/ctrlz/deploy/compose/.env.domain-apply.lock
+( flock "$LK" sleep 6 ) &
+sleep 1
+t0=$(date +%s); expect_rc 0 "backup while domain-apply holds its lock" renew -- --backup "$T/bk5"; t1=$(date +%s)
+[ $((t1 - t0)) -ge 3 ] && ok "  it waited for the lock" || bad "  it did not wait ($((t1 - t0)) s)"
+wait
+( flock "$LK" sleep 6 ) &
+sleep 1
+t0=$(date +%s); expect_rc 0 "restore while domain-apply holds its lock" renew -- --restore "$T/bk5"; t1=$(date +%s)
+[ $((t1 - t0)) -ge 3 ] && ok "  it waited for the lock" || bad "  it did not wait ($((t1 - t0)) s)"
+wait
+
 echo "== restore puts the state back, removes what the backup does not hold, and follows no link"
 helper "cd /data/ctrlz-tls
 echo 'tls /data/ctrlz-tls/$PB.crt /data/ctrlz-tls/$PB.key' >'$PANEL.caddy'; cp '$PANEL.caddy' '$CLAIM.caddy'
@@ -56,6 +69,18 @@ expect_rc 1 "restore from a directory others can write" renew -- --restore "$T/o
 ln -s "$T/bk1" "$T/link"
 expect_rc 1 "restore from a link to a directory" renew -- --restore "$T/link"
 expect_same "none of them changed the volume" "$(snap)" "$(cat "$T/s0")"
+
+echo "== a restore refuses a snippet whose pair would be gone (an uploaded pair that domain-apply pruned)"
+helper "cd /data/ctrlz-tls; echo 'tls /data/ctrlz-tls/wildcard.up1.crt /data/ctrlz-tls/wildcard.up1.key' >'$CLAIM.caddy'; echo C >wildcard.up1.crt; echo K >wildcard.up1.key"
+expect_rc 0 "backup with a snippet that names an uploaded pair" renew -- --backup "$T/bk4"
+helper "rm -f /data/ctrlz-tls/wildcard.up1.crt /data/ctrlz-tls/wildcard.up1.key"
+snap >"$T/s4"
+expect_rc 1 "restore of it, with the pair gone" renew -- --restore "$T/bk4"
+expect_out "neither in the backup nor on the volume" "  it says which file"
+expect_same "  nothing was written or removed" "$(snap)" "$(cat "$T/s4")"
+helper "cd /data/ctrlz-tls; echo C >wildcard.up1.crt; echo K >wildcard.up1.key"
+expect_rc 0 "restore of it, with the pair still on the volume" renew -- --restore "$T/bk4"
+helper "rm -f /data/ctrlz-tls/wildcard.up1.crt /data/ctrlz-tls/wildcard.up1.key '/data/ctrlz-tls/$CLAIM.caddy'"
 
 echo "== a run that must skip, on the scratch volume with the real CA word"
 setsnip "$PANEL" $PA; setsnip "$ADMIN" $PA; setsnip "$CLAIM" $PB
