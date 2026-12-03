@@ -265,6 +265,9 @@ func TestResolverRefusals(t *testing.T) {
 
 	// A location: only for DoH, and only one the node has available.
 	loc := r.xrayCreate(t, b, seedNode1, "via-de").Location.ID
+	// A location is available exactly while an enabled config exists (the trigger of migration 0105 keeps location_availability), so a new
+	// enabled config makes it available at once. "Not available yet" is therefore a config that is switched off.
+	r.env.Exec(t, `UPDATE ctrlz.node_location_configs SET enabled = false WHERE node_id = $1`, seedNode1)
 	dot := edit(func(d map[string]any) {
 		d["groups"].([]any)[1].(map[string]any)["upstreams"].([]any)[0].(map[string]any)["via_location_id"] = loc
 	})
@@ -277,7 +280,7 @@ func TestResolverRefusals(t *testing.T) {
 	// The config exists but the worker has not made the location available yet: refused. A location that does not exist is refused alike.
 	field(b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), viaDoH).want(409, "via_location_unavailable"), "groups/0/upstreams/0/via_location_id")
 	b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), edit(func(d map[string]any) { firstUp(d)["via_location_id"] = uuid.NewString() })).want(409, "via_location_unavailable")
-	r.env.Exec(t, `INSERT INTO ctrlz.location_availability (node_id, location_id) VALUES ($1, $2)`, seedNode1, loc)
+	r.env.Exec(t, `UPDATE ctrlz.node_location_configs SET enabled = true WHERE node_id = $1 AND location_id = $2`, seedNode1, loc)
 	var v resolverDoc
 	b.put(fmt.Sprintf("/nodes/%s/resolver", seedNode1), viaDoH).want(200, "").json(&v)
 	if got := v.group(t, "main").Upstreams[0]; got.ViaLocationID != loc || got.ViaLocation == nil || got.ViaLocation.CountryCode != "DE" {
