@@ -181,10 +181,12 @@ func (t *Telemetry) CoveragePass(ctx context.Context) {
 // only moves the baseline.
 func (t *Telemetry) spoolDropping(node uuid.UUID, h *hubv1.Heartbeat) {
 	t.mu.Lock()
-	prev := t.spoolRows[node]
+	prev, seen := t.spoolRows[node]
 	t.spoolRows[node] = h.SpoolDroppedRows
 	t.mu.Unlock()
-	if h.SpoolDroppedRows > prev {
+	// The first Heartbeat from a node since this hub started only sets the baseline: the count is since the agent started, so a drop that
+	// ended long ago would otherwise raise the alert again at every hub restart.
+	if seen && h.SpoolDroppedRows > prev {
 		t.raise("warning", store.HubAlertNodeSpoolDropping, map[string]string{"key": node.String()}, nil)
 	}
 }

@@ -240,11 +240,17 @@ type Ingest struct {
 	ops      *openers
 	openFile *os.File
 
-	gateMu sync.Mutex
-	gateAt stamp
+	// gateAt is when the schema version was last asked for, in unix nanoseconds (0 before the first ask). It is an atomic and not a mutex
+	// so that no lock is held across the call to ClickHouse: the writer that wins the compare-and-swap asks, the other waits its turn.
+	gateAt atomic.Int64
 
-	// paused is true while the log stream waits for disk, stopped while inserts keep failing, and the arrays below are the newest ts and the
-	// last insert of each stream (index 0 logs, 1 counters), for analytics_ingest_state.
-	paused, stopped    atomic.Bool
+	// paused is true while the log stream waits for disk, stopped while a stream's inserts keep failing, and newest, lastInsert and judging
+	// are the newest ts, the last insert and the maps_at of the piece being judged. All are kept for each stream (index 0 logs, 1
+	// counters), so one stream's success never clears the other's state in analytics_ingest_state.
+	paused, stopped    [2]atomic.Bool
 	newest, lastInsert [2]atomic.Int64
+	judging            [2]atomic.Int64
+	// started is when this process built the Ingest: a stream that has inserted nothing since is as late as the time it has had a
+	// backlog (5.5 delayed), which the in-memory newest ts cannot say after a start.
+	started time.Time
 }

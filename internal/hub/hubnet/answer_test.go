@@ -9,6 +9,7 @@ import (
 	telemetryv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/telemetry/v1"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hublimit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 type reader struct{ *bytes.Reader }
@@ -35,21 +36,17 @@ func TestAnUploadStreamStopsReadingWhile4MiBAreUnanswered(t *testing.T) {
 	}
 	done := make(chan int, 1)
 	go func() { n, _ := rb.Read(buf); done <- n }()
-	select {
-	case <-done:
+	if !g.full() {
+		t.Fatal("the gauge is not full with 4 MiB unanswered")
+	}
+	if _, went := testwait.TryReceive(done, 150*time.Millisecond); went {
 		t.Fatal("a read went through with 4 MiB unanswered")
-	case <-time.After(150 * time.Millisecond):
 	}
 	// The handler answers one message of 1 MiB: reading goes on.
 	b := &telemetryv1.LogBatch{Sealed: make([]byte, 1<<20)}
 	Answered(ctx, SizeOf(b))
-	select {
-	case n := <-done:
-		if n == 0 {
-			t.Fatal("the read returned nothing")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("answering did not let reading go on")
+	if n := testwait.Receive(t, done, 5*time.Second, "answering to let reading go on"); n == 0 {
+		t.Fatal("the read returned nothing")
 	}
 }
 

@@ -45,7 +45,7 @@ func TestALogBatchIsStoredRowByRowUnderItsOwnTenant(t *testing.T) {
 	if a.qname != "example.com" || a.sourceCountry != "DE" || a.refKind != 3 || a.decisionRef != "filter:7" || a.protocol != 3 || a.node != node1 {
 		t.Fatalf("row %+v", a)
 	}
-	if ip := a.sourceIP.As16(); ip[10] != 0xff || ip[15] != 9 {
+	if ip := a.sourceIP; ip[10] != 0xff || ip[15] != 9 {
 		t.Fatalf("an IPv4 source is stored v4-mapped: %x", a.sourceIP)
 	}
 	if a.rowID == bb.rowID || a.rowID>>17 != bb.rowID>>17 || a.rowID&(1<<17-1) == bb.rowID&(1<<17-1) {

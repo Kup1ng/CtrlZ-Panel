@@ -53,7 +53,7 @@ var composeCommandTable = map[string]composeCommandRow{
 	"hub.command":               {"c83a78b2c174a7e283eca6d6714be591ff779bb2bc0c56bcea8f666dd7e71a2f", `the role name "hub"`},
 	"hub.healthcheck":           {"e5ff5051a2dc7917567528ea3e6703ea82ce1c3705e25bd3ba22022564b589ed", "the Go binary asks its own listener"},
 	"migrate.command":           {"7ebb53c1c877f87b553b96d49dea280b69b49701ae464a9da2eff7cfd6bb61cc", `the role name "migrate"`},
-	"postgres.command":          {"85e717f81ef8288d0e3eaf5b0a5887d2cff9d42cb74e3a1583f85be186fe31d2", "the server's configuration flags (no password among them)"},
+	"postgres.command":          {"a8a8c2fbea32b2214ad667f889df7f70705a2a088e97534d4ec6347603d99bb6", "the server's configuration flags (no password among them)"},
 	"postgres.entrypoint":       {"b9d1f0f67732c7d25fd937d7038e7df2e9db915f7e0f79024ba46518b3363915", "the start script of the image"},
 	"postgres.healthcheck":      {"a8efcf83db8e1e3bf9e7a8a393950f18b5f37a39c0f538104bce4746545a2c83", "psql over the socket as the postgres OS user (peer): SHOW listen_addresses, and the watchdog heartbeat"},
 	"rekey.command":             {"ccef35961dcf19749c4afccf30237393bb3b2431888f7e925e0e6fbf171ea288", `the role name "rekey"`},

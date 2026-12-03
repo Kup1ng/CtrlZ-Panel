@@ -37,11 +37,14 @@ type foldKey struct {
 // pieceBuilder gathers the judged rows of one piece (5.4 step 1) until it is cut. It holds nothing of a node's bytes: rows are already in
 // their own form, and a record that was read and not judged waits in pending, so a transient failure loses nothing.
 type pieceBuilder struct {
-	stream  streamKind
-	blocks  map[blockKey]*block
-	keys    []blockKey
-	rows    int
-	text    int
+	stream streamKind
+	blocks map[blockKey]*block
+	keys   []blockKey
+	rows   int
+	text   int
+	// read is the rows the records read stand for, judged or not (a log batch counts its rows, a counters batch its items or buckets, a record
+	// that costs nothing counts one). The piece is cut on it, so refused records fill a piece as stored ones do.
+	read    int
 	nodes   map[uuid.UUID]*nodeUse
 	ends    map[uuid.UUID]hubwal.Pos
 	foldCnt map[foldKey]*countRow
@@ -70,6 +73,12 @@ func (p *pieceBuilder) block(t table, part string) *block {
 		p.keys = append(p.keys, k)
 	}
 	return b
+}
+
+// charge counts n rows of a record read from a node: toward its share of the piece and toward the cut of the piece.
+func (p *pieceBuilder) charge(node uuid.UUID, n int) {
+	p.use(node).rows += n
+	p.read += n
 }
 
 func (p *pieceBuilder) use(node uuid.UUID) *nodeUse {
@@ -159,6 +168,37 @@ func (p *pieceBuilder) nextNode(live []uuid.UUID) (uuid.UUID, bool) {
 		}
 	}
 	return best, found
+}
+
+// mergeGaps joins the gap requests of a piece into one for each node, with each bucket once and in time order.
+func mergeGaps(in []gapReq) []gapReq {
+	by := map[uuid.UUID]map[int64]struct{}{}
+	var order []uuid.UUID
+	for _, g := range in {
+		m := by[g.node]
+		if m == nil {
+			m = map[int64]struct{}{}
+			by[g.node] = m
+			order = append(order, g.node)
+		}
+		for _, b := range g.buckets {
+			m[b.Unix()] = struct{}{}
+		}
+	}
+	out := make([]gapReq, 0, len(order))
+	for _, n := range order {
+		ts := make([]int64, 0, len(by[n]))
+		for t := range by[n] {
+			ts = append(ts, t)
+		}
+		sort.Slice(ts, func(i, j int) bool { return ts[i] < ts[j] })
+		g := gapReq{node: n, buckets: make([]time.Time, len(ts))}
+		for i, t := range ts {
+			g.buckets[i] = time.Unix(t, 0).UTC()
+		}
+		out = append(out, g)
+	}
+	return out
 }
 
 // finish merges the folded rows in, orders the blocks (table, then partition) and gives each the next seq. next is called once per block.

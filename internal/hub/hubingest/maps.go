@@ -84,7 +84,7 @@ type Holder struct {
 	now func() time.Time
 
 	cur atomic.Pointer[Maps]
-	// mu serialises the refreshes; lastMiss is when a miss last caused one.
+	// mu guards prev and lastMiss and orders what is published; it is never held across the read. lastMiss is when a miss last caused one.
 	mu       sync.Mutex
 	lastMiss stamp
 	prev     *Maps // the read before cur, for the rule of two reads in a row (Gone)
@@ -100,31 +100,37 @@ func (h *Holder) Current() *Maps { return h.cur.Load() }
 
 // Refresh reads the maps now.
 func (h *Holder) Refresh(ctx context.Context) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.refreshLocked(ctx)
-}
-
-func (h *Holder) refreshLocked(ctx context.Context) error {
-	m, err := h.src.ReadMaps(ctx)
+	m, err := h.src.ReadMaps(ctx) // outside the mutex: no lock is held across the database
 	if err != nil {
 		return err
 	}
+	h.publish(m)
+	return nil
+}
+
+// publish makes m the current maps. Two reads can be in flight (the tick and a miss), so a read that began before the current one is
+// dropped and a newer one is never replaced by an older one.
+func (h *Holder) publish(m *Maps) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if cur := h.cur.Load(); cur != nil && m.At.Before(cur.At) {
+		return
+	}
 	h.prev = h.cur.Load()
 	h.cur.Store(m)
-	return nil
 }
 
 // RefreshOnMiss refreshes when the last refresh caused by a miss was at least MissEvery ago, and says whether it read.
 func (h *Holder) RefreshOnMiss(ctx context.Context) bool {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	now := h.now()
 	if !h.lastMiss.t.IsZero() && now.Sub(h.lastMiss.t) < MissEvery {
+		h.mu.Unlock()
 		return false
 	}
 	h.lastMiss.t = now
-	return h.refreshLocked(ctx) == nil
+	h.mu.Unlock()
+	return h.Refresh(ctx) == nil
 }
 
 // Gone is the nodes whose WAL is not to be read any more: revoked now, or absent from two reads in a row (5.3). The second rule gives

@@ -66,9 +66,11 @@ func (in *Ingest) writer(ctx context.Context, s streamKind) {
 		if safego.Run(in.cfg.Log, unitWriterPass, func() { progressed, err = w.step(ctx) }) {
 			progressed = false
 			in.st.add("writer_panic", 1)
+			w.afterFailure()
 		}
 		if err != nil && ctx.Err() == nil {
 			in.st.add("writer_error_"+s.name(), 1)
+			w.afterFailure()
 		}
 		if progressed && err == nil {
 			continue
@@ -114,15 +116,14 @@ func (in *Ingest) gateOpen(ctx context.Context) bool {
 	if in.gate.Load() {
 		return true
 	}
-	in.gateMu.Lock()
-	defer in.gateMu.Unlock()
-	if in.gate.Load() {
-		return true
-	}
-	if now := in.cfg.Now(); !in.gateAt.t.IsZero() && now.Sub(in.gateAt.t) < 5*time.Second {
+	last, now := in.gateAt.Load(), in.cfg.Now().UnixNano()
+	if last != 0 && now-last < int64(5*time.Second) {
 		return false
 	}
-	in.gateAt.t = in.cfg.Now()
+	// The writer that wins the swap asks; the other one finds the answer on its next pass, so no lock is held across the call.
+	if !in.gateAt.CompareAndSwap(last, now) {
+		return false
+	}
 	v, err := in.cfg.Sink.SchemaVersion(ctx)
 	if err != nil || v < SchemaVersionNeeded {
 		in.st.add("schema_waiting", 1)
@@ -139,11 +140,12 @@ func (w *streamWriter) step(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	w.dropGone()
-	if w.s == streamLogs && in.diskPct.Load() >= 0 && in.diskPct.Load() < 12 {
-		in.paused.Store(true)
+	i := int(w.s) - 1
+	if w.s == streamLogs && in.diskPct.Load() >= 0 && in.diskPct.Load() < DiskPausePct {
+		in.paused[i].Store(true)
 		return false, nil
 	}
-	in.paused.Store(false)
+	in.paused[i].Store(false)
 	var inflight *cpPiece
 	in.cp.read(func(d *cpFile) {
 		if p := d.stream(w.s.name()).Piece; p != nil {
@@ -156,9 +158,33 @@ func (w *streamWriter) step(ctx context.Context) (bool, error) {
 	}
 	p := w.build(ctx)
 	if p == nil {
+		in.judging[i].Store(0)
 		return false, nil
 	}
-	return true, w.commit(ctx, p)
+	err := w.commit(ctx, p)
+	// The piece is named in the checkpoint now, or it is gone: either way its maps_at is the checkpoint's or nobody's.
+	in.judging[i].Store(0)
+	return true, err
+}
+
+// afterFailure runs when a pass failed or panicked. The readers of the nodes ran ahead of the positions the checkpoint holds while the
+// piece was built, and a piece that was thrown away took its records with it: unless the checkpoint names a piece (whose ends are where
+// the readers stand), the readers go back to the positions, so the next piece reads the same records again. Without this a failed write
+// of a piece file, or a panic in judging, would let the next piece's positions step over records that were acknowledged durable (5.3).
+func (w *streamWriter) afterFailure() {
+	in := w.in
+	in.judging[int(w.s)-1].Store(0)
+	named := false
+	in.cp.read(func(d *cpFile) { named = d.stream(w.s.name()).Piece != nil })
+	if named {
+		return
+	}
+	for _, ns := range in.set(w.s).all() {
+		if ns.rd != nil {
+			ns.rd.Close()
+			ns.rd = nil
+		}
+	}
 }
 
 // live is the nodes whose WAL this stream may read now, with their readers started.
@@ -186,9 +212,14 @@ func (w *streamWriter) build(ctx context.Context) *pieceBuilder {
 	j := in.newJudge()
 	in.caps.Roll(j.now)
 	p := newPiece(w.s, j.maps.At)
+	// From here until the checkpoint names the piece, its maps_at is the one judged_from reports (5.5).
+	in.judging[int(w.s)-1].Store(p.mapsAt.Unix())
 	nodes := w.live()
 	set := in.set(w.s)
-	for p.rows < in.cfg.PieceRows && p.text < in.cfg.PieceText && ctx.Err() == nil {
+	// The piece is cut by the records read, not only by the rows that were stored: a node whose records are all refused still costs the
+	// writer the time to open and judge them, and without this count its backlog would be read to the end in one piece while every other
+	// node's rows waited in the builder (5.4 step 1).
+	for p.read < in.cfg.PieceRows && p.text < in.cfg.PieceText && ctx.Err() == nil {
 		n, ok := p.nextNode(nodes)
 		if !ok {
 			break
@@ -214,10 +245,14 @@ func (w *streamWriter) build(ctx context.Context) *pieceBuilder {
 			continue
 		}
 		start := hubwal.Pos{Seg: rec.End.Seg, Off: rec.End.Off - int64(17+len(rec.Batch))}
+		before := p.use(n).rows
 		if w.s == streamLogs {
 			_ = j.logBatch(ctx, n, start, &rec, p)
 		} else {
 			_ = j.counterBatch(ctx, n, start, &rec, p)
+		}
+		if p.use(n).rows == before {
+			p.charge(n, 1) // a record that cost nothing to judge still counts once, so it can neither starve the others nor fill the piece unseen
 		}
 		p.ends[n] = rec.End
 	}
@@ -225,7 +260,7 @@ func (w *streamWriter) build(ctx context.Context) *pieceBuilder {
 		return nil
 	}
 	// A small piece waits until PieceIdle after the last insert, so a trickle makes few parts (5.4).
-	if p.rows > 0 && p.rows < in.cfg.PieceRows && p.text < in.cfg.PieceText {
+	if p.rows > 0 && p.read < in.cfg.PieceRows && p.text < in.cfg.PieceText {
 		if wait := in.cfg.PieceIdle - in.cfg.Now().Sub(time.Unix(0, w.last.Load())); wait > 0 {
 			t := time.NewTimer(wait)
 			select {
@@ -242,7 +277,9 @@ func (w *streamWriter) build(ctx context.Context) *pieceBuilder {
 // commit writes the piece, then inserts it and moves the positions.
 func (w *streamWriter) commit(ctx context.Context, p *pieceBuilder) error {
 	in := w.in
-	for _, g := range p.gaps {
+	// One call for each node, each bucket once: a marker is at most 35 days back, so a node has at most about 10,000 distinct buckets however many
+	// markers it sent, and the writes are idempotent, so a piece that is judged again writes nothing new.
+	for _, g := range mergeGaps(p.gaps) {
 		if err := w.retry(ctx, func() error { return in.cfg.DB.HubGapsAdd(ctx, g.node, g.buckets) }, nil); err != nil {
 			return err
 		}
@@ -351,14 +388,15 @@ func (in *Ingest) finishPiece(s streamKind, ends map[uuid.UUID]hubwal.Pos, _ []*
 			*d.node(m.ns.node.String()).of(s.name()) = cpPos{Pos: m.pos, Ring: m.ids}
 		}
 	})
-	if err != nil {
-		return err
-	}
+	// The in-memory checkpoint moved whether or not the file was written, so the positions follow it: a reader that is reset after a failed
+	// save must not go back to records this process has already inserted. The segments stay until a save has gone through.
 	for _, m := range ms {
 		m.ns.pos = m.pos
-		_, _ = m.ns.log.Release(m.pos)
+		if err == nil {
+			_, _ = m.ns.log.Release(m.pos)
+		}
 	}
-	return nil
+	return err
 }
 
 // insert is one block's INSERT with the retry of 5.4: an error is retried with a back-off of 1 s to 60 s, without end, and raises
@@ -383,14 +421,14 @@ func (w *streamWriter) insert(ctx context.Context, b *block, tok string) error {
 		return err
 	}, func(tries int) {
 		if tries >= 10 {
-			in.stopped.Store(true)
+			in.stopped[int(w.s)-1].Store(true)
 			in.alert.fire("critical", store.HubAlertIngestStopped, w.s.name())
 		}
 	})
 	if err != nil {
 		return err
 	}
-	in.stopped.Store(false)
+	in.stopped[int(w.s)-1].Store(false)
 	if dropped {
 		in.st.add("block_dropped", uint64(b.rows()))
 		in.alert.fire("critical", store.HubAlertIngestBlockDropped, w.s.name())

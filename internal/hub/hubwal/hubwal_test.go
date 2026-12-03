@@ -246,3 +246,88 @@ func openLog(t *testing.T, dir string, opt Options) (*Log, error) {
 	}
 	return l, err
 }
+
+// A flipped bit inside the active segment, with whole records behind it, is not a torn tail: Open still cuts there (nothing after can be
+// trusted) but says how much it cut, so the hub counts and alerts it (B2-r1-7).
+func TestABadRecordInTheMiddleOfTheActiveSegmentIsReportedAndATornTailIsNot(t *testing.T) {
+	dir := t.TempDir()
+	l, _ := openLog(t, dir, Options{})
+	mustAppend(t, l, 1, []byte("first-record"))
+	mustAppend(t, l, 1, []byte("second-record"))
+	mustAppend(t, l, 1, []byte("third-record"))
+	_ = l.Close()
+	seg := filepath.Join(dir, segName(1))
+	raw, err := os.ReadFile(seg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A torn tail first: half a record after the three good ones.
+	if err := os.WriteFile(seg, append(append([]byte{}, raw...), 0, 0, 0, 40, 1, 2, 3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err = openLog(t, dir, Options{})
+	if err != nil || l.Damaged() != 0 {
+		t.Fatalf("a torn tail is reported as damage: %v %d", err, l.Damaged())
+	}
+	_ = l.Close()
+	// Now flip a byte in the body of the second record.
+	flip := append([]byte{}, raw...)
+	flip[headerLen+len("first-record")+headerLen+2] ^= 0xff
+	if err := os.WriteFile(seg, flip, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err = openLog(t, dir, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Damaged() == 0 {
+		t.Fatal("two acknowledged records went with a flipped bit and nobody was told")
+	}
+	got, _ := drain(t, l.NewReader(Pos{}))
+	if len(got) != 1 || string(got[0]) != "first-record" {
+		t.Fatalf("what is left: %q", got)
+	}
+}
+
+// EachHead gives the start of every record from a position without reading the rest, and Unread counts what is not stored yet.
+func TestEachHeadAndUnreadWalkTheRecordsFromAPosition(t *testing.T) {
+	dir := t.TempDir()
+	l, _ := openLog(t, dir, Options{SegmentBytes: 100})
+	var want []string
+	for i := 0; i < 8; i++ {
+		b := bytes.Repeat([]byte{byte('a' + i)}, 40)
+		want = append(want, string(b[:8]))
+		mustAppend(t, l, 1, b)
+	}
+	var got []string
+	l.EachHead(Pos{}, 8, func(h []byte) { got = append(got, string(h)) })
+	if len(got) != 8 {
+		t.Fatalf("%d heads", len(got))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("head %d is %q, want %q", i, got[i], want[i])
+		}
+	}
+	r := l.NewReader(Pos{})
+	t.Cleanup(r.Close)
+	var end Pos
+	for i := 0; i < 3; i++ {
+		rec, err := r.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		end = rec.End
+	}
+	got = nil
+	l.EachHead(end, 8, func(h []byte) { got = append(got, string(h)) })
+	if len(got) != 5 || got[0] != want[3] {
+		t.Fatalf("from the third record on: %q", got)
+	}
+	if n, all := l.Unread(end), l.Unread(Pos{}); n <= 0 || n >= all || all != int64(8*(headerLen+40)) {
+		t.Fatalf("unread %d of %d", n, all)
+	}
+	if l.Unread(l.End()) != 0 {
+		t.Fatal("something unread after the end")
+	}
+}

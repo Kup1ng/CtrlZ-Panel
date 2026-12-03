@@ -322,9 +322,10 @@ func (w *world) race(f func() *telemetryv1.Ack) *telemetryv1.Ack {
 		select {
 		case a := <-done:
 			return a
-		case <-time.After(2 * time.Millisecond):
-			w.sync()
+		default:
 		}
+		w.sync()
+		time.Sleep(2 * time.Millisecond) // the pause between two looks of the loop that ends on the Ack
 	}
 }
 

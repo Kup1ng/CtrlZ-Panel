@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubwal"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -45,12 +46,19 @@ func (w *streamWriter) dropGone() {
 	}
 }
 
-// backlog is the bytes the WALs of a stream hold.
+// backlog is the bytes the WALs of a stream hold that no piece has stored: from each node's position in the checkpoint on. The size of the
+// files would count the part of the active segment that is already stored, so a quiet stream would read as one with a backlog for ever.
 func (in *Ingest) backlog(s streamKind) int64 {
 	var n int64
-	for _, ns := range in.set(s).all() {
-		n += ns.log.Size()
-	}
+	in.cp.read(func(d *cpFile) {
+		for _, ns := range in.set(s).all() {
+			var pos hubwal.Pos
+			if nd := d.Nodes[ns.node.String()]; nd != nil {
+				pos = nd.of(s.name()).Pos
+			}
+			n += ns.log.Unread(pos)
+		}
+	})
 	return n
 }
 
@@ -87,22 +95,32 @@ func (in *Ingest) stateOnce(ctx context.Context) {
 		if v := in.lastInsert[i].Load(); v > 0 {
 			st.LastInsertAt = time.Unix(v, 0).UTC()
 		}
-		var at int64
-		in.cp.read(func(d *cpFile) {
-			if p := d.stream(s.name()).Piece; p != nil {
-				at = p.MapsAt
-			}
-		})
+		// judged_from is the maps_at of the piece being judged, else of the piece in flight, and the maps in use only when there is none (5.5).
+		// The maps in use are newer whenever a refresh lands during a build, and the purge of a Clear Analytics waits on this value.
+		at := in.judging[i].Load()
+		if at == 0 {
+			in.cp.read(func(d *cpFile) {
+				if p := d.stream(s.name()).Piece; p != nil {
+					at = p.MapsAt
+				}
+			})
+		}
 		if m := in.cfg.Maps.Current(); at == 0 && m != nil {
 			at = m.At.Unix()
 		}
 		if at > 0 {
 			st.JudgedFrom = time.Unix(at, 0).UTC()
 		}
+		// With nothing inserted since this start the stream is as late as it has had a backlog: a hub that starts while ClickHouse is down or
+		// not migrated has no newest ts, and must still say delayed when the WAL fills.
+		behind := st.NewestTS
+		if behind.IsZero() {
+			behind = in.started
+		}
 		switch {
-		case in.stopped.Load() || s == streamLogs && in.paused.Load():
+		case in.stopped[i].Load() || in.paused[i].Load():
 			st.State = "stopped"
-		case st.BacklogBytes > 0 && !st.NewestTS.IsZero() && now.Sub(st.NewestTS) > DelayedAfter:
+		case st.BacklogBytes > 0 && now.Sub(behind) > DelayedAfter:
 			st.State = "delayed"
 			in.alert.fire("warning", store.HubAlertIngestDelayed, s.name())
 		}

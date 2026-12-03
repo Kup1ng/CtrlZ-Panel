@@ -58,6 +58,9 @@ func (t *Telemetry) OpenUploads() int {
 // for UploadIdle. A batch that fails validation is dropped, counted and acknowledged (it can never succeed, so the node
 // must not resend it for good); a stream is never torn down for one bad item (SC 3.5).
 func serveUpload[M any](ctx context.Context, t *Telemetry, method string, recv func() (*M, error), send func(*telemetryv1.Ack) error,
+	// size is the wire size of a received message, taken by the caller that knows the type: a type parameter handed to an interface parameter
+	// here would read to the network lint as an address of unknown kind.
+	size func(*M) int,
 	handle func(ctx context.Context, node uuid.UUID, m *M) *telemetryv1.Ack) error {
 	id := hubnet.IdentityFrom(ctx)
 	if !id.Node {
@@ -104,9 +107,9 @@ func serveUpload[M any](ctx context.Context, t *Telemetry, method string, recv f
 			}
 			idle.Reset(UploadIdle)
 			// What the node sent counts against the unanswered budget of the stream until the handler is done with it, answered or not (5.1).
-			size := hubnet.SizeOf(g.m)
+			n := size(g.m)
 			a := handle(ctx, id.NodeID, g.m)
-			hubnet.Answered(ctx, size)
+			hubnet.Answered(ctx, n)
 			if a != nil {
 				if err := send(a); err != nil {
 					return nil
@@ -118,7 +121,7 @@ func serveUpload[M any](ctx context.Context, t *Telemetry, method string, recv f
 
 // ReportActivity is the NodeHub method of 5.4: the node's ActivityBatches in, one Ack each out.
 func (t *Telemetry) ReportActivity(s grpc.BidiStreamingServer[telemetryv1.ActivityBatch, telemetryv1.Ack]) error {
-	return serveUpload(s.Context(), t, "activity", s.Recv, s.Send, func(_ context.Context, node uuid.UUID, b *telemetryv1.ActivityBatch) *telemetryv1.Ack {
+	return serveUpload(s.Context(), t, "activity", s.Recv, s.Send, func(b *telemetryv1.ActivityBatch) int { return hubnet.SizeOf(b) }, func(_ context.Context, node uuid.UUID, b *telemetryv1.ActivityBatch) *telemetryv1.Ack {
 		if err := wire.ValidateTelemetryMessage(b, t.cfg.Now().Unix()); err != nil {
 			t.dropBatchInvalid.add()
 		} else {
@@ -132,7 +135,7 @@ func (t *Telemetry) ReportActivity(s grpc.BidiStreamingServer[telemetryv1.Activi
 // sealed or lost batch (shared 1.13.0, which no node sends before P5's B1) is counted and refused FULL, so a node keeps it. A batch the node already sent, by id or by bucket, adds nothing and is still
 // acknowledged, so a resend after a lost Ack counts once.
 func (t *Telemetry) UploadCounters(s grpc.BidiStreamingServer[telemetryv1.CountersBatch, telemetryv1.Ack]) error {
-	return serveUpload(s.Context(), t, "counters", s.Recv, s.Send, func(ctx context.Context, node uuid.UUID, b *telemetryv1.CountersBatch) *telemetryv1.Ack {
+	return serveUpload(s.Context(), t, "counters", s.Recv, s.Send, func(b *telemetryv1.CountersBatch) int { return hubnet.SizeOf(b) }, func(ctx context.Context, node uuid.UUID, b *telemetryv1.CountersBatch) *telemetryv1.Ack {
 		ack := &telemetryv1.Ack{BatchId: b.BatchId, Durable: true}
 		if !t.counts.Allow(node.String()) {
 			t.dropCountersRate.add()
@@ -187,7 +190,7 @@ func (t *Telemetry) UploadLogs(s grpc.BidiStreamingServer[telemetryv1.LogBatch, 
 	if t.cfg.Ingest == nil {
 		return status.Error(codes.Unimplemented, "UploadLogs is not available")
 	}
-	return serveUpload(s.Context(), t, "logs", s.Recv, s.Send, func(ctx context.Context, node uuid.UUID, b *telemetryv1.LogBatch) *telemetryv1.Ack {
+	return serveUpload(s.Context(), t, "logs", s.Recv, s.Send, func(b *telemetryv1.LogBatch) int { return hubnet.SizeOf(b) }, func(ctx context.Context, node uuid.UUID, b *telemetryv1.LogBatch) *telemetryv1.Ack {
 		return t.cfg.Ingest.Logs(ctx, node, b)
 	})
 }

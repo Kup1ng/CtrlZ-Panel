@@ -80,6 +80,7 @@ var execFromVariable = map[string]string{
 	"internal/lint/compose_test.go":             "runs scripts/gen-secrets.sh with the host shell",
 	"internal/lint/secretcanary_test.go":        "runs scripts/secret-canary.sh with the host shell",
 	"internal/lint/selectprofile_test.go":       "runs scripts/select-profile.sh in a scratch tree with the host shell",
+	"internal/lint/rotatespool_test.go":         "runs scripts/rotate-spool-key.sh against a stub docker on the PATH, with the host shell",
 }
 
 // execSelf are the files that re-run the running test binary, named os.Args[0], in a child process (to read what

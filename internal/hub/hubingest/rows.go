@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/netip"
 
 	"github.com/google/uuid"
 )
@@ -25,7 +24,7 @@ type rawRow struct {
 	refKind, protocol     uint8
 	decisionRef           string
 	location              uint16
-	sourceIP              netip.Addr
+	sourceIP              [16]byte // the column form of the address (see ipv6); it is only copied, never read as an address, until the sink
 	sourceCountry         string
 	sourceASN             uint32
 	answerCountry         string
@@ -87,20 +86,31 @@ func (t table) String() string {
 	return "unknown"
 }
 
-// The names of the Enum8 values, by number. Index 0 of the three that start at 1 is unused.
-var (
-	protocolNames = [...]string{"", "udp", "tcp", "doh", "dot", "doq", "doh3"}
-	actionNames   = [...]string{"none", "block", "bypass", "redirect"}
-	stageNames    = [...]string{"", "rule", "geo", "service", "filter", "default", "system", "soft_disabled"}
-	refKindNames  = [...]string{"none", "rule", "service", "filter", "exfiltration", "default", "system", "degraded"}
-	refusalNames  = [...]string{"none", "hard_disabled", "not_authorized", "revoked"}
-)
-
-func name(names []string, i uint8) string {
+// The names of the Enum8 values, by number, as functions and not as package-level tables so nothing here can be changed after start.
+// Index 0 of the three that start at 1 is unused, and a number past the end names nothing (the column then refuses it, as it must).
+func enumName(i uint8, names ...string) string {
 	if int(i) < len(names) {
 		return names[i]
 	}
 	return ""
+}
+
+func protocolName(i uint8) string {
+	return enumName(i, "", "udp", "tcp", "doh", "dot", "doq", "doh3")
+}
+
+func actionName(i uint8) string { return enumName(i, "none", "block", "bypass", "redirect") }
+
+func stageName(i uint8) string {
+	return enumName(i, "", "rule", "geo", "service", "filter", "default", "system", "soft_disabled")
+}
+
+func refKindName(i uint8) string {
+	return enumName(i, "none", "rule", "service", "filter", "exfiltration", "default", "system", "degraded")
+}
+
+func refusalName(i uint8) string {
+	return enumName(i, "none", "hard_disabled", "not_authorized", "revoked")
 }
 
 // w is the writer of the compact binary form. Every integer is big endian and every string and array has its length first.
@@ -193,8 +203,7 @@ func encodeRaw(rows []rawRow) []byte {
 		o.u8(x.protocol)
 		o.str(x.decisionRef)
 		o.u16(x.location)
-		ip := x.sourceIP.As16()
-		o.b = append(o.b, ip[:]...)
+		o.b = append(o.b, x.sourceIP[:]...)
 		o.str(x.sourceCountry)
 		o.u32(x.sourceASN)
 		o.str(x.answerCountry)
@@ -225,9 +234,7 @@ func decodeRaw(b []byte, n int) ([]rawRow, error) {
 		x.action, x.stage, x.refKind, x.protocol = rd.u8(), rd.u8(), rd.u8(), rd.u8()
 		x.decisionRef = rd.str()
 		x.location = rd.u16()
-		var ip [16]byte
-		copy(ip[:], rd.take(16))
-		x.sourceIP = netip.AddrFrom16(ip)
+		copy(x.sourceIP[:], rd.take(16))
 		x.sourceCountry = rd.str()
 		x.sourceASN = rd.u32()
 		x.answerCountry = rd.str()

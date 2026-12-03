@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -38,18 +37,15 @@ func idOf(b []byte) uuid.UUID {
 }
 
 // ipv6 is the column form of a source address: a 16-byte address as it is, a 4-byte one as the IPv4-mapped form, none as ::.
-func ipv6(b []byte) netip.Addr {
-	var out [16]byte
+func ipv6(b []byte) (out [16]byte) {
 	switch len(b) {
 	case 16:
 		copy(out[:], b)
 	case 4:
 		out[10], out[11] = 0xff, 0xff
 		copy(out[12:], b)
-	default:
-		return netip.IPv6Unspecified()
 	}
-	return netip.AddrFrom16(out)
+	return out
 }
 
 // openers opens batches with spool_key, then spool_key_prev (5.4). One mutex admits one opening at a time over both streams: the walk
@@ -220,7 +216,7 @@ func (j *judge) logBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos, rec
 		in.refuse(node, rSkipped, int(b.Count))
 		return nil
 	}
-	p.use(node).rows += int(b.Count)
+	p.charge(node, int(b.Count))
 	var logs *spool.Logs
 	err := in.opening(streamLogs, node, at, func(o *openers) (err error) {
 		logs, err = openWith(o, func(op *spool.Opener) (*spool.Logs, error) { return op.OpenLogs(&b) })
@@ -342,7 +338,9 @@ func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos,
 			in.refuse(node, rPair, 1)
 			return nil
 		}
-		p.gaps = append(p.gaps, gapReq{node: node, buckets: gapBuckets(b.BucketStart, b.Window)})
+		g := gapReq{node: node, buckets: gapBuckets(b.BucketStart, b.Window)}
+		p.gaps = append(p.gaps, g)
+		p.charge(node, len(g.buckets)) // a marker stands for its windows' buckets, so a flood of them fills a piece
 		return nil
 	}
 	lostWindow := func(why string) {
@@ -355,7 +353,6 @@ func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos,
 		lostWindow(rSkipped)
 		return nil
 	}
-	p.use(node).rows++
 	var cs *spool.Counters
 	err := in.opening(streamCounters, node, at, func(o *openers) (err error) {
 		cs, err = openWith(o, func(op *spool.Opener) (*spool.Counters, error) { return op.OpenCounters(&b) })
@@ -366,6 +363,7 @@ func (j *judge) counterBatch(ctx context.Context, node uuid.UUID, at hubwal.Pos,
 		in.alert.fire("warning", store.HubAlertLogBatchRefused, node.String())
 		return nil
 	}
+	p.charge(node, max(1, cs.Items())) // items, not records: a batch of thousands takes its share of the piece
 	nowS := j.now.Unix()
 	if b.BucketStart < nowS-wire.MaxSpoolAge {
 		in.refuse(node, rExpired, cs.Items())

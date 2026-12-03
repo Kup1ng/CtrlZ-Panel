@@ -323,6 +323,13 @@ func Bounds() []Bound {
 		{"maxCursorSec", "range of a decoded cursor value of the counters list (the last second of the year 9999); checked on the value in hand"},
 		{"maxChain", "certificates read from one PEM (certcheck): checked on the value in hand; nothing shared that racing actors could spend"},
 		{"maxFile", "length of one install file the installer reads (nodeadmin), checked on the file in hand; nothing shared that racing actors could spend"},
+		// P5 B2: limits of the hub's analytics ingest (p5-analytics 5). Each is checked on bytes, a record or a map in hand, in the hub's
+		// own process, by one reader or one writer goroutine; nothing in a database is spent that racing actors could win.
+		{"MaxBatch", "bytes of one WAL record's batch (hubwal): checked on the record in hand when it is appended and when it is read back; nothing shared that racing actors could spend"},
+		{"MaxOpening", "starts that may die in the opening of one record before it is skipped (hubingest, p5-analytics 5.4): counted from the file `opening` and the checkpoint of one process, one writer goroutine; a node's quota is spent in the WAL, not here"},
+		{"maxBlockBytes", "bytes one decompressed piece block may take (hubingest codec): a memory bound on the value in hand, checked while it is decoded"},
+		{"maxLossy", "Endpoints the hub's coverage tracker holds waiting to be marked (hubtel): a memory bound of one process, held under the tracker's own mutex; a full table drops the newest and decides nothing a racing actor could win"},
+		{"maxWalkDepth", "recursion depth of the hub's protobuf walk (hubnet codec): a bound on the message in hand, checked while it is walked"},
 		// P6 S1: the limits of p6-catalog.md 14 that the catalogue packages read. Each is checked on a body, a registry or a bundle in
 		// hand, by one import or one build (a single staged catalog_versions row at a time), before anything is written, so no
 		// transaction decides them and nothing is spent that racing actors could win.

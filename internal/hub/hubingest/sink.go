@@ -7,7 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ClickHouse/clickhouse-go/v2"
+	// Named, because the last element of the path is v2: a lint that cannot import the package then still knows what the name `clickhouse` is.
+	clickhouse "github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
@@ -85,8 +86,8 @@ func appendRows(batch driver.Batch, b *block) error {
 				chain = []string{}
 			}
 			if err := batch.Append(r.tenant, time.Unix(r.ts, 0).UTC(), r.rowID, r.endpoint, r.client, r.profile, r.profile2, r.window, r.qname, r.qtype, r.rcode,
-				name(actionNames[:], r.action), name(stageNames[:], r.stage), name(refKindNames[:], r.refKind), r.decisionRef, r.location,
-				name(protocolNames[:], r.protocol), ipOrUnspecified(r.sourceIP), r.sourceCountry, r.sourceASN, r.answerCountry, r.asn, chain,
+				actionName(r.action), stageName(r.stage), refKindName(r.refKind), r.decisionRef, r.location,
+				protocolName(r.protocol), netip.AddrFrom16(r.sourceIP), r.sourceCountry, r.sourceASN, r.answerCountry, r.asn, chain,
 				r.configSeq, r.catalogVer, r.trafficCat, r.latencyUS, r.node, r.ingestSeq, r.inDomains, r.ttlDays, r.ttlMonths); err != nil {
 				return err
 			}
@@ -94,15 +95,15 @@ func appendRows(batch driver.Batch, b *block) error {
 	case tableCounts:
 		for i := range b.counts {
 			r := &b.counts[i]
-			if err := batch.Append(r.tenant, time.Unix(r.ts, 0).UTC(), r.endpoint, r.client, r.profile, r.profile2, name(protocolNames[:], r.protocol),
-				name(actionNames[:], r.action), name(refusalNames[:], r.refusal), r.ttlMonths, r.queries); err != nil {
+			if err := batch.Append(r.tenant, time.Unix(r.ts, 0).UTC(), r.endpoint, r.client, r.profile, r.profile2, protocolName(r.protocol),
+				actionName(r.action), refusalName(r.refusal), r.ttlMonths, r.queries); err != nil {
 				return err
 			}
 		}
 	default:
 		for i := range b.cats {
 			r := &b.cats[i]
-			if err := batch.Append(r.tenant, time.Unix(r.bucket, 0).UTC(), r.endpoint, r.profile, r.profile2, name(actionNames[:], r.action),
+			if err := batch.Append(r.tenant, time.Unix(r.bucket, 0).UTC(), r.endpoint, r.profile, r.profile2, actionName(r.action),
 				r.trafficCat, r.ttlMonths, r.queries); err != nil {
 				return err
 			}
@@ -111,11 +112,17 @@ func appendRows(batch driver.Batch, b *block) error {
 	return nil
 }
 
-// dataCodes are the server's errors about the block's own data (5.4): CANNOT_PARSE_TEXT, TYPE_MISMATCH, INCORRECT_DATA,
+// isDataCode says whether a server error code is about the block's own data (5.4): CANNOT_PARSE_TEXT, TYPE_MISMATCH, INCORRECT_DATA,
 // TOO_LARGE_ARRAY_SIZE, TOO_LARGE_STRING_SIZE, SIZES_OF_COLUMNS_DOESNT_MATCH, VALUE_IS_OUT_OF_RANGE_OF_DATA_TYPE,
 // CANNOT_INSERT_NULL_IN_ORDINARY_COLUMN and UNKNOWN_ELEMENT_OF_ENUM. A memory, time, concurrency or any other error is the server's and
 // never costs a row.
-var dataCodes = map[int32]bool{6: true, 53: true, 117: true, 128: true, 131: true, 190: true, 321: true, 349: true, 691: true}
+func isDataCode(code int32) bool {
+	switch code {
+	case 6, 53, 117, 128, 131, 190, 321, 349, 691:
+		return true
+	}
+	return false
+}
 
 // IsDataError says whether err is one of those, or one of the driver's encoder.
 func (c *CH) IsDataError(err error) bool {
@@ -124,7 +131,7 @@ func (c *CH) IsDataError(err error) bool {
 		return true
 	}
 	var ex *clickhouse.Exception
-	return errors.As(err, &ex) && dataCodes[ex.Code]
+	return errors.As(err, &ex) && isDataCode(ex.Code)
 }
 
 // DiskFreePct is the lowest free percent of the disks (5.4). The hub's user may read system.disks and nothing else of system.
@@ -147,12 +154,4 @@ func (c *CH) SchemaVersion(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return v, nil
-}
-
-// ipOrUnspecified is the value of an IPv6 column for a row with no source address: ::, which is what the column holds for none.
-func ipOrUnspecified(a netip.Addr) netip.Addr {
-	if !a.IsValid() {
-		return netip.IPv6Unspecified()
-	}
-	return a
 }

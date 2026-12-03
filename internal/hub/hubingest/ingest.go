@@ -213,6 +213,7 @@ func New(cfg Config) (*Ingest, error) {
 		logs:         newWALSet(join(cfg.Dir, "logs"), cfg.LogsQuota, opt),
 		counters:     newWALSet(join(cfg.Dir, "counters"), cfg.CountersQuota, opt),
 		caps:         newCaps(cfg.Now()),
+		started:      cfg.Now(),
 		cp:           newCheckpoint(join(cfg.Dir, "checkpoint.json")),
 		wakeLogs:     make(wakeSig, 1),
 		wakeCounters: make(wakeSig, 1),
@@ -247,6 +248,12 @@ func (in *Ingest) recover() error {
 				return err
 			}
 			any = true
+			if d := ns.log.Damaged(); d > 0 {
+				// Open cut records that were acknowledged (a flipped bit inside the active segment, not a torn tail): counted and alerted, with no
+				// name of anything in them.
+				in.st.add("wal_damaged_bytes", uint64(d))
+				in.alert.fire("warning", store.HubAlertIngestWALDropped, id.String())
+			}
 			var pos cpPos
 			in.cp.read(func(d *cpFile) {
 				if n := d.Nodes[id.String()]; n != nil {
@@ -261,6 +268,11 @@ func (in *Ingest) recover() error {
 		// Each WAL is read from its oldest segment: at most one segment and one piece are stored twice, which is chosen over losing them.
 		in.st.add("checkpoint_lost", 1)
 		in.alert.fire("critical", store.HubAlertIngestCheckpointLost, "hub")
+	}
+	if !haveCP {
+		// The file is written at the first start, so a later start that finds WALs and no file really has lost it. A hub that took batches
+		// while ClickHouse was not ready and restarted before its first piece would otherwise raise a critical alert for nothing, each time.
+		_ = in.cp.update(func(*cpFile) {})
 	}
 	in.noteOpening()
 	return nil

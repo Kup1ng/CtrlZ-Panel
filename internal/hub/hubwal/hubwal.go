@@ -49,7 +49,8 @@ var (
 	ErrClosed = errors.New("hubwal: log closed")
 )
 
-var crcTable = crc32.MakeTable(crc32.Castagnoli)
+// crcTable is a function so the package holds no variable; MakeTable keeps its own once-built Castagnoli table, so a call costs a load.
+func crcTable() *crc32.Table { return crc32.MakeTable(crc32.Castagnoli) }
 
 // Kind says what a record holds. The writer reads it before it opens the batch.
 type Kind byte
@@ -88,6 +89,8 @@ type Log struct {
 	off  int64  // the end of cur
 	dur  int64  // the offset of cur that an fsync has covered
 	size int64  // bytes of every segment
+	// damaged is the bytes Open cut that were not a torn tail: a record that fails its check with whole data behind it (see Damaged).
+	damaged int64
 	// wait are the tickets of appends that no fsync has covered yet.
 	wait   []chan error
 	closed bool
@@ -151,10 +154,11 @@ func Open(dir string, opt Options) (*Log, error) {
 		if err := l.newSegment(1); err != nil {
 			return nil, err
 		}
+		SyncDir(filepath.Dir(dir)) // the directory of a new log is itself an entry that a power loss can lose
 		return l, nil
 	}
 	last := nums[len(nums)-1]
-	valid, err := validPrefix(filepath.Join(dir, segName(last)))
+	valid, damaged, err := validPrefix(filepath.Join(dir, segName(last)), sizes[last])
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +167,9 @@ func Open(dir string, opt Options) (*Log, error) {
 		return nil, err
 	}
 	if valid < sizes[last] {
+		if damaged {
+			l.damaged = sizes[last] - valid
+		}
 		if err := f.Truncate(valid); err != nil {
 			_ = f.Close()
 			return nil, err
@@ -177,34 +184,69 @@ func Open(dir string, opt Options) (*Log, error) {
 	return l, nil
 }
 
-// validPrefix is the length of the leading run of whole, CRC-correct records of a segment file.
-func validPrefix(path string) (int64, error) {
+// validPrefix is the length of the leading run of whole, CRC-correct records of a segment file. damaged says that what follows it is
+// not a torn tail: the record that failed has a whole record after it that passes its check, or more bytes follow than an unsynced tail
+// can hold. A crash leaves neither (nothing after the last fsync was acknowledged), so the cut loses records the intake had acknowledged.
+func validPrefix(path string, size int64) (valid int64, damaged bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer f.Close()
 	var off int64
-	hdr := make([]byte, headerLen)
 	for {
-		if _, err := f.ReadAt(hdr, off); err != nil {
-			return off, nil // end, or a header torn in two
+		n, ok := recordAt(f, off)
+		if ok {
+			off += 8 + n
+			continue
 		}
-		n := int64(binary.BigEndian.Uint32(hdr[0:4]))
-		if n < headerLen-8 || n > MaxBatch+9 {
-			return off, nil
+		if size-off > SyncBytes+MaxBatch+headerLen {
+			return off, true, nil
 		}
-		buf := make([]byte, n)
-		copy(buf, hdr[8:])
-		if n > 9 {
-			if _, err := f.ReadAt(buf[9:], off+headerLen); err != nil {
-				return off, nil
+		// The length field of a record whose body failed its CRC is right unless the flip was in the length itself.
+		hdr := make([]byte, 4)
+		if _, err := f.ReadAt(hdr, off); err == nil {
+			if ln := int64(binary.BigEndian.Uint32(hdr)); ln >= 9 && ln <= MaxBatch+9 && off+8+ln < size {
+				_, behind := recordAt(f, off+8+ln)
+				return off, behind, nil
 			}
 		}
-		if crc32.Checksum(buf, crcTable) != binary.BigEndian.Uint32(hdr[4:8]) {
-			return off, nil
+		return off, false, nil
+	}
+}
+
+// recordAt says whether a whole, CRC-correct record starts at off, and its length field.
+func recordAt(f *os.File, off int64) (int64, bool) {
+	hdr := make([]byte, headerLen)
+	if _, err := f.ReadAt(hdr, off); err != nil {
+		return 0, false // the end, or a header torn in two
+	}
+	n := int64(binary.BigEndian.Uint32(hdr[0:4]))
+	if n < headerLen-8 || n > MaxBatch+9 {
+		return 0, false
+	}
+	buf := make([]byte, n)
+	copy(buf, hdr[8:])
+	if n > 9 {
+		if _, err := f.ReadAt(buf[9:], off+headerLen); err != nil {
+			return 0, false
 		}
-		off += 8 + n
+	}
+	if crc32.Checksum(buf, crcTable()) != binary.BigEndian.Uint32(hdr[4:8]) {
+		return 0, false
+	}
+	return n, true
+}
+
+// Damaged is how many bytes Open cut that were not a torn tail (see validPrefix); the caller counts and alerts. Zero in the normal case.
+func (l *Log) Damaged() int64 { return l.damaged }
+
+// SyncDir makes the entries of a directory (a file made, renamed or removed in it) durable. A file's own fsync does not promise that on
+// every filesystem. It is best effort: where a directory cannot be synced (Windows) there is nothing to do.
+func SyncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
 	}
 }
 
@@ -214,6 +256,7 @@ func (l *Log) newSegment(n uint64) error {
 		return err
 	}
 	l.cur, l.seg, l.off, l.dur = f, n, 0, 0
+	SyncDir(l.dir) // the new segment's entry must outlive a power loss, or acknowledged records in it would go with it
 	return nil
 }
 
@@ -254,7 +297,7 @@ func (l *Log) Append(kind Kind, received int64, batch []byte) (Ticket, error) {
 	rec[8] = byte(kind)
 	binary.BigEndian.PutUint64(rec[9:17], uint64(received))
 	copy(rec[headerLen:], batch)
-	binary.BigEndian.PutUint32(rec[4:8], crc32.Checksum(rec[8:], crcTable))
+	binary.BigEndian.PutUint32(rec[4:8], crc32.Checksum(rec[8:], crcTable()))
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -348,7 +391,37 @@ func (l *Log) Release(pos Pos) (freed int64, err error) {
 		freed += sizes[n]
 		l.size -= sizes[n]
 	}
+	if freed > 0 {
+		SyncDir(l.dir)
+	}
 	return freed, nil
+}
+
+// Unread is the bytes from pos to the end of what has been made durable: what no piece has stored yet.
+func (l *Log) Unread(pos Pos) int64 {
+	l.mu.Lock()
+	cur, durable := l.seg, l.dur
+	l.mu.Unlock()
+	nums, sizes, err := segments(l.dir)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, n := range nums {
+		if n < pos.Seg {
+			continue
+		}
+		limit := sizes[n]
+		if n == cur {
+			limit = durable
+		}
+		from := int64(0)
+		if n == pos.Seg {
+			from = pos.Off
+		}
+		total += max(0, limit-from)
+	}
+	return total
 }
 
 // Close syncs and closes the log. Tickets still waiting are answered.
@@ -369,15 +442,17 @@ func (l *Log) Close() error {
 // Remove closes the log and deletes its directory with whatever it still holds, unread (5.3: a revoked node's WAL).
 func (l *Log) Remove() error {
 	l.mu.Lock()
+	var waiting []chan error
 	if !l.closed {
 		l.closed = true
-		for _, t := range l.wait {
-			t <- ErrClosed
-		}
-		l.wait = nil
+		waiting, l.wait = l.wait, nil
 		_ = l.cur.Close()
 	}
 	l.mu.Unlock()
+	// The tickets have room for one answer each, so this never blocks, but nothing is sent while the lock is held.
+	for _, t := range waiting {
+		t <- ErrClosed
+	}
 	return os.RemoveAll(l.dir)
 }
 
@@ -425,12 +500,62 @@ func (l *Log) CountFrom(pos Pos) int {
 	return total
 }
 
+// EachHead calls fn with the first n bytes of the batch of every record from pos on, reading no more than that of each and checking
+// no CRC: for what only needs the start of a record (the batch id the dedupe ring is seeded with). The segments are listed once. A
+// damaged length ends the walk of its segment, as it ends a count.
+func (l *Log) EachHead(pos Pos, n int, fn func(head []byte)) {
+	l.mu.Lock()
+	cur, durable := l.seg, l.dur
+	l.mu.Unlock()
+	nums, sizes, err := segments(l.dir)
+	if err != nil {
+		return
+	}
+	buf := make([]byte, headerLen+n)
+	for _, num := range nums {
+		if num < pos.Seg {
+			continue
+		}
+		limit := sizes[num]
+		if num == cur {
+			limit = durable
+		}
+		f, err := os.Open(filepath.Join(l.dir, segName(num)))
+		if err != nil {
+			continue
+		}
+		var off int64
+		if num == pos.Seg {
+			off = pos.Off
+		}
+		for off+headerLen <= limit {
+			got, err := f.ReadAt(buf, off)
+			if got < headerLen && err != nil {
+				break
+			}
+			ln := int64(binary.BigEndian.Uint32(buf[0:4]))
+			if ln < 9 || ln > MaxBatch+9 || off+8+ln > limit {
+				break
+			}
+			fn(buf[headerLen:min(int64(got), headerLen+ln-9)])
+			off += 8 + ln
+		}
+		_ = f.Close()
+	}
+}
+
 // Reader reads a log from a position, once, in order.
 type Reader struct {
 	l   *Log
 	f   *os.File
 	seg uint64
 	off int64
+	// nums and sizes are the listing of the directory, kept while it is good for the segment the reader is in, so that a record costs no
+	// directory read; listedCur is the active segment when it was taken. A listing made while the reader's segment was the active one
+	// has a size for it that has since grown, so it is taken again once the segment is no longer the active one.
+	nums      []uint64
+	sizes     map[uint64]int64
+	listedCur uint64
 	// bad is the active segment a corrupt record was found in: the reader waits at its end until a later segment exists.
 	bad uint64
 }
@@ -459,11 +584,12 @@ func (r *Reader) Next() (Record, error) {
 		if closed {
 			return Record{}, io.EOF
 		}
-		nums, sizes, err := segments(r.l.dir)
+		nums, sizes, err := r.listing(cur)
 		if err != nil {
 			return Record{}, err
 		}
 		if !r.settle(nums) {
+			r.nums = nil
 			return Record{}, io.EOF
 		}
 		limit := sizes[r.seg]
@@ -474,6 +600,7 @@ func (r *Reader) Next() (Record, error) {
 			if r.seg < cur && r.advance(nums) {
 				continue
 			}
+			r.nums = nil // caught up: the next call looks at the directory again
 			return Record{}, io.EOF
 		}
 		if r.bad == r.seg {
@@ -481,10 +608,12 @@ func (r *Reader) Next() (Record, error) {
 			if r.seg < cur && r.advance(nums) {
 				continue
 			}
+			r.nums = nil
 			return Record{}, io.EOF
 		}
 		rec, err := r.read(limit)
 		if err == ErrCorrupt {
+			r.nums = nil
 			if r.seg == cur {
 				r.bad = r.seg
 				r.l.rotateIfCurrent(r.seg) // so the damaged segment can be released
@@ -495,6 +624,23 @@ func (r *Reader) Next() (Record, error) {
 		}
 		return rec, err
 	}
+}
+
+// listing is the segments of the directory, listed again only when the kept listing cannot be trusted for the segment the reader is in.
+func (r *Reader) listing(cur uint64) ([]uint64, map[uint64]int64, error) {
+	if r.nums != nil && r.sizes != nil {
+		i := sort.Search(len(r.nums), func(i int) bool { return r.nums[i] >= r.seg })
+		have := i < len(r.nums) && r.nums[i] == r.seg
+		if have && (r.seg == cur || r.listedCur > r.seg) {
+			return r.nums, r.sizes, nil
+		}
+	}
+	nums, sizes, err := segments(r.l.dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	r.nums, r.sizes, r.listedCur = nums, sizes, cur
+	return nums, sizes, nil
 }
 
 // settle moves the reader to the first existing segment at or after its own, and opens it. It returns false when there is none.
@@ -544,7 +690,7 @@ func (r *Reader) read(limit int64) (Record, error) {
 			return Record{}, ErrCorrupt
 		}
 	}
-	if crc32.Checksum(buf, crcTable) != binary.BigEndian.Uint32(hdr[4:8]) {
+	if crc32.Checksum(buf, crcTable()) != binary.BigEndian.Uint32(hdr[4:8]) {
 		return Record{}, ErrCorrupt
 	}
 	r.off += 8 + n

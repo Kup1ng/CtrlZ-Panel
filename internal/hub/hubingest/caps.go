@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubwal"
 )
 
 // The numbers of 5.1 and 5.4 (D31, provisional until the load test of 11.6).
@@ -394,6 +396,8 @@ func writeFileAtomic(path string, data []byte, fsync bool) error {
 	}
 	if err != nil {
 		_ = os.Remove(tmp)
+	} else if fsync {
+		hubwal.SyncDir(filepath.Dir(path)) // the rename is what names the new file; without this a power loss can bring the old one back
 	}
 	return err
 }

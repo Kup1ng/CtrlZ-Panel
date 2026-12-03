@@ -1071,3 +1071,19 @@ func TestASpoolThatDropsRowsRaisesItsAlertOnEachRiseAndTheHeartbeatKeepsTheNumbe
 		t.Fatalf("version_info %s (%v)", in.VersionInfo, err)
 	}
 }
+
+// A hub that starts knows nothing of a node's earlier drops: the first Heartbeat only sets the baseline, so a drop that ended long ago is
+// not announced again at every hub deploy (B2-r1-8).
+func TestTheFirstHeartbeatAfterAHubStartRaisesNoSpoolAlertForAnOldCount(t *testing.T) {
+	w := newWorld(t)
+	old := hb(w, func(h *hubv1.Heartbeat) { h.SpoolBytes, h.SpoolDroppedRows = 4096, 5000 })
+	w.tel.Offer(id(1), &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: old}})
+	if len(w.tel.alerts) != 0 {
+		t.Fatalf("%d alerts for a count the node had before this hub started", len(w.tel.alerts))
+	}
+	more := hb(w, func(h *hubv1.Heartbeat) { h.SpoolBytes, h.SpoolDroppedRows = 4096, 5001 })
+	w.tel.Offer(id(1), &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: more}})
+	if len(w.tel.alerts) != 1 {
+		t.Fatalf("%d alerts for a rise after the baseline", len(w.tel.alerts))
+	}
+}

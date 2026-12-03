@@ -3,7 +3,6 @@ package hubingest
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
 	"sync"
 	"time"
@@ -241,21 +240,18 @@ func (ns *nodeStream) seedRing(fromCheckpoint []uint64, from hubwal.Pos) {
 	for _, id := range fromCheckpoint {
 		ns.ring.seed(id)
 	}
-	r := ns.log.NewReader(from)
-	defer r.Close()
-	for {
-		rec, err := r.Next()
-		if errors.Is(err, io.EOF) {
-			return
-		}
-		if err != nil {
-			continue // a record that fails its check is the reader's business later; its id is lost to the ring, which costs at most one duplicate
-		}
-		if id, ok := batchIDOf(rec.Batch); ok {
+	// Only the start of each record is read: the batch id is the first field, and the hub may start with a WAL of gigabytes (ClickHouse down
+	// for days) that it must not read in full and check before it serves anything. A record whose start does not give an id is the reader's
+	// business later; its id is lost to the ring, which costs at most one duplicate.
+	ns.log.EachHead(from, seedHeadBytes, func(head []byte) {
+		if id, ok := batchIDOf(head); ok {
 			ns.ring.seed(id)
 		}
-	}
+	})
 }
+
+// seedHeadBytes is how much of a record's batch is read to find its batch id: the tag and a varint of at most ten bytes come first.
+const seedHeadBytes = 32
 
 // get returns the open WAL of a node, or nil.
 func (s *walSet) get(node uuid.UUID) *nodeStream {

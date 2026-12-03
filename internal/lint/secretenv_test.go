@@ -440,6 +440,10 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export E2E_SEED_FILE E2E_PHONE E2E_PASSWORD`:                  "hands the e2e user's login to the short-lived browser test (not a container), see the note above",
 		`(cd "apps/$app" && E2E_MODE=stack pnpm exec playwright test)`: "a switch for the test run",
 	},
+	"scripts/rotate-spool-key.sh": {
+		`docker compose -f "$here/deploy/compose/docker-compose.yml" --env-file "$CTRLZ_ENV_FILE" restart hub`: "Compose's own --env-file: the substitution file the operator already " +
+			"gives every compose command of this host (image names, ports, a directory path); the line restarts the hub and sets no container's environment",
+	},
 	"scripts/web-deps-stamp.sh": {`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch"},
 	"scripts/compose-net-test.sh": {
 		`export MSYS_NO_PATHCONV=1`: "a Git Bash path-conversion switch",

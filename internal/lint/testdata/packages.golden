@@ -63,6 +63,7 @@ internal/hub/hubalert
 internal/hub/hubctl
 internal/hub/hubenroll
 internal/hub/hubfail
+internal/hub/hubingest
 internal/hub/hubinstall
 internal/hub/hublimit
 internal/hub/hubnet
@@ -77,6 +78,7 @@ internal/hub/hubtel
 internal/hub/hubtoken
 internal/hub/hubtrust
 internal/hub/hubview
+internal/hub/hubwal
 internal/hub/hubwatch
 internal/hub/hubxfer
 internal/intakeseal
