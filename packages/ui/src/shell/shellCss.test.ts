@@ -4,6 +4,7 @@ import {describe, expect, it} from "vitest";
 
 // W-r2-1: a rewrite of shell.css once cut every rule after the logo and the page lost its layout without a single test turning red. Each class a shell component renders has a rule here.
 const css = readFileSync(path.resolve(import.meta.dirname, "../../styles/shell.css"), "utf8");
+const cssWithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
 
 const classes = [
   "shell-page",
@@ -33,8 +34,9 @@ const classes = [
 ];
 
 describe("shell.css", () => {
+  // W-r3-1: String.raw keeps the escapes (an untagged template turned the dot escape into a bare dot and the word-class escape into a letter w). The class must open a rule of its own, so a BEM child such as page-header__row or a name left in a comment cannot stand in for the parent.
   it.each(classes)("has a rule for .%s", (name) => {
-    expect(css).toMatch(new RegExp(`\.${name}(?![\w-])`));
+    expect(cssWithoutComments).toMatch(new RegExp(String.raw`(^|[\s,}])\.${name}\s*[{,]`, "m"));
   });
 
   it("hides the logo name and the bell in the collapsed rail but never the account code", () => {
