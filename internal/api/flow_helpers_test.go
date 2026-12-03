@@ -436,7 +436,7 @@ func (f *frig) withAdmission() *admission.Admission {
 // session is found by its own cookie, so a login of another tenant running at the same moment can never be the row
 // that is cleared. Every login route is listed by prefix, so a new one is closed too.
 func (c *client) closeLoginWindow(path string, r *resp) {
-	if c.keepLoginWindow || r.Code != 200 || !(strings.HasPrefix(path, "/auth/login/") || path == "/auth/passkey/login/finish" || path == "/auth/register") {
+	if c.keepLoginWindow || (r.Code != 200 && r.Code != 201) || !(strings.HasPrefix(path, "/auth/login/") || path == "/auth/passkey/login/finish" || path == "/auth/register") {
 		return
 	}
 	ck := r.cookie(session.CookieSession)
