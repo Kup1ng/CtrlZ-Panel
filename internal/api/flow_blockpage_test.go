@@ -98,6 +98,7 @@ func TestBlockPageRoutesAndTheTwoTenants(t *testing.T) {
 	b.get("/assets/"+logo.ID.String()).want(404, "not_found")
 
 	body := map[string]any{"title": "Blocked here", "message": "Ask your admin.\nThanks.", "logo_asset_id": logo.ID.String(), "unblock_mode": "custom", "unblock_url": "https://help.example.net/unblock"}
+	got = pageBody{}
 	a.do("PUT", path, body).want(200, "").json(&got)
 	if got.Title != "Blocked here" || got.UnblockMode != "custom" || got.LogoAssetID != logo.ID || got.UpdatedAt == "" {
 		t.Fatalf("the stored page: %+v", got)
@@ -112,14 +113,25 @@ func TestBlockPageRoutesAndTheTwoTenants(t *testing.T) {
 	if roots != 0 {
 		t.Fatalf("B has a block root it never asked for")
 	}
+	got = pageBody{}
 	a.get(path).want(200, "").json(&got)
 	if got.Message != "Ask your admin.\nThanks." {
 		t.Fatalf("the message came back as %q", got.Message)
 	}
 	// PUT replaces the whole row: an absent member clears it.
+	// The wire drops an empty member (omitempty), and json.Unmarshal leaves a field the body lacks as it was: decode into a fresh
+	// value, or the answer of the earlier write is read as the answer of this one.
+	got = pageBody{}
 	a.do("PUT", path, map[string]any{"unblock_mode": "default"}).want(200, "").json(&got)
 	if got.Title != "" || got.LogoAssetID != uuid.Nil || got.UnblockURL != "" || got.UnblockMode != "default" {
 		t.Fatalf("a page written without members kept some: %+v", got)
+	}
+	// The row itself, read back through the store, is what the answer claims.
+	var kept int
+	f.env.Scan(t, `SELECT count(*) FROM ctrlz.block_pages WHERE tenant_id = $1 AND profile_id = $2
+		AND (title IS NOT NULL OR message IS NOT NULL OR logo_asset_id IS NOT NULL OR unblock_url IS NOT NULL)`, []any{A.Tenant, pa.ID}, &kept)
+	if kept != 0 {
+		t.Fatalf("the row of A's page kept %d members the write left out", kept)
 	}
 
 	// The specific refusals, each at its field.

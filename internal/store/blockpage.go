@@ -46,11 +46,15 @@ func deref(p *string) string {
 	return *p
 }
 
-// qBlockPageSet is an UPDATE and not an upsert on purpose. The lock order (internal/lockrank) reads an upsert that names
-// logo_asset_id as a key share on tenant_assets first and a write of the page row second, and tenant_assets ranks above the
-// content of a profile, so the upsert is refused as a lock taken below the highest one held (a 500 on every page write). An
-// UPDATE locks the row it changes and the foreign key is checked after that, which is the order the rank asks for; so the
-// row is made first (qBlockPageEnsure: no logo, no parent but the profile) and written second.
+// qBlockPageSet is an UPDATE and not an upsert on purpose, and the reason is the analyzer, not Postgres. The lock-order
+// analyzer (internal/lockrank) reads an upsert that names logo_asset_id as a key share on tenant_assets first and a write of
+// the page row second, and tenant_assets ranks above the content of a profile, so the upsert is refused as a lock taken below
+// the highest one held (a 500 on every page write). It reads a plain UPDATE as a write of the page row only. At run time both
+// statements lock the page row first and check the foreign key after it, so the split changes what the analyzer sees and not
+// the order in which Postgres takes the locks. What that leaves is one narrow window: a write that names a logo a day old that
+// no page uses, racing the daily sweep that deletes that very asset, can be chosen as the victim of a deadlock and fail with a
+// 500 that a retry clears; the form uploads and saves in one visit, so the window is a few milliseconds. The row is made first
+// (qBlockPageEnsure: no logo, no parent but the profile) and written second.
 const qBlockPageSet = `UPDATE ctrlz.block_pages SET logo_asset_id = $3, title = $4, message = $5, unblock_mode = $6, unblock_url = $7
 WHERE tenant_id = $1 AND profile_id = $2`
 

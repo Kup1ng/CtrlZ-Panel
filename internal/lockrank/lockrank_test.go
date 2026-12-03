@@ -374,7 +374,8 @@ func TestSetColumns(t *testing.T) {
 // TestABlockPageWriteWithALogoIsInRankOrder pins why store.BlockPageSet is an insert of the bare row and then an UPDATE. An
 // upsert that names logo_asset_id reads as a key share on tenant_assets (config band) before a write of block_pages (profile
 // rank), which is a lock below the highest held and is refused: every page write answered 500 until the statement was split
-// (P4b B9, red run 47061248645).
+// (P4b B9, red run 47061248645). The test pins what the analyzer accepts, not the order Postgres takes: at run time the page row is
+// locked first in both shapes (see qBlockPageSet).
 func TestABlockPageWriteWithALogoIsInRankOrder(t *testing.T) {
 	const guard = `UPDATE ctrlz.profiles SET version = version + 1 WHERE tenant_id = $1 AND id = $2 AND lock_state = 'unlocked' RETURNING id`
 	const upsert = `INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id, title, message, unblock_mode, unblock_url)

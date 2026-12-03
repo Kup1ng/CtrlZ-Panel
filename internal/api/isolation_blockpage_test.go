@@ -1,10 +1,14 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/pem"
 	"strings"
+	"testing"
 	"time"
 
 	"github.com/google/uuid"
@@ -70,7 +74,7 @@ func (e *isoEnv) blockPageFixtures() map[string]isolation.Fixture {
 		sum := sha256.Sum256(der)
 		f.env.Exec(f.t, `UPDATE ctrlz.block_roots SET cert_der = $2, spki_sha256 = $3, not_before = now() - interval '1 hour', not_after = now() + interval '1 year' WHERE tenant_id = $1`, tenant, der, sum[:])
 		st[w].finger = hex.EncodeToString(sum[:])
-		st[w].pemStart = base64.StdEncoding.EncodeToString(der)[:40]
+		st[w].pemStart = pemMarker(f.t, der)
 		e.n[w].note(st[w].finger)
 		e.n[w].note(st[w].pemStart)
 	}
@@ -144,4 +148,36 @@ func (e *isoEnv) blockPageFixtures() map[string]isolation.Fixture {
 				return result(sess().post("/unblock-requests/"+st[isolation.A].request.String()+":allow", map[string]any{}))
 			}},
 	}
+}
+
+// pemMarker is a piece of the PEM of a certificate that only this certificate holds: 24 base64 characters from inside the public
+// key, inside one 64-character line, so that it is a substring of the PEM whatever the line breaks. The first characters of a
+// certificate are not such a piece: two roots made by one template share them but for the length byte, which depends on how long
+// the random signature came out (70, 71 or 72 bytes), so the marker of A was in B's own PEM about a third of the time and the
+// leak check reported a leak on a correct build.
+func pemMarker(t testing.TB, der []byte) string {
+	t.Helper()
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := bytes.Index(der, cert.RawSubjectPublicKeyInfo)
+	if at < 0 {
+		t.Fatal("the public key is not in the certificate")
+	}
+	// The SPKI ends with the 65-byte point (04, X, Y): start 64 bytes before its end, at the X coordinate.
+	start := (at + len(cert.RawSubjectPublicKeyInfo) - 64) / 3 * 4
+	const width = 24
+	if start%64+width > 64 {
+		start += 64 - start%64
+	}
+	b64 := base64.StdEncoding.EncodeToString(der)
+	if start+width > len(b64) {
+		t.Fatal("the certificate is too short for a marker")
+	}
+	marker := b64[start : start+width]
+	if !bytes.Contains(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), []byte(marker)) {
+		t.Fatal("the marker is not a piece of the PEM")
+	}
+	return marker
 }

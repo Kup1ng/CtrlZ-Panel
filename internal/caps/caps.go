@@ -202,7 +202,8 @@ func Entries() []Entry {
 		// P4b, the logos of the block pages (docs/specs/p4b-proxy.md 10.5): one statement, under the tenant quota lock.
 		{Name: "tenant_asset.create", Kind: Cap, Consts: []string{"MaxAssetsPerTenant"}, Wins: []string{"Tx.AssetInsert"}},
 		// An answer to an unblock request (10.5): the status moves by one conditional UPDATE, so of two answers that race (Allow and
-		// Dismiss, or two Allows) one moves it and the other reads unblock_state; Allow writes its rule only after it won.
+		// Dismiss, or two Allows) one moves it and the other reads unblock_state. Allow writes its Bypass rule first, under the profile
+		// guard, and the loser's error rolls the whole transaction back with it; the status UPDATE must stay after the guard (lock order).
 		{Name: "unblock.answer", Kind: Ending, Wins: []string{"Tx.UnblockSetStatus"}},
 		{Name: "endpoint.delete", Kind: Ending, Wins: []string{"Tx.EndpointsDelete"}},
 		// The access list (spec 3.5, 5). max_authorized_ips counts the tenant's manual rows under the quota lock; a DDNS host is

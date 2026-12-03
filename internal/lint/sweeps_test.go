@@ -102,6 +102,7 @@ var sweepNotASweep = map[string]string{
 	"qSMSTemplateSet":                   sweepSingle,
 	"qSMSLimitsSet":                     sweepSingle,
 	"qServiceDelete":                    "keyed by its whole primary key (tenant, profile, service_slug): one row, named by the statement's own parameters",
+	"qBlockPageSet":                     "keyed by its whole primary key (tenant, profile): one row, named by the statement's own parameters; the table has no id column",
 	"qClientsDelete":                    sweepEndpointRows,
 	"qEndpointsBumpPair":                "steps pair_version of the Endpoints of one tenant, picked once by the ordered locking subselect and bounded by the Endpoint cap of the plan; an admin change of the global pair drives it through one job, nothing drives it by a timer",
 	"qProfilesBumpVersion":              "steps the version of the (at most 50) profiles one batch of the expired-rule purge names, picked once by the ordered locking subselect; the batch bounds it",
