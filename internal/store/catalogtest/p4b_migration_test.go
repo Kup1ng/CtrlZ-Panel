@@ -366,7 +366,7 @@ func TestP4bBlockRoots(t *testing.T) {
 	if got := cnt("hub", nil, ""); got != "2" {
 		t.Errorf("the hub with no setting sees %s rows, want both", got)
 	}
-	// The worker reads and inserts as the tenant does (0109): a Duplicate or an Import adds the empty root of the account.
+	// The worker reads and inserts as the tenant does (0112): a Duplicate or an Import adds the empty root of the account.
 	if got := cnt("worker", &a, ""); got != "1" {
 		t.Errorf("the worker under A's setting sees %s rows, want A's own", got)
 	}
@@ -529,7 +529,7 @@ func TestP4bAssets(t *testing.T) {
 	want(t, "A is full", h.seq("tenant", &a, many(a, 1, "image/png")), "23514")
 	want(t, "B inserts while A is full", h.seq("tenant", &b, many(b, 1, "image/png")), "")
 	want(t, "A deletes one and inserts one", h.seq("tenant", &a, `DELETE FROM ctrlz.tenant_assets WHERE id = (SELECT id FROM ctrlz.tenant_assets ORDER BY id DESC LIMIT 1)`, many(a, 1, "image/png")), "")
-	// The worker holds what the tenant holds on the page and its logo (0109: a Duplicate reads them, an Import writes them), and the
+	// The worker holds what the tenant holds on the page and its logo (0112: a Duplicate reads them, an Import writes them), and the
 	// 20-row limit still binds it. Under A the table is full, so an insert reaches the trigger: 23514 proves the privilege was passed.
 	for _, c := range []struct{ what, sql, code string }{
 		{"the worker reads the age of an asset", `SELECT id, created_at FROM ctrlz.tenant_assets WHERE created_at < now() - interval '1 day'`, ""},

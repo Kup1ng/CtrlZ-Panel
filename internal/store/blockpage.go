@@ -46,17 +46,16 @@ func deref(p *string) string {
 	return *p
 }
 
-// qBlockPageSet is an UPDATE and not an upsert on purpose, and the reason is the analyzer, not Postgres. The lock-order
-// analyzer (internal/lockrank) reads an upsert that names logo_asset_id as a key share on tenant_assets first and a write of
-// the page row second, and tenant_assets ranks above the content of a profile, so the upsert is refused as a lock taken below
-// the highest one held (a 500 on every page write). It reads a plain UPDATE as a write of the page row only. At run time both
-// statements lock the page row first and check the foreign key after it, so the split changes what the analyzer sees and not
-// the order in which Postgres takes the locks. What that leaves is one narrow window: a write that names a logo a day old that
-// no page uses, racing the daily sweep that deletes that very asset. No deadlock forms (the sweep's ON DELETE SET NULL scan
-// skips the page row, whose old version does not name the asset), so the write loses with a foreign_key_violation (23503,
-// ErrConstraint) once the sweep commits; profiles.SetBlockPage maps that to the same 422 asset_invalid at /logo_asset_id as the
-// deterministic case, and the user uploads the logo again. The form uploads and saves in one visit, so the window is a few
-// milliseconds. The row is made first (qBlockPageEnsure: no logo, no parent but the profile) and written second.
+// qBlockPageSet is an UPDATE after an insert of the empty row (qBlockPageEnsure), not an upsert, so the page row is locked first
+// and the foreign key to the logo is checked after it: the order is explicit in the statements and the lock-order analyzer
+// (internal/lockrank) reads one write of the page row, with no key share on tenant_assets ahead of it. Since B7 moved
+// tenant_assets to RankProfile the analyzer would accept an upsert too; the split stays for the order. What is left is one narrow
+// window: a write that names a logo a day old that no page uses, racing the daily sweep that deletes that very asset. The
+// foreign key is NO ACTION (migration 0109), so the sweep never clears a page and no deadlock forms; whichever side commits
+// second fails with a foreign_key_violation (23503, ErrConstraint). When the sweep commits first the page write loses, and
+// profiles.SetBlockPage maps that to the same 422 asset_invalid at /logo_asset_id as the deterministic case, so the user
+// uploads the logo again. When the page write commits first the sweep's DELETE fails and the next day's run takes the asset
+// (it no longer qualifies: a page names it). The form uploads and saves in one visit, so the window is a few milliseconds.
 const qBlockPageSet = `UPDATE ctrlz.block_pages SET logo_asset_id = $3, title = $4, message = $5, unblock_mode = $6, unblock_url = $7
 WHERE tenant_id = $1 AND profile_id = $2`
 
