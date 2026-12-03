@@ -220,6 +220,8 @@ type call struct {
 	parent  context.Context
 	ctx     context.Context
 	release func()
+	// metered is true for a call that holds a turn: its ctx already carries the one deadline.
+	metered bool
 	left    int
 	// shares remembers the share of raw rows of a range, so two widgets of one request over the same range ask for it once.
 	shares map[shareKey]float64
@@ -236,12 +238,12 @@ func (s *Scope) begin(ctx context.Context, statements int) (*call, error) {
 		return nil, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, s.r.deadline)
-	return &call{s: s, parent: ctx, ctx: cctx, release: func() { cancel(); rel() }, left: statements, shares: map[shareKey]float64{}}, nil
+	return &call{s: s, parent: ctx, ctx: cctx, release: func() { cancel(); rel() }, metered: true, left: statements, shares: map[shareKey]float64{}}, nil
 }
 
 // beginUnmetered starts a call that holds no analytics turn and charges no wall time: the CSV export, which is a heavy
 // operation of the `place` pool (8.2) bounded by its own place and work limit, and the preview of the worker, whose user has
-// no quota (9.2). Each statement still has the reader's deadline.
+// no quota (9.2). Each ClickHouse statement and each Postgres step (see pg) has the reader's deadline of its own.
 func (s *Scope) beginUnmetered(ctx context.Context, statements int) (*call, error) {
 	if s.tenant == uuid.Nil {
 		return nil, ErrBadRequest
@@ -251,15 +253,23 @@ func (s *Scope) beginUnmetered(ctx context.Context, statements int) (*call, erro
 
 func (c *call) end() { c.release() }
 
-// pg takes the tenant's Postgres slot for a read of this call, waiting under the call's own context: the one deadline of the
-// call covers the wait and the read, so a turn that is held here is held for 10 s at most, which the fairness of 6.2 rests on.
-// The caller defers the release it returns, and passes c.ctx to the read.
-func (c *call) pg() (func(), error) {
-	rel, err := c.s.r.adm.Postgres(c.ctx, c.s.tenant.String())
-	if err != nil {
-		return nil, c.ctxError(err)
+// pg takes the tenant's Postgres slot for a read of this call and returns the context of that read. A call that holds a turn
+// waits and reads under its one deadline (6.3), so a turn held here is held for 10 s at most, which the fairness of 6.2 rests
+// on. A call with no turn has no such deadline on c.ctx (its ClickHouse statements get theirs one by one, and an export runs
+// for many blocks), so each Postgres step gets the reader's deadline of its own, covering the wait and the read: a stalled
+// names read then cannot hold a process slot longer than 10 s. The caller defers the release it returns, which also ends the
+// step's timer, and passes the returned context to the read.
+func (c *call) pg() (context.Context, func(), error) {
+	ctx, stop := c.ctx, func() {}
+	if !c.metered {
+		ctx, stop = context.WithTimeout(c.ctx, c.s.r.deadline)
 	}
-	return rel, nil
+	rel, err := c.s.r.adm.Postgres(ctx, c.s.tenant.String())
+	if err != nil {
+		stop()
+		return nil, nil, c.ctxError(err)
+	}
+	return ctx, func() { rel(); stop() }, nil
 }
 
 // ctxError says what the end of a Postgres step is, as classify says it for a statement: a deadline, the call's or the

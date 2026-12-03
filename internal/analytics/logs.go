@@ -90,12 +90,12 @@ func (s *Scope) logClients(c *call, ids []uuid.UUID) ([]clientSel, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	release, err := c.pg()
+	pctx, release, err := c.pg()
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	m, err := s.r.dir.ClientsByID(c.ctx, s.tenant, ids)
+	m, err := s.r.dir.ClientsByID(pctx, s.tenant, ids)
 	if err != nil {
 		return nil, c.ctxError(err)
 	}

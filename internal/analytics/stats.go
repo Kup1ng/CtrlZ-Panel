@@ -85,12 +85,12 @@ func (s *Scope) resolve(c *call, f Filters) (resolved, error) {
 
 // clientRef reads one client row under a Postgres slot.
 func (s *Scope) clientRef(c *call, id uuid.UUID) (ClientRef, bool, error) {
-	release, err := c.pg()
+	pctx, release, err := c.pg()
 	if err != nil {
 		return ClientRef{}, false, err
 	}
 	defer release()
-	m, err := s.r.dir.ClientsByID(c.ctx, s.tenant, []uuid.UUID{id})
+	m, err := s.r.dir.ClientsByID(pctx, s.tenant, []uuid.UUID{id})
 	if err != nil {
 		return ClientRef{}, false, c.ctxError(err)
 	}
@@ -550,12 +550,12 @@ func (s *Scope) names(c *call, q NameQuery) (Names, error) {
 	if len(q.Endpoints)+len(q.Profiles)+len(q.Rules)+len(q.Clients) == 0 {
 		return Names{Clients: map[ClientKey]ClientRef{}}, nil
 	}
-	release, err := c.pg()
+	pctx, release, err := c.pg()
 	if err != nil {
 		return Names{}, err
 	}
 	defer release()
-	n, err := s.r.dir.Names(c.ctx, s.tenant, q)
+	n, err := s.r.dir.Names(pctx, s.tenant, q)
 	if err != nil {
 		return Names{}, c.ctxError(err)
 	}

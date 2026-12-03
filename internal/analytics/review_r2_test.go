@@ -165,3 +165,49 @@ func TestLoadAccessEndsAtTheDeadlineAndFreesItsSlot(t *testing.T) {
 		t.Errorf("LoadAccess behind a held slot: %v, want ErrAnalyticsBusy", err)
 	}
 }
+
+// A call that holds no turn (an export, a preview) puts the reader's deadline on each of its Postgres steps, the wait for the
+// slot and the read, though the caller's context has none: a stalled names read must not hold a process slot for the
+// database's own statement timeout (B3-r3-1).
+func TestPostgresStepsOfAnUnmeteredCallEndAtTheReadersDeadline(t *testing.T) {
+	t.Run("a stalled names read", func(t *testing.T) {
+		adm := admission.NewAnalytics(admission.AnalyticsConfig{})
+		s := r2Reader(t, blockDir{fakeDir: newDir(), names: true}, adm).Open(context.Background(), tenA, testAccess())
+		c, err := s.beginUnmetered(context.Background(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		_, err = s.names(c, NameQuery{Endpoints: []uuid.UUID{epA}})
+		c.end()
+		endsAtTheDeadline(t, "names of an export", adm, start, err)
+		// The tenant's slot came back: another step takes it at once.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		rel, perr := adm.Postgres(ctx, tenA.String())
+		if perr != nil {
+			t.Fatalf("the slot was not given back: %v", perr)
+		}
+		rel()
+	})
+	t.Run("a wait for the tenant's slot", func(t *testing.T) {
+		adm := admission.NewAnalytics(admission.AnalyticsConfig{})
+		hold, err := adm.Postgres(context.Background(), tenA.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hold()
+		s := r2Reader(t, newDir(), adm).Open(context.Background(), tenA, testAccess())
+		c, err := s.beginUnmetered(context.Background(), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		_, err = s.names(c, NameQuery{Endpoints: []uuid.UUID{epA}})
+		c.end()
+		endsAtTheDeadline(t, "names behind a held slot", adm, start, err)
+		if n := adm.PostgresWaiting(); n != 0 {
+			t.Errorf("%d waiters left in the Postgres queue", n)
+		}
+	})
+}
