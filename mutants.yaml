@@ -3151,9 +3151,9 @@ mutants:
     edits:
       - file: scripts/compose-smoke.sh
         old: |-
-          dc up -d >/dev/null 2>&1 ||
+          dc up -d >/dev/null 2>"$work/up.err" ||
         new: |-
-          dc up -d api admin worker caddy web-panel web-admin >/dev/null 2>&1 ||
+          dc up -d api admin worker caddy web-panel web-admin >/dev/null 2>"$work/up.err" ||
     must_fail:
       - pkg: ./internal/lint
         tests: [TestComposeSmokeStartsEveryServiceAndHandsTheCanaryItsConsumers]

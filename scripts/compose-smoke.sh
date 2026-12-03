@@ -77,7 +77,16 @@ for f in kek_root kek_user_totp kek_admin_totp kek_sms_cred kek_otp_delivery kek
 done
 
 echo "compose-smoke: starting the stack"
-dc up -d >/dev/null 2>&1 || { dc logs --no-color --tail 40 2>&1 | sed 's/^/  /' >&2; fail "docker compose up failed"; }
+# stderr goes to a file and its tail is shown on failure: compose reports a failed pull, a refused port or a
+# dependency that exited there and nowhere else, and when nothing had started yet `dc logs` is empty (run
+# 47022308732 failed with no text at all). Compose prints names, states and daemon errors, not the values of
+# the env file, so the tail is safe to show.
+dc up -d >/dev/null 2>"$work/up.err" || {
+  tail -n 30 "$work/up.err" 2>/dev/null | cut -c1-300 | sed 's/^/  /' >&2
+  dc ps -a 2>&1 | sed 's/^/  /' >&2 || true
+  dc logs --no-color --tail 40 2>&1 | sed 's/^/  /' >&2
+  fail "docker compose up failed"
+}
 
 wait_healthy() { # service
   i=0
