@@ -34,7 +34,7 @@ var requiredGroups = map[string]int{
 	"categories": 17,
 	// P5 A2 (p5-analytics 11.3, SC 15): the log reference grammar, the counters batch and its rows, the
 	// stack ids, the Domain Test messages, and the sealed spool batch opened with a fixed key.
-	"decision-ref": 32, "counters-validate": 66, "stack-validate": 12, "domain-test-validate": 55, "spool-seal": 44,
+	"decision-ref": 32, "counters-validate": 66, "stack-validate": 12, "domain-test-validate": 61, "spool-seal": 44,
 }
 
 // extraGroups are groups the module has that section 15 does not list by name:

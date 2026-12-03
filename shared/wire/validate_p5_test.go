@@ -195,15 +195,22 @@ func goodResult() *hubv1.DomainTestResult {
 	}
 }
 
+// errorOnly is the one result a node sends with an error: the test id and the error.
+func errorOnly(m *hubv1.DomainTestResult, e string) {
+	id := m.TestId
+	m.Reset()
+	m.TestId, m.Error = id, e
+}
+
 func TestValidateDomainTestResult(t *testing.T) {
 	if err := ValidateDomainTestResult(goodResult()); err != nil {
 		t.Fatal(err)
 	}
 	str := func(n int) string { return strings.Repeat("a", n) }
 	for name, mut := range map[string]func(*hubv1.DomainTestResult){
-		"an error endpoint_unknown": func(m *hubv1.DomainTestResult) { m.Error = "endpoint_unknown" },
-		"an error hard_disabled":    func(m *hubv1.DomainTestResult) { m.Error = "hard_disabled" },
-		"an error busy":             func(m *hubv1.DomainTestResult) { m.Error = "busy" },
+		"an error endpoint_unknown": func(m *hubv1.DomainTestResult) { errorOnly(m, "endpoint_unknown") },
+		"an error hard_disabled":    func(m *hubv1.DomainTestResult) { errorOnly(m, "hard_disabled") },
+		"an error busy":             func(m *hubv1.DomainTestResult) { errorOnly(m, "busy") },
 		"64 answers":                func(m *hubv1.DomainTestResult) { m.Answers = repeatAnswers(64, "A", "1.2.3.4") },
 		"64 trace steps":            func(m *hubv1.DomainTestResult) { m.Trace = repeatTrace(64, "x") },
 		"strings of exactly 256": func(m *hubv1.DomainTestResult) {
@@ -223,7 +230,28 @@ func TestValidateDomainTestResult(t *testing.T) {
 		}
 	}
 	for name, mut := range map[string]func(*hubv1.DomainTestResult){
-		"test_id of 15":                    func(m *hubv1.DomainTestResult) { m.TestId = make([]byte, 15) },
+		"test_id of 15":      func(m *hubv1.DomainTestResult) { m.TestId = make([]byte, 15) },
+		"a flag named twice": func(m *hubv1.DomainTestResult) { m.Flags = []string{"via_cname", "via_cname"} },
+		// An error means every other field is empty (the proto comment): each one that a node
+		// could leave set is refused with an error beside it.
+		"an error with the whole result": func(m *hubv1.DomainTestResult) { m.Error = "busy" },
+		"an error with rcode":            func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.Rcode = 2 },
+		"an error with ra":               func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.Ra = true },
+		"an error with an answer": func(m *hubv1.DomainTestResult) {
+			errorOnly(m, "busy")
+			m.Answers = repeatAnswers(1, "A", "1.2.3.4")
+		},
+		"an error with an action":          func(m *hubv1.DomainTestResult) { errorOnly(m, "hard_disabled"); m.Action = 1 },
+		"an error with a stage":            func(m *hubv1.DomainTestResult) { errorOnly(m, "hard_disabled"); m.Stage = 1 },
+		"an error with a decision_ref":     func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.DecisionRef = "default" },
+		"an error with a flag":             func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.Flags = []string{"x"} },
+		"an error with a trace":            func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.Trace = repeatTrace(1, "x") },
+		"an error with config_seq":         func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.ConfigSeq = 1 },
+		"an error with catalog_version":    func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.CatalogVersion = 1 },
+		"an error with latency":            func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.LatencyUs = 1 },
+		"an error with a location":         func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.Location = 1 },
+		"an error with a slot":             func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.Slot = 1 },
+		"an error with a traffic_cat":      func(m *hubv1.DomainTestResult) { errorOnly(m, "busy"); m.TrafficCat = 1 },
 		"an error no_node (the hub's own)": func(m *hubv1.DomainTestResult) { m.Error = "no_node" },
 		"an error timeout":                 func(m *hubv1.DomainTestResult) { m.Error = "timeout" },
 		"an error of free text":            func(m *hubv1.DomainTestResult) { m.Error = "something broke" },

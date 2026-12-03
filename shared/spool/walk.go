@@ -127,6 +127,18 @@ func (o *Opener) OpenLogs(b *telemetryv1.LogBatch) (*Logs, error) {
 	if counts[1] != int(b.Count) {
 		return nil, fmt.Errorf("%w: the batch says %d rows and holds %d", ErrShape, b.Count, counts[1])
 	}
+	// One pass that decodes every row, as OpenCounters does, so that Next cannot fail part-way:
+	// a batch that does not open is dropped whole, and a caller that has been given the first
+	// rows of a batch whose last row is malformed has charged for rows that must not count.
+	// It reuses one row message, so it costs time and no memory.
+	var row telemetryv1.LogRow
+	for rest := plain; len(rest) > 0; {
+		item, _, r, ok := next(rest)
+		if !ok || proto.Unmarshal(item, &row) != nil {
+			return nil, fmt.Errorf("%w: a row does not decode", ErrShape)
+		}
+		rest = r
+	}
 	return &Logs{plain: plain, count: counts[1]}, nil
 }
 

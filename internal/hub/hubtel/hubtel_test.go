@@ -747,12 +747,16 @@ func TestUploadCountersFreePartOnly(t *testing.T) {
 	if st["drop_counters_part"] != 1 || st["drop_counters_items"] != 0 || w.fs.freeN != 2 {
 		t.Fatalf("stats %v free %d", st, w.fs.freeN)
 	}
-	// A lost window is the one new kind a P5 node sends: it is dropped and counted until the P5 hub reads it.
+	// A lost window is the one new kind a P5 node sends: it is counted and refused FULL, not
+	// acked as durable, so the node keeps its marker until the P5 hub reads it.
 	lost := &telemetryv1.CountersBatch{BatchId: 3, BucketStart: bk, Window: 300, Lost: true}
-	if a := send(lost); a.BatchId != 3 || !a.Durable {
+	if a := send(lost); a.BatchId != 3 || a.Durable || a.Refused != telemetryv1.AckRefusal_ACK_REFUSAL_FULL {
 		t.Fatalf("ack %+v", a)
 	}
-	if st := w.tel.Stats(); st["drop_counters_items"] != 1 || w.fs.freeN != 2 {
+	if a := send(&telemetryv1.CountersBatch{BatchId: 4, BucketStart: bk, Window: 300, Sealed: []byte{1}, EphemeralPub: make([]byte, 32)}); a.BatchId != 4 || a.Durable || a.Refused != telemetryv1.AckRefusal_ACK_REFUSAL_FULL {
+		t.Fatalf("sealed ack %+v", a)
+	}
+	if st := w.tel.Stats(); st["drop_counters_items"] != 2 || w.fs.freeN != 2 {
 		t.Fatalf("stats %v free %d", st, w.fs.freeN)
 	}
 	s.cancel()

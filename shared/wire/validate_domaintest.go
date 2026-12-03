@@ -102,6 +102,15 @@ func ValidateDomainTestResult(m *hubv1.DomainTestResult) error {
 	if m.Error != "" && !validDomainTestError(m.Error) {
 		return bad(reason.BadEnum, w, "error %q is not one a node sends", m.Error)
 	}
+	// The proto says a non-empty error means every other field is empty. The page shows an
+	// error state or a result, never a mix of the two, so a result that carries both is
+	// refused here and does not reach the row.
+	if m.Error != "" && (m.Rcode != 0 || m.Rd || m.Ra || m.Ad || m.Cd || len(m.Answers) != 0 ||
+		m.Action != 0 || m.Stage != 0 || m.DecisionRef != "" || m.Slot != 0 || m.Location != 0 ||
+		len(m.Flags) != 0 || m.TrafficCat != 0 || len(m.Trace) != 0 || m.ConfigSeq != 0 ||
+		m.CatalogVersion != 0 || m.LatencyUs != 0) {
+		return bad(reason.BadSection, w, "error %q comes with result fields", m.Error)
+	}
 	if m.Rcode > 0xFFF {
 		return bad(reason.BadEnum, w, "rcode %d", m.Rcode)
 	}
@@ -120,10 +129,20 @@ func ValidateDomainTestResult(m *hubv1.DomainTestResult) error {
 	if len(m.Answers) > MaxDomainTestAnswers || len(m.Trace) > MaxDomainTestTrace || len(m.Flags) > MaxDomainTestFlags {
 		return bad(reason.SizeCap, w, "%d answers, %d trace steps, %d flags", len(m.Answers), len(m.Trace), len(m.Flags))
 	}
+	var seenFlag map[string]struct{}
 	for _, f := range m.Flags {
 		if !printableASCII(f, MaxDomainTestString) {
 			return bad(reason.BadSection, w, "a flag is not printable ASCII of at most %d bytes", MaxDomainTestString)
 		}
+		// A flag is a bit of policy.Flags, so naming one twice is not a result the node's
+		// own encoder writes.
+		if _, dup := seenFlag[f]; dup {
+			return bad(reason.BadSection, w, "a flag is named twice")
+		}
+		if seenFlag == nil {
+			seenFlag = make(map[string]struct{}, len(m.Flags))
+		}
+		seenFlag[f] = struct{}{}
 	}
 	for _, a := range m.Answers {
 		if a == nil || !printableASCII(a.Type, MaxDomainTestString) || !printableASCII(a.Data, MaxDomainTestString) {

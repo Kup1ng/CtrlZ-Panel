@@ -340,6 +340,14 @@ type DomainResultInput struct {
 	FlagLen        int    `json:"flag_len"`
 	NilAnswer      bool   `json:"nil_answer"`
 	NilTrace       bool   `json:"nil_trace"`
+	Rd             bool   `json:"rd"`
+	Ra             bool   `json:"ra"`
+	Ad             bool   `json:"ad"`
+	Cd             bool   `json:"cd"`
+	ConfigSeq      uint64 `json:"config_seq"`
+	CatalogVersion uint64 `json:"catalog_version"`
+	LatencyUs      uint32 `json:"latency_us"`
+	DupFlag        bool   `json:"dup_flag"`
 }
 
 func (in *DomainResultInput) result() *hubv1.DomainTestResult {
@@ -362,9 +370,20 @@ func (in *DomainResultInput) result() *hubv1.DomainTestResult {
 	if in.NilTrace {
 		r.Trace = append(r.Trace, nil)
 	}
+	// Flags are distinct, as the validator requires: "flag0", "flag1", ... or, with flag_len,
+	// one flag of that length.
 	for i := 0; i < in.Flags; i++ {
-		r.Flags = append(r.Flags, repeatStr("flag", in.FlagLen))
+		f := "flag" + strconv.Itoa(i)
+		if in.FlagLen > 0 {
+			f = repeatStr("", in.FlagLen)
+		}
+		r.Flags = append(r.Flags, f)
 	}
+	if in.DupFlag && len(r.Flags) > 0 {
+		r.Flags = append(r.Flags, r.Flags[0])
+	}
+	r.Rd, r.Ra, r.Ad, r.Cd = in.Rd, in.Ra, in.Ad, in.Cd
+	r.ConfigSeq, r.CatalogVersion, r.LatencyUs = in.ConfigSeq, in.CatalogVersion, in.LatencyUs
 	return r
 }
 

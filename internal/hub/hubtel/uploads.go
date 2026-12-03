@@ -119,7 +119,7 @@ func (t *Telemetry) ReportActivity(s grpc.BidiStreamingServer[telemetryv1.Activi
 }
 
 // UploadCounters is the NodeHub method for the free DNS counters (5.2a, SC 12). Only the free part is taken until P5: a
-// sealed or lost batch (shared 1.13.0, which no node sends before P5's B1) is dropped and counted. A batch the node already sent, by id or by bucket, adds nothing and is still
+// sealed or lost batch (shared 1.13.0, which no node sends before P5's B1) is counted and refused FULL, so a node keeps it. A batch the node already sent, by id or by bucket, adds nothing and is still
 // acknowledged, so a resend after a lost Ack counts once.
 func (t *Telemetry) UploadCounters(s grpc.BidiStreamingServer[telemetryv1.CountersBatch, telemetryv1.Ack]) error {
 	return serveUpload(s.Context(), t, "counters", s.Recv, s.Send, func(node uuid.UUID, b *telemetryv1.CountersBatch) *telemetryv1.Ack {
@@ -139,6 +139,12 @@ func (t *Telemetry) UploadCounters(s grpc.BidiStreamingServer[telemetryv1.Counte
 		}
 		if len(b.Sealed) > 0 || b.Lost {
 			t.dropCountersItems.add()
+			// Until the P5 hub stores them, a sealed window and a lost marker are not durable:
+			// a durable Ack would make a node delete its counter file and write no gap (4.5).
+			// FULL tells it to keep the file and ask again in 60 s. A batch holds exactly one
+			// of free, sealed and lost, so nothing of it is written below.
+			ack.Durable = false
+			ack.Refused = telemetryv1.AckRefusal_ACK_REFUSAL_FULL
 		}
 		if len(b.Free) == 0 {
 			return ack

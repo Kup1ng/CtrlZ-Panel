@@ -234,6 +234,31 @@ func sealLogsPlain(t *testing.T, s *Sealer, o *Opener, plain []byte, count uint3
 	return err
 }
 
+// rowOfSize is a LogRow that decodes and is exactly n bytes, so the bound of the walk is tested
+// with a row it could take and not with zero bytes, which are no message at all.
+func rowOfSize(t *testing.T, n int) []byte {
+	t.Helper()
+	for pad := 0; pad <= n; pad++ {
+		b, err := proto.Marshal(&telemetryv1.LogRow{QnameWire: make([]byte, pad)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b) == n {
+			return b
+		}
+		if len(b) > n {
+			break
+		}
+	}
+	t.Fatalf("no row of %d bytes", n)
+	return nil
+}
+
+// badRow is a row whose proto3 string source_country (field 17) is not UTF-8.
+func badRow() []byte {
+	return protowire.AppendBytes(protowire.AppendTag(nil, 17, protowire.BytesType), []byte{0xff, 0xfe})
+}
+
 func field(num protowire.Number, v []byte) []byte {
 	return protowire.AppendBytes(protowire.AppendTag(nil, num, protowire.BytesType), v)
 }
@@ -250,8 +275,12 @@ func TestTheWalkRefusals(t *testing.T) {
 		{"one good row", field(1, row), 1, nil},
 		{"a field other than rows", append(field(1, row), field(2, row)...), 1, ErrShape},
 		{"rows as a varint", protowire.AppendVarint(protowire.AppendTag(nil, 1, protowire.VarintType), 1), 1, ErrShape},
-		{"a row of 2048 bytes", field(1, make([]byte, MaxLogRowBytes)), 1, nil},
-		{"a row of 2049 bytes", field(1, make([]byte, MaxLogRowBytes+1)), 1, ErrShape},
+		{"a row of 2048 bytes", field(1, rowOfSize(t, MaxLogRowBytes)), 1, nil},
+		{"a row of 2049 bytes", field(1, rowOfSize(t, MaxLogRowBytes+1)), 1, ErrShape},
+		// A row that passes the walk (field 1, under 2048 bytes, the count is right) and does
+		// not decode: the batch must not open, so no row of it is ever yielded.
+		{"a last row with invalid UTF-8", append(append(field(1, row), field(1, row)...), field(1, badRow())...), 3, ErrShape},
+		{"a first row with a bad varint", append(field(1, []byte{0x08, 0x80}), field(1, row)...), 2, ErrShape},
 		{"a count above the rows", field(1, row), 2, ErrShape},
 		{"a count below the rows", append(field(1, row), field(1, row)...), 1, ErrShape},
 		{"a length that runs past the end", append(protowire.AppendTag(nil, 1, protowire.BytesType), 0x7f), 1, ErrShape},
@@ -337,6 +366,17 @@ func TestSealerBounds(t *testing.T) {
 	}
 	if _, err := s.SealLogs(1, []*telemetryv1.LogRow{nil}); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a nil row: %v", err)
+	}
+	// Repetitive rows whose plaintext is over MaxPlaintext and whose sealed form is far under its
+	// cap: the Opener would refuse them, so the Sealer must not write them.
+	var rep []*telemetryv1.LogRow
+	for i := 0; i < 3000; i++ {
+		r := logRow(0)
+		r.CnameChain = [][]byte{bytes.Repeat([]byte{'a'}, 1900)}
+		rep = append(rep, r)
+	}
+	if _, err := s.SealLogs(1, rep); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("a plaintext over MaxPlaintext: %v", err)
 	}
 	// Incompressible rows past the sealed cap: 1,200 rows of 1,900 random bytes.
 	var big []*telemetryv1.LogRow

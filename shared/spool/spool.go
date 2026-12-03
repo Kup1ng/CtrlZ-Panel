@@ -140,8 +140,8 @@ func (s *Sealer) sealFrame(info string, aad, z []byte) (enc, sealed []byte, err 
 }
 
 // SealLogs seals rows into a LogBatch with the given batch id. A row over MaxLogRowBytes,
-// more than MaxItems rows, no rows, or a sealed result over wire.MaxSealedLogBatch is
-// ErrTooLarge. Nothing here judges a row's content: the node's recorder built it, and the hub
+// more than MaxItems rows, no rows, a plaintext over MaxPlaintext, or a sealed result over
+// wire.MaxSealedLogBatch is ErrTooLarge. Nothing here judges a row's content: the node's recorder built it, and the hub
 // judges it with wire.ValidateLogRow after it opens the batch.
 func (s *Sealer) SealLogs(batchID uint64, rows []*telemetryv1.LogRow) (*telemetryv1.LogBatch, error) {
 	if len(rows) == 0 || len(rows) > MaxItems {
@@ -150,6 +150,12 @@ func (s *Sealer) SealLogs(batchID uint64, rows []*telemetryv1.LogRow) (*telemetr
 	plain, err := marshalRows(rows, MaxLogRowBytes)
 	if err != nil {
 		return nil, err
+	}
+	// The Opener refuses a plaintext over MaxPlaintext, and 20,000 rows of 2,048 bytes are
+	// 40 MB that repetitive rows compress far below the sealed cap. Without this check a
+	// batch would be sealed, acked as durable and then dropped whole at open time.
+	if len(plain) > MaxPlaintext {
+		return nil, fmt.Errorf("%w: %d bytes of plaintext, at most %d", ErrTooLarge, len(plain), MaxPlaintext)
 	}
 	count := uint32(len(rows))
 	enc, sealed, err := s.seal(InfoLogs, logAAD(batchID, count), plain)
