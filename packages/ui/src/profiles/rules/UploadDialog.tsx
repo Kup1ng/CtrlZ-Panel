@@ -136,6 +136,9 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
     } catch (e) {
       // Sticky: once an attempt ended with no answer, a later refusal (job_running for the job that attempt started) must not clear the doubt.
       if (before !== null) uploadFailed(progress.current, before, e);
+      // The dialog went away while the request was in flight, so the unmount clean-up ran with the doubt still set and kept the folder. The refusal
+      // that came after it clears the doubt, and nothing else will remove the empty folder (PF-r3-1).
+      if (gone.current) removeEmpty();
       if (hasCode(e, "job_running")) setJob({resume: true});
       else setError(e);
     } finally {

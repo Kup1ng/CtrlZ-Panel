@@ -20,7 +20,7 @@ export type UploadProgress = {made: string | null; filled: boolean; ambiguous: b
 /**
  * The file is about to be sent. Until the server answers, the rules may already be in the folder, so the attempt counts as ambiguous at once: the
  * clean-up that runs when the dialog is unmounted (browser Back, a link) must not delete a folder that an upload in flight is filling (PF-r2-1).
- * Returns what to hand to `uploadAnswered` when the request ends in an error.
+ * Returns what to hand to `uploadFailed` when the request ends in an error.
  */
 export function uploadSent(progress: UploadProgress): boolean {
   const before = progress.ambiguous;

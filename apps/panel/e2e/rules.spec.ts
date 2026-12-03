@@ -732,6 +732,45 @@ for (const {lang, dir} of LANGS) {
       expect(saved.rules.every((r) => r.folder === undefined)).toBe(true);
     });
 
+    test("PR-09b: a folder made for a refused file is taken away when the dialog is cancelled, and kept when the answer may have been lost", async ({page, context, baseURL, guard}) => {
+      guard.allowConsole(/status of (422|500)/);
+      const mock = await openProfiles(context, baseURL, {rules: 20});
+      const bad = {name: "bad-list.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({format: "ctrlz-rules", version: 1, rules: [{pattern: "not a name", action: "block"}]}))};
+      const folderNamed = (name: string) => (mock.screens.folders.get(PROFILE.home) ?? []).find((f) => f.name === name);
+      const deletes = () => mock.calls.filter((c) => c.method === "DELETE" && c.path.startsWith(`/profiles/${PROFILE.home}/folders/`));
+      const uploads = () => mock.calls.filter((c) => c.method === "POST" && c.path.endsWith(":upload"));
+      const openNew = async () => {
+        await page.goto(home(lang));
+        await page.getByRole("button", {name: R(lang, "list.moreAria", {name: "Home"})}).click();
+        await page.getByRole("menuitem", {name: R(lang, "list.menuUpload")}).click();
+        const dialog = dialogOf(page, lang, R(lang, "upload.titleNew"));
+        await expect(dialog).toBeVisible();
+        await dialog.locator("input[type=file]").setInputFiles(bad);
+        return dialog;
+      };
+
+      // The server refuses the file (422): nothing was written, so Cancel takes the empty folder away.
+      let dialog = await openNew();
+      await dialog.getByRole("button", {name: R(lang, "upload.do"), exact: true}).click();
+      await expect(dialog.getByRole("list", {name: R(lang, "upload.problems")})).toContainText("/rules/0/pattern");
+      expect(folderNamed("bad-list")).toBeDefined();
+      await dialog.getByRole("button", {name: COMMON[lang].cancel}).click();
+      await expect(dialog).toBeHidden();
+      await expect.poll(() => folderNamed("bad-list")).toBeUndefined();
+      expect(deletes()).toHaveLength(1);
+
+      // The answer is a 500: the rules may have been written, so the folder stays.
+      mock.on("POST /profiles/{id}/folders/{folder_id}:upload", {status: 500, body: errorBody("internal")});
+      dialog = await openNew();
+      await dialog.getByRole("button", {name: R(lang, "upload.do"), exact: true}).click();
+      await expect.poll(() => uploads().length).toBeGreaterThan(1);
+      await expect(dialog.getByRole("button", {name: R(lang, "upload.do"), exact: true})).toBeEnabled();
+      await dialog.getByRole("button", {name: COMMON[lang].cancel}).click();
+      await expect(dialog).toBeHidden();
+      expect(folderNamed("bad-list")).toBeDefined();
+      expect(deletes()).toHaveLength(1);
+    });
+
     test("T-195: a file that is not a rules file is refused with the place that is wrong, and a large one is a job", async ({page, context, baseURL, guard}) => {
       guard.allowConsole(/status of 422/);
       const mock = await openProfiles(context, baseURL, {rules: 20});
