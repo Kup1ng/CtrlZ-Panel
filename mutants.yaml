@@ -11044,41 +11044,35 @@ mutants:
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestDefinerWriteLintCanFail]
-  - id: lock-order-ip-claim-take-displaces-in-plan-order
+  - id: lock-order-ip-claim-admin-add-releases-in-plan-order
     rule: lock-order
     finding: db-r17-13
     docker: true
-    why: The displacement UPDATE of ip_claim_take is a plain predicate again (as it was, excused by the function's name), so two takers that displace overlapping claims of other tenants can lock them in opposite orders once a row turns up after the PERFORM.
+    why: The release of the Endpoint's own addresses inside the range that ip_claim_admin_add absorbs is a plain predicate again, so two callers (or a press and a range) that release overlapping rows can lock them in opposite orders. (ip_claim_take, which this entry first named, was dropped by 0107, so it moved to the function that now holds the same statement.)
     edits:
-      - file: migrations/postgres/0075_p3_endpoints.sql
+      - file: migrations/postgres/0107_d82_three_addresses_and_link_claims.sql
         old: |-
-          WHERE o.id = ANY (ARRAY(SELECT x.id FROM ctrlz.ip_claims x
+          WHERE c.id = ANY (ARRAY(SELECT x.id FROM ctrlz.ip_claims x
+                  WHERE x.tenant_id = v_tenant AND x.endpoint_id = p_endpoint_id AND x.state = 'active' AND x.cidr <<= p_cidr
+                  ORDER BY x.id FOR NO KEY UPDATE));
         new: |-
-          WHERE o.id IN (SELECT x.id FROM ctrlz.ip_claims x
-      - file: migrations/postgres/0075_p3_endpoints.sql
-        old: |-
-          ORDER BY x.id FOR NO KEY UPDATE))
-                  AND o.state IN
-        new: |-
-          )
-                  AND o.state IN
+          WHERE c.tenant_id = v_tenant AND c.endpoint_id = p_endpoint_id AND c.state = 'active' AND c.cidr <<= p_cidr;
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestDefinerWritesLockInKeyOrder]
-  - id: lock-order-ip-claim-take-counts-attempts-in-plan-order
+  - id: lock-order-ip-claim-sweep-deletes-history-in-plan-order
     rule: lock-order
     finding: db-r17-13
     docker: true
-    why: The attempt count of the udp challenges in ip_claim_take is an UPDATE over an array of ids again, which locks the rows in plan order and not in key order.
+    why: The delete of old released rows in ip_claim_sweep is a plain predicate again, so two runs of the sweep (or a sweep and a press) meet those rows in the order of their plans and not in key order. (Moved from ip_claim_take, which 0107 dropped.)
     edits:
-      - file: migrations/postgres/0075_p3_endpoints.sql
+      - file: migrations/postgres/0107_d82_three_addresses_and_link_claims.sql
         old: |-
-          WHERE ch.id = ANY (ARRAY(SELECT x.id FROM ctrlz.ip_proof_challenges x
-                                         WHERE x.tenant_id = v_tenant AND x.id = ANY (v_udp_ids)
-                                         ORDER BY x.id FOR NO KEY UPDATE))
-                  AND ch.tenant_id = v_tenant;
+          WHERE c.id = ANY (ARRAY(SELECT d.id FROM ctrlz.ip_claims d
+                  WHERE d.state = 'released' AND d.updated_at < v_cutoff - interval '30 days'
+                  ORDER BY d.id LIMIT p_max_rows FOR NO KEY UPDATE));
         new: |-
-          WHERE ch.tenant_id = v_tenant AND ch.id = ANY (v_udp_ids);
+          WHERE c.state = 'released' AND c.updated_at < v_cutoff - interval '30 days';
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestDefinerWritesLockInKeyOrder]
@@ -11286,18 +11280,17 @@ mutants:
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestDefinerWriteLintCanFail]
-  - id: lock-order-the-victims-outbox-insert-is-in-hash-order
+  - id: lock-order-the-sweeps-outbox-insert-is-in-key-order
     rule: lock-order
     finding: db-r17-17
     docker: true
-    why: ip_claim_take inserts its policy_outbox rows in the order of a DISTINCT again.
+    why: ip_claim_sweep inserts its policy_outbox rows in the order of a DISTINCT again, so two sweeps that release addresses of the same tenants can wait for each other's uncommitted rows. (Moved from ip_claim_take, which 0107 dropped.)
     edits:
-      - file: migrations/postgres/0075_p3_endpoints.sql
+      - file: migrations/postgres/0107_d82_three_addresses_and_link_claims.sql
         old: |-
-          ORDER BY t.id
-              ON CONFLICT DO NOTHING;
+          FROM (SELECT DISTINCT r.tenant_id FROM rel r) d ORDER BY d.tenant_id
         new: |-
-          ON CONFLICT DO NOTHING;
+          FROM (SELECT DISTINCT r.tenant_id FROM rel r) d
     must_fail:
       - pkg: ./internal/store/catalogtest
         tests: [TestDefinerWritesLockInKeyOrder]
