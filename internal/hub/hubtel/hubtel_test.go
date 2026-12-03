@@ -1058,20 +1058,36 @@ func TestACoverageCheckNeedsEveryPairNodeOpenAFlushDoneAndNoDroppedMore(t *testi
 	testwait.Receive(t, d2, 5*time.Second, "stream two ends")
 }
 
+// spoolRaises empties the writer's queue and counts the node_spool_dropping raises in it. The first Heartbeat of a node also queues one
+// ending for each P4b kind (p4b_test.go counts those), so the length of the queue is not the count of spool alerts.
+func spoolRaises(w *world) int {
+	n := 0
+	for {
+		select {
+		case a := <-w.tel.alerts:
+			if !a.resolve && a.kind == store.HubAlertNodeSpoolDropping {
+				n++
+			}
+		default:
+			return n
+		}
+	}
+}
+
 func TestASpoolThatDropsRowsRaisesItsAlertOnEachRiseAndTheHeartbeatKeepsTheNumbers(t *testing.T) {
 	w := newWorld(t)
 	h := hb(w, func(h *hubv1.Heartbeat) { h.SpoolBytes, h.SpoolDroppedRows = 4096, 0 })
 	w.tel.Offer(id(1), &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: h}})
-	if len(w.tel.alerts) != 0 {
+	if spoolRaises(w) != 0 {
 		t.Fatal("an alert for a spool that has dropped nothing")
 	}
 	h2 := hb(w, func(h *hubv1.Heartbeat) { h.SpoolBytes, h.SpoolDroppedRows = 8192, 50 })
 	w.tel.Offer(id(1), &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: h2}})
-	if len(w.tel.alerts) != 1 {
-		t.Fatalf("%d alerts queued for 50 dropped rows", len(w.tel.alerts))
+	if n := spoolRaises(w); n != 1 {
+		t.Fatalf("%d alerts queued for 50 dropped rows", n)
 	}
 	w.tel.Offer(id(1), &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: h2}})
-	if len(w.tel.alerts) != 1 {
+	if spoolRaises(w) != 0 {
 		t.Fatal("the same number twice raised twice")
 	}
 	in, err := beatOf(h2)
@@ -1086,12 +1102,12 @@ func TestTheFirstHeartbeatAfterAHubStartRaisesNoSpoolAlertForAnOldCount(t *testi
 	w := newWorld(t)
 	old := hb(w, func(h *hubv1.Heartbeat) { h.SpoolBytes, h.SpoolDroppedRows = 4096, 5000 })
 	w.tel.Offer(id(1), &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: old}})
-	if len(w.tel.alerts) != 0 {
-		t.Fatalf("%d alerts for a count the node had before this hub started", len(w.tel.alerts))
+	if n := spoolRaises(w); n != 0 {
+		t.Fatalf("%d alerts for a count the node had before this hub started", n)
 	}
 	more := hb(w, func(h *hubv1.Heartbeat) { h.SpoolBytes, h.SpoolDroppedRows = 4096, 5001 })
 	w.tel.Offer(id(1), &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: more}})
-	if len(w.tel.alerts) != 1 {
-		t.Fatalf("%d alerts for a rise after the baseline", len(w.tel.alerts))
+	if n := spoolRaises(w); n != 1 {
+		t.Fatalf("%d alerts for a rise after the baseline", n)
 	}
 }
