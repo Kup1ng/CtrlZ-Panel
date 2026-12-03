@@ -807,8 +807,8 @@ func TestAFreshHubSendsAboveTheVersionStoredForTheNodeWhateverItsClockSays(t *te
 	if cfg.Version <= stored {
 		t.Fatalf("NodeConfig version %d is not above the stored %d", cfg.Version, stored)
 	}
-	if got := w.st.recorded(); len(got) != 1 || got[0] != cfg.Version {
-		t.Fatalf("recorded %v for a NodeConfig of version %d", got, cfg.Version)
+	if got := w.st.recorded(); len(got) != 1 || got[0] != cfg.Version+hubctl.ConfigReserve {
+		t.Fatalf("recorded %v for a NodeConfig of version %d (the record is the version plus the reserve)", got, cfg.Version)
 	}
 	n.cancel()
 	<-done
@@ -823,21 +823,20 @@ func TestNoNodeConfigIsSentWhenItsVersionCannotBeRecorded(t *testing.T) {
 	w.active(n)
 	done := w.open(n)
 	n.in <- heartbeat(0)
-	deadline := time.After(300 * time.Millisecond)
-	tried := false
-	for !tried {
-		select {
-		case m := <-n.out:
-			if m.GetNodeConfig() != nil {
-				t.Fatal("a NodeConfig was sent though its version was not recorded")
-			}
-		case <-deadline:
-			w.st.mu.Lock()
-			tried = w.st.sentCalls > 1
-			w.st.mu.Unlock()
-			if !tried {
-				t.Fatal("the hub did not try again")
-			}
+	// Two calls mean the first failed and the hub came back to the same config on a later pass.
+	testwait.Until(t, wait, "the hub to try the refused write a second time", func() bool {
+		w.st.mu.Lock()
+		defer w.st.mu.Unlock()
+		return w.st.sentCalls > 1
+	})
+	// Whatever the hub queued meanwhile (ServerTime, HeadNotice) is read now; a NodeConfig among it fails the test.
+	for {
+		m, ok := testwait.TryReceive(n.out, 20*time.Millisecond)
+		if !ok {
+			break
+		}
+		if m.GetNodeConfig() != nil {
+			t.Fatal("a NodeConfig was sent though its version was not recorded")
 		}
 	}
 	w.st.setSentErr(nil)
@@ -845,9 +844,79 @@ func TestNoNodeConfigIsSentWhenItsVersionCannotBeRecorded(t *testing.T) {
 	for cfg == nil {
 		cfg = next(t, n).GetNodeConfig()
 	}
-	if got := w.st.recorded(); len(got) != 1 || got[0] != cfg.Version {
-		t.Fatalf("recorded %v for a NodeConfig of version %d", got, cfg.Version)
+	if got := w.st.recorded(); len(got) != 1 || got[0] != cfg.Version+hubctl.ConfigReserve {
+		t.Fatalf("recorded %v for a NodeConfig of version %d (the record is the version plus the reserve)", got, cfg.Version)
 	}
 	n.cancel()
 	<-done
+}
+
+// A84-r1-2: a node that reopens Control over and over costs the control pool one write for the first NodeConfig and none while the next
+// versions stay under the number the row already holds, and every version is still above the one before it.
+func TestAReopenedStreamWritesNothingWhileTheReserveHolds(t *testing.T) {
+	w := newWorld(t, free{}, nil)
+	n := newNode(t)
+	w.active(n)
+	w.open(n)
+	n.in <- heartbeat(0)
+	var first *hubv1.NodeConfig
+	for first == nil {
+		first = next(t, n).GetNodeConfig()
+	}
+	second := &node{id: n.id, key: n.key, peer: &peer{ctx: n.ctx, in: make(chan *hubv1.NodeMessage, 16), out: make(chan *hubv1.HubMessage, 64), release: make(chan struct{})}}
+	second.peer.ctx, second.peer.cancel = context.WithCancel(n.ctx)
+	w.open(second)
+	second.in <- heartbeat(0)
+	var again *hubv1.NodeConfig
+	for again == nil {
+		again = next(t, second).GetNodeConfig()
+	}
+	if again.Version <= first.Version {
+		t.Fatalf("the reopened stream got version %d, not above %d", again.Version, first.Version)
+	}
+	w.st.mu.Lock()
+	calls := w.st.sentCalls
+	w.st.mu.Unlock()
+	if calls != 1 {
+		t.Fatalf("%d writes for two streams inside the reserve, want 1", calls)
+	}
+	if got := w.st.recorded(); len(got) != 1 || got[0] < again.Version {
+		t.Fatalf("recorded %v, below the version %d that was sent", got, again.Version)
+	}
+}
+
+// A84-r1-3: what a node reports does not lift the next version above what the hub knows it sent, nor, with nothing known, past a year
+// ahead of the clock, so no report can park the row's record where no later config fits.
+func TestAReportedVersionCannotLiftTheNextOneOutOfRange(t *testing.T) {
+	const lie = uint64(math.MaxInt64 - 2)
+	for _, c := range []struct {
+		name   string
+		stored uint64
+		limit  func() uint64
+	}{
+		{"floor known", 2_000_000_000_000, func() uint64 { return 2_000_000_000_001 }},
+		{"no floor", 0, func() uint64 { return uint64(time.Now().Add(367 * 24 * time.Hour).UnixMilli()) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newWorld(t, free{}, nil)
+			n := newNode(t)
+			w.active(n)
+			w.st.mu.Lock()
+			r := w.st.reads[n.id]
+			r.ConfigSent = c.stored
+			w.st.reads[n.id] = r
+			w.st.mu.Unlock()
+			done := w.open(n)
+			n.in <- heartbeat(lie)
+			var cfg *hubv1.NodeConfig
+			for cfg == nil {
+				cfg = next(t, n).GetNodeConfig()
+			}
+			if cfg.Version > c.limit() {
+				t.Fatalf("a reported %d lifted the version to %d, above %d", lie, cfg.Version, c.limit())
+			}
+			n.cancel()
+			<-done
+		})
+	}
 }

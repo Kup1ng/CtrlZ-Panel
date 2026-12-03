@@ -274,7 +274,7 @@ func TestHubConfigSentOnlyRisesAndTheHeartbeatWriteKeepsIt(t *testing.T) {
 	hub := f.hubStore(t)
 	node, other := uuid.New(), uuid.New()
 	for i, id := range []uuid.UUID{node, other} {
-		if err := f.db.Exec(f.ctx, `INSERT INTO ctrlz.nodes (id, slot, name, status, spki_sha256) VALUES ($1, $2, 'n', 'active', $3)`, id, 3+i, make([]byte, 32)); err != nil {
+		if err := f.db.Exec(f.ctx, `INSERT INTO ctrlz.nodes (id, slot, name, status, spki_sha256) VALUES ($1, $2, 'n', 'active', $3)`, id, 3+i, append(make([]byte, 31), byte(i+1))); err != nil {
 			t.Fatal(err)
 		}
 	}

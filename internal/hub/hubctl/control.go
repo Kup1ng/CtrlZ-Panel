@@ -138,6 +138,8 @@ type Server struct {
 	lines    *streamLog
 	gate     map[uuid.UUID]*gated
 	sentVer  map[uuid.UUID]uint64
+	// sentCeil is, per node, the highest version number known to be stored already in the node's row (reserved ahead, see sendConfig).
+	sentCeil map[uuid.UUID]uint64
 
 	invalid, faults atomic.Uint64
 }
@@ -160,7 +162,7 @@ func New(cfg Config) *Server {
 	if cfg.QueueBytes <= 0 {
 		cfg.QueueBytes = QueueBytes
 	}
-	return &Server{cfg: cfg, lines: newStreamLog(cfg.Log, cfg.Now), sessions: make(map[uuid.UUID]*session), gate: make(map[uuid.UUID]*gated), sentVer: make(map[uuid.UUID]uint64)}
+	return &Server{cfg: cfg, lines: newStreamLog(cfg.Log, cfg.Now), sessions: make(map[uuid.UUID]*session), gate: make(map[uuid.UUID]*gated), sentVer: make(map[uuid.UUID]uint64), sentCeil: make(map[uuid.UUID]uint64)}
 }
 
 // Streams is the number of open Control streams.
@@ -665,6 +667,16 @@ func (ss *session) configPass(ctx context.Context, now time.Time) {
 	}
 }
 
+// ConfigReserve is how far above a version the hub records the node's config_version_sent. A stream that reopens fast then costs no
+// write while its next version stays under what the row already holds: the stored value is only ever at or above a version sent, which
+// is all the floor needs, and the writes per node are bounded by one per ConfigReserve however often it reconnects.
+const ConfigReserve = 10_000 // ms of version numbers, the unit of NextVersion's clock floor
+
+// maxReportedAhead bounds how far above the hub's clock a reported node_config_version may lift the next version when the hub knows of
+// no send to the node (a fresh row, or a hub that never recorded one). The report is the node's own word: unbounded, it could push the
+// number to the top of int64, where no later config could be recorded.
+const maxReportedAhead = 366 * 24 * time.Hour
+
 // sendConfig picks the version of a new NodeConfig, records it, and only then queues the message (4.4 L1). The floor is the highest of
 // what this hub sent in its run (sentVer) and what the node's row says was ever sent (stored): the version the node reports is the one
 // dns runs on, which trails what the node applied while a dns restart is owed, so after a hub restart with a stepped-back clock the
@@ -675,13 +687,32 @@ func (ss *session) sendConfig(ctx context.Context, cfgMsg *hubv1.NodeConfig, h [
 	// The version is reserved in memory before the write, so one number never goes to two streams of a node; a failed write leaves a
 	// gap in the numbers, which nothing minds.
 	s.mu.Lock()
-	ver := NextVersion(ss.reported.Load(), max(s.sentVer[ss.node], stored), now)
+	floor := max(s.sentVer[ss.node], stored)
+	// A node never holds a version the hub did not give it, so above a known floor its report adds nothing and is a lie or a restored
+	// backup; with no floor (a node that applied versions before the hub recorded any) it counts up to a year past the clock.
+	reported := ss.reported.Load()
+	if floor > 0 {
+		reported = min(reported, floor)
+	} else {
+		reported = min(reported, uint64(now.Add(maxReportedAhead).UnixMilli()))
+	}
+	ver := NextVersion(reported, floor, now)
 	s.sentVer[ss.node] = ver
+	ceil := s.sentCeil[ss.node]
 	s.mu.Unlock()
-	wctx, cancel := context.WithTimeout(ctx, readTimeout)
-	defer cancel()
-	if err := s.cfg.Store.HubConfigSent(wctx, ss.node, ver); err != nil {
-		return // a database that cannot answer ends no Control stream (SC 12); the next pass tries again
+	if ver > ceil {
+		wctx, cancel := context.WithTimeout(ctx, readTimeout)
+		defer cancel()
+		if err := s.cfg.Store.HubConfigSent(wctx, ss.node, ver+ConfigReserve); err != nil {
+			if s.cfg.Log != nil {
+				// No node id and no version: a stuck node shows as this line repeating, which is all an operator needs.
+				s.cfg.Log.Warn("node config not sent: its version could not be recorded")
+			}
+			return // a database that cannot answer ends no Control stream (SC 12); the next pass tries again
+		}
+		s.mu.Lock()
+		s.sentCeil[ss.node] = max(s.sentCeil[ss.node], ver+ConfigReserve)
+		s.mu.Unlock()
 	}
 	cfgMsg.Version = ver
 	if b, ok := s.cfg.Role.(RoleConfigSender); ok {
