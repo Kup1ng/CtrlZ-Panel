@@ -99,7 +99,10 @@ yocto-queue 1.2.2 sha512-4LCcse/U2MHZ63HAJVE+v71o7yOdIe4cZ70Wpf8D/IyjDKYQLV5GD46
 fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$1" "$2"; }
 integrity() { printf 'sha512-%s' "$(openssl dgst -sha512 -binary "$1" | base64 -w0)"; }
 # The three phases that run as the web user, each through the one sudo rule that lock leaves.
-as_web() { sudo -n -u "$web_user" /bin/sh "$opt/web.sh" as-web "$1"; }
+# sudo starts from an empty environment (env -i): the first run (47433825448) showed that what sudo passes on is not what the
+# design assumed, and a value sudo hands over stays readable in /proc/<pid>/environ of the as-web shell even after
+# as_web_env unsets it. The token of the heroui phase goes on stdin, which env -i leaves alone.
+as_web() { env -i /usr/bin/sudo -n -u "$web_user" /bin/sh "$opt/web.sh" as-web "$1"; }
 locked() { [ -f "$opt/web.sh" ] && id -u "$web_user" >/dev/null 2>&1 || fail "$1: the lock step did not run (no $opt/web.sh or no user $web_user)"; }
 
 # ---- plan ------------------------------------------------------------------------------------------------------------
@@ -186,7 +189,7 @@ web_lock() {
   runner_user=$(id -un)
   runner_home=$(getent passwd "$runner_user" | cut -d: -f6)
   [ -d "$here/.github/ci" ] || fail "lock: no checkout at $here"
-  sudo -n env SRC="$here" RUNNER_USER="$runner_user" RUNNER_HOME="$runner_home" OPT="$opt" WEB_USER="$web_user" WEB_HOME="$web_home" sh -eu -s <<'ROOT'
+  sudo -n env PATH=/usr/sbin:/usr/bin:/sbin:/bin SRC="$here" RUNNER_USER="$runner_user" RUNNER_HOME="$runner_home" OPT="$opt" WEB_USER="$web_user" WEB_HOME="$web_home" sh -eu -s <<'ROOT'
 sysctl -q -w kernel.yama.ptrace_scope=3
 sysctl -q -w 'kernel.core_pattern=|/bin/false'
 sysctl -q -w fs.suid_dumpable=0
@@ -195,6 +198,13 @@ rm -f /var/run/docker.sock /run/docker.sock
 useradd --system --create-home --home-dir "$WEB_HOME" --shell /usr/sbin/nologin --user-group "$WEB_USER"
 chmod 0700 "$WEB_HOME"
 install -d -o root -g root -m 0755 "$OPT"
+# /opt on the runner image is writable by every user (run 47441618605: heroui refused it), so the web user could plant a
+# node_modules or package.json there, above the pinned closure, during deps. It goes back to root's alone before any tree
+# code runs; nothing of this job creates anything directly in /opt after this.
+parent=$(dirname "$OPT")
+chown root:root "$parent"
+chmod 0755 "$parent"
+setfacl -b "$parent" 2>/dev/null || true
 install -o root -g root -m 0644 "$SRC/.github/ci/web.sh" "$OPT/web.sh"
 install -d -o "$RUNNER_USER" -g "$(id -gn "$RUNNER_USER")" -m 0755 "$OPT/tool"
 # Where heroui builds the pinned closure: the web user's own folder, but under root-owned ones (/opt/ctrlz-web, /opt, /),
@@ -215,10 +225,14 @@ visudo -cqf /etc/sudoers.d/ctrlz.web
 mv /etc/sudoers.d/ctrlz.web /etc/sudoers.d/ctrlzweb
 ROOT
   [ "$(cat /proc/sys/kernel/yama/ptrace_scope)" = 3 ] || fail "lock: ptrace_scope is not 3"
+  [ "$(stat -c '%U:%G %a' "$(dirname "$opt")")" = "root:root 755" ] || fail "lock: $(dirname "$opt") is not root:root 755"
   [ "$(cat /proc/sys/kernel/core_pattern)" = '|/bin/false' ] || fail "lock: core_pattern is not |/bin/false"
   [ "$(cat /proc/sys/fs/suid_dumpable)" = 0 ] || fail "lock: suid_dumpable is not 0"
   if sudo -n true 2>/dev/null; then fail "lock: sudo to root still works without a password"; fi
   rules=$(sudo -n -l 2>/dev/null) || fail "lock: sudo -n -l does not list the one rule of the web user"
+  # What sudo does with the environment, for the record (the Defaults of the runner image, no value of its environment):
+  # pam_env may still add /etc/environment to a session, which as_web_env drops.
+  printf '%s\n' "$rules" | sed -n '/^Matching Defaults entries/,/^$/p' | sed '/^$/d; s/^/web lock: sudo /'
   if printf '%s\n' "$rules" | grep -q '!authenticate'; then fail "lock: a sudo Defaults drops the password check (!authenticate)"; fi
   printf '%s\n' "$rules" | grep -q "^[[:space:]]*($web_user) NOPASSWD: /bin/sh $opt/web.sh as-web deps" || fail "lock: the rule of the web user is not in place"
   other=$(printf '%s\n' "$rules" | grep NOPASSWD | grep -v "^[[:space:]]*($web_user) NOPASSWD: " || true)
@@ -268,17 +282,21 @@ web_deps() {
   as_web deps
 }
 
-# The environment of every as-web phase: sudo has reset it, so each name the tree's scripts read is set here.
+# The environment of every as-web phase: as_web starts sudo with env -i, so only what sudo and PAM add is here (pam_env may
+# load /etc/environment); every such name is dropped, and each name the tree's scripts read is set here.
 as_web_env() {
   [ "$(id -un)" = "$web_user" ] || fail "as-web runs as $web_user only, through the sudo rule of lock"
   if sudo -n true 2>/dev/null; then fail "as-web: $web_user can use sudo"; fi
-  # sudo's env_reset is not to be relied on: on the first run (47433825448) pnpm read XDG_CONFIG_HOME of the runner's user
-  # here, so the runner image keeps names through sudo. Every exported name is dropped before the few below are set, so
-  # nothing of the runner's environment (paths, GITHUB_*, ACTIONS_*, RUNNER_*, any credential) reaches the tree's code. The
-  # script's own variables are not exported, so env does not list them.
+  # On the first run (47433825448) pnpm read XDG_CONFIG_HOME of the runner's user here. Every exported name is dropped before
+  # the few below are set, and a name that survives fails the phase, so nothing that sudo or PAM added (paths, GITHUB_*,
+  # ACTIONS_*, RUNNER_*, any credential) reaches the tree's code. The names, never the values, are printed once.
+  dropped=$(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -v -x -E 'PWD|OLDPWD|SHLVL' | tr '\n' ' ') || true
+  echo "web as-web: dropping the names $dropped"
   for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     case "$v" in PWD|OLDPWD|SHLVL) ;; *) unset "$v" 2>/dev/null || true ;; esac
   done
+  left=$(/usr/bin/env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -v -x -E 'PWD|OLDPWD|SHLVL' | tr '\n' ' ') || true
+  [ -z "$left" ] || fail "as-web: names survived the drop: $left"
   PATH="$opt/tool/bin:/usr/local/bin:/usr/bin:/bin"
   HOME="$web_home"
   XDG_CONFIG_HOME="$web_home/.config"
