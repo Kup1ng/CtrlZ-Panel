@@ -91,3 +91,34 @@ func TestARuleOfAnotherTenantIsNotFound(t *testing.T) {
 		t.Errorf("the tenant's own rule: %v", err)
 	}
 }
+
+// C12-r5 red-1: a search of blanks is no search. The schema of `q` accepts "   " as it accepts "", so the handler answers it like
+// the empty one (the whole list) and not 400; a text that is not in the form of the name stays 400.
+func TestABlankSearchIsNoSearch(t *testing.T) {
+	base := LogQuery{From: testNow.Add(-time.Hour), To: testNow, Limit: 25}
+	for _, raw := range []string{"", " ", "   ", "\t \n"} {
+		f := base
+		f.Q = raw
+		if err := f.validate(true); err != nil {
+			t.Errorf("q=%q: %v", raw, err)
+		}
+		b := newQB(uuid.New(), Access{})
+		b.logWhere(f, nil)
+		if strings.Contains(b.stmt().sql, "qname_norm") {
+			t.Errorf("q=%q filters on the name: %s", raw, b.stmt().sql)
+		}
+	}
+	for _, raw := range []string{"a b", " a b ", "\u00e9"} {
+		f := base
+		f.Q = raw
+		if err := f.validate(true); err == nil {
+			t.Errorf("q=%q is accepted", raw)
+		}
+	}
+	f := base
+	f.Q = " shop "
+	// Surrounding blanks of a real search are the caller's: the text is judged as sent, and a blank inside is not a name.
+	if err := f.validate(true); err == nil {
+		t.Errorf("a search with blanks around the name is accepted")
+	}
+}

@@ -51,6 +51,10 @@ func rcodeCond(name string) (string, bool) {
 	return "", false
 }
 
+// hasSearch says whether the query searches at all. A text of blanks is no search, like the empty one (the schema of `q` accepts
+// both, and a value the document lets through must be answered and not refused: the boundary fuzz sends "   " to every string).
+func (q LogQuery) hasSearch() bool { return strings.TrimSpace(q.Q) != "" }
+
 // validate judges the grammar of the query; the resolved client hashes are the caller's.
 func (q LogQuery) validate(rangeRequired bool) error {
 	if rangeRequired && (q.From.IsZero() || q.To.IsZero() || !q.To.After(q.From) || q.To.Sub(q.From) > maxRange) {
@@ -77,7 +81,7 @@ func (q LogQuery) validate(rangeRequired bool) error {
 			return ErrBadRequest
 		}
 	}
-	if q.Q != "" {
+	if q.hasSearch() {
 		if _, _, err := searchOf(q.Q); err != nil {
 			return err
 		}
@@ -196,7 +200,7 @@ func (q *qb) logWhere(f LogQuery, clients []clientSel) {
 	if len(f.Locations) > 0 {
 		q.w(" AND location IN " + q.p("Array(UInt16)", f.Locations))
 	}
-	if f.Q != "" {
+	if f.hasSearch() {
 		kind, text, _ := searchOf(f.Q) // judged by validate
 		switch kind {
 		case searchExact:
