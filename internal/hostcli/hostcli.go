@@ -1,0 +1,175 @@
+// Package hostcli is the command line of the panel host tool, `ctrlz-host` (installed as /usr/local/sbin/ctrlz, p6-ops 9.7).
+// This is its skeleton: the dispatch, the checks and the lock every command shares, and the two commands of package O4,
+// `keys` and `root install`. The other commands of 9.7 are rows of the table below that answer "not built yet" and name the
+// package that builds them, so a package adds a row and a file and changes nothing here.
+//
+// Every command that changes the host runs as root on Ubuntu 24.04 (hostcheck), takes /run/ctrlz-host.lock (hostlock) and
+// prints no secret: it prints key ids, which are public. Output goes to the terminal; run from a unit, the journal has it.
+package hostcli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
+)
+
+// Exit codes. The first four checks of hostcheck use 20 to 23.
+const (
+	ExitOK        = 0
+	ExitFailed    = 1
+	ExitUsage     = 2
+	ExitNotBuilt  = 3
+	ExitPartial   = 4  // done on disk, the services were not restarted
+	ExitRestore   = 30 // a restore is open (restore_open)
+	ExitLockBusy  = 31
+	ExitNoConfirm = 32
+)
+
+// Default places on the panel host (p6-ops 3.3).
+const (
+	DefaultSecretsDir = "/srv/ctrlz/secrets"
+	DefaultTrustDir   = "/etc/ctrlz/trust"
+)
+
+// ErrNotBuilt is what a seam answers until the package that owns it is built.
+var ErrNotBuilt = errors.New("not built yet")
+
+// Env is what a run reads from outside, replaced in tests.
+type Env struct {
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+	Now            func() time.Time
+	Rand           io.Reader
+	// Facts reads the host; hostcheck.Local by default.
+	Facts func() hostcheck.Facts
+
+	SecretsDir  string
+	TrustDir    string
+	LockPath    string
+	RestorePath string
+	LockWait    time.Duration
+
+	// Recreate restarts the services that read the trust directory (hub, worker, admin) so they load the new root. It is a seam:
+	// the compose runner belongs to O10 (hostops), which gives it here; until then it is nil and `root install` says it did the
+	// part on disk and ends with ExitPartial.
+	Recreate func(ctx context.Context, services []string) error
+
+	// AllowLab lets a root with the lab keys be installed: a lab build only.
+	AllowLab bool
+}
+
+func (e Env) withDefaults() Env {
+	if e.Stdin == nil {
+		e.Stdin = os.Stdin
+	}
+	if e.Stdout == nil {
+		e.Stdout = os.Stdout
+	}
+	if e.Stderr == nil {
+		e.Stderr = os.Stderr
+	}
+	if e.Now == nil {
+		e.Now = appclock.Now
+	}
+	if e.Facts == nil {
+		e.Facts = hostcheck.Local
+	}
+	if e.SecretsDir == "" {
+		e.SecretsDir = DefaultSecretsDir
+	}
+	if e.TrustDir == "" {
+		e.TrustDir = DefaultTrustDir
+	}
+	if e.LockPath == "" {
+		e.LockPath = hostlock.DefaultPath
+	}
+	if e.RestorePath == "" {
+		e.RestorePath = hostlock.DefaultRestorePath
+	}
+	if e.LockWait == 0 {
+		e.LockWait = hostlock.TypedWait
+	}
+	e.AllowLab = e.AllowLab || trust.Lab
+	return e
+}
+
+// handler runs one command. It returns an exit status.
+type handler func(ctx context.Context, env Env, args []string) int
+
+// commands is the table of 9.7. A command that is not built has a handler that says whose it is.
+func commands() map[string]handler {
+	return map[string]handler{
+		"keys": runKeys,
+		"root": runRoot,
+		// O10 (host tool and install): install, install --check, install --restore, bundle, os, firewall, doctor, status.
+		"install":  notBuilt("install", "O10"),
+		"bundle":   notBuilt("bundle", "O10"),
+		"os":       notBuilt("os", "O10"),
+		"firewall": notBuilt("firewall", "O10"),
+		"doctor":   notBuilt("doctor", "O10"),
+		"status":   notBuilt("status", "O10"),
+	}
+}
+
+func notBuilt(name, pkg string) handler {
+	return func(_ context.Context, env Env, _ []string) int {
+		fmt.Fprintf(env.Stderr, "ctrlz-host %s: %v (package %s of P6)\n", name, ErrNotBuilt, pkg)
+		return ExitNotBuilt
+	}
+}
+
+// Run runs one command of the host tool and returns the exit status.
+func Run(ctx context.Context, args []string, env Env) int {
+	env = env.withDefaults()
+	if len(args) == 0 {
+		return usage(env)
+	}
+	h, ok := commands()[args[0]]
+	if !ok {
+		return usage(env)
+	}
+	return h(ctx, env, args[1:])
+}
+
+func usage(env Env) int {
+	fmt.Fprintln(env.Stderr, "usage: ctrlz-host keys --out DIR | keys --new catalog [--out DIR]")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host root install [--yes] FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host install | bundle | os | firewall | doctor | status   (not built yet)")
+	return ExitUsage
+}
+
+// guarded runs body as a command that changes the host: the four first refusals, then the lock, and, when needRestoreClosed
+// is set, the restore check (a command that starts services must not run over a half-restored database, p6-ops 9.7).
+func guarded(ctx context.Context, env Env, name string, needRestoreClosed bool, body func() int) int {
+	if r := hostcheck.Basic(env.Facts()); r != nil {
+		fmt.Fprintf(env.Stderr, "ctrlz-host %s: %s\n", name, r.Reason)
+		return r.Code
+	}
+	lock, err := hostlock.Acquire(ctx, env.LockPath, "ctrlz-host "+name, env.LockWait)
+	if err != nil {
+		fmt.Fprintf(env.Stderr, "ctrlz-host %s: %v\n", name, err)
+		// Only a lock another command holds is "busy, try later": a wrapper reads 31 that way. A symlink at the lock path,
+		// an unwritable /run or a cancelled context is a failure, and says so.
+		var held *hostlock.HeldError
+		if errors.As(err, &held) {
+			return ExitLockBusy
+		}
+		return ExitFailed
+	}
+	defer lock.Release()
+	if needRestoreClosed {
+		if err := hostlock.CheckRestore(env.RestorePath); err != nil {
+			fmt.Fprintf(env.Stderr, "ctrlz-host %s: %v\n", name, err)
+			return ExitRestore
+		}
+	}
+	return body()
+}
