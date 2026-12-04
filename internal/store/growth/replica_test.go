@@ -98,6 +98,8 @@ install -o postgres -g postgres -m 644 /tmp/stage-ca.crt ` + tlsDir + `/ca.crt
 install -o postgres -g postgres -m 644 /tmp/stage-server.crt ` + tlsDir + `/server.crt
 install -o postgres -g postgres -m 600 /tmp/stage-server.key ` + tlsDir + `/server.key
 install -d -o postgres -g postgres -m 700 "$PGDATA"
+PGHOST="$PRIMARY_HOST" PGPORT="$PRIMARY_PORT" PGUSER="$PRIMARY_USER" PGPASSWORD="$PRIMARY_PASSWORD" \
+PGSSLMODE=verify-full PGSSLROOTCERT=` + tlsDir + `/ca.crt \
 gosu postgres pg_basebackup -D "$PGDATA" -R -X stream -c fast
 exec gosu postgres postgres -c max_connections=200 -c listen_addresses='*' -c hot_standby=on
 `
@@ -108,9 +110,12 @@ exec gosu postgres postgres -c max_connections=200 -c listen_addresses='*' -c ho
 		ContainerRequest: testcontainers.ContainerRequest{
 			Image:      testpg.DefaultImage(),
 			Entrypoint: []string{"bash", "-c", script},
+			// Not PGHOST or PGPORT in the container's environment: the postmaster reads PGPORT too, so the standby would
+			// listen on the primary's port instead of 5432 and the published port would answer with a reset. The libpq
+			// variables are set for pg_basebackup alone, in the script.
 			Env: map[string]string{
-				"PGHOST": "host.docker.internal", "PGPORT": fmt.Sprint(primaryPort), "PGUSER": replUser, "PGPASSWORD": replPW,
-				"PGSSLMODE": "verify-full", "PGSSLROOTCERT": tlsDir + "/ca.crt",
+				"PRIMARY_HOST": "host.docker.internal", "PRIMARY_PORT": fmt.Sprint(primaryPort),
+				"PRIMARY_USER": replUser, "PRIMARY_PASSWORD": replPW,
 			},
 			Files: []testcontainers.ContainerFile{
 				file("stage-ca.crt", ca.CertPEM), file("stage-server.crt", ca.ServerPEM), file("stage-server.key", ca.KeyPEM),
