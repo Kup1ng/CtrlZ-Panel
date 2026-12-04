@@ -259,7 +259,7 @@ func TestCleanupTenantCapHoldsOnTheRetryOfATenantThatFailed(t *testing.T) {
 	}
 	for i, ep := range eps {
 		r.env.Exec(t, `INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, last_seen_at)
-			SELECT $1, $2, 'c' || $3::int || '_' || g, now() - interval '40 days' FROM generate_series(1, 450) g`, a.Tenant, ep, i)
+			SELECT $1, $2, 'c' || $3::int || '-' || g, now() - interval '40 days' FROM generate_series(1, 450) g`, a.Tenant, ep, i)
 		r.addAddress(a.Tenant, ep, fmt.Sprintf("203.0.113.%d/32", i+1), "secure_dns", false, 40)
 	}
 	clients := func() int { return r.count(`SELECT count(*) FROM ctrlz.clients WHERE tenant_id = $1`, a.Tenant) }
