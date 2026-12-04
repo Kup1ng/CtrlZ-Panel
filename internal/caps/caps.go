@@ -190,6 +190,8 @@ func Entries() []Entry {
 		{Name: "profile.unlock", Kind: Ending, Wins: []string{"Tx.ProfileUnlock"}},
 		{Name: "batch_job.claim", Kind: Ending, Wins: []string{"Tx.JobClaim"}},
 		{Name: "batch_job.finish", Kind: Ending, Wins: []string{"Tx.JobFinish", "Tx.JobFail"}},
+		{Name: "preview.claim", Kind: Ending, Wins: []string{"Tx.PreviewClaim"}},
+		{Name: "preview.end", Kind: Ending, Wins: []string{"Tx.PreviewFinish", "Tx.PreviewEnd"}},
 		{Name: "idempotency.key", Kind: SingleUse, Wins: []string{"Tx.IdempotencyBegin"}},
 
 		// P3, the Endpoint write path (docs/specs/p3-endpoints.md 3.5, 3.6). max_endpoints is decided by the statement that adds all
@@ -238,6 +240,11 @@ func Bounds() []Bound {
 		{"MaxOTPUnitsFA", "length of one OTP template body in billed units, checked on the value in hand (sms.CheckBodyLength)"},
 		{"MaxOTPUnitsEN", "length of one OTP template body in billed units, checked on the value in hand (sms.CheckBodyLength)"},
 		{"maxInviteHours", "range of one request field"},
+		{"MaxItems", "most changed names one preview result lists, counted in the one worker that builds the result (internal/worker/preview); the result is one row of one job, so nothing is shared that racing actors could spend"},
+		{"MaxItemBytes", "most bytes of JSON the list of one preview result may take, counted in the worker that builds it; nothing shared that racing actors could spend"},
+		{"maxResultBytes", "size of one preview result, checked on the bytes in hand before the row is written, under the 1 MiB CHECK of the table; nothing shared that racing actors could spend"},
+		{"MaxCatalogBytes", "table bytes one preview job holds in memory, summed from the file sizes before any file is read (internal/worker/preview); the worker runs one preview at a time, so no two jobs spend it together"},
+		{"previewWindowMax", "longest window one preview may ask for, a range of one request field (the raw retention may make it shorter)"},
 		{"maxBootstrapRetries", "retry count of a single command-line process"},
 		{"cursorMaxMicro", "range of a decoded cursor value"},
 		{"maxHomeCountries", "length of one request field, written whole under the user's own row"},

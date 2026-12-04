@@ -46,17 +46,21 @@ func scanPreview(r interface{ Scan(...any) error }) (PreviewJob, error) {
 	return j, err
 }
 
-const qPreviewCreate = `INSERT INTO ctrlz.filter_preview_jobs (tenant_id, profile_id, filter_id, from_mode, to_mode, window_days)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`
+// The profile's version is written with the job, not at the claim: a job waits in a queue that is one worker wide for the whole install,
+// and a write the tenant makes while it waits must make the job `cancelled`, not be read into a result labelled with the old state.
+const qPreviewCreate = `INSERT INTO ctrlz.filter_preview_jobs (tenant_id, profile_id, filter_id, from_mode, to_mode, window_days, profile_version)
+VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`
 
 // The outbox row carries the job id only, as the batch jobs' does (P2 3.5): the worker takes the tenant from the row's column.
 const qPreviewOutbox = `INSERT INTO ctrlz.job_outbox (tenant_id, kind, args) VALUES ($1, 'filter_preview', jsonb_build_object('job_id', $2::text))`
 
-// PreviewCreate records a job and the outbox row that makes the worker pick it up, in one transaction. A tenant has one
-// queued or running job (the unique index of 0003): a second is ErrConflict, which the caller answers as 409 job_running.
-func (t Tx) PreviewCreate(profile uuid.UUID, filter, from, to string, windowDays int) (uuid.UUID, error) {
+// PreviewCreate records a job and the outbox row that makes the worker pick it up, in one transaction. profileVersion is the version
+// the caller read before it read the filters that made `from`: a write between the two reads leaves the job with an older version
+// than the state, so it ends `cancelled` and never as a result of a state that was not `from`. A tenant has one queued or running job
+// (the unique index of 0003): a second is ErrConflict, which the caller answers as 409 job_running.
+func (t Tx) PreviewCreate(profile uuid.UUID, filter, from, to string, windowDays int, profileVersion int64) (uuid.UUID, error) {
 	var id uuid.UUID
-	if err := t.tx.QueryRow(t.ctx, qPreviewCreate, t.tenant, profile, filter, from, to, int32(windowDays)).Scan(&id); err != nil {
+	if err := t.tx.QueryRow(t.ctx, qPreviewCreate, t.tenant, profile, filter, from, to, int32(windowDays), profileVersion).Scan(&id); err != nil {
 		return uuid.Nil, sanitize(err)
 	}
 	if _, err := t.tx.Exec(t.ctx, qPreviewOutbox, t.tenant, id.String()); err != nil {
@@ -125,14 +129,15 @@ func (t Tx) PreviewProfileVersion(profile uuid.UUID) (int64, bool, error) {
 	return v, ok, err
 }
 
-// The claim of a job: queued or running (a delivery River repeats claims again) becomes running, and the versions the result is
-// judged against are written in the same statement, so the profile version of the row is the one read when the run began.
+// The claim of a job: queued or running (a delivery River repeats claims again) becomes running, and the catalog version the result
+// is judged against is written in the same statement. The profile's version is the one the job was created with; only a row with none
+// takes the version of the claim.
 const qPreviewClaim = `UPDATE ctrlz.filter_preview_jobs SET status = 'running', catalog_version = $3,
-  profile_version = (SELECT p.version FROM ctrlz.profiles p WHERE p.tenant_id = $1 AND p.id = filter_preview_jobs.profile_id)
+  profile_version = COALESCE(profile_version, (SELECT p.version FROM ctrlz.profiles p WHERE p.tenant_id = $1 AND p.id = filter_preview_jobs.profile_id))
 WHERE tenant_id = $1 AND id = $2 AND status IN ('queued', 'running')
 RETURNING ` + previewColumns
 
-// PreviewClaim marks a job running and records the catalog version it pins and the profile's version now. A job that ended, or
+// PreviewClaim marks a job running and records the catalog version it pins. A job that ended, or
 // is gone (a profile that was deleted takes its jobs with it), is a loss; run the work only on a win.
 func (t Tx) PreviewClaim(id uuid.UUID, catalogVersion uint64) (PreviewJob, Won, error) {
 	j, err := scanPreview(t.tx.QueryRow(t.ctx, qPreviewClaim, t.tenant, id, int64(catalogVersion)))
@@ -218,4 +223,26 @@ func (t Tx) PreviewEndStale(ids []uuid.UUID) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+const qPreviewEndOverdue = `UPDATE ctrlz.filter_preview_jobs SET status = 'failed', error = 'timeout'
+WHERE tenant_id = $1 AND status = 'queued' AND created_at < $2::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM ctrlz.job_outbox o WHERE o.tenant_id = $1 AND o.kind = 'filter_preview' AND o.args ->> 'job_id' = filter_preview_jobs.id::text)`
+
+// PreviewEndOverdue ends the tenant's jobs that have waited in the queue since before the cutoff, `failed` with `timeout`. Previews
+// run one at a time for the whole install, so a queued job stays live in River as long as the queue is long, and the sweep of rows River
+// has lost would never free the tenant's one place. Only a `queued` row qualifies, so a job a worker has started is never cut off here.
+func (t Tx) PreviewEndOverdue(cutoff time.Time) (int64, error) {
+	tag, err := t.tx.Exec(t.ctx, qPreviewEndOverdue, t.tenant, cutoff)
+	return tag.RowsAffected(), sanitize(err)
+}
+
+const qPreviewSourceRule = `SELECT EXISTS (SELECT 1 FROM ctrlz.rules WHERE tenant_id = $1 AND enabled AND match_kind = 'src_cc')`
+
+// PreviewHasSourceRule says whether any profile of the tenant has an enabled rule by source country. The evaluator runs a pair as one
+// stack, so a source rule of the pair's other profile needs the country of each client as much as the previewed profile's own does.
+func (t Tx) PreviewHasSourceRule() (bool, error) {
+	var yes bool
+	err := t.tx.QueryRow(t.ctx, qPreviewSourceRule, t.tenant).Scan(&yes)
+	return yes, sanitize(err)
 }

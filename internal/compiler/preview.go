@@ -127,7 +127,7 @@ func (p *ProfileData) FilterWires(m *store.CompilerMaps) ([]uint32, error) {
 	return out, nil
 }
 
-// SourceGeo says whether the input has an enabled rule that names the source country (`@@` form): only then does the preview ask the
+// SourceGeo says whether the input has an enabled rule that names the source country (the `#CC` form): only then does the preview ask the
 // log for the country of each client.
 func (p *ProfileData) SourceGeo() bool {
 	for i := range p.Rules {

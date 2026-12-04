@@ -75,6 +75,17 @@ type groupAnswer struct {
 	country [2]byte
 }
 
+// The placeholder addresses of the answer a group is judged against are documentation ranges that no table, rule or country holds.
+// They are functions and not variables (no package-level state), and their bytes are written out so no address is taken apart by
+// hand: the one place that turns an address into bytes is the evaluator's own.
+func placeholderV4() netip.Addr { return netip.MustParseAddr("192.0.2.1") }
+func placeholderV6() netip.Addr { return netip.MustParseAddr("2001:db8::1") }
+
+func placeholderV4Data() []byte { return []byte{192, 0, 2, 1} }
+func placeholderV6Data() []byte {
+	return []byte{0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
+}
+
 // Lookup implements policy.Resolver. The qname gets its chain and a placeholder record of the type asked; any other name (the host a
 // Redirect names) gets itself and the same placeholder.
 func (g *groupAnswer) Lookup(_ context.Context, n names.Name, qtype uint16, _ policy.ResolveParams) (*policy.TrueAnswer, error) {
@@ -86,11 +97,9 @@ func (g *groupAnswer) Lookup(_ context.Context, n names.Name, qtype uint16, _ po
 	ans := &policy.TrueAnswer{RCode: policy.RCodeNoError, Chain: chain}
 	switch qtype {
 	case policy.TypeA:
-		a := placeholderV4.As4()
-		ans.Answer = []policy.RR{{Name: last, Type: policy.TypeA, Class: policy.ClassIN, TTL: 60, Data: a[:]}}
+		ans.Answer = []policy.RR{{Name: last, Type: policy.TypeA, Class: policy.ClassIN, TTL: 60, Data: placeholderV4Data()}}
 	case policy.TypeAAAA:
-		a := placeholderV6.As16()
-		ans.Answer = []policy.RR{{Name: last, Type: policy.TypeAAAA, Class: policy.ClassIN, TTL: 60, Data: a[:]}}
+		ans.Answer = []policy.RR{{Name: last, Type: policy.TypeAAAA, Class: policy.ClassIN, TTL: 60, Data: placeholderV6Data()}}
 	}
 	return ans, nil
 }
@@ -98,7 +107,7 @@ func (g *groupAnswer) Lookup(_ context.Context, n names.Name, qtype uint16, _ po
 // Country implements policy.GeoView: the group's country for the placeholder, unknown for any other address. ASN is unknown, so a rule
 // by destination ASN matches nothing, which the item then says with `approximate`.
 func (g *groupAnswer) Country(a netip.Addr) [2]byte {
-	if a == placeholderV4 || a == placeholderV6 {
+	if a == placeholderV4() || a == placeholderV6() {
 		return g.country
 	}
 	return [2]byte{}
@@ -109,14 +118,14 @@ func (g *groupAnswer) ASN(netip.Addr) uint32 { return 0 }
 
 // allLocations is the pair bitmap of an Endpoint that has every location, and allHealthy the view in which every location works.
 // The preview asks what a mode changes, not what a node can reach today, so a Redirect to a location stays a Redirect in both runs and
-// its change is seen; a node that lacked the location would show Bypass in both.
-var allLocations = func() []uint64 {
+// its change is seen; a node that lacked the location would show Bypass in both. A function, so each job makes its own bitmap.
+func allLocations() []uint64 {
 	bm := make([]uint64, 1024)
 	for i := range bm {
 		bm[i] = ^uint64(0)
 	}
 	return bm
-}()
+}
 
 type allHealthy struct{}
 
@@ -128,8 +137,10 @@ func (allHealthy) Auto(c []uint16) (uint16, bool) {
 	return c[0], true
 }
 
-// self gives the answer a proxy address, so a Redirect to a location can be made; the address is never sent anywhere.
-var self = policy.SelfAddrs{DNSIP: netip.MustParseAddr("192.0.2.53"), ProxyIP: netip.MustParseAddr("192.0.2.54")}
+// selfAddrs gives the answer a proxy address, so a Redirect to a location can be made; the address is never sent anywhere.
+func selfAddrs() policy.SelfAddrs {
+	return policy.SelfAddrs{DNSIP: netip.MustParseAddr("192.0.2.53"), ProxyIP: netip.MustParseAddr("192.0.2.54")}
+}
 
 // outcome is what one run of the evaluator decided, in the words of the page.
 type outcome struct {

@@ -4830,7 +4830,7 @@ components:
       additionalProperties: false
       required: [target_mode, window_days]
       properties:
-        target_mode: {type: string, minLength: 1, maxLength: 32, pattern: '^[a-z][a-z0-9_-]*$'}
+        target_mode: {type: string, minLength: 1, maxLength: 32, pattern: '^[a-z][a-z0-9_-]*$', x-ctrlz-rowref: false}
         window_days: {type: integer, minimum: 1, maximum: 7}
     PreviewStarted:
       type: object

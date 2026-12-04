@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 
 	"github.com/Kup1ng/CtrlZ-Shared/gtable"
 	"github.com/Kup1ng/CtrlZ-Shared/names"
@@ -25,14 +24,27 @@ type CatalogSource interface {
 	Open(ctx context.Context, cur store.CatalogVersionRow, wires []uint32) (*policy.CatalogSet, error)
 }
 
+// MaxCatalogBytes is the most table bytes one preview holds in memory at once. The worker runs under GOMEMLIMIT of 200 MiB with the
+// compiler and River in the same process, and a file is read whole (Artifacts.Get), so the sum of the tables a job needs is checked
+// from the file sizes before the first is read: a tenant that turns on more than this is ended `too_large`, not the worker killed
+// with every other tenant's SMS and compile. The catalogue of P6 maps its files and takes the bound away.
+const MaxCatalogBytes = 128 << 20
+
 // FileCatalog opens the filter tables of a version from the artifacts directory, where the files are named by the hex SHA-256 of their
 // bytes (compiler.DirArtifacts). It has no service, category or never-proxied table: those belong to the catalogue of P6, so until it
 // lands a name is judged by rules, geo and filters, and the TLD rule of D42 is the only never-proxied name it knows.
-type FileCatalog struct{ Artifacts *compiler.DirArtifacts }
+type FileCatalog struct {
+	Artifacts *compiler.DirArtifacts
+	// MaxBytes bounds the sum of the table files; zero is MaxCatalogBytes. A test sets it small.
+	MaxBytes int64
+}
 
 // ErrCatalog is any refusal to open a catalog: a missing or damaged table, or a set that does not hold together. It carries no
 // name, hash or path.
 var ErrCatalog = errors.New("preview: catalog tables do not open")
+
+// ErrCatalogTooLarge is a set of tables over MaxCatalogBytes; the job ends `too_large`.
+var ErrCatalogTooLarge = errors.New("preview: catalog tables are over the memory bound")
 
 // Open implements CatalogSource. A table the version names that has no file is an error, and so is one that does not open or
 // does not belong to the version: a preview over half a catalogue would show filters as doing nothing.
@@ -43,6 +55,24 @@ func (c FileCatalog) Open(_ context.Context, cur store.CatalogVersionRow, wires 
 	want := make(map[uint32]bool, len(wires))
 	for _, w := range wires {
 		want[w] = true
+	}
+	// The sizes first, before any byte is read.
+	limit := c.MaxBytes
+	if limit <= 0 {
+		limit = MaxCatalogBytes
+	}
+	var total int64
+	for _, t := range cur.Tables {
+		if !want[policy.FilterWire(t.FilterWire, t.ModeWire)] {
+			continue
+		}
+		n := c.Artifacts.Size(t.Hash)
+		if n < 0 {
+			return nil, fmt.Errorf("%w: table file", ErrCatalog)
+		}
+		if total += n; total > limit {
+			return nil, ErrCatalogTooLarge
+		}
 	}
 	filters := map[uint32]*gtable.Table{}
 	for _, t := range cur.Tables {
@@ -79,9 +109,3 @@ func neverProxied(set *policy.CatalogSet) func(names.Name) bool {
 	}
 	return func(n names.Name) bool { return noredirect.NameIn(n, noredirect.Entries{}) }
 }
-
-// placeholder addresses of the answer a group is judged against: documentation ranges that no table, rule or country holds.
-var (
-	placeholderV4 = netip.MustParseAddr("192.0.2.1")
-	placeholderV6 = netip.MustParseAddr("2001:db8::1")
-)

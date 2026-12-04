@@ -73,3 +73,23 @@ export const PREVIEW_NAME_LIMIT = 50_000;
 
 /** How many rows a page of the list shows; "Show more" adds one page. 2,000 rows at once would be a long, slow list on a phone. */
 export const PAGE_ROWS = 100;
+
+// ---- the period ----
+
+/**
+ * The periods the picker offers once the API has refused one as out of range. The API accepts `min(7, raw retention)` days (p5 9.1) and the
+ * retention can be 1, 3, 7 or 30, so a tenant on 1 or 3 days is refused the 7 the page starts with. The page learns the limit from that
+ * refusal: the refused period and every longer one leave the picker. (`GET /analytics/status` carries the retention; when the dialog reads it,
+ * this narrows nothing a second time.)
+ */
+export function windowsAfterRefusal(windows: readonly number[], refused: number | null): number[] {
+  if (refused === null) return [...windows];
+  const left = windows.filter((d) => d < refused);
+  return left.length > 0 ? left : windows.slice(0, 1);
+}
+
+/** The period to select after a refusal of `refused`: the longest one left, or the shortest the picker has when none is left. */
+export function windowAfterRefusal(windows: readonly number[], refused: number): number {
+  const left = windowsAfterRefusal(windows, refused);
+  return left.length > 0 ? left[left.length - 1]! : windows[0]!;
+}

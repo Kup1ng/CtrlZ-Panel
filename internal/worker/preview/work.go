@@ -26,12 +26,12 @@ type Result struct {
 	To             int64    `json:"to"`
 	CatalogVersion uint64   `json:"catalog_version"`
 	Truncated      bool     `json:"truncated"`       // the 50,000 groups or the 32 MiB were reached: the totals are of the names read
-	Names          uint64   `json:"names"`           // groups judged
-	Queries        uint64   `json:"queries"`         // their queries
+	Names          uint64   `json:"names"`           // names judged: a name and its type, once however many pairs asked
+	Queries        uint64   `json:"queries"`         // the queries of all groups judged
 	Changed        uint64   `json:"changed"`         // groups whose answer changed
-	ChangedQueries uint64   `json:"changed_queries"` // their queries
+	ChangedQueries uint64   `json:"changed_queries"` // the queries of the groups that changed
 	Share          float64  `json:"share"`           // ChangedQueries over Queries
-	DecidedByRule  uint64   `json:"decided_by_rule"` // groups a rule, geo or a service decided in both runs
+	DecidedByRule  uint64   `json:"decided_by_rule"` // names a rule, geo or a service decided in both runs for some pair
 	ItemsTruncated bool     `json:"items_truncated"` // more changed names than the list holds
 	CoveredShare   float64  `json:"covered_share"`
 	Reasons        []string `json:"reasons"`
@@ -39,7 +39,7 @@ type Result struct {
 	Series         []Point  `json:"series"`
 }
 
-// Item is one changed name: the group of a name, its type, with what each run decided.
+// Item is one changed name: a name and its type, with what each run decided (the busiest pair's answer when pairs differ) and the queries of the groups that changed.
 type Item struct {
 	Name        string  `json:"name"`
 	QType       uint16  `json:"qtype"`
@@ -53,6 +53,19 @@ type Item struct {
 type Point struct {
 	T       int64  `json:"t"`
 	Queries uint64 `json:"queries"`
+}
+
+// nameKey is a name as a person reads it: the name and the record type, whatever pair of profiles asked it.
+type nameKey struct {
+	name  string
+	qtype uint16
+}
+
+// nameState is what the job has seen of one name across its groups: whether a rule decided it, whether any pair changed it, and where
+// its row is in the list (-1 when the list was full).
+type nameState struct {
+	decided, changed bool
+	item             int
 }
 
 // pairStacks are the two stacks of one pair of profiles: as stored, and with the target mode in the slot of the previewed profile.
@@ -112,7 +125,8 @@ func (r *Runner) judgeAll(ctx context.Context, tenant uuid.UUID, job store.Previ
 		return nil, err
 	}
 
-	pol := policy.Env{Cat: set.Cat, Locs: allHealthy{}, Self: self, NeverProxied: neverProxied(set)}
+	pol := policy.Env{Cat: set.Cat, Locs: allHealthy{}, Self: selfAddrs(), NeverProxied: neverProxied(set)}
+	locs := allLocations()
 	now := to.Unix()
 	others := map[uuid.UUID]*blob.Profile{}
 	stacks := map[[2]uuid.UUID]*pairStacks{}
@@ -148,7 +162,7 @@ func (r *Runner) judgeAll(ctx context.Context, tenant uuid.UUID, job store.Previ
 			if err != nil {
 				return nil, err
 			}
-			st := policy.NewStack(a, b, allLocations)
+			st := policy.NewStack(a, b, locs)
 			if i == 0 {
 				s.before = st
 			} else {
@@ -162,6 +176,7 @@ func (r *Runner) judgeAll(ctx context.Context, tenant uuid.UUID, job store.Previ
 	res := &Result{FromMode: job.FromMode, ToMode: job.ToMode, From: from.Unix(), To: to.Unix(), CatalogVersion: cat.Version,
 		Reasons: []string{}, Items: []Item{}, Series: []Point{}}
 	itemBytes := 0
+	known := map[nameKey]*nameState{}
 	// Steps 2 and 4: the groups arrive most asked first and are judged as they come, so the worker holds one block and the result.
 	emit := func(x analytics.PreviewName) error {
 		qn, ok := parseNorm(x.Name)
@@ -183,16 +198,38 @@ func (r *Runner) judgeAll(ctx context.Context, tenant uuid.UUID, job store.Previ
 		in := policy.Input{Name: qn, QType: x.QType, Now: now, Protocol: policy.ProtoUDP, SrcCountry: country(x.SourceCountry)}
 		a := outcomeOf(policy.Decide(ctx, &in, st.before, &pol, g))
 		b := outcomeOf(policy.Decide(ctx, &in, st.after, &pol, g))
-		res.Names++
+		// A name is counted once however many pairs of profiles asked it: the log groups by pair (and by source country), but the
+		// person reads names, and the same name twice in the list would be two rows nobody can tell apart.
+		k := nameKey{x.Name, x.QType}
+		ns := known[k]
+		if ns == nil {
+			ns = &nameState{item: -1}
+			known[k] = ns
+			res.Names++
+		}
 		res.Queries += x.Queries
-		if a.decided && b.decided {
+		if a.decided && b.decided && !ns.decided {
+			ns.decided = true
 			res.DecidedByRule++
 		}
 		if !differs(a, b) {
 			return nil
 		}
-		res.Changed++
 		res.ChangedQueries += x.Queries
+		if ns.changed {
+			// Another pair changed the same name: its queries join the row, and a row whose pairs do not agree on what each run did is
+			// approximate, since it shows the answer of the busiest pair.
+			if ns.item >= 0 {
+				it := &res.Items[ns.item]
+				it.Queries += x.Queries
+				if it.Before != a || it.After != b {
+					it.Approximate = true
+				}
+			}
+			return nil
+		}
+		ns.changed = true
+		res.Changed++
 		if len(res.Items) >= MaxItems || itemBytes >= MaxItemBytes {
 			res.ItemsTruncated = true
 			return nil
@@ -203,10 +240,20 @@ func (r *Runner) judgeAll(ctx context.Context, tenant uuid.UUID, job store.Previ
 			return err
 		}
 		itemBytes += len(raw) + 1
+		ns.item = len(res.Items)
 		res.Items = append(res.Items, it)
 		return nil
 	}
-	if res.Truncated, err = rd.Names(ctx, tenant, acc, job.ProfileID, from, to, pd.SourceGeo(), emit); err != nil {
+	// The country of each client is asked for when any profile of the tenant has a source rule: the evaluator runs a pair as one stack,
+	// so a source rule of the pair's other profile matches nothing without it, in both runs alike, and the preview would report a change
+	// that the rule keeps from happening.
+	withSource := pd.SourceGeo()
+	if !withSource {
+		if withSource, err = r.profiles.AnySourceRule(ctx, tenant); err != nil {
+			return nil, err
+		}
+	}
+	if res.Truncated, err = rd.Names(ctx, tenant, acc, job.ProfileID, from, to, withSource, emit); err != nil {
 		return nil, err
 	}
 	if res.Queries > 0 {

@@ -56,6 +56,8 @@ const (
 	RescueAfter = 15 * time.Minute
 	// StaleAfter is the age after which the sweep ends a row River can no longer end.
 	StaleAfter = 15 * time.Minute
+	// PreviewQueueWait is how long a preview may wait for the one worker of its queue before the sweep ends it `timeout` (9.1).
+	PreviewQueueWait = 15 * time.Minute
 	// FinishedKeep is how long finished jobs and idempotency keys are kept.
 	FinishedKeep = 24 * time.Hour
 	// PreviewTimeout is how long a preview may run (9.1). It is below RescueAfter, so River never rescues a live preview.
@@ -418,7 +420,17 @@ func riverConfig(cfg Config, workers *river.Workers) *river.Config {
 // sweepPreviews ends the preview jobs River can no longer end (9.1, P2 3.5): a queued or running row older than StaleAfter with
 // neither an outbox row nor a live River job of the kind filter_preview becomes failed with `interrupted`, so the tenant's one place
 // is always freed. A job a killed worker left, and one River discarded, are both found here.
+//
+// A row that has only waited is ended too, though River still holds it (the preview queue is one worker wide for the whole install, so
+// its length is other tenants' work): queued past PreviewQueueWait it is failed with `timeout`, and the worker that later takes the
+// River job finds the row ended and does nothing.
 func (r *Runner) sweepPreviews(ctx context.Context, tenant uuid.UUID, now time.Time) error {
+	if err := r.cfg.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+		_, e := tx.PreviewEndOverdue(now.Add(-PreviewQueueWait))
+		return e
+	}); err != nil {
+		return err
+	}
 	var stale []uuid.UUID
 	if err := r.cfg.Store.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) (e error) {
 		stale, e = tx.PreviewStale(now.Add(-StaleAfter), sweepBatch)

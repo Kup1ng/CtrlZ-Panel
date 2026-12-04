@@ -34,6 +34,15 @@ func (s *Server) StartFilterPreview(ctx context.Context, req gen.StartFilterPrev
 		if err := s.requireProfile(tx, profile); err != nil {
 			return err
 		}
+		// The version is read before the filters: a write between the two reads makes the job older than its `from`, which ends it
+		// `cancelled` (store.PreviewCreate), never a result labelled with a state the profile was not in.
+		version, found, err := tx.PreviewProfileVersion(profile)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return httpx.NotFound()
+		}
 		cat, err := tx.CatalogFilters([]string{filter})
 		if err != nil {
 			return err
@@ -68,7 +77,7 @@ func (s *Server) StartFilterPreview(ctx context.Context, req gen.StartFilterPrev
 		if !full {
 			return httpx.New(409, httpx.CodePreviewUnavailable)
 		}
-		if job, err = tx.PreviewCreate(profile, filter, from, target, window); err != nil {
+		if job, err = tx.PreviewCreate(profile, filter, from, target, window, version); err != nil {
 			if errors.Is(err, store.ErrConflict) {
 				return httpx.New(409, httpx.CodeJobRunning)
 			}

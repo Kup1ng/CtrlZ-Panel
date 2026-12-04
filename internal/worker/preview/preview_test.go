@@ -99,6 +99,16 @@ func (f *fakeProfiles) Profile(_ context.Context, _, id uuid.UUID, _ bool) (*com
 	return pd, maps(), []uint32{relaxedWire}, true, nil
 }
 
+// AnySourceRule implements ProfileSource: any profile of the fake with an enabled rule by source country.
+func (f *fakeProfiles) AnySourceRule(context.Context, uuid.UUID) (bool, error) {
+	for _, p := range f.byID {
+		if p.SourceGeo() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func profile(id uuid.UUID, filters []store.FilterRow, rules ...store.RuleRow) *compiler.ProfileData {
 	return &compiler.ProfileData{ID: id, Filters: filters, Rules: rules, Folders: map[uuid.UUID]store.FolderRow{}}
 }
@@ -258,14 +268,14 @@ func TestThePairsOtherProfileIsJudgedAsStored(t *testing.T) {
 	rd := &fakeReader{acc: access(), groups: []analytics.PreviewName{
 		group("clean.example", 7, profileQ, profileP),
 		group("track.example", 3, profileQ, profileP),
-		group("track.example", 2, profileQ, profileP), // the same pair again: the stacks are made once
+		group("track.example", 2, profileQ, profileP), // the same pair again: the stacks are made once, and the name is one row
 	}}
 	r, _ := newRunner(t, rd, src)
 	res, err := r.judgeAll(context.Background(), uuid.New(), job("relaxed", "strict"), store.CatalogVersionRow{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Changed != 2 || res.Items[0].Name != "track.example" {
+	if res.Changed != 1 || len(res.Items) != 1 || res.Items[0].Name != "track.example" || res.Items[0].Queries != 5 {
 		t.Fatalf("%+v", res)
 	}
 	if src.reads != 2 { // P once, Q once however many groups name it
@@ -286,7 +296,7 @@ func TestAProfileThatIsGoneIsAnEmptySlot(t *testing.T) {
 func TestTheListOfChangedNamesIsBounded(t *testing.T) {
 	var groups []analytics.PreviewName
 	for i := 0; i < MaxItems+500; i++ {
-		groups = append(groups, group("track.example", uint64(MaxItems+500-i), profileP, uuid.Nil))
+		groups = append(groups, group(fmt.Sprintf("n%d.track.example", i), uint64(MaxItems+500-i), profileP, uuid.Nil))
 	}
 	rd := &fakeReader{acc: access(), groups: groups, trunc: true}
 	src := &fakeProfiles{byID: map[uuid.UUID]*compiler.ProfileData{profileP: profile(profileP, ads("relaxed"))}}
@@ -456,5 +466,64 @@ func TestTheCountryOfAGroupDecidesTheGeoRule(t *testing.T) {
 	}
 	if o := outcomeOf(policy.Final{Action: policy.ActionBlock, Stage: policy.StageFilter}); o.approx || o.decided {
 		t.Fatalf("%+v", o)
+	}
+}
+
+func TestOneNameAskedByTwoPairsIsOneRow(t *testing.T) {
+	// The log groups by the pair of profiles, so the same name arrives once for each pair that asked it. The person reads names: the
+	// list holds it once, the name is counted once, and the queries of every group that changed join the row.
+	q := profile(profileQ, nil)
+	src := &fakeProfiles{byID: map[uuid.UUID]*compiler.ProfileData{profileP: profile(profileP, ads("relaxed")), profileQ: q}}
+	rd := &fakeReader{acc: access(), groups: []analytics.PreviewName{
+		group("track.example", 6, profileP, uuid.Nil),
+		group("track.example", 4, profileQ, profileP),
+		group("track.example", 1, profileP, profileQ),
+		group("clean.example", 3, profileP, uuid.Nil),
+		group("clean.example", 2, profileQ, profileP),
+	}}
+	r, _ := newRunner(t, rd, src)
+	res, err := r.judgeAll(context.Background(), uuid.New(), job("relaxed", "strict"), store.CatalogVersionRow{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Names != 2 || res.Queries != 16 {
+		t.Fatalf("names %d, queries %d", res.Names, res.Queries)
+	}
+	if res.Changed != 1 || res.ChangedQueries != 11 || len(res.Items) != 1 || res.Items[0].Queries != 11 {
+		t.Fatalf("changed %d, %d queries, items %+v", res.Changed, res.ChangedQueries, res.Items)
+	}
+	// The same name with another record type is another name.
+	aaaa := group("track.example", 2, profileP, uuid.Nil)
+	aaaa.QType = 28
+	rd.groups = append(rd.groups, aaaa)
+	res, err = r.judgeAll(context.Background(), uuid.New(), job("relaxed", "strict"), store.CatalogVersionRow{})
+	if err != nil || res.Names != 3 || res.Changed != 2 || len(res.Items) != 2 {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestASourceRuleOfAnyProfileAsksTheLogForTheCountry(t *testing.T) {
+	// The evaluator runs a pair as one stack, so a source rule of the pair's other profile needs the country as much as the previewed
+	// profile's own.
+	srcRule := store.RuleRow{ID: uuid.New(), Key: "#IR", MatchKind: "src_cc", Action: "bypass", Enabled: true}
+	for _, c := range []struct {
+		name  string
+		other *compiler.ProfileData
+		want  bool
+	}{
+		{"no source rule anywhere", profile(profileQ, nil), false},
+		{"a source rule of the pair's other profile", profile(profileQ, nil, srcRule), true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := &fakeProfiles{byID: map[uuid.UUID]*compiler.ProfileData{profileP: profile(profileP, ads("relaxed")), profileQ: c.other}}
+			rd := &fakeReader{acc: access(), groups: []analytics.PreviewName{group("track.example", 1, profileQ, profileP)}}
+			r, _ := newRunner(t, rd, src)
+			if _, err := r.judgeAll(context.Background(), uuid.New(), job("relaxed", "strict"), store.CatalogVersionRow{}); err != nil {
+				t.Fatal(err)
+			}
+			if rd.withSrc != c.want {
+				t.Fatalf("the log was asked for the country: %v, want %v", rd.withSrc, c.want)
+			}
+		})
 	}
 }

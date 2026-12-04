@@ -3,7 +3,7 @@ import type {PreviewItem} from "@ctrlz/api-client/hooks/preview.ts";
 import {endpointFixture, previewResultFixture, uid} from "@ctrlz/api-client/testing/screenFixtures.ts";
 import {describe, expect, it} from "vitest";
 
-import {canAddRule, chartPoints, decidedByOwn, isPartial, matchItems, noChange, previewAccess, qtypeLabel, sortItems} from "./previewModel.ts";
+import {canAddRule, chartPoints, decidedByOwn, isPartial, matchItems, noChange, previewAccess, qtypeLabel, sortItems, windowAfterRefusal, windowsAfterRefusal} from "./previewModel.ts";
 
 const HOME = uid("pr", 1);
 const ep = (n: number, over: Partial<Endpoint> = {}) => endpointFixture(n, {profile_id: uid("pr", 9), ...over});
@@ -87,5 +87,23 @@ describe("the result", () => {
     expect(decidedByOwn({action: "block", stage: "rule"})).toBe(true);
     expect(decidedByOwn({action: "block", stage: "service"})).toBe(true);
     expect(decidedByOwn({action: "block", stage: "filter"})).toBe(false);
+  });
+});
+
+describe("the period after a refusal (p5 9.1: at most min(7, raw retention) days)", () => {
+  it("offers everything until the API refuses a period", () => {
+    expect(windowsAfterRefusal([1, 3, 7], null)).toEqual([1, 3, 7]);
+  });
+  it("drops the refused period and the longer ones", () => {
+    expect(windowsAfterRefusal([1, 3, 7], 7)).toEqual([1, 3]);
+    expect(windowsAfterRefusal([1, 3, 7], 3)).toEqual([1]);
+  });
+  it("selects the longest period that is left", () => {
+    expect(windowAfterRefusal([1, 3, 7], 7)).toBe(3);
+    expect(windowAfterRefusal([1, 3, 7], 3)).toBe(1);
+  });
+  it("keeps the shortest when nothing shorter is left, so the picker is never empty", () => {
+    expect(windowsAfterRefusal([1, 3, 7], 1)).toEqual([1]);
+    expect(windowAfterRefusal([1, 3, 7], 1)).toBe(1);
   });
 });

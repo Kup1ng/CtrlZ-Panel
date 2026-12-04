@@ -682,6 +682,7 @@ func TestIsolation(t *testing.T) {
 		e.reset(isolation.B)
 		restricted := e.session(e.n[isolation.B], false)
 		plain := e.session(e.n[isolation.B], false)
+		madeAt := f.ck.now()
 		B := f.env.B
 		// A session is restricted while its user's password is a one-time one (rule
 		// one-time-state): the gate asks the state the user has now. The user is put in it for
@@ -694,6 +695,13 @@ func TestIsolation(t *testing.T) {
 			}
 		}
 		for _, op := range docOps {
+			// The restricted session is never touched (its gate refuses before the idle limit slides), and the clock walks a minute for
+			// each operation, so one pair of sessions made at the start would not stay inside the 2 h idle limit
+			// over a document that keeps growing: both are made again every half hour of the fake clock.
+			if f.ck.now().Sub(madeAt) > 30*time.Minute {
+				restricted, plain = e.session(e.n[isolation.B], false), e.session(e.n[isolation.B], false)
+				madeAt = f.ck.now()
+			}
 			// The request is the generated baseline of the operation: it satisfies the schema,
 			// so it reaches the gate under test and not the check of the pipeline before it.
 			base, ok := baselines[op.ID]

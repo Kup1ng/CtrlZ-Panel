@@ -414,8 +414,9 @@ var netCutAllowed = map[string]string{
 	"internal/auth/throttle/throttle.go#(Service).LoginSuccess":      "the login throttle clears the network part of the registry's scope",
 	"internal/auth/throttle/throttle.go#(Service).keyLabelled":       "builds the key of a registered scope from the parts Who.part makes; it keeps no bucket of its own",
 
-	"internal/worker/batchjobs/batchjobs.go#(workerImpl).Work": "no client address is in a job: the checker holds River as a stub, so a call into it and a method of its embedded type look like a possible sink; the function reads the tenant and the job id from the metadata and the args of the job",
-	"internal/worker/batchjobs/batchjobs.go#New":               "builds the River client of the worker: no client address is in it; the checker holds River as a stub, so every call into it looks like a possible sink",
+	"internal/worker/batchjobs/batchjobs.go#(workerImpl).Work":    "no client address is in a job: the checker holds River as a stub, so a call into it and a method of its embedded type look like a possible sink; the function reads the tenant and the job id from the metadata and the args of the job",
+	"internal/worker/batchjobs/batchjobs.go#New":                  "builds the River client of the worker: no client address is in it; the checker holds River as a stub, so every call into it looks like a possible sink",
+	"internal/worker/batchjobs/batchjobs.go#(previewWorker).Work": "no client address is in a job: the checker holds River as a stub, so a method of its embedded type looks like a possible sink; the function reads the tenant and the job id from the metadata and the args of the job and calls the runner",
 
 	"internal/riverpoll/riverpoll.go#Executor":                      "no client address is in it: the checker holds River's driver types as stubs, so a call into them and a method of an embedded one look like a possible sink; the function only wraps or forwards River's executors",
 	"internal/riverpoll/riverpoll.go#ExecutorTx":                    "no client address is in it: the checker holds River's driver types as stubs, so a call into them and a method of an embedded one look like a possible sink; the function only wraps or forwards River's executors",

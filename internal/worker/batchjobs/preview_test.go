@@ -58,7 +58,7 @@ func (f *fx) queuePreview(t *testing.T, tenant, profile uuid.UUID) (uuid.UUID, e
 	t.Helper()
 	var id uuid.UUID
 	err := f.tenant.WithTenant(f.ctx, tenant, store.TxOpts{}, func(tx store.Tx) (e error) {
-		id, e = tx.PreviewCreate(profile, "ads-trackers", "strict", "balanced", 1)
+		id, e = tx.PreviewCreate(profile, "ads-trackers", "strict", "balanced", 1, 1)
 		return e
 	})
 	return id, err
@@ -77,7 +77,7 @@ func (f *fx) previewStatus(t *testing.T, id uuid.UUID) (status, errCode string) 
 func (f *fx) agePreview(t *testing.T, id uuid.UUID, d time.Duration) {
 	t.Helper()
 	f.exec(t, `ALTER TABLE ctrlz.filter_preview_jobs DISABLE TRIGGER touch_updated_at`)
-	f.exec(t, `UPDATE ctrlz.filter_preview_jobs SET updated_at = $2 WHERE id = $1`, id, f.now.Add(-d))
+	f.exec(t, `UPDATE ctrlz.filter_preview_jobs SET created_at = $2, updated_at = $2 WHERE id = $1`, id, f.now.Add(-d))
 	f.exec(t, `ALTER TABLE ctrlz.filter_preview_jobs ENABLE TRIGGER touch_updated_at`)
 }
 
@@ -172,6 +172,36 @@ func TestTheSweepLeavesAPreviewThatHasAnOutboxRow(t *testing.T) {
 	}
 	if s, _ := f.previewStatus(t, id); s != "queued" {
 		t.Fatalf("a job the drain has not taken is %s", s)
+	}
+}
+
+// TestTheSweepEndsAPreviewThatWaitedTooLong: a queued row that River holds (its outbox row is drained) and that has waited past
+// PreviewQueueWait ends `timeout`, so a long queue never keeps the tenant's one place; a younger one waits on, and so does a
+// running one, which belongs to its worker.
+func TestTheSweepEndsAPreviewThatWaitedTooLong(t *testing.T) {
+	f, _ := previewFx(t)
+	waited, err := f.queuePreview(t, f.A.Tenant, f.A.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	young, err := f.queuePreview(t, f.B.Tenant, f.B.Profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `DELETE FROM ctrlz.job_outbox`)
+	f.agePreview(t, waited, batchjobs.PreviewQueueWait+time.Minute)
+	f.agePreview(t, young, time.Minute)
+	if err := f.runner.Sweep(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s, e := f.previewStatus(t, waited); s != "failed" || e != "timeout" {
+		t.Fatalf("the job that waited is %s %s", s, e)
+	}
+	if s, _ := f.previewStatus(t, young); s != "queued" {
+		t.Fatalf("a job that has not waited long is %s", s)
+	}
+	if _, err := f.queuePreview(t, f.A.Tenant, f.A.Profile); err != nil {
+		t.Fatalf("the place is still taken: %v", err)
 	}
 }
 

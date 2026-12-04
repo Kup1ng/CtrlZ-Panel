@@ -14,6 +14,9 @@ import (
 // needs open: the other profile of a pair may have a filter that decides before the previewed one does.
 type ProfileSource interface {
 	Profile(ctx context.Context, tenant, id uuid.UUID, all bool) (pd *compiler.ProfileData, maps *store.CompilerMaps, wires []uint32, found bool, err error)
+	// AnySourceRule says whether any profile of the tenant has an enabled rule by source country. The evaluator runs a pair as one
+	// stack, so the other profile of a pair needs the clients' countries as much as the previewed one (9.2 step 2).
+	AnySourceRule(ctx context.Context, tenant uuid.UUID) (bool, error)
 }
 
 // storeProfiles reads in one repeatable-read snapshot of the tenant, so the profile and the ids it names are one picture.
@@ -44,4 +47,13 @@ func (s storeProfiles) Profile(ctx context.Context, tenant, id uuid.UUID, all bo
 		return nil
 	})
 	return pd, maps, wires, found, err
+}
+
+// AnySourceRule implements ProfileSource.
+func (s storeProfiles) AnySourceRule(ctx context.Context, tenant uuid.UUID) (yes bool, err error) {
+	err = s.st.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) (e error) {
+		yes, e = tx.PreviewHasSourceRule()
+		return e
+	})
+	return yes, err
 }

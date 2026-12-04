@@ -46,6 +46,9 @@ import (
 var byValueSites = map[string]string{
 	"internal/auth/credstate/credstate.go::all":  "the table of credential states: arrays of bools that say which transitions exist; no byte of a secret",
 	"internal/auth/credstate/credstate.go::edge": "the edge of the credential-state table: arrays of bools; no byte of a secret",
+	// The filter preview judges names against the evaluator of shared/policy, whose GeoView interface returns a country code by value.
+	"internal/worker/preview/judge.go::groupAnswer.Country": "the country code of an answer address, which policy.GeoView returns by value: public data of the log, no secret",
+	"internal/worker/preview/work.go::country":              "reads a country code the log keeps (two letters) as the evaluator's code: public data, no secret",
 }
 
 // byValueSharedReasons say what each directory of shared/ holds in the fixed-size values its declarations

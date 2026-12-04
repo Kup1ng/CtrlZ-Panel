@@ -125,6 +125,7 @@ internal/updates
 internal/worker/adminjobs
 internal/worker/batchjobs
 internal/worker/periodic
+internal/worker/preview
 internal/worker/smssend
 internal/worker/sweep
 migrations/catalog

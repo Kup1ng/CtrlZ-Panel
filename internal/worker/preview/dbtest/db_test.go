@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"testing"
 	"time"
@@ -42,7 +43,11 @@ type reader struct {
 	groups   []analytics.PreviewName
 	accErr   error
 	namesErr error
-	panics   bool
+	// share is the covered share the fake answers; NaN is what the table's CHECK refuses.
+	share *float64
+	// onBlock runs when the stream starts to wait for its context, so a test cancels on the condition and not on a clock.
+	onBlock func()
+	panics  bool
 	// during runs inside the stream of names: a change the tenant makes while the job runs.
 	during func()
 	// block holds the stream until the context ends.
@@ -58,6 +63,9 @@ func (r *reader) Names(ctx context.Context, _ uuid.UUID, _ analytics.Access, _ u
 		panic("the reader fell over")
 	}
 	if r.block {
+		if r.onBlock != nil {
+			r.onBlock()
+		}
 		<-ctx.Done()
 		return false, ctx.Err()
 	}
@@ -80,6 +88,9 @@ func (r *reader) Series(context.Context, uuid.UUID, analytics.Access, uuid.UUID,
 }
 
 func (r *reader) Coverage(context.Context, uuid.UUID, analytics.Access, uuid.UUID, time.Time, time.Time) (analytics.Coverage, error) {
+	if r.share != nil {
+		return analytics.Coverage{Share: *r.share}, nil
+	}
 	return analytics.Coverage{Share: 0.9}, nil
 }
 
@@ -146,6 +157,9 @@ func newFx(t *testing.T) *fx {
 	}
 	// The seed gives each job a result row; a job that is run makes its own, so the seeded ones go.
 	f.exec(t, `DELETE FROM ctrlz.filter_preview_results`)
+	// The seed wrote a read floor after it made the job, which a run judges as a Clear that came after the question: the cancel tests below
+	// write their own floor, and the others must start with none.
+	f.exec(t, `DELETE FROM ctrlz.analytics_read_floors`)
 	// The seeded jobs become the ones under test: strict to relaxed over one day.
 	f.exec(t, `UPDATE ctrlz.filter_preview_jobs SET from_mode = 'strict', to_mode = 'relaxed', window_days = 1`)
 	f.scan(t, `SELECT id FROM ctrlz.filter_preview_jobs WHERE tenant_id = $1`, []any{f.A.Tenant}, &f.jobA)
@@ -305,7 +319,7 @@ func TestAShutdownLeavesTheRowToTheSweep(t *testing.T) {
 	f := newFx(t)
 	f.rd.block = true
 	ctx, cancel := context.WithCancel(f.ctx)
-	time.AfterFunc(300*time.Millisecond, cancel)
+	f.rd.onBlock = cancel
 	f.run.Run(ctx, f.A.Tenant, f.jobA)
 	if s, _ := f.end(t, f.jobA); s != "running" {
 		t.Fatalf("the job is %s", s)
@@ -344,5 +358,58 @@ func TestTheResultIsTheTenantsOwn(t *testing.T) {
 	})
 	if err != nil || !found || len(got) == 0 {
 		t.Fatalf("A cannot read its own result: %v %v", found, err)
+	}
+}
+
+// TestAWriteBetweenTheAskAndTheClaimCancelsTheJob: the version a job is judged against is the one it was asked at. A job that waited
+// in the queue while the tenant changed the profile is no result of the state it names, whatever the profile is when the worker comes.
+func TestAWriteBetweenTheAskAndTheClaimCancelsTheJob(t *testing.T) {
+	f := newFx(t)
+	// The job was created at the version before the profile's current one (the seeded job has none, so the claim would take the current).
+	f.exec(t, `UPDATE ctrlz.filter_preview_jobs SET profile_version = (SELECT version - 1 FROM ctrlz.profiles WHERE id = $2) WHERE id = $1`, f.jobA, f.A.Profile)
+	f.run.Run(f.ctx, f.A.Tenant, f.jobA)
+	if s, _ := f.end(t, f.jobA); s != "cancelled" || f.results(t, f.A.Tenant) != 0 {
+		t.Fatalf("the job is %s", s)
+	}
+	// B's job is as it was.
+	if s, _ := f.end(t, f.jobB); s != "queued" {
+		t.Fatalf("B's job is %s", s)
+	}
+}
+
+// TestAResultTheTableRefusesEndsTheRow: a value the table's CHECK does not take is the end too_large, written whichever try it comes on,
+// so the tenant's place is free again and no result row is made.
+func TestAResultTheTableRefusesEndsTheRow(t *testing.T) {
+	f := newFx(t)
+	nan := math.NaN()
+	f.rd.share = &nan
+	f.run.Run(f.ctx, f.A.Tenant, f.jobA)
+	if s, code := f.end(t, f.jobA); s != "failed" || code != "too_large" || f.results(t, f.A.Tenant) != 0 {
+		t.Fatalf("the job is %s %s", s, code)
+	}
+}
+
+// TestTheSourceRuleOfAnotherProfileIsFound: the country of the clients is asked for when any profile of the tenant has an enabled rule
+// by source country, and one tenant's rule is not another's.
+func TestTheSourceRuleOfAnotherProfileIsFound(t *testing.T) {
+	f := newFx(t)
+	f.exec(t, `INSERT INTO ctrlz.rules (tenant_id, profile_id, rule_key, match_kind, action) VALUES ($1, $2, '#IR', 'src_cc', 'block')`, f.B.Tenant, f.B.Profile)
+	st := f.db.Store(f.ctx, t, store.RoleWorker)
+	has := func(tenant uuid.UUID) (yes bool) {
+		err := st.WithTenant(f.ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) (e error) {
+			yes, e = tx.PreviewHasSourceRule()
+			return e
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return yes
+	}
+	if has(f.A.Tenant) || !has(f.B.Tenant) {
+		t.Fatalf("A has a source rule: %v, B: %v", has(f.A.Tenant), has(f.B.Tenant))
+	}
+	f.exec(t, `UPDATE ctrlz.rules SET enabled = false WHERE tenant_id = $1 AND match_kind = 'src_cc'`, f.B.Tenant)
+	if has(f.B.Tenant) {
+		t.Fatal("a rule that is off is asked for")
 	}
 }
