@@ -33,7 +33,8 @@ const (
 	// UpgradeBlockedAfter is how long an upgrade that has a version and no success may stay so before it counts as blocked when no
 	// config is named as failed. The node sets the version when it adopts the request and the result only at the switch, and the
 	// wire does not say whether it has given up, so the first minutes of an upgrade that goes well look like a blocked one. The 60 s
-	// check of 7.7 step 5 and the rebuild's own tries fit in this time.
+	// check of 7.7 step 5 and the rebuild's own tries fit in this time. An alert this process already raised holds without this wait
+	// while the node still reports the version with no success (GP-r1-5), so a restarted wait never closes and re-raises it.
 	UpgradeBlockedAfter = 5 * time.Minute
 	// maxLocationsJudged bounds the Heartbeat.locations the hub walks: a node has at most MaxXrayConfigs configs, so at most that
 	// many locations, while the wire limit is 65,536 items. The cost of one Heartbeat under the telemetry lock must not be the
