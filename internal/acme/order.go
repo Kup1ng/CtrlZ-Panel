@@ -37,10 +37,9 @@ func (i *Issuer) processOrder(ctx context.Context, st Settings) error {
 		// and NextOrder never returns those. Reading ResetStuck again at the next Tick puts such an order back in the queue
 		// at once; it touches nothing else, so a failure that left the order elsewhere costs nothing.
 		i.startChecked = false
-		// ResetStuck keeps next_try_at, so the order is put back in the queue but NextOrder skips it for a while.
-		if ctx.Err() == nil && !errors.Is(err, errOrderEnded) {
-			err = errors.Join(err, i.hold(ctx, o, OrderRetry))
-		}
+		// No hold here: an error before the CA was asked costs nothing to try again, and a hold written here would replace
+		// the later next_try_at that orderFailed set on a waiting_node order. The hold that matters, after the CA issued,
+		// is written by afterIssueFailed together with the mark that outlives a restart.
 	}
 	return err
 }
@@ -86,8 +85,10 @@ func (i *Issuer) processOne(ctx context.Context, st Settings, o Order) error {
 		}
 	}
 	if !test && !i.intakeKey(o.Kind).Valid() {
-		// Found only after the CA has issued, the missing key would cost a public certificate whose key is thrown away.
-		return i.fail(ctx, o, CodeNotReady, "")
+		// Found only after the CA has issued, the missing key would cost a public certificate whose key is thrown away. Not
+		// acme_not_ready, which is a queued test without a staging account (5.3): the page explains this one as a key file that
+		// is not mounted at the worker.
+		return i.fail(ctx, o, CodeIntakeMissing, "")
 	}
 	if o.Kind != certcheck.Wildcard {
 		switch i.lookupCAA(ctx, d.Host(o.Kind), accounts) {
@@ -105,10 +106,14 @@ func (i *Issuer) processOne(ctx context.Context, st Settings, o Order) error {
 }
 
 func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d Domains) error {
-	empty := Code("")
-	detail := ""
 	presenting := OrderPresenting
-	if err := i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{State: &presenting, CA: &acct.CA, ErrorCode: &empty, ErrorDetail: &detail}); err != nil {
+	start := OrderUpdate{State: &presenting, CA: &acct.CA}
+	if !(o.ErrorCode == CodeResultInvalid && o.ErrorDetail == detailIssued) {
+		// The mark of an earlier attempt that issued stays: it is what ends this one if it fails after the CA again.
+		empty, detail := Code(""), ""
+		start.ErrorCode, start.ErrorDetail = &empty, &detail
+	}
+	if err := i.cfg.Store.UpdateOrder(ctx, o.ID, start); err != nil {
 		return err
 	}
 	acctKey, err := i.openAccountKey(acct)
@@ -146,22 +151,33 @@ func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d 
 		return i.orderFailed(ctx, o, acct, err)
 	}
 	if err := i.finish(ctx, o, acct, st, d, key, chain); err != nil {
-		// The CA has issued and the key is gone, so asking again issues a second certificate for the same names. One such
-		// retry is allowed, for a store error that passes (a deadlock, a restart of the database); the same order failing
-		// twice has a cause that waiting does not remove, so it ends here and the planner decides about a new one. The count
-		// lives in memory: a restart gives one more try, which is all it costs.
-		i.afterIssue[o.ID]++
-		if i.afterIssue[o.ID] < 2 {
-			return err
-		}
-		delete(i.afterIssue, o.ID)
-		if ferr := i.fail(ctx, o, CodeResultInvalid, ""); ferr != nil {
-			return errors.Join(err, ferr)
-		}
-		return errors.Join(err, errOrderEnded)
+		return i.afterIssueFailed(ctx, o, err)
 	}
 	delete(i.afterIssue, o.ID)
 	return nil
+}
+
+// detailIssued marks an order whose CA call issued a certificate that could not be stored. It is written in error_detail
+// beside acme_result_invalid, and survives a restart (ResetStuck leaves both columns), so a crash loop cannot keep asking.
+const detailIssued = "issued_unstored"
+
+// afterIssueFailed handles a store error after the CA has issued and the key is gone: asking again issues a second
+// certificate for the same names. One such retry is allowed, for a store error that passes (a deadlock, a restart of the
+// database), after a hold of OrderRetry; the same order failing twice has a cause that waiting does not remove, so it ends as
+// failed with acme_result_invalid. The planner then makes no new order for the set for AfterIssuePause (plan.go), because
+// every order costs up to two public certificates and the CA's duplicate-certificate limit would lock the real renewal out.
+// The first failure is marked in the row; the count in memory covers a store that cannot write the mark.
+func (i *Issuer) afterIssueFailed(ctx context.Context, o Order, cause error) error {
+	i.afterIssue[o.ID]++
+	if i.afterIssue[o.ID] < 2 && !(o.ErrorCode == CodeResultInvalid && o.ErrorDetail == detailIssued) {
+		code, detail, next := CodeResultInvalid, detailIssued, i.now().Add(OrderRetry)
+		return errors.Join(cause, i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{ErrorCode: &code, ErrorDetail: &detail, NextTryAt: &next}))
+	}
+	delete(i.afterIssue, o.ID)
+	if ferr := i.fail(ctx, o, CodeResultInvalid, detailIssued); ferr != nil {
+		return errors.Join(cause, ferr)
+	}
+	return cause
 }
 
 // intakeKey is the public key an order's key is sealed to.
@@ -362,6 +378,3 @@ func sameNames(a, b []string) bool {
 }
 
 func leafNames(c *x509.Certificate) []string { return c.DNSNames }
-
-// errOrderEnded marks an error after which the order was already ended as failed, so processOrder does not hold it.
-var errOrderEnded = errors.New("acme: the order was ended after the CA issued")

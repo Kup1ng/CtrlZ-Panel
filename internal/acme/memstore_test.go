@@ -30,6 +30,9 @@ type memStore struct {
 	now       func() time.Time
 	// failFinish makes FinishOrder return the error, to test a lost race.
 	failFinish error
+	// failListAccounts and failRaise make the two calls fail, to test an error before the CA is asked and one after a
+	// waiting_node order was written.
+	failListAccounts, failRaise error
 }
 
 func newMemStore(now func() time.Time) *memStore {
@@ -62,6 +65,9 @@ func (s *memStore) SetCAASeen(_ context.Context, k certcheck.Kind, at *time.Time
 func (s *memStore) ListAccounts(context.Context) ([]Account, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failListAccounts != nil {
+		return nil, s.failListAccounts
+	}
 	var out []Account
 	for _, ca := range AllCAs() {
 		out = append(out, *s.accounts[ca])
@@ -323,6 +329,9 @@ func (s *memStore) UpdateRevocation(_ context.Context, r Revocation) error {
 func (s *memStore) Raise(_ context.Context, _, kind, key string, params map[string]string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failRaise != nil {
+		return s.failRaise
+	}
 	s.alerts[kind+"/"+key] = params
 	return nil
 }

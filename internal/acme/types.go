@@ -93,6 +93,7 @@ const (
 	CodeCAAMissing       Code = "caa_missing"
 	CodeNodesNotReady    Code = "nodes_not_ready"
 	CodeNotReady         Code = "acme_not_ready"
+	CodeIntakeMissing    Code = "intake_key_missing"
 	CodeAccountLost      Code = "acme_account_lost"
 )
 
@@ -111,6 +112,12 @@ const (
 	OrderRetry = 15 * time.Minute
 	// FailurePause is the time after a failed order of a set in which no new one is made.
 	FailurePause = 6 * time.Hour
+	// AfterIssuePause is the time after an order that failed with acme_result_invalid (the CA issued and the result was
+	// lost or refused) in which no new order is made for the set, unless a row of the set was revoked since. Each such order
+	// costs up to two public certificates and Let's Encrypt allows 5 for one set of names in 7 days, so a fault that persists must
+	// not spend that limit and lock the real renewal out. It equals the window of RecentOrders, which is where the planner sees
+	// the failure. An operator who has fixed the cause starts an order with :issue, which this pause does not touch.
+	AfterIssuePause = 7 * 24 * time.Hour
 	// RenewFailedAfter is how long a set must have failed for cert_renew_failed.
 	RenewFailedAfter = 24 * time.Hour
 	// DeactivateRetry is the retry of an account deactivation.

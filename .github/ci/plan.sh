@@ -27,6 +27,8 @@ case "${GITHUB_REF_NAME:-}" in
     echo "plan: $GITHUB_REF_NAME is a lane branch: the mutants do not run here (main and ci/full-* run them)"
     ;;
 esac
+# Whether this run carries the web job (D94): web=1 or web=0, with its reason; .github/ci/web.sh says the rule.
+sh "$(dirname "$0")/web.sh" plan
 # The plan is printed so that a run can be read afterwards without a download.
 echo "::group::plan.json"
 cat "$out"

@@ -56,7 +56,7 @@ func TestAMissingIntakeKeyFailsTheOrderBeforeTheCA(t *testing.T) {
 	if err := h.process(true); err != nil {
 		t.Fatal(err)
 	}
-	if o := h.orderState(id); o.State != OrderFailed || o.ErrorCode != CodeNotReady || len(h.conn.obtained) != 0 {
+	if o := h.orderState(id); o.State != OrderFailed || o.ErrorCode != CodeIntakeMissing || len(h.conn.obtained) != 0 {
 		t.Fatalf("order %+v, obtained %d", o, len(h.conn.obtained))
 	}
 }

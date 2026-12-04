@@ -838,14 +838,10 @@ func TestPruneStopsWhenAServedSnippetCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	crt, key := pairNames(certcheck.Panel, c.ID)
-	// A directory where the snippet is: reading it fails with something other than "not found", on every platform.
-	snip := filepath.Join(w.dir, snippetName("panel.example.ir"))
-	if err := os.Remove(snip); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(snip, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	// A served host whose snippet name is past the 255 bytes of a file name: the Lstat fails with ENAMETOOLONG, a fault
+	// that is neither "missing" nor a foreign file (a directory, a link or a FIFO is judged "not ours" by readBounded and
+	// is no fault), and it needs no privilege or platform feature to produce.
+	w.writeEnv("CTRLZ_ENV_FORMAT_3=1\nCTRLZ_PANEL_HOST=" + tooLongForASnippet() + "\nCTRLZ_ADMIN_HOST=admin.example.ir\n")
 	if err := w.prune(); err == nil {
 		t.Fatal("the clean-up reported success on a snippet it could not read")
 	}
@@ -989,23 +985,48 @@ func TestAnACMEInstallSurvivesAnApplyWithNoUploadedCertificate(t *testing.T) {
 	}
 }
 
-// A snippet that cannot be read (a directory stands for any I/O fault: the open succeeds and the read fails) is neither
-// "no snippet" nor "not the script's": the apply stops with an error and removes nothing, as keepNamed does. Before
-// AC-r3-4 the snippet of a host with no uploaded certificate was removed on such a fault.
+// tooLongForASnippet is a valid host (at most 253 characters, labels of at most 63) whose snippet name, host + ".caddy",
+// is past the 255 bytes of a file name. Looking it up in the directory fails with ENAMETOOLONG: an I/O fault that is not
+// "missing" and not a foreign file, and that needs no privilege to produce (a file mode would not stop root).
+func tooLongForASnippet() string {
+	l := strings.Repeat("a", 61)
+	h := l + "." + l + "." + l + "." + l + ".ir"
+	if !validHost(h) || len(snippetName(h)) <= 255 {
+		panic("the test host is not the long valid host it is meant to be")
+	}
+	return h
+}
+
+// A snippet that cannot be inspected is neither "no snippet" nor "not the script's": the apply stops with an error and
+// removes nothing, as keepNamed does. Before AC-r3-4 the snippet of a host with no uploaded certificate was removed on such
+// a fault. A directory, a link or a FIFO at the name is not a fault: readBounded calls it "not ours" (boundedfile_test.go),
+// so the fault here is a directory the process may not search, which fails the Lstat with EACCES.
 func TestAnUnreadableSnippetStopsTheApplyAndIsNotRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a directory mode stops no one on Windows and no one who is root")
+	}
 	w := newWorld(t)
-	snippet := filepath.Join(w.dir, "panel.example.ir.caddy")
-	if err := os.Mkdir(snippet, 0o700); err != nil {
+	// A snippet that is not the script's: the apply would remove it if it went on, so it is what shows the apply stopped.
+	stale := filepath.Join(w.dir, "panel.example.ir.caddy")
+	if err := os.WriteFile(stale, []byte("# not the script's\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(w.dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(w.dir, 0o700) })
 	src := &fakeSource{settings: settings()}
-	if _, _, err := w.apply(src); err == nil {
-		t.Errorf("apply went on with a snippet it could not read")
+	_, _, err := w.apply(src)
+	if err == nil || !strings.Contains(err.Error(), "snippet of the") {
+		t.Errorf("apply went on with a snippet it could not read: %v", err)
 	}
 	if _, err := w.commit(src); err == nil {
 		t.Errorf("commit went on with a snippet it could not read")
 	}
-	if fi, err := os.Lstat(snippet); err != nil || !fi.IsDir() {
-		t.Errorf("the unreadable snippet was removed: %v", err)
+	if err := os.Chmod(w.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(stale); err != nil {
+		t.Errorf("the snippet was removed after the fault: %v", err)
 	}
 }

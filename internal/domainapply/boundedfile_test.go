@@ -68,3 +68,26 @@ func TestCertsOnlyReadersTakeAForeignFileAsNotOurs(t *testing.T) {
 		t.Fatalf("a linked snippet counts as the ACME script's: %v %v", ok, err)
 	}
 }
+
+// A name the file system cannot look up is an I/O fault, never "missing" and never a foreign file.
+func TestReadBoundedReportsAFaultAsAnError(t *testing.T) {
+	if _, st, err := readBounded(t.TempDir(), snippetName(tooLongForASnippet()), 10); err == nil || st != fileMissing {
+		t.Fatalf("a name past 255 bytes: state %d, error %v", st, err)
+	}
+}
+
+// The clean-up reads the snippet as the apply does: a directory at its name is not ours and keeps nothing, and a name that
+// cannot be looked up stops it.
+func TestKeepNamedReadsTheSnippetBounded(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, snippetName("panel.example.ir")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keep := map[string]bool{}
+	if err := keepNamed(dir, []string{"panel.example.ir"}, keep); err != nil || len(keep) != 0 {
+		t.Fatalf("a directory at the snippet's name: keep %v, error %v", keep, err)
+	}
+	if err := keepNamed(dir, []string{tooLongForASnippet()}, keep); err == nil {
+		t.Fatal("a snippet that cannot be looked up was taken for missing")
+	}
+}

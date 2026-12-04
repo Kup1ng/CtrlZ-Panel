@@ -141,7 +141,7 @@ func (i *Issuer) makeOrders(ctx context.Context, st Settings, d Domains, rows []
 	var errs []error
 	for _, w := range wantedSets(d, st, false) {
 		mine := ordersOf(recent, w)
-		open, failedAt := false, time.Time{}
+		open, failedAt, issuedFailedAt := false, time.Time{}, time.Time{}
 		for _, o := range mine {
 			if o.State.Open() {
 				open = true
@@ -149,11 +149,21 @@ func (i *Issuer) makeOrders(ctx context.Context, st Settings, d Domains, rows []
 			if o.State == OrderFailed && o.FinishedAt != nil && o.FinishedAt.After(failedAt) {
 				failedAt = *o.FinishedAt
 			}
+			// acme_result_invalid only comes after the CA has issued (order.go), so it is the code of a failure that cost
+			// a public certificate.
+			if o.State == OrderFailed && o.ErrorCode == CodeResultInvalid && o.FinishedAt != nil && o.FinishedAt.After(issuedFailedAt) {
+				issuedFailedAt = *o.FinishedAt
+			}
 		}
 		if open || !i.due(rows, revoked, w, d, now) {
 			continue
 		}
 		if !failedAt.IsZero() && now.Sub(failedAt) < FailurePause && !revokedSince(rows, revs, w, failedAt) {
+			continue
+		}
+		// A failure after issuance is not retried by the clock: a persistent fault would issue two certificates every
+		// pause, and the CA's duplicate-certificate limit would lock the real renewal out (5.8).
+		if !issuedFailedAt.IsZero() && now.Sub(issuedFailedAt) < AfterIssuePause && !revokedSince(rows, revs, w, issuedFailedAt) {
 			continue
 		}
 		purpose := PurposeIssue
@@ -359,7 +369,9 @@ func (i *Issuer) certAlerts(ctx context.Context, st Settings, d Domains, rows []
 			}
 		}
 		mine := ordersOf(recent, w)
-		if t, code, failing := failingSince(mine); failing && now.Sub(t) >= RenewFailedAfter {
+		// A failure after the CA issued is raised at once: it holds the set for a week (AfterIssuePause), so waiting a day
+		// for the alert would hide a fault the operator has to fix.
+		if t, code, failing := failingSince(mine); failing && (now.Sub(t) >= RenewFailedAfter || code == CodeResultInvalid) {
 			raise("warning", AlertRenewFailed, w.key, "", code)
 		} else {
 			closeAlert(AlertRenewFailed, w.key)
