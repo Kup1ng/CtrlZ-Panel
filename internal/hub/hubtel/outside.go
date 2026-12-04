@@ -235,7 +235,7 @@ func (o *outside) handleKey(ctx context.Context, node uuid.UUID, r *hubv1.BlockK
 		t.dropBlockKey.add()
 		return
 	}
-	if t.cfg.Directory == nil || !t.cfg.Directory.Allowed(ep, node, t.cfg.Now()) {
+	if t.cfg.Directory == nil || !t.cfg.Directory.AllowedNow(ep, node) {
 		t.dropPair.add()
 		return
 	}

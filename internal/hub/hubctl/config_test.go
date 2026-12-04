@@ -34,6 +34,7 @@ func configRead(mode string) store.HubConfigRead {
 	return store.HubConfigRead{
 		Found: true, Status: "active",
 		DNSBind: netip.MustParseAddr("198.51.100.10"), DNSAdv: netip.MustParseAddr("198.51.100.10"),
+		ProxyBind: netip.MustParseAddr("198.51.100.11"), ProxyAdv: netip.MustParseAddr("198.51.100.11"),
 		ResolveMode: mode, DNSZone: "ctrlz.example",
 		PanelHost: "Panel.Example", AdminHost: "admin.example",
 		Upstreams: []store.HubUpstream{
@@ -179,5 +180,20 @@ func TestTheNodeConfigCarriesTheSpoolPublicKey(t *testing.T) {
 	c, err := b.Build(configRead("hybrid"))
 	if err != nil || !bytes.Equal(c.SpoolPublicKey, b.SpoolPublicKey) {
 		t.Fatalf("%v %x", err, c.SpoolPublicKey)
+	}
+}
+
+// G-XG-33: a row with no proxy address (one from before P4) is not given its DNS address as the proxy's: the proxy would take 80 and
+// 443 there and the node's firewall would refuse it. The config is not built.
+func TestBuildRefusesARowWithNoProxyAddress(t *testing.T) {
+	for name, cut := range map[string]func(*store.HubConfigRead){
+		"bind":       func(r *store.HubConfigRead) { r.ProxyBind = netip.Addr{} },
+		"advertised": func(r *store.HubConfigRead) { r.ProxyAdv = netip.Addr{} },
+	} {
+		r := configRead("hybrid")
+		cut(&r)
+		if _, err := testBuilder().Build(r); err == nil {
+			t.Fatalf("%s: a config was built for a node with no proxy address", name)
+		}
 	}
 }

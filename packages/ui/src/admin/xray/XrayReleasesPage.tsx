@@ -145,6 +145,8 @@ function NodeRelease({n, releases}: {n: XrayNodeRelease; releases: string[]}) {
             </Button>
           </div>
           {!active ? <p className="text-muted text-xs">{t("xray.page.xray.fetchNeedsActive")}</p> : null}
+          {/* D92: until the catalog release builds the fetch (P6), the bundle is carried to the node by hand. */}
+          <p className="text-muted text-xs">{t("xray.page.xray.fetchByHand")}</p>
         </div>
 
         <div className="flex flex-col gap-2">

@@ -92,6 +92,15 @@ var execSelf = map[string]string{
 	"internal/logattr/crash_test.go": "re-runs the test binary in a child that dies of an unrecovered panic, to show that GOTRACEBACK=none keeps frames out of the crash output",
 }
 
+// execFromEnv are the files that start one program whose path a CI step puts in an environment variable: the file reads it into a
+// local variable of the name given here and passes only that variable as the program. The program is the pinned Xray core, which a
+// test runs with "run -test" on the accepted share-link corpus (p4b-proxy 15.5, T-067); the path cannot be a literal because CI
+// fetches the binary into a directory it chooses. The test itself refuses a binary that is not called xray, so a container runtime
+// named by mistake does not start. Any other expression in the file still fails.
+var execFromEnv = map[string]string{
+	"internal/xraycorpus/corpus_test.go": "bin",
+}
+
 // cmdSettable are the fields of os/exec.Cmd that a file may assign: none of them chooses the program. Every other
 // field (Path, Args, Err, Lookup, SysProcAttr, ExtraFiles, Process, ...) fails, so a field a later Go release
 // adds starts refused.
@@ -239,6 +248,9 @@ func execProblems(path, src string) []string {
 				if _, ok := execSelf[path]; ok && isOsArgs0(x.Args[idx], osNames) {
 					return true
 				}
+				if id, ok := x.Args[idx].(*ast.Ident); ok && execFromEnv[path] == id.Name {
+					return true
+				}
 				if _, ok := execFromVariable[path]; !ok {
 					out = append(out, pos(x)+"exec."+sel.Sel.Name+" names its program by an expression, which could be a container runtime; use toolcmd.Go, toolcmd.Git, deploy.Docker or deploy.DockerRun")
 				}
@@ -312,6 +324,11 @@ func TestGoRunsNoContainerCommandOutsideDeploy(t *testing.T) {
 			out = append(out, "execSelf lists "+p+", which no longer re-runs the test binary: remove the entry")
 		}
 	}
+	for p, name := range execFromEnv {
+		if !strings.Contains(s.goFiles[p], "exec.CommandContext(ctx, "+name+",") {
+			out = append(out, "execFromEnv lists "+p+", which starts no program by the variable "+name+" any more: remove the entry")
+		}
+	}
 	for p := range execFromVariable {
 		if !used[p] {
 			out = append(out, "execFromVariable lists "+p+", which starts no program by the variable sh any more: remove the entry")
@@ -332,6 +349,9 @@ func TestGoExecLintCanFail(t *testing.T) {
 	}{
 		{"the test binary itself, in a file that may re-run it", "internal/logattr/crash_test.go", "package x\nimport (\n\"os\"\n\"os/exec\"\n)\nfunc f() { exec.Command(os.Args[0], \"-test.run=X\") }\n", false},
 		{"the test binary itself, in a file nobody listed", "x/a.go", "package x\nimport (\n\"os\"\n\"os/exec\"\n)\nfunc f() { exec.Command(os.Args[0], \"-test.run=X\") }\n", true},
+		{"the env-named program, in the file that may start it", "internal/xraycorpus/corpus_test.go", "package x\nimport (\n\"context\"\n\"os/exec\"\n)\nfunc f(ctx context.Context, bin string) { exec.CommandContext(ctx, bin, \"run\") }\n", false},
+		{"another variable, in the file that may start the env-named program", "internal/xraycorpus/corpus_test.go", "package x\nimport (\n\"context\"\n\"os/exec\"\n)\nfunc f(ctx context.Context, rt string) { exec.CommandContext(ctx, rt, \"run\") }\n", true},
+		{"the env-named variable, in a file nobody listed", "x/a_test.go", "package x\nimport (\n\"context\"\n\"os/exec\"\n)\nfunc f(ctx context.Context, bin string) { exec.CommandContext(ctx, bin, \"run\") }\n", true},
 		{"another argument, in a file that may re-run the binary", "internal/logattr/crash_test.go", "package x\nimport (\n\"os\"\n\"os/exec\"\n)\nfunc f() { exec.Command(os.Args[1]) }\n", true},
 		{"docker run by literal", "x/a.go", "package x\nimport \"os/exec\"\nfunc f() { exec.Command(\"docker\", \"run\", \"alpine\") }\n", true},
 		{"docker with a safe verb by literal", "x/a.go", "package x\nimport \"os/exec\"\nfunc f() { exec.Command(\"docker\", \"logs\", \"c\") }\n", true},
