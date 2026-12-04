@@ -13,6 +13,7 @@ import (
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	telemetryv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/telemetry/v1"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
@@ -175,12 +176,14 @@ func TestClickHouseStoppedForAWhileLosesNoBlockAndTheHubRecoversByItself(t *test
 	})
 
 	lab.stop()
-	errsBefore := w.in.Stats()["writer_error_logs"]
 	for i := uint64(2); i <= 5; i++ {
 		w.sendMixed(node1, i, 50) // acknowledged from the WAL, ClickHouse or not
 	}
-	testwait.UntilEvery(t, 2*time.Minute, 200*time.Millisecond, "the writer to notice that the server is away", func() bool {
-		return w.in.Stats()["writer_error_logs"] > errsBefore
+	// The writer does not return an error while the server is away: it retries the block until it can store it, and raises the alert of
+	// an ingest that has stopped after ten failed tries (5.4). That alert is how the test sees that the writer has noticed; the counter
+	// of errors that end a pass (writer_error_logs) never rises in an outage.
+	testwait.UntilEvery(t, 2*time.Minute, 200*time.Millisecond, "the writer to raise the alert that ingest has stopped", func() bool {
+		return w.alerted(store.HubAlertIngestStopped)
 	})
 	ns := w.in.logs.get(node1)
 	if n := ns.log.CountFrom(ns.pos); n == 0 {
@@ -199,17 +202,17 @@ func TestClickHouseStoppedForAWhileLosesNoBlockAndTheHubRecoversByItself(t *test
 	}
 }
 
-// TestAServerKilledInTheMiddleOfAnInsertHasEveryRowOnceAfterTheRetry (11.5 items 2 and 3): eight blocks of a piece's size are inserted one
+// TestAServerKilledInTheMiddleOfAnInsertHasEveryRowOnceAfterTheRetry (11.5 items 2 and 3): twelve blocks of a piece's size are inserted one
 // after the other and the server gets a kill -9 while one of them is in progress. After the restart every block is sent again under its
 // token, those the hub had an answer for as a replay and the rest as a retry. Whichever side of its commit the kill fell on, the table
-// holds exactly the eight blocks and each rollup exactly their counts: the claim of the token (5.4 step 3) on a server that really lost
+// holds exactly the twelve blocks and each rollup exactly their counts: the claim of the token (5.4 step 3) on a server that really lost
 // its process.
 func TestAServerKilledInTheMiddleOfAnInsertHasEveryRowOnceAfterTheRetry(t *testing.T) {
 	lab := startCHLab(t)
 	sink := lab.sink()
 	conn := lab.reader()
 	// A piece is at most 100,000 rows, which the ingest profile's memory limit is sized for.
-	const blocks, per = 8, 100_000
+	const blocks, per = 12, 100_000
 	ts := time.Now().UTC().Unix() - 60
 	var all [blocks]*block
 	var toks [blocks]string
@@ -217,39 +220,46 @@ func TestAServerKilledInTheMiddleOfAnInsertHasEveryRowOnceAfterTheRetry(t *testi
 		all[i] = bigRawBlock(tenA, epA, ts, per, uint64(i+1))
 		toks[i] = token("logs", uint64(i+1), []byte(fmt.Sprintf("kill-test-%d", i)))
 	}
+	first := make(chan struct{})
 	ended := make(chan struct{})
 	var acked int
+	var insertErr error
 	var mu sync.Mutex
 	go func() {
 		defer close(ended)
 		for i := range all {
 			if err := sink.Insert(context.Background(), all[i], toks[i]); err != nil {
-				t.Logf("insert %d ended with: %v", i, err)
+				mu.Lock()
+				insertErr = err
+				if i == 0 {
+					close(first) // the first insert failed before any kill: the check below reports it
+				}
+				mu.Unlock()
 				return
 			}
 			mu.Lock()
 			acked++
 			mu.Unlock()
+			if i == 0 {
+				close(first)
+			}
 		}
 	}()
-	// Kill when the server shows an insert in progress; if the series ends first, or none is ever seen, the kill still comes and the
-	// replay below must still leave one copy of each block.
-	testwait.Holds(90*time.Second, 10*time.Millisecond, func() bool {
-		select {
-		case <-ended:
-			return true
-		default:
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		var n uint64
-		return conn.QueryRow(ctx, "SELECT count() FROM system.processes WHERE query_kind = 'Insert'").Scan(&n) == nil && n > 0
-	})
+	// The kill is timed from the test's own loop, not from system.processes: ctrlz.xml closes that table to every user, the migrator
+	// included, so a poll of it would never see an insert and the kill would come after the series. After the first answer the second
+	// insert is starting and the others follow it back to back, so a kill that takes a moment to reach the server lands inside one.
+	testwait.Receive(t, first, 2*time.Minute, "the first block to be answered")
 	lab.kill()
 	testwait.Receive(t, ended, 2*time.Minute, "the insert series to end")
 	mu.Lock()
-	t.Logf("the kill came after %d of %d blocks were answered", acked, blocks)
+	answered, cut := acked, insertErr
 	mu.Unlock()
+	// A kill that fell after the last answer tests nothing: the replay below would only be the one of the resent-block test. Fail instead
+	// of passing without the claim being tried.
+	if answered < 1 || answered >= blocks || cut == nil {
+		t.Fatalf("the kill did not interrupt the series: %d of %d blocks were answered and the series ended with %v", answered, blocks, cut)
+	}
+	t.Logf("the kill came after %d of %d blocks were answered; the insert in progress ended with: %v", answered, blocks, cut)
 	lab.start()
 	for i := range all {
 		testwait.UntilEvery(t, 3*time.Minute, time.Second, fmt.Sprintf("block %d under its token", i), func() bool {

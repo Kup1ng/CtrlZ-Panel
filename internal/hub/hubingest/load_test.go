@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"runtime"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2"
 	"github.com/google/uuid"
 
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
@@ -192,11 +194,16 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 	tenants := envInt("CTRLZ_LOAD_TENANTS", 20)
 	nodeCount := envInt("CTRLZ_LOAD_NODES", 2)
 	names := envInt("CTRLZ_LOAD_NAMES", 20_000)
+	// CTRLZ_LOAD_BACKLOG=1 holds the writer until every batch is sent, so the WAL holds the whole run, and times only the drain: the hub's
+	// rate to ClickHouse with nothing else in the way, which is the "backlog drained at 100,000 rows a second" line of 11.6. Without it the
+	// writer runs while the nodes send and the rate is the lower of the two paces.
+	backlog := os.Getenv("CTRLZ_LOAD_BACKLOG") == "1"
+	hold := make(chan struct{})
 	const batchRows = 10_000
 
 	lab := startCHLab(t)
 	w := newWorldAt(t, time.Now().UTC(), func(c *Config) {
-		c.Sink = lab.sink()
+		c.Sink = &heldSink{Sink: lab.sink(), hold: hold}
 		c.PieceIdle = 200 * time.Millisecond
 		c.RetryMin, c.RetryMax = 100*time.Millisecond, time.Second
 		c.DropAfterTries = DropAfter
@@ -209,6 +216,9 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 	gen := newLoadGen(42, names, eps, 50, 30)
 	conn := lab.reader()
 	runIngest(t, w)
+	if !backlog {
+		close(hold)
+	}
 
 	setClock := func() {
 		w.clk.mu.Lock()
@@ -238,11 +248,17 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 		sent += n
 	}
 	sentIn := time.Since(started)
+	// In backlog mode the writer was held in its first insert while the nodes sent; letting it go starts the drain, timed alone.
+	drainFrom := time.Now()
+	if backlog {
+		close(hold)
+	}
 	testwait.UntilEvery(t, 30*time.Minute, time.Second, "every row in ClickHouse", func() bool {
 		var got uint64
 		return conn.QueryRow(context.Background(), "SELECT count() FROM ctrlz.dns_raw").Scan(&got) == nil && got == uint64(rows)
 	})
 	storedIn := time.Since(started)
+	drained := time.Since(drainFrom)
 
 	if sum := lab.count(conn, "SELECT sum(queries) FROM ctrlz.agg_reason"); sum != uint64(rows) {
 		t.Errorf("agg_reason counts %d of %d rows", sum, rows)
@@ -262,18 +278,76 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 			t.Errorf("the run counted %s = %d", k, v)
 		}
 	}
-	// The size of what was stored, by table: the line the server run reads for "dns_raw about 45 bytes a row" and the rollup sizes of 11.6. A
-	// server that does not let the migrator read system.parts costs this line only.
-	if rowsOfParts, err := conn.Query(context.Background(), "SELECT table, sum(rows), sum(bytes_on_disk) FROM system.parts WHERE database = 'ctrlz' AND active GROUP BY table ORDER BY table"); err == nil {
-		for rowsOfParts.Next() {
-			var table string
-			var n, bytes uint64
-			if rowsOfParts.Scan(&table, &n, &bytes) == nil && n > 0 {
-				t.Logf("PARTS table=%s rows=%d bytes=%d bytes_per_row=%.1f", table, n, bytes, float64(bytes)/float64(n))
-			}
+	// The size of what was stored, by table: the line the server run reads for "dns_raw about 45 bytes a row" and the rollup sizes of
+	// 11.6, taken as ctrlz_janitor (the one user that may read system.parts) after the load and again after a merge to one part. A query
+	// that fails fails the test: a run with no PARTS line is a run without the measure.
+	logParts(t, lab.janitor(), "load")
+	for _, table := range []string{"dns_raw", "counts_5m", "agg_category", "agg_counts", "agg_reason", "agg_geo", "agg_domain"} {
+		if err := conn.Exec(context.Background(), "OPTIMIZE TABLE ctrlz."+table+" FINAL"); err != nil {
+			t.Errorf("OPTIMIZE TABLE %s FINAL: %v", table, err)
 		}
-		_ = rowsOfParts.Close()
 	}
-	t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d sent_s=%.1f stored_s=%.1f rows_per_s=%.0f rate_answers=%d",
-		rows, tenants, nodeCount, names, sentIn.Seconds(), storedIn.Seconds(), float64(rows)/storedIn.Seconds(), rated)
+	logParts(t, lab.janitor(), "optimized")
+	if backlog {
+		t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=backlog send_s=%.1f drain_s=%.1f send_rows_per_s=%.0f rows_per_s=%.0f rate_answers=%d go_sys_mib=%d",
+			rows, tenants, nodeCount, names, sentIn.Seconds(), drained.Seconds(), float64(rows)/sentIn.Seconds(), float64(rows)/drained.Seconds(), rated, goSysMiB())
+		return
+	}
+	t.Logf("LOAD rows=%d tenants=%d nodes=%d names=%d mode=live sent_s=%.1f stored_s=%.1f rows_per_s=%.0f rate_answers=%d go_sys_mib=%d",
+		rows, tenants, nodeCount, names, sentIn.Seconds(), storedIn.Seconds(), float64(rows)/storedIn.Seconds(), rated, goSysMiB())
+}
+
+// logParts logs one PARTS line for each table that holds rows. It fails the test when the server will not answer, which is the case the
+// old harness hid.
+func logParts(t *testing.T, conn clickhouse.Conn, when string) {
+	t.Helper()
+	rs, err := conn.Query(context.Background(), "SELECT table, sum(rows), sum(bytes_on_disk) FROM system.parts WHERE database = 'ctrlz' AND active GROUP BY table ORDER BY table")
+	if err != nil {
+		t.Errorf("the PARTS query (%s): %v", when, err)
+		return
+	}
+	defer func() { _ = rs.Close() }()
+	seen := 0
+	for rs.Next() {
+		var table string
+		var n, bytes uint64
+		if err := rs.Scan(&table, &n, &bytes); err != nil {
+			t.Errorf("the PARTS row (%s): %v", when, err)
+			return
+		}
+		if n > 0 {
+			seen++
+			t.Logf("PARTS when=%s table=%s rows=%d bytes=%d bytes_per_row=%.1f", when, table, n, bytes, float64(bytes)/float64(n))
+		}
+	}
+	if err := rs.Err(); err != nil {
+		t.Errorf("the PARTS rows (%s): %v", when, err)
+	}
+	if seen == 0 {
+		t.Errorf("no table holds a part (%s)", when)
+	}
+}
+
+// goSysMiB is the memory the Go runtime of the test process has taken from the system: the hub's share of the run is within it (the
+// generator, the batches and the test's own buffers are in the same process, so it is an upper bound, not the hub's own figure).
+func goSysMiB() uint64 {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	return m.Sys >> 20
+}
+
+// heldSink makes a writer wait before its first insert until hold is closed (or the run ends). It is how the harness has the WAL fill with
+// the whole run while the intake still works: the intake's group fsync is a loop of Run, so the loops cannot simply be started late.
+type heldSink struct {
+	Sink
+	hold chan struct{}
+}
+
+func (s *heldSink) Insert(ctx context.Context, b *block, token string) error {
+	select {
+	case <-s.hold:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return s.Sink.Insert(ctx, b, token)
 }

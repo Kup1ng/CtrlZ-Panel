@@ -138,7 +138,7 @@ func TestAHostileNodeCostsOnlyItsOwnRowsAndTheHonestNodesRowsAreStoredExactly(t 
 	if a := w.sendLogs(hostile, over); a.Durable || a.Refused != telemetryv1.AckRefusal_ACK_REFUSAL_INVALID {
 		t.Fatalf("20,001 rows: %+v", a)
 	}
-	// 6. Rows of every bad time in one valid seal, and a batch with a row of a foreign tenant among good ones.
+	// 6. Rows of every bad time in one valid seal. (A row of a foreign tenant among good ones is the refusal test of ingest_test.go.)
 	w.sendLogs(hostile, w.logBatch(21,
 		w.row(epA, ago(w, 400*24*time.Hour), nil), w.row(epA, w.clk.now().Add(400*24*time.Hour), nil), w.row(epA, w.clk.now().Add(-time.Hour*24*40), nil)))
 	// 7. Counter files: counts of 2^64 - 1, and a lost window 400 days old. Both go through the same validators the hub's telemetry
@@ -162,6 +162,9 @@ func TestAHostileNodeCostsOnlyItsOwnRowsAndTheHonestNodesRowsAreStoredExactly(t 
 	if wire.ValidateCountersBatch(oldLost, w.clk.now().Unix()) == nil {
 		t.Fatal("a lost window 400 days old passes the envelope check: it would write 9,600 gaps from one message")
 	}
+	// It is also handed to the hub, as a node with no validator in front of it would: whatever the intake does with it, the judge may
+	// not turn it into a gap for each 5-minute bucket of 400 days (checked with the gap count at the end).
+	w.sendCounters(hostile, oldLost)
 	// 8. The flood: a full-speed run of one-row batches, all for the foreign Endpoint. The node's own limiters answer RATE, and what gets
 	// in costs only the hostile node's own WAL.
 	rate, durable := 0, 0
@@ -226,6 +229,10 @@ func TestAHostileNodeCostsOnlyItsOwnRowsAndTheHonestNodesRowsAreStoredExactly(t 
 	}
 	if w.db.gapBuckets() == 0 {
 		t.Error("the forged counter file left no gap: the window it stood for would show as covered")
+	}
+	// The forged file stands for one window and the lost marker 400 days old for none: far under the 9,600 buckets its window would be.
+	if n := w.db.gapBuckets(); n > 10 {
+		t.Errorf("%d gap buckets after the hostile counter files: the lost window 400 days old was written as gaps", n)
 	}
 	// One alert an hour for the refused batches of one node, however many there were.
 	w.amu.Lock()

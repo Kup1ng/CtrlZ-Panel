@@ -2,7 +2,6 @@ package hubingest
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"math/rand/v2"
 	"net"
@@ -33,7 +32,9 @@ type chLab struct {
 	name string
 	addr string
 	pw   map[string]string
-	mig  *sql.DB
+	// ping asks the migrator's connection whether the server answers. The *sql.DB itself stays inside startCHLab: database/sql is imported only
+	// by the store and the migration runner (TestPgxOnlyWhereItBelongs), and nothing else here needs the type.
+	ping func(context.Context) error
 }
 
 func chUserList() []string { return []string{"migrator", "ingest", "api", "preview", "janitor"} }
@@ -118,12 +119,13 @@ func startCHLab(t *testing.T) *chLab {
 		t.Fatalf("docker run: %v\n%s", err, out)
 	}
 	t.Cleanup(func() { _ = deploy.Docker(context.Background(), "rm", "-f", lab.name).Run() })
-	lab.mig = migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: lab.addr, User: "ctrlz_migrator", Password: lab.pw["migrator"]})
-	t.Cleanup(func() { _ = lab.mig.Close() })
+	mig := migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: lab.addr, User: "ctrlz_migrator", Password: lab.pw["migrator"]})
+	lab.ping = mig.PingContext
+	t.Cleanup(func() { _ = mig.Close() })
 	lab.waitReady()
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	if _, err := migrate.UpAnalytics(ctx, lab.mig); err != nil {
+	if _, err := migrate.UpAnalytics(ctx, mig); err != nil {
 		t.Fatalf("the ClickHouse migrations: %v", err)
 	}
 	return lab
@@ -135,7 +137,7 @@ func (l *chLab) waitReady() {
 	testwait.UntilEvery(l.t, 3*time.Minute, time.Second, "ClickHouse to answer", func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return l.mig.PingContext(ctx) == nil
+		return l.ping(ctx) == nil
 	})
 }
 
@@ -173,10 +175,16 @@ func (l *chLab) sink() *CH {
 }
 
 // reader is the migrator, whose policy reads every tenant: the reference every test compares with.
-func (l *chLab) reader() clickhouse.Conn {
+func (l *chLab) reader() clickhouse.Conn { return l.connAs("migrator") }
+
+// janitor is the one user that may read system.parts (users.xml), which ctrlz.xml closes to everyone else: the measure of the stored
+// bytes of the load run goes through it, so the lab does not widen any grant to take it.
+func (l *chLab) janitor() clickhouse.Conn { return l.connAs("janitor") }
+
+func (l *chLab) connAs(user string) clickhouse.Conn {
 	l.t.Helper()
 	conn, err := clickhouse.Open(&clickhouse.Options{
-		Addr: []string{l.addr}, Auth: clickhouse.Auth{Database: "default", Username: "ctrlz_migrator", Password: l.pw["migrator"]},
+		Addr: []string{l.addr}, Auth: clickhouse.Auth{Database: "default", Username: "ctrlz_" + user, Password: l.pw[user]},
 		DialTimeout: 15 * time.Second,
 	})
 	if err != nil {

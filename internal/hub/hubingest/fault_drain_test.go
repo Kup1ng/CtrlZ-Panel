@@ -33,8 +33,12 @@ func TestAFullSpeedDrainAtTheNodesPaceMeetsNoRateAndEveryBatchIsStoredOnce(t *te
 			sent += uint64(rows)
 		}
 	}
-	// 5 files a second of 10,000 rows is 50,000 rows a second, the row limit; the bytes of such files are under the byte limit.
-	drain("full files", 12, 10_000, time.Second/(LogRowsPerSec/10_000), 1)
+	// The row limiter starts with a burst of 4 s, 200,000 rows, which 12 files of 10,000 would never leave: a limiter at a fifth of the
+	// node's pace would pass. So the burst is spent first, 20 files at one instant (all inside the burst, so all durable), and the files
+	// that follow are paid for by the refill alone: 5 files a second of 10,000 rows is 50,000 rows a second, the row limit, and the
+	// bytes of such files are under the byte limit. A limiter that refills slower than the node sends answers RATE at the first of them.
+	drain("the burst of full files", 20, 10_000, 0, 1)
+	drain("full files at the row limit", 12, 10_000, time.Second/(LogRowsPerSec/10_000), 100)
 	// 20 files a second of 3 rows, the batch limit.
 	drain("files of a few rows", 300, 3, time.Second/LogBatchesPerSec, 1000)
 	w.step(streamLogs)
