@@ -150,7 +150,10 @@ func (t *Telemetry) p4bBeat(node uuid.UUID, h *hubv1.Heartbeat) {
 			seen = upgradeSeen{version: u.Version, since: now}
 			t.p4b.upgrade[node] = seen
 		}
-		if len(u.FailedIds) > 0 || now.Sub(seen.since) >= UpgradeBlockedAfter {
+		// An alert this process raised and has not closed still holds while the node reports the same refusal: the wait is kept in
+		// memory and starts again when the node was forgotten after a silence, which would otherwise close the row and raise it as a
+		// new, unacknowledged one a few minutes later (GP-r1-5).
+		if len(u.FailedIds) > 0 || now.Sub(seen.since) >= UpgradeBlockedAfter || t.p4b.open[store.HubAlertXrayUpgradeBlocked].Raised(node.String()) {
 			holds[store.HubAlertXrayUpgradeBlocked] = true
 		}
 	} else {

@@ -260,6 +260,7 @@ func Bounds() []Bound {
 		{"maxPlain", "length of one plaintext"},
 		{"maxEntries", "size of the book of one request (internal/reqledger): in memory, one request, nothing shared that racing actors could spend"},
 		{"maxKept", "size of the noop driver's in-memory log in a test double"},
+		{"maxLocationsJudged", "Heartbeat.locations the hub walks in one beat (internal/hub/hubtel p4b.go): the cost of one look under the telemetry lock, cut on the value in hand; nothing is spent and nothing is shared that racing actors could spend"},
 		{"MaxProviderField", "length of one provider field"},
 		{"MaxBody", "length of one provider response"},
 		{"maxValue", "length of one provider parameter"},

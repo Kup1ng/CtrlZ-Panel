@@ -270,6 +270,34 @@ func TestUpgradeThatDidNotTakeIsTheBlockedAlert(t *testing.T) {
 	}
 }
 
+// GP-r1-5: a blocked upgrade with no failed ids stays blocked across a silence long enough for the hub to forget the node. The wait
+// of UpgradeBlockedAfter began again on the return and the alert was closed after NodeClearAfter, then raised as a new row.
+func TestBlockedUpgradeSurvivesTheNodeBeingForgotten(t *testing.T) {
+	n := id(1)
+	trying := func(h *hubv1.Heartbeat) {
+		h.XrayUpgrade = &hubv1.XrayUpgradeState{Fetched: "v26.11.9", Version: "v26.11.9", Ok: false}
+	}
+	w, ps := newP4bWorld(t)
+	beat(w, n, trying)
+	w.clk.add(UpgradeBlockedAfter)
+	beat(w, n, trying)
+	if c := alertCount(ps, store.HubAlertXrayUpgradeBlocked); c != 1 {
+		t.Fatalf("blocked upgrade raised %d alerts, want 1", c)
+	}
+	w.tel.forgetP4b(n) // what ten minutes of silence does
+	base := len(ps.closes())
+	for i := 0; i < 8; i++ {
+		w.clk.add(time.Minute)
+		beat(w, n, trying)
+	}
+	if got := len(ps.closes()) - base; got != 0 {
+		t.Fatalf("the alert of an upgrade that is still blocked was closed %d times after the node returned", got)
+	}
+	if c := alertCount(ps, store.HubAlertXrayUpgradeBlocked); c != 1 {
+		t.Fatalf("a return raised the blocked upgrade again (%d rows)", c)
+	}
+}
+
 // G-PG1-23: a fault that comes and goes costs one row while it comes back inside NodeClearAfter, not an insert and a close for each
 // cycle; an end that lasts is closed, and a return after it is a new row.
 func TestAFlappingFaultCostsOneRowNotOnePerCycle(t *testing.T) {

@@ -42,7 +42,9 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
   const rawProvider = param(alert, "provider");
   const provider = typeof rawProvider === "string" ? (PROVIDER_NAMES[rawProvider] ?? rawProvider) : "";
   const code = typeof param(alert, "code") === "string" ? String(param(alert, "code")) : typeof param(alert, "reason") === "string" ? String(param(alert, "reason")) : undefined;
-  const rawNode = param(alert, "node_id");
+  // The hub raises most node alerts with `node_id` and three (node_stream_lost, node_cannot_resolve, node_revocation_pending)
+  // with `node`; both name the same node.
+  const rawNode = param(alert, "node_id") ?? param(alert, "node");
   const values = {provider, node: typeof rawNode === "string" ? rawNode.slice(0, 8) : ""};
 
   if (alert.kind === "sms_gateway") {

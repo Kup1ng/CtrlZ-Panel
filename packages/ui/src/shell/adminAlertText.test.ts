@@ -47,6 +47,13 @@ describe("alertText", () => {
     }
   });
 
+  it("names the node of an alert the hub raises with `node` and not `node_id`", () => {
+    const id = "0f5c9a2e-1111-4222-8333-444455556666";
+    for (const kind of ["node_stream_lost", "node_cannot_resolve", "node_revocation_pending"]) {
+      expect(alertText({kind, params: {key: id, node: id}}, () => true).values.node, kind).toBe("0f5c9a2e");
+    }
+  });
+
   it("falls back to the generic words for a kind of a later phase", () => {
     expect(alertText({kind: "other", params: {}}, known)).toMatchObject({titleKey: "generic.title", textKey: "generic.text"});
     expect(alertText({kind: "tls_expiring", params: {}}, known).titleKey).toBe("generic.title");
