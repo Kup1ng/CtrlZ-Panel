@@ -87,7 +87,13 @@ describe("alertText", () => {
     // GTP-r2-1, -2: the flapping node is the one the alert names, which may be the fallback, so no text sends the operator to "the primary".
     expect(en.failover_flapping.text).not.toMatch(/primary/i);
     expect(en.failover_flapping.text).toMatch(/{node}/);
-    expect((catalogue("fa") as unknown as Record<string, {text: string}>).failover_flapping.text).not.toContain("اصلی");
+    const faFlap = (catalogue("fa") as unknown as Record<string, {text: string}>).failover_flapping.text;
+    expect(faFlap).not.toContain("اصلی");
+    // GTP-r3-1, -2: the day is how long the stricter wait lasts (zone.Flap, FlapFor), and the wait itself is StableFlapping, 1800 s instead of 300 s.
+    expect(en.failover_flapping.text).toMatch(/30 minutes/);
+    expect(en.failover_flapping.text).not.toMatch(/for a day before/);
+    expect(faFlap).toMatch(/۳۰|30/);
+    expect(faFlap).not.toContain("یک روز");
   });
 
   it("falls back to the generic words for a kind of a later phase", () => {

@@ -234,7 +234,7 @@
     },
     "failover_flapping": {
       "title": "DNS keeps moving node {node} in and out",
-      "text": "Node {node} was taken out of the DNS answer again soon after it came back. It now has to stay healthy for a day before it returns. Check this node and its network."
+      "text": "Node {node} was taken out of the DNS answer again within an hour of coming back. For the next 24 hours it has to stay healthy for 30 minutes, instead of 5, before it returns. Check this node and its network."
     },
     "failover_event_not_committed": {
       "title": "A DNS failover event was not recorded",
