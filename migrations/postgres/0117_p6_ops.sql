@@ -62,6 +62,7 @@ CREATE TABLE ctrlz.acme_accounts (
 );
 CREATE TRIGGER touch_updated_at BEFORE UPDATE ON ctrlz.acme_accounts
   FOR EACH ROW EXECUTE FUNCTION ctrlz.touch_updated_at();
+CREATE INDEX acme_accounts_accepted_by_idx ON ctrlz.acme_accounts (accepted_by) WHERE accepted_by IS NOT NULL;
 INSERT INTO ctrlz.acme_accounts (ca) VALUES ('letsencrypt'), ('letsencrypt_staging'), ('zerossl');
 
 -- One order, one certificate (5.1). names are the SANs asked for, lower case, at most eight and 2,048 bytes joined, as for a certificate row.
@@ -73,23 +74,29 @@ CREATE TABLE ctrlz.acme_orders (
   kind           text NOT NULL CONSTRAINT acme_orders_kind_check CHECK (kind IN ('wildcard', 'panel', 'admin')),
   purpose        text NOT NULL CONSTRAINT acme_orders_purpose_check CHECK (purpose IN ('issue', 'renew', 'test')),
   names          text[] NOT NULL
-    CONSTRAINT acme_orders_names_shape CHECK (pg_catalog.cardinality(names) BETWEEN 1 AND 8 AND pg_catalog.octet_length(pg_catalog.array_to_string(names, ',')) <= 2048)
+    CONSTRAINT acme_orders_names_shape CHECK (pg_catalog.cardinality(names) BETWEEN 1 AND 8 AND pg_catalog.octet_length(pg_catalog.array_to_string(names, ',')) <= 2048
+      AND pg_catalog.array_position(names, NULL::pg_catalog.text) IS NULL AND pg_catalog.array_position(names, ''::pg_catalog.text) IS NULL)
     CONSTRAINT acme_orders_names_lower CHECK (pg_catalog.array_to_string(names, ',') = pg_catalog.lower(pg_catalog.array_to_string(names, ','))),
   state          text NOT NULL DEFAULT 'queued'
     CONSTRAINT acme_orders_state_check CHECK (state IN ('queued', 'presenting', 'validating', 'waiting_node', 'done', 'failed')),
   error_code     text CONSTRAINT acme_orders_error_code_len CHECK (pg_catalog.char_length(error_code) <= 64),
   error_detail   text CONSTRAINT acme_orders_error_detail_form CHECK (pg_catalog.octet_length(error_detail) <= 300 AND error_detail ~ '^[ -~]*$'),
-  missing_nodes  uuid[] NOT NULL DEFAULT '{}' CONSTRAINT acme_orders_missing_nodes_len CHECK (pg_catalog.cardinality(missing_nodes) <= 16),
+  missing_nodes  uuid[] NOT NULL DEFAULT '{}' CONSTRAINT acme_orders_missing_nodes_len CHECK (pg_catalog.cardinality(missing_nodes) <= 16 AND pg_catalog.array_position(missing_nodes, NULL::pg_catalog.uuid) IS NULL),
   certificate_id uuid REFERENCES ctrlz.certificates (id) ON DELETE SET NULL,
   requested_by   uuid REFERENCES ctrlz.admin_users (id) ON DELETE SET NULL,
   created_at     timestamptz NOT NULL DEFAULT pg_catalog.now(),
   finished_at    timestamptz,
-  next_try_at    timestamptz
+  next_try_at    timestamptz,
+  -- A finished order carries its time, or the 180-day delete policy would never see it; and the time is never before the row's own, which the worker
+  -- cannot write, so it cannot make a young row look old (worker_finished).
+  CONSTRAINT acme_orders_finished_check CHECK ((state NOT IN ('done', 'failed') OR finished_at IS NOT NULL) AND (finished_at IS NULL OR finished_at >= created_at))
 );
 -- At most one order of a name set outside done and failed, and a test never stands in the way of a real order (5.3).
 CREATE UNIQUE INDEX acme_orders_open_uq ON ctrlz.acme_orders (kind, names, ((purpose = 'test')))
   WHERE state NOT IN ('done', 'failed');
 CREATE INDEX acme_orders_certificate_idx ON ctrlz.acme_orders (certificate_id) WHERE certificate_id IS NOT NULL;
+-- The keys to admin_users are looked up when an operator is deleted (SET NULL or CASCADE), so each has an index.
+CREATE INDEX acme_orders_requested_by_idx ON ctrlz.acme_orders (requested_by) WHERE requested_by IS NOT NULL;
 
 -- The TXT value of one challenge, which the hub sends to every node (5.3). value is 43 base64url characters, the SHA-256 digest of the key
 -- authorisation, so a worker that was taken over cannot hand the hub a longer string. needed and ready_at are the hub's.
@@ -100,7 +107,7 @@ CREATE TABLE ctrlz.acme_challenges (
   value      text NOT NULL CONSTRAINT acme_challenges_value_form CHECK (value ~ '^[A-Za-z0-9_-]{43}$'),
   created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
   expires_at timestamptz NOT NULL,
-  needed     uuid[] NOT NULL DEFAULT '{}' CONSTRAINT acme_challenges_needed_len CHECK (pg_catalog.cardinality(needed) <= 16),
+  needed     uuid[] NOT NULL DEFAULT '{}' CONSTRAINT acme_challenges_needed_len CHECK (pg_catalog.cardinality(needed) <= 16 AND pg_catalog.array_position(needed, NULL::pg_catalog.uuid) IS NULL),
   ready_at   timestamptz
 );
 CREATE INDEX acme_challenges_order_idx ON ctrlz.acme_challenges (order_id);
@@ -141,12 +148,14 @@ ALTER TABLE ctrlz.certificates
     AND (issue_slot IS NULL OR issue_slot BETWEEN 1 AND 32)),
   ADD CONSTRAINT certificates_chain_pem_len CHECK (pg_catalog.octet_length(chain_pem) <= 65536),
   ADD CONSTRAINT certificates_wrapped_key_ct_len CHECK (pg_catalog.octet_length(wrapped_key_ct) <= 8192),
-  ADD CONSTRAINT certificates_names_len CHECK (pg_catalog.cardinality(names) <= 8 AND pg_catalog.octet_length(pg_catalog.array_to_string(names, ',')) <= 2048);
+  ADD CONSTRAINT certificates_names_len CHECK (pg_catalog.cardinality(names) <= 8 AND pg_catalog.octet_length(pg_catalog.array_to_string(names, ',')) <= 2048
+    AND pg_catalog.array_position(names, NULL::pg_catalog.text) IS NULL AND pg_catalog.array_position(names, ''::pg_catalog.text) IS NULL);
 CREATE UNIQUE INDEX certificates_issue_slot_uq ON ctrlz.certificates (kind, issue_slot) WHERE state = 'active';
 
 -- The worker no longer holds a policy over every row. It reads all of them, inserts an active issued row of the three kinds and moves the
 -- state and the ARI start of such a row: no uploaded, node_ca or zone_ca row is its to write (11.1). The admin retires any row of the
--- three kinds, so a false issued row can be retired too.
+-- three kinds, so a false issued row can be retired too. It retires and nothing else: an active row becomes retired and no row becomes active
+-- again, so a revoked or compromised row cannot be put back in service by whatever holds the admin's login.
 DROP POLICY worker_all ON ctrlz.certificates;
 CREATE POLICY worker_read ON ctrlz.certificates AS PERMISSIVE FOR SELECT TO ctrlz_worker
   USING (true);
@@ -157,8 +166,8 @@ CREATE POLICY worker_update ON ctrlz.certificates AS PERMISSIVE FOR UPDATE TO ct
   WITH CHECK (kind IN ('wildcard', 'panel', 'admin') AND source = 'issued');
 DROP POLICY admin_retire ON ctrlz.certificates;
 CREATE POLICY admin_retire ON ctrlz.certificates AS PERMISSIVE FOR UPDATE TO ctrlz_admin
-  USING (kind IN ('wildcard', 'panel', 'admin'))
-  WITH CHECK (kind IN ('wildcard', 'panel', 'admin'));
+  USING (kind IN ('wildcard', 'panel', 'admin') AND state = 'active')
+  WITH CHECK (kind IN ('wildcard', 'panel', 'admin') AND state = 'retired');
 
 -- The worker's reach: the two new columns beside the others (never the sealed key), the slot for itself alone, and an UPDATE of two columns
 -- where it held the table. The admin reads the two new columns and not the slot. The tenant reads the chain and the names of a zone CA
@@ -180,6 +189,7 @@ CREATE TABLE ctrlz.certificate_revocations (
   done_at        timestamptz,
   error_code     text CONSTRAINT certificate_revocations_error_code_len CHECK (pg_catalog.char_length(error_code) <= 64)
 );
+CREATE INDEX certificate_revocations_requested_by_idx ON ctrlz.certificate_revocations (requested_by) WHERE requested_by IS NOT NULL;
 
 -- 3. Bundles ------------------------------------------------------------------------------------
 
@@ -229,6 +239,7 @@ CREATE TABLE ctrlz.bundle_requests (
     OR (action IN ('activate', 'rollback') AND class IS NULL AND kind IS NOT NULL AND version IS NOT NULL))
 );
 CREATE INDEX bundle_requests_open_idx ON ctrlz.bundle_requests (created_at) WHERE done_at IS NULL;
+CREATE INDEX bundle_requests_created_by_idx ON ctrlz.bundle_requests (created_by) WHERE created_by IS NOT NULL;
 
 -- Which version of a kind a node may fetch (7.1): FetchBundle gives a node what is named here and nothing else.
 CREATE TABLE ctrlz.node_bundle_wants (
@@ -239,6 +250,7 @@ CREATE TABLE ctrlz.node_bundle_wants (
   created_at timestamptz NOT NULL DEFAULT pg_catalog.now(),
   PRIMARY KEY (node_id, kind)
 );
+CREATE INDEX node_bundle_wants_created_by_idx ON ctrlz.node_bundle_wants (created_by) WHERE created_by IS NOT NULL;
 
 -- A file on its way in by the page, in chunks of 1 MiB that resume after a new code (10.2). One open upload per admin; a bundle is at most
 -- 256 MiB through the page.
@@ -253,6 +265,8 @@ CREATE TABLE ctrlz.bundle_uploads (
   created_at timestamptz NOT NULL DEFAULT pg_catalog.now()
 );
 CREATE UNIQUE INDEX bundle_uploads_one_open_uq ON ctrlz.bundle_uploads (admin_id) WHERE state = 'open';
+-- The partial index above cannot serve the cascade when an admin is deleted.
+CREATE INDEX bundle_uploads_admin_idx ON ctrlz.bundle_uploads (admin_id);
 
 -- 4. update_status ------------------------------------------------------------------------------
 
@@ -298,7 +312,10 @@ GRANT SELECT (ca, kid_url, eab_kid, terms_url, accepted_terms_url, accepted_by, 
 GRANT UPDATE (eab_kid, eab_hmac_ct, accepted_terms_url, accepted_by, accepted_at, deactivate_requested_at) ON ctrlz.acme_accounts TO ctrlz_admin;
 
 -- acme_orders: the admin asks and reads, the worker does everything and deletes what finished more than 180 days ago. The hub reads none.
-GRANT SELECT, INSERT, UPDATE, DELETE ON ctrlz.acme_orders TO ctrlz_worker;
+GRANT SELECT, INSERT, DELETE ON ctrlz.acme_orders TO ctrlz_worker;
+-- No UPDATE of kind, names, requested_by or created_at: the worker moves the order along and cannot age a row, which is what the 180-day
+-- delete policy trusts (the CHECK holds finished_at to the row's own created_at).
+GRANT UPDATE (ca, state, error_code, error_detail, missing_nodes, certificate_id, finished_at, next_try_at) ON ctrlz.acme_orders TO ctrlz_worker;
 GRANT SELECT ON ctrlz.acme_orders TO ctrlz_admin;
 GRANT INSERT (kind, purpose, names, requested_by) ON ctrlz.acme_orders TO ctrlz_admin;
 ALTER TABLE ctrlz.acme_orders ENABLE ROW LEVEL SECURITY;
@@ -361,7 +378,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ctrlz.node_bundle_wants TO ctrlz_admin;
 GRANT SELECT ON ctrlz.node_bundle_wants TO ctrlz_hub, ctrlz_worker;
 
 -- bundle_uploads: the admin writes its own upload, the worker takes it and deletes what is a day old.
-GRANT SELECT, INSERT, UPDATE, DELETE ON ctrlz.bundle_uploads TO ctrlz_admin;
+GRANT SELECT, DELETE ON ctrlz.bundle_uploads TO ctrlz_admin;
+-- Fixed at insert: admin_id, size_bytes, sha256 and created_at (the worker's one-day delete policy trusts the last).
+GRANT INSERT (admin_id, size_bytes, sha256) ON ctrlz.bundle_uploads TO ctrlz_admin;
+GRANT UPDATE (next_chunk, state, error_code) ON ctrlz.bundle_uploads TO ctrlz_admin;
 GRANT SELECT, DELETE ON ctrlz.bundle_uploads TO ctrlz_worker;
 GRANT UPDATE (state, error_code) ON ctrlz.bundle_uploads TO ctrlz_worker;
 ALTER TABLE ctrlz.bundle_uploads ENABLE ROW LEVEL SECURITY;

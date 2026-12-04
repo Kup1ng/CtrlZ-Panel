@@ -1055,6 +1055,10 @@ row_bound:
 # is bounded with row-level security and goes in row_bound instead, so this list is the one place a
 # reviewer reads "this role sees the whole table" and decides.
 all_rows:
+  # P6 (0117): the three CA accounts of the ACME issuer. The worker opens the sealed account key and EAB secret of whichever CA an order
+  # names (5.2); the table is three seeded rows, one a CA, and none is about a tenant or a person.
+  acme_accounts:
+    worker: "the issuer opens the sealed account key and the EAB secret of the CA an order names; the table is the three CA accounts of the operator, seeded, and no row is about a tenant or a person"
   # Rows of the admin service itself: its operators, their sessions, their audit trail and the
   # invites they issue. No tenant's or visitor's row lives in these tables.
   admin_sessions:

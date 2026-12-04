@@ -79,7 +79,7 @@ named:
   - {table: certificates, name: worker_update, cmd: UPDATE, role: ctrlz_worker, qual: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'issued'::text))", with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'issued'::text))"}
   - {table: certificates, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: certificates, name: admin_upload, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'uploaded'::text) AND (state = 'active'::text))"}
-  - {table: certificates, name: admin_retire, cmd: UPDATE, role: ctrlz_admin, qual: "(kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text]))", with_check: "(kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text]))"}
+  - {table: certificates, name: admin_retire, cmd: UPDATE, role: ctrlz_admin, qual: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'active'::text))", with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'retired'::text))"}
   - {table: certificates, name: tenant_zone_ca, cmd: SELECT, role: ctrlz_tenant, qual: "(kind = 'zone_ca'::text)", with_check: null}
   - {table: certificates, name: domain_apply_read, cmd: SELECT, role: ctrlz_domain_apply, qual: "(kind = ANY (ARRAY['panel'::text, 'admin'::text, 'wildcard'::text]))", with_check: null}
   # P4b (migration 0105). The hub serves every account, so it reads every block_roots row and gives an empty one its

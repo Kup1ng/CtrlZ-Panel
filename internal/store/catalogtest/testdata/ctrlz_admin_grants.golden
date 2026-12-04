@@ -39,7 +39,7 @@ policy certificate_revocations admin_request INSERT PERMISSIVE using=- check=(EX
    FROM ctrlz.certificates c
   WHERE ((c.id = certificate_revocations.certificate_id) AND (c.state = 'active'::text) AND (c.kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])))))
 policy certificates admin_read SELECT PERMISSIVE using=true check=-
-policy certificates admin_retire UPDATE PERMISSIVE using=(kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) check=(kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text]))
+policy certificates admin_retire UPDATE PERMISSIVE using=((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'active'::text)) check=((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'retired'::text))
 policy certificates admin_upload INSERT PERMISSIVE using=- check=((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'uploaded'::text) AND (state = 'active'::text))
 policy clients tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy domain_tests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -117,9 +117,9 @@ table audit_log SELECT
 table bundle_requests INSERT (action, class, created_by, kind, version)
 table bundle_requests SELECT
 table bundle_uploads DELETE
-table bundle_uploads INSERT
+table bundle_uploads INSERT (admin_id, sha256, size_bytes)
 table bundle_uploads SELECT
-table bundle_uploads UPDATE
+table bundle_uploads UPDATE (error_code, next_chunk, state)
 table bundles SELECT
 table catalog_common_domains INSERT
 table catalog_common_domains SELECT

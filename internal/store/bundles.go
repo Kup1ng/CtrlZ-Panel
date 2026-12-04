@@ -168,7 +168,8 @@ func (g GlobalTx) BundleActivate(kind string, version int64, at time.Time) error
 		return nil
 	}
 	// Order matters: the partial unique indexes see each statement as it ends.
-	if previous != nil && previous.ID != target.ID {
+	// The old previous is staged even when it is the target (a rollback): the target must leave the previous slot before the old active takes it.
+	if previous != nil {
 		if _, err := g.BundleSetState(previous.ID, "staged", previous.ActivatedAt, ""); err != nil {
 			return err
 		}
@@ -311,9 +312,21 @@ func (g GlobalTx) BundleUploadStart(admin uuid.UUID, size int64, sha256 []byte) 
 
 const qBundleUploadGet = `SELECT ` + bundleUploadColumns + ` FROM ctrlz.bundle_uploads WHERE id = $1`
 
-// BundleUploadGet reads one upload (admin, worker). ErrNotFound when there is none.
+// BundleUploadGet reads one upload by its id (worker, which takes every admin's upload). ErrNotFound when there is none. The admin side reads
+// with BundleUploadGetOf, so that another admin's upload is not found (10.1).
 func (g GlobalTx) BundleUploadGet(id uuid.UUID) (BundleUpload, error) {
 	u, err := scanBundleUpload(g.tx.QueryRow(g.ctx, qBundleUploadGet, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return u, ErrNotFound
+	}
+	return u, sanitize(err)
+}
+
+const qBundleUploadGetOf = `SELECT ` + bundleUploadColumns + ` FROM ctrlz.bundle_uploads WHERE id = $1 AND admin_id = $2`
+
+// BundleUploadGetOf reads one upload of one admin (admin). ErrNotFound when there is none or it is another admin's.
+func (g GlobalTx) BundleUploadGetOf(admin, id uuid.UUID) (BundleUpload, error) {
+	u, err := scanBundleUpload(g.tx.QueryRow(g.ctx, qBundleUploadGetOf, id, admin))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -333,11 +346,12 @@ func (g GlobalTx) BundleUploadOpenOf(admin uuid.UUID) (BundleUpload, bool, error
 }
 
 // The chunk number moves only forward by one and only while the upload is open: a repeat or a skipped chunk changes no row.
-const qBundleUploadChunk = `UPDATE ctrlz.bundle_uploads SET next_chunk = next_chunk + 1 WHERE id = $1 AND state = 'open' AND next_chunk = $2`
+const qBundleUploadChunk = `UPDATE ctrlz.bundle_uploads SET next_chunk = next_chunk + 1 WHERE id = $1 AND admin_id = $2 AND state = 'open' AND next_chunk = $3`
 
-// BundleUploadChunk counts chunk number chunk as received (admin). False when the upload is not open or expects another chunk.
-func (g GlobalTx) BundleUploadChunk(id uuid.UUID, chunk int) (bool, error) {
-	tag, err := g.tx.Exec(g.ctx, qBundleUploadChunk, id, int32(chunk))
+// BundleUploadChunk counts chunk number chunk of the admin's own upload as received (admin). False when the upload is not the admin's, is not open
+// or expects another chunk.
+func (g GlobalTx) BundleUploadChunk(admin, id uuid.UUID, chunk int) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qBundleUploadChunk, id, admin, int32(chunk))
 	if err != nil {
 		return false, sanitize(err)
 	}
@@ -346,7 +360,20 @@ func (g GlobalTx) BundleUploadChunk(id uuid.UUID, chunk int) (bool, error) {
 
 const qBundleUploadSetState = `UPDATE ctrlz.bundle_uploads SET state = $2, error_code = $3 WHERE id = $1`
 
-// BundleUploadSetState moves an upload to received (admin, when the last chunk is in), and to taken or failed (worker).
+const qBundleUploadReceived = `UPDATE ctrlz.bundle_uploads SET state = 'received' WHERE id = $1 AND admin_id = $2 AND state = 'open'`
+
+// BundleUploadReceived closes the admin's own open upload as received once its last chunk is in (admin). False when the upload is not the
+// admin's or is not open.
+func (g GlobalTx) BundleUploadReceived(admin, id uuid.UUID) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qBundleUploadReceived, id, admin)
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// BundleUploadSetState moves a received upload to taken or failed (worker; the admin has BundleUploadReceived and no way to write a state of
+// another admin's upload).
 func (g GlobalTx) BundleUploadSetState(id uuid.UUID, state, errorCode string) (bool, error) {
 	tag, err := g.tx.Exec(g.ctx, qBundleUploadSetState, id, state, emptyNull(errorCode))
 	if err != nil {

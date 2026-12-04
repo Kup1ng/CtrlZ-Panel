@@ -89,7 +89,7 @@ table acme_challenges SELECT
 table acme_orders DELETE
 table acme_orders INSERT
 table acme_orders SELECT
-table acme_orders UPDATE
+table acme_orders UPDATE (ca, certificate_id, error_code, error_detail, finished_at, missing_nodes, next_try_at, state)
 table acme_settings SELECT
 table acme_settings UPDATE (caa_admin_seen_at, caa_panel_seen_at)
 table activity_coverage DELETE

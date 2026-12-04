@@ -18,7 +18,8 @@ import (
 // The grants and policies themselves are the catalog tests; this proves that a method's statement runs under its role's grants and says what
 // its doc says (the claim without waiting, the lowest free slot, the activation that keeps the previous version).
 
-const p6Operator = "00000000-0000-7000-8000-0000000000e1" // the admin the catalog seed makes
+const p6Operator = "00000000-0000-7000-8000-0000000000e1"  // the admin the catalog seed makes
+const p6Operator2 = "00000000-0000-7000-8000-0000000000e2" // a second admin, for what must not cross from one admin to the other
 
 func p6Setup(t *testing.T) (context.Context, *testpg.DB) {
 	t.Helper()
@@ -27,6 +28,9 @@ func p6Setup(t *testing.T) (context.Context, *testpg.DB) {
 	t.Cleanup(cancel)
 	db := c.NewDB(ctx, t)
 	if err := db.Exec(ctx, `INSERT INTO ctrlz.admin_users (id, username, password_hash, password_expires_at) VALUES ($1, 'op', 'argon2id$x', now() + interval '1 day')`, p6Operator); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(ctx, `INSERT INTO ctrlz.admin_users (id, username, password_hash, password_expires_at) VALUES ($1, 'op2', 'argon2id$x', now() + interval '1 day')`, p6Operator2); err != nil {
 		t.Fatal(err)
 	}
 	return ctx, db
@@ -348,6 +352,18 @@ func TestP6BundleLifeAndUpdateStatus(t *testing.T) {
 		_ = id2
 		return nil
 	})
+	// A rollback: the previous version (2) becomes active again and the active one (3) takes its place, with no unique violation on the way.
+	global(t, ctx, worker, func(g store.GlobalTx) error { return g.BundleActivate("geoip", 2, at) })
+	global(t, ctx, hub, func(g store.GlobalTx) error {
+		live, err := g.BundlesLive()
+		if err != nil || len(live) != 2 {
+			return fmt.Errorf("%d live rows after the rollback: %v", len(live), err)
+		}
+		if live[0].Version != 3 || live[0].State != "previous" || live[1].Version != 2 || live[1].State != "active" {
+			return fmt.Errorf("live rows after the rollback %v %v / %v %v", live[0].Version, live[0].State, live[1].Version, live[1].State)
+		}
+		return nil
+	})
 
 	// Requests and uploads.
 	var req uuid.UUID
@@ -371,14 +387,30 @@ func TestP6BundleLifeAndUpdateStatus(t *testing.T) {
 		if up, ok, err = g.BundleUploadOpenOf(op); err != nil || !ok {
 			return fmt.Errorf("open upload: %v %v", ok, err)
 		}
-		if ok, err := g.BundleUploadChunk(up.ID, 1); err != nil || ok {
+		if ok, err := g.BundleUploadChunk(op, up.ID, 1); err != nil || ok {
 			return fmt.Errorf("a skipped chunk was counted: %v %v", ok, err)
 		}
-		if ok, err := g.BundleUploadChunk(up.ID, 0); err != nil || !ok {
+		if ok, err := g.BundleUploadChunk(op, up.ID, 0); err != nil || !ok {
 			return fmt.Errorf("chunk 0: %v %v", ok, err)
 		}
-		_, err = g.BundleUploadSetState(up.ID, "received", "")
-		return err
+		// Another admin's upload is not found, cannot be fed a chunk and cannot be closed (10.1).
+		other := uuid.MustParse(p6Operator2)
+		if _, err := g.BundleUploadGetOf(other, up.ID); !errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("another admin reads the upload: %v", err)
+		}
+		if ok, err := g.BundleUploadChunk(other, up.ID, 1); err != nil || ok {
+			return fmt.Errorf("another admin fed a chunk: %v %v", ok, err)
+		}
+		if ok, err := g.BundleUploadReceived(other, up.ID); err != nil || ok {
+			return fmt.Errorf("another admin closed the upload: %v %v", ok, err)
+		}
+		if got, err := g.BundleUploadGetOf(op, up.ID); err != nil || got.NextChunk != 1 || got.State != "open" {
+			return fmt.Errorf("the owner reads %+v: %v", got, err)
+		}
+		if ok, err := g.BundleUploadReceived(op, up.ID); err != nil || !ok {
+			return fmt.Errorf("the owner closes the upload: %v %v", ok, err)
+		}
+		return nil
 	})
 	global(t, ctx, worker, func(g store.GlobalTx) error {
 		r, ok, err := g.BundleRequestNext()

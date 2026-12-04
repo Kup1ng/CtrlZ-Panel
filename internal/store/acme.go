@@ -330,9 +330,12 @@ type AcmeOrderUpdate struct {
 }
 
 const qAcmeOrderSet = `UPDATE ctrlz.acme_orders SET state = $2, ca = $3, error_code = $4, error_detail = $5, missing_nodes = $6::uuid[], certificate_id = $7,
-finished_at = $8, next_try_at = $9 WHERE id = $1`
+finished_at = CASE WHEN $8::timestamptz IS NOT NULL THEN GREATEST($8::timestamptz, created_at) WHEN $2::text IN ('done', 'failed') THEN pg_catalog.now() END,
+next_try_at = $9 WHERE id = $1`
 
-// AcmeOrderSet writes the worker's columns of an order (worker). False means the order is gone.
+// AcmeOrderSet writes the worker's columns of an order (worker). False means the order is gone. A done or failed order always gets a finish
+// time (now when the caller gives none), and a time never goes before the row's own: the database holds both (acme_orders_finished_check), and
+// a worker clock a little behind the database's would otherwise fail the write of an order that ended at once.
 func (g GlobalTx) AcmeOrderSet(id uuid.UUID, u AcmeOrderUpdate) (bool, error) {
 	missing := u.MissingNodes
 	if missing == nil {

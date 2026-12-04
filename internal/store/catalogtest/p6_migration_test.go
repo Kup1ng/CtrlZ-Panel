@@ -37,10 +37,11 @@ func TestP6NewTablesAreNoTenants(t *testing.T) {
 	}
 	h.exec(p6Cert(p6CertA, "zone_ca", "issued", "active", "NULL"))
 	h.exec(p6Cert(p6CertB, "wildcard", "uploaded", "active", "NULL"))
-	got, code := h.texts("tenant", nil, `SELECT id::text FROM ctrlz.certificates`)
+	// The tenant holds no SELECT on id (only chain_pem and names), so the rows are counted: the wildcard row beside the zone_ca one must not show.
+	got, code := h.texts("tenant", nil, `SELECT count(*)::text FROM ctrlz.certificates`)
 	want(t, "the tenant reads certificates", code, "")
-	if len(got) != 1 || got[0] != p6CertA {
-		t.Errorf("the tenant sees %v, want the zone_ca row alone", got)
+	if len(got) != 1 || got[0] != "1" {
+		t.Errorf("the tenant counts %v rows, want the zone_ca row alone", got)
 	}
 	want(t, "the tenant reads the chain and names", h.seq("tenant", nil, `SELECT chain_pem, names FROM ctrlz.certificates`), "")
 	want(t, "the tenant reads the sealed key", h.seq("tenant", nil, `SELECT wrapped_key_ct FROM ctrlz.certificates`), "42501")
@@ -112,6 +113,23 @@ func TestP6CertificatesWriters(t *testing.T) {
 			t.Errorf("the admin retires %s: %d rows, %q, want %d", id, n, code, wantN)
 		}
 	}
+	// The admin retires and nothing else (O2-r1-4): no row of any state goes back to active, and an active one goes nowhere but retired. A
+	// revoked row put back in service would be a key somebody else holds, served to every node.
+	h.exec(`UPDATE ctrlz.certificates SET state = 'revoked' WHERE id = $1`, p6CertA)
+	h.exec(`UPDATE ctrlz.certificates SET state = 'retired' WHERE id = $1`, p6CertB)
+	for _, id := range []string{p6CertA, p6CertB} {
+		if n, code := h.affected("admin", nil, `UPDATE ctrlz.certificates SET state = 'active' WHERE id = $1`, id); code != "" || n != 0 {
+			t.Errorf("the admin makes %s active again: %d rows, %q, want 0 rows", id, n, code)
+		}
+		if n, code := h.affected("admin", nil, `UPDATE ctrlz.certificates SET state = 'revoked' WHERE id = $1`, id); code != "" || n != 0 {
+			t.Errorf("the admin revokes %s, which is not active: %d rows, %q, want 0 rows", id, n, code)
+		}
+	}
+	h.exec(`UPDATE ctrlz.certificates SET state = 'active' WHERE id = $1`, p6CertB)
+	want(t, "the admin moves an active row to pending", h.seq("admin", nil, `UPDATE ctrlz.certificates SET state = 'pending' WHERE id = '`+p6CertB+`'`), "42501")
+	// A name that is NULL or empty is no name (O2-r1-6).
+	want(t, "a NULL name on a certificate", h.seq("", nil, `UPDATE ctrlz.certificates SET names = ARRAY['a.test', NULL] WHERE id = '`+p6CertB+`'`), "23514")
+	want(t, "an empty name on a certificate", h.seq("", nil, `UPDATE ctrlz.certificates SET names = ARRAY['a.test', ''] WHERE id = '`+p6CertB+`'`), "23514")
 }
 
 // TestP6Revocations: a request for an active row of the three kinds only, the outcome written by the worker alone, and the hub and
@@ -196,7 +214,11 @@ SELECT '%s', '_acme-challenge.n' || g || '.example.test', repeat('B', 43), now()
 func TestP6Orders(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	ord := func(purpose, state string) string {
-		return fmt.Sprintf(`INSERT INTO ctrlz.acme_orders (kind, purpose, names, state) VALUES ('wildcard', '%s', '{a.example.test,*.a.example.test}', '%s')`, purpose, state)
+		finished := "NULL"
+		if state == "done" || state == "failed" {
+			finished = "now()"
+		}
+		return fmt.Sprintf(`INSERT INTO ctrlz.acme_orders (kind, purpose, names, state, finished_at) VALUES ('wildcard', '%s', '{a.example.test,*.a.example.test}', '%s', %s)`, purpose, state, finished)
 	}
 	want(t, "two open real orders of one name set", h.seq("worker", nil, ord("issue", "queued"), ord("renew", "presenting")), "23505")
 	want(t, "a real order and a test of one name set", h.seq("worker", nil, ord("issue", "queued"), ord("test", "queued")), "")
@@ -210,6 +232,13 @@ func TestP6Orders(t *testing.T) {
 	want(t, "a detail of 300 bytes", h.seq("worker", nil, pre+`, error_detail) VALUES ('wildcard', 'issue', '{a.test}', repeat('a', 300))`), "")
 	want(t, "a detail with a line feed", h.seq("worker", nil, pre+`, error_detail) VALUES ('wildcard', 'issue', '{a.test}', E'a\nb')`), "23514")
 	want(t, "17 missing nodes", h.seq("worker", nil, pre+`, missing_nodes) VALUES ('wildcard', 'issue', '{a.test}', ARRAY(SELECT gen_random_uuid() FROM generate_series(1, 17)))`), "23514")
+	want(t, "a NULL name", h.seq("worker", nil, pre+`) VALUES ('wildcard', 'issue', ARRAY['a.test', NULL])`), "23514")
+	want(t, "an empty name", h.seq("worker", nil, pre+`) VALUES ('wildcard', 'issue', ARRAY['a.test', ''])`), "23514")
+	want(t, "a NULL missing node", h.seq("worker", nil, pre+`, missing_nodes) VALUES ('wildcard', 'issue', '{a.test}', ARRAY[NULL]::uuid[])`), "23514")
+	// A finished order carries its time, and the time is not before the row's own.
+	want(t, "a done order with no finish time", h.seq("worker", nil, pre+`, state) VALUES ('wildcard', 'issue', '{a.test}', 'done')`), "23514")
+	want(t, "a failed order with no finish time", h.seq("worker", nil, pre+`, state) VALUES ('wildcard', 'issue', '{a.test}', 'failed')`), "23514")
+	want(t, "a finish time before the creation", h.seq("worker", nil, pre+`, state, finished_at) VALUES ('wildcard', 'issue', '{a.test}', 'done', now() - interval '1 day')`), "23514")
 	// The admin asks and reads; it sets no state and no error.
 	adm := pre + `, requested_by) VALUES ('panel', 'issue', '{panel.example.test}', '` + p6Admin + `')`
 	want(t, "the admin queues an order", h.seq("admin", nil, adm), "")
@@ -218,11 +247,18 @@ func TestP6Orders(t *testing.T) {
 	want(t, "the admin deletes an order", h.seq("admin", nil, adm, `DELETE FROM ctrlz.acme_orders`), "42501")
 	want(t, "the admin reads orders", h.seq("admin", nil, `SELECT * FROM ctrlz.acme_orders`), "")
 	// The worker deletes an order that finished more than 180 days ago, and no other.
-	h.exec(`INSERT INTO ctrlz.acme_orders (id, kind, purpose, names, state, finished_at) VALUES
-('00000000-0000-7000-8000-00000000dd01', 'wildcard', 'issue', '{o1.test}', 'done', now() - interval '181 days'),
-('00000000-0000-7000-8000-00000000dd02', 'wildcard', 'issue', '{o2.test}', 'done', now() - interval '179 days'),
-('00000000-0000-7000-8000-00000000dd03', 'wildcard', 'issue', '{o3.test}', 'queued', NULL),
-('00000000-0000-7000-8000-00000000dd04', 'wildcard', 'issue', '{o4.test}', 'failed', now() - interval '400 days')`)
+	h.exec(`INSERT INTO ctrlz.acme_orders (id, kind, purpose, names, state, created_at, finished_at) VALUES
+('00000000-0000-7000-8000-00000000dd01', 'wildcard', 'issue', '{o1.test}', 'done', now() - interval '190 days', now() - interval '181 days'),
+('00000000-0000-7000-8000-00000000dd02', 'wildcard', 'issue', '{o2.test}', 'done', now() - interval '190 days', now() - interval '179 days'),
+('00000000-0000-7000-8000-00000000dd03', 'wildcard', 'issue', '{o3.test}', 'queued', now() - interval '190 days', NULL),
+('00000000-0000-7000-8000-00000000dd04', 'wildcard', 'issue', '{o4.test}', 'failed', now() - interval '450 days', now() - interval '400 days')`)
+	// The worker cannot age a row: not the creation time, not a finish time before it, not the kind or the names; and it cannot make a young
+	// finished row deletable (O2-r1-7).
+	want(t, "the worker moves created_at", h.seq("worker", nil, `UPDATE ctrlz.acme_orders SET created_at = now() - interval '1000 days' WHERE id = '00000000-0000-7000-8000-00000000dd02'`), "42501")
+	want(t, "the worker changes the names", h.seq("worker", nil, `UPDATE ctrlz.acme_orders SET names = '{x.test}' WHERE id = '00000000-0000-7000-8000-00000000dd02'`), "42501")
+	want(t, "the worker moves its own columns", h.seq("worker", nil, `UPDATE ctrlz.acme_orders SET state = 'failed', error_code = 'x', finished_at = now() WHERE id = '00000000-0000-7000-8000-00000000dd03'`), "")
+	want(t, "the worker back-dates a finish", h.seq("worker", nil, `UPDATE ctrlz.acme_orders SET state = 'done', finished_at = now() - interval '200 days' WHERE id = '00000000-0000-7000-8000-00000000dd03'`), "23514")
+
 	for id, wantN := range map[string]int64{"00000000-0000-7000-8000-00000000dd01": 1, "00000000-0000-7000-8000-00000000dd02": 0,
 		"00000000-0000-7000-8000-00000000dd03": 0, "00000000-0000-7000-8000-00000000dd04": 1} {
 		if n, code := h.affected("worker", nil, `DELETE FROM ctrlz.acme_orders WHERE id = $1`, id); code != "" || n != wantN {
@@ -316,9 +352,10 @@ VALUES ('%s', %d, decode(repeat('ab', 32), 'hex'), 'geoip/1', '%s', 'upload', 'p
 	for _, r := range []string{"hub", "worker"} {
 		want(t, r+" reads the wants", h.seq(r, nil, `SELECT * FROM ctrlz.node_bundle_wants`), "")
 	}
-	// A want goes with its node.
-	h.exec(`INSERT INTO ctrlz.node_bundle_wants (node_id, kind, version) VALUES ('` + nodeC2 + `', 'node', 7)`)
-	h.exec(`DELETE FROM ctrlz.nodes WHERE id = '` + nodeC2 + `'`)
+	// A want goes with its node. A node of its own: the seeded two are the global pair, and a pair holds its nodes.
+	n3 := h.addNode(3, "active", "192.0.2.3")
+	h.exec(`INSERT INTO ctrlz.node_bundle_wants (node_id, kind, version) VALUES ('` + n3 + `', 'node', 7)`)
+	h.exec(`DELETE FROM ctrlz.nodes WHERE id = '` + n3 + `'`)
 	if h.one(`SELECT count(*) FROM ctrlz.node_bundle_wants`) != 0 {
 		t.Errorf("a want outlived its node")
 	}
@@ -331,6 +368,11 @@ func TestP6UploadsAndStatus(t *testing.T) {
 		return fmt.Sprintf(`INSERT INTO ctrlz.bundle_uploads (admin_id, size_bytes) VALUES ('%s', %s)`, p6Admin, size)
 	}
 	want(t, "an upload", h.seq("admin", nil, up("1048576")), "")
+	// What is fixed at insert stays fixed: the worker's one-day delete trusts created_at, and size and digest are what the worker checks (O2-r1-8).
+	want(t, "an upload with a creation time of its own", h.seq("admin", nil, fmt.Sprintf(`INSERT INTO ctrlz.bundle_uploads (admin_id, size_bytes, created_at) VALUES ('%s', 1, now() + interval '1 year')`, p6Admin)), "42501")
+	want(t, "the admin moves created_at", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET created_at = now() + interval '1 year'`), "42501")
+	want(t, "the admin changes the size", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET size_bytes = 2`), "42501")
+	want(t, "the admin counts a chunk", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET next_chunk = next_chunk + 1`), "")
 	want(t, "a second open upload of one admin", h.seq("admin", nil, up("1"), up("2")), "23505")
 	want(t, "an upload after the first was taken", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET state = 'taken'`, up("2")), "")
 	want(t, "an upload of 256 MiB", h.seq("admin", nil, up("268435456")), "")
@@ -347,6 +389,8 @@ func TestP6UploadsAndStatus(t *testing.T) {
 	if n, code := h.affected("worker", nil, `DELETE FROM ctrlz.bundle_uploads WHERE created_at < now() - interval '1 day'`); code != "" || n != 1 {
 		t.Errorf("the worker deletes an upload of 25 hours: %d rows, %q", n, code)
 	}
+	// h.affected rolls its statement back, so the 25-hour row is still there: clear it, or the next open upload meets bundle_uploads_one_open_uq.
+	h.exec("DELETE FROM ctrlz.bundle_uploads")
 	// An admin that goes takes its uploads with it.
 	h.exec(up("5"))
 	h.exec(`DELETE FROM ctrlz.admin_users WHERE id = '` + p6Admin + `'`)

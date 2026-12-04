@@ -376,7 +376,7 @@ tables:
     worker: "S U(key_ct,kid_url,terms_url,accepted_terms_url,state,deactivate_requested_at,error_code)"
     admin: "S(-key_ct-eab_hmac_ct) U(eab_kid,eab_hmac_ct,accepted_terms_url,accepted_by,accepted_at,deactivate_requested_at)"
   acme_orders:
-    worker: "S I U D"
+    worker: "S I U(ca,state,error_code,error_detail,missing_nodes,certificate_id,finished_at,next_try_at) D"
     admin: "S I(kind,purpose,names,requested_by)"
   acme_challenges:
     worker: "S I D"
@@ -400,7 +400,7 @@ tables:
     worker: "S"
   bundle_uploads:
     worker: "S U(state,error_code) D"
-    admin: "S I U D"
+    admin: "S I(admin_id,size_bytes,sha256) U(next_chunk,state,error_code) D"
   geoip_versions:
     hub: "S"
     compiler: "S"
