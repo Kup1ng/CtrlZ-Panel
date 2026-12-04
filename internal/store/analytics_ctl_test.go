@@ -518,3 +518,29 @@ func TestDonePurgesAreDeletedInBatches(t *testing.T) {
 		}
 	})
 }
+
+// The sweep keys on the whole row: an open purge of another tenant that carries the id of a done one is not deleted with it (C3-r2-4).
+func TestTheDonePurgeSweepSparesAnOpenRowThatSharesTheId(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.analytics_purges`); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.New()
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (id, tenant_id, endpoint_id, scope, before_ts, reason, masked_at, done_at) VALUES ($1, $2, $3, 'all', now(), 'clear', now() - interval '40 days', now() - interval '31 days')`, id, f.A.Tenant, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (id, tenant_id, endpoint_id, scope, before_ts, reason) VALUES ($1, $2, $3, 'all', now(), 'clear')`, id, f.B.Tenant, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	f.global(t, worker, func(g store.GlobalTx) {
+		c, err := g.PurgesDeleteDone(time.Now().Add(-30*24*time.Hour), 10)
+		if err != nil || c != 1 {
+			t.Fatalf("deleted %d, err %v, want the one done row", c, err)
+		}
+	})
+	if left := f.count(t, `SELECT count(*) FROM ctrlz.analytics_purges WHERE done_at IS NULL`); left != 1 {
+		t.Fatalf("the open purge of tenant B was deleted with the done row of tenant A (%d open left)", left)
+	}
+}

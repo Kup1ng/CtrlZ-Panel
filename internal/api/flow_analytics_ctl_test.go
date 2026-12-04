@@ -234,8 +234,10 @@ func TestDeleteAccountOfATOTPAccountChecksTheCodeBeforeItTellsAboutAHold(t *test
 	f.clearThrottle()
 
 	// A step that was spent is refused with its own answer, and the account stays.
-	f.env.Exec(t, `UPDATE ctrlz.users SET totp_last_step = $2 WHERE id = $1`, A.User, time.Now().Unix()/30+1)
-	del(codeAt(seed, time.Now())).want(401, "totp_step_reused")
+	spentAt := time.Now()
+	spentCode := codeAt(seed, spentAt)
+	f.env.Exec(t, `UPDATE ctrlz.users SET totp_last_step = $2 WHERE id = $1`, A.User, spentAt.Unix()/30+1)
+	del(spentCode).want(401, "totp_step_reused")
 	if active() != 1 {
 		t.Fatal("a spent code ended the account")
 	}
@@ -266,8 +268,8 @@ func TestDeleteAccountCountsFiveTriesOfTheWindow(t *testing.T) {
 		wrong().want(401, "invalid_credentials")
 	}
 	wrong().want(429, "too_many_attempts")
-	if got := f.scopeCount("reauth_session"); got != 5 {
-		t.Fatalf("reauth_session counts %d after five wrong requests and a refused sixth, want 5", got)
+	if got := f.scopeMax("reauth_user"); got != 5 {
+		t.Fatalf("reauth_user counts %d after five wrong requests and a refused sixth, want 5", got)
 	}
 }
 
@@ -282,14 +284,22 @@ func TestBusyDeleteAccountDoesNotSpendTheReauthTries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before := f.scopeCount("reauth_session")
+	before := f.scopeMax("reauth_user")
 	// More than the five tries of the window: what a busy answer kept would be a 429 by the sixth.
 	for i := 0; i < 6; i++ {
 		a.do("POST", "/account:delete", map[string]any{"phone": A.Phone, "password": pwA, "keep_analytics": true}).want(503, "server_busy")
 	}
-	if n := f.scopeCount("reauth_session"); n != before {
-		t.Fatalf("reauth_session counts %d after only busy answers, was %d", n, before)
+	if n := f.scopeMax("reauth_user"); n != before {
+		t.Fatalf("reauth_user counts %d after only busy answers, was %d", n, before)
 	}
 	held()
 	a.do("POST", "/account:delete", map[string]any{"phone": A.Phone, "password": pwA, "keep_analytics": true}).want(204, "")
+}
+
+// scopeMax is the largest count of one scope's rows. reauth_user holds a row of the short window and one of the day's ceiling (both
+// under the one database name), so the sum of the scope is twice the tries of the window; the short window is the larger of the two
+// whenever it is not yet capped, and capped at its five.
+func (f *frig) scopeMax(scope string) int {
+	f.t.Helper()
+	return f.count(`SELECT coalesce(max(count), 0)::int FROM ctrlz.auth_throttle WHERE scope = $1`, scope)
 }

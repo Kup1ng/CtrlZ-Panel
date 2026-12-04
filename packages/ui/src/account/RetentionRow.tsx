@@ -51,8 +51,12 @@ function RetentionForm({stored, close}: {stored: Retention; close: () => void}) 
   const queryClient = useQueryClient();
   const recover = useRecoverable();
   const form = useApiForm({focus: "raw_days"});
-  const [raw, setRaw] = useState<string>(String(stored.raw_days));
-  const [months, setMonths] = useState<string>(String(stored.aggregate_months));
+  // A select the person has not touched follows the stored pair, so a re-read after confirm_required does not keep the first read of a
+  // field they never chose (C3-r2-2); a touched one keeps the person's pick.
+  const [rawPick, setRaw] = useState<string | null>(null);
+  const raw = rawPick ?? String(stored.raw_days);
+  const [monthsPick, setMonths] = useState<string | null>(null);
+  const months = monthsPick ?? String(stored.aggregate_months);
   const [confirmed, setConfirmed] = useState(false);
   const [pending, setPending] = useState(false);
   const busy = useRef(false);

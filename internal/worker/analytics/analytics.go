@@ -106,6 +106,9 @@ type memory struct {
 	// nightDone is the Tehran date a night finished cleanly, nightTried when it last tried and failed.
 	nightDone  string
 	nightTried time.Time
+	// leaseTo is the instant to which this process holds a job's lease after a clean night. The lease take of the next tick would set
+	// the expiry to twenty minutes from now and shorten that hold, so while it lasts the tick does not take the lease at all (C3-r2-1).
+	leaseTo map[jobName]time.Time
 	// seqSeen is when this process first saw each purge_seq set. The database holds no time of it, so a restart starts the wait of
 	// 7.4 (b) again, which can only make it longer.
 	seqSeen map[uuid.UUID]time.Time
@@ -177,6 +180,14 @@ func (j *Janitor) attempt(ctx context.Context, name jobName, run func(context.Co
 	if ctx.Err() != nil {
 		return
 	}
+	j.mu.Lock()
+	held := j.now().Before(j.mem.leaseTo[name])
+	j.mu.Unlock()
+	if held {
+		// The lease is ours to the end of the window and this process saw the night finish: a take now would only cut the hold short
+		// for a second process with an empty memory.
+		return
+	}
 	secs := int(2 * j.tick / time.Second)
 	if ok, err := j.st.Lease(ctx, string(name), j.holder, secs); err != nil {
 		if ctx.Err() == nil {
@@ -194,8 +205,17 @@ func (j *Janitor) attempt(ctx context.Context, name jobName, run func(context.Co
 	// A night that finished cleanly keeps its lease to the end of its window, so a second process does not run the night again from a
 	// memory that has not seen it finish.
 	if d := hold.Sub(j.now()); !hold.IsZero() && d > 0 && ctx.Err() == nil {
-		if _, err := j.st.Lease(ctx, string(name), j.holder, int(d/time.Second)+1); err != nil && ctx.Err() == nil {
+		ok, err := j.st.Lease(ctx, string(name), j.holder, int(d/time.Second)+1)
+		if err != nil && ctx.Err() == nil {
 			j.log.Warn("analytics lease failed", logattr.Enum("job", name), logattr.Enum("error_class", errClass(err)))
+		}
+		if err == nil && ok {
+			j.mu.Lock()
+			if j.mem.leaseTo == nil {
+				j.mem.leaseTo = map[jobName]time.Time{}
+			}
+			j.mem.leaseTo[name] = hold
+			j.mu.Unlock()
 		}
 	}
 }

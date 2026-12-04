@@ -141,7 +141,9 @@ func (g GlobalTx) PurgeDone(tenant, id uuid.UUID, at time.Time) error {
 	return sanitize(err)
 }
 
-const qPurgesDeleteDone = `DELETE FROM ctrlz.analytics_purges WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.analytics_purges WHERE done_at IS NOT NULL AND done_at < $1` + keyOrder + ` LIMIT $2` + lockUpdate + `))`
+// The outer statement repeats the predicate because the key is (tenant_id, id) and the lock shape picks by id alone: a row of another tenant
+// that carries the same id but is open must not go with the done one (C3-r2-4).
+const qPurgesDeleteDone = `DELETE FROM ctrlz.analytics_purges WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.analytics_purges WHERE done_at IS NOT NULL AND done_at < $1` + keyOrder + ` LIMIT $2` + lockUpdate + `)) AND done_at IS NOT NULL AND done_at < $1`
 
 // PurgesDeleteDone removes at most limit of the purges that were done before the time: a done row is kept 30 days (7.3). The caller
 // repeats it, a transaction each, until it returns less than limit.

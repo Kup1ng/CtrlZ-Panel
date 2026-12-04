@@ -43,6 +43,8 @@ type fakeStore struct {
 	staleBefore time.Time
 	leases      []leaseCall
 	leaseOK     func(call int) bool
+	// onLease is told the number of lease calls so far, under the mutex of the fake, so a test waits on the call it needs and not on time.
+	onLease func(calls int)
 }
 
 type leaseCall struct {
@@ -67,6 +69,9 @@ func (f *fakeStore) Lease(_ context.Context, name, _ string, secs int) (bool, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.leases = append(f.leases, leaseCall{name, secs})
+	if f.onLease != nil {
+		f.onLease(len(f.leases))
+	}
 	if f.leaseOK != nil {
 		return f.leaseOK(len(f.leases)), nil
 	}
@@ -633,10 +638,21 @@ func lease(t *testing.T, st *fakeStore) *Janitor {
 // A night runs for hours and its lease lasts twenty minutes: the lease is renewed while the job runs, so a second process finds it
 // taken (C3-r1-2).
 func TestTheLeaseIsRenewedWhileTheNightRuns(t *testing.T) {
-	st := &fakeStore{}
+	var once sync.Once
+	renewed := make(chan struct{})
+	// The run ends when the take and two renewals have been seen: the condition, not a stretch of time.
+	st := &fakeStore{onLease: func(n int) {
+		if n >= 3 {
+			once.Do(func() { close(renewed) })
+		}
+	}}
 	j := lease(t, st)
 	j.attempt(context.Background(), jobNight, func(context.Context) time.Time {
-		time.Sleep(110 * time.Millisecond)
+		select {
+		case <-renewed:
+		case <-time.After(10 * time.Second):
+			t.Fatal("the lease was not renewed twice while the job ran")
+		}
 		return time.Time{}
 	})
 	st.mu.Lock()
@@ -655,20 +671,14 @@ func TestTheLeaseIsRenewedWhileTheNightRuns(t *testing.T) {
 func TestAJobStopsWhenItsLeaseIsTaken(t *testing.T) {
 	st := &fakeStore{leaseOK: func(call int) bool { return call < 2 }} // the take succeeds, the first renewal finds another holder
 	j := lease(t, st)
-	stopped := make(chan struct{})
 	j.attempt(context.Background(), jobNight, func(ctx context.Context) time.Time {
 		select {
 		case <-ctx.Done():
-			close(stopped)
-		case <-time.After(2 * time.Second):
+		case <-time.After(10 * time.Second):
+			t.Fatal("the run was not cancelled when the lease was lost")
 		}
 		return time.Time{}
 	})
-	select {
-	case <-stopped:
-	default:
-		t.Fatal("the run was not cancelled when the lease was lost")
-	}
 }
 
 // A night that finished cleanly keeps its lease to the end of its window, so a second process whose memory has not seen the night
@@ -689,5 +699,36 @@ func TestACleanNightKeepsItsLeaseToTheEndOfTheWindow(t *testing.T) {
 func TestOnlyTheTwoJobsAreNamed(t *testing.T) {
 	if !jobNight.Valid() || !jobAccount.Valid() || jobName("other").Valid() || jobName("").Valid() {
 		t.Fatal("jobName.Valid is not the membership of the two jobs")
+	}
+}
+
+// The take of the next tick would set the expiry to twenty minutes from now and cut the hold of a clean night short, so a second
+// process with an empty memory could run the night again inside the window (C3-r2-1, C3-r2-3). The tick takes nothing while the hold
+// lasts, and takes again when it is over.
+func TestTheNextTickAfterACleanNightDoesNotShortenItsLease(t *testing.T) {
+	st := &fakeStore{}
+	clock := night
+	j, err := New(Config{Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return clock }, Tick: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, end, _ := nightWindow(night)
+	j.attempt(context.Background(), jobNight, func(context.Context) time.Time { return end })
+	calls := func() int {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return len(st.leases)
+	}
+	held := calls()
+	ran := false
+	clock = night.Add(10 * time.Minute)
+	j.attempt(context.Background(), jobNight, func(context.Context) time.Time { ran = true; return time.Time{} })
+	if calls() != held || ran {
+		t.Fatalf("the tick inside the hold made %d lease calls (ran=%v); it must take nothing", calls()-held, ran)
+	}
+	clock = end.Add(time.Second)
+	j.attempt(context.Background(), jobNight, func(context.Context) time.Time { ran = true; return time.Time{} })
+	if calls() == held || !ran {
+		t.Fatal("the tick after the hold did not take the lease again")
 	}
 }
