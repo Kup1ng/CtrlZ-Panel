@@ -120,6 +120,12 @@ function Controls({settings, draft}: {settings: AcmeSettings; draft: Draft}) {
       return;
     }
     draft.setCa(null);
+    // The EAB fields show for ZeroSSL or while keys are stored. When the pick leaves them hidden, what was typed there is unsaved text the admin
+    // cannot see, so it goes too: otherwise closing the dialog asks to discard changes nobody can find.
+    if (next !== "zerossl" && !accountOf(settings, "zerossl")?.eab_set) {
+      draft.setKid("");
+      draft.setHmac("");
+    }
     if (next !== settings.ca) void change({ca: next});
   }
   return (

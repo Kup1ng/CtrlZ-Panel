@@ -195,6 +195,23 @@ for (const {lang, dir} of LANGS) {
       await expect.poll(() => w.ops.state.acme.ca).toBe("zerossl");
     });
 
+    test("ACME settings: dropping the ZeroSSL pick drops the hidden typed keys, so closing asks nothing", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/certificates?dialog=acme", "pages.certificates.title");
+      const dialog = page.getByRole("dialog", {name: O("acme.title")});
+      await dialog.getByRole("button", {name: new RegExp(O("acme.ca"))}).click();
+      await page.getByRole("option", {name: O("acme.cas.zerossl")}).click();
+      await dialog.locator("input[name=eab_kid]").fill("kid-1");
+      await dialog.locator("input[name=eab_hmac]").fill("hmac-secret-value");
+      await dialog.getByRole("button", {name: new RegExp(O("acme.ca"))}).click();
+      await page.getByRole("option", {name: O("acme.cas.letsencrypt")}).click();
+      await expect(dialog.getByTestId("acme-eab")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      // Nothing visible was unsaved, so the dialog closes without a discard ask.
+      await expect(dialog).toHaveCount(0);
+    });
+
     test("Versions: the exact command appears only when a bundle is ready and newer than what runs, and an ask is one write", async ({page, context, baseURL}) => {
       const w = world();
       await openAdmin(context, baseURL, {handlers: w.handlers});
