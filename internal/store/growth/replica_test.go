@@ -227,13 +227,18 @@ func (l *stage2) waitReplay(t *testing.T, replica *store.Store) {
 	if err := l.s.db.Scan(l.s.ctx, "SELECT pg_current_wal_lsn()::text", nil, &lsn); err != nil {
 		t.Fatal(err)
 	}
-	testwait.UntilEvery(t, 2*time.Minute, 500*time.Millisecond, "the standby to replay up to "+lsn+" of the primary", func() bool {
+	// The last error is kept: a standby that answers slowly and one whose query fails every time (a missing grant, a
+	// dropped connection) would otherwise time out with the same words.
+	var last error
+	if !testwait.Holds(2*time.Minute, 500*time.Millisecond, func() bool {
 		var done bool
-		err := replica.WithTenant(l.s.ctx, l.s.A.Tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
+		last = replica.WithTenant(l.s.ctx, l.s.A.Tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
 			return tx.DB().QueryRow(tx.Context(), "SELECT pg_last_wal_replay_lsn() >= $1::text::pg_lsn", lsn).Scan(&done)
 		})
-		return err == nil && done
-	})
+		return last == nil && done
+	}) {
+		t.Fatalf("timed out waiting for the standby to replay up to %s of the primary; the last query error: %v", lsn, last)
+	}
 }
 
 // tenantReadable are the tenant tables the tenant role may read according to grants.yaml: the expectation is taken from
@@ -250,7 +255,7 @@ func tenantReadable(fx *catalogtest.Fixtures) (readable, unreadable []string) {
 }
 
 func (l *stage2) dsn(host string, port uint16, mode, rootCert string) string {
-	s := fmt.Sprintf("host=%s port=%d dbname=%s user=ctrlz_tenant sslmode=%s connect_timeout=10", host, port, l.s.db.Name, mode)
+	s := fmt.Sprintf("host=%s port=%d dbname=%s user=%s sslmode=%s connect_timeout=10", host, port, l.s.db.Name, store.RoleTenant, mode)
 	if rootCert != "" {
 		s += " sslrootcert=" + rootCert
 	}
@@ -295,9 +300,16 @@ func (l *stage2) mustOpen(t *testing.T, name, host string, port uint16) *store.S
 		st, last = l.open(t, host, port, "verify-full")
 		return last == nil
 	}) {
-		_, raw := l.connect(host, port, "verify-full", l.caFile)
+		// The probe may succeed where the store failed (the port settled in between): then it is closed and the message
+		// says so, instead of printing a nil error and leaking the connection.
+		driver := "the bare connection succeeded"
+		if c, raw := l.connect(host, port, "verify-full", l.caFile); raw != nil {
+			driver = raw.Error()
+		} else {
+			_ = c.Close(l.s.ctx)
+		}
 		l.logTail(t)
-		t.Fatalf("the services' way in (verify-full, PGSSLROOTCERT) does not reach the %s: %v; the driver says: %v", name, last, raw)
+		t.Fatalf("the services' way in (verify-full, PGSSLROOTCERT) does not reach the %s: %v; the driver says: %s", name, last, driver)
 	}
 	t.Cleanup(st.Close)
 	return st
@@ -307,7 +319,7 @@ func (l *stage2) open(t *testing.T, host string, port uint16, mode string) (*sto
 	t.Helper()
 	return store.Open(l.s.ctx, store.Config{
 		Host: host, Port: port, Database: l.s.db.Name, Role: store.RoleTenant,
-		Password: l.s.db.Password("tenant"), SSLMode: mode, MaxConns: 2,
+		Password: l.s.db.Password(string(store.RoleTenant)), SSLMode: mode, MaxConns: 2,
 	})
 }
 
@@ -317,7 +329,7 @@ func (l *stage2) connect(host string, port uint16, mode, rootCert string) (*pgx.
 	if err != nil {
 		return nil, err
 	}
-	cc.Password = l.s.db.Password("tenant").Reveal()
+	cc.Password = l.s.db.Password(string(store.RoleTenant)).Reveal()
 	return pgx.ConnectConfig(l.s.ctx, cc)
 }
 

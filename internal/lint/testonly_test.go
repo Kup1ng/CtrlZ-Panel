@@ -310,6 +310,7 @@ func TestTestOnlyImportsLintCanFail(t *testing.T) {
 		{"internal/auth/passkey/passkeytest/t.go", `var X int`},
 		{"internal/store/catalogtest/t.go", `var X int`},
 		{"internal/xraycorpus/t.go", `var X int`},
+		{"internal/store/growth/t.go", `var X int`},
 		{"deploy/t.go", `var X int`},
 	}
 	cases := []struct {

@@ -16315,9 +16315,9 @@ mutants:
     edits:
       - file: internal/lint/imagereaper_test.go
         old: |-
-          "internal/testvalkey/testvalkey.go": "the Valkey harness",
+          "internal/testvalkey/testvalkey.go":     "the Valkey harness",
         new: |-
-          "internal/testvalkey/other.go":      "the Valkey harness",
+          "internal/testvalkey/other.go":          "the Valkey harness",
     must_fail:
       - pkg: ./internal/lint
         tests: [TestOnlyTheContainerHarnessesImportTestcontainers]
