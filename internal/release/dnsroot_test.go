@@ -97,3 +97,20 @@ func TestBuildDNSRootRefusesAForgedRootDS(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// One anchor of the real key does not make a list trustworthy: rootzone.Check trusts every anchor it is given, so
+// a zone signed by a second, foreign anchor must not be proven (and nothing is written).
+func TestBuildDNSRootRefusesAnExtraAnchor(t *testing.T) {
+	ds, _ := testRootAnchors(t)
+	out := filepath.Join(t.TempDir(), "out")
+	_, _, err := BuildDNSRoot(DNSRootOptions{
+		Zone: filepath.Join("testdata", "root.zone"), Anchors: []byte(ds38696 + ds),
+		Out: out, Now: testNow.Unix(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "root KSK") {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Lstat(out); err == nil {
+		t.Error("an output directory was written")
+	}
+}

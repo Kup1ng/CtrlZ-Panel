@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -193,7 +194,8 @@ func BuildPanel(o PanelInputs) (*signv1.Manifest, error) {
 		return nil, err
 	}
 	in = append(in, Input{Path: "host/ctrlz", Src: o.HostTool}, Input{Path: "THIRD_PARTY_NOTICES", Src: o.Notices})
-	if err := addDebs(o.Debs, o.Sources, &in); err != nil {
+	debSums, err := addDebs(o.Debs, o.Sources, &in)
+	if err != nil {
 		return nil, err
 	}
 	nodeVersion, err := addBundles(o, root, &in)
@@ -220,10 +222,49 @@ func BuildPanel(o PanelInputs) (*signv1.Manifest, error) {
 	if min == 0 {
 		min = version
 	}
-	return BuildDir(o.Out, Params{
+	m, err := BuildDir(o.Out, Params{
 		Kind: signv1.Kind_KIND_PANEL, Version: version, MinVersion: min,
 		CreatedAt: o.Now, ExpiresAt: ExpiryFor(signv1.Kind_KIND_PANEL, o.Now), Tag: o.Info.Release,
 	}, in)
+	if err != nil {
+		return nil, err
+	}
+	// The pins, the package checks and S5 were made on one read of each file and BuildDir copied a second. Hold
+	// the copy to what was checked, as BuildDNSRoot does for its zone, so a file replaced in between (or a link
+	// retargeted) cannot put other bytes under the owner's signature.
+	if err := holdCopyToChecks(o.Out, m, debSums, compose, relYML, archives); err != nil {
+		_ = os.RemoveAll(o.Out)
+		_ = os.Remove(UnsignedPath(o.Out))
+		return nil, err
+	}
+	return m, nil
+}
+
+// holdCopyToChecks compares what BuildDir wrote with what the checks saw: each .deb entry of the manifest to the
+// SHA-256 taken when the package was read, and the image archives of the copy to S5 once more (the tags are in
+// the bytes that ship, and the same files are there).
+func holdCopyToChecks(out string, m *signv1.Manifest, debSums map[string]string, compose, relYML []byte, archives []string) error {
+	seen := 0
+	for _, e := range m.Files {
+		if !strings.HasPrefix(e.Path, "debs/") {
+			continue
+		}
+		seen++
+		if debSums[e.Path] != hex.EncodeToString(e.Sha256) {
+			return fmt.Errorf("release: %s changed while the release was being built", e.Path)
+		}
+	}
+	if seen != len(debSums) {
+		return errors.New("release: the packages of the release are not the ones that were checked")
+	}
+	copied, err := releaseArchives(compose, relYML, filepath.Join(out, "images"))
+	if err != nil {
+		return fmt.Errorf("release: the image archives changed while the release was being built: %w", err)
+	}
+	if !slices.Equal(copied, archives) {
+		return errors.New("release: the image archives of the release are not the ones that were checked")
+	}
+	return nil
 }
 
 // deployFile leaves out of the release what only development and CI use: Go files of the test harness, the
@@ -257,39 +298,46 @@ func addUnits(o PanelInputs, in *[]Input) error {
 
 // addDebs adds the .deb files of dir to the tree. Each pinned package (PinnedDebs) must be there as the file the
 // registry pins, byte for byte: the fetch command holds a download to its pin, but nothing else links its cache
-// to a later build, so a package copied in by hand, from a mirror or left from an older run is stopped here.
+// to a later build, so a pinned package copied in by hand, from a mirror or left from an older run is stopped here.
 // Every package is amd64 or all, and no package is there twice, so the offline install has one answer per name.
-func addDebs(dir string, reg *Sources, in *[]Input) error {
+// It returns the SHA-256 of each file as read here, by its path in the release, so the copy can be held to it.
+//
+// Only the four pinned packages have a known origin. Any other .deb of the directory (chrony, nftables, their
+// closure) is taken as the maintainer gathered it with apt, which checks signatures; nothing here ties those
+// files to a signed Packages index, and a hand-copied one passes. That gap is open until the gathering is built.
+func addDebs(dir string, reg *Sources, in *[]Input) (map[string]string, error) {
 	names, err := filepath.Glob(filepath.Join(dir, "*.deb"))
 	if err != nil {
-		return err
+		return nil, err
 	}
+	sums := map[string]string{}
 	sort.Strings(names)
 	type file struct {
-		path string
-		size int64
-		sum  string
+		path, pkg string
+		size      int64
+		sum       string
 	}
 	byPkg := map[string]file{}
 	bySum := map[string]file{}
 	for _, p := range names {
 		d, err := ReadDeb(p)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if d.Architecture != "amd64" && d.Architecture != "all" {
-			return fmt.Errorf("release: %s is built for %q, and the servers are amd64", filepath.Base(p), d.Architecture)
+			return nil, fmt.Errorf("release: %s is built for %q, and the servers are amd64", filepath.Base(p), d.Architecture)
 		}
 		if prev, dup := byPkg[d.Package]; dup {
-			return fmt.Errorf("release: debs/ holds %s twice (%s and %s)", d.Package, filepath.Base(prev.path), filepath.Base(p))
+			return nil, fmt.Errorf("release: debs/ holds %s twice (%s and %s)", d.Package, filepath.Base(prev.path), filepath.Base(p))
 		}
 		size, sum, err := hashFile(p)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		f := file{p, size, sum}
+		f := file{p, d.Package, size, sum}
 		byPkg[d.Package] = f
 		bySum[sum] = f
+		sums["debs/"+filepath.Base(p)] = sum
 		*in = append(*in, Input{Path: "debs/" + filepath.Base(p), Src: p})
 	}
 	pinned := map[string]bool{}
@@ -298,26 +346,25 @@ func addDebs(dir string, reg *Sources, in *[]Input) error {
 			continue
 		}
 		if !src.Pinned() {
-			return fmt.Errorf("%w: %s feeds debs/", ErrNotPinned, src.Name)
+			return nil, fmt.Errorf("%w: %s feeds debs/", ErrNotPinned, src.Name)
 		}
 		f, ok := bySum[src.SHA256]
 		if !ok || f.size != src.Size {
-			return fmt.Errorf("release: debs/ holds no file with the pinned size and SHA-256 of %s", src.Name)
+			return nil, fmt.Errorf("release: debs/ holds no file with the pinned size and SHA-256 of %s", src.Name)
 		}
-		d, _ := ReadDeb(f.path)
-		pinned[d.Package] = true
+		pinned[f.pkg] = true
 	}
 	for _, need := range PinnedDebs() {
 		if !pinned[need] {
-			return fmt.Errorf("release: %s is not pinned by an input of the registry that feeds debs/", need)
+			return nil, fmt.Errorf("release: %s is not pinned by an input of the registry that feeds debs/", need)
 		}
 	}
 	for _, need := range RequiredDebs() {
 		if _, ok := byPkg[need]; !ok {
-			return fmt.Errorf("release: debs/ holds no %s", need)
+			return nil, fmt.Errorf("release: debs/ holds no %s", need)
 		}
 	}
-	return nil
+	return sums, nil
 }
 
 func hashFile(path string) (int64, string, error) {

@@ -50,8 +50,9 @@ func BuildDNSRoot(o DNSRootOptions) (*signv1.Manifest, *rootzone.Result, error) 
 		return nil, nil, err
 	}
 	if o.RequireTag == 0 {
-		if !hasRootKSK(anchors) {
-			return nil, nil, fmt.Errorf("release: the anchors hold no DS of the root KSK (tag %d, with its published digest)", RootKeyTag)
+		// Every anchor must be a root KSK, not just one: rootzone.Check trusts all it is given.
+		if err := checkRootAnchors(anchors, rootKSKs()); err != nil {
+			return nil, nil, err
 		}
 	} else if !rootzone.HasTag(anchors, o.RequireTag) {
 		return nil, nil, fmt.Errorf("release: the anchors hold no key of tag %d", o.RequireTag)

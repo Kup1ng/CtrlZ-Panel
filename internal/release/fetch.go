@@ -121,6 +121,7 @@ func (f *Fetcher) download(ctx context.Context, in Source, tmp string, limit int
 	if err := os.MkdirAll(f.Cache, 0o755); err != nil {
 		return 0, "", err
 	}
+	f.sweepParts()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, in.URL, nil)
 	if err != nil {
 		return 0, "", fmt.Errorf("%w: %s", ErrFetch, in.Name)
@@ -153,6 +154,25 @@ func (f *Fetcher) download(ctx context.Context, in Source, tmp string, limit int
 		return 0, "", fmt.Errorf("%w: %s", ErrHashMismatch, in.Name)
 	}
 	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// stalePart is how old a part file must be before a later fetch removes it. A run in progress touches its part
+// file with every write, so an hour of silence means the run that made it is gone (killed, rebooted).
+const stalePart = time.Hour
+
+// sweepParts removes the part files an earlier, killed fetch left in the cache. Each download has a part file
+// of its own (so two runs never share one), which also means no run would ever remove another's; without this
+// they pile up, each as large as an input can be. Failures are ignored: a part that stays is only disk.
+func (f *Fetcher) sweepParts() {
+	parts, err := filepath.Glob(filepath.Join(f.Cache, "*.part"))
+	if err != nil {
+		return
+	}
+	for _, p := range parts {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() && f.now().Sub(fi.ModTime()) > stalePart {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 // cachedMatches says whether path holds the pinned bytes. A cache file with the right name and other bytes

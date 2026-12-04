@@ -248,3 +248,40 @@ func TestFetchRunsDoNotShareAPartFile(t *testing.T) {
 		t.Errorf("the cache holds %v: a part file was left", left)
 	}
 }
+
+// A killed fetch leaves its part file behind, and every run names its own, so no later run would clean it up.
+// A part file that has been silent for over an hour goes at the next fetch; a fresh one (another run, still
+// writing) stays.
+func TestFetchSweepsStalePartFiles(t *testing.T) {
+	u := newUpstream(t, "payload")
+	f := u.fetcher(t)
+	if err := os.MkdirAll(f.Cache, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name string, age time.Duration) {
+		p := filepath.Join(f.Cache, name)
+		if err := os.WriteFile(p, []byte("half"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, testNow.Add(-age), testNow.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("aa.1234.part", 2*time.Hour)
+	mk("pin-5678.part", 3*time.Hour)
+	mk("bb.9999.part", 5*time.Minute)
+	mk("keep.txt", 5*time.Hour) // not a part file
+	if _, err := f.Fetch(context.Background(), u.source("/file", "payload")); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, n := range cacheEntries(t, f) {
+		got[n] = true
+	}
+	if got["aa.1234.part"] || got["pin-5678.part"] {
+		t.Errorf("a stale part file stayed: %v", got)
+	}
+	if !got["bb.9999.part"] || !got["keep.txt"] {
+		t.Errorf("a fresh part file or another file was removed: %v", got)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -31,19 +32,56 @@ func unboundPackages() []string { return []string{"unbound", "libunbound8", "dns
 // without it does not validate the root, so no bundle that carries one ships.
 const RootKeyTag = 38696
 
-// rootKSKDigest is the SHA-256 DS digest of that key, as IANA publishes it (algorithm 8, digest type 2). The tag
-// alone is 16 bits and names no key: a package whose root.ds carries a DS of this tag for another key would
-// pass a tag test and validate a zone signed by someone else.
-const rootKSKDigest = "683d2d0acb8c9b712a1948b27f741219298d0a450d612c483af444a4c0fb2b16"
+// rootTrust names one key the builder accepts as a root trust anchor: the DS (digest type 2) IANA publishes.
+// The tag alone is 16 bits and names no key, so a tag test would pass a DS of this tag for another key.
+type rootTrust struct {
+	Tag       uint16
+	Algorithm uint8
+	Digest    string
+}
 
-// hasRootKSK says whether the anchors hold the DS of the current root KSK itself (tag and digest).
-func hasRootKSK(anchors []rootzone.Anchor) bool {
-	for _, a := range anchors {
-		if a.Tag == RootKeyTag && a.DigestType == 2 && hex.EncodeToString(a.Digest) == rootKSKDigest {
-			return true
-		}
+// rootKSKs is the allowlist: the current root KSK and the one before it, which dns-root-data may still list
+// while IANA publishes both. It is a function and not a variable so no code can widen it at run time; tests
+// give the checks a list of their own, because a test key cannot have the real digest.
+func rootKSKs() []rootTrust {
+	return []rootTrust{
+		{RootKeyTag, 8, "683d2d0acb8c9b712a1948b27f741219298d0a450d612c483af444a4c0fb2b16"},
+		{20326, 8, "e06d44b80b8f1d39a95c0b0d7c65d08458e880409bbc683457104237c7f8ec8d"},
 	}
-	return false
+}
+
+// anchorDigest is the SHA-256 DS digest of an anchor, in hex. A DS anchor carries it; a DNSKEY anchor (the form
+// of root.key, the file Unbound trusts) is hashed the way RFC 4034 5.1.4 says, with the root's owner name.
+func anchorDigest(a rootzone.Anchor) (string, bool) {
+	if len(a.Digest) > 0 {
+		return hex.EncodeToString(a.Digest), a.DigestType == 2
+	}
+	// The protocol of a DNSKEY anchor is 3: ParseAnchors refuses any other.
+	rdata := append([]byte{byte(a.Flags >> 8), byte(a.Flags), 3, a.Algorithm}, a.PublicKey...)
+	sum := sha256.Sum256(append([]byte{0}, rdata...))
+	return hex.EncodeToString(sum[:]), true
+}
+
+// checkRootAnchors holds a list of anchors to the allowlist. Every anchor must be on it, not just one: a file
+// that carries the real key plus another is a file in which a zone signed by the other key proves, and
+// rootzone.Check trusts every anchor it is given. The key of tag 38696 must be there as well.
+func checkRootAnchors(anchors []rootzone.Anchor, trust []rootTrust) error {
+	haveKSK := false
+	for _, a := range anchors {
+		d, ok := anchorDigest(a)
+		known := false
+		for _, t := range trust {
+			known = known || (ok && t.Tag == a.Tag && t.Algorithm == a.Algorithm && t.Digest == d)
+		}
+		if !known {
+			return fmt.Errorf("release: an anchor of tag %d is not a root KSK that IANA publishes", a.Tag)
+		}
+		haveKSK = haveKSK || a.Tag == RootKeyTag
+	}
+	if !haveKSK {
+		return fmt.Errorf("release: the anchors hold no DS of the root KSK (tag %d, with its published digest)", RootKeyTag)
+	}
+	return nil
 }
 
 const (
@@ -51,6 +89,7 @@ const (
 	maxTarScan    = 256 << 20
 	maxSmallFile  = 64 << 10
 	rootDSPath    = "usr/share/dns/root.ds"
+	rootKeyPath   = "usr/share/dns/root.key"
 	arMagic       = "!<arch>\n"
 	arHeaderBytes = 60
 )
@@ -93,18 +132,31 @@ func ReadDeb(path string) (*Deb, error) {
 	return d, nil
 }
 
-// CheckRootData holds a dns-root-data package to 8.1: its root.ds must carry a DS of tag 38696.
-func CheckRootData(path string) error {
-	b, err := debEntry(path, "data.tar", rootDSPath, maxSmallFile)
-	if err != nil {
-		return err
-	}
-	anchors, err := rootzone.ParseAnchors(b)
-	if err != nil {
-		return fmt.Errorf("release: %s: root.ds does not parse: %w", filepath.Base(path), err)
-	}
-	if !hasRootKSK(anchors) {
-		return fmt.Errorf("release: %s has no DS of the root KSK (tag %d): the key has rolled or the file is not the root's, and this package does not validate", filepath.Base(path), RootKeyTag)
+// CheckRootData holds a dns-root-data package to 8.1: root.ds, and root.key when the package has one, hold the
+// root KSK of tag 38696 and no key that is not on the allowlist. Unbound trusts root.key and the dnsroot proof
+// trusts root.ds, so both are read; a good file next to a bad one must not pass.
+func CheckRootData(path string) error { return checkRootData(path, rootKSKs()) }
+
+func checkRootData(path string, trust []rootTrust) error {
+	for _, f := range []struct {
+		name     string
+		optional bool
+	}{{rootDSPath, false}, {rootKeyPath, true}} {
+		b, err := debEntry(path, "data.tar", f.name, maxSmallFile)
+		var missing entryMissing
+		if f.optional && errors.As(err, &missing) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		anchors, err := rootzone.ParseAnchors(b)
+		if err != nil {
+			return fmt.Errorf("release: %s: %s does not parse: %w", filepath.Base(path), filepath.Base(f.name), err)
+		}
+		if err := checkRootAnchors(anchors, trust); err != nil {
+			return fmt.Errorf("release: %s: %s: %w; the key has rolled or the file is not the root's, and this package does not validate", filepath.Base(path), filepath.Base(f.name), err)
+		}
 	}
 	return nil
 }
@@ -196,6 +248,11 @@ func debEntry(path, member, name string, limit int64) ([]byte, error) {
 	}
 }
 
+// entryMissing is the error of a package that has no file of the name, as against one that could not be read.
+type entryMissing struct{ name string }
+
+func (e entryMissing) Error() string { return "release: the package has no " + e.name }
+
 // tarEntry reads file `name` from a possibly compressed tar stream.
 func tarEntry(src io.Reader, ext, name string, limit int64) ([]byte, error) {
 	var rd io.Reader
@@ -229,13 +286,17 @@ func tarEntry(src io.Reader, ext, name string, limit int64) ([]byte, error) {
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil, fmt.Errorf("release: the package has no %s", name)
+			return nil, entryMissing{name}
 		}
 		if err != nil {
 			return nil, fmt.Errorf("release: the package archive is damaged: %w", err)
 		}
-		if strings.TrimPrefix(filepath.ToSlash(h.Name), "./") != name || h.Typeflag != tar.TypeReg {
+		if strings.TrimPrefix(filepath.ToSlash(h.Name), "./") != name {
 			continue
+		}
+		// A link of this name would point the reader of the package at a file that no check here read.
+		if h.Typeflag != tar.TypeReg {
+			return nil, fmt.Errorf("release: %s in the package is not a regular file", name)
 		}
 		if h.Size > limit {
 			return nil, fmt.Errorf("release: %s is over %d bytes", name, limit)

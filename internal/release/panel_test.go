@@ -368,3 +368,103 @@ func TestBuildPanelWritesEmptyListsNotNull(t *testing.T) {
 		t.Errorf("release.json: %s", raw)
 	}
 }
+
+// linkInPlace replaces the file with a link to a copy of itself outside the directory: every check reads the same
+// bytes through it, which is how a link retargeted after the checks would look.
+func linkInPlace(t *testing.T, path string) {
+	t.Helper()
+	target := filepath.Join(t.TempDir(), "target")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+}
+
+// A link in debs/ or images/ is followed by every check and by a copy alike, so it is refused at the copy, and a
+// refused build leaves no output.
+func TestBuildPanelRefusesLinkedPackagesAndArchives(t *testing.T) {
+	for name, pick := range map[string]func(f *panelFixture) string{
+		"a pinned package": func(f *panelFixture) string { return filepath.Join(f.o.Debs, "docker-ce_1_amd64.deb") },
+		"an image archive": func(f *panelFixture) string {
+			ms, _ := filepath.Glob(filepath.Join(f.o.Images, "*.tar"))
+			return ms[0]
+		},
+	} {
+		f := newPanelFixture(t)
+		linkInPlace(t, pick(f))
+		if _, err := BuildPanel(f.o); err == nil {
+			t.Errorf("%s: a link was built into the release", name)
+		}
+		if _, err := os.Lstat(f.o.Out); err == nil {
+			t.Errorf("%s: the output was left", name)
+		}
+		if _, err := os.Lstat(UnsignedPath(f.o.Out)); err == nil {
+			t.Errorf("%s: the unsigned manifest was left", name)
+		}
+	}
+}
+
+// What BuildDir copied must be what the checks read: a package whose copy differs from the sum taken at the check,
+// or an image archive of the copy that no longer carries its tag, stops the release.
+func TestHoldCopyToChecks(t *testing.T) {
+	f := newPanelFixture(t)
+	m, err := BuildPanel(f.o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compose := realCompose(t)
+	plan, _ := ImagePlan(compose)
+	relYML, err := RenderReleaseYML(plan, f.o.Info.Release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := map[string]string{}
+	var archives []string
+	for _, e := range m.Files {
+		if strings.HasPrefix(e.Path, "debs/") {
+			sums[e.Path] = fmt.Sprintf("%x", e.Sha256)
+		}
+		if strings.HasPrefix(e.Path, "images/") {
+			archives = append(archives, strings.TrimPrefix(e.Path, "images/"))
+		}
+	}
+	if err := holdCopyToChecks(f.o.Out, m, sums, compose, relYML, archives); err != nil {
+		t.Fatalf("the honest copy: %v", err)
+	}
+	bad := map[string]string{}
+	for k, v := range sums {
+		bad[k] = v
+	}
+	bad["debs/docker-ce_1_amd64.deb"] = strings.Repeat("0", 64)
+	if err := holdCopyToChecks(f.o.Out, m, bad, compose, relYML, archives); err == nil {
+		t.Error("a package that differs from its checked sum passed")
+	}
+	short := map[string]string{}
+	for k, v := range sums {
+		short[k] = v
+	}
+	delete(short, "debs/docker-ce_1_amd64.deb")
+	if err := holdCopyToChecks(f.o.Out, m, short, compose, relYML, archives); err == nil {
+		t.Error("a package that was not checked passed")
+	}
+	if err := holdCopyToChecks(f.o.Out, m, sums, compose, relYML, archives[1:]); err == nil {
+		t.Error("an archive that S5 did not accept passed")
+	}
+	// An archive of the copy replaced by one that carries no tag.
+	img := filepath.Join(f.o.Out, "images", archives[0])
+	if err := os.WriteFile(img, tarOf(t, map[string]string{"x": "y"}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := holdCopyToChecks(f.o.Out, m, sums, compose, relYML, archives); err == nil {
+		t.Error("an archive replaced after S5 passed")
+	}
+}

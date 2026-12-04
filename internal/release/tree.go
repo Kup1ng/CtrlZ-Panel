@@ -179,6 +179,13 @@ func BuildDir(out string, p Params, in []Input) (*signv1.Manifest, error) {
 func copyHashed(dst string, f Input) (*signv1.FileEntry, error) {
 	var src io.Reader = bytes.NewReader(f.Data)
 	if f.Src != "" {
+		// A link is refused, not followed: the input list was made from names (a glob of debs/, images/), and a
+		// link retargeted after the checks would put another file's bytes under the checked name. The Lstat and
+		// the open must name the same file, or the path was swapped between them.
+		li, err := os.Lstat(f.Src)
+		if err != nil {
+			return nil, err
+		}
 		fh, err := os.Open(f.Src)
 		if err != nil {
 			return nil, err
@@ -188,7 +195,7 @@ func copyHashed(dst string, f Input) (*signv1.FileEntry, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !fi.Mode().IsRegular() {
+		if !li.Mode().IsRegular() || !fi.Mode().IsRegular() || !os.SameFile(li, fi) {
 			return nil, fmt.Errorf("release: %s is not a regular file", f.Path)
 		}
 		src = fh
