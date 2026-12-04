@@ -56,7 +56,10 @@ func (r resolver) Resolve(ctx context.Context, cookie string, op apispec.Operati
 	}
 	// The idle limit slides at most once a minute (3.3). A failure is the
 	// database being unreachable, which the request would hit anyway.
-	if r.m.NeedsTouch(info) {
+	// A Real-Time stream never slides it (C12-r1-6): the page opens a new one every 30 minutes by itself, so a tab nobody touches would
+	// keep its session alive past the idle limit. The 30 second judge of the stream does not slide it either; only a person's own
+	// requests do.
+	if op.Pool != apispec.PoolStream && r.m.NeedsTouch(info) {
 		if err := r.m.Touch(ctx, info); err != nil {
 			return res, err
 		}

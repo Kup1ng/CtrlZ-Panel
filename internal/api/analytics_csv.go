@@ -28,12 +28,15 @@ const (
 	csvBOM = "\xef\xbb\xbf"
 )
 
-// csvHeader is the first line of the file. The names are the ones of the API row.
-var csvHeader = []string{
-	"time", "row_id", "endpoint_id", "endpoint", "client_id", "client", "profile_id", "profile", "profile2_id", "profile2",
-	"schedule_window_id", "domain", "qtype", "rcode", "action", "stage", "ref_kind", "ref", "reason", "location", "protocol",
-	"source_ip", "source_country", "source_asn", "answer_country", "asn", "cname_chain", "config_seq", "catalog_version",
-	"category", "latency_us",
+// csvHeader is the first line of the file. The names are the ones of the API row. It is a function and not a package variable
+// so that no code can change the header of every later export (the lint of package level state).
+func csvHeader() []string {
+	return []string{
+		"time", "row_id", "endpoint_id", "endpoint", "client_id", "client", "profile_id", "profile", "profile2_id", "profile2",
+		"schedule_window_id", "domain", "qtype", "rcode", "action", "stage", "ref_kind", "ref", "reason", "location", "protocol",
+		"source_ip", "source_country", "source_asn", "answer_country", "asn", "cname_chain", "config_seq", "catalog_version",
+		"category", "latency_us",
+	}
 }
 
 // csvText is a text cell: the formula-injection rule of 8.4, then RFC 4180 quoting. A cell that begins with `=`, `+`, `-`, `@`, a tab
@@ -77,7 +80,7 @@ func csvLine(r analytics.LogRow, loc *time.Location) string {
 		strconv.Itoa(int(r.QType)), strconv.Itoa(int(r.RCode)),
 		csvText(r.Action), csvText(r.DecisionStage), csvText(r.RefKind), csvText(r.DecisionRef), csvText(r.ReasonName),
 		strconv.Itoa(int(r.Location)), csvText(r.Protocol),
-		csvText(ipText(r.SourceIP)), csvText(r.SourceCountry), strconv.FormatUint(uint64(r.SourceASN), 10),
+		csvText(r.SourceIPText), csvText(r.SourceCountry), strconv.FormatUint(uint64(r.SourceASN), 10),
 		csvText(r.AnswerCountry), strconv.FormatUint(uint64(r.ASN), 10),
 		csvText(strings.Join(r.CNAMEChain, " ")),
 		strconv.FormatUint(r.ConfigSeq, 10), strconv.FormatUint(r.CatalogVersion, 10),
@@ -151,7 +154,7 @@ func (s *Server) ExportAnalyticsLogs(ctx context.Context, req gen.ExportAnalytic
 		return nil, err
 	}
 	pages := &csvPages{}
-	pages.write(csvBOM + strings.Join(csvHeader, ",") + "\r\n")
+	pages.write(csvBOM + strings.Join(csvHeader(), ",") + "\r\n")
 	truncated, err := scope.Export(ctx, q, func(row analytics.LogRow) error {
 		line := csvLine(row, loc)
 		if pages.size+len(line) > maxCSVBytes {

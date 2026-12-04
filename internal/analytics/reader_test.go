@@ -100,6 +100,10 @@ func TestEveryStatementObeysTheRulesOfTheReader(t *testing.T) {
 	for fi, f := range filters {
 		for ri, rg := range ranges {
 			conn, dir := &fakeConn{}, newDir()
+			dir.profiles[profA] = "p"
+			if id, ok := ruleID(strings.Repeat("ab", 16)); ok {
+				dir.rules[id] = "r"
+			}
 			s := scopeFor(t, tenA, conn, dir)
 			if _, err := s.Summary(context.Background(), rg, f); err != nil {
 				t.Fatalf("Summary %d/%d: %v", fi, ri, err)
@@ -126,6 +130,7 @@ func TestEveryStatementObeysTheRulesOfTheReader(t *testing.T) {
 	}
 	// The log methods.
 	conn, dir := &fakeConn{}, newDir()
+	dir.profiles[profA] = "p"
 	s := scopeFor(t, tenA, conn, dir)
 	q := LogQuery{From: testNow.Add(-24 * time.Hour), To: testNow, EndpointIDs: []uuid.UUID{epA}, ProfileIDs: []uuid.UUID{profA}, Actions: []string{"block"},
 		Protocols: []string{"doh"}, RCodes: []string{"NXDOMAIN", "other"}, QTypes: []uint16{1, 28}, Filters: []uint16{7}, Services: []uint32{3}, Locations: []uint16{2},
@@ -211,6 +216,9 @@ func TestNoValueInTheStatementText(t *testing.T) {
 // Two tenants: a Scope sends its own tenant on every statement and every call to Postgres, whoever's ids the request holds.
 func TestAScopeSendsOnlyItsOwnTenant(t *testing.T) {
 	conn, dir := &fakeConn{}, newDir()
+	// The fake directory answers for both tenants alike, so the ids pass the check of 8.1 here and the test can look at what the
+	// statements carry; TestAnEndpointOrProfileOfAnotherTenantIsNotFound is the test of the check itself.
+	dir.profiles[uuid.MustParse("f0000000-0000-4000-8000-0000000000b1")] = "other"
 	dir.clients[uuid.MustParse("c0000000-0000-4000-8000-0000000000b1")] = ClientRef{ID: uuid.MustParse("c0000000-0000-4000-8000-0000000000b1"), EndpointID: epB, Hash: defaultClientHash(), Label: "default"}
 	r := newTestReader(t, conn, dir, nil)
 	a := r.Open(context.Background(), tenA, dir.access)

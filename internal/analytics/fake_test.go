@@ -183,7 +183,8 @@ var testNow = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 
 func testAccess() Access {
 	return Access{RawDays: 7, AggMonths: 12, HomeCountries: []string{"IR"}, Now: testNow, IngestState: "ok",
-		Levels: map[uuid.UUID]string{}, Endpoints: map[uuid.UUID]FloorTimes{}}
+		// The two Endpoints of the tests exist, so a filter on them is not the unknown id of 8.1 (known).
+		Levels: map[uuid.UUID]string{epA: "full", epB: "full"}, Endpoints: map[uuid.UUID]FloorTimes{}}
 }
 
 // newTestReader makes a Reader over the fakes.

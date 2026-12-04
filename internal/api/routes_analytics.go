@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"net"
 	"sort"
 	"strconv"
 	"time"
@@ -471,7 +470,7 @@ func logRowOut(r analytics.LogRow) gen.AnalyticsLogRow {
 	if o.CnameChain == nil {
 		o.CnameChain = []string{}
 	}
-	o.SourceIp = ipText(r.SourceIP)
+	o.SourceIp = r.SourceIPText
 	str := func(v string) *string {
 		if v == "" {
 			return nil
@@ -497,11 +496,4 @@ func logRowOut(r analytics.LogRow) gen.AnalyticsLogRow {
 	o.ScheduleWindowId = id(r.ScheduleWindowID)
 	o.ReasonName = str(r.ReasonName)
 	return o
-}
-
-func ipText(ip net.IP) string {
-	if len(ip) == 0 {
-		return ""
-	}
-	return ip.String()
 }

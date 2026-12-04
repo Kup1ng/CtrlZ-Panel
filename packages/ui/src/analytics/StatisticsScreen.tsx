@@ -146,7 +146,7 @@ export function StatisticsScreen() {
               <KpiRow tiles={summary.data ? kpiTiles(summary.data) : undefined} isLoading={summary.isPending} />
             )}
 
-            <SecurityOverview query={summary} />
+            <SecurityOverview query={summary} fullOnly={fullOnly} />
 
             <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,22rem)]">
               <div className="flex min-w-0 flex-col gap-3" data-testid="stats-chart-column">
@@ -171,12 +171,12 @@ export function StatisticsScreen() {
                   />
                 )}
               </div>
-              <EndpointsCard scope={view.scope} clients={endpointChip !== undefined} onRefine={view.refine} onItems={clientId ? nameClient : undefined} />
+              <EndpointsCard scope={view.scope} clients={endpointChip !== undefined} fullOnly={fullOnly} onRefine={view.refine} onItems={clientId ? nameClient : undefined} />
             </div>
 
-            <CategoriesCard scope={view.scope} onRefine={view.refine} />
+            <CategoriesCard scope={view.scope} fullOnly={fullOnly} onRefine={view.refine} />
             <ActivityTabs scope={view.scope} fullOnly={fullOnly} onRefine={view.refine} onAddRule={addRule} />
-            <GeographyCard scope={view.scope} chips={view.chips} onRefine={view.refine} />
+            <GeographyCard scope={view.scope} chips={view.chips} fullOnly={fullOnly} onRefine={view.refine} />
 
             <p className="text-muted text-xs">{t("do_not_log")}</p>
           </>

@@ -1,5 +1,6 @@
 "use client";
 
+import {isUserPresent, waitForPresence} from "@ctrlz/api-client/activity.ts";
 import {hasCode, isApiError} from "@ctrlz/api-client/errors.ts";
 import {runLogStream, type LogStreamParams} from "@ctrlz/api-client/analyticsStream.ts";
 import {logStreamParams, type AnalyticsLogRow, type LogScope} from "@ctrlz/api-client/hooks/analyticsLogs.ts";
@@ -12,6 +13,11 @@ import {mergeLive, REALTIME_KEEP} from "./logModel.ts";
 //
 //  - A stream ends by itself at 30 minutes (`lifetime`) and a proxy may cut one: the hook opens it again from the last position it saw
 //    (`Last-Event-ID`), so no row is skipped and none is shown twice (`mergeLive` also drops a repeated one).
+//  - A tick carries the position too, so a stream that matched nothing for a while still resumes from where it was (Pause, a hidden tab, the
+//    30 minute end), and the rows that came in meanwhile are not skipped.
+//  - The stream that opens again by itself waits for a person (spec 8.5, AUTH 3.3): a tab nobody touches would otherwise open a request
+//    every 30 minutes for as long as the screen is on. The stream does not slide the session on the server either (C12-r1-6); this is the
+//    half that keeps a page from asking at all. It shows Paused and goes on at the first input.
 //  - Pause closes the stream and Resume opens it from the same position. A hidden tab closes it too and opens it again when the tab is back,
 //    so an unattended tab holds none of the tenant's Real-Time places.
 //  - A full quota (409 `realtime_limit`) is a state of its own and the page says the number. An ended session, a stopped analytics store and
@@ -58,6 +64,8 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
   const key = JSON.stringify(logStreamParams(scope));
   const [paused, setPaused] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  // The stream is waiting for a person to be back before it opens again.
+  const [away, setAway] = useState(false);
   const visible = useSyncExternalStore(subscribeVisibility, isVisible, () => true);
   const [state, dispatch] = useReducer(reduce, key, fresh);
   // The position after the last block of the list that is on show, to resume from. It is of one key only.
@@ -85,8 +93,9 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
                 if (id) position.current = {key, id};
                 dispatch({type: "rows", key, rows});
               },
-              onTick: () => {
+              onTick: (id) => {
                 failures = 0;
+                if (id) position.current = {key, id};
                 dispatch({type: "status", key, status: "live"});
               },
             },
@@ -96,7 +105,13 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
             dispatch({type: "status", key, status: ended});
             return;
           }
-          // `lifetime` (30 minutes) or a body that ended with no word: open it again from where it stopped.
+          // `lifetime` (30 minutes) or a body that ended with no word: open it again from where it stopped, once a person is at the page.
+          if (!isUserPresent()) {
+            setAway(true);
+            await waitForPresence(signal);
+            if (signal.aborted) return;
+            setAway(false);
+          }
           await wait(500, signal);
         } catch (error) {
           if (signal.aborted) return;
@@ -115,12 +130,12 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
   }, [active, key, attempt]);
 
   const view = state.key === key ? state : fresh(key);
-  const status: RealtimeStatus = !enabled ? "connecting" : paused ? "paused" : view.status;
+  const status: RealtimeStatus = !enabled ? "connecting" : paused || away ? "paused" : view.status;
   return {
     status,
     rows: view.rows,
     error: view.error,
-    isPaused: paused,
+    isPaused: paused || away,
     pause: useCallback(() => setPaused(true), []),
     resume: useCallback(() => setPaused(false), []),
     /** Tries again after a stop that is not the person's (an error, an ended session, a full quota). */

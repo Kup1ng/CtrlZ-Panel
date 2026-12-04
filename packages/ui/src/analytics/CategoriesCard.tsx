@@ -68,7 +68,7 @@ function Groups({top, order, onRefine}: {top: AnalyticsTop; order: "desc" | "asc
   );
 }
 
-export function CategoriesCard({scope, onRefine}: {scope: StatsScope; onRefine: (chip: Chip) => void}) {
+export function CategoriesCard({scope, fullOnly, onRefine}: {scope: StatsScope; fullOnly?: boolean; onRefine: (chip: Chip) => void}) {
   const t = useTranslations("analytics");
   const tabs: TopTab[] = [
     {id: "most", label: t("stats.categories.most"), by: "category", sort: "desc", limit: 100},
@@ -82,6 +82,7 @@ export function CategoriesCard({scope, onRefine}: {scope: StatsScope; onRefine: 
       tabs={tabs}
       scope={scope}
       empty={t("stats.categories.empty")}
+      rawNote={fullOnly ? <p className="text-muted text-xs">{t("full_only")}</p> : undefined}
       body={(top, tab) => <Groups top={top} order={tab.sort === "asc" ? "asc" : "desc"} onRefine={onRefine} />}
     />
   );

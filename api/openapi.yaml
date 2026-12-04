@@ -3805,7 +3805,7 @@ components:
       in: query
       required: false
       description: Opaque, from `next_cursor`. A value that does not decode is `bad_request`.
-      schema: {type: string, minLength: 1, maxLength: 32, pattern: *b64url, x-ctrlz-rowref: true}
+      schema: {type: string, minLength: 1, maxLength: 32, pattern: *b64url, x-ctrlz-rowref: false}
     AnLogEndpointIds:
       name: endpoint_id
       in: query
@@ -3869,7 +3869,7 @@ components:
       in: header
       required: false
       description: The `id` of the last event the client saw; the stream resumes after it.
-      schema: {type: string, minLength: 1, maxLength: 64, pattern: '^[0-9]{1,20}\.[0-9]{1,20}$', x-ctrlz-rowref: false}
+      schema: {type: string, minLength: 1, maxLength: 64, pattern: '^[0-9]{1,20}\.[0-9]{1,20}$', example: '1.1', x-ctrlz-rowref: false}
     FolderId:
       name: folder_id
       in: path

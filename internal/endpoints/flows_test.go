@@ -597,8 +597,21 @@ func TestDestinationsLost(t *testing.T) {
 	if got != nil {
 		t.Error("a refused change was written")
 	}
+	// The recomputation of the flags (p4b-proxy 6.3) is asked for in the transaction of the write: a refused one asks for none.
+	flagRows := `SELECT count(*) FROM ctrlz.job_outbox WHERE kind = 'location_flags' AND tenant_id = $1`
+	if n := f.count(t, flagRows, f.A.Tenant); n != 0 {
+		t.Errorf("%d location_flags rows after a refused change", n)
+	}
 	if _, err := f.env.Patch(f.ctx, f.st, f.A.Tenant, opts, a, odd.ID, endpoints.Patch{Profile2ID: &p2, ConfirmDestinations: true}); err != nil {
 		t.Errorf("confirmed: %v", err)
+	}
+	// The confirmed change moved the set of the profile that gained a role on the odd pair, so the worker is asked to judge that
+	// profile, in this tenant's row and in no other tenant's.
+	if n := f.count(t, flagRows+` AND args -> 'profile_ids' @> to_jsonb($2::text)`, f.A.Tenant, target.String()); n != 1 {
+		t.Errorf("%d location_flags rows name the profile whose set moved, want 1", n)
+	}
+	if n := f.count(t, flagRows, f.B.Tenant); n != 0 {
+		t.Errorf("tenant B has %d location_flags rows after a change of tenant A", n)
 	}
 }
 

@@ -65,6 +65,8 @@ type isoEnv struct {
 	n   [2]*tn
 	seq int
 	db  *isolation.Tenants
+	// an is the scripted statistics reader of the analytics fixtures (isolation_analytics_test.go).
+	an *fakeAnalytics
 }
 
 func newIsoEnv(f *frig) *isoEnv {
@@ -622,6 +624,8 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 	maps.Copy(fixes, e.tokenFixtures())
 	// The branded block page routes have theirs in isolation_blockpage_test.go.
 	maps.Copy(fixes, e.blockPageFixtures())
+	// The statistics and Activity Log routes have theirs in isolation_analytics_test.go.
+	maps.Copy(fixes, e.analyticsFixtures())
 	return fixes
 }
 
@@ -634,6 +638,7 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 func TestIsolation(t *testing.T) {
 	f := newFrig(t, frigOpts{passkey: true})
 	e := newIsoEnv(f)
+	e.installIsolationAnalytics()
 
 	docOps, err := apispec.Parse(apidoc.Tenant(), ratelimit.Tenant)
 	if err != nil {

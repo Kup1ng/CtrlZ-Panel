@@ -56,7 +56,7 @@ export function useRowsOf() {
     });
 }
 
-function TabBody({tab, scope, action, body, empty, onItems}: {tab: TopTab; scope: StatsScope; action?: StatsAction; body: (top: AnalyticsTop, tab: TopTab) => ReactNode; empty?: ReactNode; onItems?: (top: AnalyticsTop) => void}) {
+function TabBody({tab, scope, action, body, empty, rawNote, onItems}: {tab: TopTab; scope: StatsScope; action?: StatsAction; body: (top: AnalyticsTop, tab: TopTab) => ReactNode; empty?: ReactNode; rawNote?: ReactNode; onItems?: (top: AnalyticsTop) => void}) {
   const query = useAnalyticsTop(action ? {...scope, action} : scope, {by: tab.by, sort: tab.sort ?? "desc", limit: tab.limit ?? 10});
   const data = query.data;
   useEffect(() => {
@@ -67,6 +67,8 @@ function TabBody({tab, scope, action, body, empty, onItems}: {tab: TopTab; scope
       {(top) => (
         <div className="flex flex-col gap-3">
           <PartialBadge coverage={top.coverage} />
+          {/* A refine outside the table's key sends the list to the raw log, which an Endpoint at Some does not keep (3.6): say so. */}
+          {rawNote && top.coverage.reasons.includes("raw_only") ? rawNote : null}
           {body(top, tab)}
         </div>
       )}
@@ -74,7 +76,7 @@ function TabBody({tab, scope, action, body, empty, onItems}: {tab: TopTab; scope
   );
 }
 
-export function TopTabs({title, tabs, scope, action, ariaLabel, body, empty, note, testId, onItems, className}: {
+export function TopTabs({title, tabs, scope, action, ariaLabel, body, empty, note, rawNote, testId, onItems, className}: {
   title: ReactNode;
   tabs: readonly TopTab[];
   scope: StatsScope;
@@ -84,6 +86,8 @@ export function TopTabs({title, tabs, scope, action, ariaLabel, body, empty, not
   body: (top: AnalyticsTop, tab: TopTab) => ReactNode;
   empty?: ReactNode;
   note?: ReactNode;
+  /** Shown over the list while the answer says it was read from the raw log (the reason `raw_only`): the text `full_only` of an account with no Full Endpoint. */
+  rawNote?: ReactNode;
   testId: string;
   onItems?: (top: AnalyticsTop) => void;
   className?: string;
@@ -105,7 +109,7 @@ export function TopTabs({title, tabs, scope, action, ariaLabel, body, empty, not
         </Tabs.ListContainer>
         {tabs.map((tab) => (
           <Tabs.Panel key={tab.id} id={tab.id} className="pt-3">
-            <TabBody tab={tab} scope={scope} action={action} body={body} empty={empty} onItems={onItems} />
+            <TabBody tab={tab} scope={scope} action={action} body={body} empty={empty} rawNote={rawNote} onItems={onItems} />
           </Tabs.Panel>
         ))}
       </Tabs>

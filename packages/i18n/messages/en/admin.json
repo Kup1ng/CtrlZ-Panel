@@ -168,6 +168,122 @@
     "sms_payload": {
       "title": "A message could not be built",
       "text": "A queued message had an unusable payload and ended unsent."
+    },
+    "nft_failed": {
+      "title": "Firewall guard failed on node {node}",
+      "text": "The node could not apply its firewall rules, so its DNS and proxy addresses are not kept apart. Open the node page and check its addresses."
+    },
+    "xray_down": {
+      "title": "Xray is down on node {node}",
+      "text": "The proxy cannot carry traffic through the exits of this node until Xray runs again. The node restarts it by itself; open the node page if the alert stays."
+    },
+    "block_key_missing": {
+      "title": "Block page key missing on node {node}",
+      "text": "The node has asked for a block page key for 10 minutes and got none, so block pages on it show a certificate error. Check that the hub can sign and that the account has a block root."
+    },
+    "grants_full": {
+      "title": "Proxy client list full on node {node}",
+      "text": "The list of allowed proxy clients on this node is full, so new client addresses are refused until older ones expire."
+    },
+    "xray_stuck": {
+      "title": "Xray rebuild is held back on node {node}",
+      "text": "A remote exit keeps needing a rebuild of Xray, so the node waits before it tries again. Its configs show the error stuck."
+    },
+    "location_down": {
+      "title": "A location has no healthy config on node {node}",
+      "text": "No config of one location of this node has been healthy for 10 minutes. Open the node page and check the exits of that location."
+    },
+    "xray_upgrade_blocked": {
+      "title": "Xray upgrade did not take on node {node}",
+      "text": "The node kept its running version. The node page lists the configs the new release refused, if there are any."
+    },
+    "proxy_unreachable": {
+      "title": "The proxy address of node {node} is unreachable",
+      "text": "The hub and the other nodes cannot connect to its proxy address. Check the node, its firewall and its network."
+    },
+    "node_stream_lost": {
+      "title": "Node {node} is not connected",
+      "text": "The hub has not heard from this node for a while. Check that the node is running and can reach the panel."
+    },
+    "node_clock_skew": {
+      "title": "The clock of node {node} is off",
+      "text": "Its clock differs from the hub's by more than the limit. Check time synchronisation on the node."
+    },
+    "failover_membership": {
+      "title": "The pair of nodes changed",
+      "text": "The hub closed the pair table again on the new membership. If you approved, revoked or re-paired a node, this is that. If you did not, see the audit log."
+    },
+    "failover_withdrawal": {
+      "title": "Node {node} was taken out of the DNS answer",
+      "text": "The hub removed this node's address from DNS answers because it was not healthy, and devices go to the other node of the pair. The alert stays until the node is back. Check the node page."
+    },
+    "failover_withdrawal_resolve": {
+      "title": "Node {node} cannot resolve names and was taken out",
+      "text": "None of this node's resolve paths is healthy, so the hub removed its address from the answers. Check the node's upstream servers and its Unbound."
+    },
+    "failover_failback": {
+      "title": "Node {node} is back in the DNS answer",
+      "text": "The node is healthy again and the hub put its address back in the answers."
+    },
+    "failover_hold": {
+      "title": "Node {node} was taken out of DNS and held",
+      "text": "An admin took this node out of the DNS answer and holds it out. It does not return by itself until the hold is released."
+    },
+    "failover_release": {
+      "title": "The hold on node {node} was released",
+      "text": "An admin lifted the hold. The node stays out of the DNS answer until the hub sees it healthy again and puts it back."
+    },
+    "failover_force_failback": {
+      "title": "Node {node} was put back in the DNS answer by force",
+      "text": "An admin asked for this node to return now, and the hub cleared its withdrawal and its hold."
+    },
+    "failover_flapping": {
+      "title": "DNS keeps moving node {node} in and out",
+      "text": "Node {node} was taken out of the DNS answer again within an hour of coming back. For the next 24 hours it has to stay healthy for 30 minutes, instead of 5, before it returns. Check this node and its network."
+    },
+    "failover_event_not_committed": {
+      "title": "A DNS failover event was not recorded",
+      "text": "The hub has not been able to record its failover decision for some minutes, so the pair table does not change. Check the database and the hub log."
+    },
+    "zone_ca_reissued": {
+      "title": "The root certificate of the DNS zones was issued again",
+      "text": "The hub made a new root certificate for the DNS zones. Nodes receive it. Devices that accepted the old root may need the new one installed."
+    },
+    "zone_invalid": {
+      "title": "A DNS zone was not valid and was left out",
+      "text": "One of the configured zones breaks the hub's zone rule and is not in the root certificate. Check the zones in the domain settings."
+    },
+    "wildcard_unusable": {
+      "title": "The uploaded wildcard certificate cannot be used",
+      "text": "Its key does not open with the hub's intake key, is not a key, or is not the certificate's. No node gets the certificate of that zone while this lasts. Upload it again."
+    },
+    "nts_leaf_written": {
+      "title": "A new NTS certificate was written for the panel host's clock",
+      "text": "chrony reads it only when it starts. Restart chrony on the panel host to apply it."
+    },
+    "node_outdated_free": {
+      "title": "Node {node} is too old for free DNS",
+      "text": "Free DNS is on, but this node runs a version that does not serve it on its own address, so the hub turned it off there. Update the node."
+    },
+    "node_address_role": {
+      "title": "The address roles of node {node} are crossed",
+      "text": "The hub's check found that this node's DNS and free addresses reach the wrong ones, and the node was held. Fix the provider's mapping of the public addresses to the node's own addresses."
+    },
+    "node_cannot_resolve": {
+      "title": "Node {node} has no healthy way to resolve names",
+      "text": "Every resolve path of this node is unhealthy. The hub moves nothing for now. Check the node's upstream servers and its Unbound."
+    },
+    "node_revocation_pending": {
+      "title": "A revocation has not reached node {node}",
+      "text": "The node has been behind a revocation for more than a minute. Check its connection and its clock."
+    },
+    "node_quarantine_two_nodes": {
+      "title": "Two nodes quarantined the same item for the same reason",
+      "text": "Two independent nodes refused one item. The fault is probably in the item and not in one node. See the audit log."
+    },
+    "node_ca_changed": {
+      "title": "The CA of the node certificates was replaced",
+      "text": "The authority that issues node certificates changed, and certificates the old one issued no longer chain to the new one. Check that every node still connects."
     }
   },
   "users": {

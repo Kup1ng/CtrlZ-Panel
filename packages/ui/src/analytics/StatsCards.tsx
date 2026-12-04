@@ -16,7 +16,7 @@ import {TopTabs, useRowsOf, type TopTab} from "./TopTabs.tsx";
 
 type Refine = {onRefine: (chip: Chip) => void};
 
-export function EndpointsCard({scope, clients, onRefine, onItems}: {scope: StatsScope; clients: boolean; onItems?: (top: AnalyticsTop) => void} & Refine) {
+export function EndpointsCard({scope, clients, fullOnly, onRefine, onItems}: {scope: StatsScope; clients: boolean; fullOnly?: boolean; onItems?: (top: AnalyticsTop) => void} & Refine) {
   const t = useTranslations("analytics");
   const rowsOf = useRowsOf();
   const by = clients ? "client" : "endpoint";
@@ -35,6 +35,7 @@ export function EndpointsCard({scope, clients, onRefine, onItems}: {scope: Stats
       tabs={tabs}
       scope={scope}
       empty={clients ? t("stats.endpoints.clientsEmpty") : t("stats.endpoints.empty")}
+      rawNote={fullOnly ? <p className="text-muted text-xs">{t("full_only")}</p> : undefined}
       onItems={onItems}
       body={(top, tab) => <RankedList rows={rowsOf(by, top)} label={tab.label} onRefine={onRefine} />}
     />
@@ -69,7 +70,10 @@ function ActivityCard({kind, by, title, scope, action, note, onRefine, onAddRule
   );
 }
 
-/** Blocked, Bypassed and Redirected, each with the same four cards (spec 8.5). `fullOnly` says that the domain and rule cards need the Full level. */
+/**
+ * Blocked, Bypassed and Redirected, each with the same four cards (spec 8.5). `fullOnly` says that no Endpoint is Full: filters, services and
+ * rules (`agg_reason`) and domains do not work at Some, and each of the four cards says so (3.6).
+ */
 export function ActivityTabs({scope, fullOnly, onRefine, onAddRule}: {scope: StatsScope; fullOnly: boolean; onAddRule?: (domain: string) => void} & Refine) {
   const t = useTranslations("analytics");
   const [selected, setSelected] = useState<string>("blocked");
@@ -90,8 +94,8 @@ export function ActivityTabs({scope, fullOnly, onRefine, onAddRule}: {scope: Sta
       {ACTIONS.map(({id, action}) => (
         <Tabs.Panel key={id} id={id} className="pt-3">
           <div className="grid gap-4 lg:grid-cols-2">
-            <ActivityCard kind={`${id}-filters`} by="filter" title={t("stats.activity.filters")} scope={scope} action={action} onRefine={onRefine} />
-            <ActivityCard kind={`${id}-services`} by="service" title={t("stats.activity.services")} scope={scope} action={action} onRefine={onRefine} />
+            <ActivityCard kind={`${id}-filters`} by="filter" title={t("stats.activity.filters")} scope={scope} action={action} note={note} onRefine={onRefine} />
+            <ActivityCard kind={`${id}-services`} by="service" title={t("stats.activity.services")} scope={scope} action={action} note={note} onRefine={onRefine} />
             <ActivityCard kind={`${id}-domains`} by="domain" title={t("stats.activity.domains")} scope={scope} action={action} note={note} onRefine={onRefine} onAddRule={onAddRule} />
             <ActivityCard kind={`${id}-rules`} by="rule" title={t("stats.activity.rules")} scope={scope} action={action} note={note} onRefine={onRefine} />
           </div>
@@ -109,7 +113,7 @@ const GEO_TABS: readonly {id: "sources" | "destinations" | "networkSources" | "n
 ];
 
 /** Geography: a list on every tab and the map on the two country tabs. The list is the full answer and the map its picture (8.5). */
-export function GeographyCard({scope, chips, onRefine}: {scope: StatsScope; chips: readonly Chip[]} & Refine) {
+export function GeographyCard({scope, chips, fullOnly, onRefine}: {scope: StatsScope; chips: readonly Chip[]; fullOnly?: boolean} & Refine) {
   const t = useTranslations("analytics");
   const rowsOf = useRowsOf();
   const tabs: TopTab[] = GEO_TABS.map((g) => ({id: g.id, label: t(`stats.geo.${g.id}`), by: g.by, sort: "desc", limit: 100}));
@@ -121,6 +125,8 @@ export function GeographyCard({scope, chips, onRefine}: {scope: StatsScope; chip
       tabs={tabs}
       scope={scope}
       empty={t("stats.geo.empty")}
+      // The geography tables are written at Full only (3.6), so with no Full Endpoint every tab is empty for that reason and no other.
+      note={fullOnly ? <p className="text-muted text-xs">{t("full_only")}</p> : undefined}
       body={(top, tab) => {
         const geo = GEO_TABS.find((g) => g.id === tab.id)!;
         if (!geo.map) return <RankedList rows={rowsOf(geo.by, top)} label={tab.label} onRefine={onRefine} />;

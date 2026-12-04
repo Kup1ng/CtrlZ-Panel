@@ -11,7 +11,7 @@
 # bodies of auth_otp_issue in 0010, 0011 and 0023 were reworded in round 6 (commit ff1dc2c) before
 # anything was released. Behaviour did not change, and the manifest pins them as they are.
 
-# newest: 0112_p4b_worker_block_page.sql
+# newest: 0113_au2_step_up.sql
 
 c86f452cc6bc16552ca1fdc2a3c9fc3dde9d8caa1618e11142adc6a712568e92  0001_schemas.sql
 f0ec3cb2a983c096d185560abc6560872206e81db5573c86a852bd9c468d1b6a  0002_global_tables.sql
@@ -99,3 +99,4 @@ ad974d3503a96b8d7a35885e05dcb53f2792bd764351e9e98da5cd9e7a4efbe6  0106_p4_hub_al
 eb0d55c952ee638904f19c1a2d7c11967d5bcf7ea95f3f2626d622194cdb9163  0110_p4b_location_use.sql
 af6885bf9079a7592db596320c25318696c85869e4254a40e9ce2145ba8502cd  0111_p4b_location_use_indexes.sql
 260c901342eb5bdee2d7331d2662b47b084e705bfc4f0714a77b38cd377472cb  0112_p4b_worker_block_page.sql
+b978e7dbca54b7d43fd1f3f267a7e281527e931e49c2f17ff28104dc12af7c7a  0113_au2_step_up.sql

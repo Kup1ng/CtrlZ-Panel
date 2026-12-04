@@ -10,6 +10,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/admission"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/analytics"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/api"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -55,10 +56,12 @@ func newAnalyticsPort(cfg Config, st *store.Store, log *slog.Logger) (api.Analyt
 		ac = admission.AnalyticsConfig{ProcessTurns: admission.AnalyticsProcessTurnsSmall, ProcessStreams: admission.StreamsProcessSmall, ProcessPG: admission.AnalyticsPGProcessSmall}
 	}
 	adm := admission.NewAnalytics(ac)
-	r, err := analytics.New(analytics.Config{Conn: conn, Dir: analytics.StoreDirectory{Store: st}, Adm: adm})
+	// The names of filters and services come from a snapshot of the catalog that the port renews (analytics_catalog.go).
+	cat := newCatalogNames(st, appclock.Now)
+	r, err := analytics.New(analytics.Config{Conn: conn, Dir: analytics.StoreDirectory{Store: st}, Adm: adm, Catalog: cat})
 	if err != nil {
 		_ = conn.Close()
 		return nil, nil, err
 	}
-	return api.NewAnalyticsPort(r, adm), func() { _ = conn.Close() }, nil
+	return namedPort{AnalyticsPort: api.NewAnalyticsPort(r, adm), cat: cat}, func() { _ = conn.Close() }, nil
 }

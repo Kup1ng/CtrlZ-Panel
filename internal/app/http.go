@@ -22,7 +22,7 @@ import (
 // serviceHandler builds the API handler of the api and admin roles around the
 // health mux (spec 2.3). Other roles, and a process with no database, keep the
 // plain mux. The returned close function releases the rate limiter's connection.
-func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, health httpx.Health) (http.Handler, func(), error) {
+func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, draining <-chan struct{}, health httpx.Health) (http.Handler, func(), error) {
 	if !servesRoutes(cfg, st != nil) {
 		// The health mux answers loopback peers only on every role (rule 28, admin-r11-4); the routers of
 		// api and admin wrap it themselves where they mount it.
@@ -103,7 +103,7 @@ func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, 
 		}
 		prevPort := closeFn
 		closeFn = func() { prevPort(); closePort() }
-		h, err = api.New(api.Deps{Analytics: port, Log: log, Store: st, Sessions: sessions, Limiter: limiter, Keys: rt.Keys, Invites: rt.Public, Hasher: rt.Hasher, PanelHost: cfg.PanelHost, ClaimHost: cfg.ClaimHost, Strict: strict, PlainHTTPOrigin: plainHTTPOrigin(cfg.Env), TrustedProxies: cfg.TrustedProxies, After: after, SpoolDir: cfg.SpoolDir}, health)
+		h, err = api.New(api.Deps{Analytics: port, Draining: draining, Log: log, Store: st, Sessions: sessions, Limiter: limiter, Keys: rt.Keys, Invites: rt.Public, Hasher: rt.Hasher, PanelHost: cfg.PanelHost, ClaimHost: cfg.ClaimHost, Strict: strict, PlainHTTPOrigin: plainHTTPOrigin(cfg.Env), TrustedProxies: cfg.TrustedProxies, After: after, SpoolDir: cfg.SpoolDir}, health)
 	} else {
 		install, ierr := newInstaller(cfg)
 		if ierr != nil {

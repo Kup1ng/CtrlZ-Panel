@@ -984,6 +984,12 @@ func weightOf(op apispec.Operation, size int64) int64 {
 		// copy of each in a map and builds two more maps of them, 22 MiB live at the longest legal values whatever the
 		// size of the file (p2-B3-r9-6). So the body does not size it below the export's weight.
 		return admission.WeightExport
+	case "exportAnalyticsLogs":
+		// The CSV of the Activity Log holds the whole file (up to 15 MiB, so that a failure in the middle is an ordinary error answer)
+		// beside one block of 2,000 rows from the reader, which the driver holds twice (a row can carry a 253 byte name and a 1 KiB CNAME
+		// chain, about 2 KiB in Go), the names of the block and the cells of the line being written: about 25 MiB live at the longest
+		// legal rows, which 16 MiB did not cover (C12-r1-7).
+		return admission.WeightExport
 	case "exportProfile", "exportFolderRules", "duplicateProfile":
 		return admission.WeightExport
 	}

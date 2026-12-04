@@ -25,6 +25,8 @@ func TestTheLogoRoutesHaveTheWeightOfAnExport(t *testing.T) {
 		want int64
 	}{
 		{"uploadAsset", 1, admission.WeightExport},
+		// C12-r1-7: the Activity Log CSV holds a 15 MiB file and a block of the reader, so it is no 16 MiB operation.
+		{"exportAnalyticsLogs", 1, admission.WeightExport},
 		{"uploadAsset", assets.MaxLogoBytes * 4 / 3, admission.WeightExport},
 		{"importProfile", 1, admission.WeightExport},
 		{"importProfile", 1 << 20, admission.WeightExport},

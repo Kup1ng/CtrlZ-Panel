@@ -173,8 +173,8 @@ func forOperation(path, method string, item *openapi3.PathItem, op *openapi3.Ope
 
 	// Parameters: one at a time.
 	for i, p := range b.params {
-		for _, m := range scalarMutations(p.schema, p.value) {
-			c, err := b.request(p.in+":"+p.name+"/"+m.name, &mutation{param: i, raw: m.raw})
+		for _, m := range paramMutations(p) {
+			c, err := b.request(p.in+":"+p.name+"/"+m.name, &mutation{param: i, raw: m.raw, repeat: m.repeat})
 			if err != nil {
 				return nil, err
 			}
@@ -212,6 +212,7 @@ func forOperation(path, method string, item *openapi3.PathItem, op *openapi3.Ope
 type mutation struct {
 	param   int    // index into params when raw is set
 	raw     string // the parameter's text, escaped by the caller
+	repeat  int    // an array parameter: how many times the value is sent (0: once)
 	node    *node
 	bodyRaw mut
 }
@@ -223,14 +224,28 @@ func (b built) request(name string, m *mutation) (Case, error) {
 	pathParams := map[string]string{}
 	for i, p := range b.params {
 		text := paramText(p.value)
+		texts := arrayTexts(p)
 		if m != nil && m.node == nil && m.param == i {
 			text = m.raw
+			texts = nil
+			if p.schema.Type.Is("array") {
+				// One mutated item, or the same item sent past maxItems: the query form of an array is the name repeated.
+				for n := max(m.repeat, 1); n > 0; n-- {
+					texts = append(texts, m.raw)
+				}
+			}
 		}
 		switch p.in {
 		case "path":
 			pathParams[p.name] = text
 			path = strings.ReplaceAll(path, "{"+p.name+"}", url.PathEscape(text))
 		case "query":
+			if p.schema.Type.Is("array") {
+				for _, t := range texts {
+					query = append(query, url.QueryEscape(p.name)+"="+url.QueryEscape(t))
+				}
+				continue
+			}
 			query = append(query, url.QueryEscape(p.name)+"="+url.QueryEscape(text))
 		case "header":
 			header[p.name] = text
@@ -460,6 +475,50 @@ type mut struct {
 type pmut struct {
 	name string
 	raw  string
+}
+
+// paramMut is a pmut with the number of times an array parameter sends it (see mutation.repeat).
+type paramMut struct {
+	pmut
+	repeat int
+}
+
+// arrayTexts is the text of each item of an array parameter, in the form-exploded query style: the name repeated, one item
+// each (the filters of the Activity Log are the first array parameters of the document).
+func arrayTexts(p param) []string {
+	items, ok := p.value.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, paramText(it))
+	}
+	return out
+}
+
+// paramMutations are the ways to break a parameter. An array is broken through its item schema, one item at a time, and by
+// sending one item more than maxItems.
+func paramMutations(p param) []paramMut {
+	wrap := func(l []pmut) []paramMut {
+		out := make([]paramMut, 0, len(l)+1)
+		for _, m := range l {
+			out = append(out, paramMut{pmut: m})
+		}
+		return out
+	}
+	if !p.schema.Type.Is("array") {
+		return wrap(scalarMutations(p.schema, p.value))
+	}
+	items, ok := p.value.([]any)
+	if p.schema.Items == nil || p.schema.Items.Value == nil || !ok || len(items) == 0 {
+		return nil
+	}
+	out := wrap(scalarMutations(p.schema.Items.Value, items[0]))
+	if p.schema.MaxItems != nil {
+		out = append(out, paramMut{pmut{"maxItems+1", paramText(items[0])}, int(*p.schema.MaxItems) + 1})
+	}
+	return out
 }
 
 // badChars are the characters no client text may carry: NUL, a control, a zero width

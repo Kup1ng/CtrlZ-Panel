@@ -86,6 +86,30 @@ export function isUserPresent(now = Date.now()): boolean {
   return now - lastInput < pauseMs;
 }
 
+// Who waits for a person to be back. A request that nobody asked for (the Real-Time stream opening again by itself every 30 minutes) must not
+// be the thing that slides the session: it waits here, and the first input that counts lets it go on.
+const presenceWaiters = new Set<() => void>();
+
+/**
+ * Resolves at once while a person is at the page, and otherwise at the first input that brings one back. Resolves when `signal` aborts
+ * too, so the caller checks its own signal after it.
+ */
+export function waitForPresence(signal: AbortSignal): Promise<void> {
+  if (isUserPresent()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      presenceWaiters.delete(check);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const check = () => {
+      if (isUserPresent()) done();
+    };
+    presenceWaiters.add(check);
+    signal.addEventListener("abort", done, {once: true});
+  });
+}
+
 /**
  * `refetchOnReconnect` and `refetchOnWindowFocus` of a query: refetch only while a person is at the page.
  * TanStack then still applies its own staleness rule on top.
@@ -324,6 +348,7 @@ export function watchActivity(
     if (now - lastInput >= coverMs && signedInSurfaces.size > 0) return cover();
     lastInput = now;
     share(now);
+    for (const check of [...presenceWaiters]) check();
     if (wasPaused) void queryClient.invalidateQueries();
   };
   // The Continue button of the cover: the page comes back as a fresh mount, and the limit starts again.

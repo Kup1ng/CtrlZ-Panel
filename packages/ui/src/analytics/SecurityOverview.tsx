@@ -23,7 +23,7 @@ function Section({title, children, testId}: {title: string; children: ReactNode;
   );
 }
 
-export function SecurityOverview({query}: {query: QueryLike<AnalyticsSummary>}) {
+export function SecurityOverview({query, fullOnly}: {query: QueryLike<AnalyticsSummary>; fullOnly?: boolean}) {
   const t = useTranslations("analytics");
   const format = useAppFormat();
   const me = useMe();
@@ -79,6 +79,11 @@ export function SecurityOverview({query}: {query: QueryLike<AnalyticsSummary>}) 
                       {t("stats.security.home.set")}
                     </Link>
                   </>
+                ) : fullOnly ? (
+                  // Home Country Traffic reads the geography table, written at Full only (3.6): a figure of 0% would read as clean traffic.
+                  <p className="text-muted text-sm" data-testid="home-full-only">
+                    {t("full_only")}
+                  </p>
                 ) : summary.current.queries > 0 ? (
                   <>
                     <p className="text-2xl tabular-nums">{percent(summary.home_country.share)}</p>

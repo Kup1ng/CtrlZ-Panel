@@ -35,8 +35,8 @@ type fakeAnalytics struct {
 	opened []uuid.UUID
 	access map[uuid.UUID]analytics.Access
 	rows   map[uuid.UUID][]analytics.LogRow
-	// clients maps the id of a client row to its tenant: the reader resolves it under row level security, so a client of another
-	// tenant is not found.
+	// clients maps the id of a client row, an Endpoint, a profile or a rule to its tenant: the reader resolves each of them under row level
+	// security (or from the Access of the tenant), so an id of another tenant is not found.
 	clients map[uuid.UUID]uuid.UUID
 	// fail, when set, is what every scope method returns.
 	fail error
@@ -80,6 +80,16 @@ func (a *fakeAnalytics) tenantsSeen() map[uuid.UUID]bool {
 // count is a number only one tenant can produce: the tenant's id folded to a small integer.
 func countOf(tenant uuid.UUID) uint64 { return uint64(tenant[0])*1000 + uint64(tenant[1]) + 1 }
 
+// ruleRef is the id of a rule filter (32 hex digits are the 16 bytes of the rule row), or the nil id for none or a malformed one.
+func ruleRef(h string) uuid.UUID {
+	id, err := uuid.Parse(h)
+	if err != nil {
+		return uuid.Nil
+	}
+	return id
+}
+
+// checkClients is the unknown id of 8.1 for every id of a filter: a client, an Endpoint, a profile, or a rule.
 func (s fakeScope) checkClients(ids ...uuid.UUID) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
@@ -98,7 +108,7 @@ func (s fakeScope) Summary(_ context.Context, rng analytics.Range, f analytics.F
 	if s.f.fail != nil {
 		return analytics.Summary{}, s.f.fail
 	}
-	if err := s.checkClients(f.ClientID); err != nil {
+	if err := s.checkClients(f.ClientID, f.EndpointID, f.ProfileID, ruleRef(f.Rule)); err != nil {
 		return analytics.Summary{}, err
 	}
 	n := countOf(s.tenant)
@@ -125,13 +135,18 @@ func (s fakeScope) Top(_ context.Context, req analytics.TopRequest) (analytics.T
 	if s.f.fail != nil {
 		return analytics.Top{}, s.f.fail
 	}
-	if err := s.checkClients(req.Filters.ClientID); err != nil {
+	if err := s.checkClients(req.Filters.ClientID, req.Filters.EndpointID, req.Filters.ProfileID, ruleRef(req.Filters.Rule)); err != nil {
 		return analytics.Top{}, err
 	}
 	n := countOf(s.tenant)
 	return analytics.Top{Range: analytics.Effective{From: req.Range.From, To: req.Range.To, Step: analytics.Step30m},
 		Items: []analytics.TopItem{{Key: "name-of-" + s.tenant.String(), Label: "label", Queries: n, Share: 1}, {Other: true, Queries: 1}},
 		Rest:  2, Total: n + 1, Coverage: analytics.Coverage{Share: 1}}, nil
+}
+
+// refs is every id of a log query that names a row of the tenant.
+func logRefs(q analytics.LogQuery) []uuid.UUID {
+	return append(append(append([]uuid.UUID(nil), q.ClientIDs...), q.EndpointIDs...), q.ProfileIDs...)
 }
 
 func (s fakeScope) tenantRows() []analytics.LogRow {
@@ -144,7 +159,7 @@ func (s fakeScope) Logs(_ context.Context, q analytics.LogQuery) (analytics.LogP
 	if s.f.fail != nil {
 		return analytics.LogPage{}, s.f.fail
 	}
-	if err := s.checkClients(q.ClientIDs...); err != nil {
+	if err := s.checkClients(logRefs(q)...); err != nil {
 		return analytics.LogPage{}, err
 	}
 	if q.Cursor != "" {
@@ -160,7 +175,7 @@ func (s fakeScope) Tail(_ context.Context, q analytics.LogQuery, pos analytics.S
 	if s.f.fail != nil {
 		return nil, pos, s.f.fail
 	}
-	if err := s.checkClients(q.ClientIDs...); err != nil {
+	if err := s.checkClients(logRefs(q)...); err != nil {
 		return nil, pos, err
 	}
 	var out []analytics.LogRow
@@ -188,7 +203,7 @@ func (s fakeScope) Export(_ context.Context, q analytics.LogQuery, emit func(ana
 	if s.f.fail != nil {
 		return false, s.f.fail
 	}
-	if err := s.checkClients(q.ClientIDs...); err != nil {
+	if err := s.checkClients(logRefs(q)...); err != nil {
 		return false, err
 	}
 	rows := s.tenantRows()
@@ -210,7 +225,7 @@ func (s fakeScope) Export(_ context.Context, q analytics.LogQuery, emit func(ana
 func logRow(tenant uuid.UUID, qname string, seq uint64, ts int64) analytics.LogRow {
 	return analytics.LogRow{
 		TS: time.Unix(1700000000+ts, 0).UTC(), RowID: seq + 1, EndpointID: tenant, ClientID: uuid.Nil, Qname: qname, QType: 1,
-		Action: "block", DecisionStage: "rule", RefKind: "rule", DecisionRef: "r", Protocol: "doh", SourceIP: net.ParseIP("192.0.2.1"),
+		Action: "block", DecisionStage: "rule", RefKind: "rule", DecisionRef: "r", Protocol: "doh", SourceIP: net.ParseIP("192.0.2.1"), SourceIPText: "192.0.2.1",
 		IngestSeq: seq, EndpointName: "endpoint-of-" + tenant.String(),
 	}
 }
@@ -627,5 +642,91 @@ func TestAnalyticsStatusIsTheTenants(t *testing.T) {
 	r.b.get("/analytics/status").want(200, "").json(&other)
 	if other["state"] != "ok" {
 		t.Errorf("B's state is %v, A's delay is not its own", other["state"])
+	}
+}
+
+// C12-r1-6: the page reopens its stream by itself every 30 minutes, so the open of a stream must not slide the idle limit of the
+// session; a request of the person's own still does.
+func TestAStreamDoesNotSlideTheIdleLimit(t *testing.T) {
+	r := newAnalyticsRig(t)
+	f := r.f
+	A := f.env.A
+	r.f.srv.streamT.life = 300 * time.Millisecond
+	c := f.makeSession(A.Tenant, A.User)
+	const idle = `SELECT idle_expires_at::text FROM ctrlz.sessions WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1`
+	read := func() string {
+		var s string
+		f.env.Scan(t, idle, []any{A.Tenant, A.User}, &s)
+		return s
+	}
+	// A limit a minute away is long past the margin the slide waits for.
+	f.env.Exec(t, `UPDATE ctrlz.sessions SET idle_expires_at = now() + interval '1 minute' WHERE id = (
+		SELECT id FROM ctrlz.sessions WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1)`, A.Tenant, A.User)
+	before := read()
+	c.get("/analytics/logs/stream").want(200, "")
+	if after := read(); after != before {
+		t.Errorf("opening a stream moved the idle limit from %s to %s", before, after)
+	}
+	c.get("/analytics/status").want(200, "")
+	if after := read(); after == before {
+		t.Error("an ordinary request did not slide the idle limit: the test proves nothing")
+	}
+}
+
+// C12-r1-4: a stream ends at once, with the reason `unavailable`, when the process starts to shut down, and gives its place back; it
+// does not wait for its own 30 minutes.
+func TestAStreamEndsWhenTheServerDrains(t *testing.T) {
+	r := newAnalyticsRig(t)
+	f := r.f
+	A := f.env.A
+	draining := make(chan struct{})
+	f.deps.Draining = draining
+	f.setLimiter(f.deps.Limiter)
+	// A life far longer than the test: only the drain can end the stream.
+	f.srv.streamT = streamTimings{poll: 20 * time.Millisecond, tick: time.Hour, judge: time.Hour, life: time.Hour, write: 5 * time.Second}
+	ended := make(chan *resp, 1)
+	go func() { ended <- r.a.get("/analytics/logs/stream") }()
+	testWait(t, "the stream holds A's place", func() bool { return r.an.Streams(A.Tenant.String()) == 1 })
+	close(draining)
+	select {
+	case end := <-ended:
+		if !strings.Contains(string(end.Body), "event: end") || !strings.Contains(string(end.Body), `"unavailable"`) {
+			t.Errorf("a draining server did not end the stream with its reason: %s", end.Body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream outlived the drain")
+	}
+	if n := r.an.Streams(A.Tenant.String()); n != 0 {
+		t.Errorf("the place was not given back: %d", n)
+	}
+}
+
+// C12-r1-5 and -9: an Endpoint or a profile of another tenant in a filter is the unknown id, 404, on every route that takes one, with
+// no echo of the id; the tenant's own are answered. (The reader's own check is the test of internal/analytics.)
+func TestAnalyticsEndpointAndProfileOfAnotherTenantAreNotFound(t *testing.T) {
+	r := newAnalyticsRig(t)
+	A, B := r.f.env.A, r.f.env.B
+	epA, epB, profA, profB := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	for id, owner := range map[uuid.UUID]uuid.UUID{epA: A.Tenant, epB: B.Tenant, profA: A.Tenant, profB: B.Tenant} {
+		r.an.clients[id] = owner
+	}
+	tokenA, _ := r.make(r.a, map[string]any{"kind": "read"})
+	for who, c := range map[string]*client{"session": r.a, "token": r.bearer(tokenA, "")} {
+		for _, route := range []string{"/analytics/summary?" + rangeQuery, "/analytics/series?" + rangeQuery, "/analytics/top?by=domain&" + rangeQuery,
+			"/analytics/logs?" + rangeQuery, "/analytics/logs/export?" + rangeQuery} {
+			for _, foreign := range []string{"endpoint_id=" + epB.String(), "profile_id=" + profB.String()} {
+				got := c.get(route+"&"+foreign).want(404, "not_found")
+				if strings.Contains(string(got.Body), strings.SplitN(foreign, "=", 2)[1]) {
+					t.Errorf("%s %s: the refusal repeats the id: %s", who, route, got.Body)
+				}
+			}
+			c.get(route+"&endpoint_id="+epA.String()+"&profile_id="+profA.String()).want(200, "")
+		}
+	}
+	// A stream refuses before its first byte, and holds no place for it.
+	r.a.get("/analytics/logs/stream?endpoint_id="+epB.String()).want(404, "not_found")
+	r.a.get("/analytics/logs/stream?profile_id="+profB.String()).want(404, "not_found")
+	if n := r.an.Streams(A.Tenant.String()); n != 0 {
+		t.Errorf("a refused stream holds %d places", n)
 	}
 }

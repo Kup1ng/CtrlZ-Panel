@@ -17,6 +17,7 @@ import {
   mergeLive,
   parseLogUrl,
   qtypeName,
+  RAW_EDGE_SECONDS,
   rcodeName,
   reasonOf,
   reportKindOf,
@@ -61,16 +62,28 @@ const params = (query: string) => new URLSearchParams(query);
 describe("ranges", () => {
   it("disables a preset that starts before the raw retention, and never Real-Time", () => {
     expect(logRangeDisabled("30d", 7)).toBe(true);
-    expect(logRangeDisabled("7d", 7)).toBe(false);
-    expect(logRangeDisabled("24h", 1)).toBe(false);
+    expect(logRangeDisabled("7d", 8)).toBe(false);
+    expect(logRangeDisabled("24h", 2)).toBe(false);
+    expect(logRangeDisabled("1h", 1)).toBe(false);
     expect(logRangeDisabled("realtime", 1)).toBe(false);
     expect(logRangeDisabled("30d", undefined)).toBe(false);
+  });
+
+  it("disables a preset that starts at the retention limit, because the API answers it 422 (C12-r1-1)", () => {
+    // The window is anchored before the request is made, so its start is always a little before the server's limit.
+    expect(logRangeDisabled("7d", 7)).toBe(true);
+    expect(logRangeDisabled("24h", 1)).toBe(true);
+    expect(logRangeDisabled("30d", 30)).toBe(true);
+    expect(logRangeDisabled("30d", 31)).toBe(false);
   });
 
   it("refuses a custom window that starts before the raw log, as well as the order, the future and the length", () => {
     const now = 1_700_000_000;
     expect(logCustomProblem({from: now - 3 * 86_400, to: now - 86_400}, now, 7)).toBeNull();
     expect(logCustomProblem({from: now - 10 * 86_400, to: now - 86_400}, now, 7)).toBe("raw");
+    // A start at the limit is judged by the API with a later clock: the same margin as the presets.
+    expect(logCustomProblem({from: now - 7 * 86_400, to: now - 86_400}, now, 7)).toBe("raw");
+    expect(logCustomProblem({from: now - 7 * 86_400 + RAW_EDGE_SECONDS, to: now - 86_400}, now, 7)).toBeNull();
     expect(logCustomProblem({from: now, to: now - 5}, now, 7)).toBe("order");
     expect(logCustomProblem({from: now - 100, to: now + 3600}, now, 7)).toBe("future");
   });

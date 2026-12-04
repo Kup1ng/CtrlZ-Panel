@@ -22,6 +22,7 @@ import {
   subscribeIdleState,
   uncoverPage,
   INPUT_EVENTS,
+  waitForPresence,
   watchActivity,
 } from "./activity.ts";
 import {announcementsQueryOptions} from "./hooks/announcements.ts";
@@ -794,5 +795,39 @@ describe("presence shared across the admin tabs (wp4-r9-3)", () => {
     expect(presence.read()).toBeUndefined();
     expect(() => presence.write(5)).not.toThrow();
     vi.unstubAllGlobals();
+  });
+});
+
+describe("waitForPresence (C12-r1-6)", () => {
+  it("resolves at once while a person is there, and otherwise at the first input that counts", async () => {
+    vi.useFakeTimers();
+    const queryClient = new QueryClient();
+    const target = fakeTarget();
+    const stop = watchActivity(queryClient, target);
+    const signal = new AbortController().signal;
+    let released = false;
+    await waitForPresence(signal);
+    vi.advanceTimersByTime(IDLE_PAUSE_MS + 1);
+    expect(isUserPresent()).toBe(false);
+    void waitForPresence(signal).then(() => void (released = true));
+    await Promise.resolve();
+    expect(released).toBe(false);
+    target.fire("keydown");
+    await Promise.resolve();
+    expect(released).toBe(true);
+    stop();
+  });
+
+  it("lets go when the caller aborts, so a closed page leaves nothing waiting", async () => {
+    vi.useFakeTimers();
+    const queryClient = new QueryClient();
+    const target = fakeTarget();
+    const stop = watchActivity(queryClient, target);
+    vi.advanceTimersByTime(IDLE_PAUSE_MS + 1);
+    const controller = new AbortController();
+    const waiting = waitForPresence(controller.signal);
+    controller.abort();
+    await expect(waiting).resolves.toBeUndefined();
+    stop();
   });
 });

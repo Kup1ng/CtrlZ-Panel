@@ -123,6 +123,10 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 		}
 		blockEpoch = auth.Epoch()
 		blockKeys = &hubctl.BlockKeySender{Auth: auth, Now: d.Now}
+		// The fresh read of an answer goes on the outside pool, where the request came in (11).
+		if l, ok := d.Stores.Outside.(hubctl.ConfigLoader); ok {
+			blockKeys.Load = l
+		}
 		if rs, ok := d.Stores.Control.(hubblock.RootStore); ok {
 			h.roots = &hubblock.Roots{Auth: auth, Store: rs, Now: d.Now, Log: d.Log}
 		}
@@ -149,6 +153,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 		cfg := hubtel.Config{
 			Trackers: tr, Store: d.Stores.Tel, Outside: d.Stores.Outside, Directory: dir, Ingest: ingest, Now: d.Now, Log: d.Log,
 			FreeOn: func() bool { return h.feed != nil && h.feed.FreeOn() },
+			Live:   keeperNodes{h}.Members,
 		}
 		if blockKeys != nil {
 			cfg.BlockKeys = blockKeys

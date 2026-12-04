@@ -768,7 +768,10 @@ func TestProbeURLOK(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"HTTP://probe.example.org/204", "https://example.org/x", "http://127.1/", "http://10.0.0.010/admin", "http://0x7f.0.0.1/",
-		"http://1.2.3.0xff/", "http://example.0x1/", "http://12345678/", "http://127.0.0.1/", "http://localhost/x", "http://a.example.org\x00/"} {
+		"http://1.2.3.0xff/", "http://example.0x1/", "http://12345678/", "http://127.0.0.1/", "http://localhost/x", "http://a.example.org\x00/",
+		// A zone makes netip.Prefix.Contains false for every range, so the class check calls the address public, and the wire check of
+		// ValidateNodeConfig then refuses it for every node (G-PG1-20).
+		"http://[2606:4700::1111%25x]/", "http://[2606:4700::1111%25eth0]:8080/204", "http://[::1%25x]/"} {
 		if probeURLOK(bad) {
 			t.Errorf("%q accepted", bad)
 		}

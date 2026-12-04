@@ -31,16 +31,18 @@ type LogRow struct {
 	Location         uint16
 	Protocol         string
 	SourceIP         net.IP
-	SourceCountry    string
-	SourceASN        uint32
-	AnswerCountry    string
-	ASN              uint32
-	CNAMEChain       []string
-	ConfigSeq        uint64
-	CatalogVersion   uint64
-	TrafficCat       uint16
-	LatencyUS        uint32
-	IngestSeq        uint64
+	// SourceIPText is SourceIP as text, made where the row is read, so that no other package has to take an address apart to show it.
+	SourceIPText   string
+	SourceCountry  string
+	SourceASN      uint32
+	AnswerCountry  string
+	ASN            uint32
+	CNAMEChain     []string
+	ConfigSeq      uint64
+	CatalogVersion uint64
+	TrafficCat     uint16
+	LatencyUS      uint32
+	IngestSeq      uint64
 
 	// The names, from Postgres under row level security. A Deleted flag says the id has no row any more; an empty id has no
 	// name and no flag.
@@ -66,6 +68,9 @@ func scanLogRow(r driver.Rows) (LogRow, error) {
 	if v4 := x.SourceIP.To4(); v4 != nil {
 		x.SourceIP = v4
 	}
+	if len(x.SourceIP) > 0 {
+		x.SourceIPText = x.SourceIP.String()
+	}
 	return x, err
 }
 
@@ -84,9 +89,13 @@ type clientSel struct {
 	Hashes   []uuid.UUID
 }
 
-// logClients resolves the client filter of a log query: each id of a clients row becomes the ClientHash of its label on its
+// logClients first judges the Endpoint and profile ids of the query (known), then resolves its client filter: each id of a clients row becomes the ClientHash of its label on its
 // own Endpoint, and the client `default` also takes that Endpoint's rows with no label.
-func (s *Scope) logClients(c *call, ids []uuid.UUID) ([]clientSel, error) {
+func (s *Scope) logClients(c *call, q LogQuery) ([]clientSel, error) {
+	if err := s.known(c, q.EndpointIDs, q.ProfileIDs, nil); err != nil {
+		return nil, err
+	}
+	ids := q.ClientIDs
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -148,7 +157,7 @@ func (s *Scope) Logs(ctx context.Context, q LogQuery) (LogPage, error) {
 		return LogPage{}, err
 	}
 	defer c.end()
-	clients, err := s.logClients(c, q.ClientIDs)
+	clients, err := s.logClients(c, q)
 	if err != nil {
 		return LogPage{}, err
 	}
@@ -195,7 +204,7 @@ func (s *Scope) Tail(ctx context.Context, q LogQuery, pos StreamPos, limit int) 
 		return nil, pos, err
 	}
 	defer c.end()
-	clients, err := s.logClients(c, q.ClientIDs)
+	clients, err := s.logClients(c, q)
 	if err != nil {
 		return nil, pos, err
 	}
@@ -259,7 +268,7 @@ func (s *Scope) Export(ctx context.Context, q LogQuery, emit func(LogRow) error)
 		return false, err
 	}
 	defer c.end()
-	clients, err := s.logClients(c, q.ClientIDs)
+	clients, err := s.logClients(c, q)
 	if err != nil {
 		return false, err
 	}

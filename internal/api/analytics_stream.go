@@ -137,9 +137,10 @@ func (r *streamResponse) VisitStreamAnalyticsLogsResponse(w http.ResponseWriter)
 		if _, err := w.Write([]byte(s)); err != nil {
 			return false
 		}
-		// A writer that cannot flush (a test recorder behind a wrapper) is not a failed write.
 		err := fl.Flush()
-		return err == nil || errors.Is(err, http.ErrNotSupported)
+		// A writer that cannot flush (a test recorder behind a wrapper) is not a failed write. ResponseController wraps http.ErrNotSupported,
+		// which answers Is(errors.ErrUnsupported); that way the code names no net/http member the capability table would have to list.
+		return err == nil || errors.Is(err, errors.ErrUnsupported)
 	}
 	end := func(reason string) {
 		b, _ := json.Marshal(struct {
@@ -159,6 +160,10 @@ func (r *streamResponse) VisitStreamAnalyticsLogsResponse(w http.ResponseWriter)
 			return nil
 		case <-life.C:
 			end("lifetime")
+			return nil
+		case <-r.s.d.Draining:
+			// The server is going down: say so, and the page opens a new stream on the next one.
+			end("unavailable")
 			return nil
 		case <-judge.C:
 			alive, err := r.s.sessionAlive(ctx, r.p)

@@ -129,7 +129,9 @@ func Run(ctx context.Context, role Role, opts Options) error {
 
 	// The api and admin roles serve their routes through the request pipeline of
 	// spec 2.3; every other role serves the health mux alone.
-	handler, closeHTTP, err := serviceHandler(cfg, rt, st, log, healthMux(role, st))
+	// draining closes when Shutdown starts, which is what lets an open Real-Time stream end at once and not hold the shutdown.
+	draining := make(chan struct{})
+	handler, closeHTTP, err := serviceHandler(cfg, rt, st, log, draining, healthMux(role, st))
 	if err != nil {
 		return fmt.Errorf("http: %w", err)
 	}
@@ -146,6 +148,7 @@ func Run(ctx context.Context, role Role, opts Options) error {
 		// addresses on a bad request; this one keeps only the class of each.
 		ErrorLog: httpx.ErrorLog(log),
 	}
+	srv.RegisterOnShutdown(func() { close(draining) })
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)

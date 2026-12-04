@@ -156,6 +156,7 @@ func LimitStatements() []LimitStatement {
 		{"qSMSPriceMissingUnderCap", "internal/store", "5b6c775ad1d6f3be", "asks whether a money cap is set at all (IS NOT NULL), never how much is spent"},
 		{"qPublicConfig", "internal/store", "fd5c01fd314aacc0", "reads the public configuration for the login page (the cooldown is shown to the client); compares nothing"},
 		{"qLimits", "internal/store", "df5727c3f0103ebf", "reads the effective limits (the tenant override, else the value of its plan) for the account page; enforces nothing"},
+		{"qAnalyticsPlan", "internal/store", "0c0bc2ff7839fb73", "reads the tenant's number of Real-Time places so that opening a stream can count the open ones in the api's memory against it (P5 8.3); it compares nothing in SQL, the places are spent by admission and not by a counter row"},
 		{"qCompilerTenant", "internal/store", "dac278b07b043f35", "reads the effective per-Endpoint client cap (the tenant override, else its plan's value) for the compiler to write into each record (P4 6.2); enforces nothing, the cap is spent by Tx.ClientInsert"},
 	}
 }

@@ -278,12 +278,15 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("stats-none")).toContainText(text("none"));
     });
 
-    test("T-286: at the Some level the domain and rule cards say they need Full, and the page says a Do Not Log folder is in no statistic", async ({page, context, baseURL}) => {
+    test("T-286: at the Some level the filter, service, domain and rule cards, Geography and Home Country say they need Full (3.6), and the page says a Do Not Log folder is in no statistic", async ({page, context, baseURL}) => {
       await openStatistics(context, baseURL, {scenario: {status: statusFixture({levels: {none: 0, some: 2, full: 0}})}});
       await page.goto(statisticsPath(lang));
       await expect(page.getByTestId("stats-blocked-domains")).toContainText(text("full_only"));
       await expect(page.getByTestId("stats-blocked-rules")).toContainText(text("full_only"));
-      await expect(page.getByTestId("stats-blocked-filters")).not.toContainText(text("full_only"));
+      await expect(page.getByTestId("stats-blocked-filters")).toContainText(text("full_only"));
+      await expect(page.getByTestId("stats-blocked-services")).toContainText(text("full_only"));
+      await expect(page.getByTestId("stats-geography")).toContainText(text("full_only"));
+      await expect(page.getByTestId("security-home")).toContainText(text("full_only"));
       await expect(page.getByText(text("do_not_log"))).toBeVisible();
     });
 

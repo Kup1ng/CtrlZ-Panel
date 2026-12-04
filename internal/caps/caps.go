@@ -229,6 +229,9 @@ func Entries() []Entry {
 func Bounds() []Bound {
 	return []Bound{
 		{"maxLimit", "page size of a list route; reads only"},
+		{"maxCSVBytes", "size of one Activity Log CSV file, counted on the bytes in hand while the file is written (internal/api analytics_csv.go); a read of ClickHouse, nothing shared that racing actors could spend"},
+		{"streamRowsMax", "rows of one Real-Time event, counted in the poll in hand; the rest goes in the next poll"},
+		{"streamBytesMax", "bytes of one Real-Time event, counted on the rows in hand; the rest goes in the next poll"},
 		{"MaxLogoBytes", "size of one uploaded logo, judged on the bytes in hand by assets.Normalize before anything is stored"},
 		{"MaxLogoSide", "width and height a logo header may name, judged on the bytes in hand by assets.Normalize before a pixel is decoded"},
 		{"MaxJPEGScans", "start-of-scan markers a logo JPEG may hold, counted on the bytes in hand by assets.Normalize before the decode"},
@@ -260,6 +263,7 @@ func Bounds() []Bound {
 		{"maxPlain", "length of one plaintext"},
 		{"maxEntries", "size of the book of one request (internal/reqledger): in memory, one request, nothing shared that racing actors could spend"},
 		{"maxKept", "size of the noop driver's in-memory log in a test double"},
+		{"maxLocationsJudged", "Heartbeat.locations the hub walks in one beat (internal/hub/hubtel p4b.go): the cost of one look under the telemetry lock, cut on the value in hand; nothing is spent and nothing is shared that racing actors could spend"},
 		{"MaxProviderField", "length of one provider field"},
 		{"MaxBody", "length of one provider response"},
 		{"maxValue", "length of one provider parameter"},

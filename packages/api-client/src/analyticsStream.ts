@@ -86,8 +86,11 @@ export function streamQuery(params: LogStreamParams): string {
 export type LogStreamHandlers = {
   /** New rows, oldest first as the server sent them, with the position after them (the `id:` of the event, to resume from). */
   onRows: (rows: AnalyticsLogRow[], id: string | undefined) => void;
-  /** The server is alive and has nothing new. */
-  onTick: () => void;
+  /**
+   * The server is alive and has nothing new. `id` is the position the stream has reached (the `id:` of the event, to resume from): a stream
+   * that matched nothing still moved, and a reopen from an older position would show rows that came in the meantime twice or skip them.
+   */
+  onTick: (id: string | undefined) => void;
 };
 
 const BASE = "/api/v1";
@@ -117,7 +120,7 @@ export async function runLogStream(params: LogStreamParams, options: {lastEventI
       const rows = body && typeof body === "object" && Array.isArray((body as {rows?: unknown}).rows) ? ((body as {rows: AnalyticsLogRow[]}).rows) : [];
       handlers.onRows(rows, event.id);
     } else if (event.event === "tick") {
-      handlers.onTick();
+      handlers.onTick(event.id);
     } else if (event.event === "end") {
       const body = safeJson(event.data);
       const reason = body && typeof body === "object" ? (body as {reason?: unknown}).reason : undefined;

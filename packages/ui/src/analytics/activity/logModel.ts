@@ -25,22 +25,31 @@ export type LogRangeChoice = LogRangeId | "custom";
 
 const DAY = 86_400;
 
-/** How long a preset looks back, in seconds, and in whole days for the retention check (a preset of 30 days needs 30 days of raw log). */
+/** How long a preset looks back, in seconds. */
 export const LOG_RANGE_SECONDS: Record<Exclude<LogRangeId, "realtime">, number> = {"1h": 3600, "24h": DAY, "7d": 7 * DAY, "30d": 30 * DAY};
-const LOG_RANGE_DAYS: Record<Exclude<LogRangeId, "realtime">, number> = {"1h": 1, "24h": 1, "7d": 7, "30d": 30};
+
+/**
+ * How far inside the raw retention a window must start. The API refuses a start before `now - raw_days` by its own clock, and a window is
+ * anchored at the minute the person chose it and kept until Reload, so a window that starts exactly at the limit is already past it by the
+ * time the request arrives (and a view that is held open for a few minutes more so). An hour is far more than a clock's skew or a latency.
+ */
+export const RAW_EDGE_SECONDS = 3600;
 
 export const isLogRangeId = (value: unknown): value is LogRangeId => typeof value === "string" && (LOG_RANGE_IDS as readonly string[]).includes(value);
 
-/** A range that starts before the raw retention is disabled (T-298). Real-Time reads no past, so nothing disables it. Unknown retention disables none. */
+/**
+ * A range that starts before the raw retention, or within RAW_EDGE_SECONDS of it, is disabled (T-298): the API answers 422 to it, so Last
+ * week is not offered to an account that keeps 7 days. Real-Time reads no past, so nothing disables it. Unknown retention disables none.
+ */
 export function logRangeDisabled(id: LogRangeId, rawDays: number | undefined): boolean {
-  return id !== "realtime" && rawDays !== undefined && LOG_RANGE_DAYS[id] > rawDays;
+  return id !== "realtime" && rawDays !== undefined && LOG_RANGE_SECONDS[id] + RAW_EDGE_SECONDS > rawDays * DAY;
 }
 
 /** The window of a preset that ends at `nowSec`. */
 export const logPresetWindow = (id: Exclude<LogRangeId, "realtime">, nowSec: number): Window => ({from: nowSec - LOG_RANGE_SECONDS[id], to: nowSec});
 
-/** The earliest instant the raw log reaches, or undefined when the retention is not known. */
-export const rawStart = (nowSec: number, rawDays: number | undefined): number | undefined => (rawDays === undefined ? undefined : nowSec - rawDays * DAY);
+/** The earliest instant a window may start at and still be answered, or undefined when the retention is not known. */
+export const rawStart = (nowSec: number, rawDays: number | undefined): number | undefined => (rawDays === undefined ? undefined : nowSec - rawDays * DAY + RAW_EDGE_SECONDS);
 
 /** Why a custom window cannot be asked for: the order, the future, the 366 days of the API, or a start before the raw retention. */
 export function logCustomProblem(w: Window, nowSec: number, rawDays: number | undefined): "order" | "future" | "long" | "raw" | null {

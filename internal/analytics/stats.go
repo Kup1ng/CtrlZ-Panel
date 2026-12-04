@@ -65,6 +65,13 @@ func (s *Scope) resolve(c *call, f Filters) (resolved, error) {
 		return resolved{}, err
 	}
 	out := resolved{Filters: f}
+	var rules []uuid.UUID
+	if id, ok := ruleID(f.Rule); ok {
+		rules = append(rules, id)
+	}
+	if err := s.known(c, []uuid.UUID{f.EndpointID}, []uuid.UUID{f.ProfileID}, rules); err != nil {
+		return resolved{}, err
+	}
 	if f.ClientID == uuid.Nil {
 		return out, nil
 	}
@@ -81,6 +88,43 @@ func (s *Scope) resolve(c *call, f Filters) (resolved, error) {
 		out.clientVals = append(out.clientVals, uuid.Nil)
 	}
 	return out, nil
+}
+
+// known is the 404 of 8.1 for an Endpoint, profile or custom rule id of a filter that is not the tenant's. A filter on an id of another
+// tenant would match nothing under the tenant predicate and answer 200 with zeros, which a client cannot tell from a quiet
+// account. An Endpoint is the tenant's when it exists or has a floor of its own (a Clear of a deleted Endpoint is kept, so its
+// history stays reachable), both read in the Access of the request; a profile is checked in Postgres under row level security
+// (up to 20 ids in one statement, under the call's slot), and so is a rule, in the same statement. The nil id is no filter.
+func (s *Scope) known(c *call, endpoints, profiles, rules []uuid.UUID) error {
+	for _, id := range endpoints {
+		if id == uuid.Nil {
+			continue
+		}
+		_, lives := s.acc.Levels[id]
+		_, floored := s.acc.Endpoints[id]
+		if !lives && !floored {
+			return ErrNotFound
+		}
+	}
+	profiles, rules = distinctIDs(profiles), distinctIDs(rules)
+	if len(profiles)+len(rules) == 0 {
+		return nil
+	}
+	n, err := s.names(c, NameQuery{Profiles: profiles, Rules: rules})
+	if err != nil {
+		return err
+	}
+	for _, id := range profiles {
+		if _, ok := n.Profiles[id]; !ok {
+			return ErrNotFound
+		}
+	}
+	for _, id := range rules {
+		if _, ok := n.Rules[id]; !ok {
+			return ErrNotFound
+		}
+	}
+	return nil
 }
 
 // clientRef reads one client row under a Postgres slot.

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -260,6 +262,34 @@ func TestAPastedCodeReachesTheHandler(t *testing.T) {
 	}
 }
 
+// requiredQuery gives every other required query parameter of the operation a value the schema accepts, so that the
+// parameter under test is the only reason for a refusal. Without it an operation with a required range (the Activity Log
+// has from and to) answered 400 for the missing parameters whatever the pasted value was, and the NUL half of the test
+// passed for the same wrong reason.
+func requiredQuery(op *openapi3.Operation, except *openapi3.Parameter) url.Values {
+	q := url.Values{}
+	for _, pr := range op.Parameters {
+		o := pr.Value
+		if o == nil || o == except || o.In != "query" || !o.Required || o.Schema == nil || o.Schema.Value == nil {
+			continue
+		}
+		sc := o.Schema.Value
+		switch {
+		case len(sc.Enum) > 0:
+			q.Set(o.Name, fmt.Sprint(sc.Enum[0]))
+		case sc.Min != nil:
+			q.Set(o.Name, strconv.FormatInt(int64(*sc.Min), 10))
+		case sc.Type != nil && sc.Type.Is("integer"):
+			q.Set(o.Name, "1")
+		case sc.Example != nil:
+			q.Set(o.Name, fmt.Sprint(sc.Example))
+		default:
+			q.Set(o.Name, "x")
+		}
+	}
+	return q
+}
+
 // TestAPastedQueryReachesTheHandler is the query half of the paste rule (round 15, primitives-r15-1).
 // The Users filter `q` goes to phone.SearchPrefix, which drops the marks of a paste, and its schema
 // was the `text` pattern, so the validator answered 400 to the marks the handler was written for. The
@@ -294,7 +324,8 @@ func TestAPastedQueryReachesTheHandler(t *testing.T) {
 						continue
 					}
 					coveredBy[name]++
-					q := url.Values{p.Name: {marks + "0912" + marks + "345"}}
+					q := requiredQuery(op, p)
+					q.Set(p.Name, marks+"0912"+marks+"345")
 					r := httptest.NewRequest(method, "/api/v1"+path+"?"+q.Encode(), nil)
 					if e := v.Check(r, method+" "+path); e != nil {
 						t.Errorf("%s %s %s: the query value %q wrapped in paste marks is refused (%d %s)", name, method, path, p.Name, e.Status, e.Code)
