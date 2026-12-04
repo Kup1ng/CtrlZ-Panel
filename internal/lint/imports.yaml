@@ -40,8 +40,8 @@ code_primitives:
     why: PBKDF2 with one round over SHA-1 is an HMAC-SHA1 of the salt, so it is a way to compute a code
     only: []
   crypto:
-    why: the bare package names the hash (crypto.SHA1.New) that the HKDF or PBKDF2 above is given
-    only: []
+    why: the bare package names the hash (crypto.SHA1.New) that the HKDF or PBKDF2 above is given. shared/rootzone and its test signer shared/internal/zonemake import it for the types crypto.Hash and crypto.Signer of a DNSSEC signature check (RSA hash selection, a signer handed to the library); neither calls HKDF, PBKDF2 or HMAC, and crypto/hmac stays unlisted for both
+    only: [shared/rootzone, shared/internal/zonemake]
   golang.org/x/crypto/hkdf:
     why: the same as crypto/hkdf, from the x/crypto module
     only: []

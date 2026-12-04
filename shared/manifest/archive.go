@@ -437,7 +437,10 @@ func putEntry(w io.Writer, name string, src io.Reader, size uint64, h hash.Hash)
 	return err
 }
 
-func ustarHeader(path string, size uint64) (b [tarBlock]byte, err error) {
+// ustarHeader returns a pointer, not the array, so that no result of a function holds a block by value
+// (the byvalue lint keeps arrays out of results, and a header holds only a path and a size).
+func ustarHeader(path string, size uint64) (b *[tarBlock]byte, err error) {
+	b = new([tarBlock]byte)
 	name, prefix := path, ""
 	if len(path) > 100 {
 		// Split at a slash so that the prefix fits 155 bytes and the rest 100.
@@ -449,12 +452,12 @@ func ustarHeader(path string, size uint64) (b [tarBlock]byte, err error) {
 			}
 		}
 		if cut < 0 {
-			return b, fmt.Errorf("%w: %q does not fit a USTAR name", ErrBadPath, path)
+			return nil, fmt.Errorf("%w: %q does not fit a USTAR name", ErrBadPath, path)
 		}
 		prefix, name = path[:cut], path[cut+1:]
 	}
 	if size > 1<<33-1 {
-		return b, ErrBadArchive
+		return nil, ErrBadArchive
 	}
 	copy(b[offName:], name)
 	copy(b[100:], "0000644\x00") // mode
@@ -466,6 +469,6 @@ func ustarHeader(path string, size uint64) (b [tarBlock]byte, err error) {
 	copy(b[offMagic:], "ustar\x00")
 	copy(b[offVersion:], "00")
 	copy(b[offPrefix:], prefix)
-	copy(b[offChksum:], fmt.Sprintf("%06o\x00 ", checksum(&b)))
+	copy(b[offChksum:], fmt.Sprintf("%06o\x00 ", checksum(b)))
 	return b, nil
 }

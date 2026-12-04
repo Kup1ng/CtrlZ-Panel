@@ -30,6 +30,14 @@ func apexOf(es []*entry, name string) *apex {
 			a.sigs[r.TypeCovered] = append(a.sigs[r.TypeCovered], e)
 		}
 	}
+	// A byte-identical copy of an RRSIG costs one full signature check and proves nothing more, so the repeats
+	// go here, once, for every reader: the cap in Check and the loops of trustedKeys and requireSigned all count
+	// and run over distinct signatures. Without this a zone padded with thousands of copies of one RRSIG passed
+	// the cap and still burned the CPU the cap is there to protect (SH14-r2-2). The entries are sorted, so
+	// repeats are adjacent.
+	for t, s := range a.sigs {
+		a.sigs[t] = distinct(s)
+	}
 	return a
 }
 
