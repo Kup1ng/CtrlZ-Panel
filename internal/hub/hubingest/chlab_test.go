@@ -1,0 +1,199 @@
+package hubingest
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"math/rand/v2"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2"
+	"github.com/google/uuid"
+	"gopkg.in/yaml.v3"
+
+	"github.com/Kup1ng/CtrlZ-Panel/deploy"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
+)
+
+// chLab is a real ClickHouse of the pinned image, started through the entrypoint wrapper of the Compose file with the real users.xml and
+// ctrlz.xml, with the real migrations applied, for the fault and load tests of P5 11.5 and 11.6. It is the lab of internal/lint
+// (clickhouseLab) with two differences the hub's tests need: the native port is published on a fixed loopback port, so the address
+// survives a stop and a start, and the container can be stopped, killed and started. It needs Docker and runs on GitHub only (D69).
+type chLab struct {
+	t    *testing.T
+	name string
+	addr string
+	pw   map[string]string
+	mig  *sql.DB
+}
+
+func chUserList() []string { return []string{"migrator", "ingest", "api", "preview", "janitor"} }
+
+func repoRootOf(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("no caller")
+	}
+	// internal/hub/hubingest/chlab_test.go
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
+}
+
+func startCHLab(t *testing.T) *chLab {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("-short: container tests skipped")
+	}
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Fatal("docker is required for this test (use -short to skip)")
+	}
+	root := repoRootOf(t)
+	raw, err := os.ReadFile(filepath.Join(root, "deploy", "compose", "docker-compose.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Services map[string]struct {
+			Entrypoint  []string          `yaml:"entrypoint"`
+			Environment map[string]string `yaml:"environment"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("docker-compose.yml: %v", err)
+	}
+	svc := doc.Services["clickhouse"]
+	if len(svc.Entrypoint) != 3 || svc.Entrypoint[0] != "/bin/sh" || svc.Entrypoint[1] != "-c" {
+		t.Fatalf("the clickhouse entrypoint is not /bin/sh -c <script>: %q", svc.Entrypoint)
+	}
+	lab := &chLab{t: t, pw: map[string]string{}}
+	dir := t.TempDir()
+	// A fixed loopback port: a container started again keeps it, which a random published port does not.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	lab.addr = fmt.Sprintf("127.0.0.1:%d", port)
+	lab.name = fmt.Sprintf("ctrlz-ch-test-%016x", rand.Uint64())
+
+	args := []string{"-d", "--name", lab.name}
+	defaults := regexp.MustCompile(`^\$\{[A-Z_]+:-(.*)\}$`)
+	for k, v := range svc.Environment {
+		if m := defaults.FindStringSubmatch(v); m != nil {
+			v = m[1]
+		}
+		// The server run (11.6) gives the numbers of the profile it measures: CH_MEMORY and the like in the test's own environment win.
+		if o := os.Getenv(k); o != "" && strings.HasPrefix(k, "CH_") {
+			v = o
+		}
+		args = append(args, "-e", k+"="+v)
+	}
+	for _, u := range chUserList() {
+		lab.pw[u] = "Pw" + uuid.NewString() + "-" + u
+		p := filepath.Join(dir, "clickhouse_"+u+"_password")
+		if err := os.WriteFile(p, []byte(lab.pw[u]), 0o444); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, "-v", p+":/run/secrets/clickhouse_"+u+"_password:ro")
+	}
+	cfg := filepath.Join(root, "deploy", "compose", "clickhouse")
+	args = append(args,
+		"-v", filepath.Join(cfg, "ctrlz.xml")+":/etc/clickhouse-server/config.d/ctrlz.xml:ro",
+		"-v", filepath.Join(cfg, "users.xml")+":/etc/clickhouse-server/users.d/ctrlz-users.xml:ro",
+		"--ulimit", "nofile=262144:262144",
+		"-p", fmt.Sprintf("127.0.0.1:%d:9000", port),
+		"--entrypoint", "/bin/sh")
+	script := strings.ReplaceAll(svc.Entrypoint[2], "$$", "$")
+	if out, err := deploy.DockerRun(context.Background(), deploy.Image("CLICKHOUSE_IMAGE"), args, "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("docker run: %v\n%s", err, out)
+	}
+	t.Cleanup(func() { _ = deploy.Docker(context.Background(), "rm", "-f", lab.name).Run() })
+	lab.mig = migrate.OpenAnalytics(migrate.AnalyticsConfig{Addr: lab.addr, User: "ctrlz_migrator", Password: lab.pw["migrator"]})
+	t.Cleanup(func() { _ = lab.mig.Close() })
+	lab.waitReady()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	if _, err := migrate.UpAnalytics(ctx, lab.mig); err != nil {
+		t.Fatalf("the ClickHouse migrations: %v", err)
+	}
+	return lab
+}
+
+// waitReady waits until the migrator can run a statement.
+func (l *chLab) waitReady() {
+	l.t.Helper()
+	testwait.UntilEvery(l.t, 3*time.Minute, time.Second, "ClickHouse to answer", func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return l.mig.PingContext(ctx) == nil
+	})
+}
+
+func (l *chLab) stop() {
+	l.t.Helper()
+	if out, err := deploy.Docker(context.Background(), "stop", "-t", "60", l.name).CombinedOutput(); err != nil {
+		l.t.Fatalf("docker stop: %v\n%s", err, out)
+	}
+}
+
+func (l *chLab) kill() {
+	l.t.Helper()
+	if out, err := deploy.Docker(context.Background(), "kill", l.name).CombinedOutput(); err != nil {
+		l.t.Fatalf("docker kill: %v\n%s", err, out)
+	}
+}
+
+func (l *chLab) start() {
+	l.t.Helper()
+	if out, err := deploy.Docker(context.Background(), "start", l.name).CombinedOutput(); err != nil {
+		l.t.Fatalf("docker start: %v\n%s", err, out)
+	}
+	l.waitReady()
+}
+
+// sink is the hub's own writer user.
+func (l *chLab) sink() *CH {
+	l.t.Helper()
+	ch, err := OpenCH(l.addr, "ctrlz_ingest", l.pw["ingest"])
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	l.t.Cleanup(func() { _ = ch.Close() })
+	return ch
+}
+
+// reader is the migrator, whose policy reads every tenant: the reference every test compares with.
+func (l *chLab) reader() clickhouse.Conn {
+	l.t.Helper()
+	conn, err := clickhouse.Open(&clickhouse.Options{
+		Addr: []string{l.addr}, Auth: clickhouse.Auth{Database: "default", Username: "ctrlz_migrator", Password: l.pw["migrator"]},
+		DialTimeout: 15 * time.Second,
+	})
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	l.t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// count runs a statement that returns one number, retrying while the server is still restarting.
+func (l *chLab) count(conn clickhouse.Conn, query string, args ...any) uint64 {
+	l.t.Helper()
+	var n uint64
+	testwait.UntilEvery(l.t, time.Minute, 500*time.Millisecond, "the statement "+query, func() bool {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		return conn.QueryRow(ctx, query, args...).Scan(&n) == nil
+	})
+	return n
+}
