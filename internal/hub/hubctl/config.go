@@ -86,19 +86,19 @@ func (b *ConfigBuilder) Zones(r store.HubConfigRead) []string {
 	return hubtrust.LiveZones(store.HubZones{DNSZone: r.DNSZone, PrevDNSZone: r.PrevZone, TransitionUntil: r.PrevUntil}, b.Now())
 }
 
+// errNoProxyAddress is why a node's config is not built: its row has no proxy address.
+var errNoProxyAddress = errors.New("hubctl: the node has no proxy address, so no config is built for it")
+
 // Build makes the message with version 0 (the stream gives the version, L1) and checks it with the node's own validator,
 // so the hub never sends what the node would refuse: a row the database allows and the validator does not (a rule that does
 // not parse) keeps the node on its last config and is logged by the caller.
 func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) {
-	// The validator wants all four addresses, and a node enrolled with no proxy address has none in its row. Until the proxy
-	// exists (P4b) it is told its DNS address in the proxy fields: nothing listens there, and the node has no other way to
-	// say "none" in a message the validator accepts.
+	// Enrolment requires all four addresses, so only a row from before P4 has no proxy address. Giving it its DNS address instead
+	// would put the proxy on 80 and 443 of the DNS address, which the node's firewall refuses (nft_failed): the config is not built,
+	// and the log line of the caller says why. The row is repaired with the bind-address route of the admin.
 	proxyBind, proxyAdv := r.ProxyBind, r.ProxyAdv
-	if !proxyBind.IsValid() {
-		proxyBind = r.DNSBind
-	}
-	if !proxyAdv.IsValid() {
-		proxyAdv = r.DNSAdv
+	if !proxyBind.IsValid() || !proxyAdv.IsValid() {
+		return nil, errNoProxyAddress
 	}
 	c := &hubv1.NodeConfig{
 		DnsBindIp: ipBytes(r.DNSBind), DnsAdvertisedIp: ipBytes(r.DNSAdv),

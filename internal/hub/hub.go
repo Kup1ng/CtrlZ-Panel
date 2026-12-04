@@ -47,6 +47,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubnodes"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubpki"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubprobe"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubproxy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubrev"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubrole"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubroll"
@@ -194,6 +195,7 @@ type Hub struct {
 	prober   *hubprobe.Prober
 	keeper   *hubrev.Keeper
 	watch    *hubwatch.Watch
+	proxies  *hubproxy.Monitor // the prober's proxy part; its timer ends the alerts of nodes that left the membership
 	trackers *hubctl.Trackers
 	arts     *compiler.DirArtifacts
 	ctl      *hubctl.Server
@@ -390,7 +392,10 @@ func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 		}{unitCtl, h.keepRevocations}, struct {
 			u  unit
 			fn func(context.Context)
-		}{unitCtl, h.watch.Run})
+		}{unitCtl, h.watch.Run}, struct {
+			u  unit
+			fn func(context.Context)
+		}{unitCtl, h.proxies.Run})
 	}
 	for _, loop := range loops {
 		wg.Add(1)

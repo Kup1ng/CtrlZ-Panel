@@ -26,7 +26,8 @@ export type AlertText = {
   titleKey: string;
   /** A key under `admin.alerts`, or none. */
   textKey?: string;
-  values: {provider: string};
+  /** The first eight characters of the node's id, enough to find it in the node list; empty for an alert with no node. */
+  values: {provider: string; node: string};
   /** The closed code the worker recorded (`no_credentials`, `timeout`...), for a `<Tech>` line. Never user text. */
   code?: string;
 };
@@ -41,7 +42,10 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
   const rawProvider = param(alert, "provider");
   const provider = typeof rawProvider === "string" ? (PROVIDER_NAMES[rawProvider] ?? rawProvider) : "";
   const code = typeof param(alert, "code") === "string" ? String(param(alert, "code")) : typeof param(alert, "reason") === "string" ? String(param(alert, "reason")) : undefined;
-  const values = {provider};
+  // The hub raises most node alerts with `node_id` and three (node_stream_lost, node_cannot_resolve, node_revocation_pending)
+  // with `node`; both name the same node.
+  const rawNode = param(alert, "node_id") ?? param(alert, "node");
+  const values = {provider, node: typeof rawNode === "string" ? rawNode.slice(0, 8) : ""};
 
   if (alert.kind === "sms_gateway") {
     const cls = failureClass(param(alert, "class"));

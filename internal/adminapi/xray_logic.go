@@ -464,7 +464,9 @@ func probeURLOK(raw string) bool {
 	}
 	host := strings.ToLower(u.Hostname())
 	if a, err := netip.ParseAddr(host); err == nil {
-		return netclass.IsPublic(a.Unmap())
+		// A zoned address is classed public by netclass (no prefix contains it) and then fails the wire check of every node's
+		// config, which would stop all later changes to every node. Every other admin address path refuses a zone as well.
+		return a.Zone() == "" && netclass.IsPublic(a.Unmap())
 	}
 	if !strings.Contains(host, ".") || strings.HasSuffix(host, ".") || host == "localhost" {
 		return false

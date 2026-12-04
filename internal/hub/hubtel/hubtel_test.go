@@ -54,6 +54,7 @@ func (d *fakeDir) Allowed(ep, node uuid.UUID, _ time.Time) bool {
 	}
 	return false
 }
+func (d *fakeDir) AllowedNow(ep, node uuid.UUID) bool    { return d.Allowed(ep, node, time.Time{}) }
 func (d *fakeDir) ClientCap(ep uuid.UUID) (uint32, bool) { c, ok := d.cap[ep]; return c, ok }
 func (d *fakeDir) PairNodes() []uuid.UUID                { return d.nodes }
 

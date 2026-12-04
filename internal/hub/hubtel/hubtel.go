@@ -139,6 +139,9 @@ type Directory interface {
 	// Allowed says whether node may report for the Endpoint at now: it is in the Endpoint's current pair, or in its previous
 	// pair within 24 h of a change. An Endpoint the view does not know is not allowed.
 	Allowed(endpoint, node uuid.UUID, now time.Time) bool
+	// AllowedNow is Allowed without the 24 h memory of a previous pair: the node is in the Endpoint's current pair. A block page key is
+	// issued under this rule (10.3), because a node that has been moved off the Endpoint has no use for it.
+	AllowedNow(endpoint, node uuid.UUID) bool
 	// ClientCap is client_cap of the Endpoint's latest record in the log view; ok is false when there is none.
 	ClientCap(endpoint uuid.UUID) (cap uint32, ok bool)
 	// PairNodes are the nodes in a pair and not revoked, whose activity streams a coverage check needs open (5.5).
@@ -164,6 +167,10 @@ type Config struct {
 
 	// BlockKeys answers BlockKeyRequest (10.3); nil answers none.
 	BlockKeys BlockKeys
+
+	// Live lists the nodes of the hub's latest membership (not revoked), and known is false while none is loaded. The alerts of a node
+	// that is not in it are not raised and are ended (p4b.go nodeLive). Nil means every node is live.
+	Live func() (nodes []uuid.UUID, known bool)
 
 	// FreeOn says free DNS is switched on, for the alert of the version re-check (SC 5.2b). Nil means never: no alert is raised.
 	FreeOn func() bool

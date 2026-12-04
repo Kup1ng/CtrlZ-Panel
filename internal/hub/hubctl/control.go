@@ -689,7 +689,13 @@ func (ss *session) configPass(ctx context.Context, now time.Time) {
 	}
 	if cfgMsg, err := s.cfg.Config.Build(r); err != nil {
 		if s.cfg.Log != nil {
-			s.cfg.Log.Warn("node config not sent: it does not validate")
+			// Only the sentinel is named: it is a closed text with no value in it, and it tells the operator to repair the bind
+			// addresses. Any other error may carry a value of the row, so its text stays out of the log (GP-r1-2).
+			if errors.Is(err, errNoProxyAddress) {
+				s.cfg.Log.Warn("node config not sent: the node has no proxy address, repair its bind addresses")
+			} else {
+				s.cfg.Log.Warn("node config not sent: it does not validate")
+			}
 		}
 	} else {
 		h := Hash(cfgMsg)

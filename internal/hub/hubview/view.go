@@ -415,6 +415,17 @@ func (v *View) Membership() (t *policyv1.PairTable, seq uint64, found bool) {
 // Allowed is the pair rule of 5.4: node may report for the Endpoint when it is in the Endpoint's current pair, or in a pair the
 // Endpoint had that a change took it off less than 24 h ago. An Endpoint the view does not know is not allowed.
 func (v *View) Allowed(endpoint, node uuid.UUID, now time.Time) bool {
+	return v.allowed(endpoint, node, now, true)
+}
+
+// AllowedNow is the pair rule without its memory: node is in the Endpoint's current pair under the latest membership. The memory of
+// Allowed exists so that a late report is still taken; a node that was moved off must not be given new signing power on its account
+// (p4b-proxy 10.3 limits a node to seven days of it for the accounts of its pairs).
+func (v *View) AllowedNow(endpoint, node uuid.UUID) bool {
+	return v.allowed(endpoint, node, time.Time{}, false)
+}
+
+func (v *View) allowed(endpoint, node uuid.UUID, now time.Time, memory bool) bool {
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	e, ok := v.eps[string(endpoint[:])]
@@ -422,10 +433,13 @@ func (v *View) Allowed(endpoint, node uuid.UUID, now time.Time) bool {
 		return false
 	}
 	want := string(node[:])
-	pairs := e.pairsAt(now)
+	pairs := []string{e.pair}
+	if memory {
+		pairs = e.pairsAt(now)
+	}
 	for i := len(v.carriers) - 1; i >= 0; i-- {
 		c := v.carriers[i]
-		if !c.until.IsZero() && now.Sub(c.until) > PairMemory {
+		if memory && !c.until.IsZero() && now.Sub(c.until) > PairMemory {
 			break // older ones were replaced even earlier
 		}
 		// A table that was replaced before the Endpoint existed says nothing of it: its fallback to the global pair is for a pair
@@ -439,6 +453,9 @@ func (v *View) Allowed(endpoint, node uuid.UUID, now time.Time) bool {
 					return true
 				}
 			}
+		}
+		if !memory {
+			break // only the latest table is in force
 		}
 	}
 	return false

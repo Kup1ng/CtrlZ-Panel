@@ -33,6 +33,69 @@ describe("alertText", () => {
     for (const kind of ["sms_down", "sms_outbox_cap", "sms_payload"]) expect(alertText({kind, params: {}}, known)).toMatchObject({titleKey: `${kind}.title`, textKey: `${kind}.text`});
   });
 
+  it("has a line for each node alert of P4 and P4b, and names the node by the start of its id", () => {
+    const kinds = ["nft_failed", "xray_down", "block_key_missing", "grants_full", "xray_stuck", "location_down", "xray_upgrade_blocked", "proxy_unreachable", "node_stream_lost", "node_clock_skew"];
+    const id = "0f5c9a2e-1111-4222-8333-444455556666";
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const kind of kinds) {
+        const words = alertText({kind, params: {key: id, node_id: id}}, there);
+        expect(words, `${lang} ${kind}`).toMatchObject({titleKey: `${kind}.title`, textKey: `${kind}.text`, values: {node: "0f5c9a2e"}});
+        expect(there(words.titleKey), `${lang} ${kind} title`).toBe(true);
+        expect(there(words.textKey ?? ""), `${lang} ${kind} text`).toBe(true);
+      }
+    }
+  });
+
+  it("has a line in both languages for each other alert the hub raises, so none falls to the generic words", () => {
+    const kinds = [
+      "failover_membership", "failover_withdrawal", "failover_withdrawal_resolve", "failover_failback", "failover_hold", "failover_release", "failover_force_failback",
+      "failover_flapping", "failover_event_not_committed", "zone_ca_reissued", "zone_invalid", "wildcard_unusable", "nts_leaf_written", "node_outdated_free",
+      "node_address_role", "node_cannot_resolve", "node_revocation_pending", "node_quarantine_two_nodes", "node_ca_changed",
+    ];
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      for (const kind of kinds) {
+        const words = alertText({kind, params: {}}, there);
+        expect(words.titleKey, `${lang} ${kind}`).toBe(`${kind}.title`);
+        expect(there(words.textKey ?? ""), `${lang} ${kind} text`).toBe(true);
+      }
+    }
+  });
+
+  it("names the node of an alert the hub raises with `node` and not `node_id`", () => {
+    const id = "0f5c9a2e-1111-4222-8333-444455556666";
+    for (const kind of ["node_stream_lost", "node_cannot_resolve", "node_revocation_pending"]) {
+      expect(alertText({kind, params: {key: id, node: id}}, () => true).values.node, kind).toBe("0f5c9a2e");
+    }
+  });
+
+  // Rows F3 to F6 of the pair table (shared-contract 8a.6) act on one node X, which is whichever node of the pair was withdrawn, so the
+  // title names it; a title that says "the primary node" is wrong when X is the fallback. F4 withdraws X, so its text must not say that
+  // the hub moves nothing (GTP-r1-1, GTP-r1-2).
+  it("names the node in the alerts of a failback, a hold, a release, a forced failback and a flapping node, and says that a hold takes the node out", () => {
+    for (const lang of ["en", "fa"]) {
+      const tree = catalogue(lang) as unknown as Record<string, {title: string; text: string}>;
+      for (const kind of ["failover_failback", "failover_hold", "failover_release", "failover_force_failback", "failover_flapping"]) {
+        expect(tree[kind].title, `${lang} ${kind}`).toContain("{node}");
+      }
+    }
+    const en = catalogue("en") as unknown as Record<string, {title: string; text: string}>;
+    expect(en.failover_hold.text).not.toMatch(/moves nothing|stay as it is/i);
+    expect(en.failover_hold.text).toMatch(/out of the DNS answer/);
+    expect(en.failover_failback.title).not.toMatch(/primary/i);
+    // GTP-r2-1, -2: the flapping node is the one the alert names, which may be the fallback, so no text sends the operator to "the primary".
+    expect(en.failover_flapping.text).not.toMatch(/primary/i);
+    expect(en.failover_flapping.text).toMatch(/{node}/);
+    const faFlap = (catalogue("fa") as unknown as Record<string, {text: string}>).failover_flapping.text;
+    expect(faFlap).not.toContain("اصلی");
+    // GTP-r3-1, -2: the day is how long the stricter wait lasts (zone.Flap, FlapFor), and the wait itself is StableFlapping, 1800 s instead of 300 s.
+    expect(en.failover_flapping.text).toMatch(/30 minutes/);
+    expect(en.failover_flapping.text).not.toMatch(/for a day before/);
+    expect(faFlap).toMatch(/۳۰|30/);
+    expect(faFlap).not.toContain("یک روز");
+  });
+
   it("falls back to the generic words for a kind of a later phase", () => {
     expect(alertText({kind: "other", params: {}}, known)).toMatchObject({titleKey: "generic.title", textKey: "generic.text"});
     expect(alertText({kind: "tls_expiring", params: {}}, known).titleKey).toBe("generic.title");

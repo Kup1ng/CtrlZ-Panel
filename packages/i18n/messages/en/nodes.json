@@ -524,7 +524,7 @@
         "title": "What leaves the node",
         "recursive": "The node's own Unbound asks the name servers of the internet, starting at the root, from this node's address. No other resolver sees the names. Answers are checked with DNSSEC.",
         "upstream": "Every name that the cache cannot answer is sent to the upstream servers, in the order below, from this node's address. Each upstream sees the names and the node's address. A DoH upstream through a location leaves from that exit's address instead.",
-        "hybrid": "Only the names that match a rule are sent to that rule's upstream servers, which see them. Every other name is resolved by the node itself, as in recursive mode."
+        "hybrid": "Only the names that match a rule are sent to that rule's upstream servers, which see them. Every other name is resolved by the node itself, as in recursive mode. A name of a rule also falls to the node's own resolver when no member of its group can answer."
       },
       "groups": {
         "title": "Groups of upstream servers",
@@ -1261,6 +1261,7 @@
         "fetch": "Ask {name} to fetch it",
         "fetchAsked": "{name} was asked to fetch {version}",
         "fetchNeedsActive": "Only a node that is in service can fetch.",
+        "fetchByHand": "For now the fetch is not automatic: a signed Xray bundle reaches the node by hand, and the command below installs it.",
         "commandTitle": "Then, on the host of the node",
         "commandText": "The command checks the bundle again, tests every exit with the new release, and switches only when the new slot is as healthy as the old one. Do one node at a time, the fallback first.",
         "copyCommand": "Copy the command",

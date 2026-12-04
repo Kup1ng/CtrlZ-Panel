@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubalert"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -23,6 +24,22 @@ const (
 	LocationDownAfter = 10 * time.Minute
 	// ConfigStateEvery is the least time between two writes of one node's config states unless a state changed (11).
 	ConfigStateEvery = 30 * time.Second
+	// NodeClearAfter is how long a node's condition must stay gone before its alert is closed. A node sends a Heartbeat as often as
+	// its stream lets it, so a fault that comes and goes (a crash loop, a flapping guard, or a stolen key that alternates) would
+	// otherwise cost one insert and one close for every cycle of every kind, all through the one alert queue that the failover
+	// events share. The skew alert damps the same way (SkewClearAfter): a condition that returns inside the wait finds its row
+	// still open and costs nothing.
+	NodeClearAfter = time.Minute
+	// UpgradeBlockedAfter is how long an upgrade that has a version and no success may stay so before it counts as blocked when no
+	// config is named as failed. The node sets the version when it adopts the request and the result only at the switch, and the
+	// wire does not say whether it has given up, so the first minutes of an upgrade that goes well look like a blocked one. The 60 s
+	// check of 7.7 step 5 and the rebuild's own tries fit in this time. An alert this process already raised holds without this wait
+	// while the node still reports the version with no success (GP-r1-5), so a restarted wait never closes and re-raises it.
+	UpgradeBlockedAfter = 5 * time.Minute
+	// maxLocationsJudged bounds the Heartbeat.locations the hub walks: a node has at most MaxXrayConfigs configs, so at most that
+	// many locations, while the wire limit is 65,536 items. The cost of one Heartbeat under the telemetry lock must not be the
+	// node's to choose.
+	maxLocationsJudged = wire.MaxXrayConfigs
 )
 
 // nodeKind is one kind the Heartbeat decides and the severity it is raised at.
@@ -76,11 +93,24 @@ type p4bState struct {
 	down    map[uuid.UUID]map[uint32]time.Time // when each location of a node was first seen with no healthy config, in this run
 	pending map[uuid.UUID]*pendingStates
 	written map[uuid.UUID]stateWritten
+	calm    map[calmKey]time.Time     // when a raised condition was first seen gone; see nodeCond
+	upgrade map[uuid.UUID]upgradeSeen // since when a node's upgrade has had a version and no success
+}
+
+type calmKey struct {
+	node uuid.UUID
+	kind store.HubAlertKind
+}
+
+type upgradeSeen struct {
+	version string
+	since   time.Time
 }
 
 func newP4bState(t *Telemetry) *p4bState {
 	s := &p4bState{open: map[store.HubAlertKind]*hubalert.Open{}, down: map[uuid.UUID]map[uint32]time.Time{},
-		pending: map[uuid.UUID]*pendingStates{}, written: map[uuid.UUID]stateWritten{}}
+		pending: map[uuid.UUID]*pendingStates{}, written: map[uuid.UUID]stateWritten{},
+		calm: map[calmKey]time.Time{}, upgrade: map[uuid.UUID]upgradeSeen{}}
 	for _, k := range nodeKinds() {
 		s.open[k.kind] = hubalert.NewOpen(k.kind, t.Resolve, t.cfg.Now)
 	}
@@ -93,6 +123,10 @@ func (t *Telemetry) forgetP4b(node uuid.UUID) {
 	delete(t.p4b.down, node)
 	delete(t.p4b.pending, node)
 	delete(t.p4b.written, node)
+	delete(t.p4b.upgrade, node)
+	for _, k := range nodeKinds() {
+		delete(t.p4b.calm, calmKey{node, k.kind})
+	}
 	t.mu.Unlock()
 }
 
@@ -108,18 +142,34 @@ func (t *Telemetry) p4bBeat(node uuid.UUID, h *hubv1.Heartbeat) {
 			holds[k] = true
 		}
 	}
-	// A blocked upgrade is the last one tried with a version and no success (7.7): the node keeps its request and says so.
-	if u := h.XrayUpgrade; u != nil && u.Version != "" && !u.Ok {
-		holds[store.HubAlertXrayUpgradeBlocked] = true
-	}
 	t.mu.Lock()
+	// A blocked upgrade is one with a version and no success (7.7) that names the configs the new release refused, or that has stayed
+	// so for UpgradeBlockedAfter: the node sets the version at the start of a rebuild that is about to succeed (G-PG1-19).
+	if u := h.XrayUpgrade; u != nil && u.Version != "" && !u.Ok {
+		seen, ok := t.p4b.upgrade[node]
+		if !ok || seen.version != u.Version {
+			seen = upgradeSeen{version: u.Version, since: now}
+			t.p4b.upgrade[node] = seen
+		}
+		// An alert this process raised and has not closed still holds while the node reports the same refusal: the wait is kept in
+		// memory and starts again when the node was forgotten after a silence, which would otherwise close the row and raise it as a
+		// new, unacknowledged one a few minutes later (GP-r1-5).
+		if len(u.FailedIds) > 0 || now.Sub(seen.since) >= UpgradeBlockedAfter || t.p4b.open[store.HubAlertXrayUpgradeBlocked].Raised(node.String()) {
+			holds[store.HubAlertXrayUpgradeBlocked] = true
+		}
+	} else {
+		delete(t.p4b.upgrade, node)
+	}
 	down := t.p4b.down[node]
 	if down == nil {
 		down = map[uint32]time.Time{}
 		t.p4b.down[node] = down
 	}
 	seen := map[uint32]bool{}
-	for _, l := range h.Locations {
+	for i, l := range h.Locations {
+		if i == maxLocationsJudged {
+			break
+		}
 		seen[l.Location] = true
 		if l.Healthy {
 			delete(down, l.Location)
@@ -138,24 +188,98 @@ func (t *Telemetry) p4bBeat(node uuid.UUID, h *hubv1.Heartbeat) {
 		}
 	}
 	t.mu.Unlock()
+	live := t.nodeLive(node)
 	for _, k := range nodeKinds() {
-		t.nodeCond(node, k.kind, k.sev, holds[k.kind])
+		t.nodeCond(node, k.kind, k.sev, holds[k.kind], live)
 	}
 	t.queueStates(node, h)
 }
 
-// nodeCond is one condition of one node: raise when it appears, end when it is gone. Bad comes before the raise, as skew does: the
-// writer may fail the insert before this goroutine runs again, and its note must find the state to clear. A raise that did not
-// happen is undone with the func Raising returned and not with Good: Good would ask for a resolution, and when that is refused too it marks the alert raised
-// with no row behind it, which silences the fault for as long as it lasts.
-func (t *Telemetry) nodeCond(node uuid.UUID, kind store.HubAlertKind, sev string, holds bool) {
+// nodeLive says whether the hub still counts node among its members. A node that is not has been revoked or removed: the route that
+// did so closed its alerts, and a raise after that would leave a row that nothing can close, since the node's stream ends and no
+// later Heartbeat comes to end it. With no membership source, or none loaded yet, every node counts.
+func (t *Telemetry) nodeLive(node uuid.UUID) bool {
+	if t.cfg.Live == nil {
+		return true
+	}
+	ids, known := t.cfg.Live()
+	if !known {
+		return true
+	}
+	for _, id := range ids {
+		if id == node {
+			return true
+		}
+	}
+	return false
+}
+
+// sweepGone ends the alerts this process raised for a node that has left the membership since: the revoke route closed what was
+// open then, and a Heartbeat that was judged in the seconds after it may have raised again. Without this such a row waits for an
+// acknowledgement that nothing can cause.
+func (t *Telemetry) sweepGone() {
+	if t.cfg.Live == nil {
+		return
+	}
+	ids, known := t.cfg.Live()
+	if !known {
+		return
+	}
+	member := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		member[id.String()] = true
+	}
+	for _, k := range nodeKinds() {
+		o := t.p4b.open[k.kind]
+		for _, key := range o.Keys() {
+			if member[key] {
+				continue
+			}
+			o.Good(key)
+			if id, err := uuid.Parse(key); err == nil {
+				t.mu.Lock()
+				delete(t.p4b.calm, calmKey{id, k.kind})
+				t.mu.Unlock()
+			}
+		}
+	}
+}
+
+// nodeCond is one condition of one node: raise when it appears, end when it has been gone for NodeClearAfter. Bad comes before the
+// raise, as skew does: the writer may fail the insert before this goroutine runs again, and its note must find the state to clear. A
+// raise that did not happen is undone with the func Raising returned and not with Good: Good would ask for a resolution, and when
+// that is refused too it marks the alert raised with no row behind it, which silences the fault for as long as it lasts.
+//
+// A node that is not live (see nodeLive) raises nothing. The wait applies only to an alert this process raised: the first look at a
+// key after the hub's start, and a key with nothing open, end at once, as before.
+func (t *Telemetry) nodeCond(node uuid.UUID, kind store.HubAlertKind, sev string, holds, live bool) {
 	o := t.p4b.open[kind]
 	key := node.String()
+	ck := calmKey{node, kind}
 	if !holds {
+		if o.Raised(key) {
+			now := t.cfg.Now()
+			t.mu.Lock()
+			since, ok := t.p4b.calm[ck]
+			if !ok {
+				since = now
+				t.p4b.calm[ck] = now
+			}
+			t.mu.Unlock()
+			if now.Sub(since) < NodeClearAfter {
+				return
+			}
+		}
+		t.mu.Lock()
+		delete(t.p4b.calm, ck)
+		t.mu.Unlock()
 		o.Good(key)
 		return
 	}
-	if o.Raised(key) {
+	t.mu.Lock()
+	delete(t.p4b.calm, ck)
+	t.mu.Unlock()
+	if !live || o.Raised(key) {
 		return
 	}
 	notRaised := o.Raising(key)
