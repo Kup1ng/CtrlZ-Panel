@@ -12,6 +12,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/api/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/phone"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/proof"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/throttle"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/totp"
@@ -226,6 +227,11 @@ func (s *Server) deleteAccount(ctx context.Context, p session.Principal, b gen.D
 		stored := reauthHash(f.user.Stamp(), login, found)
 		match, err := s.verifyStored(ctx, secret.New(deref(b.Password)), stored)
 		if err != nil {
+			if proof.Busy(err) {
+				// The gate turned the request away and looked at no password: the try goes back, or five busy answers lock the
+				// owner out of every reauth route for the window once the load has gone (tenant-r6-8, as POST /auth/reauth does).
+				_ = s.throttle.Refund(context.WithoutCancel(ctx), throttle.ReauthSession, who)
+			}
 			return err
 		}
 		if !match {
@@ -244,6 +250,19 @@ func (s *Server) deleteAccount(ctx context.Context, p session.Principal, b gen.D
 	if !ok {
 		s.reauthFailed(ctx, p, audit.MethodUnknown)
 		return errInvalidCredentials()
+	}
+	if f.hasTOTP {
+		// The code is looked at before the account is touched, without being spent (rule proof-before-work): the transaction below
+		// raises account_held before it checks the code, so without this look a caller who has the phone and the password and no
+		// authenticator would learn from a 409 that the password is right and that an admin holds the account (C3-r1-8).
+		if err := s.d.Store.WithTenant(ctx, p.TenantID, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
+			return s.peekSecondFactor(tx, fc, p.UserID, deref(b.TotpCode), "")
+		}); wrongSecondFactor(err) {
+			s.reauthFailed(ctx, p, audit.MethodTOTP)
+			return errInvalidCredentials()
+		} else if err != nil {
+			return err
+		}
 	}
 	err = s.d.Store.WithTenant(ctx, p.TenantID, store.TxOpts{}, func(tx store.Tx) error {
 		// The tenant row first (lock order, 3.3), then the user's.

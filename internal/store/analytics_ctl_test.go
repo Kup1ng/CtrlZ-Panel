@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -103,7 +104,7 @@ func TestARepeatedPurgeRaisesTheOpenRowAndAMaskedOneIsNew(t *testing.T) {
 	// The worker closes it at the value it used; a raise in between keeps the row open.
 	var row store.PurgeRow
 	f.global(t, worker, func(g store.GlobalTx) {
-		rows, err := g.PurgesOpen(1000)
+		rows, err := g.PurgesOpen(1000, 100)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,18 +149,33 @@ func TestARepeatedPurgeRaisesTheOpenRowAndAMaskedOneIsNew(t *testing.T) {
 func TestTheRetentionIsReadLockedAndSetPerTenant(t *testing.T) {
 	f := newFixture(t)
 	s := f.db.Store(f.ctx, t, store.RoleTenant)
+	days := func(tenant uuid.UUID) (n int) {
+		t.Helper()
+		return f.count(t, `SELECT raw_retention_days FROM ctrlz.tenants WHERE id = $1`, tenant)
+	}
+	otherBefore := days(f.B.Tenant)
 	f.inTenant(t, s, f.A.Tenant, func(tx store.Tx) {
-		cur, err := tx.RetentionLock()
-		if err != nil {
+		if _, err := tx.RetentionLock(); err != nil {
 			t.Fatal(err)
 		}
-		if err := tx.RetentionSet(store.Retention{RawDays: 30, AggMonths: 3}); err != nil {
+		if err := tx.RetentionSet(store.Retention{RawDays: 3, AggMonths: 3}); err != nil {
 			t.Fatal(err)
-		}
-		if err := tx.RetentionSet(store.Retention{RawDays: 2, AggMonths: 3}); !errors.Is(err, store.ErrConstraint) {
-			t.Fatalf("a value outside the CHECK: %v (was %+v)", err, cur)
 		}
 	})
+	// A value outside the CHECK is refused. It is its own transaction: a statement that fails aborts the one it is in, so a test that
+	// went on in it would see the COMMIT fail as a driver error and not the refusal under test.
+	err := s.WithTenant(f.ctx, f.A.Tenant, store.TxOpts{}, func(tx store.Tx) error {
+		return tx.RetentionSet(store.Retention{RawDays: 2, AggMonths: 3})
+	})
+	if !errors.Is(err, store.ErrConstraint) {
+		t.Fatalf("a value outside the CHECK: %v", err)
+	}
+	if got := days(f.A.Tenant); got != 3 {
+		t.Fatalf("tenant A's raw days = %d, want the 3 that was stored before the refusal", got)
+	}
+	if got := days(f.B.Tenant); got != otherBefore {
+		t.Fatalf("tenant B's raw days = %d, were %d: tenant A's write reached it", got, otherBefore)
+	}
 }
 
 func TestTheStoredPreviewResultsOfOneTenantGoAlone(t *testing.T) {
@@ -363,4 +379,142 @@ func TestTheSweepsOfDomainTestsPreviewResultsAndEndpointFloors(t *testing.T) {
 	if n := f.count(t, `SELECT count(*) FROM ctrlz.analytics_read_floors WHERE tenant_id = $1 AND endpoint_id IS NOT NULL`, f.B.Tenant); n != 2 {
 		t.Fatalf("tenant B has %d Endpoint floors, want its two untouched", n)
 	}
+}
+
+// The night reads a capped list: a Clear or an account purge comes before every retention purge whatever its age, and no tenant takes more
+// than its share (C3-r1-6). Retention purges stay open for months, so an order by age alone filled the read with them.
+func TestOpenPurgesComeClearFirstAndNoTenantTakesMoreThanItsShare(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.analytics_purges`); err != nil {
+		t.Fatal(err)
+	}
+	insert := func(tenant uuid.UUID, reason string, age time.Duration) uuid.UUID {
+		id := uuid.New()
+		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, id, endpoint_id, scope, before_ts, reason, raised_at) VALUES ($1, $2, $3, 'all', now(), $4, now() - $5::float8 * interval '1 second')`,
+			tenant, id, uuid.New(), reason, age.Seconds()); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	// A has three old retention purges and a Clear raised after them; B has two retention purges that are younger than A's.
+	aOld := insert(f.A.Tenant, store.PurgeReasonRetention, 300*time.Hour)
+	insert(f.A.Tenant, store.PurgeReasonRetention, 290*time.Hour)
+	insert(f.A.Tenant, store.PurgeReasonRetention, 280*time.Hour)
+	aClear := insert(f.A.Tenant, store.PurgeReasonClear, time.Hour)
+	bOld := insert(f.B.Tenant, store.PurgeReasonRetention, 200*time.Hour)
+	insert(f.B.Tenant, store.PurgeReasonRetention, 190*time.Hour)
+
+	var rows []store.PurgeRow
+	f.global(t, worker, func(g store.GlobalTx) {
+		var err error
+		if rows, err = g.PurgesOpen(3, 2); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var got []uuid.UUID
+	for _, r := range rows {
+		got = append(got, r.ID)
+	}
+	// The Clear first although it is the youngest; then, A being at its share of two, the oldest of B (and not A's second retention).
+	if want := []uuid.UUID{aClear, aOld, bOld}; fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("open purges = %v, want the Clear of A, the oldest retention of A, the oldest of B (%v)", got, want)
+	}
+}
+
+// The backlog is its own read: purges that are late are found whatever the night read, and a retention purge counts from its last pass.
+func TestStalePurgesAreTheOnesThatHaveNotCaughtUp(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.analytics_purges`); err != nil {
+		t.Fatal(err)
+	}
+	day := 24 * time.Hour
+	add := func(tenant uuid.UUID, reason string, raised time.Duration, applied *time.Duration, masked, done bool) uuid.UUID {
+		id := uuid.New()
+		var ap any // NULL for a purge that never ran
+		if applied != nil {
+			ap = applied.Seconds()
+		}
+		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, id, endpoint_id, scope, before_ts, reason, raised_at, applied_ts, masked_at, done_at)
+			VALUES ($1, $2, $3, 'all', now(), $4, now() - $5::float8 * interval '1 second', now() - $6::float8 * interval '1 second', CASE WHEN $7 THEN now() END, CASE WHEN $8 THEN now() END)`,
+			tenant, id, uuid.New(), reason, raised.Seconds(), ap, masked, done); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	pass := func(d time.Duration) *time.Duration { return &d }
+	late := map[uuid.UUID]bool{
+		add(f.A.Tenant, store.PurgeReasonClear, 36*day, nil, false, false):               true,  // a Clear 36 days old
+		add(f.B.Tenant, store.PurgeReasonAccount, 36*day, nil, true, false):              true,  // masked, not done in 35 days
+		add(f.A.Tenant, store.PurgeReasonRetention, 200*day, pass(36*day), false, false): true,  // no complete pass for 36 days
+		add(f.B.Tenant, store.PurgeReasonRetention, 36*day, nil, false, false):           true,  // never run, raised 36 days ago
+		add(f.A.Tenant, store.PurgeReasonClear, 34*day, nil, false, false):               false, // young
+		add(f.A.Tenant, store.PurgeReasonClear, 40*day, nil, true, true):                 false, // done
+		add(f.B.Tenant, store.PurgeReasonRetention, 200*day, pass(1*day), false, false):  false, // open for a year, last pass yesterday
+		add(f.B.Tenant, store.PurgeReasonRetention, 200*day, pass(40*day), true, false):  false, // masked: it only waits out its 31 days
+	}
+	var rows []store.PurgeRow
+	f.global(t, worker, func(g store.GlobalTx) {
+		var err error
+		if rows, err = g.PurgesStale(time.Now().Add(-35*day), 100); err != nil {
+			t.Fatal(err)
+		}
+	})
+	got := map[uuid.UUID]bool{}
+	for _, r := range rows {
+		got[r.ID] = true
+	}
+	for id, isLate := range late {
+		if got[id] != isLate {
+			t.Errorf("purge %v: listed = %v, want %v", id, got[id], isLate)
+		}
+	}
+}
+
+// Done purges go in bounded batches, of both tenants (the table is the worker's own).
+func TestDonePurgesAreDeletedInBatches(t *testing.T) {
+	f := newFixture(t)
+	worker := f.db.Store(f.ctx, t, store.RoleWorker)
+	super := f.superConn(t)
+	if _, err := super.Exec(f.ctx, `DELETE FROM ctrlz.analytics_purges`); err != nil {
+		t.Fatal(err)
+	}
+	for i, tenant := range []uuid.UUID{f.A.Tenant, f.B.Tenant, f.A.Tenant} {
+		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, endpoint_id, scope, before_ts, reason, masked_at, done_at) VALUES ($1, $2, 'all', now(), 'clear', now() - interval '40 days', now() - interval '31 days' - $3::float8 * interval '1 hour')`,
+			tenant, uuid.New(), float64(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One that is done yesterday, and one that is not done, stay.
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, endpoint_id, scope, before_ts, reason, masked_at, done_at) VALUES ($1, $2, 'all', now(), 'clear', now(), now() - interval '1 day')`, f.A.Tenant, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.analytics_purges (tenant_id, endpoint_id, scope, before_ts, reason) VALUES ($1, $2, 'all', now(), 'clear')`, f.B.Tenant, uuid.New()); err != nil {
+		t.Fatal(err)
+	}
+	cut := time.Now().Add(-30 * 24 * time.Hour)
+	var n []int
+	for i := 0; i < 3; i++ {
+		f.global(t, worker, func(g store.GlobalTx) {
+			c, err := g.PurgesDeleteDone(cut, 2)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n = append(n, c)
+		})
+	}
+	if fmt.Sprint(n) != "[2 1 0]" {
+		t.Fatalf("batches of 2 over 3 old done rows deleted %v, want [2 1 0]", n)
+	}
+	if left := f.count(t, `SELECT count(*) FROM ctrlz.analytics_purges`); left != 2 {
+		t.Fatalf("%d purges left, want the one done yesterday and the one not done", left)
+	}
+	f.global(t, worker, func(g store.GlobalTx) {
+		if _, err := g.PurgesDeleteDone(cut, 0); err == nil {
+			t.Fatal("a batch size of zero was accepted")
+		}
+	})
 }

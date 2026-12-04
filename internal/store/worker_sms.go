@@ -1042,10 +1042,12 @@ const (
 	qSweepPendingTOTP = `SELECT ctrlz_fn.worker_sweep_pending_totp($1)`
 	// P5 7.6: a Domain Test lives 10 minutes and a stored preview result 1 hour. The worker may delete a test only once it is 10
 	// minutes old (the policy worker_expired), so the predicate here is the policy's own.
-	qSweepDomainTestIDs    = `SELECT id FROM ctrlz.domain_tests WHERE tenant_id = $1 AND created_at < now() - interval '10 minutes' ORDER BY id LIMIT $2`
-	qSweepDomainTest       = `DELETE FROM ctrlz.domain_tests WHERE tenant_id = $1 AND id = $2 AND created_at < now() - interval '10 minutes'`
-	qSweepPreviewResultIDs = `SELECT job_id FROM ctrlz.filter_preview_results WHERE tenant_id = $1 AND created_at < now() - interval '1 hour' ORDER BY job_id LIMIT $2`
-	qSweepPreviewResult    = `DELETE FROM ctrlz.filter_preview_results WHERE tenant_id = $1 AND job_id = $2 AND created_at < now() - interval '1 hour'`
+	qSweepDomainTestIDs = `SELECT id FROM ctrlz.domain_tests WHERE tenant_id = $1 AND created_at < now() - interval '10 minutes' ORDER BY id LIMIT $2`
+	qSweepDomainTest    = `DELETE FROM ctrlz.domain_tests WHERE tenant_id = $1 AND id = $2 AND created_at < now() - interval '10 minutes'`
+	// The results have no id column: the batch is bounded by the whole primary key (tenant_id, job_id), the age is repeated outside the
+	// subselect, and the worker holds S, I and D only, so no row lock can come first (sweepPrimaryKeys, rowOrderExempt).
+	qSweepPreviewResult = `DELETE FROM ctrlz.filter_preview_results WHERE tenant_id = $1 AND created_at < now() - interval '1 hour'
+  AND (tenant_id, job_id) IN (SELECT tenant_id, job_id FROM ctrlz.filter_preview_results WHERE tenant_id = $1 AND created_at < now() - interval '1 hour' LIMIT $2)`
 )
 
 // SweepTenantBatch runs one step of the tenant sweep for at most limit rows and
@@ -1096,11 +1098,7 @@ func (t Tx) SweepTenantBatch(step TenantSweepStep, limit int, now time.Time) (in
 			func() (pgx.Rows, error) { return t.tx.Query(t.ctx, qSweepDomainTestIDs, t.tenant, int32(limit)) },
 			func(id uuid.UUID) (pgconn.CommandTag, error) { return t.tx.Exec(t.ctx, qSweepDomainTest, t.tenant, id) })
 	case TenantSweepPreviewResults:
-		n, err = sweepKeyed(
-			func() (pgx.Rows, error) { return t.tx.Query(t.ctx, qSweepPreviewResultIDs, t.tenant, int32(limit)) },
-			func(id uuid.UUID) (pgconn.CommandTag, error) {
-				return t.tx.Exec(t.ctx, qSweepPreviewResult, t.tenant, id)
-			})
+		n, err = t.rows(t.tx.Exec(t.ctx, qSweepPreviewResult, t.tenant, int32(limit)))
 	default:
 		return 0, errors.New("store: unknown tenant sweep step")
 	}

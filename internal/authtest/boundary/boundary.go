@@ -593,12 +593,14 @@ func (n node) mutations() []mut {
 	_, _, isMap := mapValue(s)
 	isMap = isMap && contains(types, "object") && len(s.Properties) == 0
 
-	// A value of another type, and null where null is not allowed.
+	// A value of another type, and null where null is not allowed. The number is a float64 because kin-openapi compares an enum member
+	// with reflect.DeepEqual: a Go int 1 is refused by integer enum [1, 3] that a client sending 1 satisfies, so the case would have been
+	// a "mutation" the server rightly accepts (the retention fields, P5 C3).
 	for _, c := range []struct {
 		name string
 		v    any
 		null bool
-	}{{"null", nil, true}, {"true", true, false}, {"string", "x", false}, {"number", 1, false}, {"array", []any{}, false}, {"object", map[string]any{}, false}} {
+	}{{"null", nil, true}, {"true", true, false}, {"string", "x", false}, {"number", float64(1), false}, {"array", []any{}, false}, {"object", map[string]any{}, false}} {
 		if c.null && (contains(types, "null") || s.Default != nil) {
 			continue // null is how a client leaves out a member that has a default
 		}

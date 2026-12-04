@@ -26,7 +26,15 @@ func (s pgStore) Lease(ctx context.Context, name, holder string, secs int) (ok b
 
 func (s pgStore) OpenPurges(ctx context.Context, limit int) (out []store.PurgeRow, err error) {
 	err = s.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
-		out, err = g.PurgesOpen(limit)
+		out, err = g.PurgesOpen(limit, perTenantNight)
+		return err
+	})
+	return out, err
+}
+
+func (s pgStore) StalePurges(ctx context.Context, before time.Time, limit int) (out []store.PurgeRow, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		out, err = g.PurgesStale(before, limit)
 		return err
 	})
 	return out, err
@@ -72,12 +80,23 @@ func (s pgStore) Done(ctx context.Context, tenant, id uuid.UUID, at time.Time) e
 	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.PurgeDone(tenant, id, at) })
 }
 
-func (s pgStore) DeleteDone(ctx context.Context, before time.Time) (n int, err error) {
-	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
-		n, err = g.PurgesDeleteDone(before)
-		return err
-	})
-	return n, err
+// deleteDoneBatch is how many done purges one transaction removes (rule bounded-sweeps): a night that has to remove more takes
+// several, each its own transaction, so one statement_timeout cannot undo them all.
+const deleteDoneBatch = 500
+
+func (s pgStore) DeleteDone(ctx context.Context, before time.Time) (total int, err error) {
+	for ctx.Err() == nil {
+		var n int
+		err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+			n, err = g.PurgesDeleteDone(before, deleteDoneBatch)
+			return err
+		})
+		total += n
+		if err != nil || n < deleteDoneBatch {
+			return total, err
+		}
+	}
+	return total, ctx.Err()
 }
 
 func (s pgStore) Alert(ctx context.Context, kind AlertKind, id uuid.UUID) error {

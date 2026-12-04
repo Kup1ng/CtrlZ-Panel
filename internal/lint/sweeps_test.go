@@ -66,6 +66,9 @@ var sweepNotASweep = map[string]string{
 		"run by an admin action, not by a timer",
 	"worker_enforce_clear_without_live": "the second half of the RP ID change job, atomic with the first so nobody is locked out (7.4); run by an admin action, not by a timer",
 	"qAdminSessionsRevokeOthers":        sweepSubject,
+	"qPreviewResultsDelete":             "the stored preview results of one tenant, all at once: a Clear, a decrease of retention or the end of the account names the tenant, and a result lives an hour, so what the statement holds is bounded by the jobs of that hour; no timer drives it",
+	"qShareLinksRevokeAll":              "revokes every live share link of one tenant when its account ends: at most 10 links of each Endpoint, picked once by the ordered locking subselect; the end of the account drives it, no timer does",
+	"qDownloadLinksDeleteAll":           "deletes every download link of one tenant when its account ends: a link lives minutes and the tenant holds a few, picked once by the ordered locking subselect; the end of the account drives it, no timer does",
 	"qAdminJobsSupersede":               sweepSubject,
 	"qRecoveryUse":                      sweepSubject,
 	"qSessionRotateRefresh":             sweepSubject,
@@ -144,6 +147,9 @@ var sweepPrimaryKeys = map[string]string{
 	"sms_counters":     "day,scope,key",
 	"auth_throttle":    "scope,key",
 	"idempotency_keys": "tenant_id,key",
+	// P5 7.6: the global bookkeeping tables and the stored preview results have no id column.
+	"analytics_gaps":         "node_id,bucket",
+	"filter_preview_results": "tenant_id,job_id",
 }
 
 // ---------------------------------------------------------------------------

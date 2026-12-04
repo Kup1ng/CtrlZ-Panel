@@ -96,8 +96,11 @@ func rawConnAccessors() map[string]bool { return map[string]bool{"Conn": true, "
 // (internal/reachcheck: its SQL names system catalogs, never a ctrlz table, and is constant), and the one statement
 // of River's own table that the worker's driver replaces (internal/riverpoll: schema river, which nothing else of the module touches). internal/hub/hubingest is the hub's ClickHouse writer: its two constant
 // statements read system.disks and the migration version table of ctrlz_meta, never a Postgres table, and all its Postgres work goes through internal/store.
+// internal/worker/analytics is the janitor's ClickHouse side (P5 7.3): its DELETE has as many OR conditions as the night has purges, written with server-side
+// parameters for every value, and its other statements read system.mutations, system.parts and system.disks; it touches no Postgres table (that work is in
+// internal/store).
 func sqlExempt(path string) bool {
-	for _, p := range []string{"internal/testpg/", "internal/migrate/", "internal/analytics/", "internal/migrategen/", "tools/", "internal/store/catalogtest/", "internal/reachcheck/", "internal/riverpoll/", "internal/authtest/", "internal/lint/", "internal/hub/hubingest/"} {
+	for _, p := range []string{"internal/testpg/", "internal/migrate/", "internal/analytics/", "internal/migrategen/", "tools/", "internal/store/catalogtest/", "internal/reachcheck/", "internal/riverpoll/", "internal/authtest/", "internal/lint/", "internal/hub/hubingest/", "internal/worker/analytics/"} {
 		if strings.HasPrefix(path, p) {
 			return true
 		}

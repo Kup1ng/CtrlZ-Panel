@@ -56,9 +56,10 @@ func (j *Janitor) AccountStep(ctx context.Context) error {
 	// An account that left the list (purged, or put back by an admin) takes its first-seen time with it, so a later ending starts clean.
 	if ctx.Err() == nil {
 		j.mu.Lock()
-		for id := range j.seqSeen {
+		for id := range j.mem.seqSeen {
 			if !seen[id] {
-				delete(j.seqSeen, id)
+				delete(j.mem.seqSeen, id)
+				delete(j.mem.held, id)
 			}
 		}
 		j.mu.Unlock()
@@ -75,31 +76,38 @@ func (j *Janitor) accountOne(ctx context.Context, now time.Time, d store.Deletin
 		return nil
 	}
 	j.mu.Lock()
-	first, ok := j.seqSeen[d.ID]
+	first, ok := j.mem.seqSeen[d.ID]
 	if !ok {
 		first = now
-		j.seqSeen[d.ID] = first
+		j.mem.seqSeen[d.ID] = first
 	}
+	held := j.mem.held[d.ID]
 	j.mu.Unlock()
 	if !d.Aged || !(d.Applied || now.Sub(first) >= accountDay) {
 		return nil
 	}
-	if d.DeleteAnalytics {
+	// An account that is held already has its purge (opened, run and masked by the nights since): another one every night would only
+	// pile up rows for a tenant that has none left to remove (C3-r1-4).
+	if d.DeleteAnalytics && !held {
 		if err := j.st.AccountPurgeOpen(ctx, d.ID, now.Add(accountDay), now); err != nil {
 			return fmt.Errorf("open account purge: %w", err)
 		}
 	}
-	deleted, held, err := j.st.TenantPurge(ctx, d.ID)
+	deleted, isHeld, err := j.st.TenantPurge(ctx, d.ID)
 	switch {
 	case err != nil:
 		return fmt.Errorf("purge tenant: %w", err)
-	case held:
+	case isHeld:
+		j.mu.Lock()
+		j.mem.held[d.ID] = true
+		j.mu.Unlock()
 		if err := j.st.Alert(ctx, AlertAccountPurgeHeld, d.ID); err != nil && ctx.Err() == nil {
 			j.log.Warn("account alert failed", logattr.Enum("error_class", errClass(err)))
 		}
 	case deleted:
 		j.mu.Lock()
-		delete(j.seqSeen, d.ID)
+		delete(j.mem.seqSeen, d.ID)
+		delete(j.mem.held, d.ID)
 		j.mu.Unlock()
 	}
 	return nil

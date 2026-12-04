@@ -102,6 +102,33 @@ for (const {lang, dir} of LANGS) {
         await expect(row(page, "retention").getByText(errorText(lang, "confirm_required"))).toBeVisible();
       });
 
+      test("a stored value that moved after the editor opened brings the warning and the tick on a confirm_required", async ({page, context, baseURL}) => {
+        // The editor read 1 day; another tab has since set 30. Seven days looks like a rise here and is a decrease for the server, which
+        // answers confirm_required: the status is read again and the tick the person must give appears.
+        let reads = 0;
+        const mock = await open(context, baseURL, {
+          handlers: {
+            ...handlers,
+            "GET /analytics/status": () => ({body: {retention: ++reads === 1 ? {raw_days: 1, aggregate_months: 6} : {raw_days: 30, aggregate_months: 6}}}),
+            "PUT /account/retention": (call: {body?: unknown}) =>
+              (call.body as {confirm: boolean}).confirm ? {body: {raw_days: 7, aggregate_months: 6}} : err(422, "confirm_required"),
+          },
+        });
+        await gotoAccount(page, lang);
+        await openEditor(page);
+        await pick(page, A("retention.rawLabel"), 2);
+        await expect(row(page, "retention").getByRole("checkbox")).toHaveCount(0);
+        await row(page, "retention").getByRole("button", {name: A("retention.save")}).click();
+        await expect(row(page, "retention").getByText(A("retention.decrease"))).toBeVisible();
+        await row(page, "retention").getByRole("checkbox", {name: analytics.retention_confirm}).check({force: true});
+        await row(page, "retention").getByRole("button", {name: A("retention.save")}).click();
+        await expect(page.getByText(A("retention.done"))).toBeVisible();
+        expect(bodies(mock, "PUT", "/account/retention")).toEqual([
+          {raw_days: 7, aggregate_months: 6, confirm: false},
+          {raw_days: 7, aggregate_months: 6, confirm: true},
+        ]);
+      });
+
       test("a status that cannot be read is said in the row, with no form to save", async ({page, context, baseURL}) => {
         await open(context, baseURL, {handlers: {"GET /analytics/status": err(500, "internal")}});
         await gotoAccount(page, lang);

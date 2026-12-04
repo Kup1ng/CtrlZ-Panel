@@ -708,7 +708,8 @@ paths:
         Asks for the phone, the password when the account has one and a code when TOTP is on; any mismatch is `invalid_credentials`, and an
         attempt counts once on `reauth_session`. The account ends at once for the user (every session, token and link is revoked and the
         cookie is cleared) and is removed after a day, once the nodes have dropped its records (P5 7.4). `keep_analytics` leaves the
-        statistics to their retention. Errors: `invalid_credentials`, `totp_step_reused`, `too_many_attempts`, `account_held`.
+        statistics to their retention. Errors: `invalid_credentials`, `totp_step_reused`, `too_many_attempts`, `account_held`, `server_busy` (the
+        Argon2 gate was full; no password was checked and the try is given back).
       x-ctrlz-auth: reauth
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
@@ -3926,16 +3927,16 @@ components:
       additionalProperties: false
       required: [raw_days, aggregate_months, confirm]
       properties:
-        raw_days: {type: integer, enum: [1, 3, 7, 30]}
-        aggregate_months: {type: integer, enum: [1, 3, 6, 12]}
+        raw_days: {type: integer, minimum: 1, maximum: 30, enum: [1, 3, 7, 30]}
+        aggregate_months: {type: integer, minimum: 1, maximum: 12, enum: [1, 3, 6, 12]}
         confirm: {type: boolean}
     Retention:
       type: object
       additionalProperties: false
       required: [raw_days, aggregate_months]
       properties:
-        raw_days: {type: integer, enum: [1, 3, 7, 30]}
-        aggregate_months: {type: integer, enum: [1, 3, 6, 12]}
+        raw_days: {type: integer, minimum: 1, maximum: 30, enum: [1, 3, 7, 30]}
+        aggregate_months: {type: integer, minimum: 1, maximum: 12, enum: [1, 3, 6, 12]}
     ClearRequest:
       type: object
       additionalProperties: false

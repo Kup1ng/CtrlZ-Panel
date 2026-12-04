@@ -69,6 +69,12 @@ func TestEveryBoundScopeIsChargedByItsRoute(t *testing.T) {
 		"reauth": {scope: throttle.ReauthSession, prep: func() func() { one = f.makeSession(A.Tenant, A.User); return nil }, send: func(int) *resp {
 			return one.post("/auth/reauth", map[string]any{"password": "wrong-Password-9999"})
 		}},
+		// Delete Account charges the same scope once per request before it looks at the phone, the password or the code (P5 7.4). The
+		// code is left out, so the one charge of the attempt is the whole count.
+		"deleteAccount": {scope: throttle.ReauthSession, prep: func() func() { one = reauthed(); return nil }, send: func(int) *resp {
+			f.env.Exec(t, `UPDATE ctrlz.sessions SET reauth_at = $2 WHERE user_id = $1`, A.User, f.ck.now()) // the clock moves between attempts
+			return one.post("/account:delete", map[string]any{"phone": A.Phone, "password": "wrong-Password-9999", "keep_analytics": true})
+		}},
 		"resetPasskeyFinish": {scope: throttle.ResetPasskeyUser, send: func(int) *resp {
 			c := f.client()
 			v := c.verifyReset(A.Phone)

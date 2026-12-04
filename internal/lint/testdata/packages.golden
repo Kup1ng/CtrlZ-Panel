@@ -123,6 +123,7 @@ internal/sweepbatch
 internal/toolcmd
 internal/updates
 internal/worker/adminjobs
+internal/worker/analytics
 internal/worker/batchjobs
 internal/worker/periodic
 internal/worker/smssend

@@ -587,7 +587,8 @@ export interface paths {
          * @description Asks for the phone, the password when the account has one and a code when TOTP is on; any mismatch is `invalid_credentials`, and an
          *     attempt counts once on `reauth_session`. The account ends at once for the user (every session, token and link is revoked and the
          *     cookie is cleared) and is removed after a day, once the nodes have dropped its records (P5 7.4). `keep_analytics` leaves the
-         *     statistics to their retention. Errors: `invalid_credentials`, `totp_step_reused`, `too_many_attempts`, `account_held`.
+         *     statistics to their retention. Errors: `invalid_credentials`, `totp_step_reused`, `too_many_attempts`, `account_held`, `server_busy` (the
+         *     Argon2 gate was full; no password was checked and the try is given back).
          */
         post: operations["deleteAccount"];
         delete?: never;

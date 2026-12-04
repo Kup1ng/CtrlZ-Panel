@@ -1,6 +1,7 @@
 "use client";
 
-import {putRetention, useRetention, type Retention} from "@ctrlz/api-client/hooks/retention.ts";
+import {hasCode} from "@ctrlz/api-client/errors.ts";
+import {putRetention, retentionKeys, useRetention, type Retention} from "@ctrlz/api-client/hooks/retention.ts";
 import {Alert, Checkbox, toast} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
 import {useTranslations} from "next-intl";
@@ -78,6 +79,13 @@ function RetentionForm({stored, close}: {stored: Retention; close: () => void}) 
       toast.success(t("retention.done"));
       close();
     } catch (error) {
+      if (hasCode(error, "confirm_required")) {
+        // The server saw a decrease that this editor did not: the stored pair moved (another tab, or another person with the cookie)
+        // after the editor read it, so the warning and the tick are not on the screen and the person could not satisfy the answer. The
+        // stored pair is read again; the form compares with it, so the tick appears when the change is a decrease now.
+        void queryClient.invalidateQueries({queryKey: retentionKeys.all});
+        setConfirmed(false);
+      }
       form.fail(error);
     } finally {
       if (!done.current) {

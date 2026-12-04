@@ -326,3 +326,21 @@ func lockAudit(ctx context.Context, tx *guardTx) error {
 	_, err := tx.Exec(ctx, qAuditLock)
 	return sanitize(err)
 }
+
+// attempt runs fn in a savepoint, so that a statement that fails inside it (a function that raises on purpose, such as the two that end
+// an account) leaves the transaction usable: without it Postgres keeps the transaction aborted, the caller's answer of "not ready" is a
+// no-error, and the COMMIT that follows fails and is read as a driver error (P5 C3, red-2). The statements inside still go through the
+// guard, so the lock order is judged as ever.
+func (g *guardTx) attempt(ctx context.Context, fn func() error) error {
+	sp, err := g.tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := fn(); err != nil {
+		if rbErr := sp.Rollback(ctx); rbErr != nil {
+			return rbErr
+		}
+		return err
+	}
+	return sp.Commit(ctx)
+}

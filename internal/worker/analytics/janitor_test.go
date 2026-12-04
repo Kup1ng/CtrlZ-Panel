@@ -37,6 +37,17 @@ type fakeStore struct {
 	accountUntil time.Time
 	purged       []uuid.UUID
 	heldTenant   map[uuid.UUID]bool
+
+	// stale is what the store answers to the backlog read, and staleBefore the cutoff it was asked with.
+	stale       []store.PurgeRow
+	staleBefore time.Time
+	leases      []leaseCall
+	leaseOK     func(call int) bool
+}
+
+type leaseCall struct {
+	name string
+	secs int
 }
 
 type maskCall struct {
@@ -52,7 +63,19 @@ type alertCall struct {
 	id   uuid.UUID
 }
 
-func (f *fakeStore) Lease(context.Context, string, string, int) (bool, error) { return true, nil }
+func (f *fakeStore) Lease(_ context.Context, name, _ string, secs int) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.leases = append(f.leases, leaseCall{name, secs})
+	if f.leaseOK != nil {
+		return f.leaseOK(len(f.leases)), nil
+	}
+	return true, nil
+}
+func (f *fakeStore) StalePurges(_ context.Context, before time.Time, _ int) ([]store.PurgeRow, error) {
+	f.staleBefore = before
+	return f.stale, nil
+}
 func (f *fakeStore) OpenPurges(context.Context, int) ([]store.PurgeRow, error) {
 	return append([]store.PurgeRow(nil), f.open...), nil
 }
@@ -332,6 +355,11 @@ func TestAPurgeOfATenantThatIsGoneRunsAtItsStoredFloor(t *testing.T) {
 	if len(deletesOn(ch, "agg_category")) != 1 {
 		t.Fatalf("the purge of a gone tenant did not run: %v", ch.execs)
 	}
+	// Nothing can write a row of its old TTL class again, so the one pass ends it: it is masked now and not on redo_until, which is up to
+	// a year away and would repeat the same DELETE every night (C3-r1-10).
+	if len(st.masks) != 1 {
+		t.Fatalf("a purge of a gone tenant was not masked after its first pass: %+v", st.masks)
+	}
 }
 
 func TestAFailingMutationLeavesItsPurgesOpenAndTheOthersGoOn(t *testing.T) {
@@ -453,13 +481,15 @@ func TestAPurgeIsDoneAfter31DaysWhenNoOlderMaskedPartIsLeft(t *testing.T) {
 
 func TestBacklogRaisesAfter35Days(t *testing.T) {
 	old := store.PurgeRow{ID: uuid.New(), Reason: store.PurgeReasonClear, RaisedAt: night.AddDate(0, 0, -36)}
-	fresh := store.PurgeRow{ID: uuid.New(), Reason: store.PurgeReasonClear, RaisedAt: night.AddDate(0, 0, -34)}
-	// A retention purge open for a year is not behind: its last complete pass is yesterday.
-	ret := store.PurgeRow{ID: uuid.New(), Reason: store.PurgeReasonRetention, RaisedAt: night.AddDate(0, 0, -200), AppliedTS: night.AddDate(0, 0, -1)}
 	stuck := store.PurgeRow{ID: uuid.New(), Reason: store.PurgeReasonRetention, RaisedAt: night.AddDate(0, 0, -200), AppliedTS: night.AddDate(0, 0, -36)}
 	never := store.PurgeRow{ID: uuid.New(), Reason: store.PurgeReasonRetention, RaisedAt: night.AddDate(0, 0, -36)}
-	st := &fakeStore{}
-	newJanitor(t, st, &fakeCH{}).backlog(context.Background(), night, []store.PurgeRow{old, fresh, ret, stuck, never}, nil)
+	// The store decides which purges are late (SQL, tested at the store); the job asks with the cutoff of 35 days and raises one alert
+	// for each that comes back, whatever else the night read.
+	st := &fakeStore{stale: []store.PurgeRow{old, stuck, never}}
+	newJanitor(t, st, &fakeCH{}).backlog(context.Background(), night)
+	if !st.staleBefore.Equal(night.Add(-backlogAfter)) {
+		t.Fatalf("the backlog was read with the cutoff %s, want 35 days before the night", st.staleBefore)
+	}
 	got := map[uuid.UUID]bool{}
 	for _, a := range st.alerts {
 		if a.kind != AlertPurgeBacklog {
@@ -467,7 +497,7 @@ func TestBacklogRaisesAfter35Days(t *testing.T) {
 		}
 		got[a.id] = true
 	}
-	if !got[old.ID] || !got[stuck.ID] || !got[never.ID] || got[fresh.ID] || got[ret.ID] || len(got) != 3 {
+	if !got[old.ID] || !got[stuck.ID] || !got[never.ID] || len(got) != 3 {
 		t.Fatalf("alerts = %v", got)
 	}
 }
@@ -561,5 +591,103 @@ func TestTheAlertKeysAreClosedAndDistinct(t *testing.T) {
 	}
 	if alertKey(AlertKind("other"), id).String() != "" {
 		t.Fatal("an alert kind off the list made a key")
+	}
+}
+
+// A held account opens its account purge once, not at every ten-minute run: the nights mask it and the next run would open another
+// for a tenant that has nothing left (C3-r1-4).
+func TestAHeldAccountOpensItsPurgeOnceAndTheHoldIsNotRememberedAfterItEnds(t *testing.T) {
+	id := uuid.New()
+	st := &fakeStore{
+		deleting:   []store.DeletingTenant{{ID: id, HasPurgeSeq: true, PurgeSeq: 5, Aged: true, Applied: true, DeleteAnalytics: true}},
+		heldTenant: map[uuid.UUID]bool{id: true},
+	}
+	j := newJanitor(t, st, nil)
+	for i := 0; i < 3; i++ {
+		if err := j.AccountStep(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(st.accountOpen) != 1 {
+		t.Fatalf("a held account opened %d account purges in three runs, want one", len(st.accountOpen))
+	}
+	// The admin ends the hold: the purge goes through and the memory of the hold goes with the account.
+	st.heldTenant = nil
+	if err := j.AccountStep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.purged) != 1 || len(j.mem.held) != 0 {
+		t.Fatalf("purged = %v, held memory = %v", st.purged, j.mem.held)
+	}
+}
+
+func lease(t *testing.T, st *fakeStore) *Janitor {
+	t.Helper()
+	j, err := New(Config{Store: st, Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Now: func() time.Time { return night }, Tick: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j
+}
+
+// A night runs for hours and its lease lasts twenty minutes: the lease is renewed while the job runs, so a second process finds it
+// taken (C3-r1-2).
+func TestTheLeaseIsRenewedWhileTheNightRuns(t *testing.T) {
+	st := &fakeStore{}
+	j := lease(t, st)
+	j.attempt(context.Background(), jobNight, func(context.Context) time.Time {
+		time.Sleep(110 * time.Millisecond)
+		return time.Time{}
+	})
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if len(st.leases) < 3 {
+		t.Fatalf("%d lease calls over five periods of the job, want the take and at least two renewals", len(st.leases))
+	}
+	for _, c := range st.leases {
+		if c.name != string(jobNight) {
+			t.Fatalf("lease call for %q", c.name)
+		}
+	}
+}
+
+// A lease another process took ends the run: two nights on the same tables would issue the same mutations twice.
+func TestAJobStopsWhenItsLeaseIsTaken(t *testing.T) {
+	st := &fakeStore{leaseOK: func(call int) bool { return call < 2 }} // the take succeeds, the first renewal finds another holder
+	j := lease(t, st)
+	stopped := make(chan struct{})
+	j.attempt(context.Background(), jobNight, func(ctx context.Context) time.Time {
+		select {
+		case <-ctx.Done():
+			close(stopped)
+		case <-time.After(2 * time.Second):
+		}
+		return time.Time{}
+	})
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("the run was not cancelled when the lease was lost")
+	}
+}
+
+// A night that finished cleanly keeps its lease to the end of its window, so a second process whose memory has not seen the night
+// finish does not run it again.
+func TestACleanNightKeepsItsLeaseToTheEndOfTheWindow(t *testing.T) {
+	st := &fakeStore{}
+	j := lease(t, st)
+	_, end, _ := nightWindow(night)
+	j.attempt(context.Background(), jobNight, func(context.Context) time.Time { return end })
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	last := st.leases[len(st.leases)-1]
+	if want := int(end.Sub(night) / time.Second); last.secs < want || last.secs > want+2 {
+		t.Fatalf("the last lease call asks for %d s, want the %d s to the end of the window", last.secs, want)
+	}
+}
+
+func TestOnlyTheTwoJobsAreNamed(t *testing.T) {
+	if !jobNight.Valid() || !jobAccount.Valid() || jobName("other").Valid() || jobName("").Valid() {
+		t.Fatal("jobName.Valid is not the membership of the two jobs")
 	}
 }

@@ -1,7 +1,9 @@
 package api
 
 import (
+	"context"
 	"testing"
+	"time"
 )
 
 // P5 7.1, 7.2 and 7.4 through the whole stack, with two tenants: the routes need the reauth window, change only their own tenant's rows
@@ -189,4 +191,105 @@ func TestDeleteAccountAsksForThePhoneAndThePasswordAndEndsOnlyItsTenant(t *testi
 	if r := f.client().loginPassword(A.Phone, pwA, false); r.Code == 200 {
 		t.Fatalf("an account that ended can sign in: %s", r.Body)
 	}
+}
+
+// Delete Account of an account with TOTP: a missing code, a wrong code and a spent step are the one refusal or the step's own, a hold is
+// told only to the caller who proved the code (C3-r1-8), and nothing of tenant B moves.
+func TestDeleteAccountOfATOTPAccountChecksTheCodeBeforeItTellsAboutAHold(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A, B := f.env.A, f.env.B
+	a := f.client()
+	a.mustLogin(A.Phone, pwA)
+	b := f.client()
+	b.mustLogin(B.Phone, pwB)
+	seed := f.enableTOTP(A.Tenant, A.User)
+	f.env.Exec(t, `UPDATE ctrlz.sessions SET reauth_at = $2 WHERE user_id = $1`, A.User, f.ck.now())
+
+	del := func(code string) *resp {
+		body := map[string]any{"phone": A.Phone, "password": pwA, "keep_analytics": false}
+		if code != "" {
+			body["totp_code"] = code
+		}
+		return a.do("POST", "/account:delete", body)
+	}
+	active := func() int {
+		return f.tenantCount(`SELECT count(*) FROM ctrlz.tenants WHERE id = $1 AND status = 'active'`, A.Tenant)
+	}
+	del("").want(401, "invalid_credentials")
+	del("000000").want(401, "invalid_credentials")
+	f.clearThrottle()
+
+	// A hold of an admin: a caller with no authenticator, or the wrong code, gets the answer of any other wrong proof and learns nothing
+	// about the hold; the owner with the right code is told.
+	f.env.Exec(t, `UPDATE ctrlz.tenants SET admin_hold = true WHERE id = $1`, A.Tenant)
+	del("").want(401, "invalid_credentials")
+	del("000000").want(401, "invalid_credentials")
+	f.clearThrottle()
+	f.freeStep(A.Tenant)
+	del(codeAt(seed, time.Now())).want(409, "account_held")
+	if n := f.tenantCount(`SELECT count(*) FROM ctrlz.users WHERE id = $1 AND totp_last_step IS NOT NULL`, A.User); n != 0 {
+		t.Fatal("a refused request spent the step of the code")
+	}
+	f.env.Exec(t, `UPDATE ctrlz.tenants SET admin_hold = false WHERE id = $1`, A.Tenant)
+	f.clearThrottle()
+
+	// A step that was spent is refused with its own answer, and the account stays.
+	f.env.Exec(t, `UPDATE ctrlz.users SET totp_last_step = $2 WHERE id = $1`, A.User, time.Now().Unix()/30+1)
+	del(codeAt(seed, time.Now())).want(401, "totp_step_reused")
+	if active() != 1 {
+		t.Fatal("a spent code ended the account")
+	}
+	f.freeStep(A.Tenant)
+	f.clearThrottle()
+	del(codeAt(seed, time.Now())).want(204, "")
+	if n := f.tenantCount(`SELECT count(*) FROM ctrlz.tenants WHERE id = $1 AND status = 'deleting'`, A.Tenant); n != 1 {
+		t.Fatal("the account did not end with a right code")
+	}
+	b.get("/me").want(200, "")
+	if f.tenantCount(`SELECT count(*) FROM ctrlz.tenants WHERE id = $1 AND status = 'active'`, B.Tenant) != 1 {
+		t.Fatal("tenant B ended with tenant A")
+	}
+}
+
+// Five tries of the window, counted once per request before any check: the sixth wrong request is 429 (C3-r1-5).
+func TestDeleteAccountCountsFiveTriesOfTheWindow(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A := f.env.A
+	a := f.client()
+	a.mustLogin(A.Phone, pwA)
+	a.reauthPassword(pwA).want(204, "")
+	f.clearThrottle()
+	wrong := func() *resp {
+		return a.do("POST", "/account:delete", map[string]any{"phone": A.Phone, "password": "wrong-password-1", "keep_analytics": false})
+	}
+	for i := 0; i < 5; i++ {
+		wrong().want(401, "invalid_credentials")
+	}
+	wrong().want(429, "too_many_attempts")
+	if got := f.scopeCount("reauth_session"); got != 5 {
+		t.Fatalf("reauth_session counts %d after five wrong requests and a refused sixth, want 5", got)
+	}
+}
+
+// A request the full gate turned away looked at no password and gives its try back (C3-r1-1, C3-r1-7).
+func TestBusyDeleteAccountDoesNotSpendTheReauthTries(t *testing.T) {
+	f, release := busyFrig(t, frigOpts{})
+	A := f.env.A
+	a := f.makeSession(A.Tenant, A.User)
+	release() // the reauth needs the hasher
+	a.reauthPassword(pwA).want(204, "")
+	held, err := f.hasher.Gate().Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := f.scopeCount("reauth_session")
+	// More than the five tries of the window: what a busy answer kept would be a 429 by the sixth.
+	for i := 0; i < 6; i++ {
+		a.do("POST", "/account:delete", map[string]any{"phone": A.Phone, "password": pwA, "keep_analytics": true}).want(503, "server_busy")
+	}
+	if n := f.scopeCount("reauth_session"); n != before {
+		t.Fatalf("reauth_session counts %d after only busy answers, was %d", n, before)
+	}
+	held()
+	a.do("POST", "/account:delete", map[string]any{"phone": A.Phone, "password": pwA, "keep_analytics": true}).want(204, "")
 }

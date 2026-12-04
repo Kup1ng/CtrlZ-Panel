@@ -705,7 +705,14 @@ func TestIsolation(t *testing.T) {
 				f.env.Exec(t, `UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL WHERE id = $1`, B.User)
 			}
 		}
-		for _, op := range docOps {
+		for i, op := range docOps {
+			// The two sessions are only ever refused at a gate, which happens before the idle limit slides (resolver.Resolve), and the
+			// clock moves a minute per operation: past 120 operations the idle limit of 2 hours has ended them and the last
+			// operations of the sorted list would be refused as session_expired and not at the gate under test. New ones every 40.
+			if i > 0 && i%40 == 0 {
+				restricted = e.session(e.n[isolation.B], false)
+				plain = e.session(e.n[isolation.B], false)
+			}
 			// The request is the generated baseline of the operation: it satisfies the schema,
 			// so it reaches the gate under test and not the check of the pipeline before it.
 			base, ok := baselines[op.ID]

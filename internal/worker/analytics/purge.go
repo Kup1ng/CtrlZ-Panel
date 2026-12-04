@@ -50,6 +50,8 @@ type plan struct {
 	// conds are the tables this purge has work on tonight.
 	tables []reader.Table
 	bounds map[reader.Table]time.Time
+	// gone is a retention purge of a tenant that no longer exists: nothing can write a row of the old TTL class again, so one pass ends it.
+	gone bool
 }
 
 // Night is one pass of the nightly removal (7.3): the open purges are worked on in order, one DELETE per table for up to 100 of them,
@@ -94,7 +96,7 @@ func (j *Janitor) Night(ctx context.Context) error {
 	if _, err := j.st.DeleteDone(ctx, now.Add(-keepDone)); err != nil {
 		errs = append(errs, fmt.Errorf("delete done purges: %w", err))
 	}
-	j.backlog(ctx, now, open, masked)
+	j.backlog(ctx, now)
 	return errors.Join(errs...)
 }
 
@@ -187,6 +189,7 @@ func (m *accessMemo) at(now time.Time) reader.Access {
 // retention to read: its purge runs once at the floor it stored.
 func (j *Janitor) planRetention(pl *plan, m *accessMemo, now time.Time) {
 	if !m.found {
+		pl.gone = true
 		for _, t := range reader.Tables(pl.p.Scope) {
 			pl.tables = append(pl.tables, t)
 			pl.bounds[t] = reader.PartitionStart(t, reader.Floor(t, pl.p.BeforeTS))
@@ -317,7 +320,7 @@ func (j *Janitor) close(ctx context.Context, now time.Time, pl plan) error {
 	if err := j.st.Applied(ctx, p.Tenant, p.ID, now, pl.floor); err != nil {
 		return err
 	}
-	if !p.RedoUntil.IsZero() && now.Before(p.RedoUntil) {
+	if !pl.gone && !p.RedoUntil.IsZero() && now.Before(p.RedoUntil) {
 		return nil
 	}
 	_, err := j.st.Mask(ctx, p.Tenant, p.ID, now, maxTime(p.BeforeTS, pl.floor))
@@ -332,25 +335,18 @@ func maxTime(a, b time.Time) time.Time {
 }
 
 // backlog raises purge_backlog for a purge that has not caught up in 35 days (7.3): a Clear or an account purge not done 35 days
-// after its raise, and a retention purge whose last complete pass, or its raise when it has had none, is 35 days old.
-func (j *Janitor) backlog(ctx context.Context, now time.Time, open, masked []store.PurgeRow) {
-	for _, p := range append(append([]store.PurgeRow(nil), open...), masked...) {
-		stale := now.Sub(p.RaisedAt) > backlogAfter
-		if p.Reason == store.PurgeReasonRetention {
-			// A retention purge is open for as long as its old TTL class lasts, so its age says nothing; what says something is a pass that
-			// has not completed in 35 days. Once it is masked it only waits out the 31 days and cannot fall behind.
-			if !p.MaskedAt.IsZero() {
-				continue
-			}
-			since := p.RaisedAt
-			if !p.AppliedTS.IsZero() {
-				since = p.AppliedTS
-			}
-			stale = now.Sub(since) > backlogAfter
+// after its raise, and a retention purge whose last complete pass, or its raise when it has had none, is 35 days old. The store says
+// which (StalePurges): the night's own read is capped and starts with the purges that matter most, so it cannot be the list of the
+// ones that are late.
+func (j *Janitor) backlog(ctx context.Context, now time.Time) {
+	stale, err := j.st.StalePurges(ctx, now.Add(-backlogAfter), openPurgesRead)
+	if err != nil {
+		if ctx.Err() == nil {
+			j.log.Warn("purge backlog read failed", logattr.Enum("error_class", errClass(err)))
 		}
-		if !stale {
-			continue
-		}
+		return
+	}
+	for _, p := range stale {
 		if err := j.st.Alert(ctx, AlertPurgeBacklog, p.ID); err != nil && ctx.Err() == nil {
 			j.log.Warn("purge alert failed", logattr.Enum("error_class", errClass(err)))
 		}

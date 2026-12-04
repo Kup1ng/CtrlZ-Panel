@@ -27,8 +27,22 @@ type PurgeRow struct {
 	DoneAt    time.Time
 }
 
-const qPurgesOpen = `SELECT tenant_id, id, endpoint_id, scope, reason, before_ts, redo_until, raised_at, applied_ts
-FROM ctrlz.analytics_purges WHERE masked_at IS NULL ORDER BY raised_at, id LIMIT $1`
+// qPurgesOpen reads the open purges in the order the night works on them: a Clear or an account purge before a retention purge, then
+// the oldest raise first, and at most $2 of one tenant. The order is in SQL because the read is capped: a retention purge stays open
+// for as long as its old TTL class lasts (up to 12 months) and is read again every night, so with the order of Go alone a few
+// thousand of them filled the read and a Clear raised later was never seen (C3-r1-6).
+const qPurgesOpen = `SELECT tenant_id, id, endpoint_id, scope, reason, before_ts, redo_until, raised_at, applied_ts FROM (
+  SELECT p.*, row_number() OVER (PARTITION BY p.tenant_id ORDER BY (p.reason = 'retention'), p.raised_at, p.id) AS n
+  FROM ctrlz.analytics_purges p WHERE p.masked_at IS NULL) q
+WHERE n <= $2 ORDER BY (reason = 'retention'), raised_at, id LIMIT $1`
+
+// qPurgesStale is the purges that have not caught up in 35 days (7.3): a Clear or an account purge not done 35 days after its raise,
+// and a retention purge still open whose last complete pass, or its raise when it has had none, is 35 days old. It is a query of its
+// own and not a look at the capped read above, so a backlog behind many purges is still found.
+const qPurgesStale = `SELECT tenant_id, id, endpoint_id, scope, reason, before_ts, redo_until, raised_at, applied_ts
+FROM ctrlz.analytics_purges
+WHERE (reason <> 'retention' AND done_at IS NULL AND raised_at < $1) OR (reason = 'retention' AND masked_at IS NULL AND COALESCE(applied_ts, raised_at) < $1)
+ORDER BY raised_at, id LIMIT $2`
 
 const qPurgesMasked = `SELECT tenant_id, id, endpoint_id, scope, reason, before_ts, redo_until, raised_at, applied_ts, masked_at
 FROM ctrlz.analytics_purges WHERE masked_at IS NOT NULL AND done_at IS NULL ORDER BY masked_at, id LIMIT $1`
@@ -66,9 +80,19 @@ func scanPurges(rows pgx.Rows, masked bool) ([]PurgeRow, error) {
 	return out, sanitize(rows.Err())
 }
 
-// PurgesOpen lists the purges whose rows are not yet all removed, oldest raise first. The caller orders and caps them (7.3).
-func (g GlobalTx) PurgesOpen(limit int) ([]PurgeRow, error) {
-	rows, err := g.tx.Query(g.ctx, qPurgesOpen, int32(limit))
+// PurgesOpen lists up to limit of the purges whose rows are not yet all removed, at most perTenant of one tenant, a Clear or an
+// account purge first and the oldest raise first (7.3).
+func (g GlobalTx) PurgesOpen(limit, perTenant int) ([]PurgeRow, error) {
+	rows, err := g.tx.Query(g.ctx, qPurgesOpen, int32(limit), int32(perTenant))
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	return scanPurges(rows, false)
+}
+
+// PurgesStale lists up to limit purges that have not caught up since before (7.3, qPurgesStale).
+func (g GlobalTx) PurgesStale(before time.Time, limit int) ([]PurgeRow, error) {
+	rows, err := g.tx.Query(g.ctx, qPurgesStale, before, int32(limit))
 	if err != nil {
 		return nil, sanitize(err)
 	}
@@ -117,11 +141,15 @@ func (g GlobalTx) PurgeDone(tenant, id uuid.UUID, at time.Time) error {
 	return sanitize(err)
 }
 
-const qPurgesDeleteDone = `DELETE FROM ctrlz.analytics_purges WHERE done_at IS NOT NULL AND done_at < $1`
+const qPurgesDeleteDone = `DELETE FROM ctrlz.analytics_purges WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.analytics_purges WHERE done_at IS NOT NULL AND done_at < $1` + keyOrder + ` LIMIT $2` + lockUpdate + `))`
 
-// PurgesDeleteDone removes the purges that were done before the time: a done row is kept 30 days (7.3).
-func (g GlobalTx) PurgesDeleteDone(before time.Time) (int, error) {
-	tag, err := g.tx.Exec(g.ctx, qPurgesDeleteDone, before)
+// PurgesDeleteDone removes at most limit of the purges that were done before the time: a done row is kept 30 days (7.3). The caller
+// repeats it, a transaction each, until it returns less than limit.
+func (g GlobalTx) PurgesDeleteDone(before time.Time, limit int) (int, error) {
+	if limit < 1 {
+		return 0, errors.New("store: sweep batch size must be positive")
+	}
+	tag, err := g.tx.Exec(g.ctx, qPurgesDeleteDone, before, int32(limit))
 	if err != nil {
 		return 0, sanitize(err)
 	}
@@ -274,7 +302,8 @@ const qWorkerPurgeTenant = `SELECT ctrlz_fn.worker_purge_tenant($1)`
 // the account began to end (the tenant stays, and the job raises an alert once), and false with no error for a tenant that is not
 // ready or is gone: the next run asks again.
 func (g GlobalTx) TenantPurge(id uuid.UUID) (deleted, held bool, err error) {
-	if e := g.tx.QueryRow(g.ctx, qWorkerPurgeTenant, id).Scan(&deleted); e != nil {
+	// The function raises for a tenant that is held or not ready; the savepoint keeps the transaction alive for the answer.
+	if e := g.tx.attempt(g.ctx, func() error { return g.tx.QueryRow(g.ctx, qWorkerPurgeTenant, id).Scan(&deleted) }); e != nil {
 		e = sanitize(e)
 		var se *Error
 		if errors.As(e, &se) {
@@ -293,8 +322,11 @@ func (g GlobalTx) TenantPurge(id uuid.UUID) (deleted, held bool, err error) {
 // ---------------------------------------------------------------------------
 // The daily sweeps (7.6)
 
-const qCoverageSweep = `DELETE FROM ctrlz.activity_coverage WHERE hour IN (SELECT hour FROM ctrlz.activity_coverage WHERE hour < now() - interval '400 days' ORDER BY hour LIMIT $1)`
-const qGapsSweep = `DELETE FROM ctrlz.analytics_gaps WHERE (node_id, bucket) IN (SELECT node_id, bucket FROM ctrlz.analytics_gaps WHERE bucket < now() - interval '400 days' ORDER BY node_id, bucket LIMIT $1)`
+// The two bookkeeping tables are global, hold no tenant data and are written by the hub only for the last days: a row older than 400
+// days is touched by no other statement, and the worker holds S and D only, so no row lock can come first (rowOrderExempt). Each
+// delete is a batch bounded by the primary key (the physical address for the hour table: its key is one column that is not id), with the age repeated outside the subselect (sweepPrimaryKeys, rule bounded-sweeps).
+const qCoverageSweep = `DELETE FROM ctrlz.activity_coverage WHERE ctid IN (SELECT ctid FROM ctrlz.activity_coverage WHERE hour < now() - interval '400 days' LIMIT $1) AND hour < now() - interval '400 days'`
+const qGapsSweep = `DELETE FROM ctrlz.analytics_gaps WHERE (node_id, bucket) IN (SELECT node_id, bucket FROM ctrlz.analytics_gaps WHERE bucket < now() - interval '400 days' LIMIT $1) AND bucket < now() - interval '400 days'`
 
 // AnalyticsBookkeepingSweep deletes up to limit activity coverage hours and as many lost counter buckets older than 400 days. Both
 // tables are global and hold no tenant data. It returns what it deleted; a result of limit or more in either says more may wait.
@@ -316,10 +348,12 @@ func (g GlobalTx) AnalyticsBookkeepingSweep(limit int) (int, error) {
 // An Endpoint's floor goes when it can hide nothing more: it is older than 31 days (the hub takes no row older than 30, and the
 // removal of what it hid ends 31 days past its masking) and no purge of that Endpoint is still open. The account's own floors stay:
 // they are what keeps a decrease of retention from showing again when the value is raised (7.1).
-const qEndpointFloorIDs = `SELECT f.id FROM ctrlz.analytics_read_floors f WHERE f.tenant_id = $1 AND f.endpoint_id IS NOT NULL AND f.cleared_at < $3
-AND NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges p WHERE p.tenant_id = f.tenant_id AND p.endpoint_id = f.endpoint_id AND p.done_at IS NULL)
-ORDER BY f.id LIMIT $2`
-const qEndpointFloorDelete = `DELETE FROM ctrlz.analytics_read_floors WHERE tenant_id = $1 AND id = $2 AND cleared_at < $3`
+// The two statements share one predicate, spelled once: the delete repeats the read's conditions (rule keyed-sweep), and so a purge
+// that opened for the Endpoint between the read and the delete keeps the floor it needs.
+const endpointFloorCond = ` tenant_id = $1 AND endpoint_id IS NOT NULL AND cleared_at < $3
+AND NOT EXISTS (SELECT 1 FROM ctrlz.analytics_purges p WHERE p.tenant_id = analytics_read_floors.tenant_id AND p.endpoint_id = analytics_read_floors.endpoint_id AND p.done_at IS NULL)`
+const qEndpointFloorIDs = `SELECT id FROM ctrlz.analytics_read_floors WHERE` + endpointFloorCond + ` ORDER BY id LIMIT $2`
+const qEndpointFloorDelete = `DELETE FROM ctrlz.analytics_read_floors WHERE id = $2 AND` + endpointFloorCond
 
 // EndpointFloorsSweep deletes up to limit Endpoint floors of the tenant that were set before cutoff and have no open purge.
 func (t Tx) EndpointFloorsSweep(limit int, cutoff time.Time) (int, error) {

@@ -29,6 +29,8 @@ type Store interface {
 	Lease(ctx context.Context, name, holder string, secs int) (bool, error)
 	OpenPurges(ctx context.Context, limit int) ([]store.PurgeRow, error)
 	MaskedPurges(ctx context.Context, limit int) ([]store.PurgeRow, error)
+	// StalePurges lists the purges that have not caught up since before (the backlog of 7.3), whatever the night read.
+	StalePurges(ctx context.Context, before time.Time, limit int) ([]store.PurgeRow, error)
 	// Access reads the retention and floors of a tenant; ok is false for a tenant that is gone.
 	Access(ctx context.Context, tenant uuid.UUID) (store.PurgeAccess, bool, error)
 	JudgedFrom(ctx context.Context) ([]store.IngestJudged, error)
@@ -93,13 +95,23 @@ type Janitor struct {
 	poll   time.Duration
 	tick   time.Duration
 
-	mu sync.Mutex
+	mu  sync.Mutex
+	mem memory
+}
+
+// memory is what this process remembers between runs. It is a struct of its own and not fields of Janitor because Janitor holds a mutex
+// (rule: a struct with a mutex and a clock value is a hand-written cache); this is the record the mutex guards, and none of it is a
+// cache of outside state.
+type memory struct {
 	// nightDone is the Tehran date a night finished cleanly, nightTried when it last tried and failed.
 	nightDone  string
 	nightTried time.Time
 	// seqSeen is when this process first saw each purge_seq set. The database holds no time of it, so a restart starts the wait of
 	// 7.4 (b) again, which can only make it longer.
 	seqSeen map[uuid.UUID]time.Time
+	// held is the ending accounts whose purge was refused for a hold: their account purge is opened once and not again for every
+	// ten-minute run (C3-r1-4). A restart forgets it, which opens one more purge row and no more.
+	held map[uuid.UUID]bool
 }
 
 // New returns a Janitor.
@@ -107,7 +119,7 @@ func New(c Config) (*Janitor, error) {
 	if c.Store == nil || c.Log == nil {
 		return nil, errors.New("worker analytics: store and log are required")
 	}
-	j := &Janitor{st: c.Store, ch: c.CH, log: c.Log, holder: c.Holder, now: appclock.Or(c.Now), poll: c.Poll, tick: c.Tick, seqSeen: map[uuid.UUID]time.Time{}}
+	j := &Janitor{st: c.Store, ch: c.CH, log: c.Log, holder: c.Holder, now: appclock.Or(c.Now), poll: c.Poll, tick: c.Tick, mem: memory{seqSeen: map[uuid.UUID]time.Time{}, held: map[uuid.UUID]bool{}}}
 	if j.holder == "" {
 		j.holder = uuid.NewString()
 	}
@@ -127,7 +139,8 @@ const (
 	jobAccount jobName = "account_purge"
 )
 
-func (jobName) Valid() bool { return true }
+// Valid reports membership: the name is a lease name of the leases table and a label of the logs.
+func (n jobName) Valid() bool { return n == jobNight || n == jobAccount }
 
 // Run runs both jobs until ctx ends. Each has its own goroutine, so a night that waits on a mutation never holds back the account
 // job, and each attempt keeps its own panic.
@@ -135,7 +148,7 @@ func (j *Janitor) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	for _, jb := range []struct {
 		name jobName
-		run  func(context.Context)
+		run  func(context.Context) time.Time
 	}{{jobNight, j.nightTick}, {jobAccount, j.accountTick}} {
 		wg.Add(1)
 		safego.Go(j.log, jb.name, func() {
@@ -156,7 +169,10 @@ func (j *Janitor) Run(ctx context.Context) error {
 	return nil
 }
 
-func (j *Janitor) attempt(ctx context.Context, name jobName, run func(context.Context)) {
+// attempt takes the lease of the job, keeps it while run goes (a night lasts up to four hours and the lease twenty minutes: without a
+// renewal a second worker process would take it and run the same night beside this one), and runs the job. run returns the time until
+// which the lease should be kept once it is done, or the zero time.
+func (j *Janitor) attempt(ctx context.Context, name jobName, run func(context.Context) time.Time) {
 	defer safego.Keep(j.log, name)
 	if ctx.Err() != nil {
 		return
@@ -170,7 +186,51 @@ func (j *Janitor) attempt(ctx context.Context, name jobName, run func(context.Co
 	} else if !ok {
 		return
 	}
-	run(ctx)
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := j.keepLease(rctx, cancel, name, secs)
+	hold := run(rctx)
+	stop()
+	// A night that finished cleanly keeps its lease to the end of its window, so a second process does not run the night again from a
+	// memory that has not seen it finish.
+	if d := hold.Sub(j.now()); !hold.IsZero() && d > 0 && ctx.Err() == nil {
+		if _, err := j.st.Lease(ctx, string(name), j.holder, int(d/time.Second)+1); err != nil && ctx.Err() == nil {
+			j.log.Warn("analytics lease failed", logattr.Enum("job", name), logattr.Enum("error_class", errClass(err)))
+		}
+	}
+}
+
+// keepLease renews the lease twice in the time it lasts and cancels the run when it finds the lease taken by another holder. It
+// returns the function that stops it and waits for it to end.
+func (j *Janitor) keepLease(ctx context.Context, cancel context.CancelFunc, name jobName, secs int) (stop func()) {
+	kctx, end := context.WithCancel(ctx)
+	done := make(chan struct{})
+	safego.Go(j.log, name, func() {
+		defer close(done)
+		t := time.NewTicker(j.tick)
+		defer t.Stop()
+		for {
+			select {
+			case <-kctx.Done():
+				return
+			case <-t.C:
+				ok, err := j.st.Lease(kctx, string(name), j.holder, secs)
+				if err != nil {
+					// The database did not answer for a moment: the run goes on, the lease has half its time left.
+					if kctx.Err() == nil {
+						j.log.Warn("analytics lease renewal failed", logattr.Enum("job", name), logattr.Enum("error_class", errClass(err)))
+					}
+					continue
+				}
+				if !ok && kctx.Err() == nil {
+					j.log.Warn("analytics lease lost", logattr.Enum("job", name))
+					cancel()
+					return
+				}
+			}
+		}
+	})
+	return func() { end(); <-done }
 }
 
 func errClass(err error) logattr.ErrClass {
@@ -211,20 +271,20 @@ func nightWindow(t time.Time) (date string, end time.Time, in bool) {
 // tried a few times a night and not every tick.
 const retryAfterFailure = time.Hour
 
-func (j *Janitor) nightTick(ctx context.Context) {
+func (j *Janitor) nightTick(ctx context.Context) time.Time {
 	if j.ch == nil {
-		return
+		return time.Time{}
 	}
 	now := j.now()
 	date, end, in := nightWindow(now)
 	if !in {
-		return
+		return time.Time{}
 	}
 	j.mu.Lock()
-	skip := j.nightDone == date || (!j.nightTried.IsZero() && now.Sub(j.nightTried) < retryAfterFailure)
+	skip := j.mem.nightDone == date || (!j.mem.nightTried.IsZero() && now.Sub(j.mem.nightTried) < retryAfterFailure)
 	j.mu.Unlock()
 	if skip {
-		return
+		return time.Time{}
 	}
 	nctx, cancel := context.WithDeadline(ctx, end)
 	defer cancel()
@@ -232,17 +292,19 @@ func (j *Janitor) nightTick(ctx context.Context) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if err != nil {
-		j.nightTried = now
+		j.mem.nightTried = now
 		if ctx.Err() == nil {
 			j.log.Warn("analytics removal failed", logattr.Enum("error_class", errClass(err)))
 		}
-		return
+		return time.Time{}
 	}
-	j.nightDone, j.nightTried = date, time.Time{}
+	j.mem.nightDone, j.mem.nightTried = date, time.Time{}
+	return end
 }
 
-func (j *Janitor) accountTick(ctx context.Context) {
+func (j *Janitor) accountTick(ctx context.Context) time.Time {
 	if err := j.AccountStep(ctx); err != nil && ctx.Err() == nil {
 		j.log.Warn("account purge failed", logattr.Enum("error_class", errClass(err)))
 	}
+	return time.Time{}
 }

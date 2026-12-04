@@ -11,9 +11,11 @@
 #   - actions are pinned to a full commit SHA, the version in the comment, and only
 #     actions/checkout and actions/setup-go are used. A release is pinned only when it is at
 #     least 14 days old (setup-go v7.1.0 was two days old and is not used yet);
-#   - at most 18 jobs at once: four fixed jobs besides the shards (static, tests (lab), compose
-#     smoke, scan), 8 test shards and 6 mutant shards (a lane branch has none, plan.sh). The Node run adds 5, which is 23 against the
-#     20 of the free account, so the last jobs queue (a queued job waits, it does not fail).
+#   - at most 19 jobs at once: five fixed jobs besides the shards (static, tests (lab), compose
+#     smoke, scan, xray corpus), 8 test shards and 6 mutant shards (a lane branch has none, plan.sh). The Node run adds 5, which is 24
+#     against the 20 of the free account, so the last jobs queue (a queued job waits, it does not fail);
+#   - xray corpus is the one job that fetches from outside the module proxy: the pinned Xray release from github.com,
+#     checked against its pinned SHA-256 (.github/ci/xray-corpus.sh).
 name: ci
 
 on:
@@ -238,13 +240,33 @@ jobs:
           govulncheck -C . ./...
           govulncheck -C shared ./...
 
+  # The Go half of the Xray corpus test (docs/specs/p4b-proxy.md 15.5, T-067): every config the builder accepts must pass
+  # `xray run -test` of the pinned release. It fetches the release archive from github.com over https against a pinned hash
+  # (.github/ci/xray-corpus.sh, the same pin as the Node overlay's xray-check.sh) and runs that one test with CTRLZ_XRAY_BIN
+  # set. The test shards accept its skip by reason (shardrun), so this job is where it must pass. No cache, as in the scan
+  # job: nothing it runs is compiled from what another job saved.
+  xray-corpus:
+    name: xray corpus
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: The accepted corpus through the pinned Xray
+        run: sh .github/ci/xray-corpus.sh
+
   # One place to read the run: every job's duration, and a failure if any job failed. Not
   # run when the run was cancelled: a newer push cancels an older run through the concurrency
   # group, and a red summary for a run that was only superseded would be noise.
   summary:
     name: summary
     if: ${{ !cancelled() }}
-    needs: [plan, static, tests, tests-lab, mutants, compose, scan]
+    needs: [plan, static, tests, tests-lab, mutants, compose, scan, xray-corpus]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -267,5 +289,6 @@ jobs:
           MUTANTS_RESULT: ${{ needs.mutants.result }}
           COMPOSE_RESULT: ${{ needs.compose.result }}
           SCAN_RESULT: ${{ needs.scan.result }}
+          XRAY_CORPUS_RESULT: ${{ needs.xray-corpus.result }}
           MUTANT_SHARDS: ${{ needs.plan.outputs.mutant_shards }}
         run: sh .github/ci/summary.sh
