@@ -14,9 +14,11 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/sharelink"
 )
 
-// EnvBin names the Xray binary this test runs. CI fetches the release the node pins (hash-checked) and sets it; a developer machine
-// has none, and the test skips there, because a corpus that converts and passes the allow-list can still be a config the real core
-// refuses (a renamed key, a changed default), and only the binary says so.
+// EnvBin names the Xray binary this test runs. One CI job fetches the release the node pins (hash-checked) and sets it (docs/specs/
+// p4b-proxy.md 15.5, the CI step of T-067). A developer machine and the other shards have none, and the test skips there: a skip is no
+// verdict, so the job that is meant to run the binary must not accept it (the shard runner fails a skip that is not on its list).
+// The binary is needed at all because a corpus that converts and passes the allow-list can still be a config the real core refuses
+// (a renamed key, a changed default), and only the binary says so.
 const EnvBin = "CTRLZ_XRAY_BIN"
 
 // T-067, p4b-proxy 15.5: every accepted line of the corpus is converted by the same code the admin route runs, wrapped in the smallest
