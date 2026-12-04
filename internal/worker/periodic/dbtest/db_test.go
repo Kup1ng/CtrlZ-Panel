@@ -114,15 +114,22 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	env := authtest.New(t, cluster)
 	r := &rig{t: t, env: env, res: &resolver{by: map[string][]netip.Addr{}, fail: map[string]bool{}}, bud: &budget{left: 100}, blobs: &blobs{}}
+	r.runner = r.newRunner(nil)
+	return r
+}
+
+// newRunner builds a Runner on the rig's database. A new Runner is what a restart of the worker gives, and so what forgets the
+// cleanup's memory of the UTC day (C4-r1-4); now is its clock, nil for the application clock.
+func (r *rig) newRunner(now func() time.Time) *periodic.Runner {
+	r.t.Helper()
 	runner, err := periodic.New(periodic.Config{
-		Store: env.Worker(t), Log: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		Store: r.env.Worker(r.t), Log: slog.New(slog.NewJSONHandler(io.Discard, nil)), Now: now,
 		Resolver: r.res, Blobs: r.blobs, Page: 1, Batch: 2, // one tenant per read and two rows per batch: the paging is exercised
 	})
 	if err != nil {
-		t.Fatal(err)
+		r.t.Fatal(err)
 	}
-	r.runner = runner
-	return r
+	return runner
 }
 
 func (r *rig) run(j periodic.Job) {

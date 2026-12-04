@@ -541,7 +541,7 @@ export interface paths {
         /**
          * Set the automatic cleanup of idle clients and addresses
          * @description Replaces both settings (spec P5 7.5): how many days a client and an authorized address may go unseen before the daily
-         *     cleanup removes them, or null for off, the default. The days are 30, 60, 90, 180 or 365; any other number is 422 on its
+         *     cleanup removes them, or null for off, the default. The days are 30, 60, 90, 180 or 365. A number outside 30 to 365 is 400 from the request check, another number in that range is 422 on its
          *     field. The cleanup counts only the hours the hub vouches for, so a short outage removes nothing.
          */
         put: operations["setCleanup"];

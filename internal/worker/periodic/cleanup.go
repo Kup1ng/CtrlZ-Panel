@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -107,6 +108,7 @@ func (r *Runner) today(now time.Time) *cleanupDay {
 // Cleanup is the daily job. It runs per tenant, one transaction per page, and a tenant that fails does not stop the others.
 func (r *Runner) Cleanup(ctx context.Context) error {
 	now := r.now().UTC()
+	r.flushUnfinished(ctx, now)
 	today := r.today(now)
 	lastFull := now.Truncate(time.Hour).Add(-time.Hour)
 	oldest := lastFull.Add(-cleanupHistory)
@@ -224,17 +226,42 @@ func (r *Runner) cleanupTenant(ctx context.Context, t store.CleanupTenant, point
 		return errors.Join(errs...)
 	}
 	if tally.clients+tally.addresses > 0 {
-		// One notice a day, so a second worker or a repeat of the run tells nobody twice.
-		params, err := json.Marshal(map[string]int{"clients": tally.clients, "addresses": tally.addresses})
-		if err != nil {
-			return err
-		}
-		return r.db.WithTenant(ctx, t.ID, store.TxOpts{}, func(tx store.Tx) error {
-			_, err := tx.NoticeOnce(cleanupNotice, "info", "cleanup:"+today.day, params)
-			return err
-		})
+		return r.noticeCleanup(ctx, t.ID, today.day, *tally)
 	}
 	return nil
+}
+
+// noticeCleanup writes the one cleanup_done notice of a tenant's day. The key makes it one a day, so a second worker or a repeat
+// of the run tells nobody twice.
+func (r *Runner) noticeCleanup(ctx context.Context, tenant uuid.UUID, day string, tally cleanupTally) error {
+	params, err := json.Marshal(map[string]int{"clients": tally.clients, "addresses": tally.addresses})
+	if err != nil {
+		return err
+	}
+	return r.db.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+		_, err := tx.NoticeOnce(cleanupNotice, "info", "cleanup:"+day, params)
+		return err
+	})
+}
+
+// flushUnfinished tells the tenants whose day ended without a clean run what the job removed from them in it (C4-r2-3). The
+// notice of a tenant waits for its clean run so that it carries the whole day's count; a tenant that never had one (an
+// Endpoint that fails on every attempt, the run budget that cuts it short) would otherwise lose its notice when the memory
+// starts the next day, and its users would see rows gone with no word. A failure here is logged and not retried: the notice is
+// a courtesy and the next day's run must not wait for it.
+func (r *Runner) flushUnfinished(ctx context.Context, now time.Time) {
+	prev := r.cleanupToday
+	if prev == nil || prev.day == now.Format("2006-01-02") {
+		return
+	}
+	for tenant, tally := range prev.tenants {
+		if prev.done[tenant] || tally.clients+tally.addresses == 0 {
+			continue
+		}
+		if err := r.noticeCleanup(ctx, tenant, prev.day, *tally); err != nil {
+			r.log.Warn("cleanup notice of an unfinished day failed", logattr.Enum("error_class", errClass(err)))
+		}
+	}
 }
 
 func lossyAfter(ep store.CleanupEndpoint, at time.Time) bool {

@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"testing"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/periodic"
 )
@@ -90,7 +91,8 @@ func TestCleanupRemovesIdleAutoClientsAndKeepsTheRest(t *testing.T) {
 		t.Error("B got a notice")
 	}
 
-	// A second run the same day removes nothing more and does not repeat the notice.
+	// A run after a restart (a new Runner has no memory of the day) removes the new idle client and does not repeat the day's notice.
+	r.runner = r.newRunner(nil)
 	r.addClient(a.Tenant, a.Endpoint, "idle2", "", 40)
 	r.run(periodic.JobCleanup)
 	if r.hasClient(a.Tenant, "idle2") {
@@ -157,6 +159,7 @@ func TestCleanupLeavesAnEndpointWhoseActivityWasDropped(t *testing.T) {
 		t.Error("a client of an Endpoint with a recent drop went")
 	}
 	// A drop from before the point leaves the Endpoint in.
+	r.runner = r.newRunner(nil) // the first run finished the day for the tenant; a restart forgets it
 	r.env.Exec(t, `UPDATE ctrlz.endpoints SET activity_lossy_at = now() - interval '60 days' WHERE id = $1`, a.Endpoint)
 	r.run(periodic.JobCleanup)
 	if r.hasClient(a.Tenant, "idle") {
@@ -254,8 +257,55 @@ func TestCleanupNeverTakesTheLastAddressOfAnEndpointThatRequiresOne(t *testing.T
 	if !r.hasAddress(a.Tenant, "203.0.113.2/32") {
 		t.Error("the address kept is not the one seen last")
 	}
+	r.runner = r.newRunner(nil) // so that the second run reaches the Require rule and does not skip the tenant
 	r.run(periodic.JobCleanup)
 	if !r.hasAddress(a.Tenant, "203.0.113.2/32") {
 		t.Error("a second run took the last address")
+	}
+}
+
+// C4-r2-3: a tenant whose day never ends clean (here an address delete that always fails) still hears what the job removed from
+// it, when the UTC day changes and the memory of the day is dropped. Tenant B has the setting off and hears nothing.
+func TestCleanupTellsATenantWhoseDayNeverEndedClean(t *testing.T) {
+	r := newRig(t)
+	a, b := r.env.A, r.env.B
+	r.clean(30, 30)
+	r.env.Exec(t, `UPDATE ctrlz.tenants SET client_cleanup_days = NULL, ip_cleanup_days = NULL WHERE id = $1`, b.Tenant)
+	r.addClient(a.Tenant, a.Endpoint, "idle", "", 40)
+	r.addClient(b.Tenant, b.Endpoint, "idle", "", 40)
+	r.addAddress(a.Tenant, a.Endpoint, "203.0.113.1/32", "secure_dns", false, 40)
+	r.env.Exec(t, `CREATE FUNCTION ctrlz.test_block_address_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'blocked by the test'; END $$`)
+	r.env.Exec(t, `CREATE TRIGGER test_block_address_delete BEFORE DELETE ON ctrlz.authorized_ips FOR EACH ROW EXECUTE FUNCTION ctrlz.test_block_address_delete()`)
+
+	// Coverage reaches a day and more into the future, so that the run on the clock moved ahead still finds the hub vouching.
+	r.env.Exec(t, `DELETE FROM ctrlz.activity_coverage`)
+	r.env.Exec(t, `INSERT INTO ctrlz.activity_coverage (hour, checks)
+		SELECT h, 12 FROM generate_series(date_trunc('hour', now()) - interval '42 days', date_trunc('hour', now()) + interval '30 hours', interval '1 hour') AS h`)
+	var ahead time.Duration
+	runner := r.newRunner(func() time.Time { return time.Now().Add(ahead) })
+
+	if err := runner.Cleanup(r.env.Ctx); err == nil {
+		t.Fatal("the run did not fail with the address delete blocked")
+	}
+	if r.hasClient(a.Tenant, "idle") {
+		t.Fatal("the client was not removed before the address failed")
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'cleanup_done'`, a.Tenant) != 0 {
+		t.Fatal("the notice was written before the day ended and before a clean run")
+	}
+
+	// The next UTC day: the run fails again, and first tells A what the day before removed.
+	ahead = 25 * time.Hour
+	if err := runner.Cleanup(r.env.Ctx); err == nil {
+		t.Fatal("the second day's run did not fail with the address delete blocked")
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'cleanup_done' AND (params->>'clients')::int = 1 AND (params->>'addresses')::int = 0`, a.Tenant) != 1 {
+		t.Error("A was not told of the client the unfinished day removed")
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'cleanup_done'`, b.Tenant) != 0 {
+		t.Error("B got a notice with its setting off")
+	}
+	if !r.hasClient(b.Tenant, "idle") {
+		t.Error("B's client went with its setting off")
 	}
 }
