@@ -8084,9 +8084,11 @@ mutants:
     edits:
       - file: internal/cachex/loader.go
         old: |-
-          if l.cfg.StaleWait > 0 {
+          var finished bool
+          			if l.cfg.StaleWait > 0 {
         new: |-
-          if true {
+          var finished bool
+          			if true {
     must_fail:
       - pkg: ./internal/cachex
         tests: [TestAZeroStaleWaitRefusesAtOnceAndTheNextCallerSeesTheRecovery]

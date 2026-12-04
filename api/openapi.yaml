@@ -3702,7 +3702,7 @@ components:
       in: query
       required: false
       description: A name of `GET /catalog/timezones`. The default is `Asia/Tehran`. It sets the days of a long range and the times of the CSV file.
-      schema: {type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_+/-]+$', x-ctrlz-rowref: false}
+      schema: {type: string, minLength: 1, maxLength: 64, pattern: '^[A-Za-z0-9_+/-]+$', example: Asia/Tehran, x-ctrlz-rowref: false}
     AnProfileId:
       name: profile_id
       in: query

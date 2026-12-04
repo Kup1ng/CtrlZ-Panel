@@ -2578,6 +2578,7 @@ components:
       name: tz
       required: false
       schema:
+        example: Asia/Tehran
         maxLength: 64
         minLength: 1
         pattern: ^[A-Za-z0-9_+/-]+$
