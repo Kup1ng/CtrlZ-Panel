@@ -845,3 +845,36 @@ func TestAZeroStaleWaitRefusesAtOnceAndTheNextCallerSeesTheRecovery(t *testing.T
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// A zero StaleWait past the TTL (not past MaxStale) serves the stale value at once, as Config says (C12-r3-1). wait() reads a limit of
+// zero as "no limit", so a branch that passed its zero on held the caller that starts the revalidation for the whole load, which is a
+// request of a page waiting on a source that is slow.
+func TestAZeroStaleWaitServesTheStaleValueAtOnceWhileTheLoadRuns(t *testing.T) {
+	s := &source{val: 1}
+	ck := &clock{t: time.Now()}
+	l := newLoader(s, ck, func(c *cachex.Config[int]) { c.StaleWait = 0 })
+	mustGet(t, l)
+
+	ck.add(time.Minute) // past the TTL of 30 s
+	gate := make(chan struct{})
+	s.gate, s.start = gate, make(chan struct{}, 1)
+	s.mu.Lock()
+	s.val = 2
+	s.mu.Unlock()
+	done := make(chan int, 1)
+	go func() { done <- mustGet(t, l) }()
+	<-s.start // the revalidation runs and is held by the gate
+	select {
+	case v := <-done:
+		if v != 1 {
+			t.Errorf("the caller that started the load got %d, want the stale 1", v)
+		}
+	case <-time.After(10 * time.Second): // far under LoadTimeout; only a Get that waits out the load is slower
+		t.Fatal("Get with StaleWait 0 past the TTL waited for the load")
+	}
+	close(gate)
+	settle(t, l)
+	if v := mustGet(t, l); v != 2 {
+		t.Errorf("after the load Get = %d, want 2", v)
+	}
+}

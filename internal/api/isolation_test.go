@@ -696,7 +696,15 @@ func TestIsolation(t *testing.T) {
 				f.env.Exec(t, `UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL WHERE id = $1`, B.User)
 			}
 		}
+		// The loop moves the clock a minute for each operation, and a session ends after two hours of idle (3.3). The document has
+		// more operations than that, so the two sessions are made again well before they run out, and an operation late in the list
+		// is judged by a live session as an early one is (the restricted-session refusal, not session_expired).
+		born := f.ck.now()
 		for _, op := range docOps {
+			if f.ck.now().Sub(born) > 30*time.Minute {
+				restricted, plain = e.session(e.n[isolation.B], false), e.session(e.n[isolation.B], false)
+				born = f.ck.now()
+			}
 			// The request is the generated baseline of the operation: it satisfies the schema,
 			// so it reaches the gate under test and not the check of the pipeline before it.
 			base, ok := baselines[op.ID]

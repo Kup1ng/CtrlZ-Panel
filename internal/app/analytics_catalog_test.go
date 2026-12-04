@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 type catalogClock struct {
@@ -27,12 +29,7 @@ func (c *catalogClock) add(d time.Duration) {
 // settle waits until the background load of the loader has ended, by its condition and not by a time.
 func settle(t *testing.T, c *catalogNames) {
 	t.Helper()
-	for i := 0; i < 2000 && c.loader.Loading(); i++ {
-		time.Sleep(time.Millisecond)
-	}
-	if c.loader.Loading() {
-		t.Fatal("the catalog load did not end")
-	}
+	testwait.UntilEvery(t, 20*time.Second, time.Millisecond, "the catalog load to end", func() bool { return !c.loader.Loading() })
 }
 
 // C12-r1-8: the reader had no Catalog, so a top filter and a log row's reason had no name. The snapshot answers the names the

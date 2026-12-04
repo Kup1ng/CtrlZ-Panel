@@ -153,7 +153,7 @@ type Config[T any] struct {
 	// LoadTimeout bounds one load (default 5 s).
 	LoadTimeout time.Duration
 	// StaleWait is the longest the caller that starts a revalidation waits for it while a
-	// stale value exists. Zero serves the stale value at once.
+	// stale value exists. Zero serves the stale value at once (past the TTL, and past MaxStale it refuses at once).
 	StaleWait time.Duration
 	// Now is the clock for the TTL, the pause and the log pacing (default time.Now). It must not
 	// panic: the goroutine that loads reads it after a panic of the source too.
@@ -465,10 +465,14 @@ func (l *Loader[T]) Get(ctx context.Context) (T, error) {
 			}
 			f = l.start()
 			l.mu.Unlock()
-			if finished, _ := wait(ctx, f, l.cfg.StaleWait); finished && f.err == nil {
-				return f.val, nil
+			// wait() reads a limit of zero as "no limit", so a zero StaleWait must not reach it: it means the stale value is
+			// served at once, and the caller that starts the load is not held for the whole of it (C12-r3-1).
+			if l.cfg.StaleWait > 0 {
+				if finished, _ := wait(ctx, f, l.cfg.StaleWait); finished && f.err == nil {
+					return f.val, nil
+				}
 			}
-			return stale, nil // the wait ran out, the caller left, or the load failed
+			return stale, nil // no wait, the wait ran out, the caller left, or the load failed
 		}
 		if f == nil {
 			f = l.start()

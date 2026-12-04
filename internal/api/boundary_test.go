@@ -47,6 +47,10 @@ func TestBoundaryFuzz(t *testing.T) {
 	// a live session. The clock moves a minute every few cases (a session's own bucket is 10 a minute) and the limiter is renewed
 	// now and then (the tenant's day budget of bulk-write is 200).
 	bulk := map[string]bool{}
+	// exports are the operations that take a place and are charged to an hourly budget of the tenant (analytics-export, 10 an hour,
+	// p5-analytics 8.1). The pipeline charges that budget before the request is checked, so the generator's many cases of one
+	// export route would meet its 429 and never the validation they are made to reach; the limiter is renewed every few of them.
+	exports := map[string]bool{}
 	ops, err := apispec.Parse(api.Tenant(), ratelimit.Tenant)
 	if err != nil {
 		t.Fatal(err)
@@ -54,12 +58,15 @@ func TestBoundaryFuzz(t *testing.T) {
 	for _, op := range ops {
 		// An operation that takes a place (the CSV export of the Activity Log, p5-analytics 8.2) is heavy by its pool: it resolves its session
 		// and takes its place before the request is checked, so it too is driven with a live session.
+		if op.Pool == apispec.PoolPlace && op.Rate != ratelimit.BulkWrite {
+			exports[op.ID] = true
+		}
 		if op.MaxBody > httpx.BulkThreshold || op.Rate == ratelimit.BulkWrite || op.Pool == apispec.PoolPlace {
 			bulk[op.ID] = true
 		}
 	}
 	live := f.makeSession(f.env.A.Tenant, f.env.A.User).jar[session.CookieSession]
-	bulkCases := 0
+	bulkCases, exportCases := 0, 0
 	baselines, refused := 0, 0
 	for i, c := range cases {
 		cookie := boundary.TenantCookie(f.keys, f.ck.now().Add(time.Hour))
@@ -67,6 +74,13 @@ func TestBoundaryFuzz(t *testing.T) {
 			bulkCases++
 			if bulkCases%8 == 0 {
 				f.ck.add(time.Minute)
+			}
+			if exports[c.Op] {
+				// Nine at most between two renewals: the budget is ten an hour and a refused case still counts.
+				exportCases++
+				if exportCases%9 == 1 {
+					f.setLimiter(ratelimit.New(ratelimit.Config{Service: ratelimit.Tenant, LocalOnly: true, Now: f.ck.now}))
+				}
 			}
 			if bulkCases%150 == 0 {
 				f.setLimiter(ratelimit.New(ratelimit.Config{Service: ratelimit.Tenant, LocalOnly: true, Now: f.ck.now}))
