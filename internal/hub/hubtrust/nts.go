@@ -122,7 +122,7 @@ func (n *NTS) ensure(ctx context.Context) (bool, error) {
 	if !keptGroup && n.Log != nil {
 		// Said at the write, before the restart the operator is asked for: afterwards chrony may not read the key and NTS-KE
 		// is down for every node. No path, no key, no group id in the text.
-		n.Log.Warn("the renewed NTS key could not keep the group of the old one; give chrony a default ACL on the NTS directory (deploy/chrony/panel.conf) or it may not read the key after its restart")
+		n.Log.Warn("the renewed NTS key could not keep the group of the old one; the NTS directory must be setgid with the group chrony reads by, mode 2750 (deploy/chrony/panel.conf), or chrony may not read the key after its restart")
 	}
 	if _, err := writeAtomic(n.chown(), filepath.Join(n.Dir, NTSCertFile), chain, 0o644); err != nil {
 		// The key is new and the certificate old: usable() sees the mismatch, the next pass writes both again, and the debt
@@ -240,8 +240,9 @@ func writeAtomic(chown func(string, int, int) error, path string, data []byte, m
 	name := tmp.Name()
 	_, werr := tmp.Write(data)
 	cerr := tmp.Close()
-	// A file renamed over another is a new inode, and the operator's grant for chrony (a group, or an ACL entry) sat on the old
-	// one. Keep the group where the process may; an ACL needs the directory's default ACL (deploy/chrony/panel.conf says so).
+	// A file renamed over another is a new inode, and the operator's grant for chrony (a group) sat on the old
+	// one. Keep the group where the process may; what survives for certain is the setgid bit of the directory, which gives every new file its
+	// group (deploy/chrony/panel.conf says so).
 	keptGroup = keepGroup(chown, path, name)
 	if err := errors.Join(werr, cerr, os.Chmod(name, mode)); err != nil {
 		_ = os.Remove(name)

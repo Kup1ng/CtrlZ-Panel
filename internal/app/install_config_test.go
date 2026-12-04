@@ -25,12 +25,12 @@ func TestAdminInstallConfig(t *testing.T) {
 	if err != nil || c.Install.Enabled() {
 		t.Fatalf("an admin with no hub host: %v enabled %v", err, c.Install.Enabled())
 	}
-	all := map[string]string{"CTRLZ_HUB_HOST": "hub.example.net", "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/var/lib/ctrlz/bundles"}
+	all := map[string]string{"CTRLZ_HUB_HOST": "hub.example.net", "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust"}
 	c, err = app.LoadConfig(app.RoleAdmin, env(with(all)))
 	if err != nil || !c.Install.Enabled() || c.Install.Host != "hub.example.net" || c.Install.PublicDir != "/var/lib/ctrlz/hub_public" {
 		t.Fatalf("an admin with the install variables: %v %+v", err, c.Install)
 	}
-	for _, drop := range []string{"CTRLZ_HUB_HOST", "CTRLZ_HUB_PUBLIC_DIR", "CTRLZ_BUNDLES_DIR"} {
+	for _, drop := range []string{"CTRLZ_HUB_HOST", "CTRLZ_HUB_PUBLIC_DIR", "CTRLZ_BUNDLES_DIR", "CTRLZ_TRUST_DIR"} {
 		m := with(all)
 		delete(m, drop)
 		if _, err := app.LoadConfig(app.RoleAdmin, env(m)); err == nil || !strings.Contains(err.Error(), drop) {

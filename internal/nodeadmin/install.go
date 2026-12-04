@@ -40,8 +40,10 @@ const (
 type InstallConfig struct {
 	// HubHost is CTRLZ_HUB_HOST, comma separated; the first entry is the host the command names.
 	HubHost string
-	// Public holds hub_tls.spki, Bundles holds root.json and node/<version>/manifest.json.
-	Public, Bundles fs.FS
+	// Public holds hub_tls.spki. Bundles holds node/<version>/manifest.json and is a directory the worker writes (production passes an
+	// internal/bundleroot tree). Trust holds root.json and is a directory no container writes: the root is what the command tells a new node
+	// to trust, so a compromised worker must not be able to choose it (p6-ops 3.3).
+	Public, Bundles, Trust fs.FS
 	// DenyRootKeys are key ids (hex) a production root must not hold (the lab test root's).
 	DenyRootKeys []string
 }
@@ -65,7 +67,7 @@ func NewInstaller(cfg InstallConfig) (*Installer, error) {
 			return nil, errors.New("nodeadmin: the hub host has a character the install script refuses")
 		}
 	}
-	if cfg.Public == nil || cfg.Bundles == nil {
+	if cfg.Public == nil || cfg.Bundles == nil || cfg.Trust == nil {
 		return nil, errors.New("nodeadmin: the install files are not mounted")
 	}
 	if strings.Contains(first, ":") { // an IPv6 literal is written in brackets in a URL and for --hub
@@ -146,7 +148,7 @@ func (i *Installer) pin() (string, error) {
 }
 
 func (i *Installer) root() ([]byte, *signv1.Root, error) {
-	b, err := readCapped(i.cfg.Bundles, "root.json")
+	b, err := readCapped(i.cfg.Trust, "root.json")
 	if err != nil {
 		return nil, nil, err
 	}

@@ -82,7 +82,7 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_ADMIN_HOST": "${CTRLZ_ADMIN_HOST:-admin.localhost}", "CTRLZ_ARGON2_BUDGET_MIB": "${CTRLZ_ADMIN_ARGON2_BUDGET_MIB:-64}",
 		"CTRLZ_ARGON2_CONCURRENCY": "1", "CTRLZ_DB_MAX_CONNS": "${CTRLZ_ADMIN_DB_MAX_CONNS:-5}", "CTRLZ_DB_PASSWORD_FILE": composeEnvFile,
 		"CTRLZ_LISTEN": ":8081", "CTRLZ_PANEL_HOST": "${CTRLZ_PANEL_HOST:-panel.localhost}", "CTRLZ_TRUSTED_PROXY": "10.213.78.200",
-		"CTRLZ_HUB_HOST": "${CTRLZ_HUB_HOST:-localhost}", "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles",
+		"CTRLZ_HUB_HOST": "${CTRLZ_HUB_HOST:-localhost}", "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust",
 		"CTRLZ_WILDCARD_INTAKE_PUB_FILE": composeEnvFile, "CTRLZ_WEB_INTAKE_PUB_FILE": composeEnvFile,
 		"CTRLZ_VALKEY_ADDR": "valkey-admin:6379", "CTRLZ_VALKEY_PASSWORD_FILE": composeEnvFile, "CTRLZ_VALKEY_USER": "admin",
 		"GOMEMLIMIT": "${GOMEMLIMIT_ADMIN:-96MiB}",
@@ -94,14 +94,14 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_CH_USER": "ctrlz_janitor", "CTRLZ_CH_PASSWORD_FILE": composeEnvFile,
 		// The optional release mirror of the update classes (p6-ops 6.1): empty, or an HTTPS base that the worker parses strictly; no credential.
 		"CTRLZ_RELEASE_MIRROR": "${CTRLZ_RELEASE_MIRROR:-}",
-		"GOMEMLIMIT":           "${GOMEMLIMIT_WORKER:-200MiB}",
+		"GOMEMLIMIT":           "${GOMEMLIMIT_WORKER:-560MiB}",
 	},
 	"hub": {
 		"CTRLZ_DB_MAX_CONNS": "${CTRLZ_HUB_DB_MAX_CONNS:-16}", "CTRLZ_DB_PASSWORD_FILE": composeEnvFile,
 		"CTRLZ_LISTEN":   "127.0.0.1:7443",
 		"CTRLZ_HUB_HOST": "${CTRLZ_HUB_HOST:-localhost}", "CTRLZ_HUB_LISTEN": ":9443",
 		"CTRLZ_NODE_CA_KEY_FILE": composeEnvFile, "CTRLZ_NODE_CA_PEM_FILE": composeEnvFile, "CTRLZ_HUB_TLS_KEY_FILE": composeEnvFile,
-		"CTRLZ_ZONE_CA_KEY_FILE": composeEnvFile, "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles",
+		"CTRLZ_ZONE_CA_KEY_FILE": composeEnvFile, "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust",
 		"CTRLZ_POLICY_KEY_FILE": composeEnvFile, "CTRLZ_HUB_ARTIFACTS_DIR": "/var/lib/ctrlz/artifacts",
 		"CTRLZ_WILDCARD_INTAKE_KEY_FILE": composeEnvFile, "CTRLZ_BLOCK_ROOT_KEY_FILE": composeEnvFile, "CTRLZ_HUB_NTS_DIR": "/var/lib/ctrlz/nts",
 		// The analytics ingest (P5 5): the volume of the write-ahead logs, the two spool keys and the ClickHouse user of the writer.

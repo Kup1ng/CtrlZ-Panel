@@ -39,7 +39,7 @@ import (
 //     userns_mode, extra_hosts, cgroup_parent, group_add, include, extends, configs, a key not
 //     yet invented) fails, whatever its value.
 //  3. The keys that widen what a container may do take their values from closed tables, exactly: security_opt
-//     (no-new-privileges, and the seccomp profile of p6-ops 9.5 on every service with a network of its own), cap_drop (ALL, and every service has it), sysctls (net.mptcp.enabled "0", and every service with a network of its
+//     (no-new-privileges, and the seccomp profile of p6-ops 9.5 on every service), cap_drop (ALL, and every service has it), sysctls (net.mptcp.enabled "0", and every service with a network of its
 //     own has it: the container's namespace starts with MPTCP on, p6-ops 9.5), read_only (true), cap_add, network_mode, user, tmpfs, build, ports, ulimits,
 //     shm_size, profiles and volumes (the entries of each service). A service that is not in a table may have
 //     none of that key.
@@ -481,14 +481,12 @@ func composeKeyProblemsWith(text string, tb composeTables) []string {
 				out = append(out, fmt.Sprintf("%s has the key %s, which is not on the list of service keys", name, key))
 			}
 		}
-		// security_opt: no-new-privileges, and on every service with a namespace of its own the seccomp profile of p6-ops 9.5. The profile is the one
-		// file next to the Compose file (Compose reads it itself), never another path and never unconfined. caddy-init opens no socket and has none.
+		// security_opt: no-new-privileges and the seccomp profile of p6-ops 9.5 on every service, network_mode or not: network_mode none still
+		// gives a container a loopback of its own, and seccomp applies to each process. The profile is the one file next to the Compose file
+		// (Compose reads it itself), never another path and never unconfined (O2b-r1-6).
 		wantOpt := []string{"no-new-privileges:true", composeSeccompOpt}
-		if _, hasMode := s["network_mode"]; hasMode {
-			wantOpt = wantOpt[:1]
-		}
 		if got, plain := composeStrings(s["security_opt"]); !plain || !composeSameStrings(got, wantOpt) {
-			out = append(out, fmt.Sprintf("%s has security_opt %v, want exactly %v (the seccomp profile is p6-ops 9.5's, and a service with no namespace of its own has none)", name, s["security_opt"], wantOpt))
+			out = append(out, fmt.Sprintf("%s has security_opt %v, want exactly %v (the seccomp profile is p6-ops 9.5's, on every service)", name, s["security_opt"], wantOpt))
 		}
 		// Every service drops every capability, with no exception (a service that forgot the key kept Docker's default set, NET_RAW included).
 		if got, plain := composeStrings(s["cap_drop"]); !plain || !composeSameStrings(got, []string{"ALL"}) {
@@ -831,7 +829,7 @@ func TestComposeKeysLintCanFail(t *testing.T) {
 		{"the hardened block without the profile", replace("  security_opt: [\"no-new-privileges:true\", \"seccomp=./seccomp.json\"]\n  cap_drop", "  security_opt: [\"no-new-privileges:true\"]\n  cap_drop"), "want exactly"},
 		{"postgres without the profile", dropSeccompBefore("image: postgres:"), "postgres has security_opt"},
 		{"clickhouse without the profile", dropSeccompBefore("image: clickhouse/"), "clickhouse has security_opt"},
-		{"a profile on the service that has no namespace of its own", replace("    security_opt: [\"no-new-privileges:true\"]\n    cap_drop: [\"ALL\"]\n    cap_add: [\"CHOWN\"]", "    security_opt: [\"no-new-privileges:true\", \"seccomp=./seccomp.json\"]\n    cap_drop: [\"ALL\"]\n    cap_add: [\"CHOWN\"]"), "caddy-init has security_opt"},
+		{"caddy-init without the profile", replace("    security_opt: [\"no-new-privileges:true\", \"seccomp=./seccomp.json\"]\n    cap_drop: [\"ALL\"]\n    cap_add: [\"CHOWN\"]", "    security_opt: [\"no-new-privileges:true\"]\n    cap_drop: [\"ALL\"]\n    cap_add: [\"CHOWN\"]"), "caddy-init has security_opt"},
 		{"seccomp unconfined on the api", plant("api", "    security_opt: [\"no-new-privileges:true\", \"seccomp:unconfined\"]\n"), "want exactly"},
 		{"no security_opt entry that matters", plant("api", "    security_opt: [\"label:disable\"]\n"), "want exactly"},
 		{"a capability left in", plant("api", "    cap_drop: [NET_RAW]\n"), "want [ALL]"},

@@ -34,9 +34,12 @@ const (
 	optOptionsBit = 2
 )
 
-// ioUringCalls are the three io_uring syscalls. SOCKET_URING_OP_SETSOCKOPT of io_uring on a 6.8 kernel (Ubuntu 24.04) sets a socket option
-// with no seccomp check, so none may be allowed. moby's profile already leaves them out; Transform only checks that it still does.
-var ioUringCalls = []string{"io_uring_setup", "io_uring_enter", "io_uring_register"}
+// ioUringCalls returns the three io_uring syscalls. SOCKET_URING_OP_SETSOCKOPT of io_uring on a 6.8 kernel (Ubuntu 24.04) sets a socket option
+// with no seccomp check, so none may be allowed. moby's profile already leaves them out; Transform only checks that it still does. A function
+// and not a package variable: the repository holds no package-level mutable state (internal/lint TestNoPackageLevelMutableState).
+func ioUringCalls() []string {
+	return []string{"io_uring_setup", "io_uring_enter", "io_uring_register"}
+}
 
 // Transform makes the three changes of p6-ops 9.5 to p, which must be a fresh moby default profile (it is changed in place), and fails when
 // one of them cannot be made: a profile that no longer has the shape this generator knows is a reason to read the new moby default, not
@@ -99,7 +102,7 @@ func checkNoIOUring(p *seccomp.Seccomp) error {
 			continue
 		}
 		for _, n := range append([]string{s.Name}, s.Names...) {
-			for _, u := range ioUringCalls {
+			for _, u := range ioUringCalls() {
 				if n == u {
 					return fmt.Errorf("seccompgen: the base profile allows %s, which sets a socket option past seccomp", u)
 				}

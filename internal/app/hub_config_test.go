@@ -26,7 +26,7 @@ func hubEnv(t *testing.T, extra map[string]string) map[string]string {
 		"CTRLZ_HUB_HOST":         "hub.example.net,203.0.113.9",
 		"CTRLZ_NODE_CA_KEY_FILE": write("ca.key", "NODE-CA-KEY-CANARY"), "CTRLZ_NODE_CA_PEM_FILE": write("ca.pem", "pem"),
 		"CTRLZ_HUB_TLS_KEY_FILE": write("tls.key", "HUB-TLS-KEY-CANARY"), "CTRLZ_ZONE_CA_KEY_FILE": write("zone.key", "ZONE-KEY-CANARY"),
-		"CTRLZ_HUB_PUBLIC_DIR": dir, "CTRLZ_BUNDLES_DIR": dir,
+		"CTRLZ_HUB_PUBLIC_DIR": dir, "CTRLZ_BUNDLES_DIR": dir, "CTRLZ_TRUST_DIR": dir,
 		"CTRLZ_POLICY_KEY_FILE": write("policy.key", "POLICY-KEY-CANARY"), "CTRLZ_HUB_ARTIFACTS_DIR": dir,
 		"CTRLZ_WILDCARD_INTAKE_KEY_FILE": write("wildcard.key", "WILDCARD-KEY-CANARY"),
 	}
@@ -68,6 +68,7 @@ func TestHubNodePortConfigRefusals(t *testing.T) {
 	}{
 		"a missing key variable":        {app.RoleHub, nil, "CTRLZ_ZONE_CA_KEY_FILE", "CTRLZ_ZONE_CA_KEY_FILE"},
 		"a missing directory variable":  {app.RoleHub, nil, "CTRLZ_BUNDLES_DIR", "CTRLZ_BUNDLES_DIR"},
+		"a missing trust directory":     {app.RoleHub, nil, "CTRLZ_TRUST_DIR", "CTRLZ_TRUST_DIR"},
 		"a missing policy key":          {app.RoleHub, nil, "CTRLZ_POLICY_KEY_FILE", "CTRLZ_POLICY_KEY_FILE"},
 		"a missing artifacts directory": {app.RoleHub, nil, "CTRLZ_HUB_ARTIFACTS_DIR", "CTRLZ_HUB_ARTIFACTS_DIR"},
 		"no wildcard intake key":        {app.RoleHub, nil, "CTRLZ_WILDCARD_INTAKE_KEY_FILE", "CTRLZ_WILDCARD_INTAKE_KEY_FILE"},
@@ -96,7 +97,7 @@ func TestHubNodePortConfigRefusals(t *testing.T) {
 	if _, err := app.LoadConfig(app.RoleAdmin, env(am)); err == nil || !strings.Contains(err.Error(), "CTRLZ_HUB_PUBLIC_DIR") {
 		t.Errorf("the admin with the host alone: %v", err)
 	}
-	am["CTRLZ_HUB_PUBLIC_DIR"], am["CTRLZ_BUNDLES_DIR"] = hubEnv(t, nil)["CTRLZ_HUB_PUBLIC_DIR"], hubEnv(t, nil)["CTRLZ_BUNDLES_DIR"]
+	am["CTRLZ_HUB_PUBLIC_DIR"], am["CTRLZ_BUNDLES_DIR"], am["CTRLZ_TRUST_DIR"] = hubEnv(t, nil)["CTRLZ_HUB_PUBLIC_DIR"], hubEnv(t, nil)["CTRLZ_BUNDLES_DIR"], hubEnv(t, nil)["CTRLZ_TRUST_DIR"]
 	if ac, err := app.LoadConfig(app.RoleAdmin, env(am)); err != nil || ac.Install.Host != "hub.example.net" {
 		t.Errorf("the admin with the install variables: %v, host %q", err, ac.Install.Host)
 	}
@@ -106,7 +107,7 @@ func TestHubNodePortConfigRefusals(t *testing.T) {
 	if _, err := app.LoadConfig(app.RoleHub, env(m)); err == nil || !strings.Contains(err.Error(), "CTRLZ_HUB_HOST") {
 		t.Errorf("file variables without a host: %v", err)
 	}
-	for _, k := range []string{"CTRLZ_HUB_LISTEN", "CTRLZ_NODE_CA_KEY_FILE", "CTRLZ_NODE_CA_PEM_FILE", "CTRLZ_HUB_TLS_KEY_FILE", "CTRLZ_ZONE_CA_KEY_FILE", "CTRLZ_HUB_PUBLIC_DIR", "CTRLZ_BUNDLES_DIR", "CTRLZ_POLICY_KEY_FILE", "CTRLZ_HUB_ARTIFACTS_DIR", "CTRLZ_WILDCARD_INTAKE_KEY_FILE"} {
+	for _, k := range []string{"CTRLZ_HUB_LISTEN", "CTRLZ_NODE_CA_KEY_FILE", "CTRLZ_NODE_CA_PEM_FILE", "CTRLZ_HUB_TLS_KEY_FILE", "CTRLZ_ZONE_CA_KEY_FILE", "CTRLZ_HUB_PUBLIC_DIR", "CTRLZ_BUNDLES_DIR", "CTRLZ_TRUST_DIR", "CTRLZ_POLICY_KEY_FILE", "CTRLZ_HUB_ARTIFACTS_DIR", "CTRLZ_WILDCARD_INTAKE_KEY_FILE"} {
 		delete(m, k)
 	}
 	c, err := app.LoadConfig(app.RoleHub, env(m))

@@ -88,7 +88,7 @@ func TestOpenBundleFileServesTheVerifiedManifest(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
 	raw := writeBundle(t, dir, now)
-	h := New(Config{BundlesDir: dir, Now: func() time.Time { return now }})
+	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
 
 	f, size, err := h.OpenBundleFile(1, "manifest.json")
 	if err != nil {
@@ -126,7 +126,7 @@ func TestOpenBundleFileRefusesAManifestThatDoesNotVerify(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "node", "1", "manifest.json"), []byte(`{"payloadType":"x"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h := New(Config{BundlesDir: dir, Now: func() time.Time { return now }})
+	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
 	if _, _, err := h.OpenBundleFile(1, "manifest.json"); !errors.Is(err, ErrNoFile) {
 		t.Fatalf("an unverified manifest was served: %v", err)
 	}

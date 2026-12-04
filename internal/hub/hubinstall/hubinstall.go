@@ -7,7 +7,8 @@
 // enrolment token (an `Authorization: Bearer` header, which the install script reads from a 0600 file
 // and never puts in an argument). Neither class takes a path from the client: a file is found by exact
 // lookup of the client's string in the index of its bundle's verified manifest, after manifest.CheckPath,
-// and opened under an os.Root on that bundle's directory, so no client string is joined to a path.
+// and opened through one os.Root on the bundles directory (internal/bundleroot: the worker writes that directory, so no link leaves it and
+// a FIFO cannot hang a read), so no client string is joined to a path. root.json is read from the trust directory, never from there.
 //
 // What the hub does not do here: it does not hash a file it serves. The node verifies every file against
 // the manifest it checked against the root it was given, and the hub is not trusted past the pin.
@@ -22,7 +23,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +34,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hublimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubnet"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtoken"
@@ -74,12 +75,16 @@ type TokenChecker interface {
 
 // Config builds a Handler.
 type Config struct {
-	// BundlesDir holds root.json and <kind>/<version>/ directories (deploy/bundles).
+	// BundlesDir holds the <kind>/<version>/ directories (/srv/ctrlz/bundles). The worker writes it, so it is read through one os.Root and
+	// never holds the root (p6-ops 3.3, 6.2 item 8).
 	BundlesDir string
-	NodeCAPEM  []byte
-	Tokens     TokenChecker
-	Now        func() time.Time
-	Log        *slog.Logger
+	// TrustDir holds root.json (/etc/ctrlz/trust, root-owned and mounted read-only). The root is the trust anchor of every new node, so it
+	// comes only from a directory no container writes: from the bundles directory a compromised worker could name the root a node pins.
+	TrustDir  string
+	NodeCAPEM []byte
+	Tokens    TokenChecker
+	Now       func() time.Time
+	Log       *slog.Logger
 	// DenyRootKeys are key ids (hex) a production root must not hold: the lab test root's.
 	DenyRootKeys []string
 }
@@ -93,6 +98,9 @@ type Handler struct {
 	staticOpen *hublimit.Slots
 	staticSrc  *hublimit.Counts
 	bytes      *hublimit.Keyed
+	// bundleTree and trustTree read the two directories above; neither holds a descriptor (see internal/bundleroot).
+	bundleTree *bundleroot.Tree
+	trustTree  *bundleroot.Tree
 	mu         sync.Mutex
 	rootAt     stamp
 	root       *signv1.Root
@@ -119,6 +127,8 @@ func New(cfg Config) *Handler {
 	}
 	return &Handler{
 		cfg:        cfg,
+		bundleTree: bundleroot.New(cfg.BundlesDir),
+		trustTree:  bundleroot.New(cfg.TrustDir),
 		static:     hublimit.NewKeyed(StaticPerMinute/60.0, StaticPerMinute, cfg.Now),
 		tokened:    hublimit.NewKeyed(TokenPerMinute/60.0, TokenPerMinute, cfg.Now),
 		slots:      hublimit.NewSlots(BundleConcurrency),
@@ -196,12 +206,16 @@ func tooMany(w http.ResponseWriter) {
 // loadRoot reads root.json, which is a protojson Root, and keeps it for cacheTTL.
 func (h *Handler) loadRoot() (*signv1.Root, []byte, error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	now := h.cfg.Now()
 	if h.root != nil && now.Sub(h.rootAt.t) < cacheTTL {
-		return h.root, h.rootJSON, nil
+		root, b := h.root, h.rootJSON
+		h.mu.Unlock()
+		return root, b, nil
 	}
-	b, err := readCapped(filepath.Join(h.cfg.BundlesDir, "root.json"), maxRoot)
+	h.mu.Unlock()
+	// No file I/O under the mutex: a read that stalls must not queue every request behind it. Two requests that miss the cache together
+	// both read the file and the later store wins, which is harmless.
+	b, err := h.trustTree.ReadFile("root.json", maxRoot)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -212,7 +226,9 @@ func (h *Handler) loadRoot() (*signv1.Root, []byte, error) {
 	if err := checkRootKeys(root, h.cfg.DenyRootKeys); err != nil {
 		return nil, nil, err
 	}
+	h.mu.Lock()
 	h.root, h.rootJSON, h.rootAt = root, b, stamp{now}
+	h.mu.Unlock()
 	return root, b, nil
 }
 
@@ -229,24 +245,9 @@ func checkRootKeys(root *signv1.Root, deny []string) error {
 	return nil
 }
 
-func readCapped(p string, limit int64) ([]byte, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > limit {
-		return nil, errors.New("hubinstall: file over its limit")
-	}
-	return b, nil
-}
-
-func (h *Handler) nodeDir(version uint64) string {
-	return filepath.Join(h.cfg.BundlesDir, "node", strconv.FormatUint(version, 10))
+// nodeFile is the path of a file of node bundle version under the bundles directory, for the tree to open.
+func nodeFile(version uint64, rel string) string {
+	return "node/" + strconv.FormatUint(version, 10) + "/" + rel
 }
 
 // bundle loads and verifies the manifest of node bundle version: its signature against the root's
@@ -263,7 +264,7 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := readCapped(filepath.Join(h.nodeDir(version), "manifest.json"), maxEnvelope)
+	raw, err := h.bundleTree.ReadFile(nodeFile(version, "manifest.json"), maxEnvelope)
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +301,7 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 
 // newest is the highest version directory under bundles/node whose manifest verifies.
 func (h *Handler) newest() (uint64, *cachedBundle, error) {
-	ents, err := os.ReadDir(filepath.Join(h.cfg.BundlesDir, "node"))
+	ents, err := h.bundleTree.ReadDir("node")
 	if err != nil {
 		return 0, nil, err
 	}
@@ -360,10 +361,9 @@ type lacking string
 const (
 	lackRoot   lacking = "root"
 	lackBundle lacking = "bundle"
-	lackDir    lacking = "dir"
 )
 
-func (l lacking) Valid() bool { return l == lackRoot || l == lackBundle || l == lackDir }
+func (l lacking) Valid() bool { return l == lackRoot || l == lackBundle }
 
 func (h *Handler) fail(w http.ResponseWriter, what lacking) {
 	// The cause is a configuration of the operator (no release yet, a manifest that does not verify). It
@@ -400,21 +400,14 @@ func (h *Handler) sendFile(w http.ResponseWriter, r *http.Request, ver uint64, c
 		notFound(w)
 		return
 	}
-	root, err := os.OpenRoot(h.nodeDir(ver))
-	if err != nil {
-		h.fail(w, lackDir)
-		return
-	}
-	defer root.Close()
-	f, err := root.OpenFile(rel, os.O_RDONLY, 0) // OpenFile, not Open: the keyring lint reads a selector called Open on a std type as a possible Ring.Open
+	f, st, err := h.bundleTree.OpenFile(nodeFile(ver, rel))
 	if err != nil {
 		notFound(w)
 		return
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || uint64(st.Size()) != size {
-		// A symlink, a directory or a file that is not the size the manifest says is not served.
+	if uint64(st.Size()) != size {
+		// A link, a directory, a FIFO (bundleroot refuses them) or a file that is not the size the manifest says is not served.
 		notFound(w)
 		return
 	}
@@ -595,12 +588,7 @@ func (h *Handler) OpenBundleFile(version uint64, rel string) (*os.File, int64, e
 	if !found {
 		return nil, 0, ErrNoFile
 	}
-	root, err := os.OpenRoot(h.nodeDir(version))
-	if err != nil {
-		return nil, 0, ErrNoFile
-	}
-	defer root.Close()
-	f, err := root.OpenFile(rel, os.O_RDONLY, 0)
+	f, _, err := h.bundleTree.OpenFile(nodeFile(version, rel))
 	if err != nil {
 		return nil, 0, ErrNoFile
 	}

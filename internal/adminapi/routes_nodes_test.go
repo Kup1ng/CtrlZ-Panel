@@ -113,7 +113,8 @@ func testInstaller(t *testing.T) *nodeadmin.Installer {
 	inst, err := nodeadmin.NewInstaller(nodeadmin.InstallConfig{
 		HubHost: "hub.example.test",
 		Public:  fstest.MapFS{"hub_tls.spki": {Data: []byte(base64.StdEncoding.EncodeToString(pin[:]) + "\n")}},
-		Bundles: fstest.MapFS{"root.json": {Data: rj}, "node/1/manifest.json": {Data: ej}},
+		Bundles: fstest.MapFS{"node/1/manifest.json": {Data: ej}},
+		Trust:   fstest.MapFS{"root.json": {Data: rj}},
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -43,6 +43,7 @@ internal/auth/token
 internal/auth/totp
 internal/blockroot
 internal/budget
+internal/bundleroot
 internal/cachex
 internal/caps
 internal/catalog/base

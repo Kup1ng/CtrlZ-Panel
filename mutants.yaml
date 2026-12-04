@@ -9462,9 +9462,9 @@ mutants:
     edits:
       - file: internal/lint/composekeys_test.go
         old: |-
-          if v, ok := s["security_opt"]; ok {
+          if got, plain := composeStrings(s["security_opt"]); !plain || !composeSameStrings(got, wantOpt) {
         new: |-
-          if v, ok := s["security_opt"]; ok && false {
+          if got, plain := composeStrings(s["security_opt"]); false && (!plain || !composeSameStrings(got, wantOpt)) {
     must_fail:
       - pkg: ./internal/lint
         tests: [TestComposeKeysLintCanFail]
@@ -9605,7 +9605,7 @@ mutants:
     edits:
       - file: internal/lint/composekeys_test.go
         old: |-
-          if (len(parts) < 3 || parts[len(parts)-1] != "ro") && composeWritableBinds[name] != v {
+          if (len(parts) < 3 || parts[len(parts)-1] != "ro") && !(listed && mayWrite && len(parts) == 2) {
         new: |-
           if false {
     must_fail:
@@ -9631,9 +9631,9 @@ mutants:
     edits:
       - file: internal/lint/composekeys_test.go
         old: |-
-          if strings.HasPrefix(src, "/") || strings.HasPrefix(src, "~") || strings.Contains(src, "$") ||
+          case strings.HasPrefix(src, "/"):
         new: |-
-          if strings.HasPrefix(src, "/nothing") ||
+          case strings.HasPrefix(src, "/nothing"):
     must_fail:
       - pkg: ./internal/lint
         tests: [TestComposeVolumeClausesHoldWhateverTheTableSays]
@@ -9657,9 +9657,9 @@ mutants:
     edits:
       - file: internal/lint/composekeys_test.go
         old: |-
-          (strings.HasPrefix(src, "../") && !strings.HasPrefix(src, "../../")) {
+          (strings.HasPrefix(src, "../") && !strings.HasPrefix(src, "../../")):
         new: |-
-          false {
+          false:
     must_fail:
       - pkg: ./internal/lint
         tests: [TestComposeVolumeClausesHoldWhateverTheTableSays]

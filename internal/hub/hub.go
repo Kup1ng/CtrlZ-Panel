@@ -141,8 +141,10 @@ type Deps struct {
 	PublicDir string
 	// NTSDir is the directory the panel host's chrony reads its NTS leaf from (/etc/chrony/ctrlz-nts on the panel host, p6-ops 3.3; 7.10); empty writes nothing. The host's start
 	// mark is read from nts-mark beside it (mounted read-only: root opens the mark, so the hub must not be able to write where it is).
-	NTSDir     string
-	BundlesDir string
+	NTSDir string
+	// BundlesDir is the signed bundles (<kind>/<version>/), a directory the worker writes. TrustDir is where root.json is read from, a directory no
+	// container writes (p6-ops 3.3): the root is what a new node is told to trust.
+	BundlesDir, TrustDir string
 	// DenyRootKeys are the key ids a production root must not hold; empty in lab builds and dev.
 	DenyRootKeys []string
 	// Next, when set, is the NodeHub server for every method but RenewCert and replaces the one Build makes (tests). Left nil,
@@ -270,7 +272,7 @@ func Build(ctx context.Context, d Deps) (*Hub, error) {
 	enrollSrv := grpc.NewServer(grpc.MaxRecvMsgSize(hubnet.EnrollBodyBytes), grpc.ChainUnaryInterceptor(hubnodes.RecoverUnary(d.Log), hubnodes.EnrollmentGuard()), grpc.ChainStreamInterceptor(hubnodes.RecoverStream(d.Log)))
 	enrollv1.RegisterEnrollmentServer(enrollSrv, &hubenroll.Service{Store: d.Stores.Enrollment, CA: ca, Now: d.Now})
 	install := hubinstall.New(hubinstall.Config{
-		BundlesDir: d.BundlesDir, NodeCAPEM: ca.PEM(), Tokens: d.Stores.Enrollment, Now: d.Now, Log: d.Log, DenyRootKeys: d.DenyRootKeys,
+		BundlesDir: d.BundlesDir, TrustDir: d.TrustDir, NodeCAPEM: ca.PEM(), Tokens: d.Stores.Enrollment, Now: d.Now, Log: d.Log, DenyRootKeys: d.DenyRootKeys,
 	})
 	next := d.Next
 	if next == nil {
