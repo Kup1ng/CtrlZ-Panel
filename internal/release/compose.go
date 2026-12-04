@@ -25,6 +25,9 @@ var (
 	pinnedRef  = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$`)
 	versionRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	varImageRe = regexp.MustCompile(`^\$\{[A-Z0-9_]+:-([^}]+)\}$`)
+	// ownRef is what a ${VAR:-default} image may default to: an image of this tree. Anything else behind a
+	// variable would skip the digest rule and the announcement of a third-party image.
+	ownRef = regexp.MustCompile(`^ctrlz/[a-z0-9._-]+:[A-Za-z0-9._-]+$`)
 )
 
 // ownImage is the one image of the five Go roles; a service that runs it gets CTRLZ_VERSION.
@@ -73,6 +76,9 @@ func ImagePlan(compose []byte) (*Plan, error) {
 		ref := strings.TrimSpace(s.Image)
 		source := ""
 		if m := varImageRe.FindStringSubmatch(ref); m != nil {
+			if !ownRef.MatchString(m[1]) {
+				return nil, fmt.Errorf("release: the image of %s is a variable whose default is not an image of this tree", svc)
+			}
 			ref = m[1]
 		} else if !pinnedRef.MatchString(ref) {
 			return nil, fmt.Errorf("release: the image of %s is neither pinned by digest nor an image of this tree", svc)
@@ -135,12 +141,19 @@ func RenderReleaseYML(p *Plan, version string) ([]byte, error) {
 }
 
 // CheckRelease is check S5: release.yml covers every service of the Compose file with a local tag of this
-// version, a policy of never and no build section, and images/ holds an archive that carries each tag, so no
-// reference of the release can be pulled and none is missing.
+// version, a policy of never and no build section, and images/ holds one archive for each image of the plan and
+// no other, so no reference of the release can be pulled, none is missing and none is extra.
 func CheckRelease(compose, releaseYML []byte, imagesDir string) error {
+	_, err := releaseArchives(compose, releaseYML, imagesDir)
+	return err
+}
+
+// releaseArchives is S5 and returns the file names of the archives that belong to the release, so a builder
+// copies those and nothing else that happens to lie in the directory (release-images.sh never cleans its output).
+func releaseArchives(compose, releaseYML []byte, imagesDir string) ([]string, error) {
 	plan, err := ImagePlan(compose)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var rel struct {
 		Services map[string]struct {
@@ -150,60 +163,84 @@ func CheckRelease(compose, releaseYML []byte, imagesDir string) error {
 		} `yaml:"services"`
 	}
 	if err := yaml.Unmarshal(releaseYML, &rel); err != nil {
-		return fmt.Errorf("release: release.yml: %w", err)
+		return nil, fmt.Errorf("release: release.yml: %w", err)
 	}
 	version := ""
 	for _, svc := range plan.serviceNm {
 		r, ok := rel.Services[svc]
 		if !ok {
-			return fmt.Errorf("release: release.yml has no entry for %s", svc)
+			return nil, fmt.Errorf("release: release.yml has no entry for %s", svc)
 		}
 		name, tag, ok := strings.Cut(r.Image, ":")
 		if !ok || name != plan.ImageOf[svc] || strings.ContainsAny(r.Image, "@") || !versionRe.MatchString(tag) {
-			return fmt.Errorf("release: the image of %s is not a local tag of %s", svc, plan.ImageOf[svc])
+			return nil, fmt.Errorf("release: the image of %s is not a local tag of %s", svc, plan.ImageOf[svc])
 		}
 		if version == "" {
 			version = tag
 		} else if tag != version {
-			return fmt.Errorf("release: %s has the tag %s, the release is %s", svc, tag, version)
+			return nil, fmt.Errorf("release: %s has the tag %s, the release is %s", svc, tag, version)
 		}
 		if r.PullPolicy != "never" {
-			return fmt.Errorf("release: %s has a pull policy other than never", svc)
+			return nil, fmt.Errorf("release: %s has a pull policy other than never", svc)
 		}
 		if r.Build.Tag != "!reset" || r.Build.Kind != yaml.ScalarNode || r.Build.Value != "null" {
-			return fmt.Errorf("release: %s keeps a build section", svc)
+			return nil, fmt.Errorf("release: %s keeps a build section", svc)
 		}
 	}
 	if len(rel.Services) != len(plan.serviceNm) {
-		return errors.New("release: release.yml names a service the Compose file does not have")
+		return nil, errors.New("release: release.yml names a service the Compose file does not have")
 	}
-	have, err := archiveTags(imagesDir)
+	byFile, err := archiveTags(imagesDir)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	want := map[string]bool{}
+	for _, im := range plan.Images {
+		want[im.Tag(version)] = true
+	}
+	carried := map[string]string{}
+	var files []string
+	for name, tags := range byFile {
+		if len(tags) == 0 {
+			return nil, fmt.Errorf("release: images/%s carries no tag", name)
+		}
+		for t := range tags {
+			if !want[t] {
+				return nil, fmt.Errorf("release: images/%s carries %s, which the plan does not name", name, t)
+			}
+			if prev, dup := carried[t]; dup {
+				return nil, fmt.Errorf("release: images/%s and images/%s both carry %s", prev, name, t)
+			}
+			carried[t] = name
+		}
+		files = append(files, name)
 	}
 	for _, im := range plan.Images {
-		if !have[im.Tag(version)] {
-			return fmt.Errorf("release: images/ has no archive carrying %s", im.Tag(version))
+		if carried[im.Tag(version)] == "" {
+			return nil, fmt.Errorf("release: images/ has no archive carrying %s", im.Tag(version))
 		}
 	}
-	return nil
+	sort.Strings(files)
+	return files, nil
 }
 
-// archiveTags returns every tag that an image archive of the directory carries, read from its manifest.json
-// (the Docker save layout) and its index.json (the OCI layout a containerd image store writes). Only those two
-// small files are read; the layers are skipped.
-func archiveTags(dir string) (map[string]bool, error) {
+// archiveTags returns, for each image archive of the directory (top level only), the tags it carries, read
+// from its manifest.json (the Docker save layout) and its index.json (the OCI layout a containerd image store
+// writes). Only those two small files are read; the layers are skipped.
+func archiveTags(dir string) (map[string]map[string]bool, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*.tar"))
 	if err != nil {
 		return nil, err
 	}
-	have := map[string]bool{}
+	out := map[string]map[string]bool{}
 	for _, p := range files {
+		have := map[string]bool{}
 		if err := tagsOf(p, have); err != nil {
 			return nil, fmt.Errorf("release: %s: %w", filepath.Base(p), err)
 		}
+		out[filepath.Base(p)] = have
 	}
-	return have, nil
+	return out, nil
 }
 
 func tagsOf(path string, have map[string]bool) error {

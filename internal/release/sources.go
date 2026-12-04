@@ -66,7 +66,8 @@ type Source struct {
 	// JSON with a tag_name, as the GitHub releases API gives.
 	Version   string `yaml:"version"`
 	LatestURL string `yaml:"latest_url"`
-	// Feeds says which output the input goes into (a note for the reader of the file).
+	// Feeds says which output the input goes into. It is a note for the reader, except that FeedsPanelDebs
+	// marks a file of the panel's debs/, which build panel holds to the pin.
 	Feeds string `yaml:"feeds"`
 }
 

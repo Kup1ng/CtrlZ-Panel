@@ -41,6 +41,7 @@ func newPanelFixture(t *testing.T) *panelFixture {
 	for _, p := range RequiredDebs() {
 		makeDeb(t, filepath.Join(debs, p+"_1_amd64.deb"), p, "1", ".gz", map[string]string{"./x": "y"})
 	}
+	reg := pinDebs(t, debs)
 	bundles := t.TempDir()
 	for _, kind := range PanelKinds() {
 		dir := buildKind(t, kind, map[string]string{"f": "data of " + kind.String()})
@@ -72,7 +73,7 @@ func newPanelFixture(t *testing.T) *panelFixture {
 	}
 	return &panelFixture{k: k, o: PanelInputs{
 		Repo: repo, Units: units, HostTool: write("ctrlz-host", "elf"), Images: imagesFor(t, plan, "2026.12.1", ""),
-		Debs: debs, Bundles: bundles, Notices: write("THIRD_PARTY_NOTICES", "notices"),
+		Debs: debs, Sources: reg, Bundles: bundles, Notices: write("THIRD_PARTY_NOTICES", "notices"),
 		Info:     ReleaseInfo{Release: "2026.12.1", MinFrom: "2026.11.0", Code: "abc", Secrets: []string{"acme_key"}, KeyDomains: []string{}, MinFreeGiB: 10},
 		RootPath: k.rootPath, Out: filepath.Join(t.TempDir(), "panel"), Now: testNow.Unix(),
 	}}
@@ -202,6 +203,42 @@ func TestBuildPanelRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
+		"a docker package that is not the pinned file": func(t *testing.T, f *panelFixture) {
+			makeDeb(t, filepath.Join(f.o.Debs, "docker-ce_1_amd64.deb"), "docker-ce", "1", ".gz", map[string]string{"./x": "another build"})
+		},
+		"two versions of one package": func(t *testing.T, f *panelFixture) {
+			makeDeb(t, filepath.Join(f.o.Debs, "chrony_2_amd64.deb"), "chrony", "2", ".gz", map[string]string{"./x": "y"})
+		},
+		"a package for another architecture": func(t *testing.T, f *panelFixture) {
+			makeDebArch(t, filepath.Join(f.o.Debs, "chrony_1_amd64.deb"), "chrony", "1", "arm64", ".gz", map[string]string{"./x": "y"})
+		},
+		"a pinned input with no pin yet": func(t *testing.T, f *panelFixture) {
+			f.o.Sources.Inputs[0].SHA256, f.o.Sources.Inputs[0].Size = "", 0
+		},
+		"a docker package the registry does not pin": func(t *testing.T, f *panelFixture) {
+			f.o.Sources.Inputs = f.o.Sources.Inputs[1:]
+		},
+		"no registry": func(t *testing.T, f *panelFixture) { f.o.Sources = nil },
+		"an archive of an older release left in images/": func(t *testing.T, f *panelFixture) {
+			plan, _ := ImagePlan(realCompose(t))
+			old := imagesFor(t, plan, "2026.11.1", "")
+			b, err := os.ReadFile(filepath.Join(old, "ctrlz_postgres.tar"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(f.o.Images, "ctrlz_postgres_old.tar"), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a second archive of one image": func(t *testing.T, f *panelFixture) {
+			b, err := os.ReadFile(filepath.Join(f.o.Images, "ctrlz_postgres.tar"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(f.o.Images, "copy.tar"), b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
 		"no free space figure":   func(t *testing.T, f *panelFixture) { f.o.Info.MinFreeGiB = 0 },
 		"an unusable version":    func(t *testing.T, f *panelFixture) { f.o.Info.Release = "a b" },
 		"a root that is no root": func(t *testing.T, f *panelFixture) { f.o.RootPath = f.o.Notices },
@@ -220,5 +257,114 @@ func TestBuildPanelRefusals(t *testing.T) {
 				t.Error("a refused build left output")
 			}
 		})
+	}
+}
+
+// pinDebs writes a registry that pins the four Docker packages of dir the way sources.yaml would after a pin.
+func pinDebs(t *testing.T, dir string) *Sources {
+	t.Helper()
+	reg := &Sources{}
+	for i, pkg := range PinnedDebs() {
+		size, sum, err := hashFile(filepath.Join(dir, pkg+"_1_amd64.deb"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.Inputs = append(reg.Inputs, Source{
+			Name: fmt.Sprintf("pkg%d", i), Kind: KindFile, URL: "https://example.test/" + pkg, Licence: "Apache-2.0",
+			Announced: "2026-12-01", Size: size, SHA256: sum, Feeds: FeedsPanelDebs,
+		})
+	}
+	if err := reg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+// A release must never carry a file that the running stack or the maintainer's machine wrote into the working
+// tree: git ignores them, so no review of the commit would show them, and the owner signs a list of paths.
+func TestBuildPanelRefusesRuntimeStateAndSecrets(t *testing.T) {
+	planted := []string{
+		"deploy/chrony/nts/leaf.key", "deploy/chrony/nts/leaf.pem", "deploy/chrony/nts-mark/.chrony-started",
+		"deploy/bundles/node-1.ctrlz", "deploy/compose/.env", "deploy/compose/.env.production",
+		"deploy/compose/e2e-out/otp.txt", "deploy/compose/secrets/db_password", "content/en/tech/secrets/x",
+	}
+	for _, rel := range planted {
+		t.Run(rel, func(t *testing.T) {
+			f := newPanelFixture(t)
+			f.o.Repo = copyRepoParts(t, f.o.Repo)
+			full := filepath.Join(f.o.Repo, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte("PRIVATE"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := BuildPanel(f.o)
+			if err == nil || !strings.Contains(err.Error(), rel) || strings.Contains(err.Error(), "PRIVATE") {
+				t.Fatalf("err = %v", err)
+			}
+			if exists(f.o.Out) || exists(UnsignedPath(f.o.Out)) {
+				t.Error("a refused build left output")
+			}
+		})
+	}
+	// What git does track in those places is not state: the placeholders and the example file go in.
+	f := newPanelFixture(t)
+	f.o.Repo = copyRepoParts(t, f.o.Repo)
+	for _, rel := range []string{"deploy/chrony/nts/.gitignore", "deploy/bundles/README.md"} {
+		if _, err := os.Stat(filepath.Join(f.o.Repo, filepath.FromSlash(rel))); err != nil {
+			t.Fatalf("the repository no longer has %s: %v", rel, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(f.o.Repo, "deploy", "compose", ".env.example"), []byte("A=1"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildPanel(f.o); err != nil {
+		t.Fatalf("a clean tree with the tracked placeholders: %v", err)
+	}
+}
+
+// copyRepoParts copies the parts of the repository that build panel reads into a new directory, so a test can
+// plant a file in a tree of its own.
+func copyRepoParts(t *testing.T, repo string) string {
+	t.Helper()
+	dst := t.TempDir()
+	for _, d := range []string{"deploy", "migrations/postgres/bootstrap", "internal/ratelimit/lua", "content/fa/tech", "content/en/tech", "scripts"} {
+		src := filepath.Join(repo, filepath.FromSlash(d))
+		err := filepath.WalkDir(src, func(p string, e os.DirEntry, werr error) error {
+			if werr != nil || e.IsDir() {
+				return werr
+			}
+			rel, _ := filepath.Rel(repo, p)
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			out := filepath.Join(dst, rel)
+			if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(out, b, 0o644)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dst
+}
+
+// release.json has arrays where the maintainer's file left them out: a nil slice would be written as null.
+func TestBuildPanelWritesEmptyListsNotNull(t *testing.T) {
+	f := newPanelFixture(t)
+	f.o.Info.Secrets, f.o.Info.KeyDomains = nil, nil
+	if _, err := BuildPanel(f.o); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(f.o.Out, "release.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "null") || !strings.Contains(string(raw), "\"secrets\": []") || !strings.Contains(string(raw), "\"key_domains\": []") {
+		t.Errorf("release.json: %s", raw)
 	}
 }

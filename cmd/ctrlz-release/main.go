@@ -194,6 +194,11 @@ func buildDir(args []string, out io.Writer, now time.Time) error {
 	if !ok {
 		return fmt.Errorf("an unknown kind")
 	}
+	// These two have a builder that proves what it builds (the root zone, the Compose set); the generic one proves
+	// nothing, so it would sign an unproven zone or an unchecked tree.
+	if k == signv1.Kind_KIND_DNSROOT || k == signv1.Kind_KIND_PANEL {
+		return fmt.Errorf("a %s bundle is built by build %s, which checks it", *kind, *kind)
+	}
 	in, err := release.CollectDir(*from)
 	if err != nil {
 		return err
@@ -241,6 +246,7 @@ func buildPanel(args []string, out io.Writer, now time.Time) error {
 	fs := flags("build panel")
 	var o release.PanelInputs
 	info := fs.String("info", "", "")
+	sources := fs.String("sources", "", "")
 	fs.StringVar(&o.Repo, "repo", "", "")
 	fs.StringVar(&o.Units, "units", "", "")
 	fs.StringVar(&o.HostTool, "host-tool", "", "")
@@ -252,15 +258,18 @@ func buildPanel(args []string, out io.Writer, now time.Time) error {
 	fs.StringVar(&o.Out, "out", "", "")
 	fs.Uint64Var(&o.Highest, "highest", 0, "")
 	fs.Uint64Var(&o.MinVersion, "min-version", 0, "")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *info == "" || o.Repo == "" || o.Units == "" || o.HostTool == "" ||
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *info == "" || *sources == "" || o.Repo == "" || o.Units == "" || o.HostTool == "" ||
 		o.Images == "" || o.Debs == "" || o.Bundles == "" || o.Notices == "" || o.RootPath == "" || o.Out == "" {
-		return fmt.Errorf("usage: build panel --info F --repo DIR --units DIR --host-tool F --images DIR --debs DIR --bundles DIR --notices F --root F --out DIR")
+		return fmt.Errorf("usage: build panel --info F --sources F --repo DIR --units DIR --host-tool F --images DIR --debs DIR --bundles DIR --notices F --root F --out DIR")
 	}
 	ri, err := release.LoadReleaseInfo(*info)
 	if err != nil {
 		return err
 	}
 	o.Info = ri
+	if o.Sources, err = release.LoadSources(*sources); err != nil {
+		return err
+	}
 	o.Now = now.Unix()
 	m, err := release.BuildPanel(o)
 	if err != nil {

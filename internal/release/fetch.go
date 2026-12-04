@@ -77,16 +77,20 @@ func (f *Fetcher) Fetch(ctx context.Context, in Source) (string, error) {
 	} else if ok {
 		return dst, nil
 	}
-	_ = os.Remove(dst + ".part") // a part left by a killed run
-	size, sum, err := f.download(ctx, in, dst+".part", in.Size)
+	// The part file has a name of its own: two runs on one cache would otherwise share one, and the first to
+	// finish could rename the half-written file of the other into place.
+	part := dst + "." + randomHex() + ".part"
+	size, sum, err := f.download(ctx, in, part, in.Size)
 	if err != nil {
+		_ = os.Remove(part)
 		return "", err
 	}
 	if size != in.Size || sum != in.SHA256 {
-		_ = os.Remove(dst + ".part")
+		_ = os.Remove(part)
 		return "", fmt.Errorf("%w: %s", ErrHashMismatch, in.Name)
 	}
-	if err := os.Rename(dst+".part", dst); err != nil {
+	if err := os.Rename(part, dst); err != nil {
+		_ = os.Remove(part)
 		return "", err
 	}
 	return dst, nil

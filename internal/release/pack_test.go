@@ -234,3 +234,29 @@ func TestVersionAndExpiry(t *testing.T) {
 		}
 	}
 }
+
+// The owner may keep the unsigned manifest of a bundle whose directory is gone. A second build to the same name must
+// refuse, and must leave that file as it was.
+func TestBuildDirKeepsAnUnsignedManifestItDidNotWrite(t *testing.T) {
+	src := writeTree(t, map[string]string{"f": "x"})
+	in, err := CollectDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "bundle")
+	if err := os.WriteFile(UnsignedPath(out), []byte("the owner's file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := testNow.Unix()
+	_, err = BuildDir(out, Params{Kind: signv1.Kind_KIND_GEOIP, Version: 202612041200, MinVersion: 1,
+		CreatedAt: now, ExpiresAt: ExpiryFor(signv1.Kind_KIND_GEOIP, now)}, in)
+	if err == nil {
+		t.Fatal("built over an existing unsigned manifest")
+	}
+	if got, rerr := os.ReadFile(UnsignedPath(out)); rerr != nil || string(got) != "the owner's file" {
+		t.Errorf("the earlier manifest is %q, %v", got, rerr)
+	}
+	if exists(out) {
+		t.Error("a refused build made a directory")
+	}
+}

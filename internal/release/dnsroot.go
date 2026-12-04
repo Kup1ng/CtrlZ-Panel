@@ -49,12 +49,12 @@ func BuildDNSRoot(o DNSRootOptions) (*signv1.Manifest, *rootzone.Result, error) 
 	if err != nil {
 		return nil, nil, err
 	}
-	tag := o.RequireTag
-	if tag == 0 {
-		tag = RootKeyTag
-	}
-	if !rootzone.HasTag(anchors, tag) {
-		return nil, nil, fmt.Errorf("release: the anchors hold no key of tag %d", tag)
+	if o.RequireTag == 0 {
+		if !hasRootKSK(anchors) {
+			return nil, nil, fmt.Errorf("release: the anchors hold no DS of the root KSK (tag %d, with its published digest)", RootKeyTag)
+		}
+	} else if !rootzone.HasTag(anchors, o.RequireTag) {
+		return nil, nil, fmt.Errorf("release: the anchors hold no key of tag %d", o.RequireTag)
 	}
 	zone, err := readCapped(o.Zone, rootzone.MaxBytes)
 	if err != nil {

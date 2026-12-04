@@ -143,6 +143,38 @@ func TestCheckRelease(t *testing.T) {
 	if err := CheckRelease(c, good, imagesFor(t, p, "6", "")); err == nil {
 		t.Error("archives of another version accepted")
 	}
+	// An archive the plan does not name, or a second one for an image, is no part of the release.
+	extra := imagesFor(t, p, "7", "")
+	raw, err := os.ReadFile(filepath.Join(extra, "ctrlz_postgres.tar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(extra, "again.tar"), raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRelease(c, good, extra); err == nil {
+		t.Error("two archives of one image accepted")
+	}
+	stale := imagesFor(t, p, "7", "")
+	if err := os.WriteFile(filepath.Join(stale, "old.tar"), tarOf(t, map[string]string{"manifest.json": `[{"RepoTags":["ctrlz/postgres:6"]}]`}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRelease(c, good, stale); err == nil {
+		t.Error("an archive of an older tag accepted")
+	}
+}
+
+// An image written as a variable is one this tree builds, so its default must say so: a third-party image behind
+// a variable would skip the digest rule.
+func TestImagePlanRefusesAThirdPartyDefault(t *testing.T) {
+	for _, img := range []string{"${DB:-postgres:18}", "${DB:-docker.io/ctrlz/panel:1}", "${DB:-}", "${DB:-ctrlz/panel}"} {
+		if _, err := ImagePlan([]byte("services:\n  db:\n    image: " + img + "\n")); err == nil {
+			t.Errorf("%q accepted", img)
+		}
+	}
+	if _, err := ImagePlan([]byte("services:\n  db:\n    image: ${DB:-ctrlz/panel:dev}\n")); err != nil {
+		t.Errorf("an image of this tree: %v", err)
+	}
 }
 
 func TestImagePlanRefusesAFloatingImage(t *testing.T) {
@@ -165,7 +197,7 @@ func TestArchiveTagsReadsTheOCILayout(t *testing.T) {
 		t.Fatal(err)
 	}
 	have, err := archiveTags(dir)
-	if err != nil || !have["ctrlz/panel:9"] {
+	if err != nil || !have["a.tar"]["ctrlz/panel:9"] {
 		t.Errorf("%v %v", have, err)
 	}
 }

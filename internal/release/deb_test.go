@@ -76,7 +76,12 @@ func tarOf(t *testing.T, files map[string]string) []byte {
 // makeDeb writes a .deb with the control fields and data files, both tars compressed as ext.
 func makeDeb(t *testing.T, path, pkg, ver, ext string, data map[string]string) {
 	t.Helper()
-	control := fmt.Sprintf("Package: %s\nVersion: %s\nArchitecture: amd64\nDescription: x\n long line\n", pkg, ver)
+	makeDebArch(t, path, pkg, ver, "amd64", ext, data)
+}
+
+func makeDebArch(t *testing.T, path, pkg, ver, arch, ext string, data map[string]string) {
+	t.Helper()
+	control := fmt.Sprintf("Package: %s\nVersion: %s\nArchitecture: %s\nDescription: x\n long line\n", pkg, ver, arch)
 	var b bytes.Buffer
 	b.WriteString(arMagic)
 	member := func(name string, body []byte) {
@@ -230,5 +235,19 @@ func TestPackChecksThePackages(t *testing.T) {
 	}
 	if _, err := Pack(packOpts(k, build(ds20326))); err == nil {
 		t.Error("a node bundle with a stale root key packed")
+	}
+}
+
+// A key tag is 16 bits and names no key: a DS of tag 38696 whose digest is another key's is not the root KSK.
+func TestRootDataNeedsTheRootKSKDigestNotJustTheTag(t *testing.T) {
+	forged := strings.Replace(ds38696, "683D2D0A", "683D2D0B", 1)
+	p := filepath.Join(t.TempDir(), "d.deb")
+	makeDeb(t, p, "dns-root-data", "2024071801", ".gz", map[string]string{"./usr/share/dns/root.ds": forged})
+	if err := CheckRootData(p); err == nil {
+		t.Fatal("a forged DS of the right tag passed")
+	}
+	makeDeb(t, p, "dns-root-data", "2024071801", ".gz", map[string]string{"./usr/share/dns/root.ds": ds38696})
+	if err := CheckRootData(p); err != nil {
+		t.Fatalf("the real DS: %v", err)
 	}
 }

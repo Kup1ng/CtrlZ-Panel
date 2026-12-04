@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,21 @@ func unboundPackages() []string { return []string{"unbound", "libunbound8", "dns
 // RootKeyTag is the key tag of the root KSK that signs since 2026-10-11 (p6-ops finding 5): a dns-root-data
 // without it does not validate the root, so no bundle that carries one ships.
 const RootKeyTag = 38696
+
+// rootKSKDigest is the SHA-256 DS digest of that key, as IANA publishes it (algorithm 8, digest type 2). The tag
+// alone is 16 bits and names no key: a package whose root.ds carries a DS of this tag for another key would
+// pass a tag test and validate a zone signed by someone else.
+const rootKSKDigest = "683d2d0acb8c9b712a1948b27f741219298d0a450d612c483af444a4c0fb2b16"
+
+// hasRootKSK says whether the anchors hold the DS of the current root KSK itself (tag and digest).
+func hasRootKSK(anchors []rootzone.Anchor) bool {
+	for _, a := range anchors {
+		if a.Tag == RootKeyTag && a.DigestType == 2 && hex.EncodeToString(a.Digest) == rootKSKDigest {
+			return true
+		}
+	}
+	return false
+}
 
 const (
 	maxDebMember  = 4 << 30
@@ -87,8 +103,8 @@ func CheckRootData(path string) error {
 	if err != nil {
 		return fmt.Errorf("release: %s: root.ds does not parse: %w", filepath.Base(path), err)
 	}
-	if !rootzone.HasTag(anchors, RootKeyTag) {
-		return fmt.Errorf("release: %s has no DS of tag %d: the root KSK has rolled and this package no longer validates", filepath.Base(path), RootKeyTag)
+	if !hasRootKSK(anchors) {
+		return fmt.Errorf("release: %s has no DS of the root KSK (tag %d): the key has rolled or the file is not the root's, and this package does not validate", filepath.Base(path), RootKeyTag)
 	}
 	return nil
 }

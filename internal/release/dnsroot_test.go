@@ -86,3 +86,14 @@ func TestBuildDNSRootRisesAboveTheHighest(t *testing.T) {
 		t.Fatalf("%v %v", m, err)
 	}
 }
+
+func TestBuildDNSRootRefusesAForgedRootDS(t *testing.T) {
+	forged := ". IN DS 38696 8 2 " + strings.Repeat("AB", 32) + "\n"
+	_, _, err := BuildDNSRoot(DNSRootOptions{
+		Zone: filepath.Join("testdata", "root.zone"), Anchors: []byte(forged),
+		Out: filepath.Join(t.TempDir(), "out"), Now: testNow.Unix(),
+	})
+	if err == nil || !strings.Contains(err.Error(), "root KSK") {
+		t.Fatalf("err = %v", err)
+	}
+}

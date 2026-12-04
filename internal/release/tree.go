@@ -134,6 +134,11 @@ func BuildDir(out string, p Params, in []Input) (*signv1.Manifest, error) {
 	if _, err := os.Lstat(out); err == nil {
 		return nil, errors.New("release: the output directory exists")
 	}
+	// An unsigned manifest left from an earlier run may be the one the owner is about to sign: refuse before
+	// anything is written, so a failure below never has a file of someone else's to clean up.
+	if _, err := os.Lstat(UnsignedPath(out)); err == nil {
+		return nil, errors.New("release: the unsigned manifest of the output exists; move it away first")
+	}
 	entries := make([]*signv1.FileEntry, 0, len(in))
 	for _, f := range in {
 		if err := manifest.CheckPath(f.Path); err != nil {
@@ -148,7 +153,6 @@ func BuildDir(out string, p Params, in []Input) (*signv1.Manifest, error) {
 	}
 	fail := func(err error) (*signv1.Manifest, error) {
 		_ = os.RemoveAll(out)
-		_ = os.Remove(UnsignedPath(out))
 		return nil, err
 	}
 	for _, f := range in {
@@ -223,11 +227,14 @@ func writeUnsigned(path string, m *signv1.Manifest) error {
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
-		return err
+		return err // not ours: it exists, so it is left alone
 	}
 	_, err = f.Write(append(raw, '\n'))
 	if cerr := f.Close(); err == nil {
 		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(path) // this call made it, and it is partial
 	}
 	return err
 }

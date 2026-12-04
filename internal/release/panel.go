@@ -2,6 +2,8 @@ package release
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -82,6 +84,13 @@ func RequiredDebs() []string {
 	return []string{"docker-ce", "docker-ce-cli", "containerd.io", "docker-compose-plugin", "chrony", "nftables"}
 }
 
+// PinnedDebs are the packages of RequiredDebs that sources.yaml pins by size and SHA-256. The others (chrony,
+// nftables and their closure) are gathered with apt, whose signatures it checks, as the registry says.
+func PinnedDebs() []string { return RequiredDebs()[:4] }
+
+// FeedsPanelDebs is the Feeds value that marks a registry input as one file of the panel's debs/.
+const FeedsPanelDebs = "panel debs/"
+
 // hostScripts are the scripts of scripts/ that run on the host.
 func hostScripts() []string {
 	return []string{"gen-secrets.sh", "domain-apply.sh", "rotate-spool-key.sh"}
@@ -98,6 +107,8 @@ type PanelInputs struct {
 	// Images, Debs and Bundles are the directories of the image archives, the .deb files and the signed
 	// <kind>-<version>.ctrlz files of PanelKinds.
 	Images, Debs, Bundles string
+	// Sources is the registry (tools/release/sources.yaml): the files of debs/ are held to its pins.
+	Sources *Sources
 	// Notices is THIRD_PARTY_NOTICES.
 	Notices string
 	// Info is the maintainer's release.json.
@@ -119,6 +130,9 @@ func BuildPanel(o PanelInputs) (*signv1.Manifest, error) {
 	if err := o.Info.check(); err != nil {
 		return nil, err
 	}
+	if o.Sources == nil {
+		return nil, errors.New("release: a panel build needs the sources registry, which holds the pins of debs/")
+	}
 	root, err := readRoot(o.RootPath)
 	if err != nil {
 		return nil, err
@@ -135,48 +149,52 @@ func BuildPanel(o PanelInputs) (*signv1.Manifest, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := CheckRelease(compose, relYML, o.Images); err != nil {
+	archives, err := releaseArchives(compose, relYML, o.Images)
+	if err != nil {
 		return nil, err
 	}
 	var in []Input
-	add := func(dir, prefix string, keep func(rel string) bool) error {
+	add := func(dir, prefix string, repoPart bool, keep func(rel string) bool) error {
 		files, err := CollectDir(dir)
 		if err != nil {
 			return err
 		}
 		for _, f := range files {
+			// A file of the working tree that git ignores must not ride into a signed release: the owner signs a
+			// list of paths and cannot tell a leaf key from a template.
+			if repoPart {
+				if err := refuseRuntimeState(prefix + f.Path); err != nil {
+					return err
+				}
+			}
 			if keep == nil || keep(f.Path) {
 				in = append(in, Input{Path: prefix + f.Path, Src: f.Src})
 			}
 		}
 		return nil
 	}
-	if err := add(filepath.Join(o.Repo, "deploy"), "deploy/", deployFile); err != nil {
+	if err := add(filepath.Join(o.Repo, "deploy"), "deploy/", true, deployFile); err != nil {
 		return nil, err
 	}
 	for _, d := range []string{"migrations/postgres/bootstrap", "internal/ratelimit/lua", "content/fa/tech", "content/en/tech"} {
-		if err := add(filepath.Join(o.Repo, filepath.FromSlash(d)), d+"/", nil); err != nil {
+		if err := add(filepath.Join(o.Repo, filepath.FromSlash(d)), d+"/", true, nil); err != nil {
 			return nil, err
 		}
 	}
 	for _, s := range hostScripts() {
 		in = append(in, Input{Path: "scripts/" + s, Src: filepath.Join(o.Repo, "scripts", s)})
 	}
-	if err := add(o.Images, "images/", func(rel string) bool { return strings.HasSuffix(rel, ".tar") && !strings.Contains(rel, "/") }); err != nil {
-		return nil, err
+	// Only the archives S5 matched to the plan go in: release-images.sh never cleans its output directory, so an
+	// older release's archive may lie beside them.
+	for _, a := range archives {
+		in = append(in, Input{Path: "images/" + a, Src: filepath.Join(o.Images, a)})
 	}
 	if err := addUnits(o, &in); err != nil {
 		return nil, err
 	}
 	in = append(in, Input{Path: "host/ctrlz", Src: o.HostTool}, Input{Path: "THIRD_PARTY_NOTICES", Src: o.Notices})
-	debs, err := addDebs(o.Debs, &in)
-	if err != nil {
+	if err := addDebs(o.Debs, o.Sources, &in); err != nil {
 		return nil, err
-	}
-	for _, need := range RequiredDebs() {
-		if !debs[need] {
-			return nil, fmt.Errorf("release: debs/ holds no %s", need)
-		}
 	}
 	nodeVersion, err := addBundles(o, root, &in)
 	if err != nil {
@@ -184,6 +202,13 @@ func BuildPanel(o PanelInputs) (*signv1.Manifest, error) {
 	}
 	info := o.Info
 	info.NodeVersion = nodeVersion
+	// The shape of release.json has arrays here; a nil slice would be written as null.
+	if info.Secrets == nil {
+		info.Secrets = []string{}
+	}
+	if info.KeyDomains == nil {
+		info.KeyDomains = []string{}
+	}
 	rj, err := json.MarshalIndent(info, "", "  ")
 	if err != nil {
 		return nil, err
@@ -230,21 +255,110 @@ func addUnits(o PanelInputs, in *[]Input) error {
 	return nil
 }
 
-func addDebs(dir string, in *[]Input) (map[string]bool, error) {
+// addDebs adds the .deb files of dir to the tree. Each pinned package (PinnedDebs) must be there as the file the
+// registry pins, byte for byte: the fetch command holds a download to its pin, but nothing else links its cache
+// to a later build, so a package copied in by hand, from a mirror or left from an older run is stopped here.
+// Every package is amd64 or all, and no package is there twice, so the offline install has one answer per name.
+func addDebs(dir string, reg *Sources, in *[]Input) error {
 	names, err := filepath.Glob(filepath.Join(dir, "*.deb"))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	have := map[string]bool{}
+	sort.Strings(names)
+	type file struct {
+		path string
+		size int64
+		sum  string
+	}
+	byPkg := map[string]file{}
+	bySum := map[string]file{}
 	for _, p := range names {
 		d, err := ReadDeb(p)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		have[d.Package] = true
+		if d.Architecture != "amd64" && d.Architecture != "all" {
+			return fmt.Errorf("release: %s is built for %q, and the servers are amd64", filepath.Base(p), d.Architecture)
+		}
+		if prev, dup := byPkg[d.Package]; dup {
+			return fmt.Errorf("release: debs/ holds %s twice (%s and %s)", d.Package, filepath.Base(prev.path), filepath.Base(p))
+		}
+		size, sum, err := hashFile(p)
+		if err != nil {
+			return err
+		}
+		f := file{p, size, sum}
+		byPkg[d.Package] = f
+		bySum[sum] = f
 		*in = append(*in, Input{Path: "debs/" + filepath.Base(p), Src: p})
 	}
-	return have, nil
+	pinned := map[string]bool{}
+	for _, src := range reg.Inputs {
+		if src.Kind != KindFile || src.Feeds != FeedsPanelDebs {
+			continue
+		}
+		if !src.Pinned() {
+			return fmt.Errorf("%w: %s feeds debs/", ErrNotPinned, src.Name)
+		}
+		f, ok := bySum[src.SHA256]
+		if !ok || f.size != src.Size {
+			return fmt.Errorf("release: debs/ holds no file with the pinned size and SHA-256 of %s", src.Name)
+		}
+		d, _ := ReadDeb(f.path)
+		pinned[d.Package] = true
+	}
+	for _, need := range PinnedDebs() {
+		if !pinned[need] {
+			return fmt.Errorf("release: %s is not pinned by an input of the registry that feeds debs/", need)
+		}
+	}
+	for _, need := range RequiredDebs() {
+		if _, ok := byPkg[need]; !ok {
+			return fmt.Errorf("release: debs/ holds no %s", need)
+		}
+	}
+	return nil
+}
+
+func hashFile(path string) (int64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return 0, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// refuseRuntimeState stops a build that would carry a file the running stack or the maintainer's machine wrote
+// into the repository: the hub's NTS leaf and key, the chrony mark, the bundles the hub serves, the e2e output,
+// any secrets directory and any .env file but the example. They are all git-ignored, so a review of the commit
+// never shows them, and the builder reads the working tree and not git. rel is slash-separated from the repository.
+func refuseRuntimeState(rel string) error {
+	parts := strings.Split(rel, "/")
+	base := parts[len(parts)-1]
+	state := false
+	switch {
+	case base == ".env" || (strings.HasPrefix(base, ".env.") && base != ".env.example"):
+		state = true
+	case strings.HasPrefix(rel, "deploy/chrony/nts/"), strings.HasPrefix(rel, "deploy/chrony/nts-mark/"):
+		state = base != ".gitignore"
+	case strings.HasPrefix(rel, "deploy/bundles/"):
+		state = rel != "deploy/bundles/README.md"
+	case strings.HasPrefix(rel, "deploy/compose/e2e-out/"):
+		state = true
+	}
+	for _, p := range parts[:len(parts)-1] {
+		state = state || p == "secrets"
+	}
+	if state {
+		return fmt.Errorf("release: %s is runtime state or a secret, not part of the repository; build from a clean checkout", rel)
+	}
+	return nil
 }
 
 // addBundles verifies each signed file of o.Bundles against root.json and adds it. Every kind of PanelKinds

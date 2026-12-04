@@ -110,3 +110,25 @@ func TestImagePlanNeedsTheAnnouncements(t *testing.T) {
 		t.Fatalf("announced: %d %q %q", code, out, e)
 	}
 }
+
+// The generic build proves nothing, so the two kinds whose own builder proves them are refused by it.
+func TestBuildDirRefusesKindsWithTheirOwnBuilder(t *testing.T) {
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "root.zone"), []byte("."), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"dnsroot", "panel"} {
+		out := filepath.Join(t.TempDir(), "b")
+		code, _, e := do(t, "build", "dir", "--kind", kind, "--from", src, "--out", out)
+		if code == 0 || !strings.Contains(e, "build "+kind) {
+			t.Errorf("%s: code %d, %q", kind, code, e)
+		}
+		if _, err := os.Stat(out); err == nil {
+			t.Errorf("%s: a refused build left a directory", kind)
+		}
+	}
+	out := filepath.Join(t.TempDir(), "b")
+	if code, _, e := do(t, "build", "dir", "--kind", "geoip", "--from", src, "--out", out); code != 0 {
+		t.Errorf("geoip: %d %q", code, e)
+	}
+}

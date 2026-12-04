@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -203,5 +204,47 @@ func TestCheckReportsANewerRelease(t *testing.T) {
 	newer, _, err := f.Check(context.Background(), s)
 	if err != nil || len(newer) != 1 || newer[0].Name != "a" || newer[0].Have != "v1" || newer[0].Latest != "v2" {
 		t.Errorf("%+v %v", newer, err)
+	}
+}
+
+// Two fetches of one input on one cache both have a half-written file at the same moment. Each must keep its own
+// part file, or one run renames the other's still-growing file into the cache and hands out a truncated input.
+func TestFetchRunsDoNotShareAPartFile(t *testing.T) {
+	body := "0123456789abcdef"
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(body[:4]))
+		w.(http.Flusher).Flush()
+		arrived.Done()
+		arrived.Wait() // both runs now hold an open part file
+		_, _ = w.Write([]byte(body[4:]))
+	}))
+	t.Cleanup(srv.Close)
+	f := &Fetcher{Client: srv.Client(), Cache: filepath.Join(t.TempDir(), "cache"), Now: func() time.Time { return testNow }}
+	in := pinned("/x", body)
+	in.URL = srv.URL + "/x"
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	paths := make([]string, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			paths[i], errs[i] = f.Fetch(context.Background(), in)
+		}()
+	}
+	wg.Wait()
+	for i := range errs {
+		if errs[i] != nil {
+			t.Fatalf("run %d: %v", i, errs[i])
+		}
+		got, err := os.ReadFile(paths[i])
+		if err != nil || string(got) != body {
+			t.Fatalf("run %d got %q, %v", i, got, err)
+		}
+	}
+	if left := cacheEntries(t, f); len(left) != 1 {
+		t.Errorf("the cache holds %v: a part file was left", left)
 	}
 }
