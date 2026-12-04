@@ -123,7 +123,7 @@ func (s fakeScope) Series(_ context.Context, rng analytics.Range, f analytics.Fi
 	if s.f.fail != nil {
 		return analytics.Series{}, s.f.fail
 	}
-	if err := s.checkClients(f.ClientID); err != nil {
+	if err := s.checkClients(f.ClientID, f.EndpointID, f.ProfileID, ruleRef(f.Rule)); err != nil {
 		return analytics.Series{}, err
 	}
 	return analytics.Series{Range: analytics.Effective{From: rng.From, To: rng.To, Step: analytics.Step5m},
@@ -590,6 +590,44 @@ func TestAnalyticsStream(t *testing.T) {
 	end = <-ended
 	if !strings.Contains(string(end.Body), `"session"`) {
 		t.Errorf("a suspended tenant did not end its stream: %s", end.Body)
+	}
+}
+
+// C12-r2-4: a credential change (password, phone, reauth) gives the session a new token and keeps its id, so a stream opened with the
+// old cookie must end with `session` at its next judging, as every ordinary request with that cookie is already session_expired. The
+// stream of another tenant is not touched.
+func TestAStreamEndsWhenItsSessionCookieIsRotated(t *testing.T) {
+	r := newAnalyticsRig(t)
+	f := r.f
+	A, B := f.env.A, f.env.B
+	f.srv.streamT = streamTimings{poll: 20 * time.Millisecond, tick: time.Hour, judge: 50 * time.Millisecond, life: 10 * time.Second, write: 5 * time.Second}
+	stolen := f.makeSession(A.Tenant, A.User)
+	other := f.makeSession(B.Tenant, B.User)
+	endedA, endedB := make(chan *resp, 1), make(chan *resp, 1)
+	go func() { endedA <- stolen.get("/analytics/logs/stream") }()
+	go func() { endedB <- other.get("/analytics/logs/stream") }()
+	testWait(t, "both streams hold a place", func() bool { return r.an.Streams(A.Tenant.String()) == 1 && r.an.Streams(B.Tenant.String()) == 1 })
+	// What a password change commits for the acting session: a new token hash, the same id, revoked_at still NULL.
+	f.env.Exec(t, `UPDATE ctrlz.sessions SET token_hash = '\x0102030405'::bytea WHERE tenant_id = $1 AND id = (SELECT id FROM ctrlz.sessions
+		WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1)`, A.Tenant, A.User)
+	select {
+	case end := <-endedA:
+		if !strings.Contains(string(end.Body), "event: end") || !strings.Contains(string(end.Body), `"session"`) {
+			t.Errorf("a rotated cookie did not end its stream with the reason: %s", end.Body)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream outlived the rotation of its cookie")
+	}
+	if n := r.an.Streams(B.Tenant.String()); n != 1 {
+		t.Errorf("the rotation of A's cookie touched B's stream: %d places", n)
+	}
+	select {
+	case end := <-endedB:
+		if strings.Contains(string(end.Body), `"session"`) {
+			t.Errorf("B's stream ended with session: %s", end.Body)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("B's stream did not reach its own end")
 	}
 }
 

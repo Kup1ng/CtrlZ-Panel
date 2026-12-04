@@ -240,7 +240,8 @@ func rowsEvent(rows []analytics.LogRow) (data string, last int) {
 	return sb.String(), last
 }
 
-// sessionAlive judges the session of a stream again: it is live by the rule of the session list and its tenant is active. It slides
+// sessionAlive judges the session of a stream again: it is live by the rule of the session list, it still holds the cookie the stream was
+// opened with, and its tenant is active. It slides
 // nothing, so a page left open does not keep a session alive. A read that fails is an error, and the stream ends, because a stream
 // that cannot show its session is still valid must not run on trust.
 func (s *Server) sessionAlive(ctx context.Context, p session.Principal) (bool, error) {
@@ -257,11 +258,19 @@ func (s *Server) sessionAlive(ctx context.Context, p session.Principal) (bool, e
 		if err != nil {
 			return err
 		}
+		// A rotation of the cookie (a password change, a phone change, a reauth) keeps the session id and its revoked_at, and every
+		// ordinary request with the old cookie is answered session_expired from then on. The stream holds the cookie it was opened
+		// with, so it must end the same way: a stolen cookie that the person has just cut off would otherwise go on receiving the
+		// tenant's live DNS log until the 30 minutes were up (C12-r2-4).
+		holds, err := tx.SessionHoldsCookie(p.SessionID, p.CookieHash)
+		if err != nil {
+			return err
+		}
 		status, err := tx.TenantStatus()
 		if err != nil {
 			return err
 		}
-		alive = live && status == "active"
+		alive = live && holds && status == "active"
 		return nil
 	})
 	return alive, err

@@ -52,7 +52,9 @@ func TestBoundaryFuzz(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, op := range ops {
-		if op.MaxBody > httpx.BulkThreshold || op.Rate == ratelimit.BulkWrite {
+		// An operation that takes a place (the CSV export of the Activity Log, p5-analytics 8.2) is heavy by its pool: it resolves its session
+		// and takes its place before the request is checked, so it too is driven with a live session.
+		if op.MaxBody > httpx.BulkThreshold || op.Rate == ratelimit.BulkWrite || op.Pool == apispec.PoolPlace {
 			bulk[op.ID] = true
 		}
 	}

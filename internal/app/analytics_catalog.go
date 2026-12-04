@@ -2,40 +2,77 @@ package app
 
 import (
 	"context"
-	"sync"
+	"errors"
+	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/analytics"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/api"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/cachex"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 // The names of the filters and services a statistics list and a log row show for `filter:12` and `service:7` (p5-analytics 8.2). The
 // reader asks for a name with no context and no tenant ("the catalog in memory, never a query"), so the api keeps a snapshot of the
-// two catalog tables and renews it when it is older than catalogNamesTTL. The renewal happens on the first request after the
-// snapshot went stale, in the transaction of that request's own tenant (the tables are global, but every read still goes through
-// store.WithTenant); a failure keeps the old snapshot, and a reader with none yet has no label, which the page shows as the bare
-// number, so a Postgres that is slow never makes statistics wait for a name.
-const catalogNamesTTL = 10 * time.Minute
+// two catalog tables in a cachex.Loader (rule cache-loader): one load at a time on a context of its own, a failed load not retried for
+// catalogRetryAfter, and a stale snapshot served while one load revalidates it, so a Postgres that is slow or down never makes a
+// statistics request wait for a name after the first one, and a page with twenty widgets starts one load, not twenty (C12-r2-3, -5).
+// The load is one read-only transaction on one pooled connection and the loader runs at most one of them, so it cannot crowd out the
+// connections that login and the other routes need. A reader with no snapshot yet has no label, which the page shows as the bare number.
+const (
+	catalogNamesTTL = 10 * time.Minute
+	// catalogRetryAfter is the pause after a failed load: an outage costs one query in half a minute, not one per request.
+	catalogRetryAfter = 30 * time.Second
+	// catalogColdWait is the longest the very first request waits for the first snapshot. Later requests never wait.
+	catalogColdWait = time.Second
+)
 
 // catalogLoad reads the two name tables: the English name by wire id. English is the one name the catalog has for every row; the
 // page's own language is not known to the reader.
 type catalogLoad func(ctx context.Context, tenant uuid.UUID) (filters map[uint16]string, services map[uint32]string, err error)
 
-type catalogNames struct {
-	load catalogLoad
-	now  func() time.Time
-
-	mu       sync.RWMutex
+type catalogSnapshot struct {
 	filters  map[uint16]string
 	services map[uint32]string
-	loaded   time.Time
 }
 
-func newCatalogNames(st *store.Store, now func() time.Time) *catalogNames {
-	return &catalogNames{load: storeCatalogLoad(st), now: now}
+type catalogNames struct {
+	load   catalogLoad
+	loader *cachex.Loader[*catalogSnapshot]
+	// cur is the newest snapshot a load produced. FilterName reads it, so a name never touches a lock or a context; a load stores
+	// here when it succeeds.
+	cur atomic.Pointer[catalogSnapshot]
+	// tenant is the tenant of the latest request. The tables are global, but every read still goes through store.WithTenant, and the
+	// loader's load has no request of its own, so it borrows the tenant of the request that asked for the renewal.
+	tenant atomic.Pointer[uuid.UUID]
+}
+
+func newCatalogNames(st *store.Store, now func() time.Time, log *slog.Logger) *catalogNames {
+	return newCatalogNamesFrom(storeCatalogLoad(st), now, log)
+}
+
+func newCatalogNamesFrom(load catalogLoad, now func() time.Time, log *slog.Logger) *catalogNames {
+	c := &catalogNames{load: load}
+	c.loader = cachex.New(cachex.Config[*catalogSnapshot]{
+		Load: func(ctx context.Context) (*catalogSnapshot, error) {
+			t := c.tenant.Load()
+			if t == nil {
+				return nil, errors.New("catalog names: no tenant to read under")
+			}
+			filters, services, err := c.load(ctx, *t)
+			if err != nil {
+				return nil, err
+			}
+			snap := &catalogSnapshot{filters: filters, services: services}
+			c.cur.Store(snap)
+			return snap, nil
+		},
+		TTL: catalogNamesTTL, RetryAfter: catalogRetryAfter, Now: now, Name: cachex.NameCatalogNames, Log: log,
+	})
+	return c
 }
 
 func storeCatalogLoad(st *store.Store) catalogLoad {
@@ -68,36 +105,34 @@ func storeCatalogLoad(st *store.Store) catalogLoad {
 
 // FilterName implements analytics.Catalog.
 func (c *catalogNames) FilterName(id uint16) (string, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	n, ok := c.filters[id]
+	snap := c.cur.Load()
+	if snap == nil {
+		return "", false
+	}
+	n, ok := snap.filters[id]
 	return n, ok && n != ""
 }
 
 // ServiceName implements analytics.Catalog.
 func (c *catalogNames) ServiceName(id uint32) (string, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	n, ok := c.services[id]
+	snap := c.cur.Load()
+	if snap == nil {
+		return "", false
+	}
+	n, ok := snap.services[id]
 	return n, ok && n != ""
 }
 
-// renew loads the snapshot when it is missing or stale. Two requests that find it stale may both load; the later one wins and both
-// read the same global rows, so nothing is lost and no lock is held across the database call.
+// renew asks the loader for the snapshot, which starts a load when it is missing or stale. Only a request that finds no snapshot at
+// all waits, and for catalogColdWait at most; the answer is ignored, because names are read from cur.
 func (c *catalogNames) renew(ctx context.Context, tenant uuid.UUID) {
-	c.mu.RLock()
-	fresh := !c.loaded.IsZero() && c.now().Sub(c.loaded) < catalogNamesTTL
-	c.mu.RUnlock()
-	if fresh {
-		return
+	c.tenant.Store(&tenant)
+	ctx, cancel := context.WithTimeout(ctx, catalogColdWait)
+	defer cancel()
+	if _, err := c.loader.Get(ctx); errors.Is(err, cachex.ErrStale) {
+		// Every reload since the last good snapshot has failed for too long: say no name rather than an old one.
+		c.cur.Store(nil)
 	}
-	filters, services, err := c.load(ctx, tenant)
-	if err != nil {
-		return
-	}
-	c.mu.Lock()
-	c.filters, c.services, c.loaded = filters, services, c.now()
-	c.mu.Unlock()
 }
 
 // namedPort renews the names before the first step of every statistics request, which is its LoadAccess.

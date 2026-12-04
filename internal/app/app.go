@@ -148,7 +148,6 @@ func Run(ctx context.Context, role Role, opts Options) error {
 		// addresses on a bad request; this one keeps only the class of each.
 		ErrorLog: httpx.ErrorLog(log),
 	}
-	srv.RegisterOnShutdown(func() { close(draining) })
 	ln, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -176,6 +175,9 @@ func Run(ctx context.Context, role Role, opts Options) error {
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 	defer cancel()
+	// Closed on the one path that calls Shutdown, here, and not through srv.RegisterOnShutdown: net/http runs that hook in a goroutine of its
+	// own, which a panic would end the process from, and the lint of rule goroutine-recover refuses it.
+	close(draining)
 	if err := srv.Shutdown(sctx); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}

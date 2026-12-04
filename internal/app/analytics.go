@@ -57,7 +57,7 @@ func newAnalyticsPort(cfg Config, st *store.Store, log *slog.Logger) (api.Analyt
 	}
 	adm := admission.NewAnalytics(ac)
 	// The names of filters and services come from a snapshot of the catalog that the port renews (analytics_catalog.go).
-	cat := newCatalogNames(st, appclock.Now)
+	cat := newCatalogNames(st, appclock.Now, log)
 	r, err := analytics.New(analytics.Config{Conn: conn, Dir: analytics.StoreDirectory{Store: st}, Adm: adm, Catalog: cat})
 	if err != nil {
 		_ = conn.Close()

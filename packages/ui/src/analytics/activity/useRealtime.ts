@@ -81,6 +81,10 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
     const streamParams = JSON.parse(key) as LogStreamParams;
     void (async () => {
       let failures = 0;
+      // A stream that ended with `session` is opened once more before the page says the session is over: a password change, a phone
+      // change or a reauth of the person in another tab rotates the cookie, the server cuts the stream held by the old one, and the
+      // browser already carries the new one. A session that is really gone answers session_expired to that second open (C12-r2-4).
+      let reopenedForSession = false;
       while (!signal.aborted) {
         try {
           const lastEventId = position.current?.key === key ? position.current.id : undefined;
@@ -90,17 +94,24 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
             {
               onRows: (rows, id) => {
                 failures = 0;
+                reopenedForSession = false;
                 if (id) position.current = {key, id};
                 dispatch({type: "rows", key, rows});
               },
               onTick: (id) => {
                 failures = 0;
+                reopenedForSession = false;
                 if (id) position.current = {key, id};
                 dispatch({type: "status", key, status: "live"});
               },
             },
           );
           if (signal.aborted) return;
+          if (ended === "session" && !reopenedForSession) {
+            reopenedForSession = true;
+            await wait(500, signal);
+            continue;
+          }
           if (ended === "session" || ended === "unavailable") {
             dispatch({type: "status", key, status: ended});
             return;
@@ -126,7 +137,13 @@ export function useRealtime(options: {enabled: boolean; scope: Pick<LogScope, "f
         }
       }
     })();
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      // `away` is only true while the loop of this effect waits for a person. An abort during that wait (a hidden tab, Pause, other
+      // filters) leaves the wait without reaching the setAway(false) below it, and a stale true would show a stream that is open and
+      // delivering as Paused (C12-r2-2).
+      setAway(false);
+    };
   }, [active, key, attempt]);
 
   const view = state.key === key ? state : fresh(key);

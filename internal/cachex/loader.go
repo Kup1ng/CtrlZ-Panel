@@ -48,17 +48,21 @@ const (
 	NameValkey      Name = "valkey_client"
 	NameSMSSnapshot Name = "sms_router"
 	NameFreeDNS     Name = "free_dns_public"
+	// NameCatalogNames is the English names of the catalogue filters and services that a statistics list and a log row show.
+	NameCatalogNames Name = "catalog_names"
 )
 
 // Names lists every cache. TestEveryNameHasOneStalenessRow reads the constants above from the source and
 // requires each to be here, so a cache added later cannot skip the table below.
-func Names() []Name { return []Name{NameAuthConfig, NameValkey, NameSMSSnapshot, NameFreeDNS} }
+func Names() []Name {
+	return []Name{NameAuthConfig, NameValkey, NameSMSSnapshot, NameFreeDNS, NameCatalogNames}
+}
 
 // Valid reports membership. It is a switch over the constants because the lint of closed string types reads
 // exactly that shape; TestEveryNameHasOneStalenessRow requires every Name to be Valid and listed in Names.
 func (n Name) Valid() bool {
 	switch n {
-	case NameAuthConfig, NameValkey, NameSMSSnapshot, NameFreeDNS:
+	case NameAuthConfig, NameValkey, NameSMSSnapshot, NameFreeDNS, NameCatalogNames:
 		return true
 	}
 	return false
@@ -97,6 +101,10 @@ func StalenessOf(n Name) Staleness {
 		// off must not find the page still telling people to use it because a refresh has been failing. The pages
 		// themselves keep their last answer for five minutes (T-557), so this is the same order of time.
 		return Staleness{MaxStale: 5 * time.Minute}
+	case NameCatalogNames:
+		// A label, not a decision: a name that is hours old costs nothing, and past the bound the page shows the bare id, which is
+		// what it shows before the first load. The bound is long so an outage of Postgres does not blank every name.
+		return Staleness{MaxStale: 24 * time.Hour}
 	case NameValkey:
 		// A client that has connected reconnects by itself, so it never expires, and the value is a handle
 		// and not a decision: a stale one cannot keep anything in force that an operator changed.

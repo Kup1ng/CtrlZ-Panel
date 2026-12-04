@@ -2,6 +2,7 @@ package lint_test
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"testing"
@@ -368,10 +369,10 @@ func TestAnalyticsReaderOnClickHouse(t *testing.T) {
 		t.Errorf("a second poll: %d rows %v", len(more), err)
 	}
 
-	// Two tenants: B asking for A's ids finds nothing.
+	// Two tenants: B asking for A's ids is told they are not found (8.1), which a quiet account's zeros never are.
 	zero, err := b.Summary(ctx, rng, analytics.Filters{EndpointID: epA, ProfileID: profA})
-	if err != nil || zero.Current.Queries != 0 {
-		t.Errorf("B with A's Endpoint: %+v %v", zero.Current, err)
+	if !errors.Is(err, analytics.ErrNotFound) {
+		t.Errorf("B with A's Endpoint: %+v %v, want ErrNotFound", zero.Current, err)
 	}
 	if _, err := b.Summary(ctx, rng, analytics.Filters{EndpointID: epA, ClientID: cPhone}); err == nil {
 		t.Error("B asked about A's client and got an answer")

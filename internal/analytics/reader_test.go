@@ -171,6 +171,10 @@ func TestEveryStatementObeysTheRulesOfTheReader(t *testing.T) {
 func TestNoValueInTheStatementText(t *testing.T) {
 	const canary = "canary-9f3a.example"
 	conn, dir := &fakeConn{}, newDir()
+	// A rule filter is judged against the tenant's own rules before it is used (C12-r1-9), so the rule of the canary is the tenant's here.
+	ruleHex := strings.Repeat("cd", 16)
+	rid, _ := ruleID(ruleHex)
+	dir.rules[rid] = "r"
 	s := scopeFor(t, tenA, conn, dir)
 	ctx := context.Background()
 	if _, err := s.Summary(ctx, day(), Filters{Domain: canary, SourceCountry: "ZZ", Rule: strings.Repeat("cd", 16)}); err != nil {

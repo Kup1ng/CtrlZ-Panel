@@ -81,6 +81,14 @@ describe("Refine", () => {
     expect(refineOf("client", item({key: CL}))).toBeNull();
     expect(refineOf("domain", item({key: "Bad Name.test"}))).toBeNull();
   });
+  // C12-r2-1: the id of a deleted Endpoint, client or rule is a 404 for every widget, so its row offers no Refine.
+  it("makes none for a row of a deleted Endpoint, client or rule, and still for a deleted filter name or other kinds", () => {
+    expect(refineOf("endpoint", item({key: EP, deleted: true}))).toBeNull();
+    expect(refineOf("client", item({key: CL, endpoint_id: EP, deleted: true}))).toBeNull();
+    expect(refineOf("rule", item({key: `rule:${"a".repeat(32)}`, deleted: true}))).toBeNull();
+    expect(refineOf("endpoint", item({key: EP, deleted: false}))?.kind).toBe("endpoint");
+    expect(refineOf("domain", item({key: "a.test", deleted: true}))?.kind).toBe("domain");
+  });
 });
 
 describe("scope", () => {

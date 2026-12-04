@@ -93,10 +93,14 @@ export const chipOf = (chips: readonly Chip[], kind: ChipKind): Chip | undefined
 
 /**
  * The chip a row of a list makes, or null for a row that cannot refine (an "other" row, a value the API would refuse). Keys come as the
- * reader writes them: a filter, a service and a rule carry their kind in front (`filter:12`).
+ * reader writes them: a filter, a service and a rule carry their kind in front (`filter:12`). A row marked deleted cannot refine by an
+ * Endpoint, a client or a rule.
  */
 export function refineOf(by: TopBy, item: AnalyticsTopItem): Chip | null {
   if (item.other || item.key === undefined || item.key === "") return null;
+  // The history of an Endpoint, a client or a rule that no longer exists cannot be asked for by its id: the API answers 404 to every
+  // widget of a page scoped to it (8.1), and Retry cannot help. The row still shows, with its deleted mark, but it cannot refine (C12-r2-1).
+  if (item.deleted && (by === "endpoint" || by === "client" || by === "rule")) return null;
   const strip = (prefix: string): string => (item.key!.startsWith(prefix) ? item.key!.slice(prefix.length) : item.key!);
   const label = item.label || undefined;
   let chip: Chip | null = null;
