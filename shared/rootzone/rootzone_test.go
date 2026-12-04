@@ -227,6 +227,38 @@ func TestCaps(t *testing.T) {
 	wantCode(t, err, rootzone.CodeRecords)
 }
 
+// TestPaddedRRSIGsAreRefusedBeforeAnySignatureCheck: a zone with many distinct RRSIGs over the DNSKEY set, each
+// with the anchor's key tag and algorithm, is refused by count (SH14-r1-7). Before the cap, each of them cost a
+// signature verification before the zone failed.
+func TestPaddedRRSIGsAreRefusedBeforeAnySignatureCheck(t *testing.T) {
+	z := build(t, zonemake.Spec{})
+	var real string
+	for _, l := range z.Lines {
+		if strings.Contains(l, "\tRRSIG\tDNSKEY ") {
+			real = l
+			break
+		}
+	}
+	if real == "" {
+		t.Fatal("no RRSIG over DNSKEY in the zone")
+	}
+	rr, err := dns.NewRR(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := append([]string(nil), z.Lines...)
+	for i := 1; i <= rootzone.MaxRRSIGsPerRRset; i++ {
+		pad := dns.Copy(rr).(*dns.RRSIG)
+		pad.Inception += uint32(i)
+		lines = append(lines, pad.String())
+	}
+	_, err = rootzone.Check([]byte(strings.Join(lines, "\n")+"\n"), opts(t, z))
+	wantCode(t, err, rootzone.CodeSignature)
+	if err == nil || !strings.Contains(err.Error(), "distinct RRSIGs") {
+		t.Fatalf("refused for another reason: %v", err)
+	}
+}
+
 func TestAnchors(t *testing.T) {
 	// The format of root.ds and root.key of dns-root-data. The digests are made up: only the form is read here.
 	ds := ". IN DS 20326 8 2 E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D\n. IN DS 38696 8 2 683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16\n"

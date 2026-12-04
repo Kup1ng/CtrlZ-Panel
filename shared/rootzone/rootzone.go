@@ -30,6 +30,11 @@ import (
 const (
 	MaxBytes   = 8 << 20
 	MaxRecords = 100_000
+	// MaxRRSIGsPerRRset bounds the distinct RRSIGs over one apex RRset (DNSKEY, SOA, ZONEMD) that Check reads. A real
+	// root has two or three, even in a rollover. Every RRSIG that carries an anchored key's tag and algorithm costs a
+	// signature check before it fails, so an uploaded zone padded with thousands of them would burn CPU for nothing
+	// (SH14-r1-7); the refusal comes before the first check.
+	MaxRRSIGsPerRRset = 16
 )
 
 // MinValidity is the date rule of 8.2: with Options.Dates set, no RRSIG of the zone may expire within it.

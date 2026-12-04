@@ -129,14 +129,15 @@ func TestValidateNodeReports(t *testing.T) {
 	if err := ValidateHeartbeat(hb()); err != nil {
 		t.Errorf("heartbeat: %v", err)
 	}
-	// Exactly MaxXrayConfigs locations is what a node with every config sends (G-PG1-21).
+	// Exactly MaxHeartbeatLocations is what a node holding an old and a new set of 64 configs, all in other places, sends
+	// while its reconcile is held back (G-PG1-21, SH14-r1-6).
 	at := hb()
 	at.Locations = nil
-	for i := uint32(0); i < MaxXrayConfigs; i++ {
+	for i := uint32(0); i < MaxHeartbeatLocations; i++ {
 		at.Locations = append(at.Locations, &hubv1.LocationHealth{Location: i})
 	}
 	if err := ValidateHeartbeat(at); err != nil {
-		t.Errorf("heartbeat with %d locations: %v", MaxXrayConfigs, err)
+		t.Errorf("heartbeat with %d locations: %v", MaxHeartbeatLocations, err)
 	}
 	mut := map[string]func(*hubv1.Heartbeat){
 		"negative node_time":   func(h *hubv1.Heartbeat) { h.NodeTime = -1 },
@@ -147,9 +148,9 @@ func TestValidateNodeReports(t *testing.T) {
 		"upstream id of 3":     func(h *hubv1.Heartbeat) { h.Upstreams = []*hubv1.UpstreamHealth{{Id: []byte{1, 2, 3}}} },
 		"repeated location":    func(h *hubv1.Heartbeat) { h.Locations = []*hubv1.LocationHealth{{Location: 3}, {Location: 3}} },
 		"location above 65535": func(h *hubv1.Heartbeat) { h.Locations = []*hubv1.LocationHealth{{Location: 70000}} },
-		"65 locations": func(h *hubv1.Heartbeat) {
+		"129 locations": func(h *hubv1.Heartbeat) {
 			h.Locations = nil
-			for i := uint32(0); i <= MaxXrayConfigs; i++ {
+			for i := uint32(0); i <= MaxHeartbeatLocations; i++ {
 				h.Locations = append(h.Locations, &hubv1.LocationHealth{Location: i})
 			}
 		},

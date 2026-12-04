@@ -56,14 +56,17 @@ func TestNodeConfigRootChainAndWantedBundles(t *testing.T) {
 		"9 wanted bundles": func(c *hubv1.NodeConfig) {
 			c.WantedBundles = append(c.WantedBundles, &hubv1.WantedBundle{Kind: signv1.Kind_KIND_GEOIP, Version: 1}, &hubv1.WantedBundle{Kind: signv1.Kind_KIND_GEOIP, Version: 1}, &hubv1.WantedBundle{Kind: signv1.Kind_KIND_GEOIP, Version: 1})
 		},
-		"a kind twice":      func(c *hubv1.NodeConfig) { c.WantedBundles[1].Kind = signv1.Kind_KIND_GEOIP },
-		"services":          func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_SERVICES },
-		"filters":           func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_FILTERS },
-		"certs":             func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_CERTS },
-		"images":            func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_IMAGES },
-		"panel":             func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_PANEL },
-		"unspecified kind":  func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_UNSPECIFIED },
-		"an unknown kind":   func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = 99 },
+		"a kind twice":     func(c *hubv1.NodeConfig) { c.WantedBundles[1].Kind = signv1.Kind_KIND_GEOIP },
+		"services":         func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_SERVICES },
+		"filters":          func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_FILTERS },
+		"certs":            func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_CERTS },
+		"images":           func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_IMAGES },
+		"panel":            func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_PANEL },
+		"unspecified kind": func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = signv1.Kind_KIND_UNSPECIFIED },
+		"a negative kind":  func(c *hubv1.NodeConfig) { c.WantedBundles[0].Kind = -1 },
+		"an unknown kind with version 0": func(c *hubv1.NodeConfig) {
+			c.WantedBundles[0].Kind, c.WantedBundles[0].Version = 99, 0
+		},
 		"version 0":         func(c *hubv1.NodeConfig) { c.WantedBundles[0].Version = 0 },
 		"version past 2^53": func(c *hubv1.NodeConfig) { c.WantedBundles[0].Version = MaxBundleVersion + 1 },
 		"a nil wanted item": func(c *hubv1.NodeConfig) { c.WantedBundles[0] = nil },
@@ -73,6 +76,29 @@ func TestNodeConfigRootChainAndWantedBundles(t *testing.T) {
 		if ValidateNodeConfig(c) == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// TestNodeConfigKindFromAhead: a kind number that no shared of this version defines is a later shared's kind. The node
+// ignores it (KnownBundleKind) and keeps the rest of the config, and it is not counted against "no kind twice"
+// (SH14-r1-3, r1-4). Before 1.14.0's fix the whole NodeConfig was refused and the node stopped applying config.
+func TestNodeConfigKindFromAhead(t *testing.T) {
+	c := goodNodeConfig()
+	c.WantedBundles = []*hubv1.WantedBundle{
+		{Kind: signv1.Kind_KIND_GEOIP, Version: 1}, {Kind: 99, Version: 2}, {Kind: 99, Version: 3},
+	}
+	if err := ValidateNodeConfig(c); err != nil {
+		t.Fatalf("a kind from a later shared refused the whole config: %v", err)
+	}
+	if KnownBundleKind(99) || KnownBundleKind(signv1.Kind_KIND_SERVICES) || !KnownBundleKind(signv1.Kind_KIND_GEOIP) {
+		t.Error("KnownBundleKind disagrees with the fetchable kinds")
+	}
+	// The list is still bounded, so a hub cannot hand a node an unbounded list of kinds it does not know.
+	for i := 0; i < MaxBundleItems; i++ {
+		c.WantedBundles = append(c.WantedBundles, &hubv1.WantedBundle{Kind: 99, Version: 1})
+	}
+	if ValidateNodeConfig(c) == nil {
+		t.Error("an over-long list of unknown kinds accepted")
 	}
 }
 
@@ -116,7 +142,8 @@ func TestHeartbeatP6(t *testing.T) {
 		"a kind twice":           func(h *hubv1.Heartbeat) { h.Bundles[1].Kind = signv1.Kind_KIND_GEOIP },
 		"services":               func(h *hubv1.Heartbeat) { h.Bundles[1].Kind = signv1.Kind_KIND_SERVICES },
 		"state 0":                func(h *hubv1.Heartbeat) { h.Bundles[0].State = 0 },
-		"state 4":                func(h *hubv1.Heartbeat) { h.Bundles[0].State = 4 },
+		"state -1":               func(h *hubv1.Heartbeat) { h.Bundles[0].State = -1 },
+		"a negative kind":        func(h *hubv1.Heartbeat) { h.Bundles[0].Kind = -1 },
 		"a code of 33 bytes":     func(h *hubv1.Heartbeat) { h.Bundles[1].Code = strings.Repeat("c", MaxBundleCode+1) },
 		"a code with a newline":  func(h *hubv1.Heartbeat) { h.Bundles[1].Code = "a\nb" },
 		"a code outside ASCII":   func(h *hubv1.Heartbeat) { h.Bundles[1].Code = "\u00e9" },
@@ -125,7 +152,7 @@ func TestHeartbeatP6(t *testing.T) {
 		"a nil report":           func(h *hubv1.Heartbeat) { h.Bundles[0] = nil },
 		"root_version past 2^53": func(h *hubv1.Heartbeat) { h.RootVersion = MaxBundleVersion + 1 },
 		"root zone state 0":      func(h *hubv1.Heartbeat) { h.RootZone.State = 0 },
-		"root zone state 5":      func(h *hubv1.Heartbeat) { h.RootZone.State = 5 },
+		"root zone state -1":     func(h *hubv1.Heartbeat) { h.RootZone.State = -1 },
 		"root zone expiry < 0":   func(h *hubv1.Heartbeat) { h.RootZone.ExpiresAt = -1 },
 		"os_version of 65 bytes": func(h *hubv1.Heartbeat) { h.OsVersion = strings.Repeat("a", MaxOSVersion+1) },
 		"os_version with a tab":  func(h *hubv1.Heartbeat) { h.OsVersion = "24.04\t" },
@@ -136,5 +163,34 @@ func TestHeartbeatP6(t *testing.T) {
 		if ValidateHeartbeat(h) == nil {
 			t.Errorf("%s accepted", name)
 		}
+	}
+}
+
+// TestHeartbeatP6FromAhead: a node on a later shared reports a bundle kind, a bundle state or a root zone state this
+// shared does not define. The Heartbeat is kept, so the node keeps its applied_seq, health and role-hold state at a
+// hub one release behind, and the Known* tests tell the hub which entries to skip and count (SH14-r1-3, r1-4: the
+// same trap G-XG-32 closed for faults).
+func TestHeartbeatP6FromAhead(t *testing.T) {
+	h := goodHeartbeat()
+	h.Bundles = []*hubv1.BundleReport{
+		{Kind: signv1.Kind_KIND_GEOIP, Version: 5, State: hubv1.BundleReportState_BUNDLE_REPORT_STATE_READY},
+		{Kind: 99, Version: 1, State: hubv1.BundleReportState_BUNDLE_REPORT_STATE_READY},
+		{Kind: 99, Version: 2, State: 1},
+		{Kind: signv1.Kind_KIND_XRAY, Version: 7, State: 4},
+	}
+	h.RootZone = &hubv1.RootZoneReport{State: 5, ExpiresAt: 1}
+	if err := ValidateHeartbeat(h); err != nil {
+		t.Fatalf("a newer peer lost its whole Heartbeat: %v", err)
+	}
+	if KnownBundleKind(h.Bundles[1].Kind) || KnownBundleState(h.Bundles[3].State) || KnownRootZoneState(h.RootZone.State) {
+		t.Error("a Known* test accepts a value this shared does not define")
+	}
+	if !KnownBundleKind(h.Bundles[0].Kind) || !KnownBundleState(h.Bundles[0].State) || !KnownRootZoneState(hubv1.RootZoneState_ROOT_ZONE_STATE_FRESH) {
+		t.Error("a Known* test refuses a value this shared defines")
+	}
+	// A defined kind that may not be fetched is a broken peer, not a newer one.
+	h.Bundles[1].Kind = signv1.Kind_KIND_SERVICES
+	if ValidateHeartbeat(h) == nil {
+		t.Error("services accepted as a bundle kind")
 	}
 }

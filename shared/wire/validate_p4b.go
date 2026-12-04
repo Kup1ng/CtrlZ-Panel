@@ -19,12 +19,16 @@ const (
 	// the config table: rows, one fragment, and all fragments together. The database
 	// triggers and CHECKs hold the same numbers, so a row the database accepts is a
 	// record this validator accepts.
-	MaxXrayConfigs    = 64
-	MaxXrayFragment   = 32 << 10
-	MaxXrayFragments  = 2 << 20
-	MaxXrayErrorChars = 500
-	MaxXrayTagChars   = 32
-	MaxXrayPriority   = 99
+	MaxXrayConfigs = 64
+	// MaxHeartbeatLocations bounds Heartbeat.locations. A node reports the union of the locations of the configs it
+	// runs and of the configs it was just told to run, and while a reconcile is held back (the guard is off, a socket is
+	// missing) both sets exist, each at most MaxXrayConfigs, so a node on any shared can send twice that (SH14-r1-6).
+	MaxHeartbeatLocations = 2 * MaxXrayConfigs
+	MaxXrayFragment       = 32 << 10
+	MaxXrayFragments      = 2 << 20
+	MaxXrayErrorChars     = 500
+	MaxXrayTagChars       = 32
+	MaxXrayPriority       = 99
 	// MaxAcceptedUnknown is the number of accept_unknown paths one config may hold.
 	MaxAcceptedUnknown = 64
 	MaxXrayFailedIDs   = 64

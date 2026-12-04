@@ -103,8 +103,9 @@ func secOffset(b []byte, id int) int {
 
 func TestGenerate(t *testing.T) {
 	if os.Getenv("CTRLZ_WRITE_VECTORS") == "" {
-		t.Skip("set CTRLZ_WRITE_VECTORS=1 to regenerate blob.json and gtable.json")
+		t.Skip("set CTRLZ_WRITE_VECTORS=1 to regenerate blob.json, gtable.json and zonemd.json")
 	}
+	t.Run("zonemd", generateZonemd)
 	good := sampleBlob(t)
 	empty, _ := blob.Build(&blob.Spec{})
 	cp := func() []byte { return append([]byte(nil), good...) }

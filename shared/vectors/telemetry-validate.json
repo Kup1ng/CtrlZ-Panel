@@ -86,9 +86,10 @@
     {"id":"tv-081","why":"32 faults are at the cap","op":"heartbeat","input":{"faults":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32]},"expect":{"ok":true}},
     {"id":"tv-082","why":"33 faults are one past the cap","op":"heartbeat","input":{"faults":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33]},"expect":{"error":true,"error_contains":"33 faults"}},
     {"id":"tv-083","why":"64 locations, one for each config a node can have (G-PG1-21)","op":"heartbeat","input":{"locations":64},"expect":{"ok":true}},
-    {"id":"tv-084","why":"65 locations are more than a node has configs","op":"heartbeat","input":{"locations":65},"expect":{"error":true,"error_contains":"too many upstreams or locations"}},
+    {"id":"tv-084","why":"129 locations are more than the old and the new set of a node can hold (SH14-r1-6)","op":"heartbeat","input":{"locations":129},"expect":{"error":true,"error_contains":"too many upstreams or locations"}},
     {"id":"tv-085","why":"An upgrade the node reports as blocked (G-PG1-19)","op":"heartbeat","input":{"upgrade":{"version":"v26.11.9","blocked":true}},"expect":{"ok":true}},
     {"id":"tv-086","why":"A blocked upgrade that is also ok","op":"heartbeat","input":{"upgrade":{"version":"v26.11.9","ok":true,"blocked":true}},"expect":{"error":true,"error_contains":"blocked with ok set or with no version"}},
-    {"id":"tv-087","why":"A blocked upgrade with no version","op":"heartbeat","input":{"upgrade":{"blocked":true}},"expect":{"error":true,"error_contains":"blocked with ok set or with no version"}}
+    {"id":"tv-087","why":"A blocked upgrade with no version","op":"heartbeat","input":{"upgrade":{"blocked":true}},"expect":{"error":true,"error_contains":"blocked with ok set or with no version"}},
+    {"id":"tv-088","why":"128 locations: the union of 64 running configs and 64 newly wanted ones in other places (SH14-r1-6)","op":"heartbeat","input":{"locations":128},"expect":{"ok":true}}
   ]
 }

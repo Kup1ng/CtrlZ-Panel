@@ -14,18 +14,17 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/rootzone"
 )
 
-// TestGenerateZonemd writes zonemd.json (p6-ops 11.3). Off by default:
+// generateZonemd writes zonemd.json (p6-ops 11.3). It runs as the subtest "zonemd" of TestGenerate, so the one
+// switch that is off in a CI run, and the one skip the shard runner expects ("TestGenerate"), covers it: a test of
+// its own would be a skip the runner does not know, and the shard would fail on it (SH14 red-1).
 //
-//	CTRLZ_WRITE_VECTORS=1 go test ./vectors -run TestGenerateZonemd
+//	CTRLZ_WRITE_VECTORS=1 go test ./vectors -run 'TestGenerate$/zonemd'
 //
 // The zones come from internal/zonemake, which signs with miekg/dns and fixed Ed25519 seeds, and each case
 // below is a named change to one of them; the expectations are filled in from rootzone only where the case
 // is a success (what a success returns is what the vector pins for every other implementation), and a
 // refusal names its code by hand, so the generator cannot write a refusal for the wrong reason.
-func TestGenerateZonemd(t *testing.T) {
-	if os.Getenv("CTRLZ_WRITE_VECTORS") == "" {
-		t.Skip("set CTRLZ_WRITE_VECTORS=1 to regenerate zonemd.json")
-	}
+func generateZonemd(t *testing.T) {
 	var (
 		incep = time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 		expir = time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)

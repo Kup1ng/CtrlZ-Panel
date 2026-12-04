@@ -35,6 +35,31 @@ func fetchableKind(k signv1.Kind) bool {
 	return false
 }
 
+// KnownBundleKind says whether this shared lets a node fetch kind k. ValidateNodeConfig and ValidateHeartbeat let a
+// kind number that no shared of this version defines pass (a peer on a later shared that added a seventh kind), and
+// the consumer skips it with this test, the way the hub skips a fault KnownNodeFault does not know (G-XG-32): a
+// peer ahead of us must not cost the other side its whole message (SH14-r1-3, r1-4). A kind this shared defines but
+// does not allow (services, filters, certs, images, panel, unspecified) is still refused: that peer is broken, not new.
+func KnownBundleKind(k signv1.Kind) bool { return fetchableKind(k) }
+
+// KnownBundleState says whether this shared defines s for a BundleReport. A state above FAILED passes the validator
+// and the hub counts and skips that report.
+func KnownBundleState(s hubv1.BundleReportState) bool {
+	return s >= hubv1.BundleReportState_BUNDLE_REPORT_STATE_FETCHING && s <= hubv1.BundleReportState_BUNDLE_REPORT_STATE_FAILED
+}
+
+// KnownRootZoneState says whether this shared defines s for a RootZoneReport.
+func KnownRootZoneState(s hubv1.RootZoneState) bool {
+	return s >= hubv1.RootZoneState_ROOT_ZONE_STATE_NONE && s <= hubv1.RootZoneState_ROOT_ZONE_STATE_STALE_ISOLATED
+}
+
+// kindFromAhead is true for a kind number this shared does not define at all and that is positive: a kind a later
+// shared added. Zero, negative numbers and every defined kind are not "ahead", so they keep their refusal.
+func kindFromAhead(k signv1.Kind) bool {
+	_, defined := signv1.Kind_name[int32(k)]
+	return k > 0 && !defined
+}
+
 // validateNodeConfigP6 checks root_chain and wanted_bundles. What a chain proves is the
 // agent's to verify; here it is only bounded, so a hostile or broken hub cannot hand a node an
 // unbounded list to parse.
@@ -56,13 +81,17 @@ func validateNodeConfigP6(c *hubv1.NodeConfig) error {
 		if b == nil {
 			return bad(reason.BadSection, w, "empty wanted_bundles item")
 		}
-		if !fetchableKind(b.Kind) {
+		// A kind from a later shared is not fetched here, and the rest of the config is applied as before. The version rule
+		// still holds for it, and it counts for MaxBundleItems above, so a hub cannot make the list unbounded.
+		if !fetchableKind(b.Kind) && !kindFromAhead(b.Kind) {
 			return bad(reason.BadEnum, w, "wanted bundle kind %d", b.Kind)
 		}
-		if seen[b.Kind] {
-			return bad(reason.BadSection, w, "wanted bundle kind %d listed twice", b.Kind)
+		if fetchableKind(b.Kind) {
+			if seen[b.Kind] {
+				return bad(reason.BadSection, w, "wanted bundle kind %d listed twice", b.Kind)
+			}
+			seen[b.Kind] = true
 		}
-		seen[b.Kind] = true
 		if b.Version == 0 || b.Version > MaxBundleVersion {
 			return bad(reason.BadEnum, w, "wanted bundle version %d", b.Version)
 		}
@@ -82,14 +111,19 @@ func validateHeartbeatP6(h *hubv1.Heartbeat) error {
 		if b == nil {
 			return bad(reason.BadSection, w, "empty bundles item")
 		}
-		if !fetchableKind(b.Kind) {
+		// A kind or a state a later shared added passes, and the hub skips and counts it (KnownBundleKind, KnownBundleState),
+		// so a node ahead of the hub keeps its applied_seq, health and role-hold state. Zero, a negative number and a kind this
+		// shared defines but does not allow stay refused.
+		if !fetchableKind(b.Kind) && !kindFromAhead(b.Kind) {
 			return bad(reason.BadEnum, w, "bundle report kind %d", b.Kind)
 		}
-		if seen[b.Kind] {
-			return bad(reason.BadSection, w, "bundle report kind %d listed twice", b.Kind)
+		if fetchableKind(b.Kind) {
+			if seen[b.Kind] {
+				return bad(reason.BadSection, w, "bundle report kind %d listed twice", b.Kind)
+			}
+			seen[b.Kind] = true
 		}
-		seen[b.Kind] = true
-		if b.State < hubv1.BundleReportState_BUNDLE_REPORT_STATE_FETCHING || b.State > hubv1.BundleReportState_BUNDLE_REPORT_STATE_FAILED {
+		if b.State < hubv1.BundleReportState_BUNDLE_REPORT_STATE_FETCHING {
 			return bad(reason.BadEnum, w, "bundle report state %d", b.State)
 		}
 		if b.Version > MaxBundleVersion || b.InstalledVersion > MaxBundleVersion {
@@ -103,7 +137,8 @@ func validateHeartbeatP6(h *hubv1.Heartbeat) error {
 		return bad(reason.BadEnum, w, "root_version %d out of range", h.RootVersion)
 	}
 	if z := h.RootZone; z != nil {
-		if z.State < hubv1.RootZoneState_ROOT_ZONE_STATE_NONE || z.State > hubv1.RootZoneState_ROOT_ZONE_STATE_STALE_ISOLATED {
+		// A state above STALE_ISOLATED is a later shared's: it passes and the hub treats the report as unknown (KnownRootZoneState).
+		if z.State < hubv1.RootZoneState_ROOT_ZONE_STATE_NONE {
 			return bad(reason.BadEnum, w, "root_zone state %d", z.State)
 		}
 		if z.ExpiresAt < 0 || z.ExpiresAt > MaxSpoolReport {

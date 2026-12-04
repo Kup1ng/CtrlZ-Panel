@@ -81,7 +81,7 @@ func KindOfPayloadType(t string) (signv1.Kind, bool) {
 //
 // Order is the point. Entry 1 is read to its cap; VerifyManifest runs with the kind that
 // its payload_type names; CheckManifestFresh runs with the highest version the caller
-// holds of that kind; only then is any further byte read. want is the kind the caller
+// holds of that kind (highest is required; one that returns 0 says it holds none); only then is any further byte read. want is the kind the caller
 // expects (0 is any). Each later entry passes Index.CheckEntry and is streamed to open
 // with a running SHA-256, and a wrong size, hash, order, header type or trailing byte
 // ends the read with an error. Entry 1 itself goes to open("manifest.json", size) once the
@@ -91,7 +91,9 @@ func KindOfPayloadType(t string) (signv1.Kind, bool) {
 // It opens no file and no socket: open is the caller's. A caller that sees an error
 // removes its staging directory, because some files may already be written.
 func ReadArchive(r io.Reader, root *signv1.Root, want signv1.Kind, now int64, highest func(signv1.Kind) uint64, open func(path string, size uint64) (io.WriteCloser, error)) (*signv1.Manifest, error) {
-	if r == nil || root == nil || open == nil {
+	// highest is required: a nil one would switch the rollback check off without a word, and a caller that holds
+	// nothing says so with a function that returns 0 (SH14-r1-5).
+	if r == nil || root == nil || open == nil || highest == nil {
 		return nil, ErrBadArchive
 	}
 	ar := &archiveReader{r: r}
@@ -127,11 +129,7 @@ func ReadArchive(r io.Reader, root *signv1.Root, want signv1.Kind, now int64, hi
 	if err != nil {
 		return nil, err
 	}
-	var hi uint64
-	if highest != nil {
-		hi = highest(kind)
-	}
-	if err := CheckManifestFresh(m, now, hi); err != nil {
+	if err := CheckManifestFresh(m, now, highest(kind)); err != nil {
 		return nil, err
 	}
 	if err := checkNoManifestName(m); err != nil {

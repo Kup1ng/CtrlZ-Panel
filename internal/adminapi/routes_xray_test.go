@@ -659,12 +659,16 @@ func TestProxySettings(t *testing.T) {
 		"no dot":     {"http://intranet/x"},
 		"userinfo":   {"http://user@example.org/x"},
 		"repeated":   {"http://example.org/x", "http://EXAMPLE.org/x"},
+		"percent":    {"http://probe.example.org/a%20b"},
+		"zone":       {"http://[fe80::1%25eth0]/x"},
 	} {
 		if rec := b.put("/settings/proxy", map[string]any{"grant_width": "exact", "probe_urls": urls}); rec.Code != 422 && rec.Code != 400 {
 			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
 		}
 	}
 	b.put("/settings/proxy", map[string]any{"grant_width": "exact", "probe_urls": []string{"http://127.0.0.1/x"}}).want(422, "validation_failed")
+	// A percent sign is the 422 of every other bad probe address, not the constraint error of the insert (SH14-r1-2).
+	b.put("/settings/proxy", map[string]any{"grant_width": "exact", "probe_urls": []string{"http://probe.example.org/a%20b"}}).want(422, "validation_failed")
 	b.put("/settings/proxy", map[string]any{"grant_width": "exact", "probe_urls": []string{"http://example.org/x", "http://EXAMPLE.org/x"}}).want(422, "validation_failed")
 	b.put("/settings/proxy", map[string]any{"grant_width": "wide", "probe_urls": []string{"http://example.org/x"}}).want(400, "bad_request")
 	if r.auditCount(t, "settings.proxy") != 0 {
@@ -768,7 +772,9 @@ func TestProbeURLOK(t *testing.T) {
 		"http://1.2.3.0xff/", "http://example.0x1/", "http://12345678/", "http://127.0.0.1/", "http://localhost/x", "http://a.example.org\x00/",
 		// A zone makes netip.Prefix.Contains false for every range, so the class check calls the address public, and the wire check of
 		// ValidateNodeConfig then refuses it for every node (G-PG1-20).
-		"http://[2606:4700::1111%25x]/", "http://[2606:4700::1111%25eth0]:8080/204", "http://[::1%25x]/"} {
+		"http://[2606:4700::1111%25x]/", "http://[2606:4700::1111%25eth0]:8080/204", "http://[::1%25x]/",
+		// The CHECK of migration 0114 refuses a percent sign anywhere, so the route does too and answers 422, not a constraint error (SH14-r1-2).
+		"http://probe.example.org/a%20b", "http://probe.example.org/x?q=%41"} {
 		if probeURLOK(bad) {
 			t.Errorf("%q accepted", bad)
 		}

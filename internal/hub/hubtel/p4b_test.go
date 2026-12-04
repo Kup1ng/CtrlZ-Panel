@@ -338,7 +338,7 @@ func TestAFlappingFaultCostsOneRowNotOnePerCycle(t *testing.T) {
 	}
 }
 
-// G-PG1-21: the hub reads at most as many locations as a node has configs. A Heartbeat that is valid on the wire can carry 65,536.
+// G-PG1-21: the hub reads at most as many locations as the wire allows a node to report (MaxHeartbeatLocations). The test feeds the hub a list the validator would refuse, to prove the hub holds its own bound too.
 func TestAHeartbeatWithManyLocationsIsReadOnlyToTheBound(t *testing.T) {
 	w, _ := newP4bWorld(t)
 	n := id(1)

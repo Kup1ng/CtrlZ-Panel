@@ -444,7 +444,9 @@ func probeURLOK(raw string) bool {
 		return false
 	}
 	for i := 0; i < len(raw); i++ {
-		if raw[i] < '!' || raw[i] > '~' {
+		// '%' is refused as the CHECK proxy_settings_probe_urls_form of migration 0114 refuses it: a zone ("%25eth0") or any escape
+		// has no place in a probe address, and a route that let it through would answer with a constraint error instead of a 422.
+		if raw[i] < '!' || raw[i] > '~' || raw[i] == '%' {
 			return false
 		}
 	}

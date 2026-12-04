@@ -76,7 +76,7 @@ func TestArchiveRoundTrip(t *testing.T) {
 			t.Fatalf("%s differs", n)
 		}
 	}
-	if _, err := ReadArchive(bytes.NewReader(raw), root, signv1.Kind_KIND_NODE, archNow, nil, mf.open); !errors.Is(err, ErrKindMismatch) {
+	if _, err := ReadArchive(bytes.NewReader(raw), root, signv1.Kind_KIND_NODE, archNow, holdsNothing, mf.open); !errors.Is(err, ErrKindMismatch) {
 		t.Fatalf("a wanted kind that differs: %v", err)
 	}
 	if _, err := ReadArchive(bytes.NewReader(raw), root, signv1.Kind_KIND_GEOIP, archNow, func(signv1.Kind) uint64 { return 202612041201 }, mf.open); !errors.Is(err, ErrRollback) {
@@ -107,7 +107,7 @@ func TestReadArchiveReadsNothingPastEntryOneBeforeTheSignature(t *testing.T) {
 	// and data and then fails; the error must be the signature's, not the reader's.
 	k2 := newKeys(t, 4)
 	var mf memFiles
-	_, err := ReadArchive(&failAfter{b: raw[:entry1]}, fullRoot(k2), 0, archNow, nil, mf.open)
+	_, err := ReadArchive(&failAfter{b: raw[:entry1]}, fullRoot(k2), 0, archNow, holdsNothing, mf.open)
 	if err == nil || err.Error() == "read past the allowed end" || len(mf.order) != 0 {
 		t.Fatalf("err %v, opened %v", err, mf.order)
 	}
@@ -119,7 +119,7 @@ func TestReadArchiveReadsNothingPastEntryOneBeforeTheSignature(t *testing.T) {
 	if !errors.Is(err, ErrRollback) || len(mf.order) != 0 {
 		t.Fatalf("rollback: %v %v", err, mf.order)
 	}
-	_, err = ReadArchive(&failAfter{b: raw[:entry1]}, root, 0, 1_000, nil, mf.open)
+	_, err = ReadArchive(&failAfter{b: raw[:entry1]}, root, 0, 1_000, holdsNothing, mf.open)
 	if !errors.Is(err, ErrFuture) || len(mf.order) != 0 {
 		t.Fatalf("future: %v %v", err, mf.order)
 	}
@@ -170,7 +170,7 @@ func TestArchiveRefusals(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var mf memFiles
-			_, err := ReadArchive(bytes.NewReader(c.mut(append([]byte{}, raw...))), root, 0, now, nil, mf.open)
+			_, err := ReadArchive(bytes.NewReader(c.mut(append([]byte{}, raw...))), root, 0, now, holdsNothing, mf.open)
 			if !errors.Is(err, c.want) {
 				t.Fatalf("got %v, want %v", err, c.want)
 			}
@@ -277,5 +277,17 @@ func TestLongPathsSplitIntoThePrefix(t *testing.T) {
 	}
 	if _, err := ustarHeader(string(bytes.Repeat([]byte("a"), 120)), 1); err == nil {
 		t.Fatal("a 120-byte name with no slash cannot be written")
+	}
+}
+
+// holdsNothing is the explicit form of "this caller holds no version of any kind".
+func holdsNothing(signv1.Kind) uint64 { return 0 }
+
+// TestReadArchiveNeedsHighest: a nil highest would turn the rollback check off with no error, so it is refused before a byte is read (SH14-r1-5).
+func TestReadArchiveNeedsHighest(t *testing.T) {
+	root, _, _, _, raw := archiveFixture(t, 202612041200, archNow-3600)
+	var mf memFiles
+	if _, err := ReadArchive(bytes.NewReader(raw), root, 0, archNow, nil, mf.open); !errors.Is(err, ErrBadArchive) || len(mf.order) != 0 {
+		t.Fatalf("nil highest: %v, opened %v", err, mf.order)
 	}
 }

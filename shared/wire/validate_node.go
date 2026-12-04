@@ -228,9 +228,10 @@ func ValidateHeartbeat(h *hubv1.Heartbeat) error {
 	if h.Qps > MaxHeartbeatQPS || h.CacheHitPermille > 1000 {
 		return bad(reason.BadEnum, w, "qps %d or cache_hit_permille %d out of range", h.Qps, h.CacheHitPermille)
 	}
-	// A node has at most MaxXrayConfigs configs and reports one location for each, so a node
-	// on any shared sends at most that many; the hub reads fewer still (G-PG1-21).
-	if len(h.Upstreams) > MaxHeartbeatItems || len(h.Locations) > MaxXrayConfigs {
+	// A node reports the union of the locations of the configs it runs and of the configs it wants, each set at most
+	// MaxXrayConfigs, so a node on any shared sends at most twice that (G-PG1-21, SH14-r1-6). A smaller bound would
+	// refuse the whole Heartbeat, faults included, of a node in the middle of a reconcile.
+	if len(h.Upstreams) > MaxHeartbeatItems || len(h.Locations) > MaxHeartbeatLocations {
 		return bad(reason.SizeCap, w, "too many upstreams or locations")
 	}
 	// The local Unbound reports under its reserved id (8a.4), once.

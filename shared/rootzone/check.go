@@ -157,6 +157,11 @@ func Check(zone []byte, o Options) (*Result, error) {
 		return nil, fail(CodeZonemd, "the zone has no ZONEMD record of scheme 1 and SHA-384 for serial %d", soa.Serial)
 	}
 
+	for _, t := range []uint16{dns.TypeDNSKEY, dns.TypeSOA, dns.TypeZONEMD} {
+		if n := len(distinct(ax.sigs[t])); n > MaxRRSIGsPerRRset {
+			return nil, fail(CodeSignature, "the zone has %d distinct RRSIGs over one apex RRset of type %s, at most %d are read", n, dns.TypeToString[t], MaxRRSIGsPerRRset)
+		}
+	}
 	keys, err := trustedKeys(ax.dnskey, ax.sigs[dns.TypeDNSKEY], o.Anchors, o.Now, o.Dates)
 	if err != nil {
 		return nil, err
