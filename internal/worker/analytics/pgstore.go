@@ -1,0 +1,120 @@
+package analytics
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/closed"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+)
+
+// NewStore is the Store over the worker's Postgres pool. Every tenant statement runs in WithTenant (one tenant a transaction), and the
+// purge table, which has no tenant row behind it once the tenant is gone, in WithGlobal under its own policy (3.3 item 2).
+func NewStore(db *store.Store) Store { return pgStore{db: db} }
+
+type pgStore struct{ db *store.Store }
+
+func (s pgStore) Lease(ctx context.Context, name, holder string, secs int) (ok bool, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+		ok, err = g.LeaseTake(name, holder, secs)
+		return err
+	})
+	return ok, err
+}
+
+func (s pgStore) OpenPurges(ctx context.Context, limit int) (out []store.PurgeRow, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		out, err = g.PurgesOpen(limit)
+		return err
+	})
+	return out, err
+}
+
+func (s pgStore) MaskedPurges(ctx context.Context, limit int) (out []store.PurgeRow, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		out, err = g.PurgesMasked(limit)
+		return err
+	})
+	return out, err
+}
+
+func (s pgStore) Access(ctx context.Context, tenant uuid.UUID) (a store.PurgeAccess, ok bool, err error) {
+	err = s.db.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) (err error) {
+		a, ok, err = tx.PurgeAccess()
+		return err
+	})
+	return a, ok, err
+}
+
+func (s pgStore) JudgedFrom(ctx context.Context) (out []store.IngestJudged, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		out, err = g.IngestJudgedFrom()
+		return err
+	})
+	return out, err
+}
+
+func (s pgStore) Applied(ctx context.Context, tenant, id uuid.UUID, applied, floor time.Time) error {
+	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.PurgeApplied(tenant, id, applied, floor) })
+}
+
+func (s pgStore) Mask(ctx context.Context, tenant, id uuid.UUID, at, used time.Time) (ok bool, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+		ok, err = g.PurgeMask(tenant, id, at, used)
+		return err
+	})
+	return ok, err
+}
+
+func (s pgStore) Done(ctx context.Context, tenant, id uuid.UUID, at time.Time) error {
+	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.PurgeDone(tenant, id, at) })
+}
+
+func (s pgStore) DeleteDone(ctx context.Context, before time.Time) (n int, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+		n, err = g.PurgesDeleteDone(before)
+		return err
+	})
+	return n, err
+}
+
+func (s pgStore) Alert(ctx context.Context, kind AlertKind, id uuid.UUID) error {
+	params, err := closed.NewParams(alertParams{Reason: kind, ID: id})
+	if err != nil {
+		return err
+	}
+	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := g.AlertOnce("warning", kind.String(), alertKey(kind, id), params)
+		return err
+	})
+}
+
+func (s pgStore) DeletingTenants(ctx context.Context, after uuid.UUID, limit int) (out []store.DeletingTenant, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		out, err = g.DeletingTenants(after, limit)
+		return err
+	})
+	return out, err
+}
+
+func (s pgStore) PurgeSeqSet(ctx context.Context, tenant uuid.UUID) (ok bool, err error) {
+	err = s.db.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) (err error) {
+		ok, err = tx.PurgeSeqSet()
+		return err
+	})
+	return ok, err
+}
+
+func (s pgStore) AccountPurgeOpen(ctx context.Context, tenant uuid.UUID, before, raised time.Time) error {
+	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.AccountPurgeOpen(tenant, before, raised) })
+}
+
+func (s pgStore) TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, held bool, err error) {
+	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+		deleted, held, err = g.TenantPurge(tenant)
+		return err
+	})
+	return deleted, held, err
+}
