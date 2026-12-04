@@ -82,6 +82,9 @@ func TestEachTimeRoutesAskForAProofInsideAnOpenWindow(t *testing.T) {
 
 	step := func(method, path string, body any, proof func() map[string]any, wantStatus int) {
 		t.Helper()
+		// A step is up to four requests of the sensitive class of the session (10 a minute, charged whatever the answer); a minute passes
+		// between steps so the next one meets a full bucket. The TOTP check reads the process clock, not this one.
+		f.ck.add(time.Minute)
 		// Inside an open window and with no header: refused, and nothing happened.
 		c.do(method, path, body).want(403, "step_up_required")
 		before := sessionStamp(f, c)

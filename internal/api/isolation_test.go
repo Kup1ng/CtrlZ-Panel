@@ -338,7 +338,10 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			Call:        func() isolation.Result { return result(b().sess.reauthPasskey(b().key)) },
 			CrossStatus: 401,
 			CrossMay:    []string{"auth_tickets"},
-			CrossBMay:   []string{"auth_tickets"},
+			// B's own session row too: the call carries a step-up token of B's own (the client makes it), and the pipeline spends it before
+			// the handler looks at the ids, so a refused call still uses it up (p1-auth 3.5a: a token serves one request, whatever the answer). The slot ends empty, but its two writes
+			// fire touch_updated_at, so the row differs by that column.
+			CrossBMay:   []string{"auth_tickets", "sessions"},
 			CrossReason: "a ceremony ticket dies with its first answer; the 256 bit ticket is held by its owner alone",
 			Cross: func() isolation.Result {
 				return result(b().sess.postT("/auth/reauth/passkey/finish", begin(b(), "/auth/reauth/passkey/begin"), a().body))
@@ -540,6 +543,9 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			}},
 		"deletePasskey": {Effect: isolation.Changes, Status: 204, Arrange: each(func(n *tn) { e.addKey(n); n.sess = e.session(n, true) }),
 			CrossStatus: 404,
+			// B's own session row changes: the token the call carried is spent before the handler answers 404 (p1-auth 3.5a).
+			CrossBMay:   []string{"sessions"},
+			CrossReason: "the refused call spends the step-up token B made for it: both writes of the slot touch updated_at of B's own session row",
 			Cross:       func() isolation.Result { return result(b().sess.do("DELETE", "/account/passkeys/"+a().passkeyID, nil)) },
 			Call:        func() isolation.Result { return result(b().sess.do("DELETE", "/account/passkeys/"+b().passkeyID, nil)) }},
 		"setPasskeyEnforcement": {Effect: isolation.Changes, Status: 200, Arrange: each(func(n *tn) { e.addKey(n); n.sess = e.session(n, true) }),

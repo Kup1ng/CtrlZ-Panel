@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/apispec"
@@ -42,6 +43,11 @@ func (c *client) autoStepUp(method, path string) string {
 		tok = t.Reveal()
 		return err
 	})
+	if errors.Is(err, session.ErrGone) {
+		// The cookie in the jar is no longer the session's: another request of a twin client rotated it first (the race tests send two
+		// requests on one cookie). A user's dialog would fail the same way, so the request goes out with no token and the server answers.
+		return ""
+	}
 	if err != nil {
 		// Errorf and not Fatalf: a request made from a goroutine (a race test) reaches here, and FailNow off the test goroutine ends the
 		// goroutine without a word and leaves the test waiting for it until the package times out.

@@ -67,6 +67,9 @@ func TestAPITokenManagement(t *testing.T) {
 	r.reauth(A.Tenant, A.User)
 	r.a.post("/api-tokens", map[string]any{"name": "a window is no proof", "kind": "read"}).want(403, "step_up_required")
 	r.a.noStepUp = false
+	// The refused creates above count against the sensitive class of the session (10 a minute, charged whatever the answer), and the
+	// create and the eight edits below need the rest of it: a minute passes, as it would between a user's dialogs.
+	f.ck.add(time.Minute)
 	f.env.Exec(t, `UPDATE ctrlz.sessions SET reauth_at = NULL WHERE tenant_id = $1`, A.Tenant)
 	r.reauth(A.Tenant, A.User)
 
