@@ -511,7 +511,10 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			// A's new ceremony with B's own attestation (A's ticket, B's id in the body).
 			CrossStatus: 401,
 			CrossMay:    []string{"auth_tickets"},
-			CrossBMay:   []string{"auth_tickets"},
+			// B's own session row too: passkeyFinish is on D88's every-time list, so the call carries a step-up token of B's own (the
+			// client makes it) and the pipeline spends it before the handler looks at the ids (p1-auth 3.5a: a token serves one request,
+			// whatever the answer). Both writes of the slot touch updated_at of B's session; nothing of A's is read or moved.
+			CrossBMay:   []string{"auth_tickets", "sessions"},
 			CrossReason: "a ceremony ticket dies with its first answer; the 256 bit ticket is held by its owner alone",
 			Cross: func() isolation.Result {
 				return result(b().sess.postT("/account/passkeys/finish", begin(b(), "/account/passkeys/begin"), a().body))
