@@ -1,0 +1,253 @@
+package release
+
+import (
+	"archive/tar"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// The base docker-compose.yml names each third-party image by tag and digest, for development and CI, and a
+// loaded archive may not carry that digest reference, so Compose would try to pull it (p6-ops finding 9).
+// release.yml is generated beside it and gives every service a local tag that exists only because the
+// installer loaded it, with pull_policy never, so no start can reach a registry (9.2).
+
+var (
+	pinnedRef  = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}$`)
+	versionRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	varImageRe = regexp.MustCompile(`^\$\{[A-Z0-9_]+:-([^}]+)\}$`)
+)
+
+// ownImage is the one image of the five Go roles; a service that runs it gets CTRLZ_VERSION.
+const ownImage = "ctrlz/panel"
+
+// ImageSpec is one image of a release.
+type ImageSpec struct {
+	// Name is the repository of the local tag, ctrlz/<last element of the base repository>.
+	Name string
+	// Source is the pinned reference to pull, empty for an image built from this tree.
+	Source string
+	// Services run it.
+	Services []string
+}
+
+// Tag is the local reference of the release.
+func (i ImageSpec) Tag(version string) string { return i.Name + ":" + version }
+
+// Plan is the images of a Compose file and which service runs which.
+type Plan struct {
+	Images    []ImageSpec
+	ImageOf   map[string]string // service -> image name
+	serviceNm []string
+}
+
+// ImagePlan reads the Compose text. A third-party image must be pinned by tag and digest (the same shape
+// internal/deploy accepts); an image written as ${VAR:-default} is one this tree builds. Two services that run
+// the same repository share one image: the five Go roles are one image, and the two Valkey servers another.
+// That is a difference from the letter of 9.2, which says an image per service: five archives of the same
+// bytes would be five times the size.
+func ImagePlan(compose []byte) (*Plan, error) {
+	var doc struct {
+		Services map[string]struct {
+			Image string `yaml:"image"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(compose, &doc); err != nil {
+		return nil, fmt.Errorf("release: docker-compose.yml: %w", err)
+	}
+	if len(doc.Services) == 0 {
+		return nil, errors.New("release: docker-compose.yml has no services")
+	}
+	byName := map[string]*ImageSpec{}
+	p := &Plan{ImageOf: map[string]string{}}
+	for svc, s := range doc.Services {
+		ref := strings.TrimSpace(s.Image)
+		source := ""
+		if m := varImageRe.FindStringSubmatch(ref); m != nil {
+			ref = m[1]
+		} else if !pinnedRef.MatchString(ref) {
+			return nil, fmt.Errorf("release: the image of %s is neither pinned by digest nor an image of this tree", svc)
+		} else {
+			source = ref
+		}
+		repo := ref
+		if i := strings.IndexByte(repo, '@'); i >= 0 {
+			repo = repo[:i]
+		}
+		if i := strings.LastIndexByte(repo, ':'); i >= 0 && !strings.Contains(repo[i:], "/") {
+			repo = repo[:i]
+		}
+		repo = repo[strings.LastIndexByte(repo, '/')+1:]
+		if repo == "" {
+			return nil, fmt.Errorf("release: the image of %s has no repository", svc)
+		}
+		name := "ctrlz/" + repo
+		sp, ok := byName[name]
+		if !ok {
+			sp = &ImageSpec{Name: name, Source: source}
+			byName[name] = sp
+		} else if sp.Source != source {
+			return nil, fmt.Errorf("release: %s is two different images", name)
+		}
+		sp.Services = append(sp.Services, svc)
+		p.ImageOf[svc] = name
+		p.serviceNm = append(p.serviceNm, svc)
+	}
+	sort.Strings(p.serviceNm)
+	for _, sp := range byName {
+		sort.Strings(sp.Services)
+		p.Images = append(p.Images, *sp)
+	}
+	sort.Slice(p.Images, func(i, j int) bool { return p.Images[i].Name < p.Images[j].Name })
+	return p, nil
+}
+
+// RenderReleaseYML writes release.yml for the Plan: the same bytes for the same input.
+func RenderReleaseYML(p *Plan, version string) ([]byte, error) {
+	if !versionRe.MatchString(version) {
+		return nil, errors.New("release: the release version is not usable as an image tag")
+	}
+	var b bytes.Buffer
+	b.WriteString("# Written by ctrlz-release. Not edited by hand: a release has one, generated from docker-compose.yml.\n")
+	b.WriteString("# Every image is a local tag the installer loaded from images/*.tar, and nothing is pulled.\n")
+	b.WriteString("services:\n")
+	for _, svc := range p.serviceNm {
+		name := p.ImageOf[svc]
+		fmt.Fprintf(&b, "  %s:\n", svc)
+		fmt.Fprintf(&b, "    image: %s:%s\n", name, version)
+		b.WriteString("    pull_policy: never\n")
+		b.WriteString("    build: !reset null\n")
+		if name == ownImage {
+			b.WriteString("    environment:\n")
+			fmt.Fprintf(&b, "      CTRLZ_VERSION: %q\n", version)
+		}
+	}
+	return b.Bytes(), nil
+}
+
+// CheckRelease is check S5: release.yml covers every service of the Compose file with a local tag of this
+// version, a policy of never and no build section, and images/ holds an archive that carries each tag, so no
+// reference of the release can be pulled and none is missing.
+func CheckRelease(compose, releaseYML []byte, imagesDir string) error {
+	plan, err := ImagePlan(compose)
+	if err != nil {
+		return err
+	}
+	var rel struct {
+		Services map[string]struct {
+			Image      string    `yaml:"image"`
+			PullPolicy string    `yaml:"pull_policy"`
+			Build      yaml.Node `yaml:"build"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal(releaseYML, &rel); err != nil {
+		return fmt.Errorf("release: release.yml: %w", err)
+	}
+	version := ""
+	for _, svc := range plan.serviceNm {
+		r, ok := rel.Services[svc]
+		if !ok {
+			return fmt.Errorf("release: release.yml has no entry for %s", svc)
+		}
+		name, tag, ok := strings.Cut(r.Image, ":")
+		if !ok || name != plan.ImageOf[svc] || strings.ContainsAny(r.Image, "@") || !versionRe.MatchString(tag) {
+			return fmt.Errorf("release: the image of %s is not a local tag of %s", svc, plan.ImageOf[svc])
+		}
+		if version == "" {
+			version = tag
+		} else if tag != version {
+			return fmt.Errorf("release: %s has the tag %s, the release is %s", svc, tag, version)
+		}
+		if r.PullPolicy != "never" {
+			return fmt.Errorf("release: %s has a pull policy other than never", svc)
+		}
+		if r.Build.Tag != "!reset" || r.Build.Kind != yaml.ScalarNode || r.Build.Value != "null" {
+			return fmt.Errorf("release: %s keeps a build section", svc)
+		}
+	}
+	if len(rel.Services) != len(plan.serviceNm) {
+		return errors.New("release: release.yml names a service the Compose file does not have")
+	}
+	have, err := archiveTags(imagesDir)
+	if err != nil {
+		return err
+	}
+	for _, im := range plan.Images {
+		if !have[im.Tag(version)] {
+			return fmt.Errorf("release: images/ has no archive carrying %s", im.Tag(version))
+		}
+	}
+	return nil
+}
+
+// archiveTags returns every tag that an image archive of the directory carries, read from its manifest.json
+// (the Docker save layout) and its index.json (the OCI layout a containerd image store writes). Only those two
+// small files are read; the layers are skipped.
+func archiveTags(dir string) (map[string]bool, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*.tar"))
+	if err != nil {
+		return nil, err
+	}
+	have := map[string]bool{}
+	for _, p := range files {
+		if err := tagsOf(p, have); err != nil {
+			return nil, fmt.Errorf("release: %s: %w", filepath.Base(p), err)
+		}
+	}
+	return have, nil
+}
+
+func tagsOf(path string, have map[string]bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	tr := tar.NewReader(f)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch strings.TrimPrefix(h.Name, "./") {
+		case "manifest.json":
+			var list []struct {
+				RepoTags []string `json:"RepoTags"`
+			}
+			if err := json.NewDecoder(io.LimitReader(tr, 1<<20)).Decode(&list); err != nil {
+				return errors.New("manifest.json does not decode")
+			}
+			for _, e := range list {
+				for _, t := range e.RepoTags {
+					have[t] = true
+				}
+			}
+		case "index.json":
+			var idx struct {
+				Manifests []struct {
+					Annotations map[string]string `json:"annotations"`
+				} `json:"manifests"`
+			}
+			if err := json.NewDecoder(io.LimitReader(tr, 1<<20)).Decode(&idx); err != nil {
+				return errors.New("index.json does not decode")
+			}
+			for _, m := range idx.Manifests {
+				if t := m.Annotations["io.containerd.image.name"]; t != "" {
+					have[strings.TrimPrefix(t, "docker.io/")] = true
+				}
+			}
+		}
+	}
+}
