@@ -97,6 +97,12 @@ const (
 	caaMissing
 )
 
+// caaAskable says a CAA query can be sent at all: a ready letsencrypt account and a resolver.
+func (i *Issuer) caaAskable(accounts []Account) bool {
+	a, ok := accountOf(accounts, LetsEncrypt)
+	return ok && a.State == AccountReady && i.cfg.CAA != nil
+}
+
 // lookupCAA asks for the set of a host and judges it against the letsencrypt account.
 func (i *Issuer) lookupCAA(ctx context.Context, host string, accounts []Account) caaState {
 	a, ok := accountOf(accounts, LetsEncrypt)
@@ -143,11 +149,17 @@ func (i *Issuer) checkCAA(ctx context.Context, st Settings) error {
 		if last, ok := i.lastCAA[k]; ok && now.Sub(last) < every {
 			continue
 		}
-		state := i.lookupCAA(ctx, host, accounts)
-		if state == caaNoAnswer {
-			continue // changes nothing (5.6); asked again on the next pass
+		if !i.caaAskable(accounts) {
+			continue // nothing is asked, so nothing is spaced: the first query goes out once the account is ready
 		}
+		state := i.lookupCAA(ctx, host, accounts)
+		// The time is recorded for a query with no answer too. Each try walks every pinned server with its own timeout, so
+		// asking again on the next 5 s Tick would hold the whole Tick for seconds while the resolver is down. A no-answer
+		// changes nothing else (5.6) and waits for the same cadence.
 		i.lastCAA[k] = now
+		if state == caaNoAnswer {
+			continue
+		}
 		switch state {
 		case caaBound:
 			errs = append(errs, i.cfg.Store.SetCAASeen(ctx, k, &now), i.cfg.Store.Close(ctx, AlertCAAMissing, string(k)))

@@ -407,5 +407,9 @@ func Bounds() []Bound {
 		{"MaxClockSkew", "how far a data class's Date header may lie from the panel's clock (internal/fetch, p6-ops 6.5), judged on the one response in hand; nothing shared that racing actors could spend"},
 		{"MaxRedirects", "redirects one fetch follows (internal/fetch, p6-ops 6.5), counted on the one request in hand; nothing shared that racing actors could spend"},
 		{"maxHeldReasonBytes", "longest held reason of an importer Result (internal/updates), cut on the value in hand; a size of one status row field, nothing shared that racing actors could spend"},
+		{"MaxActiveIssued", "active issued rows per kind (p6-ops 12), looked at by the issuer before the CA is asked so that an order that cannot be stored is not issued; a look and not the decision, which the insert of the row makes (acme Orders.FinishOrder, ErrSlotsFull)"},
+		{"MaxErrorDetail", "length of acme_orders.error_detail, cut on the CA's text in hand before it is stored; nothing shared that racing actors could spend"},
+		{"maxSnippet", "size above which a file in a snippet's place is not one of ours (internal/domainapply), judged on the file in hand; nothing shared that racing actors could spend"},
+		{"maxPairFile", "size above which a file in the place of a certificate or key of the Caddy directory is not one of ours (internal/domainapply), judged on the file in hand; nothing shared that racing actors could spend"},
 	}
 }

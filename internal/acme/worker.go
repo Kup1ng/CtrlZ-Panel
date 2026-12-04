@@ -3,6 +3,8 @@ package acme
 import (
 	"context"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
 )
 
 // tickEvery is how often Run calls Tick. The duties inside it keep their own cadence (a minute for planning, five minutes
@@ -37,13 +39,13 @@ func hold(parent context.Context, i *Issuer, lost <-chan struct{}, onError func(
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	if lost != nil {
-		go func() {
+		safego.Go(i.cfg.Log, unitLeaseWatch, func() {
 			select {
 			case <-lost:
 				cancel()
 			case <-ctx.Done():
 			}
-		}()
+		})
 	}
 	t := time.NewTicker(tickEvery)
 	defer t.Stop()
@@ -65,3 +67,11 @@ func sleep(ctx context.Context, d time.Duration) {
 	case <-time.After(d):
 	}
 }
+
+// unit names the one goroutine of this package for the log line of a kept panic (safego).
+type unit string
+
+const unitLeaseWatch unit = "acme_lease_watch"
+
+// Valid reports membership of the closed set.
+func (u unit) Valid() bool { return u == unitLeaseWatch }

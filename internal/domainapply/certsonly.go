@@ -5,9 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -136,52 +134,19 @@ func (t *target) moveSnippet(dir string) (bool, error) {
 	return true, nil
 }
 
-// maxSnippet is the size above which a file in the snippet's place is not a snippet of ours: ours are a few hundred bytes.
-const maxSnippet = 16 << 10
-
-// readSnippet returns the bytes of the snippet of the host, copied only when it is a small regular file. Caddy runs with
-// the same user as this tool and writes in this directory, so what stands at the snippet's name is not trusted: a symlink
-// there to a secret that only the one-shot can read (its database password, its intake key) would be copied back into the
-// Caddy volume as the .prev file. Anything that is not a regular file, or is too large, or is replaced by a symlink while
-// it is read, is foreign: it is reported as existing with no content, so the .prev holds nothing of it and the snippet
+// readSnippet returns the bytes of the snippet of the host. What stands at its name is not trusted (readBounded): anything
+// that is not a small regular file is reported as existing with no content, so the .prev holds nothing of it and the snippet
 // is replaced as one that was never ours.
 func readSnippet(dir, host string) (data []byte, exists bool, err error) {
-	name := snippetName(host)
-	fi, err := os.Lstat(filepath.Join(dir, name))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	if !fi.Mode().IsRegular() || fi.Size() > maxSnippet {
-		return nil, true, nil
-	}
-	// os.Root refuses a name that leaves the directory, so a swap to a symlink after the Lstat reads nothing outside it.
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, false, err
-	}
-	defer root.Close()
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, true, nil
-	}
-	defer f.Close()
-	if st, serr := f.Stat(); serr != nil || !st.Mode().IsRegular() {
-		return nil, true, nil
-	}
-	b, err := io.ReadAll(io.LimitReader(f, maxSnippet+1))
-	if err != nil || len(b) > maxSnippet {
-		return nil, true, nil
-	}
-	return b, true, nil
+	b, st, err := readBounded(dir, snippetName(host), maxSnippet)
+	return b, st != fileMissing, err
 }
 
-// same says the file holds exactly data.
+// same says the file holds exactly data. A file that cannot be read the bounded way is not the same, and is replaced by
+// a rename.
 func same(dir, name string, data []byte) bool {
-	b, err := os.ReadFile(filepath.Join(dir, name))
-	return err == nil && bytes.Equal(b, data)
+	b, st, err := readBounded(dir, name, maxPairFile)
+	return err == nil && st == fileRegular && bytes.Equal(b, data)
 }
 
 // prevFiles lists the .prev files of the hosts.

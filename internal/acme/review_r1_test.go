@@ -99,6 +99,10 @@ func TestAStoreErrorAfterTheCAIssuedDoesNotStrandTheOrder(t *testing.T) {
 		t.Fatalf("setup: the order is %s", s)
 	}
 	h.store.failFinish = nil
+	if err := h.tick(); err != nil || len(h.conn.obtained) != 1 {
+		t.Fatalf("the order was taken again at once (%v, %d)", err, len(h.conn.obtained))
+	}
+	h.clk.advance(OrderRetry)
 	if err := h.tick(); err != nil {
 		t.Fatal(err)
 	}

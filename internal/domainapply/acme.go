@@ -18,15 +18,15 @@ var acmeSnippetRe = regexp.MustCompile(`^tls ` + regexp.QuoteMeta(caddyTLSDir) +
 
 // acmeInstalled says whether the snippet of the host is the ACME script's and its pair is on disk. A snippet that names two
 // different stamps, has other lines, or whose pair is gone is not: Caddy would not load it, so it is treated as any other
-// stale snippet. A file that is missing is "no". A file that cannot be read or inspected is an error and never "no", as in
+// stale snippet. A file that is missing, or is not a small regular file, is "no". A file that cannot be read or inspected is an error and never "no", as in
 // keepNamed: the caller would otherwise remove the snippet that is being served because of a passing I/O fault.
 func acmeInstalled(dir, host string) (bool, error) {
-	b, err := os.ReadFile(snippetPath(dir, host))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
+	b, st, err := readBounded(dir, snippetName(host), maxSnippet)
 	if err != nil {
 		return false, fmt.Errorf("read the snippet of the host %s: %w", host, err)
+	}
+	if st != fileRegular {
+		return false, nil // missing, or not a file of ours (a link, a FIFO, a huge file): never the ACME script's
 	}
 	m := acmeSnippetRe.FindSubmatch(b)
 	if m == nil || string(m[1]) != string(m[2]) {

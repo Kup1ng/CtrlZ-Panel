@@ -9,9 +9,8 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-# The lock wait of a timer run (P7 9.1); a typed run waits 10 seconds.
-Environment=CTRLZ_LOCK_WAIT=7200
-ExecStart=/opt/ctrlz/current/scripts/domain-apply.sh --certs-only
+# The lock wait of a timer run (P7 9.1) is the argument below; a typed run waits 10 seconds. A unit of this tree sets no environment.
+ExecStart=/opt/ctrlz/current/scripts/domain-apply.sh --certs-only --lock-wait=7200
 # Two hours of lock wait, then a validate, a restart and 30 seconds of waiting for caddy, with room for a slow docker.
 TimeoutStartSec=7800
 KillMode=control-group

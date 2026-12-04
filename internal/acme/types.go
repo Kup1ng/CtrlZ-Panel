@@ -106,6 +106,9 @@ const (
 	WaitingRetry = time.Hour
 	// OrderCheck is how often the worker looks for a due set.
 	OrderCheck = time.Minute
+	// OrderRetry is how long an order waits after an error that left it unfinished. The CA may have issued before the error;
+	// asking again at the next Tick would issue again every few seconds and spend the duplicate-certificate limit.
+	OrderRetry = 15 * time.Minute
 	// FailurePause is the time after a failed order of a set in which no new one is made.
 	FailurePause = 6 * time.Hour
 	// RenewFailedAfter is how long a set must have failed for cert_renew_failed.

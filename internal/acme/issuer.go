@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,6 +28,8 @@ type Config struct {
 	CAA CAAResolver
 	// Now is the panel's clock.
 	Now appclock.Func
+	// Log keeps the line of a panic of the lease watcher; nil says nothing.
+	Log *slog.Logger
 	// Poll is how often Present looks at its challenge row; zero is 500 ms.
 	Poll time.Duration
 	// Roots replaces the embedded public roots in the result check. Only tests set it.
@@ -46,6 +49,7 @@ type Issuer struct {
 	lastARI      map[uuid.UUID]time.Time
 	refusedRows  map[uuid.UUID]bool
 	startChecked bool
+	afterIssue   map[uuid.UUID]int // failures after the CA issued, per order (order.go)
 }
 
 // New returns an Issuer.
@@ -61,6 +65,7 @@ func New(cfg Config) (*Issuer, error) {
 		lastCAA:     map[certcheck.Kind]time.Time{},
 		lastARI:     map[uuid.UUID]time.Time{},
 		refusedRows: map[uuid.UUID]bool{},
+		afterIssue:  map[uuid.UUID]int{},
 	}, nil
 }
 

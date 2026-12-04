@@ -319,6 +319,7 @@ var osMembers = map[string][]string{
 // LoadLibrary is as good as unsafe).
 var syscallMembers = map[string][]string{
 	"cmd/ctrlz":              {"SIGTERM"},                                                               // the stop signal of the service
+	"internal/domainapply":   {"O_NONBLOCK"},                                                            // the open of a file of the Caddy directory that Caddy can swap for a FIFO between the Lstat and the open: with it the open returns at once and the fstat refuses the file, so the one-shot never hangs holding the host lock (O6-r2-4)
 	"internal/geoip":         {"MAP_SHARED", "Mmap", "Munmap", "O_NOFOLLOW", "O_NONBLOCK", "PROT_READ"}, // the flags of every open in the directory the worker writes (OPS 6.2 item 8): no final symlink, and a FIFO planted there cannot hang the open; and the read-only mapping of the checked descriptor at the checked size (G0-r2-4), because the library's own Open maps whatever size the inode has by then
 	"internal/hub/hubtrust":  {"Stat_t"},                                                                // the group id of the NTS key file, so a renewed key (a new inode) keeps the group chrony reads it by
 	"internal/hub/hubingest": {"Statfs", "Statfs_t"},                                                    // the free part of the volume the write-ahead logs live on: 10 percent of it stays free (5.3)

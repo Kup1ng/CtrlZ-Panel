@@ -37,6 +37,10 @@ func (i *Issuer) processOrder(ctx context.Context, st Settings) error {
 		// and NextOrder never returns those. Reading ResetStuck again at the next Tick puts such an order back in the queue
 		// at once; it touches nothing else, so a failure that left the order elsewhere costs nothing.
 		i.startChecked = false
+		// ResetStuck keeps next_try_at, so the order is put back in the queue but NextOrder skips it for a while.
+		if ctx.Err() == nil && !errors.Is(err, errOrderEnded) {
+			err = errors.Join(err, i.hold(ctx, o, OrderRetry))
+		}
 	}
 	return err
 }
@@ -80,6 +84,10 @@ func (i *Issuer) processOne(ctx context.Context, st Settings, o Order) error {
 		if n >= MaxActiveIssued {
 			return i.fail(ctx, o, CodeSlotsFull, "") // seen before the CA is asked
 		}
+	}
+	if !test && !i.intakeKey(o.Kind).Valid() {
+		// Found only after the CA has issued, the missing key would cost a public certificate whose key is thrown away.
+		return i.fail(ctx, o, CodeNotReady, "")
 	}
 	if o.Kind != certcheck.Wildcard {
 		switch i.lookupCAA(ctx, d.Host(o.Kind), accounts) {
@@ -137,7 +145,31 @@ func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d 
 		}
 		return i.orderFailed(ctx, o, acct, err)
 	}
-	return i.finish(ctx, o, acct, st, d, key, chain)
+	if err := i.finish(ctx, o, acct, st, d, key, chain); err != nil {
+		// The CA has issued and the key is gone, so asking again issues a second certificate for the same names. One such
+		// retry is allowed, for a store error that passes (a deadlock, a restart of the database); the same order failing
+		// twice has a cause that waiting does not remove, so it ends here and the planner decides about a new one. The count
+		// lives in memory: a restart gives one more try, which is all it costs.
+		i.afterIssue[o.ID]++
+		if i.afterIssue[o.ID] < 2 {
+			return err
+		}
+		delete(i.afterIssue, o.ID)
+		if ferr := i.fail(ctx, o, CodeResultInvalid, ""); ferr != nil {
+			return errors.Join(err, ferr)
+		}
+		return errors.Join(err, errOrderEnded)
+	}
+	delete(i.afterIssue, o.ID)
+	return nil
+}
+
+// intakeKey is the public key an order's key is sealed to.
+func (i *Issuer) intakeKey(k certcheck.Kind) intakeseal.PublicKey {
+	if k == certcheck.Wildcard {
+		return i.cfg.WildcardIntake
+	}
+	return i.cfg.WebIntake
 }
 
 // replacesOf is the chain of the active issued row of the same CA and names that this order renews, for ARI's `replaces`
@@ -330,3 +362,6 @@ func sameNames(a, b []string) bool {
 }
 
 func leafNames(c *x509.Certificate) []string { return c.DNSNames }
+
+// errOrderEnded marks an error after which the order was already ended as failed, so processOrder does not hold it.
+var errOrderEnded = errors.New("acme: the order was ended after the CA issued")

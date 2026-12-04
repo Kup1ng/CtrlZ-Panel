@@ -92,9 +92,19 @@ func TestCAACadenceAndNoAnswer(t *testing.T) {
 	if h.store.caaSeen[certcheck.Panel] != nil {
 		t.Fatal("seen with no answer")
 	}
+	// A query with no answer waits for the 5-minute cadence like any other; the next Tick does not ask again.
+	noAnswerAsks := h.caa.asks
+	if noAnswerAsks == 0 {
+		t.Fatal("no query was sent")
+	}
+	h.clk.advance(5 * time.Second)
 	h.caa.err = nil
 	h.caa.sets["panel.example.ir"] = goodSet2(h)
 	h.caa.sets["admin.example.ir"] = goodSet2(h)
+	if err := h.caaStep(); err != nil || h.caa.asks != noAnswerAsks {
+		t.Fatalf("a query with no answer was asked again inside 5 minutes (%d, %d)", h.caa.asks, noAnswerAsks)
+	}
+	h.clk.advance(CAAUntilSeen)
 	if err := h.caaStep(); err != nil {
 		t.Fatal(err)
 	}

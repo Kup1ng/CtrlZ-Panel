@@ -185,7 +185,7 @@ func (s *legoSession) Revoke(ctx context.Context, chainPEM string, reason Revoke
 		return nil
 	}
 	ce := classify(err)
-	if ce.Kind == FailRefused {
+	if ce.aboutTheCertificate() {
 		// The CA's clock decides whether a refusal came after the row's own end (5.5), so its Date header is read
 		// from the directory the client already trusts.
 		ce.CADate = s.caDate(ctx)

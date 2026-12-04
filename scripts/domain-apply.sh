@@ -43,21 +43,26 @@ cd "$dir"
 die() { echo "domain-apply: $*" >&2; exit 1; }
 
 mode=full
-case "${1:-}" in
-  "") ;;
-  --certs-only) mode=certs; shift ;;
-  *) echo "usage: domain-apply.sh [--certs-only]" >&2; exit 2 ;;
-esac
-[ "$#" -eq 0 ] || { echo "usage: domain-apply.sh [--certs-only]" >&2; exit 2; }
+lock_wait=
+# --lock-wait=SECONDS is how the timer's unit asks for its long wait: a unit of this tree sets no environment (a lint
+# refuses the keys), and an argument is plain and visible in `systemctl cat`.
+for arg in "$@"; do
+  case "$arg" in
+    --certs-only) mode=certs ;;
+    --lock-wait=[0-9]*) lock_wait=${arg#--lock-wait=}
+      case "$lock_wait" in *[!0-9]*) echo "usage: domain-apply.sh [--certs-only] [--lock-wait=SECONDS]" >&2; exit 2 ;; esac ;;
+    *) echo "usage: domain-apply.sh [--certs-only] [--lock-wait=SECONDS]" >&2; exit 2 ;;
+  esac
+done
 [ -f .env ] || die "deploy/compose/.env is missing: run scripts/select-profile.sh first"
 
 # The host lock of p6-ops 9.7 and P7 9.1, one file for every command that changes the host: an exclusive flock, with the holder's
-# command written into it. A typed run waits 10 s and ends with the holder's name; the timer's run waits for CTRLZ_LOCK_WAIT, which
+# command written into it. A typed run waits 10 s and ends with the holder's name; the timer's run waits for --lock-wait=7200 (CTRLZ_LOCK_WAIT, for a test), which
 # its unit sets to 2 hours because the ClickHouse backup holds the lock at 04:30. Both modes take it, before the local lock below.
 host_lock="${CTRLZ_HOST_LOCK:-/run/ctrlz-host.lock}"
 if command -v flock >/dev/null 2>&1; then
   exec 8>>"$host_lock" || die "cannot open the host lock $host_lock"
-  if ! flock -w "${CTRLZ_LOCK_WAIT:-10}" 8; then
+  if ! flock -w "${lock_wait:-${CTRLZ_LOCK_WAIT:-10}}" 8; then
     die "the host lock is held by: $(head -c 120 "$host_lock" 2>/dev/null | tr -c '[:print:]' ' ')"
   fi
   printf 'domain-apply.sh %s\n' "$mode" >"$host_lock" 2>/dev/null || true
@@ -103,7 +108,8 @@ if [ "$mode" = certs ]; then
     echo "domain-apply: caddy is not running; no certificate was applied" >&2
     exit 0
   fi
-  oneshot() { docker compose --profile tools run --rm -T --no-deps domain-apply domain-apply "$@"; }
+  # One word only ("$1"): every call passes the single mode flag, and a function that passes all its words on is read by the image-pin lint as a compose wrapper whose first word is a subcommand.
+  oneshot() { docker compose --profile tools run --rm -T --no-deps domain-apply domain-apply "$1"; }
   # restore puts the kept snippets back and gets caddy running on them. Each part says so when it fails, and none stops the next.
   certs_back() {
     oneshot --certs-restore >/dev/null || echo "domain-apply: the kept snippets could not be put back: look at the Caddy volume" >&2

@@ -76,7 +76,8 @@ type Accounts interface {
 
 // Orders is acme_orders, acme_challenges and the certificate insert that ends an order.
 type Orders interface {
-	// ResetStuck sets an order left in presenting or validating back to queued (5.3 step 1, at start).
+	// ResetStuck sets an order left in presenting or validating back to queued (5.3 step 1, at start). It leaves next_try_at
+	// alone: the issuer holds an order that failed after the CA issued, and the hold must outlive the reset.
 	ResetStuck(ctx context.Context) error
 	// NextOrder returns the oldest order that is queued or waiting_node and whose next_try_at is null or passed. An order
 	// the issuer cannot run now (a closed gate, a CAA query with no answer) gets a later next_try_at (Issuer.hold), so it

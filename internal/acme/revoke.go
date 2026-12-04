@@ -174,8 +174,9 @@ func (i *Issuer) revokeAtCA(ctx context.Context, rv Revocation, row CertRow, acc
 			return false, serr
 		}
 		return true, i.finishRevocation(ctx, rv, now, "")
-	case errors.As(err, &ce) && ce.Kind == FailRefused && ce.endsAfter(row, now):
-		// The CA refuses a certificate that has ended by its own clock: nothing is left to revoke.
+	case errors.As(err, &ce) && ce.aboutTheCertificate() && ce.endsAfter(row, now):
+		// The CA answers about a certificate that has ended by its own clock (a refusal, or `unauthorized` for a certificate it
+		// no longer serves): nothing is left to revoke.
 		return true, i.finishRevocation(ctx, rv, now, "")
 	}
 	return false, i.retryRevocation(ctx, rv, now, codeOf(err))
@@ -198,4 +199,12 @@ func (i *Issuer) finishRevocation(ctx context.Context, rv Revocation, now time.T
 func (i *Issuer) retryRevocation(ctx context.Context, rv Revocation, now time.Time, code Code) error {
 	rv.NextTryAt, rv.ErrorCode = now.Add(RevokeRetry), code
 	return i.cfg.Store.UpdateRevocation(ctx, rv)
+}
+
+// aboutTheCertificate says the answer may be the CA's way of saying the certificate has ended: any answer but an outage, a
+// rate limit or alreadyRevoked. Boulder's problem type for an expired certificate is not one the panel can rely on (an
+// `unauthorized` maps to a validation failure here), so the end-of-life rule of 5.5 applies to all of them, with the CA's own
+// Date header as the clock.
+func (e *CAError) aboutTheCertificate() bool {
+	return e.Kind != FailUnreachable && e.Kind != FailRateLimited && e.Kind != FailAlreadyRevoked
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // scripts/domain-apply.sh --certs-only is what the daily timer runs (p6-ops 5.6). The faults it must never have: restarting
@@ -341,5 +342,18 @@ func TestCertsScriptReadsFinishedAtLikeHostlock(t *testing.T) {
 	r := runCertsScript(t, certsStub{oneShot: "unchanged", restoreDoc: "{\n  \"started_at\": \"x\",\n  \"finished_at\": \"2026-12-04T03:10:00Z\"\n}\n"})
 	if r.code != 0 || len(r.calls("--certs-only")) != 1 {
 		t.Errorf("a finished pretty-printed restore must not stop the run: code %d, calls %v", r.code, r.docker)
+	}
+}
+
+// The timer's unit gives its lock wait as an argument (a unit sets no environment), and the argument wins over the variable.
+func TestCertsScriptTakesTheLockWaitFromItsArgument(t *testing.T) {
+	r := runCertsScript(t, certsStub{args: []string{"--certs-only", "--lock-wait=abc"}})
+	if r.code != 2 || len(r.docker) != 0 {
+		t.Errorf("a non-numeric wait: code %d, calls %v", r.code, r.docker)
+	}
+	start := time.Now()
+	r = runCertsScript(t, certsStub{oneShot: "changed", holdLock: true, lockWait: "30", args: []string{"--certs-only", "--lock-wait=1"}})
+	if r.code == 0 || !strings.Contains(r.out, "ctrlz-host install") || time.Since(start) > 20*time.Second {
+		t.Errorf("code %d, out %q, after %v", r.code, r.out, time.Since(start))
 	}
 }

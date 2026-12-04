@@ -108,3 +108,7 @@ func Open(privPEM []byte, p Purpose, sealed []byte) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// Valid says the key was parsed. The zero PublicKey (a key file that was never mounted) is not valid, and Seal refuses it, so
+// a caller that holds a long task before sealing asks first.
+func (p PublicKey) Valid() bool { return p.pk != nil }

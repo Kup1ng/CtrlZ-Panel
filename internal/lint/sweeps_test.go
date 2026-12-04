@@ -91,6 +91,7 @@ var sweepNotASweep = map[string]string{
 	"auth_throttle_reset":               sweepSubject,
 	"keytool_totp_declare_lost":         sweepSubject,
 	"qDomainApplyCommit":                sweepSingle,
+	"qDomainApplyCertsCommit":           sweepSingle,
 	"qDomainSet":                        sweepSingle,
 	"qFreeDNSSet":                       sweepSingle,
 	"qProxySettingsSet":                 sweepSingle,

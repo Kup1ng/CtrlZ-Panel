@@ -87,6 +87,7 @@ var rowOrderExempt = map[string]stmtExempt{
 	"qIdempotencyFinish":      {"idempotency_keys", "keyed by its whole primary key (tenant, key), which names one row", "3284fcd1c37012ca3c2bddf46f821f9e901d2cc6cf0023330e41042f75b4f6c6"},
 	"qIdempotencyPurge":       {"idempotency_keys", "the purge of expired keys deletes a bounded batch by the whole key, which the worker cannot lock first (it holds no UPDATE on the table) and no other statement writes many rows of", "d4a554c2261bfa3225d6c9a61bddf7074cb52457e8a34ee474a415a534897cb4"},
 	"qDomainApplyCommit":      {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "c56434dd8ff3eca3c16c444fd2150973417ddb4d492271503232f88a8cef7564"},
+	"qDomainApplyCertsCommit": {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "af66f346bfa3829c7980d049fc20307b396e5749ea303f35ba42559364a7832c"},
 	"qDomainSet":              {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "2cf1e4c0ecc9315dbd6032c1007e81a19af2bce1a5859ee5a37090f164d2552c"},
 	"qFreeDNSSet":             {"free_dns_settings", "one row by construction (a singleton table with a CHECK on its key)", "83547031a7e81d5bcfcfbeaddeb9f693abb1ddf54204932fda1f61a4467d4714"},
 	"qGlobalPairSet":          {"public_settings", "one row by construction (a singleton table with a CHECK on its id)", "b28421178d4a2bcd29fedfbf2c15237316313dfa5889e9c5c59558899386456b"},
