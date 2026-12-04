@@ -36,6 +36,7 @@ var harnessPackages = map[string]string{
 	"internal/authtest":                 "the two-tenant and oracle harness of the auth packages, built on testpg",
 	"internal/auth/passkey/passkeytest": "a software authenticator",
 	"internal/store/catalogtest":        "the catalog checks, which read the whole database as the superuser",
+	"internal/store/growth":             "tests of the growth path (T-378) and no code: a standby with a TLS login, two hubs on one database; no production code has a reason to import it",
 	"internal/xraycorpus":               "one test and no code: it runs the pinned Xray binary that CI fetches over the share-link corpus (T-067); no production code has a reason to import it",
 }
 

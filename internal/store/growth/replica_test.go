@@ -141,26 +141,99 @@ exec gosu postgres postgres -c max_connections=200 -c listen_addresses='*' -c ho
 	return ctr, host, port.Num(), nil
 }
 
+// reads is what one tenant got from one server when it counted the rows of each tenant table.
+type reads struct {
+	counts  map[string]int64  // the tables it could read, and how many rows it saw
+	denied  map[string]bool   // the tables the role has no grant on
+	refused map[string]string // the tables the server could not serve at all, with the SQLSTATE
+}
+
+// The two SQLSTATEs a standby may answer a read of an unlogged table with ("cannot access temporary or unlogged relations
+// during recovery"). Either is that refusal, and neither is a permission, which is 42501.
+const (
+	sqlstateNotInPrerequisiteState = "55000"
+	sqlstateFeatureNotSupported    = "0A000"
+)
+
 // readCounts counts, for one tenant, the rows it sees in each tenant table, in a read-only transaction through
-// WithTenant. A table the role has no grant on is reported in denied, not as a failure.
-func readCounts(ctx context.Context, st *store.Store, tenant uuid.UUID, tables []string) (counts map[string]int64, denied map[string]bool, err error) {
-	counts, denied = map[string]int64{}, map[string]bool{}
+// WithTenant. A table the role has no grant on is reported in denied, and one the server cannot read at all (an unlogged
+// table on a standby) in refused; any other failure is the test's.
+func readCounts(ctx context.Context, st *store.Store, tenant uuid.UUID, tables []string) (reads, error) {
+	r := reads{counts: map[string]int64{}, denied: map[string]bool{}, refused: map[string]string{}}
 	for _, tb := range tables {
 		var n int64
 		err := st.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
 			// The table name comes from tables.yaml, never from a request.
 			return tx.DB().QueryRow(tx.Context(), "SELECT count(*) FROM ctrlz."+tb).Scan(&n)
 		})
+		var se *store.Error
 		switch {
 		case err == nil:
-			counts[tb] = n
+			r.counts[tb] = n
 		case errors.Is(err, store.ErrPermission):
-			denied[tb] = true
+			r.denied[tb] = true
+		case errors.As(err, &se) && (se.SQLState() == sqlstateNotInPrerequisiteState || se.SQLState() == sqlstateFeatureNotSupported):
+			r.refused[tb] = se.SQLState()
 		default:
-			return nil, nil, fmt.Errorf("%s: %w", tb, err)
+			return reads{}, fmt.Errorf("%s: %w", tb, err)
 		}
 	}
-	return counts, denied, nil
+	return r, nil
+}
+
+// unloggedTables are the tables of ctrlz that skip the write-ahead log on purpose (a domain a person tests must reach no
+// WAL and no replica, migration 0108), asked of the primary's catalog. A standby has no copy of them.
+func (l *stage2) unloggedTables(t *testing.T) map[string]bool {
+	t.Helper()
+	var list string
+	if err := l.s.db.Scan(l.s.ctx, `SELECT coalesce(string_agg(c.relname, ',' ORDER BY c.relname), '')
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'ctrlz' AND c.relkind IN ('r', 'p') AND c.relpersistence = 'u'`, nil, &list); err != nil {
+		t.Fatalf("the unlogged tables of the primary: %v", err)
+	}
+	out := map[string]bool{}
+	for _, tb := range strings.Split(list, ",") {
+		if tb != "" {
+			out[tb] = true
+		}
+	}
+	return out
+}
+
+// ownRows is, for each tenant table and each of the two tenants, how many rows the superuser finds under that tenant's
+// key. It is what a tenant must see through the policy, taken from the data and not from a constant, so the seed can
+// change without this test drifting from it.
+func (l *stage2) ownRows(t *testing.T, fx *catalogtest.Fixtures) map[string]map[uuid.UUID]int64 {
+	t.Helper()
+	out := map[string]map[uuid.UUID]int64{}
+	for _, tb := range fx.Tables.Tenant {
+		out[tb] = map[uuid.UUID]int64{}
+		for _, id := range []uuid.UUID{l.s.A.Tenant, l.s.B.Tenant} {
+			var n int64
+			if err := l.s.db.Scan(l.s.ctx, "SELECT count(*) FROM ctrlz."+tb+" WHERE "+fx.KeyColumn(tb)+" = $1", []any{id}, &n); err != nil {
+				t.Fatalf("%s: %v", tb, err)
+			}
+			out[tb][id] = n
+		}
+	}
+	return out
+}
+
+// waitReplay waits until the standby has replayed everything the primary had written when this was called. The seed is
+// one autocommit statement per row, so seeing the first row of the second tenant proves nothing about its last.
+func (l *stage2) waitReplay(t *testing.T, replica *store.Store) {
+	t.Helper()
+	var lsn string
+	if err := l.s.db.Scan(l.s.ctx, "SELECT pg_current_wal_lsn()::text", nil, &lsn); err != nil {
+		t.Fatal(err)
+	}
+	testwait.UntilEvery(t, 2*time.Minute, 500*time.Millisecond, "the standby to replay up to "+lsn+" of the primary", func() bool {
+		var done bool
+		err := replica.WithTenant(l.s.ctx, l.s.A.Tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
+			return tx.DB().QueryRow(tx.Context(), "SELECT pg_last_wal_replay_lsn() >= $1::text::pg_lsn", lsn).Scan(&done)
+		})
+		return err == nil && done
+	})
 }
 
 // tenantReadable are the tenant tables the tenant role may read according to grants.yaml: the expectation is taken from
@@ -193,6 +266,41 @@ type stage2 struct {
 	primaryPort       uint16
 	replicaHost       string
 	replicaPort       uint16
+	replica           testcontainers.Container
+}
+
+// logTail prints the last lines of the standby's server log: a connection that fails right after the container said it
+// was ready has its reason there and nowhere the store's sanitized error shows it.
+func (l *stage2) logTail(t *testing.T) {
+	t.Helper()
+	if l.replica == nil {
+		return
+	}
+	if rd, err := l.replica.Logs(l.s.ctx); err == nil {
+		var b bytes.Buffer
+		_, _ = b.ReadFrom(rd)
+		lines := strings.Split(b.String(), "\n")
+		t.Logf("the replica's log, last lines:\n%s", strings.Join(lines[max(0, len(lines)-30):], "\n"))
+	}
+}
+
+// mustOpen opens the store the way a service does (verify-full, the authority in PGSSLROOTCERT), trying for a while
+// because a container that has just said it is ready may still be settling its port. On failure it asks the driver
+// directly, which the store's error hides by design, so the run says why.
+func (l *stage2) mustOpen(t *testing.T, name, host string, port uint16) *store.Store {
+	t.Helper()
+	var st *store.Store
+	var last error
+	if !testwait.Holds(30*time.Second, 500*time.Millisecond, func() bool {
+		st, last = l.open(t, host, port, "verify-full")
+		return last == nil
+	}) {
+		_, raw := l.connect(host, port, "verify-full", l.caFile)
+		l.logTail(t)
+		t.Fatalf("the services' way in (verify-full, PGSSLROOTCERT) does not reach the %s: %v; the driver says: %v", name, last, raw)
+	}
+	t.Cleanup(st.Close)
+	return st
 }
 
 func (l *stage2) open(t *testing.T, host string, port uint16, mode string) (*store.Store, error) {
@@ -235,15 +343,9 @@ func TestStage2ReplicaOverTLSKeepsTheTenantsApart(t *testing.T) {
 			_ = ctr.Terminate(cctx)
 		})
 	}
+	l.replica = ctr
 	if err != nil {
-		if ctr != nil {
-			if rd, lerr := ctr.Logs(ctx); lerr == nil {
-				var b bytes.Buffer
-				_, _ = b.ReadFrom(rd)
-				lines := strings.Split(b.String(), "\n")
-				t.Logf("the replica's log, last lines:\n%s", strings.Join(lines[max(0, len(lines)-30):], "\n"))
-			}
-		}
+		l.logTail(t)
 		t.Fatal(err)
 	}
 	l.replicaHost, l.replicaPort = host, port
@@ -268,50 +370,50 @@ func TestStage2ReplicaOverTLSKeepsTheTenantsApart(t *testing.T) {
 	}
 
 	t.Setenv("PGSSLROOTCERT", l.caFile)
-	replica, err := l.open(t, l.replicaHost, l.replicaPort, "verify-full")
-	if err != nil {
-		t.Fatalf("the services' way in (verify-full, PGSSLROOTCERT) does not reach the replica: %v", err)
-	}
-	t.Cleanup(replica.Close)
-	primary, err := l.open(t, l.primaryHost, l.primaryPort, "verify-full")
-	if err != nil {
-		t.Fatalf("verify-full does not reach the primary: %v", err)
-	}
-	t.Cleanup(primary.Close)
+	// The primary first: if only the replica fails to open, the fault is the standby's and not the certificate's.
+	primary := l.mustOpen(t, "primary", l.primaryHost, l.primaryPort)
+	replica := l.mustOpen(t, "replica", l.replicaHost, l.replicaPort)
 
-	// Wait for the replay of the seed, then run the two-tenant reads on both servers.
-	testwait.UntilEvery(t, 2*time.Minute, time.Second, "the standby to replay the seed", func() bool {
-		c, _, err := readCounts(ctx, replica, l.s.B.Tenant, []string{"tenants"})
-		return err == nil && c["tenants"] == 1
-	})
+	// Wait for the replay of everything the seed wrote, then run the two-tenant reads on both servers.
+	l.waitReplay(t, replica)
+	want := l.ownRows(t, fx)
+	for _, tb := range readable {
+		// Each tenant has rows in the table, so a tenant that sees the same count has not been shown the other's, and one
+		// that sees fewer is reading a table that has not replayed.
+		if want[tb][l.s.A.Tenant] < 1 || want[tb][l.s.B.Tenant] < 1 {
+			t.Fatalf("the seed leaves %d rows of tenant A and %d of tenant B in %s: the two-tenant read of it would prove nothing",
+				want[tb][l.s.A.Tenant], want[tb][l.s.B.Tenant], tb)
+		}
+	}
+	unlogged := l.unloggedTables(t)
+	if len(unlogged) == 0 {
+		t.Fatal("the primary has no unlogged table in ctrlz: this test expects the domain test tables (migration 0108) and would otherwise stop covering the standby's refusal")
+	}
 	for name, st := range map[string]*store.Store{"primary": primary, "replica": replica} {
 		for who, tenant := range map[string]uuid.UUID{"A": l.s.A.Tenant, "B": l.s.B.Tenant} {
-			counts, denied, err := readCounts(ctx, st, tenant, fx.Tables.Tenant)
+			got, err := readCounts(ctx, st, tenant, fx.Tables.Tenant)
 			if err != nil {
 				t.Fatalf("%s as tenant %s: %v", name, who, err)
 			}
 			for _, tb := range readable {
-				// One row of each tenant is in every table: a tenant that sees two is reading the other's, and one that
-				// sees none is reading a table that has not replayed.
-				if counts[tb] != 1 {
-					t.Errorf("%s: tenant %s sees %d rows of %s, want exactly its own one", name, who, counts[tb], tb)
+				if name == "replica" && unlogged[tb] {
+					// A standby has no copy of an unlogged table, which is what keeps a tested domain off the replica.
+					if _, read := got.counts[tb]; read || got.refused[tb] == "" {
+						t.Errorf("replica: tenant %s read the unlogged table %s (refused with %q); a standby cannot serve it", who, tb, got.refused[tb])
+					}
+					continue
+				}
+				if got.counts[tb] != want[tb][tenant] {
+					t.Errorf("%s: tenant %s sees %d rows of %s, want exactly its own %d (the other tenant has %d)",
+						name, who, got.counts[tb], tb, want[tb][tenant], want[tb][l.s.A.Tenant]+want[tb][l.s.B.Tenant]-want[tb][tenant])
 				}
 			}
 			for _, tb := range unreadable {
-				if !denied[tb] {
+				// An unlogged table the role cannot read fails first at the standby, before the grant is looked at.
+				if !got.denied[tb] && !(name == "replica" && unlogged[tb] && got.refused[tb] != "") {
 					t.Errorf("%s: tenant %s could read %s, which grants.yaml gives it no right on", name, who, tb)
 				}
 			}
-		}
-	}
-	// The rows were really two per table: a count of one is the policy at work and not an empty table.
-	for _, tb := range readable {
-		var n int64
-		if err := l.s.db.Scan(ctx, "SELECT count(*) FROM ctrlz."+tb, nil, &n); err != nil {
-			t.Fatal(err)
-		}
-		if n != 2 {
-			t.Errorf("the primary holds %d rows of %s, the seed writes 2", n, tb)
 		}
 	}
 

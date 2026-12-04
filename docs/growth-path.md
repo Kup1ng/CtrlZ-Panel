@@ -52,6 +52,9 @@ where they are and are given the new addresses.
 - The replica is a standby for failover, backups and read-only reports. **No service routes a read to it today**: each
   role has one database address. What is proven is that a tenant reading the replica sees only its own rows (below),
   so a later read-only route does not weaken the boundary. A read routed there must tolerate replication lag.
+- **Two tables do not exist on the replica.** `domain_tests` and `filter_preview_results` are `UNLOGGED` on purpose (a
+  domain a person tests must reach no write-ahead log and no replica, migration 0108), and a standby cannot read an
+  unlogged table. A future read-only route must keep domain tests and the filter preview on the primary.
 
 **Settings.**
 
@@ -83,14 +86,16 @@ in the catalog, not in the connection, so it holds on a replica as on the primar
 
 **Proven (T-378).** `TestStage2ReplicaOverTLSKeepsTheTenantsApart`: a primary and a replica in two containers; the
 primary serves TLS and the replica takes its base backup and streams over TLS (the primary shows the standby `streaming`
-with an SSL connection); the store opens both with `verify-full` and `PGSSLROOTCERT`; the two-tenant reads (A sees its
-one row and B its one row of every table the tenant role may read, and cannot read the others) give the same answer
-on the replica as on the primary; the replica refuses a read-write transaction; `verify-full` is refused for a
+with an SSL connection); the store opens both with `verify-full` and `PGSSLROOTCERT`; the two-tenant reads (each tenant sees exactly the rows the superuser finds under its own key, and the other tenant has
+rows too, in every table the tenant role may read, and cannot read the others) give the same answer on the replica as on
+the primary once the standby has replayed the primary's write position; the one exception is the two unlogged tables,
+which the primary serves and the standby refuses to read; the replica refuses a read-write transaction; `verify-full` is refused for a
 certificate of another authority and for a name the certificate does not carry.
 
 **Not proven, not built.** deploy/compose/stage2.yml (the whole stage as a Compose file with a second network) is not
 built: it needs the ClickHouse TLS above, a replication login in the bootstrap, a `br-cz-` bridge in the host firewall
-table of P6 9.5, and a run on real hosts. The services' own containers are not run against the replica in the test.
+table of P6 9.5, and a run on real hosts. The services' own containers are not run against the replica in the test, so
+the Go test is the check of the Postgres half of stage 2 and nothing proves the ClickHouse half or the whole layout.
 
 ## Stage 3: sharded analytics and more than one hub
 
@@ -142,8 +147,9 @@ a head signed by either verifies under the same root.
   on one hub, or the dedupe moves into the database (P5 5.3).
 - **Memory only.** The latest heartbeats (`Trackers`) and the open streams are in each hub's memory.
 - **Database connections.** 16 per hub (stage 2 above).
-- **Addresses.** A node holds one hub address (`agent.conf`, `Hub`), and a hub's install command carries
-  `CTRLZ_HUB_HOST`. Two hubs behind one name need that name to reach both; nothing here balances them.
+- **Addresses.** A node holds one hub address (`agent.conf`, `Hub`), taken from the install command
+  of the node, which carries the host the hub names in its own `CTRLZ_HUB_HOST`. With two hubs that host must be a name
+  both answer under. Two hubs behind one name need that name to reach both; nothing here balances them.
 
 **Settings.** `CTRLZ_HUB_HOST`, `CTRLZ_HUB_LISTEN`, `CTRLZ_HUB_SPOOL_DIR`, `CTRLZ_SPOOL_KEY_FILE`,
 `CTRLZ_HUB_WAL_LOGS_MAX`, `CTRLZ_HUB_WAL_COUNTERS_MAX`, `CTRLZ_DB_MAX_CONNS`.
@@ -169,4 +175,4 @@ and the dedupe above, and a catalog rollout across two hubs. They are a run of t
 | every ClickHouse table's sorting key starts with `tenant_id` | `TestClickHouseSortingKeysStartWithTheTenant`, `TestClickHouseMigrationsShape` | GitHub, ClickHouse container; the second needs none |
 | Postgres over TLS with `verify-full`, a streaming replica, the two-tenant reads on it | `TestStage2ReplicaOverTLSKeepsTheTenantsApart` | GitHub, two Postgres containers |
 | two hubs, one holder of `hub-decider`, a node moves without a missed entry | `TestTwoHubsShareOneDatabaseAndOnlyTheLeaseHolderSigns` | GitHub, Postgres container |
-| this file names settings that exist | TestGrowthPathNamesRealSettings (the test that reads this file) | anywhere |
+| this file names settings that exist | TestGrowthPathNamesRealSettings (the test that reads this file) | anywhere, with `-short`: the package's TestMain starts a Postgres container without it |

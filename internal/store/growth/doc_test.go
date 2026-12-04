@@ -11,7 +11,7 @@ import (
 
 // docs/growth-path.md is a claim about the code, and a claim about code goes stale quietly. This test reads it: every
 // setting it names exists in the Compose file, a profile or the Go sources, every test and file it names exists, and
-// every stage still says what moves, which settings move it and what the schema gives. It needs no container.
+// every stage still says what moves, which settings move it and what the schema gives. It needs no container, but the package's TestMain starts one unless -short is given, so run it with -short.
 
 var (
 	settingRe = regexp.MustCompile("`(CTRLZ_[A-Z0-9_]+)`")
