@@ -408,21 +408,24 @@ type NewSession struct {
 	AuthMethod        string // password, otp or passkey
 	IP                netip.Addr
 	UserAgent         string
+	// ReauthAt opens the reauth window at creation, for a login that has just proved what a reauth of the account would
+	// ask (D88, spec 3.5). Nil leaves the window closed. It is written from the application clock, like every reauth_at.
+	ReauthAt *time.Time
 	// At is the application clock at creation. It stamps last_seen_at, which the
 	// session list shows and a touch moves, on the same clock as the expiries.
 	At time.Time
 }
 
 const qSessionCreate = `INSERT INTO ctrlz.sessions
-  (id, tenant_id, user_id, token_hash, remember_me, idle_expires_at, absolute_expires_at, restricted, auth_method, ip, user_agent, last_seen_at)
-VALUES (COALESCE($12::uuid, uuidv7()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+  (id, tenant_id, user_id, token_hash, remember_me, idle_expires_at, absolute_expires_at, restricted, auth_method, ip, user_agent, last_seen_at, reauth_at)
+VALUES (COALESCE($12::uuid, uuidv7()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $13::timestamptz)
 RETURNING id`
 
 // SessionCreate inserts a session and returns its id.
 func (t Tx) SessionCreate(s NewSession) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := t.tx.QueryRow(t.ctx, qSessionCreate, t.tenant, s.UserID, s.TokenHash, s.RememberMe, s.IdleExpiresAt,
-		s.AbsoluteExpiresAt, s.Restricted, s.AuthMethod, addrArg(s.IP), emptyNull(clipUserAgent(s.UserAgent)), s.At, nilUUID(s.ID)).Scan(&id)
+		s.AbsoluteExpiresAt, s.Restricted, s.AuthMethod, addrArg(s.IP), emptyNull(clipUserAgent(s.UserAgent)), s.At, nilUUID(s.ID), s.ReauthAt).Scan(&id)
 	return id, sanitize(err)
 }
 
@@ -548,7 +551,8 @@ const (
 const qSessionRotate = `UPDATE ctrlz.sessions
 SET token_hash = $3, idle_expires_at = $4, last_seen_at = $7::timestamptz,
     reauth_at = CASE $5::text WHEN 'set' THEN $7::timestamptz WHEN 'clear' THEN NULL ELSE reauth_at END,
-    restricted = restricted AND NOT $6::boolean
+    restricted = restricted AND NOT $6::boolean,
+    step_up_hash = NULL, step_up_target = NULL, step_up_until = NULL
 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`
 const qSessionRotateRefresh = `UPDATE ctrlz.refresh_tokens SET revoked_at = now()
 WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND session_id = $2 AND revoked_at IS NULL` + orderedUpdate + `))`
@@ -589,7 +593,8 @@ func (t Tx) SessionReauthClear(user, id uuid.UUID) error {
 }
 
 const qSessionRefreshToken = `UPDATE ctrlz.sessions
-SET token_hash = $3, idle_expires_at = $4, last_seen_at = $5, reauth_at = NULL
+SET token_hash = $3, idle_expires_at = $4, last_seen_at = $5, reauth_at = NULL,
+    step_up_hash = NULL, step_up_target = NULL, step_up_until = NULL
 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND absolute_expires_at > $5`
 
 // SessionRefreshToken is the session half of POST /auth/refresh (3.4): a new
@@ -602,6 +607,53 @@ func (t Tx) SessionRefreshToken(id uuid.UUID, newHash []byte, idleExpiresAt, now
 		return false, sanitize(err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// The step-up slot of a session (p1-auth 3.5a): one unspent token, bound to the session row, to the method and the path it was made
+// for, and to five minutes of the application clock. A rotation and a refresh clear it in their own statements (above), so a token
+// lives only with the cookie it was made under. The put names that cookie (token_hash in the WHERE clause), so a proof that finished after a
+// rotation or a refresh moved the session to another cookie writes nothing and leaves no token on a row its caller cannot use.
+const qSessionStepUpPut = `UPDATE ctrlz.sessions SET step_up_hash = $3, step_up_target = $4, step_up_until = $5
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND token_hash = $6::bytea`
+
+// SessionStepUpPut stores the token a reauth call made for target, replacing an unspent one. cookie is the hash of the session cookie the
+// call was resolved with. false for a revoked or foreign session, and for one that has moved to another cookie since.
+func (t Tx) SessionStepUpPut(id uuid.UUID, cookie, hash []byte, target string, until time.Time) (bool, error) {
+	if len(cookie) == 0 {
+		return false, nil
+	}
+	tag, err := t.tx.Exec(t.ctx, qSessionStepUpPut, t.tenant, id, hash, target, until, cookie)
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// The spend is one conditional UPDATE, so two requests with one token cannot both pass: the second finds the slot already cleared (or
+// waits on the row lock and then finds it). The tenant, the session id, the hash, the target and the clock all sit in the WHERE clause,
+// so a token of another tenant, session, route or age spends nothing and leaves the slot as it was.
+const qSessionStepUpSpend = `UPDATE ctrlz.sessions SET step_up_hash = NULL, step_up_target = NULL, step_up_until = NULL
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND step_up_hash = $3 AND step_up_target = $4 AND step_up_until > $5
+RETURNING id`
+
+// SessionStepUpSpend consumes the token if it is the session's own, for target, and not past now (the application clock). It reports
+// whether it did.
+func (t Tx) SessionStepUpSpend(id uuid.UUID, hash []byte, target string, now time.Time) (bool, error) {
+	var got uuid.UUID
+	err := t.tx.QueryRow(t.ctx, qSessionStepUpSpend, t.tenant, id, hash, target, now).Scan(&got)
+	return notFound(err)
+}
+
+// The peek is the spend's WHERE clause as a read: it changes nothing. A route that must look at the proof before it pays for heavy work and
+// spends it only after (changePassword: the strength check and the hash come first, so a weak password keeps the token) asks it first.
+const qSessionStepUpPeek = `SELECT true FROM ctrlz.sessions
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND step_up_hash = $3 AND step_up_target = $4 AND step_up_until > $5`
+
+// SessionStepUpPeek says whether SessionStepUpSpend would spend now. It is an answer for the moment: the spend decides.
+func (t Tx) SessionStepUpPeek(id uuid.UUID, hash []byte, target string, now time.Time) (bool, error) {
+	var got bool
+	err := t.tx.QueryRow(t.ctx, qSessionStepUpPeek, t.tenant, id, hash, target, now).Scan(&got)
+	return notFound(err)
 }
 
 const qSessionRevoke = `UPDATE ctrlz.sessions SET revoked_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND revoked_at IS NULL`

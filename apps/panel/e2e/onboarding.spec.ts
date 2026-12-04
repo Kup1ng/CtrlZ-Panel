@@ -13,9 +13,9 @@ const LANGS = [
   {lang: "en", dir: "ltr", digit: (n: number) => String(n)},
 ] as const;
 
-// The lab's facts: the first two steps are done, the next two are not, and the tutorial has no fact to be done by.
+// The lab's facts: the first two steps are done, the next two are not, and the guide is done only once it was opened (tutorial_seen_at, which the lab's account does not have).
 const DONE = ["createProfile", "enableFilter"] as const;
-const OPEN_WITH_BUTTON = ["addEndpoint", "configureEndpoint"] as const;
+const OPEN_WITH_BUTTON = ["addEndpoint", "configureEndpoint", "tutorial"] as const;
 
 for (const {lang, dir, digit} of LANGS) {
   test.describe(`${lang} (${dir})`, () => {
@@ -23,7 +23,7 @@ for (const {lang, dir, digit} of LANGS) {
       test.describe(`at ${width}px`, () => {
         test.use({viewport: {width, height: 900}});
 
-        test("a done step has a check and the word Done, no Start button; an open one has its button; the count says so (T-119)", async ({page, context, baseURL}) => {
+        test("a done step has a check and the word Done, no button; an open one has its own button; the count says so (T-119)", async ({page, context, baseURL}) => {
           await signIn(context, baseURL);
           await page.goto(LAB(lang));
           const card = page.getByTestId("sample-onboarding").locator(".onboarding");
@@ -33,33 +33,41 @@ for (const {lang, dir, digit} of LANGS) {
           const steps = card.locator(".onboarding__steps > *");
           await expect(steps).toHaveCount(5);
           const word = shell(lang, "onboarding.done");
-          const start = shell(lang, "onboarding.start");
+          const actionOf = (id: string) => shell(lang, `onboarding.steps.${id}.action`);
           for (const id of DONE) {
             const step = steps.filter({hasText: shell(lang, `onboarding.steps.${id}.title`)});
             await expect(step, id).toHaveCount(1);
             // Done is a word and a mark that is not colour: the text is there for everyone, and the check is the icon's shape.
             await expect(step.getByText(word, {exact: true}), `${id} says Done`).toBeVisible();
             await expect(step.locator("svg").first(), `${id} has its check`).toBeVisible();
-            await expect(step.getByRole("button", {name: start}), `${id} has no Start`).toHaveCount(0);
+            await expect(step.getByRole("button"), `${id} has no button`).toHaveCount(0);
           }
           for (const id of OPEN_WITH_BUTTON) {
             const step = steps.filter({hasText: shell(lang, `onboarding.steps.${id}.title`)});
             await expect(step.getByText(word, {exact: true}), `${id} is not done`).toHaveCount(0);
-            await expect(step.getByRole("button", {name: start}), `${id} has Start`).toBeVisible();
+            await expect(step.getByRole("button", {name: actionOf(id)}), `${id} has its button`).toBeVisible();
           }
           // The check is a different drawing from the step's own icon, so a done step differs from an open one by shape and not by colour alone.
           const iconOf = (id: string) => steps.filter({hasText: shell(lang, `onboarding.steps.${id}.title`)}).locator("svg").first().innerHTML();
           expect(await iconOf("createProfile")).not.toBe(await iconOf("addEndpoint"));
           expect(await iconOf("createProfile")).toBe(await iconOf("enableFilter"));
-          // The tutorial is not a fact and has no target yet: neither Done nor Start.
-          const tutorial = steps.filter({hasText: shell(lang, "onboarding.steps.tutorial.title")});
-          await expect(tutorial.getByText(word, {exact: true})).toHaveCount(0);
-          await expect(tutorial.getByRole("button")).toHaveCount(0);
           // Exactly the two done words are on the card.
           await expect(card.getByText(word, {exact: true})).toHaveCount(2);
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll").toBe(true);
         });
       });
     }
+
+    test.describe("at 1280px", () => {
+      test.use({viewport: {width: 1280, height: 900}});
+
+      test("the guide step opens the docs page (T-119)", async ({page, context, baseURL}) => {
+        await signIn(context, baseURL);
+        await page.goto(LAB(lang));
+        const card = page.getByTestId("sample-onboarding").locator(".onboarding");
+        await card.getByRole("button", {name: shell(lang, "onboarding.steps.tutorial.action")}).click();
+        await expect(page).toHaveURL(/\/docs$/);
+      });
+    });
   });
 }

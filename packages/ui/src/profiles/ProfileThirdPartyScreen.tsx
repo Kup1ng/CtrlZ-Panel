@@ -6,7 +6,6 @@
 import {Alert} from "@heroui/react";
 import {useCatalogFilters, useProfileFilters} from "@ctrlz/api-client/hooks/filters.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Link} from "@ctrlz/i18n/navigation.ts";
 import {useTranslations} from "next-intl";
 
 import {CardGrid} from "../data/CardGrid.tsx";
@@ -14,8 +13,9 @@ import {useUrlDialog} from "../dialog/useUrlDialog.ts";
 import {SectionEmpty} from "../feedback/SectionEmpty.tsx";
 import {SectionError} from "../feedback/SectionError.tsx";
 import {FilterGridSkeleton, ScreenStack, useSortedFilters} from "./FilterGridShell.tsx";
+import {CatalogDeliveryNotice} from "./CatalogDeliveryNotice.tsx";
 import {FilterKindNav, FilterTile} from "./FilterTile.tsx";
-import {cardOf, manyListsOn, onCount, thirdPartyFilters} from "./filtersModel.ts";
+import {cardOf, manyFiltersOn, manyListsOn, nativeFilters, onCount, thirdPartyFilters} from "./filtersModel.ts";
 import {useProfileFrame} from "./ProfileFrameContext.tsx";
 import {profileHref, thirdPartyHref} from "./profileRoutes.ts";
 import {useFilterChanges} from "./useFilterChanges.ts";
@@ -57,26 +57,30 @@ export function ProfileThirdPartyScreen({profileId}: {profileId: string}) {
         <FilterKindNav current="third-party" nativeHref={profileHref(profileId, "filters")} thirdPartyHref={thirdPartyHref(profileId)} />
       </div>
 
+      <CatalogDeliveryNotice kind="filters" />
+
+      {/* One notice, not two: the Advanced Mode text, and under it the many-lists warning while it applies (FE-07). The live region stays in the
+          page and only its content changes, so a reader hears it when the second list goes on. */}
       <Alert status="warning" data-testid="advanced-mode">
         <Alert.Indicator />
         <Alert.Content>
           <Alert.Title>{t("thirdParty.advanced.title")}</Alert.Title>
-          <Alert.Description>{t("thirdParty.advanced.text")}</Alert.Description>
+          <Alert.Description>
+            {t("thirdParty.advanced.text")}
+            <span role="status" data-testid="many-lists" className="mt-2 block empty:hidden">
+              {manyListsOn(on) ? (
+                <>
+                  <strong>{t("thirdParty.many.title")}.</strong> {t("thirdParty.many.text")}
+                </>
+              ) : manyFiltersOn(onCount(nativeFilters(catalog.data), rows.data), on) ? (
+                <>
+                  <strong>{t("filters.many.title")}.</strong> {t("filters.many.text")}
+                </>
+              ) : null}
+            </span>
+          </Alert.Description>
         </Alert.Content>
       </Alert>
-
-      {/* The live region stays in the page and only its content changes, so a reader hears it when the second list goes on. */}
-      <div role="status" data-testid="many-lists" className="empty:sr-only">
-        {manyListsOn(on) ? (
-          <Alert status="warning">
-            <Alert.Indicator />
-            <Alert.Content>
-              <Alert.Title>{t("thirdParty.many.title")}</Alert.Title>
-              <Alert.Description>{t("thirdParty.many.text")}</Alert.Description>
-            </Alert.Content>
-          </Alert>
-        ) : null}
-      </div>
 
       {sorted.length === 0 ? (
         <SectionEmpty icon="filters" title={t("thirdParty.empty")} />
@@ -95,11 +99,6 @@ export function ProfileThirdPartyScreen({profileId}: {profileId: string}) {
           ))}
         </CardGrid>
       )}
-      <p className="text-sm">
-        <Link href={profileHref(profileId, "filters")} className="text-muted underline">
-          {t("thirdParty.back")}
-        </Link>
-      </p>
     </ScreenStack>
   );
 }

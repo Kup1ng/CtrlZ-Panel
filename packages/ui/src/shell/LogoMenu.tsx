@@ -7,9 +7,8 @@ import {isLocale, localeAutonym, locales, type Locale} from "@ctrlz/i18n/locale.
 import {useLocale, useTranslations} from "next-intl";
 import {useState} from "react";
 import type {Key} from "react-aria-components";
-import type {FeedbackKind} from "@ctrlz/api-client/hooks/apiTokens.ts";
 
-import {FeedbackDialog} from "./FeedbackDialog.tsx";
+import {FeedbackDialog, type FeedbackMessageKind} from "./FeedbackDialog.tsx";
 import {useTheme} from "../theme/useTheme.ts";
 import type {ThemeMode} from "../theme/config.ts";
 import {useLocaleSwitch} from "./localeSwitch.ts";
@@ -33,7 +32,7 @@ export function LogoMenu() {
   const switchLocale = useLocaleSwitch();
   const {mode, setMode} = useTheme();
   const app = useApp();
-  const [feedback, setFeedback] = useState<FeedbackKind | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackMessageKind | null>(null);
 
   return (
     <>
@@ -42,6 +41,10 @@ export function LogoMenu() {
           <Logo aria-hidden className="shell-logo" />
           <span className="shell-logo-name" data-sidebar="label">
             {c("appName")}
+          </span>
+          {/* The logo is where language, theme and the links live; a caret says it is a menu and not only a mark (it goes with the label when the sidebar is narrow). */}
+          <span aria-hidden="true" data-sidebar="label" className="shell-logo-caret text-muted flex">
+            <Icon name="chevron" className="size-3.5 rotate-90" />
           </span>
         </Button>
         <Dropdown.Popover placement="bottom start" className="min-w-56">

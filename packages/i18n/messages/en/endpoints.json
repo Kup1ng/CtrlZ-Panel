@@ -153,6 +153,7 @@
         "soft_disabled": "The filter does not apply, and DNS answers like an ordinary resolver.",
         "hard_disabled": "Nothing is answered, and devices have no DNS."
       },
+      "moreOptions": "More options",
       "advanced": "Advanced settings",
       "legacy": "Plain DNS",
       "legacyHint": "Devices with no encrypted DNS reach DNS from your IP address. Off until you turn it on.",

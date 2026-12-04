@@ -3,7 +3,7 @@
 import type {NodeView} from "@ctrlz/api-client/admin/hooks/nodes.ts";
 import {nodeResolverQueryOptions, useNodeResolver, usePutNodeResolver, type NodeResolver} from "@ctrlz/api-client/admin/hooks/resolver.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Button, Skeleton, toast} from "@heroui/react";
+import {Button, toast} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useRef, useState} from "react";
 
@@ -13,6 +13,7 @@ import {AuthForm} from "../../forms/AuthForm.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {NodeCard} from "../nodes/NodeCard.tsx";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
@@ -28,14 +29,7 @@ import {canon, checkDraft, draftOf, isDirty, requestOf, requestOfDoc, type Draft
 export function NodeResolveTab({node}: {node: NodeView}) {
   const t = useTranslations("nodes");
   const query = useNodeResolver(node.id);
-  if (query.isPending) {
-    return (
-      <div role="status" aria-busy="true" aria-label={t("node.resolve.loading")} className="flex flex-col gap-4">
-        <Skeleton className="h-40 w-full rounded-(--radius-box)" />
-        <Skeleton className="h-64 w-full rounded-(--radius-box)" />
-      </div>
-    );
-  }
+  if (query.isPending) return <BlockSkeleton height="h-64" label={t("node.resolve.loading")} />;
   if (!query.data) return <SectionError error={query.error} onRetry={keepRetry(() => query.refetch())} />;
   return <ResolveEditor key={node.id} node={node} doc={query.data} stale={query.isError} />;
 }
@@ -164,7 +158,7 @@ function ResolveEditor({node, doc, stale}: {node: NodeView; doc: NodeResolver; s
                 setDraft(draftOf(base));
               }}
             >
-              {a("settings.cancel")}
+              {a("settings.discard")}
             </Button>
             <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || conflict || revoked || form.retryIn > 0}>
               {form.retryIn > 0 ? a("settings.retryIn", {seconds: form.retryIn}) : t("node.resolve.submit")}

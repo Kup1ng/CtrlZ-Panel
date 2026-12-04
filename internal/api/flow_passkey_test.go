@@ -110,7 +110,8 @@ func TestPasskey(t *testing.T) {
 		if !cfg.PK {
 			t.Fatal("passkey_enabled should be true")
 		}
-		owner.post("/account/passkeys/begin", nil).want(403, "reauth_required")
+		// Class session since AU2: begin writes only a ticket, and the proof is asked for at finish (p1-auth 3.5a).
+		owner.post("/account/passkeys/begin", nil).want(200, "")
 		owner.reauthPassword(pwA).want(204, "")
 		bOwner.reauthPassword(pwB).want(204, "")
 

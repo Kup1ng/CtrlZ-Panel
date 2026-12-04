@@ -79,7 +79,7 @@ for (const {lang, dir} of LANGS) {
           "POST /api-tokens": (call, state) => {
             if (first) {
               first = false;
-              return err(403, "reauth_required");
+              return err(403, "step_up_required");
             }
             void state;
             const body = call.body as {name: string; kind: "read" | "write"; allowed_ips?: string[]};
@@ -103,7 +103,7 @@ for (const {lang, dir} of LANGS) {
       await expect(create.getByTestId("allowed-ips-field").getByRole("row")).toHaveCount(2);
       await create.getByRole("button", {name: A("create.submit")}).click();
 
-      // The first answer is `reauth_required`: the reauth dialog opens, and the same create is repeated once after it.
+      // The first answer is `step_up_required` (a new token asks every time, AUTH 3.5a): the step-up dialog opens, and the same create is repeated once after it.
       const reauth = page.getByRole("dialog").last();
       await reauth.locator('input[name="password"]').fill(REAUTH_PASSWORD);
       await reauth.locator("button[type=submit]").click();
@@ -213,7 +213,7 @@ for (const {lang, dir} of LANGS) {
     });
 
     test("T-315: giving up on the reauth leaves the form, and no token is made", async ({page, context, baseURL}) => {
-      const mock = await openProfiles(context, baseURL, {handlers: {"POST /api-tokens": err(403, "reauth_required")}});
+      const mock = await openProfiles(context, baseURL, {handlers: {"POST /api-tokens": err(403, "step_up_required")}});
       await page.goto(tokensPath(lang));
       await page.getByRole("button", {name: A("create.open")}).first().click();
       await dialog(page).getByRole("textbox", {name: A("dialog.name")}).fill("Nope");

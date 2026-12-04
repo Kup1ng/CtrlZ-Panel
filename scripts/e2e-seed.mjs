@@ -174,7 +174,7 @@ async function caddyRoot(dir, envFile) {
 function client(origin, ca) {
   const jar = new Map();
   const host = new URL(origin).hostname;
-  async function call(method, path, body) {
+  async function call(method, path, body, extraHeaders = {}) {
     const payload = body === undefined ? undefined : JSON.stringify(body);
     return new Promise((resolveCall, reject) => {
       const req = request(
@@ -190,6 +190,7 @@ function client(origin, ca) {
             Accept: "application/json",
             ...(payload ? {"Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload)} : {}),
             ...(jar.size ? {Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ")} : {}),
+            ...extraHeaders,
           },
         },
         (res) => {
@@ -266,6 +267,7 @@ async function seed(out, envFile) {
 
     // A spent step is refused (AUTH 5), so the fresh window needs the next one.
     while (stepOf() <= confirmedStep) await sleep(500);
+    const windowStep = stepOf();
     await expectStatus("totp fresh", await admin.call("POST", "/auth/totp/fresh", {code: totp(secret)}), 200);
 
     // An empty body is a validation_failed (body/empty), and the noop row exists only once a PUT has created it: the price is the one
@@ -284,7 +286,20 @@ async function seed(out, envFile) {
     }
     await expectStatus("sms routing", await admin.call("PUT", "/sms/routing", {primary: "noop"}), 200);
     await expectStatus("registration", await admin.call("PUT", "/settings/registration", {mode: "open"}), 200);
-    await expectStatus("webauthn", await admin.call("PUT", "/settings/webauthn", {rp_id: "panel.localhost", enabled: true}), 200);
+    // PUT /settings/webauthn is a D88 step-up operation: the pipeline answers 403 step_up_required without a single-use token made for
+    // exactly this request. The proof spends a TOTP step like the window call above did, so it waits for the next one.
+    while (stepOf() <= windowStep) await sleep(500);
+    const proof = await expectStatus(
+      "webauthn step-up",
+      await admin.call("POST", "/auth/totp/fresh", {code: totp(secret), for: {method: "PUT", path: "/settings/webauthn"}}),
+      201,
+    );
+    if (typeof proof.json?.token !== "string") throw new Error("webauthn step-up: no token in the answer");
+    await expectStatus(
+      "webauthn",
+      await admin.call("PUT", "/settings/webauthn", {rp_id: "panel.localhost", enabled: true}, {"X-Ctrlz-Step-Up": proof.json.token}),
+      200,
+    );
 
     const phone = generatePhone();
     // The locale is en: a signed-in user whose saved language differs from the URL is sent to their own language (spec 5), and the stack specs

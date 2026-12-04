@@ -12,7 +12,7 @@ import {
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {toAsciiDigits} from "@ctrlz/i18n/digits.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Alert, Button, Card, Chip, Description, FieldError, Input, Label, Skeleton, TextArea, TextField, toast} from "@heroui/react";
+import {Alert, Button, Card, Chip, Description, FieldError, Input, Label, TextArea, TextField, toast} from "@heroui/react";
 import {Tech} from "../../data/Tech.tsx";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
@@ -31,6 +31,7 @@ import {isTemplateId, providerLabel} from "./providers.ts";
 import {countSms, isNoticeKey, OTP_EN_MAX_UNITS, OTP_FA_MAX_UNITS, otpBodyRefusal, placeholders} from "./smsParts.ts";
 import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // Spec 13.3, the Templates tab. One card per template and language: the body editor with a live count of characters and
 // billed parts (`{code}` filled by a code of full length), a warning for a Persian OTP body that may cost two parts, and
@@ -58,7 +59,7 @@ export function TemplatesTab() {
   const t = useTranslations("admin");
   const templates = useTemplates();
   const gateways = useGateways();
-  if (templates.isPending || gateways.isPending) return <Skeleton className="h-48 w-full rounded-(--radius-box)" />;
+  if (templates.isPending || gateways.isPending) return <BlockSkeleton height="h-48" />;
   if (!templates.data) return <SectionError error={templates.error} onRetry={keepRetry(() => templates.refetch())} />;
   if (!gateways.data) return <SectionError error={gateways.error} onRetry={keepRetry(() => gateways.refetch())} />;
   if (templates.data.length === 0) return <SectionEmpty icon="sms" title={t("sms.templates.empty")} />;
@@ -196,7 +197,7 @@ function TemplateCard({row, gateways}: {row: SmsTemplateRow; gateways: SmsGatewa
           <OfflineNotice />
           <div className="flex justify-end gap-2">
             <Button variant="tertiary" isDisabled={!dirty || pending} onPress={() => (reset(), form.clear())}>
-              {t("settings.cancel")}
+              {t("settings.discard")}
             </Button>
             <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || conflict || refusalText !== null || form.retryIn > 0}>
               {form.retryIn > 0 ? t("settings.retryIn", {seconds: form.retryIn}) : t("sms.templates.save")}

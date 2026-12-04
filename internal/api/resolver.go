@@ -51,7 +51,7 @@ func (r resolver) Resolve(ctx context.Context, cookie string, op apispec.Operati
 		res.SessionID = info.SessionID.String() // the key that survives a rotation of the cookie (tenant-r6-5)
 		res.Tenant = info.TenantID.String()
 	}
-	if err := r.m.Check(info, session.Gate{Auth: op.Auth, AllowSuspended: allowedWhileSuspended(op)}); err != nil {
+	if err := r.m.Check(info, session.Gate{Auth: op.GateAuth(), AllowSuspended: allowedWhileSuspended(op)}); err != nil {
 		return res, gateError(err)
 	}
 	// The idle limit slides at most once a minute (3.3). A failure is the

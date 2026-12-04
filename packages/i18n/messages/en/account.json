@@ -8,14 +8,19 @@
     "passkeys": "Passkeys",
     "options": "Options"
   },
+  "security": {
+    "confirmedUntil": "Confirmed until {time}"
+  },
   "reauth": {
     "title": "Confirm it is you",
-    "text": "For your security, confirm your current details. This stays valid for 10 minutes.",
+    "text": "For your security, confirm your current details. This stays valid for 2 hours.",
     "textOtp": "To continue, we send a code to <tech>{phone}</tech>.",
     "otpSent": "We sent a code to <tech>{phone}</tech>.",
     "send": "Send code",
     "submit": "Continue",
     "confirm": "Confirm and continue",
+    "eachTime": "This action is confirmed every time",
+    "eachText": "For your security, this action asks you to confirm again each time, even if you confirmed a moment ago. The confirmation is used for this action only.",
     "passkey": "Use a passkey",
     "smsDown": "Text messages cannot be sent right now. Try again in a few minutes."
   },

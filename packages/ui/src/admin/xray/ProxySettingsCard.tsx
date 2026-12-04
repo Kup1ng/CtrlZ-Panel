@@ -102,7 +102,7 @@ function ProxyForm({settings}: {settings: ProxySettings}) {
         <OfflineNotice />
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="tertiary" isDisabled={!dirty || pending} onPress={() => { form.clear(); reset(); }}>
-            {a("settings.cancel")}
+            {a("settings.discard")}
           </Button>
           <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || form.retryIn > 0}>
             {form.retryIn > 0 ? a("settings.retryIn", {seconds: form.retryIn}) : t("xray.proxy.submit")}

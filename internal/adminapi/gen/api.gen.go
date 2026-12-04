@@ -597,6 +597,30 @@ func (e SmsProvider) Valid() bool {
 	}
 }
 
+// Defines values for StepUpTargetMethod.
+const (
+	DELETE StepUpTargetMethod = "DELETE"
+	PATCH  StepUpTargetMethod = "PATCH"
+	POST   StepUpTargetMethod = "POST"
+	PUT    StepUpTargetMethod = "PUT"
+)
+
+// Valid indicates whether the value is a known member of the StepUpTargetMethod enum.
+func (e StepUpTargetMethod) Valid() bool {
+	switch e {
+	case DELETE:
+		return true
+	case PATCH:
+		return true
+	case POST:
+		return true
+	case PUT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UploadCertificateRequestKind.
 const (
 	UploadCertificateRequestKindAdmin    UploadCertificateRequestKind = "admin"
@@ -735,6 +759,14 @@ type AddressesGivenUp struct {
 	Items []AddressGivenUp `json:"items"`
 }
 
+// AdminFreshRequest defines model for AdminFreshRequest.
+type AdminFreshRequest struct {
+	Code string `json:"code"`
+
+	// For The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in, for example `{"method": "POST", "path": "/nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve"}`.
+	For *StepUpTarget `json:"for,omitempty"`
+}
+
 // AdminLoginRequest defines model for AdminLoginRequest.
 type AdminLoginRequest struct {
 	Password string  `json:"password"`
@@ -752,7 +784,7 @@ type AdminLoginResultState string
 
 // AdminMe defines model for AdminMe.
 type AdminMe struct {
-	// FreshUntil Present while the five minute window is open.
+	// FreshUntil Present while the two hour window is open.
 	FreshUntil         *time.Time    `json:"fresh_until,omitempty"`
 	MustChangePassword bool          `json:"must_change_password"`
 	Notices            []AdminNotice `json:"notices"`
@@ -1528,6 +1560,21 @@ type SmsTestRequest struct {
 	Template string      `json:"template"`
 }
 
+// StepUp A step-up token (p1-auth 3.5a). The token is shown once; it opens no window.
+type StepUp struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Token     string    `json:"token"`
+}
+
+// StepUpTarget The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in, for example `{"method": "POST", "path": "/nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve"}`.
+type StepUpTarget struct {
+	Method StepUpTargetMethod `json:"method"`
+	Path   string             `json:"path"`
+}
+
+// StepUpTargetMethod defines model for StepUpTarget.Method.
+type StepUpTargetMethod string
+
 // TakenClaim defines model for TakenClaim.
 type TakenClaim struct {
 	Cidr       string             `json:"cidr"`
@@ -1838,6 +1885,9 @@ type Locale string
 // Provider defines model for Provider.
 type Provider = SmsProvider
 
+// StepUpToken defines model for StepUpToken.
+type StepUpToken = string
+
 // TemplateKey defines model for TemplateKey.
 type TemplateKey = string
 
@@ -1849,6 +1899,9 @@ type RateLimited = Error
 
 // SessionExpired defines model for SessionExpired.
 type SessionExpired = Error
+
+// StepUpMade A step-up token (p1-auth 3.5a). The token is shown once; it opens no window.
+type StepUpMade = StepUp
 
 // Unavailable defines model for Unavailable.
 type Unavailable = Error
@@ -1875,6 +1928,13 @@ type ListCertificatesParams struct {
 	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// UploadCertificateParams defines parameters for UploadCertificate.
+type UploadCertificateParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
 // ListFreeDnsCountersParams defines parameters for ListFreeDnsCounters.
@@ -1915,6 +1975,20 @@ type GetNodeReportsParams struct {
 	To   *time.Time `form:"to,omitempty" json:"to,omitempty"`
 }
 
+// ApproveNodeParams defines parameters for ApproveNode.
+type ApproveNodeParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
+// RevokeNodeParams defines parameters for RevokeNode.
+type RevokeNodeParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
 // ListPairsParams defines parameters for ListPairs.
 type ListPairsParams struct {
 	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
@@ -1922,9 +1996,23 @@ type ListPairsParams struct {
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// PutDomainSettingsParams defines parameters for PutDomainSettings.
+type PutDomainSettingsParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
 // GetRegistrationImpactParams defines parameters for GetRegistrationImpact.
 type GetRegistrationImpactParams struct {
 	To RegistrationMode `form:"to" json:"to"`
+}
+
+// PutWebauthnParams defines parameters for PutWebauthn.
+type PutWebauthnParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
 // GetWebauthnImpactParams defines parameters for GetWebauthnImpact.
@@ -1943,6 +2031,13 @@ type GetSmsStatsParams struct {
 // PutSmsTemplateParamsLocale defines parameters for PutSmsTemplate.
 type PutSmsTemplateParamsLocale string
 
+// ReissueOneTimePasswordParams defines parameters for ReissueOneTimePassword.
+type ReissueOneTimePasswordParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
 // ListUsersParams defines parameters for ListUsers.
 type ListUsersParams struct {
 	// Q A phone number prefix, in any of the accepted forms.
@@ -1953,11 +2048,18 @@ type ListUsersParams struct {
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// RevealXrayConfigParams defines parameters for RevealXrayConfig.
+type RevealXrayConfigParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
 // AdminLoginJSONRequestBody defines body for AdminLogin for application/json ContentType.
 type AdminLoginJSONRequestBody = AdminLoginRequest
 
 // AdminTotpFreshJSONRequestBody defines body for AdminTotpFresh for application/json ContentType.
-type AdminTotpFreshJSONRequestBody = TotpCodeRequest
+type AdminTotpFreshJSONRequestBody = AdminFreshRequest
 
 // UploadCertificateJSONRequestBody defines body for UploadCertificate for application/json ContentType.
 type UploadCertificateJSONRequestBody = UploadCertificateRequest
@@ -2087,7 +2189,7 @@ type ServerInterface interface {
 	// AdminLogout End this admin session
 	// (POST /auth/logout)
 	AdminLogout(w http.ResponseWriter, r *http.Request)
-	// AdminTotpFresh Prove the authenticator again, for the next five minutes
+	// AdminTotpFresh Prove the authenticator again, for the next two hours, or make a step-up token for one request
 	// (POST /auth/totp/fresh)
 	AdminTotpFresh(w http.ResponseWriter, r *http.Request)
 	// ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
@@ -2095,7 +2197,7 @@ type ServerInterface interface {
 	ListCertificates(w http.ResponseWriter, r *http.Request, params ListCertificatesParams)
 	// UploadCertificate Upload a certificate chain and its key (p4-nodes 4.3, 9.2)
 	// (POST /certificates)
-	UploadCertificate(w http.ResponseWriter, r *http.Request)
+	UploadCertificate(w http.ResponseWriter, r *http.Request, params UploadCertificateParams)
 	// RetireCertificate Retire an uploaded certificate (p4-nodes 4.3, 9.2)
 	// (POST /certificates/{id}:retire)
 	RetireCertificate(w http.ResponseWriter, r *http.Request, id Id)
@@ -2188,10 +2290,10 @@ type ServerInterface interface {
 	FetchXray(w http.ResponseWriter, r *http.Request, id Id)
 	// ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
 	// (POST /nodes/{id}:approve)
-	ApproveNode(w http.ResponseWriter, r *http.Request, id Id)
+	ApproveNode(w http.ResponseWriter, r *http.Request, id Id, params ApproveNodeParams)
 	// RevokeNode Revoke an active node, which is terminal (p4-nodes 4.5)
 	// (POST /nodes/{id}:revoke)
-	RevokeNode(w http.ResponseWriter, r *http.Request, id Id)
+	RevokeNode(w http.ResponseWriter, r *http.Request, id Id, params RevokeNodeParams)
 	// GetOverview The system and the nodes at a glance (p4-nodes 9.2, T-339)
 	// (GET /overview)
 	GetOverview(w http.ResponseWriter, r *http.Request)
@@ -2212,7 +2314,7 @@ type ServerInterface interface {
 	GetDomainSettings(w http.ResponseWriter, r *http.Request)
 	// PutDomainSettings Change the zone and the hosts (p4-nodes 9.2, 10.4)
 	// (PUT /settings/domain)
-	PutDomainSettings(w http.ResponseWriter, r *http.Request)
+	PutDomainSettings(w http.ResponseWriter, r *http.Request, params PutDomainSettingsParams)
 	// GetDomainImpact What a change of zone touches (p4-nodes 9.2)
 	// (GET /settings/domain/impact)
 	GetDomainImpact(w http.ResponseWriter, r *http.Request)
@@ -2245,7 +2347,7 @@ type ServerInterface interface {
 	GetWebauthn(w http.ResponseWriter, r *http.Request)
 	// PutWebauthn Change the Passkey RP ID, or switch Passkey on or off
 	// (PUT /settings/webauthn)
-	PutWebauthn(w http.ResponseWriter, r *http.Request)
+	PutWebauthn(w http.ResponseWriter, r *http.Request, params PutWebauthnParams)
 	// GetWebauthnImpact How many credentials a change of RP ID would make stale
 	// (GET /settings/webauthn/impact)
 	GetWebauthnImpact(w http.ResponseWriter, r *http.Request, params GetWebauthnImpactParams)
@@ -2284,7 +2386,7 @@ type ServerInterface interface {
 	PutSmsTemplate(w http.ResponseWriter, r *http.Request, key TemplateKey, locale PutSmsTemplateParamsLocale)
 	// ReissueOneTimePassword Issue a user a new one-time password (T-536)
 	// (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
-	ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID)
+	ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams)
 	// ListUsers Users, newest first
 	// (GET /users)
 	ListUsers(w http.ResponseWriter, r *http.Request, params ListUsersParams)
@@ -2299,7 +2401,7 @@ type ServerInterface interface {
 	UpdateXrayConfig(w http.ResponseWriter, r *http.Request, id Id)
 	// RevealXrayConfig The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
 	// (POST /xray-configs/{id}:reveal)
-	RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id)
+	RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id, params RevealXrayConfigParams)
 	// ParseXrayText Turn a paste into candidate configs, writing nothing (p4b-proxy 7.3, 13.1)
 	// (POST /xray-configs:parse)
 	ParseXrayText(w http.ResponseWriter, r *http.Request)
@@ -2342,7 +2444,7 @@ func (_ Unimplemented) AdminLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// AdminTotpFresh Prove the authenticator again, for the next five minutes
+// AdminTotpFresh Prove the authenticator again, for the next two hours, or make a step-up token for one request
 // (POST /auth/totp/fresh)
 func (_ Unimplemented) AdminTotpFresh(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -2356,7 +2458,7 @@ func (_ Unimplemented) ListCertificates(w http.ResponseWriter, r *http.Request, 
 
 // UploadCertificate Upload a certificate chain and its key (p4-nodes 4.3, 9.2)
 // (POST /certificates)
-func (_ Unimplemented) UploadCertificate(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) UploadCertificate(w http.ResponseWriter, r *http.Request, params UploadCertificateParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2542,13 +2644,13 @@ func (_ Unimplemented) FetchXray(w http.ResponseWriter, r *http.Request, id Id) 
 
 // ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
 // (POST /nodes/{id}:approve)
-func (_ Unimplemented) ApproveNode(w http.ResponseWriter, r *http.Request, id Id) {
+func (_ Unimplemented) ApproveNode(w http.ResponseWriter, r *http.Request, id Id, params ApproveNodeParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // RevokeNode Revoke an active node, which is terminal (p4-nodes 4.5)
 // (POST /nodes/{id}:revoke)
-func (_ Unimplemented) RevokeNode(w http.ResponseWriter, r *http.Request, id Id) {
+func (_ Unimplemented) RevokeNode(w http.ResponseWriter, r *http.Request, id Id, params RevokeNodeParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2590,7 +2692,7 @@ func (_ Unimplemented) GetDomainSettings(w http.ResponseWriter, r *http.Request)
 
 // PutDomainSettings Change the zone and the hosts (p4-nodes 9.2, 10.4)
 // (PUT /settings/domain)
-func (_ Unimplemented) PutDomainSettings(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) PutDomainSettings(w http.ResponseWriter, r *http.Request, params PutDomainSettingsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2656,7 +2758,7 @@ func (_ Unimplemented) GetWebauthn(w http.ResponseWriter, r *http.Request) {
 
 // PutWebauthn Change the Passkey RP ID, or switch Passkey on or off
 // (PUT /settings/webauthn)
-func (_ Unimplemented) PutWebauthn(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) PutWebauthn(w http.ResponseWriter, r *http.Request, params PutWebauthnParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2734,7 +2836,7 @@ func (_ Unimplemented) PutSmsTemplate(w http.ResponseWriter, r *http.Request, ke
 
 // ReissueOneTimePassword Issue a user a new one-time password (T-536)
 // (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
-func (_ Unimplemented) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID) {
+func (_ Unimplemented) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2764,7 +2866,7 @@ func (_ Unimplemented) UpdateXrayConfig(w http.ResponseWriter, r *http.Request, 
 
 // RevealXrayConfig The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
 // (POST /xray-configs/{id}:reveal)
-func (_ Unimplemented) RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+func (_ Unimplemented) RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id, params RevealXrayConfigParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3011,8 +3113,35 @@ func (siw *ServerInterfaceWrapper) ListCertificates(w http.ResponseWriter, r *ht
 // UploadCertificate operation middleware
 func (siw *ServerInterfaceWrapper) UploadCertificate(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UploadCertificateParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.UploadCertificate(w, r)
+		siw.Handler.UploadCertificate(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3857,8 +3986,32 @@ func (siw *ServerInterfaceWrapper) ApproveNode(w http.ResponseWriter, r *http.Re
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveNodeParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ApproveNode(w, r, id)
+		siw.Handler.ApproveNode(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3883,8 +4036,32 @@ func (siw *ServerInterfaceWrapper) RevokeNode(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeNodeParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RevokeNode(w, r, id)
+		siw.Handler.RevokeNode(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4037,8 +4214,35 @@ func (siw *ServerInterfaceWrapper) GetDomainSettings(w http.ResponseWriter, r *h
 // PutDomainSettings operation middleware
 func (siw *ServerInterfaceWrapper) PutDomainSettings(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutDomainSettingsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutDomainSettings(w, r)
+		siw.Handler.PutDomainSettings(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4210,8 +4414,35 @@ func (siw *ServerInterfaceWrapper) GetWebauthn(w http.ResponseWriter, r *http.Re
 // PutWebauthn operation middleware
 func (siw *ServerInterfaceWrapper) PutWebauthn(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutWebauthnParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutWebauthn(w, r)
+		siw.Handler.PutWebauthn(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4538,8 +4769,32 @@ func (siw *ServerInterfaceWrapper) ReissueOneTimePassword(w http.ResponseWriter,
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReissueOneTimePasswordParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ReissueOneTimePassword(w, r, tenantId, userId)
+		siw.Handler.ReissueOneTimePassword(w, r, tenantId, userId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4689,8 +4944,32 @@ func (siw *ServerInterfaceWrapper) RevealXrayConfig(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevealXrayConfigParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RevealXrayConfig(w, r, id)
+		siw.Handler.RevealXrayConfig(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -5099,6 +5378,8 @@ type RateLimitedJSONResponse struct {
 
 type SessionExpiredJSONResponse Error
 
+type StepUpMadeJSONResponse StepUp
+
 type UnavailableJSONResponse Error
 
 type ListAlertsRequestObject struct {
@@ -5366,6 +5647,20 @@ func (response AdminTotpFresh200JSONResponse) VisitAdminTotpFreshResponse(w http
 	return err
 }
 
+type AdminTotpFresh201JSONResponse struct{ StepUpMadeJSONResponse }
+
+func (response AdminTotpFresh201JSONResponse) VisitAdminTotpFreshResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type AdminTotpFreshdefaultJSONResponse struct {
 	Body       Error
 	Headers    ProblemResponseHeaders
@@ -5431,7 +5726,8 @@ func (response ListCertificatesdefaultJSONResponse) VisitListCertificatesRespons
 }
 
 type UploadCertificateRequestObject struct {
-	Body *UploadCertificateJSONRequestBody
+	Params UploadCertificateParams
+	Body   *UploadCertificateJSONRequestBody
 }
 
 type UploadCertificateResponseObject interface {
@@ -6729,8 +7025,9 @@ func (response FetchXraydefaultJSONResponse) VisitFetchXrayResponse(w http.Respo
 }
 
 type ApproveNodeRequestObject struct {
-	Id   Id `json:"id"`
-	Body *ApproveNodeJSONRequestBody
+	Id     Id `json:"id"`
+	Params ApproveNodeParams
+	Body   *ApproveNodeJSONRequestBody
 }
 
 type ApproveNodeResponseObject interface {
@@ -6773,8 +7070,9 @@ func (response ApproveNodedefaultJSONResponse) VisitApproveNodeResponse(w http.R
 }
 
 type RevokeNodeRequestObject struct {
-	Id   Id `json:"id"`
-	Body *RevokeNodeJSONRequestBody
+	Id     Id `json:"id"`
+	Params RevokeNodeParams
+	Body   *RevokeNodeJSONRequestBody
 }
 
 type RevokeNodeResponseObject interface {
@@ -7068,7 +7366,8 @@ func (response GetDomainSettingsdefaultJSONResponse) VisitGetDomainSettingsRespo
 }
 
 type PutDomainSettingsRequestObject struct {
-	Body *PutDomainSettingsJSONRequestBody
+	Params PutDomainSettingsParams
+	Body   *PutDomainSettingsJSONRequestBody
 }
 
 type PutDomainSettingsResponseObject interface {
@@ -7536,7 +7835,8 @@ func (response GetWebauthndefaultJSONResponse) VisitGetWebauthnResponse(w http.R
 }
 
 type PutWebauthnRequestObject struct {
-	Body *PutWebauthnJSONRequestBody
+	Params PutWebauthnParams
+	Body   *PutWebauthnJSONRequestBody
 }
 
 type PutWebauthnResponseObject interface {
@@ -8101,6 +8401,7 @@ func (response PutSmsTemplatedefaultJSONResponse) VisitPutSmsTemplateResponse(w 
 type ReissueOneTimePasswordRequestObject struct {
 	TenantId openapi_types.UUID `json:"tenant_id"`
 	UserId   openapi_types.UUID `json:"user_id"`
+	Params   ReissueOneTimePasswordParams
 	Body     *ReissueOneTimePasswordJSONRequestBody
 }
 
@@ -8325,8 +8626,9 @@ func (response UpdateXrayConfigdefaultJSONResponse) VisitUpdateXrayConfigRespons
 }
 
 type RevealXrayConfigRequestObject struct {
-	Id   Id `json:"id"`
-	Body *RevealXrayConfigJSONRequestBody
+	Id     Id `json:"id"`
+	Params RevealXrayConfigParams
+	Body   *RevealXrayConfigJSONRequestBody
 }
 
 type RevealXrayConfigResponseObject interface {
@@ -8470,7 +8772,7 @@ type StrictServerInterface interface {
 	// AdminLogout End this admin session
 	// (POST /auth/logout)
 	AdminLogout(ctx context.Context, request AdminLogoutRequestObject) (AdminLogoutResponseObject, error)
-	// AdminTotpFresh Prove the authenticator again, for the next five minutes
+	// AdminTotpFresh Prove the authenticator again, for the next two hours, or make a step-up token for one request
 	// (POST /auth/totp/fresh)
 	AdminTotpFresh(ctx context.Context, request AdminTotpFreshRequestObject) (AdminTotpFreshResponseObject, error)
 	// ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
@@ -8921,8 +9223,10 @@ func (sh *strictHandler) ListCertificates(w http.ResponseWriter, r *http.Request
 }
 
 // UploadCertificate operation middleware
-func (sh *strictHandler) UploadCertificate(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) UploadCertificate(w http.ResponseWriter, r *http.Request, params UploadCertificateParams) {
 	var request UploadCertificateRequestObject
+
+	request.Params = params
 
 	var body UploadCertificateJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -9826,10 +10130,11 @@ func (sh *strictHandler) FetchXray(w http.ResponseWriter, r *http.Request, id Id
 }
 
 // ApproveNode operation middleware
-func (sh *strictHandler) ApproveNode(w http.ResponseWriter, r *http.Request, id Id) {
+func (sh *strictHandler) ApproveNode(w http.ResponseWriter, r *http.Request, id Id, params ApproveNodeParams) {
 	var request ApproveNodeRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	var body ApproveNodeJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -9862,10 +10167,11 @@ func (sh *strictHandler) ApproveNode(w http.ResponseWriter, r *http.Request, id 
 }
 
 // RevokeNode operation middleware
-func (sh *strictHandler) RevokeNode(w http.ResponseWriter, r *http.Request, id Id) {
+func (sh *strictHandler) RevokeNode(w http.ResponseWriter, r *http.Request, id Id, params RevokeNodeParams) {
 	var request RevokeNodeRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	var body RevokeNodeJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -10062,8 +10368,10 @@ func (sh *strictHandler) GetDomainSettings(w http.ResponseWriter, r *http.Reques
 }
 
 // PutDomainSettings operation middleware
-func (sh *strictHandler) PutDomainSettings(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) PutDomainSettings(w http.ResponseWriter, r *http.Request, params PutDomainSettingsParams) {
 	var request PutDomainSettingsRequestObject
+
+	request.Params = params
 
 	var body PutDomainSettingsJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -10363,8 +10671,10 @@ func (sh *strictHandler) GetWebauthn(w http.ResponseWriter, r *http.Request) {
 }
 
 // PutWebauthn operation middleware
-func (sh *strictHandler) PutWebauthn(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) PutWebauthn(w http.ResponseWriter, r *http.Request, params PutWebauthnParams) {
 	var request PutWebauthnRequestObject
+
+	request.Params = params
 
 	var body PutWebauthnJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -10741,11 +11051,12 @@ func (sh *strictHandler) PutSmsTemplate(w http.ResponseWriter, r *http.Request, 
 }
 
 // ReissueOneTimePassword operation middleware
-func (sh *strictHandler) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID) {
+func (sh *strictHandler) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams) {
 	var request ReissueOneTimePasswordRequestObject
 
 	request.TenantId = tenantId
 	request.UserId = userId
+	request.Params = params
 
 	var body ReissueOneTimePasswordJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -10894,10 +11205,11 @@ func (sh *strictHandler) UpdateXrayConfig(w http.ResponseWriter, r *http.Request
 }
 
 // RevealXrayConfig operation middleware
-func (sh *strictHandler) RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+func (sh *strictHandler) RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id, params RevealXrayConfigParams) {
 	var request RevealXrayConfigRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	var body RevealXrayConfigJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {

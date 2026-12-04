@@ -21,7 +21,7 @@ function withId(value: string | null | undefined, name: string): string | null |
 }
 
 /** `profileDialog` (P2 9.2, 9.5, 9.7). `default-rule` is the Default Rule's destination step. */
-export const PROFILE_DIALOGS = ["add", "import", "duplicate", "delete", "default-rule"] as const;
+export const PROFILE_DIALOGS = ["add", "import", "duplicate", "rename", "delete", "default-rule"] as const;
 export type ProfileDialog = (typeof PROFILE_DIALOGS)[number];
 export const parseProfileDialog = (value: string | null | undefined): ProfileDialog | null =>
   (PROFILE_DIALOGS as readonly string[]).includes(value ?? "") ? (value as ProfileDialog) : null;
@@ -35,13 +35,18 @@ export function parseServiceDialog(value: string | null | undefined): ServiceDia
 }
 export const serviceDialogValue = (d: ServiceDialog): string => (d.kind === "choose" ? "choose" : `destination:${d.slug}`);
 
-/** `ruleDialog` (P2 9.6): the rule dialog (new, or one rule by id), the folder dialog (new, or one folder), and Upload Folder. */
+/**
+ * `ruleDialog` (P2 9.6): the rule dialog (new, or one rule by id), the folder dialog (new, or one folder), and Upload Folder: `upload` into the folder
+ * whose page it is on, `upload-new` from the top of the Rules tab, which makes the folder from the file (PR-09).
+ */
 export type RuleDialog =
   | {kind: "rule"; ruleId: string | null}
   | {kind: "folder"; folderId: string | null}
-  | {kind: "upload"};
+  | {kind: "upload"}
+  | {kind: "upload-new"};
 export function parseRuleDialog(value: string | null | undefined): RuleDialog | null {
   if (value === "upload") return {kind: "upload"};
+  if (value === "upload-new") return {kind: "upload-new"};
   const rule = withId(value, "add-edit-rule");
   if (rule !== undefined) return {kind: "rule", ruleId: rule};
   const folder = withId(value, "folder");
@@ -49,7 +54,7 @@ export function parseRuleDialog(value: string | null | undefined): RuleDialog | 
   return null;
 }
 export const ruleDialogValue = (d: RuleDialog): string =>
-  d.kind === "upload" ? "upload" : d.kind === "rule" ? (d.ruleId ? `add-edit-rule:${d.ruleId}` : "add-edit-rule") : d.folderId ? `folder:${d.folderId}` : "folder";
+  d.kind === "upload" || d.kind === "upload-new" ? d.kind : d.kind === "rule" ? (d.ruleId ? `add-edit-rule:${d.ruleId}` : "add-edit-rule") : d.folderId ? `folder:${d.folderId}` : "folder";
 
 /**
  * `deviceDialog` (P3 10): the Endpoint dialogs, with the Endpoint in `deviceId`. `client` is the Custom Client dialog of an Endpoint's

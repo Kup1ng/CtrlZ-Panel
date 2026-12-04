@@ -22,7 +22,13 @@
     "noEndpoint": "Not attached to any Endpoint yet",
     "loading": "Loading the profile",
     "back": "Back to profiles",
-    "lockAria": "Lock profile {name}"
+    "lockAria": "Lock profile {name}",
+    "rename": "Rename",
+    "renameAria": "Rename profile {name}",
+    "optionsIntro": "How this profile answers every device that uses it.",
+    "moreAria": "More actions for profile {name}",
+    "deleteSection": "Delete",
+    "lockedWhy": "Unlock the profile first."
   },
   "lock": {
     "banner": {
@@ -63,31 +69,31 @@
   "kinds": {
     "custom": {
       "name": "Custom",
-      "text": "Starts empty. You put in whatever you need."
+      "text": "Starts empty. You choose everything."
     },
     "developer": {
       "name": "Developer",
-      "text": "Cuts ads and trackers and stops malware."
+      "text": "Light cleanup for daily work: ads, trackers, malware and phishing, with gentle blocking."
     },
     "gaming": {
       "name": "Gaming",
-      "text": "Blocks malware and phishing and stays out of the way of games."
+      "text": "Stays out of the way of games: malware and phishing stay blocked, ads lightly."
     },
     "kids": {
       "name": "Kids",
-      "text": "Blocks adult content, gambling and dating, and turns on safe search."
+      "text": "Adult content, gambling, dating, drugs, torrents and VPNs blocked, with safe search on."
     },
     "privacy": {
       "name": "Privacy",
-      "text": "Blocks trackers and device telemetry strictly."
+      "text": "Strict against trackers and device telemetry, and against data leaving through DNS."
     },
     "productivity": {
       "name": "Focus",
-      "text": "Blocks social networks, games and other distractions."
+      "text": "Blocks social networks, games, clickbait and other distractions."
     },
     "vpn_replacement": {
       "name": "VPN replacement",
-      "text": "Sends traffic through a fitting location automatically."
+      "text": "Light filtering, and traffic goes through a fitting location automatically."
     }
   },
   "card": {
@@ -140,9 +146,14 @@
     "add": {
       "title": "Create profile",
       "name": "Profile name",
-      "kind": "Profile type",
+      "kind": "Start from",
       "submit": "Create",
-      "created": "Profile “{name}” was created."
+      "created": "Profile “{name}” was created.",
+      "nothingOn": "Nothing is switched on. You choose everything.",
+      "filterMode": "{name} ({mode})",
+      "turnsOnFilters": "{count, plural, one {Switches on # filter:} other {Switches on # filters:}}",
+      "turnsOnOptions": "{count, plural, one {Sets # option:} other {Sets # options:}}",
+      "defaultRuleAuto": "Default Rule redirects to Auto"
     },
     "import": {
       "title": "Import profile",
@@ -186,12 +197,20 @@
     },
     "job": {
       "import": "Importing a profile",
-      "duplicate": "Duplicating a profile"
+      "duplicate": "Duplicating a profile",
+      "ready": "The new profile is ready.",
+      "open": "Open"
     },
     "jobRunning": {
       "title": "A large job is already running",
       "text": "This request was not started. Wait for that job to end, then try again.",
       "show": "Show the running job"
+    },
+    "rename": {
+      "title": "Rename profile {name}",
+      "name": "New name",
+      "submit": "Rename",
+      "done": "The profile is now called “{name}”."
     }
   },
   "filters": {
@@ -295,7 +314,6 @@
       }
     },
     "native": "Native filters",
-    "gridLabel": "Native filters of profile {name}",
     "summary": "{on} of {total} filters on",
     "navLabel": "Kind of filter",
     "tabNative": "Native",
@@ -337,13 +355,25 @@
       "title": ".ir and .ایران domains are not covered",
       "warning": "Domains ending in .ir or .ایران are not covered by this filter, because their registration date is not published anywhere.",
       "ok": "Got it"
+    },
+    "groupGrid": "{group}, filters of profile {name}",
+    "groups": {
+      "security": "Security",
+      "privacy": "Ads and privacy",
+      "content": "Adult and risky content",
+      "distraction": "Social and distractions",
+      "network": "Network and downloads",
+      "other": "Other"
+    },
+    "many": {
+      "title": "Many filters are on",
+      "text": "Every filter adds some mistaken blocks. If a site you need does not open, turn off the filters you do not need."
     }
   },
   "thirdParty": {
     "title": "Third-party lists",
     "gridLabel": "Third-party lists of profile {name}",
     "summary": "{on} of {total} lists on",
-    "back": "Back to native filters",
     "empty": "No lists available",
     "advanced": {
       "title": "Advanced mode",
@@ -359,5 +389,10 @@
   },
   "out_of_range": "Out of range.",
   "not_available": "Not available yet.",
-  "unknown": "Not recognised."
+  "unknown": "Not recognised.",
+  "delivery": {
+    "filters": "The lists behind the filters are still being prepared. You can switch filters on and off and your choice is saved, but nothing is blocked on the network yet.",
+    "services": "The lists behind the services are still being prepared. You can add services and set their actions and your choice is saved, but nothing is changed on the network yet.",
+    "template": "The lists behind these filters are still being prepared. The filters are switched on and saved with the profile, but nothing is blocked on the network yet."
+  }
 }

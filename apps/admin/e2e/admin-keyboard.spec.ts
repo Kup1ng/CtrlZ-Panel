@@ -444,7 +444,7 @@ for (const {lang, dir} of LANGS) {
         await openAdmin(context, baseURL, {handlers: registration as never});
         await goto(page, "/settings", A("pages.settings.title"));
         await pickClosed(page);
-        await page.getByTestId("registration-draft").getByRole("button", {name: A("settings.cancel")}).focus();
+        await page.getByTestId("registration-draft").getByRole("button", {name: A("settings.discard")}).focus();
         await page.keyboard.press("Enter");
         await expect(page.getByTestId("registration-draft")).toHaveCount(0);
         await expect.poll(() => stillHere(page, '[data-testid="settings-registration"]')).toBe(true);

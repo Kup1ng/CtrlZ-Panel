@@ -249,8 +249,11 @@ func TestEveryDocumentedAdminErrorIsReal(t *testing.T) {
 		b.fresh(seed)
 		b.put("/settings/registration", map[string]any{"mode": "bogus"}).want(400, "bad_request")
 		b.put("/settings/registration", map[string]any{"mode": "closed", "open_grace_days": 1000}).want(400, "bad_request")
-		r.ck.add(6 * time.Minute) // past the five minute fresh window, inside the 15 minute idle life
-		b.put("/settings/webauthn", map[string]any{"rp_id": "example.test", "enabled": false}).want(403, "totp_fresh_required")
+		r.ageFresh(t, session.ProofWindow+time.Minute) // past the fresh window, the session itself alive
+		// D88 (p1-auth 3.5a): this route asks for a token made for it and never reads the window.
+		b.noStepUp = true
+		b.put("/settings/webauthn", map[string]any{"rp_id": "example.test", "enabled": false}).want(403, "step_up_required")
+		b.noStepUp = false
 		b.fresh(seed)
 		// conflict is two changes at the same moment, not a job left behind (a newer change ends
 		// that one, admin-r5-2): another admin's insert of the same kind is in flight and commits

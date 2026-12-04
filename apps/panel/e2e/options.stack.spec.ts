@@ -3,7 +3,6 @@ import {readFileSync} from "node:fs";
 import type {BrowserContext, Locator, Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
-import enAccount from "../../../packages/i18n/messages/en/account.json";
 import {LOCK_PASSWORD, commonWord, profilePath, text} from "./profiles-support.ts";
 
 // Stack mode (spec 17.1, 17.7; p2 10.6 "Stack mode: lock and unlock", "redirect a service to a fixture location"), Profile Options and the
@@ -148,11 +147,8 @@ test.describe("Profile Options against the real API", () => {
       await dialog.getByLabel(text(lang, "profiles", "lock.dialog.password")).fill(LOCK_PASSWORD);
       await dialog.getByLabel(text(lang, "profiles", "lock.dialog.message")).fill("Stack test lock");
       await dialog.getByRole("button", {name: text(lang, "profiles", "lock.dialog.lock"), exact: true}).click();
-      // Locking needs a live reauth, and a fresh sign-in does not open the window (measured on the stack run of 2026-11-27): the screen shows the
-      // reauth dialog, and answering it with the account password carries on with the lock.
-      const reauth = page.getByRole("dialog", {name: enAccount.reauth.title});
-      await reauth.locator('input[name="password"]').fill(seed.user.password);
-      await reauth.getByRole("button", {name: enAccount.reauth.confirm, exact: true}).click();
+      // Locking needs a live reauth. The sign-in of this user (password only, no authenticator) proved everything a reauth would ask, so it opened the
+      // window (D88) and the lock goes through with no reauth dialog.
       await expect(page.locator(".profile-frame__lock")).toContainText("Stack test lock");
       await expect(row(page, "dns64").getByRole("switch", {name: title("dns64")})).toBeDisabled();
       // The API is the gate: the same write without the page is 423 profile_locked (T-140).

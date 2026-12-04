@@ -148,7 +148,7 @@ func TestASessionThatCannotChangeThePasswordIsRefusedBeforeTheHeavyWork(t *testi
 
 	runs, scored := f.hasher.Runs(), strong.Scorings()
 	for i := 0; i < 3; i++ {
-		bySMS.post("/account/password", map[string]any{"new_password": newPw, "totp_code": "000000"}).want(403, "reauth_required")
+		bySMS.post("/account/password", map[string]any{"new_password": newPw, "totp_code": "000000"}).want(403, "step_up_required")
 	}
 	if got := f.hasher.Runs() - runs; got != 0 {
 		t.Errorf("a session opened by an SMS code cost %d Argon2 runs before it was refused", got)

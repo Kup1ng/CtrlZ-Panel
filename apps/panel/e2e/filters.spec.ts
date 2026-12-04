@@ -19,8 +19,9 @@ const NAMES = {
 
 const ERRORS = {fa: faErrors, en: enErrors} as const;
 
+// The Native page is several lists, one for each purpose (FE-07), so it is the screen; the 3rd Party page is one list.
 const grid = (page: Page, lang: Lang, profile = "Home", third = false) =>
-  page.getByRole("list", {name: text(lang, "profiles", third ? "thirdParty.gridLabel" : "filters.gridLabel", {name: profile})});
+  third ? page.getByRole("list", {name: text(lang, "profiles", "thirdParty.gridLabel", {name: profile})}) : screen(page, "profile-filters");
 const card = (page: Page, lang: Lang, name: string, profile = "Home", third = false) =>
   grid(page, lang, profile, third).getByRole("listitem").filter({has: page.getByRole("heading", {name, exact: true})});
 const switchOf = (page: Page, lang: Lang, name: string) => page.getByRole("switch", {name: text(lang, "profiles", "card.toggle", {name})});
@@ -82,6 +83,40 @@ for (const {lang, dir} of LANGS) {
       await expect(card(page, lang, N.phishing).getByRole("button")).toHaveCount(1);
     });
 
+    test("FE-07: the Native filters are grouped by purpose, and a card keeps its height when its switch goes on", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(profilePath(lang, PROFILE.home, "filters"));
+      await ready(page);
+      // Until the catalogue delivery of P6 is in place the page says, once and calmly, that nothing is blocked on the network yet (PR-03).
+      await expect(page.getByTestId("catalog-delivery-notice")).toHaveText(text(lang, "profiles", "delivery.filters"));
+      const sections = screen(page, "profile-filters").locator("section[data-group]");
+      await expect(sections).toHaveCount(6);
+      const security = page.locator('section[data-group="security"]');
+      await expect(security.getByRole("list", {name: text(lang, "profiles", "filters.groupGrid", {group: text(lang, "profiles", "filters.groups.security"), name: "Home"})})).toBeVisible();
+      await expect(security.getByRole("heading", {name: N.malware, exact: true})).toBeVisible();
+      await expect(page.locator('section[data-group="content"]').getByRole("heading", {name: N.adult, exact: true})).toBeVisible();
+      // Adult is off with two modes: its card is as tall off as on, so nothing under it moves.
+      const adult = card(page, lang, N.adult);
+      const off = (await adult.boundingBox())!.height;
+      await adult.locator(".switch__control").click();
+      await expect(modeButton(page, lang, N.adult, "strict")).toBeVisible();
+      expect((await adult.boundingBox())!.height).toBeCloseTo(off, 0);
+    });
+
+    test("PR-13: Native filters count in the many-filters warning, which appears at the threshold and goes below it", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      const ids = ["ads-trackers", "adult", "ai", "clickbait", "crypto", "dating", "drugs", "dynamic-dns", "file-hosting", "gambling", "games", "government"];
+      mock.screens.filters.set(PROFILE.gaming, ids.slice(0, 11).map((filter_id) => ({filter_id, enabled: true})));
+      await page.goto(profilePath(lang, PROFILE.gaming, "filters"));
+      await ready(page);
+      const warning = page.getByTestId("many-filters");
+      await expect(warning).toBeEmpty();
+      await card(page, lang, N.government, "Gaming").locator(".switch__control").click();
+      await expect(warning).toContainText(text(lang, "profiles", "filters.many.title"));
+      await card(page, lang, N.government, "Gaming").locator(".switch__control").click();
+      await expect(warning).toBeEmpty();
+    });
+
     test("T-146: switching on takes the default mode, Relaxed, and a filter that was on again takes the mode it remembers", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.gaming, "filters"));
@@ -125,7 +160,7 @@ for (const {lang, dir} of LANGS) {
       await expect(banner).toContainText(text(lang, "profiles", "thirdParty.advanced.text"));
       // The Filters tab of the frame stays the current one on this page.
       await expect(page.getByRole("navigation", {name: text(lang, "profiles", "frame.tabsLabel", {name: "Home"})}).locator('[aria-current="page"]')).toHaveText(text(lang, "profiles", "frame.tabs.filters"));
-      await page.getByRole("link", {name: text(lang, "profiles", "thirdParty.back")}).click();
+      await page.getByRole("navigation", {name: text(lang, "profiles", "filters.navLabel")}).getByRole("link", {name: text(lang, "profiles", "filters.tabNative")}).click();
       await expect(page).toHaveURL(new RegExp(`/profiles/${PROFILE.home}/filters$`));
     });
 

@@ -147,8 +147,8 @@ export function EndpointsListScreen() {
               />
             );
           })}
-      </Section>
-    ))}
+        </Section>
+      ))}
     </>
   );
 

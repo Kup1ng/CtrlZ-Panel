@@ -134,7 +134,7 @@ export function NodeAddressesCard({node, inGlobalPair = false}: {node: NodeView;
                 reset();
               }}
             >
-              {a("settings.cancel")}
+              {a("settings.discard")}
             </Button>
             <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || conflicted || form.retryIn > 0}>
               {form.retryIn > 0 ? a("settings.retryIn", {seconds: form.retryIn}) : t("node.addresses.submit")}

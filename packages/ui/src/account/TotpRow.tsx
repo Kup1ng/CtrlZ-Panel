@@ -3,6 +3,7 @@
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {copyOneTimeSecret, ONE_TIME_SECRET_ATTRIBUTE} from "@ctrlz/api-client/clipboard.ts";
 import type {Me} from "@ctrlz/api-client/session.ts";
+import type {StepUpTarget} from "@ctrlz/api-client/stepUp.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Alert, Button, Checkbox, Chip, Skeleton, toast} from "@heroui/react";
 import {Stepper} from "@heroui-pro/react";
@@ -41,6 +42,10 @@ import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 type Flow = "enable" | "regenerate" | "disable" | null;
 
 const LOW_CODES = 3;
+
+// The two routes of D88's every-time list that this file calls (AUTH 3.5a): the proof is made for the request itself, and waits in memory for it.
+const RECOVERY_CODES: StepUpTarget = {method: "POST", path: "/account/totp/recovery-codes"};
+const DISABLE_TOTP: StepUpTarget = {method: "POST", path: "/account/totp/disable"};
 
 export function TotpRow({me}: {me: Me}) {
   const t = useTranslations("account");
@@ -561,7 +566,7 @@ function RegenerateDialog({me, onClose}: {me: Me; onClose: () => void}) {
     >
       <div ref={panel}>
         <div ref={heading} tabIndex={-1} role="group" aria-label={t("totp.regenerateTitle")} className="outline-none">
-          {!proved ? <ReauthPanel me={me} onDone={() => setProved(true)} onCancel={onClose} /> : null}
+          {!proved ? <ReauthPanel me={me} stepUpFor={RECOVERY_CODES} onDone={() => setProved(true)} onCancel={onClose} /> : null}
           {proved && codes ? (
             <CodesView codes={codes} confirmClose={confirmClose} onKeep={() => setConfirmClose(false)} onClose={onClose} />
           ) : null}
@@ -616,7 +621,7 @@ function DisableFlow({me, onDisabled, onClose}: {me: Me; onDisabled: () => void;
   if (!proved) {
     return (
       <DialogFrame isOpen onClose={onClose} title={t("totp.disableTitle")}>
-        <ReauthPanel me={me} onDone={() => setProved(true)} onCancel={onClose} />
+        <ReauthPanel me={me} stepUpFor={DISABLE_TOTP} onDone={() => setProved(true)} onCancel={onClose} />
       </DialogFrame>
     );
   }

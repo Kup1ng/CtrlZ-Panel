@@ -30,9 +30,10 @@ import {LogoutDialog} from "../../shell/LogoutDialog.tsx";
 import {SessionBinding} from "../../shell/SessionBinding.tsx";
 import {useQueryClient} from "@tanstack/react-query";
 import {useTranslations} from "next-intl";
-import {useCallback, useEffect, useRef, useState, useSyncExternalStore} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 
 import {CopyButton} from "../shared/CopyButton.tsx";
+import {CopyNote} from "../shared/CopyNote.tsx";
 import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 
 // Spec 11.2, T-323. The forced setup of a first admin, outside the shell: a one-time password has to become a real one,
@@ -59,17 +60,8 @@ async function refreshQuietly(queryClient: ReturnType<typeof useQueryClient>) {
 
 type StepId = "password" | "totp" | "done";
 
-const wide = "(min-width: 48rem)";
-const subscribeWide = (cb: () => void) => {
-  const query = window.matchMedia(wide);
-  query.addEventListener("change", cb);
-  return () => query.removeEventListener("change", cb);
-};
-
-/** Horizontal from `md`, vertical below it (spec 11.2). The server snapshot is the narrow one, which every width can lay out. */
-function useWide(): boolean {
-  return useSyncExternalStore(subscribeWide, () => window.matchMedia(wide).matches, () => false);
-}
+// The steps are always stacked. The card is at most 400px wide at every viewport (AuthLayout, 352px of content), so a horizontal row of three steps with
+// Persian titles had no room on a desktop either, and choosing by viewport width put it there. Stacked, a step is one short line at 360, 768 and 1280.
 
 // The library draws the step number in Latin digits; the Persian page wants its own (spec 4.4).
 function StepNumber() {
@@ -100,7 +92,6 @@ export function SetupFlow() {
 function Steps({initial, ready}: {initial: {password: boolean; totp: boolean}; ready: boolean}) {
   const t = useTranslations("admin");
   const router = useRouter();
-  const wideNow = useWide();
   const [steps] = useState<StepId[]>(() => [...(initial.password ? (["password"] as const) : []), ...(initial.totp ? (["totp"] as const) : []), "done"]);
   const [index, setIndex] = useState(0);
   // Log out asks first (T-109); the shell's dialog ends the session and says why when it cannot.
@@ -122,7 +113,7 @@ function Steps({initial, ready}: {initial: {password: boolean; totp: boolean}; r
 
   return (
     <AuthCard title={t(`setup.${step}.title`)} description={t(`setup.${step}.subtitle`)} focusHeading={step === "done"}>
-      <Stepper currentStep={index} size="sm" orientation={wideNow ? "horizontal" : "vertical"} aria-label={t("setup.stepsLabel")}>
+      <Stepper currentStep={index} size="sm" orientation="vertical" aria-label={t("setup.stepsLabel")}>
         {steps.map((id) => (
           <Stepper.Step key={id}>
             <StepNumber />
@@ -348,9 +339,7 @@ function TotpStep({onDone, autoStart}: {onDone: () => void; autoStart: boolean})
               </span>
               <CopyButton text={setup.secret} label={t("setup.totp.copySecret")} />
             </div>
-            <p className="text-muted text-xs" data-testid="copy-note">
-              {t("copyNote")}
-            </p>
+            <CopyNote />
           </div>
         </>
       ) : setupError ? null : !asked ? (

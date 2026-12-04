@@ -9,6 +9,7 @@ import {LoadingBlock} from "../forms/LoadingBlock.tsx";
 import {InlineEditGroup} from "../forms/InlineEditRow.tsx";
 import {PageHeader} from "../shell/PageHeader.tsx";
 import {AccountSection} from "./AccountSection.tsx";
+import {ConfirmedUntil} from "./ConfirmedUntil.tsx";
 import {OptionsSection} from "./OptionsSection.tsx";
 import {PasskeysSection} from "./PasskeysSection.tsx";
 import {PasswordRow} from "./PasswordRow.tsx";
@@ -37,6 +38,7 @@ export function AccountPage() {
           <InlineEditGroup>
             <div className="flex w-full max-w-3xl flex-col gap-8 pb-8">
               <AccountSection id="details" title={t("sections.details")}>
+                <ConfirmedUntil me={me} />
                 <PhoneRow me={me} />
                 <AccountCodeRow me={me} />
                 <PasswordRow me={me} />

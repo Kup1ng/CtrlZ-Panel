@@ -27,6 +27,7 @@
 # authentication step.
 tables:
   admin_sessions:
+    step_up_until: app
     idle_expires_at: app
     absolute_expires_at: app
     totp_verified_at: app
@@ -102,6 +103,7 @@ tables:
     created_at: stamp
     updated_at: stamp
   sessions:
+    step_up_until: app
     idle_expires_at: app
     absolute_expires_at: app
     reauth_at: app

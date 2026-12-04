@@ -136,6 +136,11 @@ func errValidation(field, code string) *httpx.Error {
 	return httpx.New(http.StatusUnprocessableEntity, httpx.CodeValidationFailed).WithFields(httpx.FieldError{Name: field, Code: code})
 }
 func errReauth() *httpx.Error { return httpx.New(http.StatusForbidden, httpx.CodeReauthRequired) }
+
+// errStepUpRequired is the refusal of a route that asks for a single-use proof every time (p1-auth 3.5a).
+func errStepUpRequired() *httpx.Error {
+	return httpx.New(http.StatusForbidden, httpx.CodeStepUpRequired)
+}
 func errSuspended() *httpx.Error {
 	return httpx.New(http.StatusForbidden, httpx.CodeAccountSuspended)
 }

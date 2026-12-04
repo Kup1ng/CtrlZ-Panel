@@ -11,6 +11,7 @@ import {
   useSetPasskeyEnforcement,
 } from "@ctrlz/api-client/hooks/passkeys.ts";
 import type {Me} from "@ctrlz/api-client/session.ts";
+import {forgetStepUp, type StepUpTarget} from "@ctrlz/api-client/stepUp.ts";
 import {isWebAuthnCancel, isWebAuthnSupported} from "@ctrlz/api-client/webauthn.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
@@ -354,11 +355,13 @@ function AddRow({me}: {me: Me}) {
 function AddEditor({me, close}: {me: Me; close: () => void}) {
   const [stage, setStage] = useState<"reauth" | "create" | "name">("reauth");
   const [added, setAdded] = useState<Passkey | null>(null);
-  if (stage === "reauth") return <ReauthPanel me={me} onDone={() => setStage("create")} onCancel={close} />;
+  // The proof is asked for first and made for the finish (AUTH 3.5a): adding a passkey asks once, before the browser's prompt.
+  if (stage === "reauth") return <ReauthPanel me={me} stepUpFor={FINISH_ADD} onDone={() => setStage("create")} onCancel={close} />;
   if (stage === "create" || !added) {
     return (
       <CreateStep
         onCancel={close}
+        onAskAgain={() => setStage("reauth")}
         onAdded={(passkey) => {
           setAdded(passkey);
           setStage("name");
@@ -369,7 +372,10 @@ function AddEditor({me, close}: {me: Me; close: () => void}) {
   return <NameStep passkey={added} onDone={close} />;
 }
 
-function CreateStep({onAdded, onCancel}: {onAdded: (passkey: Passkey) => void; onCancel: () => void}) {
+/** Adding a passkey asks once, and before the authenticator (AUTH 3.5a): the token is for the finish, which is the request that registers it. */
+const FINISH_ADD: StepUpTarget = {method: "POST", path: "/account/passkeys/finish"};
+
+function CreateStep({onAdded, onCancel, onAskAgain}: {onAdded: (passkey: Passkey) => void; onCancel: () => void; onAskAgain: () => void}) {
   const t = useTranslations("account");
   const c = useTranslations("common");
   const add = useAddPasskey();
@@ -396,8 +402,15 @@ function CreateStep({onAdded, onCancel}: {onAdded: (passkey: Passkey) => void; o
       if (controller.signal.aborted) return;
       onAdded(result.passkey);
     } catch (failure) {
-      // Closing the browser's prompt is an answer, not a failure.
-      if (isWebAuthnCancel(failure) || controller.signal.aborted) return;
+      // Closing the browser's prompt is an answer, not a failure. The token that waited for the finish is dropped and the proof is asked
+      // again before the next prompt (AUTH 3.5a).
+      if (isWebAuthnCancel(failure) || controller.signal.aborted) {
+        if (!controller.signal.aborted) {
+          forgetStepUp();
+          onAskAgain();
+        }
+        return;
+      }
       if (!isHandledError(failure)) setError(failure);
     }
   }

@@ -9,6 +9,7 @@ import {Tech} from "../../data/Tech.tsx";
 import {ConfirmFrame} from "../../dialog/ConfirmFrame.tsx";
 import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
 import {useErrorText} from "../../feedback/errorText.ts";
+import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
 import {useTranslations} from "next-intl";
 import {useMemo, useState} from "react";
@@ -81,7 +82,12 @@ export function InvitesPage() {
         columns={columns}
         getRowId={(i) => i.id}
         minWidth="min-w-[46rem]"
-        empty={{icon: "invite", title: t("invites.empty.title"), description: t("invites.empty.text")}}
+        empty={{
+          icon: "invite",
+          title: t("invites.empty.title"),
+          description: t("invites.empty.text"),
+          action: <PrimaryButton onPress={() => dialog.open("createInvite")}>{t("invites.create.open")}</PrimaryButton>,
+        }}
       />
       <CreateInviteDialog dialog={dialog} />
       <RevokeDialog invite={revoking} onClose={() => setRevoking(null)} />

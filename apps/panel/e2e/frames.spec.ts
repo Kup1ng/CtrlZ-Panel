@@ -3,7 +3,7 @@ import {SCREENS} from "@ctrlz/ui/screens/lanes.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {ENDPOINT, endpointPath, endpointsPath, endpointActions, endpointsText, endpointTabs, openEndpoints, sharePath} from "./endpoints-support.ts";
-import {FOLDER, LANGS, LOCK_PASSWORD, PROFILE, lockBanner, openProfiles, profileActions, profilePath, profileTabs, profilesPath, screen, text} from "./profiles-support.ts";
+import {FOLDER, LANGS, LOCK_PASSWORD, PROFILE, lockBanner, openProfiles, openProfileMenu, profileActions, profileMenuItem, profileMoreButton, profilePath, profileTabs, profilesPath, screen, text} from "./profiles-support.ts";
 import {VALID_SHARE_LINK} from "./setup-support.ts";
 
 // The foundation of the P2 and P3 screens, in mock mode (spec 17.3): every route renders the component of its lane, the profile frame and
@@ -29,11 +29,11 @@ for (const {lang, dir} of LANGS) {
       }
     });
 
-    test("a profile's address goes to its Options, and a tab is a link to its screen", async ({page, context, baseURL}) => {
+    test("a profile's address goes to its Filters, and a tab is a link to its screen", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.home));
-      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${PROFILE.home}/options$`));
-      await expect(screen(page, "profile-options")).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${PROFILE.home}/filters$`));
+      await expect(screen(page, "profile-filters")).toBeVisible();
       const tabs = profileTabs(page, lang, "Home");
       await expect(tabs.getByRole("link")).toHaveCount(4);
       await tabs.getByRole("link", {name: text(lang, "profiles", "frame.tabs.services")}).click();
@@ -42,14 +42,14 @@ for (const {lang, dir} of LANGS) {
       await expect(tabs.locator('[aria-current="page"]')).toHaveText(text(lang, "profiles", "frame.tabs.services"));
     });
 
-    test("the header names the profile and has Duplicate, Delete, Export and Lock, each named for it", async ({page, context, baseURL}) => {
+    test("the header names the profile, keeps the Endpoint control and Lock in view, and has Rename, Duplicate, Export and Delete in one menu, each named for it", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.home, "filters"));
       await expect(h1(page, "Home")).toBeVisible();
       const actions = profileActions(page);
-      for (const key of ["duplicateAria", "deleteAria", "exportAria"]) {
-        await expect(actions.getByRole("button", {name: text(lang, "profiles", `frame.${key}`, {name: "Home"})})).toBeVisible();
-      }
+      await profileMoreButton(page, lang, "Home").click();
+      for (const key of ["rename", "duplicate", "export", "delete"] as const) await expect(profileMenuItem(page, lang, key, "Home")).toBeVisible();
+      await page.keyboard.press("Escape");
       await expect(actions.getByRole("button", {name: text(lang, "profiles", "frame.lockAria", {name: "Home"})})).toBeVisible();
       // Home has two Endpoints, so the header has their menu and not Add Endpoint.
       await expect(actions.getByRole("button", {name: text(lang, "profiles", "frame.endpointsAria", {name: "Home"})})).toBeVisible();
@@ -96,7 +96,7 @@ for (const {lang, dir} of LANGS) {
       await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.office, "options"));
       await expect(lockBanner(page)).toContainText("Ask the admin before you change this.");
-      await expect(profileActions(page).getByRole("button", {name: text(lang, "profiles", "frame.deleteAria", {name: "Office"})})).toBeDisabled();
+      await expect(await openProfileMenu(page, lang, "delete", "Office")).toBeDisabled();
     });
 
     // The browser logs every failed response; the wrong password is a 401 on purpose.

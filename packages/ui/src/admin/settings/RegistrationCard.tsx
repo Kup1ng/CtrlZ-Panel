@@ -12,7 +12,7 @@ import {
   type RegistrationSettings,
 } from "@ctrlz/api-client/admin/hooks/settings.ts";
 import {isHandledError} from "../../feedback/handleApiError.ts";
-import {Button, Card, Skeleton, toast} from "@heroui/react";
+import {Button, Card, toast} from "@heroui/react";
 import {Segment} from "@heroui-pro/react";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {ConflictNote} from "../shared/ConflictNote.tsx";
@@ -30,6 +30,7 @@ import {useId, useRef, useState} from "react";
 import {useTranslations} from "next-intl";
 import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // Spec 13.4, T-331. The registration mode. Picking a mode does not change anything: it opens a draft, and the draft shows
 // what the change would do (`GET /settings/registration/impact?to=`: how many unproven claims get a grace period and
@@ -56,7 +57,7 @@ export function RegistrationCard() {
       </Card.Header>
       <Card.Content>
         {registration.isPending ? (
-          <Skeleton className="h-24 w-full rounded-(--radius-box)" />
+          <BlockSkeleton height="h-24" />
         ) : !registration.data ? (
           <SectionError error={registration.error} onRetry={keepRetry(() => registration.refetch())} />
         ) : (
@@ -220,7 +221,7 @@ function Editor({current}: {current: RegistrationSettings}) {
           <OfflineNotice />
           <div className="flex flex-wrap justify-end gap-2">
             <Button variant="tertiary" isDisabled={pending} onPress={() => keepFocus(() => setDraft(null))}>
-              {t("settings.cancel")}
+              {t("settings.discard")}
             </Button>
             <PrimaryButton
               type="submit"

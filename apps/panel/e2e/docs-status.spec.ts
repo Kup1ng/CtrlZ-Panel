@@ -94,8 +94,9 @@ for (const {lang, dir} of LANGS) {
       await page.goto(apiDocsPath(lang));
       await expect(page.getByTestId("docs-count")).toBeVisible();
       const before = mock.calls.length;
-      await page.getByRole("button", {name: shellText(lang, "header.more")}).click();
-      const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", {name: A("apiDocsPage.download")}).click()]);
+      // A lone action is a button of the header, not a menu of one item.
+      await expect(page.getByRole("button", {name: shellText(lang, "header.more")})).toHaveCount(0);
+      const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", {name: A("apiDocsPage.download")}).click()]);
       expect(download.suggestedFilename()).toBe("ctrlz-public-api.yaml");
       const saved = readFileSync((await download.path())!, "utf8");
       expect(saved).toMatch(/^openapi: 3\./m);
@@ -116,7 +117,7 @@ for (const {lang, dir} of LANGS) {
     test.use({viewport: {width: 1280, height: 900}});
     const A = (path: string, values?: Record<string, string | number>) => apiText(lang, path, values);
 
-    test("T-125: an answering panel is Healthy in an icon and a word, and the pair and the analytics say they are not reported", async ({page, context, baseURL}) => {
+    test("T-125: an answering panel is Healthy in an icon and a word, and only what is measured is listed", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(statusPath(lang));
       await expect(page.getByRole("heading", {level: 1, name: A("statusPage.title")})).toBeVisible();
@@ -127,7 +128,8 @@ for (const {lang, dir} of LANGS) {
       const panel = page.locator('[data-status-row="panel"]');
       await expect(panel.getByTestId("status-chip")).toContainText(A("statusPage.level.ok"));
       await expect(panel.getByTestId("status-chip").locator("svg")).toHaveCount(1);
-      for (const id of ["dns", "analytics"]) await expect(page.locator(`[data-status-row="${id}"]`).getByTestId("status-chip")).toContainText(A("statusPage.level.unknown"));
+      // No row that could only say "not reported": the pair and the analytics come back when there is something to show.
+      await expect(page.locator("[data-status-row]")).toHaveCount(1);
     });
 
     test("T-125: the probe is the public config route, so the page does not keep the session alive by asking", async ({page, context, baseURL}) => {

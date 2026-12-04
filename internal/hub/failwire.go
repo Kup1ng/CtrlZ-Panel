@@ -102,7 +102,9 @@ func (h *Hub) wireFailover(d Deps) {
 // The proxy part (p4b-proxy 9.2) reports to its own monitor and never to the failover loop: a filtered PROXY_IP moves no DNS answer,
 // so it must not reach F1 to F5.
 func (h *Hub) proberConfig(d Deps, raise func(string, store.HubAlertKind, map[string]string, func()) bool, resolve hubalert.Resolve) hubprobe.Config {
-	proxies := hubproxy.New(hubproxy.Config{Nodes: keeperNodes{h}.Pending, Beats: h.trackers, Now: d.Now, Raise: raise, Resolve: resolve})
+	known := func() bool { _, ok := keeperNodes{h}.Members(); return ok }
+	proxies := hubproxy.New(hubproxy.Config{Nodes: keeperNodes{h}.Pending, Known: known, Beats: h.trackers, Now: d.Now, Raise: raise, Resolve: resolve})
+	h.proxies = proxies
 	return hubprobe.Config{
 		Targets:     h.fail.Targets,
 		Zone:        func() string { zone, _ := h.zones.get(d); return zone },

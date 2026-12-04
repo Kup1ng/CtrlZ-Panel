@@ -35,12 +35,20 @@ type Policy struct {
 	AdminFresh    time.Duration // how long a TOTP check makes admin-fresh routes available
 }
 
+// ProofWindow is how long a proof of the account's factors keeps the sensitive routes open, for a tenant
+// (the reauth window) and for the admin (the fresh TOTP window). Owner decision D88 (2026-12-03): five and ten
+// minutes asked for a code again in the middle of ordinary work. The window is FIXED from the proof, never
+// sliding: a copied cookie used inside the window must not keep it alive, and a fixed window costs no write
+// per request. It is not the session's own life: the idle and absolute limits (3.3) still end the session
+// whatever the window says, so an admin who walks away loses the whole session at 15 minutes.
+const ProofWindow = 2 * time.Hour
+
 // DefaultPolicy is the table of 3.3.
 func DefaultPolicy() Policy {
 	return Policy{
 		Idle: 2 * time.Hour, Absolute: 24 * time.Hour, RememberAbsolute: keyring.LifeUserSession,
-		Refresh: keyring.LifeRefresh, ReuseGrace: 10 * time.Second, Reauth: 10 * time.Minute, TouchMargin: time.Minute,
-		AdminIdle: 15 * time.Minute, AdminAbsolute: keyring.LifeAdminSession, AdminFresh: 5 * time.Minute,
+		Refresh: keyring.LifeRefresh, ReuseGrace: 10 * time.Second, Reauth: ProofWindow, TouchMargin: time.Minute,
+		AdminIdle: 15 * time.Minute, AdminAbsolute: keyring.LifeAdminSession, AdminFresh: ProofWindow,
 	}
 }
 
@@ -115,6 +123,10 @@ type NewSession struct {
 	Method     string // password, otp or passkey
 	IP         netip.Addr
 	UserAgent  string
+	// OpenWindow opens the reauth window with the session, because the login itself proved what a reauth of this
+	// account would ask (LoginProof, Factors.Met). The caller decides it from the factors it read under the user
+	// lock; a restricted session never gets one.
+	OpenWindow bool
 }
 
 // Create opens a session in the caller's transaction (spec 5.7): a new row with
@@ -137,11 +149,15 @@ func (m *Manager) Create(tx store.Tx, p NewSession) (Issued, error) {
 	if err != nil {
 		return Issued{}, err
 	}
-	id, err := tx.SessionCreate(store.NewSession{
+	ns := store.NewSession{
 		ID: sid, UserID: p.User, TokenHash: token.Hash(tok), RememberMe: p.Remember,
 		IdleExpiresAt: capTime(now.Add(m.pol.Idle), abs), AbsoluteExpiresAt: abs,
 		Restricted: p.Restricted, AuthMethod: p.Method, IP: p.IP, UserAgent: p.UserAgent, At: now,
-	})
+	}
+	if p.OpenWindow && !p.Restricted {
+		ns.ReauthAt = &now
+	}
+	id, err := tx.SessionCreate(ns)
 	if err != nil {
 		return Issued{}, err
 	}
@@ -626,7 +642,7 @@ func (m *Manager) Check(info store.SessionInfo, g Gate) error {
 }
 
 // ReauthFresh reports whether a reauth_at is inside the window of 3.5. The
-// window is closed at its far end: a reauth exactly ten minutes old is stale.
+// window is closed at its far end: a reauth exactly one window old is stale.
 func (m *Manager) ReauthFresh(at *time.Time) bool {
 	return at != nil && m.inWindow(*at, m.pol.Reauth)
 }

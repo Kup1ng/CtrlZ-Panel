@@ -127,7 +127,8 @@ for (const {lang, dir} of LOCALES) {
       else expect(t.x).toBeGreaterThanOrEqual(icon.x + icon.width - 1);
     });
 
-    test("the sidebar reaches every route of the stubs", async ({page}) => {
+    // The three Analytics pages are stubs until P5, so the sidebar does not offer them (analyticsPages.ts).
+    test("the sidebar reaches its routes and offers no Analytics stub", async ({page}) => {
       await page.goto(`/${lang}/profiles`);
       const names = lang === "fa"
         ? {endpoints: /اندپوینت‌ها/, analytics: /تحلیل/, statistics: /آمار/, activity: /گزارش فعالیت/, domain: /آزمون دامنه/, prefs: /تنظیمات/, api: /^API/}
@@ -135,13 +136,7 @@ for (const {lang, dir} of LOCALES) {
       const row = (n: RegExp) => page.getByRole("row", {name: n}).first();
       await row(names.endpoints).click();
       await expect(page).toHaveURL(/\/endpoints$/);
-      await row(names.analytics).click();
-      await row(names.statistics).click();
-      await expect(page).toHaveURL(/\/analytics\/statistics$/);
-      await row(names.activity).click();
-      await expect(page).toHaveURL(/\/analytics\/activity-log$/);
-      await row(names.domain).click();
-      await expect(page).toHaveURL(/\/analytics\/domain-test$/);
+      for (const n of [names.analytics, names.statistics, names.activity, names.domain]) await expect(page.getByRole("row", {name: n})).toHaveCount(0);
       await row(names.prefs).click();
       await row(names.api).click();
       await expect(page).toHaveURL(/\/preferences\/api$/);

@@ -232,18 +232,18 @@ func TestRestrictedSessionByOTPOrPasskeyCannotSetAPassword(t *testing.T) {
 			if !c.me().User.MustReset {
 				t.Fatal("the session should be a setup session")
 			}
-			c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "reauth_required")
+			c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
 			if f.count(`SELECT count(*) FROM ctrlz.users WHERE id = $1 AND must_reset`, A.User) != 1 {
 				t.Fatal("the refused call changed the user")
 			}
 			if expiry == "72 hours" {
-				// Knowing the live one-time password opens the window, as for any session.
-				c.reauthPassword(oneTime).want(204, "")
-				c.post("/account/password", map[string]any{"new_password": newPw}).want(204, "")
+				// Knowing the live one-time password makes the proof the change asks for (p1-auth 3.5a): a token made for this request.
+				tok := c.mustStepUp("POST", "/account/password", map[string]any{"password": oneTime})
+				c.withToken("POST", "/account/password", tok, map[string]any{"new_password": newPw}).want(204, "")
 			} else {
 				// An expired one proves nothing, by SMS or by password.
-				c.reauthPassword(oneTime).want(401, "invalid_credentials")
-				c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "reauth_required")
+				c.stepUpToken("POST", "/account/password", map[string]any{"password": oneTime}).want(401, "invalid_credentials")
+				c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
 			}
 		})
 	}
@@ -252,7 +252,7 @@ func TestRestrictedSessionByOTPOrPasskeyCannotSetAPassword(t *testing.T) {
 		defer restore()
 		setOneTime("72 hours")
 		c := f.restrictedSession(A.Tenant, A.User, "passkey")
-		c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "reauth_required")
+		c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
 	})
 
 	t.Run("password login still needs no reauth, and a TOTP user still gives a code", func(t *testing.T) {
@@ -307,25 +307,34 @@ func TestReauthHashIsTheSessionUsers(t *testing.T) {
 	}
 }
 
-// TestPasswordChangeNeedsNoSecondCodeInsideAFreshReauth is tenant-r1-4 and -13:
-// the code adds nothing, because the window that allows the change also allows
-// POST /account/totp/disable, which asks for no code.
-func TestPasswordChangeNeedsNoSecondCodeInsideAFreshReauth(t *testing.T) {
+// TestPasswordChangeAsksForAProofEveryTime is tenant-r1-4 and -13 as D88 (AU2) reads them. A token made with the password and
+// a code is the proof of one change, so no second code is asked with it (tenant-r1-4); and the window no longer serves the
+// route at all (p1-auth 3.5a, 4.4), however fresh it is, with or without a code in the body.
+func TestPasswordChangeAsksForAProofEveryTime(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A := f.env.A
 	seed := f.enableTOTP(A.Tenant, A.User)
 	c := f.client()
+	c.noStepUp = true
+	c.keepLoginWindow = true
 	c.mfaLoginComplete(A.Phone, pwA, codeAt(seed, time.Now()))
-	c.post("/auth/reauth", map[string]any{"password": pwA, "totp_code": codeAt(seed, time.Now().Add(30*time.Second))}).want(204, "")
-	// The proof of the window is a password and a code; no further code is asked.
-	c.post("/account/password", map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(204, "")
+	// The login opened the window (password and code), and the route does not read it: no token, no change.
+	c.probeWindow(A.Phone).want(422, "validation_failed")
+	c.post("/account/password", map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(403, "step_up_required")
+	c.post("/account/password", map[string]any{"new_password": "Cobalt-meadow-Falcon-4417", "totp_code": codeAt(seed, time.Now().Add(30*time.Second))}).want(403, "step_up_required")
+	// A token made with the password and a code: no further code is asked with it.
+	f.clearThrottle()
+	f.freeStep(A.Tenant)
+	tok := c.mustStepUp("POST", "/account/password", map[string]any{"password": pwA, "totp_code": codeAt(seed, time.Now().Add(30*time.Second))})
+	c.withToken("POST", "/account/password", tok, map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(204, "")
 	f.setPassword(A.Tenant, A.User, pwA)
-	// And without a window, no code helps.
+	// The token is spent: the same one again is refused.
 	f.clearThrottle()
 	d := f.client()
+	d.noStepUp = true
 	f.freeStep(A.Tenant)
 	d.mfaLoginComplete(A.Phone, pwA, codeAt(seed, time.Now()))
-	d.post("/account/password", map[string]any{"new_password": "Cobalt-meadow-Falcon-4417", "totp_code": codeAt(seed, time.Now().Add(30*time.Second))}).want(403, "reauth_required")
+	d.withToken("POST", "/account/password", tok, map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(403, "step_up_required")
 }
 
 // TestCursorOutOfRangeIsABadRequest is tenant-r1-5.
@@ -553,6 +562,6 @@ func TestTicketsDoNotCrossTenants(t *testing.T) {
 			t.Fatalf("B's session took A's reauth ticket: %d %s", r.Code, r.Body)
 		}
 		// B's session gained no reauth window.
-		fresh.post("/account/totp/disable", nil).want(403, "reauth_required")
+		fresh.probeWindow(B.Phone).want(403, "reauth_required")
 	})
 }

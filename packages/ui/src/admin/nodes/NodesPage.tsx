@@ -6,6 +6,7 @@ import {Link, useRouter} from "@ctrlz/i18n/navigation.ts";
 import {Chip} from "@heroui/react";
 import type {DataGridColumn} from "@heroui-pro/react";
 import {useTranslations} from "next-intl";
+import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {useMemo} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
@@ -46,6 +47,7 @@ export function NodesPage() {
 
 function NodesList() {
   const t = useTranslations("nodes");
+  const router = useRouter();
   const format = useAppFormat();
   const nodes = useNodes();
   const grid = gridState(nodes);
@@ -119,7 +121,12 @@ function NodesList() {
         columns={columns}
         getRowId={(n) => n.id}
         minWidth="min-w-[62rem]"
-        empty={{icon: "nodes", title: t("nodes.empty.title"), description: t("nodes.empty.text")}}
+        empty={{
+          icon: "nodes",
+          title: t("nodes.empty.title"),
+          description: t("nodes.empty.text"),
+          action: <PrimaryButton onPress={() => router.push("/nodes/enrol")}>{t("pages.enrol.title")}</PrimaryButton>,
+        }}
       />
       {noSlotFree(grid.rows, NODE_LIMIT) && !grid.hasNextPage ? <ReplacementOrder /> : null}
     </section>

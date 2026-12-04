@@ -6,6 +6,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/api"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/apispec"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
 )
 
@@ -153,7 +154,7 @@ var freshExempt = map[string]string{
 
 // TestEveryStateChangingAdminOperationIsFresh is the rule of admin-r18-3 and admin-r18-10 by
 // construction: an operation of the ready admin (class `admin`) that is not a read needs a code of the
-// last five minutes, so a copied cookie without the authenticator changes nothing. The set is not a list
+// last two hours (session.ProofWindow, D88), so a copied cookie without the authenticator changes nothing. The set is not a list
 // of names: it is every operation of the document, a route added later is judged the day it is added, and
 // an exemption needs a reason here. (Before round 18 the list was by hand and left out creating a user or
 // an invite, the text of an OTP message, revoking an invite and silencing an alert.)
@@ -231,5 +232,203 @@ func TestCheckTokenRefusesWhatATokenCannotDo(t *testing.T) {
 	adminNone := apispec.Operation{ID: "a", Method: "POST", Auth: apispec.Admin, Token: "none"}
 	if err := apispec.CheckToken(ratelimit.Admin, adminNone); err != nil {
 		t.Error(err)
+	}
+}
+
+// stepUpIDs is the list of D88 (p1-auth 3.5a), by operationId. The delete-user route joins it in P7.
+var stepUpIDs = map[string]bool{
+	"changePassword": true, "totpDisable": true, "regenerateRecoveryCodes": true, "passkeyFinish": true, "deletePasskey": true,
+	"createApiToken": true, "revealXrayConfig": true, "uploadCertificate": true, "reissueOneTimePassword": true,
+	"putDomainSettings": true, "putWebauthn": true, "approveNode": true, "revokeNode": true,
+}
+
+// TestTheEachTimeListIsD88s holds the marked operations of both documents equal to the owner's list: a route cannot ask for a
+// proof every time by accident, and one on the list cannot lose the marker.
+func TestTheEachTimeListIsD88s(t *testing.T) {
+	got := map[string]bool{}
+	for _, tc := range []struct {
+		svc ratelimit.Service
+		doc []byte
+	}{{ratelimit.Tenant, api.Tenant()}, {ratelimit.Admin, api.Admin()}} {
+		ops, err := apispec.Parse(tc.doc, tc.svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range ops {
+			if o.StepUp {
+				got[o.ID] = true
+			}
+			if o.ID == "passkeyBegin" && o.Auth != apispec.Session {
+				t.Errorf("passkeyBegin is %s; it is session since AU2 (the proof is asked for at finish)", o.Auth)
+			}
+		}
+	}
+	for id := range stepUpIDs {
+		if !got[id] {
+			t.Errorf("%s is on D88's list and has no x-ctrlz-step-up", id)
+		}
+	}
+	for id := range got {
+		if !stepUpIDs[id] {
+			t.Errorf("%s carries x-ctrlz-step-up and is not on D88's list", id)
+		}
+	}
+}
+
+// TestTheEachTimeMarkerIsChecked: Parse refuses every marker that cannot work, and GateAuth steps down one class only with the marker.
+func TestTheEachTimeMarkerIsChecked(t *testing.T) {
+	opOn := func(rate, method, auth, id, extra string) []byte {
+		return []byte("paths:\n  /x/{id}:\n    " + method + ":\n      operationId: " + id + "\n      x-ctrlz-auth: " + auth + "\n      x-ctrlz-rate: " + rate + "\n" + extra)
+	}
+	op := func(method, auth, id, extra string) []byte { return opOn("sensitive", method, auth, id, extra) }
+	bad := map[string][]byte{
+		"another value":         op("post", "reauth", "a", "      x-ctrlz-step-up: always\n"),
+		"a GET":                 op("get", "reauth", "a", "      x-ctrlz-step-up: each\n"),
+		"class none":            op("post", "none", "a", "      x-ctrlz-step-up: each\n"),
+		"class session":         op("post", "session", "a", "      x-ctrlz-step-up: each\n"),
+		"session-setup, not it": op("post", "session-setup", "a", "      x-ctrlz-step-up: each\n"),
+		"token read":            op("post", "reauth", "a", "      x-ctrlz-step-up: each\n      x-ctrlz-token: read\n"),
+		"token write":           op("post", "reauth", "a", "      x-ctrlz-step-up: each\n      x-ctrlz-token: write\n"),
+	}
+	for name, d := range bad {
+		if _, err := apispec.Parse(d, ratelimit.Tenant); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for _, auth := range []string{"admin", "admin-setup", "none"} {
+		if _, err := apispec.Parse(op("post", auth, "a", "      x-ctrlz-step-up: each\n"), ratelimit.Admin); err == nil {
+			t.Errorf("admin class %s: accepted", auth)
+		}
+	}
+	for _, c := range []struct {
+		svc  ratelimit.Service
+		auth string
+		id   string
+		mark bool
+		want apispec.Auth
+	}{
+		{ratelimit.Tenant, "reauth", "a", true, apispec.Session},
+		{ratelimit.Tenant, "reauth", "a", false, apispec.Reauth},
+		{ratelimit.Tenant, "session-setup", "changePassword", true, apispec.SessionSetup},
+		{ratelimit.Admin, "admin-fresh", "a", true, apispec.Admin},
+		{ratelimit.Admin, "admin-fresh", "a", false, apispec.AdminFresh},
+	} {
+		extra := ""
+		if c.mark {
+			extra = "      x-ctrlz-step-up: each\n"
+		}
+		rate := "sensitive"
+		if c.svc == ratelimit.Admin {
+			rate = "admin-write"
+		}
+		ops, err := apispec.Parse(opOn(rate, "post", c.auth, c.id, extra), c.svc)
+		if err != nil || len(ops) != 1 {
+			t.Fatalf("%+v: %v", c, err)
+		}
+		if ops[0].StepUp != c.mark || ops[0].GateAuth() != c.want {
+			t.Errorf("%+v: StepUp=%v GateAuth=%s", c, ops[0].StepUp, ops[0].GateAuth())
+		}
+	}
+}
+
+// TestMatchTargetIsTheInverseOfFill: for every marked operation, a path filled with sample ids names the same operation again, and the
+// shapes that must not match do not.
+func TestMatchTargetIsTheInverseOfFill(t *testing.T) {
+	for _, tc := range []struct {
+		svc ratelimit.Service
+		doc []byte
+	}{{ratelimit.Tenant, api.Tenant()}, {ratelimit.Admin, api.Admin()}} {
+		ops, err := apispec.Parse(tc.doc, tc.svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, o := range ops {
+			if !o.StepUp {
+				continue
+			}
+			n++
+			p := apispec.Fill(o.Path, func(name string) string { return "0193f0e2-7c1a-7d00-8000-" + name })
+			if strings.ContainsAny(p, "{}") {
+				t.Errorf("%s: Fill left a parameter in %q", o.ID, p)
+			}
+			got, ok := apispec.MatchTarget(ops, o.Method, p)
+			if !ok || got.ID != o.ID {
+				t.Errorf("%s: %s %s matched %q (%v)", o.ID, o.Method, p, got.ID, ok)
+			}
+			if _, ok := apispec.MatchTarget(ops, "GET", p); ok {
+				t.Errorf("%s: a GET matched", o.ID)
+			}
+			if _, ok := apispec.MatchTarget(ops, o.Method, p+"/extra"); ok {
+				t.Errorf("%s: an extra segment matched", o.ID)
+			}
+			if _, ok := apispec.MatchTarget(ops, o.Method, p+"/"); ok {
+				t.Errorf("%s: a trailing slash matched", o.ID)
+			}
+			if strings.Contains(o.Path, "{") {
+				for _, evil := range []string{"%2F", "..", "a%2Fb", "a/b", "."} {
+					q := apispec.Fill(o.Path, func(string) string { return evil })
+					if _, ok := apispec.MatchTarget(ops, o.Method, q); ok {
+						t.Errorf("%s: %q matched", o.ID, q)
+					}
+				}
+			}
+		}
+		if n == 0 {
+			t.Fatal("no marked operation in a document")
+		}
+		// A route without the marker is never a target, a path of the other document never matches, and a missing segment does not.
+		for _, bad := range []struct{ m, p string }{
+			{"POST", "/account/phone/change"}, {"POST", "/account"}, {"POST", ""}, {"POST", "account/password"}, {"DELETE", "/users"},
+		} {
+			if o, ok := apispec.MatchTarget(ops, bad.m, bad.p); ok {
+				t.Errorf("%s %s matched %s", bad.m, bad.p, o.ID)
+			}
+		}
+	}
+	tenant, _ := apispec.Parse(api.Tenant(), ratelimit.Tenant)
+	if _, ok := apispec.MatchTarget(tenant, "PUT", "/settings/webauthn"); ok {
+		t.Error("an admin path matched in the tenant document")
+	}
+	if _, ok := apispec.MatchTarget(tenant, "POST", "/account/password"); !ok {
+		t.Error("changePassword is a target")
+	}
+}
+
+// TestStepUpForListsTheMarkedOperations: the audit rows of a step-up proof carry the operation id as a closed value (audit.StepUpFor), so
+// the list of that type is exactly the operations marked x-ctrlz-step-up in the two documents. A route marked later without a member would
+// make the audit write of its own proof refuse the row, and the proof would answer 500.
+func TestStepUpForListsTheMarkedOperations(t *testing.T) {
+	marked := map[string]bool{}
+	for svc, b := range map[ratelimit.Service][]byte{ratelimit.Tenant: api.Tenant(), ratelimit.Admin: api.Admin()} {
+		ops, err := apispec.Parse(b, svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, o := range ops {
+			if o.StepUp {
+				marked[o.ID] = true
+			}
+		}
+	}
+	listed := map[string]bool{}
+	for _, f := range audit.StepUpForIDs() {
+		if !f.Valid() || f == "" {
+			t.Errorf("%q is in the list and is not a member", f)
+		}
+		listed[string(f)] = true
+	}
+	for id := range marked {
+		if !listed[id] {
+			t.Errorf("the operation %s is marked x-ctrlz-step-up and is not in audit.StepUpForIDs", id)
+		}
+	}
+	for id := range listed {
+		if !marked[id] {
+			t.Errorf("audit.StepUpForIDs names %s, which no document marks", id)
+		}
+	}
+	if audit.StepUpFor("deleteEverything").Valid() {
+		t.Error("an id off the list is a member")
 	}
 }

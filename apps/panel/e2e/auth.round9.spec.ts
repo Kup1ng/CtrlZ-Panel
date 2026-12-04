@@ -76,7 +76,7 @@ for (const {lang, dir} of LANGS) {
       await context.addCookies([{name: "__Host-ctrlz_session", value: "e2e", domain: new URL(baseURL!).hostname, path: "/", secure: true}]);
       await installApiMock(context, {
         me: meFixture({user: {must_reset: true}}),
-        handlers: {"POST /account/password": () => err(403, "reauth_required")},
+        handlers: {"POST /account/password": () => err(403, "step_up_required")},
       });
       await gotoForm(page, `/${lang}/change-password`);
       await field(page, "new_password").fill(STRONG_PASSWORD);

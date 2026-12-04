@@ -190,6 +190,13 @@ type client struct {
 	// lockSent says the body of the last request carried lock_passwords, which a token request never may (P3 3.3): the cross-tenant
 	// replay of a token (TestTokenCrossTenant) expects that request refused as token_not_allowed and not as the 404 of the id.
 	lockSent bool
+	// keepLoginWindow leaves the reauth window a login opens (D88). The flow tests were written when no login opened one, and
+	// they walk the 403 reauth_required of a fresh session, so by default the client closes the window of the session a
+	// login has just made; the tests of D88 itself set this.
+	keepLoginWindow bool
+	// noStepUp stops the client from making the step-up token of an every-time route by itself (autoStepUp): the tests of
+	// p1-auth 3.5a set it and make the token the way a user does.
+	noStepUp bool
 }
 
 func (f *frig) client() *client {
@@ -284,6 +291,11 @@ func (c *client) do(method, path string, body any, extra ...map[string]string) *
 	for _, ck := range c.jar {
 		req.AddCookie(&http.Cookie{Name: ck.Name, Value: ck.Value})
 	}
+	if req.Header.Get(stepUpHeader) == "" {
+		if tok := c.autoStepUp(method, path); tok != "" {
+			req.Header.Set(stepUpHeader, tok)
+		}
+	}
 	w := httptest.NewRecorder()
 	start := time.Now()
 	c.f.h.ServeHTTP(w, req)
@@ -295,6 +307,7 @@ func (c *client) do(method, path string, body any, extra ...map[string]string) *
 			c.jar[ck.Name] = ck
 		}
 	}
+	c.closeLoginWindow(path, r)
 	return r
 }
 
@@ -346,6 +359,7 @@ type meBody struct {
 		EnforcePasskey        bool    `json:"enforce_passkey"`
 		EnforceLiftAt         *string `json:"enforce_lift_at"`
 		PasskeyReviewRequired bool    `json:"passkey_review_required"`
+		ReauthUntil           string  `json:"reauth_until"`
 	} `json:"security"`
 	Tenant struct {
 		ID          uuid.UUID `json:"id"`
@@ -425,4 +439,22 @@ func (f *frig) withAdmission() *admission.Admission {
 	f.deps.Admission = adm
 	f.setLimiter(f.deps.Limiter)
 	return adm
+}
+
+// closeLoginWindow clears the reauth window of the session a login has just opened, unless the client keeps it. The
+// session is found by its own cookie, so a login of another tenant running at the same moment can never be the row
+// that is cleared. Every login route is listed by prefix, so a new one is closed too.
+func (c *client) closeLoginWindow(path string, r *resp) {
+	if c.keepLoginWindow || (r.Code != 200 && r.Code != 201) || !(strings.HasPrefix(path, "/auth/login/") || path == "/auth/passkey/login/finish" || path == "/auth/register") {
+		return
+	}
+	ck := r.cookie(session.CookieSession)
+	if ck == nil || ck.Value == "" || ck.MaxAge < 0 {
+		return // no session came of it (mfa_required, passkey_required)
+	}
+	info, ok, err := c.f.m.Lookup(c.f.env.Ctx, ck.Value)
+	if err != nil || !ok {
+		c.f.t.Fatalf("the session of a login cannot be found to close its window: ok=%v err=%v", ok, err)
+	}
+	c.f.env.Exec(c.f.t, `UPDATE ctrlz.sessions SET reauth_at = NULL WHERE id = $1`, info.SessionID)
 }

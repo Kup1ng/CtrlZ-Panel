@@ -12,6 +12,7 @@
 package hubproxy
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -30,6 +31,9 @@ import (
 // last PeerView on the hub, and a view from a minute ago is no evidence that the peer is down now, nor that it is up.
 const BeatFresh = 30 * time.Second
 
+// SweepEvery is how often the alerts of nodes that left the membership are looked for when no probe round comes to do it.
+const SweepEvery = 30 * time.Second
+
 // Beats is the hub's latest Heartbeat of each node (hubctl.Trackers).
 type Beats interface {
 	Latest(node uuid.UUID) (hb *hubv1.Heartbeat, at time.Time, found bool)
@@ -41,6 +45,11 @@ type Config struct {
 	Nodes func() []uuid.UUID
 	Beats Beats
 	Now   func() time.Time
+	// Known says a membership is loaded. A hub that has none yet knows nothing of who has left, which is not the same as every node
+	// having left, so the timed sweep does nothing until it says yes. Nil means always known.
+	Known func() bool
+	// SweepEvery is the period of Run. Zero means the package's SweepEvery; a test sets it short.
+	SweepEvery time.Duration
 	// Raise queues an alert on the telemetry pool and says whether the queue took it; failed is called once, from the alert writer,
 	// when the insert then failed. Resolve queues the end of one. Either may be nil, and then nothing is raised or ended.
 	Raise   func(severity string, kind store.HubAlertKind, params map[string]string, failed func()) bool
@@ -51,6 +60,12 @@ type Config struct {
 type Monitor struct {
 	cfg  Config
 	open *hubalert.Open
+
+	// decide serializes a judgement with the sweeps. judge marks an alert open (Raising) and only then queues the raise, so a sweep that
+	// ran in that gap would end an alert whose raise is still to come: the end finds no row, the raise then opens one, and with the node
+	// gone from the membership nothing ever ends it (GTP-r1-5). It is held from the live list of Report through the raise, and by the
+	// timed sweep; it is not mu, which judge must not hold while it calls out.
+	decide sync.Mutex
 
 	mu    sync.Mutex
 	state map[uuid.UUID]*zone.Probe // the hub's own 3-round state of each node's PROXY_IP (SC 8a.4)
@@ -65,24 +80,10 @@ func New(cfg Config) *Monitor {
 // A state that is still unknown, because fewer than three rounds have come, neither raises nor ends anything: the first round the
 // hub can judge after its start is the first that ends an alert an earlier run left open (p4b-proxy 11).
 func (m *Monitor) Report(r hubprobe.ProxyResult) {
-	live := map[uuid.UUID]bool{}
-	for _, n := range m.cfg.Nodes() {
-		live[n] = true
-	}
-	// The alert of a node that left the membership ends with it. The revoke route closes the rows that exist then, but a round that was
-	// judged after that, or a node that was powered off before the membership dropped it, may have raised one since, and nothing
-	// else would ever see that node again (G-PG1-24).
-	for _, key := range m.open.Keys() {
-		if id, err := uuid.Parse(key); err != nil || !live[id] {
-			m.open.Good(key)
-		}
-	}
+	m.decide.Lock()
+	defer m.decide.Unlock()
+	live := m.sweep()
 	m.mu.Lock()
-	for id := range m.state {
-		if !live[id] {
-			delete(m.state, id) // a node that left the membership is not kept
-		}
-	}
 	if !live[r.Node] {
 		m.mu.Unlock()
 		return
@@ -96,6 +97,58 @@ func (m *Monitor) Report(r hubprobe.ProxyResult) {
 	st := p.State(r.At)
 	m.mu.Unlock()
 	m.judge(r.Node, st, r.At)
+}
+
+// sweep ends the alert (the caller holds decide) of every node that left the membership and forgets its state, and returns the nodes that are in it. The revoke
+// route closes the rows that exist when it runs, but a round judged after that, or a node that was powered off before the membership
+// dropped it, may have raised one since (G-PG1-24). A round only comes for a node that is still in the membership, so when the last
+// node leaves no round ever calls this again: Run does, from a timer.
+func (m *Monitor) sweep() map[uuid.UUID]bool {
+	live := map[uuid.UUID]bool{}
+	for _, n := range m.cfg.Nodes() {
+		live[n] = true
+	}
+	for _, key := range m.open.Keys() {
+		if id, err := uuid.Parse(key); err != nil || !live[id] {
+			m.open.Good(key)
+		}
+	}
+	m.mu.Lock()
+	for id := range m.state {
+		if !live[id] {
+			delete(m.state, id) // a node that left the membership is not kept
+		}
+	}
+	m.mu.Unlock()
+	return live
+}
+
+// Sweep is the timed form of the clean-up Report does with each round. It does nothing while no membership is loaded.
+func (m *Monitor) Sweep() {
+	if m.cfg.Known != nil && !m.cfg.Known() {
+		return
+	}
+	m.decide.Lock()
+	defer m.decide.Unlock()
+	m.sweep()
+}
+
+// Run sweeps every Config.SweepEvery (SweepEvery by default) until ctx ends.
+func (m *Monitor) Run(ctx context.Context) {
+	every := m.cfg.SweepEvery
+	if every <= 0 {
+		every = SweepEvery
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			m.Sweep()
+		}
+	}
 }
 
 // judge applies 9.2 to one node.

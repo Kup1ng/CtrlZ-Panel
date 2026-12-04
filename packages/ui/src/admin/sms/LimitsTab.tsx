@@ -1,7 +1,7 @@
 "use client";
 
 import {limitsQueryOptions, useLimits, useSaveLimits, type SmsLimits} from "@ctrlz/api-client/admin/hooks/sms.ts";
-import {Button, Card, Description, FieldError, Input, Label, Skeleton, TextField, toast} from "@heroui/react";
+import {Button, Card, Description, FieldError, Input, Label, TextField, toast} from "@heroui/react";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {isHandledError} from "../../feedback/handleApiError.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
@@ -19,6 +19,7 @@ import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {useServerForm} from "../shared/useServerDraft.ts";
 import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // Spec 13.3, the Limits tab: a numeric field for each `SmsLimits` field. The bounds are the document's (a cap of 1 or more,
 // a cooldown of 10 s to an hour, a soft threshold of 1 to 100 per cent, an outbox cap of 0 or more), and the page checks
@@ -46,7 +47,7 @@ const FIELDS: readonly {name: NumericName; min: number; max: number; group: "otp
 export function LimitsTab() {
   const t = useTranslations("admin");
   const limits = useLimits();
-  if (limits.isPending) return <Skeleton className="h-64 w-full rounded-(--radius-box)" />;
+  if (limits.isPending) return <BlockSkeleton height="h-64" />;
   if (!limits.data) return <SectionError error={limits.error} onRetry={keepRetry(() => limits.refetch())} />;
   return (
     <Card className="max-w-3xl gap-4 p-6" data-testid="sms-limits">
@@ -198,7 +199,7 @@ function LimitsForm({current}: {current: SmsLimits}) {
             reset();
           }}
         >
-          {t("settings.cancel")}
+          {t("settings.discard")}
         </Button>
         <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || conflicted || form.retryIn > 0}>
           {form.retryIn > 0 ? t("settings.retryIn", {seconds: form.retryIn}) : t("sms.limits.submit")}

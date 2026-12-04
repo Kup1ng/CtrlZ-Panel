@@ -292,7 +292,7 @@ func (s *Server) LoginTotp(ctx context.Context, req gen.LoginTotpRequestObject) 
 				} else if !ok {
 					return errTicketInvalid()
 				}
-				iss, restricted, err := s.login.OpenSession(tx, tk.User, tk.FirstFactor, tk.RememberMe, ip, httpx.UserAgentFrom(tx.Context()))
+				iss, restricted, err := s.login.OpenSession(tx, tk.User, tk.FirstFactor, true, tk.RememberMe, ip, httpx.UserAgentFrom(tx.Context()))
 				if err != nil {
 					return err
 				}

@@ -21,7 +21,7 @@ describe("freshUntil", () => {
     expect(freshUntil({fresh_until: at(0)}, NOW)).toBeUndefined();
     expect(freshUntil({fresh_until: "not a date"}, NOW)).toBeUndefined();
   });
-  it("does not trust a window longer than the five minutes there is (a wrong clock)", () => {
+  it("does not trust a window longer than the two hours there is (a wrong clock)", () => {
     expect(freshUntil({fresh_until: at(FRESH_WINDOW_MS)}, NOW)).toBeDefined();
     expect(freshUntil({fresh_until: at(FRESH_WINDOW_MS + 30_000)}, NOW)).toBeDefined();
     expect(freshUntil({fresh_until: at(FRESH_WINDOW_MS + 2 * 60_000)}, NOW)).toBeUndefined();

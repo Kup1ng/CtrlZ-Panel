@@ -217,7 +217,7 @@ func (s *Server) openPasskeySession(ctx context.Context, inst passkey.Instance, 
 			return err
 		}
 		pending := u.EnforceLiftAt != nil && u.EnforceLiftAt.After(s.now())
-		iss, restricted, err := s.login.OpenSession(tx, info.UserID, "passkey", remember, ip, httpx.UserAgentFrom(tx.Context()))
+		iss, restricted, err := s.login.OpenSession(tx, info.UserID, "passkey", false, remember, ip, httpx.UserAgentFrom(tx.Context()))
 		if err != nil {
 			return err
 		}

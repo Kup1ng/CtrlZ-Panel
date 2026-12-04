@@ -25,6 +25,7 @@ export const ERROR_CODES = [
   "registration_closed",
   "setup_required",
   "totp_fresh_required",
+  "step_up_required",
   "not_found",
   "invite_invalid",
   "passkey_unavailable",
@@ -217,6 +218,8 @@ export class ApiError extends Error {
     readonly requestId?: string,
     readonly retryAfterS?: number,
     readonly fields?: FieldError[],
+    /** For `step_up_required` only: `METHOD /path` of the request that was refused, which the dialog makes a token for (AUTH 3.5a). */
+    readonly target?: string,
   ) {
     super(code);
   }

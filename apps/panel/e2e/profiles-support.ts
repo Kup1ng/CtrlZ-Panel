@@ -43,7 +43,10 @@ export const profilesPath = (lang: Lang) => `/${lang}/profiles`;
 export const profilePath = (lang: Lang, id: string, tab: (typeof PROFILE_TABS)[number] | "filters/third-party" | "" = "") => `/${lang}/profiles/${id}${tab ? `/${tab}` : ""}`;
 export const folderPath = (lang: Lang, id: string, folderId: string) => `/${lang}/profiles/${id}/custom-rules/${folderId}`;
 
-const MESSAGES = {fa: {profiles: faProfiles, rules: faRules, services: faServices, jobs: faJobs}, en: {profiles: enProfiles, rules: enRules, services: enServices, jobs: enJobs}} as const;
+const MESSAGES = {
+  fa: {profiles: faProfiles, rules: faRules, services: faServices, jobs: faJobs, common: faCommon},
+  en: {profiles: enProfiles, rules: enRules, services: enServices, jobs: enJobs, common: enCommon},
+} as const;
 type Namespace = keyof (typeof MESSAGES)["en"];
 
 /** The visible word of a button the in-place forms share (`common`), which starts its accessible name: "Save: Block TTL". */
@@ -79,6 +82,16 @@ export async function openProfiles(
 /** The profile frame's header, tabs and lock banner, by the roles the frame gives them. */
 export const profileHeader = (page: Page) => page.locator("header.page-header");
 export const profileActions = (page: Page) => page.getByTestId("profile-actions");
+/** The "more" menu of the header: Rename, Duplicate and Export, and Delete apart (ProfileFrame.tsx MoreMenu). */
+export const profileMoreButton = (page: Page, lang: Lang, name: string) => profileActions(page).getByRole("button", {name: text(lang, "profiles", "frame.moreAria", {name})});
+/** An item of that menu, by what it does. Open it first with `openProfileMenu`. */
+export const profileMenuItem = (page: Page, lang: Lang, key: "rename" | "duplicate" | "export" | "delete", name: string) =>
+  page.getByRole("menuitem", {name: text(lang, "profiles", `frame.${key}Aria`, {name})});
+/** Opens the menu and returns the item, ready to click or to assert on. */
+export async function openProfileMenu(page: Page, lang: Lang, key: "rename" | "duplicate" | "export" | "delete", name: string) {
+  await profileMoreButton(page, lang, name).click();
+  return profileMenuItem(page, lang, key, name);
+}
 /** The pill tabs: a navigation of links, the current one with aria-current (screens/FrameTabs.tsx). */
 export const profileTabs = (page: Page, lang: Lang, name: string) => page.getByRole("navigation", {name: text(lang, "profiles", "frame.tabsLabel", {name})});
 export const lockBanner = (page: Page) => page.locator(".profile-frame__lock");

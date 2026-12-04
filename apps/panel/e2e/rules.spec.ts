@@ -30,6 +30,19 @@ const COUNTRY = {fa: {germany: "آلمان", france: "فرانسه"}, en: {germa
 
 const home = (lang: Lang) => profilePath(lang, PROFILE.home, "custom-rules");
 const rulesScreen = (page: Page) => screen(page, "profile-rules");
+/**
+ * The page scrolls once and the list has no box of its own (FE-17): this moves the shell's scrolling column (or the window) so that the list's top
+ * is `to` px above the edge, `0` is the top of the page and `"end"` the end of it.
+ */
+async function scrollList(page: Page, to: number | "end") {
+  await page.locator(".virtual-rows").evaluate((area, target) => {
+    let el: HTMLElement | null = area.parentElement;
+    while (el && !["auto", "scroll", "overlay"].includes(getComputedStyle(el).overflowY)) el = el.parentElement;
+    const scroller = el ?? (document.scrollingElement as HTMLElement);
+    const listTop = area.getBoundingClientRect().top - (el ? el.getBoundingClientRect().top : 0) + scroller.scrollTop;
+    scroller.scrollTop = target === "end" ? scroller.scrollHeight : target === 0 ? 0 : listTop + target;
+  }, to);
+}
 const rulesList = (page: Page, lang: Lang) => page.getByRole("list", {name: R(lang, "list.listLabel", {name: "Home"})});
 const folderList = (page: Page, lang: Lang) => page.getByRole("list", {name: R(lang, "folder.listLabel")});
 const row = (page: Page, lang: Lang, pattern: string): Locator => rulesList(page, lang).getByRole("listitem").filter({hasText: pattern});
@@ -180,6 +193,24 @@ for (const {lang, dir} of LANGS) {
         await expect(rule.getByRole("button", {name: R(lang, "row.edit", {pattern: "example122.com"})}).locator("..")).toHaveCSS("opacity", "1");
         await rule.getByRole("button", {name: R(lang, "row.edit", {pattern: "example122.com"})}).tap();
         await expect(dialogOf(page, lang, R(lang, "dialog.edit"))).toBeVisible();
+      });
+
+      test("FE-09: on a phone one rule can be copied, moved and deleted from its row, through its More menu", async ({page, context, baseURL}) => {
+        const mock = await openProfiles(context, baseURL, {rules: 200});
+        await page.goto(home(lang));
+        const rule = row(page, lang, "example122.com");
+        await rule.getByRole("button").first().tap();
+        // The three buttons that do not fit are not in the row; their menu is.
+        await expect(rule.getByRole("button", {name: R(lang, "row.delete", {pattern: "example122.com"})})).toBeHidden();
+        await rule.getByRole("button", {name: R(lang, "row.more", {pattern: "example122.com"})}).tap();
+        const menu = page.getByRole("menu", {name: R(lang, "row.more", {pattern: "example122.com"})});
+        await expect(menu.getByRole("menuitem")).toHaveCount(3);
+        await menu.getByRole("menuitem", {name: R(lang, "row.menuDelete")}).tap();
+        // The same question as on a desktop, in the row.
+        await expect(rule.getByRole("group", {name: R(lang, "row.confirmGroup", {pattern: "example122.com"})})).toBeVisible();
+        await rule.getByRole("button", {name: R(lang, "row.confirmYesAria", {pattern: "example122.com"})}).tap();
+        await expect(row(page, lang, "example122.com")).toHaveCount(0);
+        expect(byKey(mock, "example122.com")).toBeUndefined();
       });
     });
 
@@ -355,6 +386,79 @@ for (const {lang, dir} of LANGS) {
       const alert = dialog.getByRole("alert").filter({hasText: "example1.com"});
       await expect(alert).toBeVisible();
       await expect(dialog).toBeVisible();
+    });
+
+    test("FE-08: the domain box mends a pasted address and Persian digits, and refuses an IP address before Add, with the reason", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL, {rules: 20});
+      await page.goto(home(lang));
+      await page.getByRole("button", {name: R(lang, "list.addAria", {name: "Home"})}).click();
+      const dialog = dialogOf(page, lang, R(lang, "dialog.add"));
+      const box = dialog.getByRole("textbox", {name: R(lang, "dialog.domains")});
+      const tags = dialog.getByRole("list", {name: R(lang, "dialog.tagsLabel")}).getByRole("listitem");
+      await box.fill("https://Mended.TEST/path?q=1");
+      await box.press("Enter");
+      await box.fill("۱۲.digits.test");
+      await box.press("Enter");
+      await expect(tags).toHaveCount(2);
+      await expect(tags.nth(0)).toContainText("mended.test");
+      await expect(tags.nth(1)).toContainText("12.digits.test");
+      // An IP address stays in the box, with its reason, and Add sends only the names that passed.
+      await box.fill("10.0.0.1");
+      await box.press("Enter");
+      await expect(tags).toHaveCount(2);
+      await expect(dialog.getByTestId("refused-tags")).toContainText(R(lang, "dialog.tagIp"));
+      await expect(box).toHaveValue("10.0.0.1");
+      await box.fill("bad..name");
+      await box.press("Enter");
+      await expect(dialog.getByTestId("refused-tags")).toContainText(R(lang, "dialog.tagInvalid"));
+      // A refused name still in the box stops Add (PF-r1-3); once the box is clear the names that passed are sent.
+      await box.fill("");
+      await dialog.getByRole("button", {name: addButton(lang)}).last().click();
+      await expect(dialog).toBeHidden();
+      const posts = mock.calls.filter((c) => c.method === "POST" && c.path.endsWith("/rules"));
+      expect((posts[0]!.body as {patterns: string[]}).patterns).toEqual(["mended.test", "12.digits.test"]);
+    });
+
+    test("PF-r2-2: Add with a refused name left in the box sends nothing and says why, and sends the good names once the box is clear", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL, {rules: 20});
+      await page.goto(home(lang));
+      await page.getByRole("button", {name: R(lang, "list.addAria", {name: "Home"})}).click();
+      const dialog = dialogOf(page, lang, R(lang, "dialog.add"));
+      const box = dialog.getByRole("textbox", {name: R(lang, "dialog.domains")});
+      const posts = () => mock.calls.filter((c) => c.method === "POST" && c.path.endsWith("/rules"));
+      await box.fill("good.test");
+      await box.press("Enter");
+      // An IP address typed into the box is refused when the box commits, and it stays there.
+      await box.fill("10.0.0.1");
+      await dialog.getByRole("button", {name: addButton(lang)}).last().click();
+      await expect(dialog.getByTestId("refused-tags")).toContainText(R(lang, "dialog.tagIp"));
+      await expect(dialog).toBeVisible();
+      await holds(() => posts().length, 0, "a refused name in the box must stop Add");
+      await box.fill("");
+      await dialog.getByRole("button", {name: addButton(lang)}).last().click();
+      await expect(dialog).toBeHidden();
+      expect(posts()).toHaveLength(1);
+      expect((posts()[0]!.body as {patterns: string[]}).patterns).toEqual(["good.test"]);
+    });
+
+    test("FE-10: the rule dialog groups Action, Expiry and Folder as fieldsets, and asks before a typed name is thrown away", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL, {rules: 20});
+      await page.goto(home(lang));
+      await page.getByRole("button", {name: R(lang, "list.addAria", {name: "Home"})}).click();
+      const dialog = dialogOf(page, lang, R(lang, "dialog.add"));
+      for (const key of ["action", "expiry", "folder"]) await expect(dialog.getByRole("group", {name: R(lang, `dialog.${key}`), exact: true})).toBeVisible();
+      const box = dialog.getByRole("textbox", {name: R(lang, "dialog.domains")});
+      await box.fill("typed.test");
+      await box.press("Enter");
+      await page.keyboard.press("Escape");
+      const ask = page.getByRole("alertdialog");
+      await expect(ask).toBeVisible();
+      await ask.getByRole("button", {name: text(lang, "common", "discard.keep")}).click();
+      await expect(ask).toBeHidden();
+      await expect(dialog.getByRole("list", {name: R(lang, "dialog.tagsLabel")}).getByRole("listitem")).toHaveCount(1);
+      // Cancel is a deliberate answer: it closes without asking.
+      await dialog.getByRole("button", {name: COMMON[lang].cancel}).click();
+      await expect(dialog).toBeHidden();
     });
 
     test("T-198: a rule over the profile's limit shows the capacity notice in the dialog, and nothing is written", async ({page, context, baseURL, guard}) => {
@@ -598,6 +702,76 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByRole("list", {name: R(lang, "list.listLabel", {name: "Streaming"})}).getByRole("listitem")).toHaveCount(2);
     });
 
+    test("PR-09: the top of the Rules tab makes a folder from a file in one step, and exports the rules that are in no folder", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL, {rules: 200});
+      await page.goto(home(lang));
+      await page.getByRole("button", {name: R(lang, "list.moreAria", {name: "Home"})}).click();
+      await page.getByRole("menuitem", {name: R(lang, "list.menuUpload")}).click();
+      await expect(page).toHaveURL(/ruleDialog=upload-new/);
+      const dialog = dialogOf(page, lang, R(lang, "upload.titleNew"));
+      await expect(dialog).toBeVisible();
+      const body = {format: "ctrlz-rules", version: 1, rules: [{pattern: "fresh-one.test", action: "block"}, {pattern: "fresh-two.test", action: "bypass"}]};
+      await dialog.locator("input[type=file]").setInputFiles({name: "my-list.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(body))});
+      // The folder is named after the file until the person types another name.
+      await expect(dialog.getByRole("textbox", {name: R(lang, "upload.folderName")})).toHaveValue("my-list");
+      await dialog.getByRole("button", {name: R(lang, "upload.do"), exact: true}).click();
+      await expect(dialog.getByText(R(lang, "upload.done"))).toBeVisible();
+      const made = mock.screens.folders.get(PROFILE.home)!.find((f) => f.name === "my-list");
+      expect(made).toBeDefined();
+      expect(byKey(mock, "fresh-one.test")).toMatchObject({folder_id: made!.id});
+      await dialog.getByRole("button", {name: COMMON[lang].done}).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.getByRole("list", {name: R(lang, "folder.listLabel")}).getByRole("listitem").filter({hasText: "my-list"})).toBeVisible();
+
+      // Export Rules writes the rules document of the loose rules only.
+      await page.getByRole("button", {name: R(lang, "list.moreAria", {name: "Home"})}).click();
+      const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("menuitem", {name: R(lang, "list.menuExport")}).click()]);
+      const saved = JSON.parse(readFileSync((await download.path())!, "utf8")) as {format: string; version: number; rules: {pattern: string; folder?: string}[]};
+      expect(saved).toMatchObject({format: "ctrlz-rules", version: 1});
+      expect(saved.rules.length).toBeGreaterThan(0);
+      expect(saved.rules.some((r) => r.pattern.startsWith("fresh-"))).toBe(false);
+      expect(saved.rules.every((r) => r.folder === undefined)).toBe(true);
+    });
+
+    test("PR-09b: a folder made for a refused file is taken away when the dialog is cancelled, and kept when the answer may have been lost", async ({page, context, baseURL, guard}) => {
+      guard.allowConsole(/status of (422|500)/);
+      const mock = await openProfiles(context, baseURL, {rules: 20});
+      const bad = {name: "bad-list.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify({format: "ctrlz-rules", version: 1, rules: [{pattern: "not a name", action: "block"}]}))};
+      const folderNamed = (name: string) => (mock.screens.folders.get(PROFILE.home) ?? []).find((f) => f.name === name);
+      const deletes = () => mock.calls.filter((c) => c.method === "DELETE" && c.path.startsWith(`/profiles/${PROFILE.home}/folders/`));
+      const uploads = () => mock.calls.filter((c) => c.method === "POST" && c.path.endsWith(":upload"));
+      const openNew = async () => {
+        await page.goto(home(lang));
+        await page.getByRole("button", {name: R(lang, "list.moreAria", {name: "Home"})}).click();
+        await page.getByRole("menuitem", {name: R(lang, "list.menuUpload")}).click();
+        const dialog = dialogOf(page, lang, R(lang, "upload.titleNew"));
+        await expect(dialog).toBeVisible();
+        await dialog.locator("input[type=file]").setInputFiles(bad);
+        return dialog;
+      };
+
+      // The server refuses the file (422): nothing was written, so Cancel takes the empty folder away.
+      let dialog = await openNew();
+      await dialog.getByRole("button", {name: R(lang, "upload.do"), exact: true}).click();
+      await expect(dialog.getByRole("list", {name: R(lang, "upload.problems")})).toContainText("/rules/0/pattern");
+      expect(folderNamed("bad-list")).toBeDefined();
+      await dialog.getByRole("button", {name: COMMON[lang].cancel}).click();
+      await expect(dialog).toBeHidden();
+      await expect.poll(() => folderNamed("bad-list")).toBeUndefined();
+      expect(deletes()).toHaveLength(1);
+
+      // The answer is a 500: the rules may have been written, so the folder stays.
+      mock.on("POST /profiles/{id}/folders/{folder_id}:upload", {status: 500, body: errorBody("internal")});
+      dialog = await openNew();
+      await dialog.getByRole("button", {name: R(lang, "upload.do"), exact: true}).click();
+      await expect.poll(() => uploads().length).toBeGreaterThan(1);
+      await expect(dialog.getByRole("button", {name: R(lang, "upload.do"), exact: true})).toBeEnabled();
+      await dialog.getByRole("button", {name: COMMON[lang].cancel}).click();
+      await expect(dialog).toBeHidden();
+      expect(folderNamed("bad-list")).toBeDefined();
+      expect(deletes()).toHaveLength(1);
+    });
+
     test("T-195: a file that is not a rules file is refused with the place that is wrong, and a large one is a job", async ({page, context, baseURL, guard}) => {
       guard.allowConsole(/status of 422/);
       const mock = await openProfiles(context, baseURL, {rules: 20});
@@ -818,7 +992,7 @@ for (const {lang, dir} of LANGS) {
       const list = rulesList(page, lang);
       await expect(list.getByRole("listitem").first()).toBeVisible();
       const area = page.locator(".virtual-rows");
-      await area.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await scrollList(page, "end");
       const footer = area.getByRole("alert");
       await expect(footer.getByText(R(lang, "list.loadMoreFailed"))).toBeVisible();
       // The rows that were read stay, with no error block in their place, and nothing asks again by itself.
@@ -859,12 +1033,11 @@ for (const {lang, dir} of LANGS) {
       await page.goto(home(lang));
       const list = rulesList(page, lang);
       await expect(list.getByRole("listitem").first()).toBeVisible();
-      const area = page.locator(".virtual-rows");
       const listCalls = () => mock.calls.filter((c) => c.method === "GET" && c.path === `/profiles/${PROFILE.home}/rules`).length;
       // Three pages are loaded when the person flips switches.
       await expect
         .poll(async () => {
-          await area.evaluate((el) => (el.scrollTop = el.scrollHeight));
+          await scrollList(page, "end");
           return list.getAttribute("style");
         })
         .toContain("height: 16800px");
@@ -896,14 +1069,16 @@ for (const {lang, dir} of LANGS) {
       await page.goto(home(lang));
       const list = rulesList(page, lang);
       await expect(list.getByRole("listitem").first()).toBeVisible();
-      const area = page.locator(".virtual-rows");
-      await area.evaluate((el) => (el.scrollTop = 3000));
+      await scrollList(page, 3000);
       await expect.poll(async () => Number(await list.getByRole("listitem").first().getAttribute("aria-posinset"))).toBeGreaterThan(20);
       await picker(page, R(lang, "filters.statusLabel")).click();
       await listbox(page).getByRole("option", {name: R(lang, "filters.disabled")}).click();
       await expect(list.getByRole("listitem").first().getByRole("switch")).not.toBeChecked();
       await expect(list.getByRole("listitem").first()).toHaveAttribute("aria-posinset", "1");
-      expect(await page.locator(".virtual-rows").evaluate((el) => el.scrollTop)).toBe(0);
+      // The list is brought back under the bar that stays at the top, so its first row is not behind it.
+      const bar = (await page.getByTestId("rules-sticky").boundingBox())!;
+      const first = (await list.getByRole("listitem").first().boundingBox())!;
+      expect(first.y).toBeGreaterThanOrEqual(bar.y + bar.height - 2);
     });
 
     test("S4-r3-1: a switch in a view filtered by state takes the row out of it, and asks for no page of the list", async ({page, context, baseURL}) => {
@@ -973,10 +1148,9 @@ for (const {lang, dir} of LANGS) {
       await expect(rule.getByRole("group", {name: R(lang, "row.confirmGroup", {pattern: "example122.com"})})).toBeVisible();
       // The focus leaves the row, so the row is not kept drawn when the window moves away.
       await search(page, lang).focus();
-      const area = page.locator(".virtual-rows");
-      await area.evaluate((el) => (el.scrollTop = 3000));
+      await scrollList(page, 3000);
       await expect(row(page, lang, "example122.com")).toHaveCount(0);
-      await area.evaluate((el) => (el.scrollTop = 0));
+      await scrollList(page, 0);
       await expect(row(page, lang, "example122.com")).toBeVisible();
       await expect(row(page, lang, "example122.com").getByRole("group")).toHaveCount(0);
     });
@@ -1033,9 +1207,8 @@ for (const {lang, dir} of LANGS) {
       const topLevel = state(mock).filter((r) => !r.folder_id).length;
       expect(topLevel).toBeGreaterThan(100);
       await expect(list.getByRole("listitem").first()).toHaveAttribute("aria-setsize", String(topLevel));
-      const area = page.locator(".virtual-rows");
-      const box = (await area.boundingBox())!;
-      await page.mouse.move(box.x + box.width / 2, box.y + Math.min(box.height, 400) / 2);
+      // The list has no box of its own now: the pointer rests over the page's column, where the wheel scrolls it.
+      await page.mouse.move(640, 450);
       await page.evaluate(() => {
         const w = window as unknown as {__lastScroll: number; __lastMutation: number; __wired?: boolean};
         w.__lastScroll = 0;
@@ -1081,7 +1254,7 @@ for (const {lang, dir} of LANGS) {
       const first = (await list.getByRole("listitem").first().getAttribute("aria-posinset")) ?? "0";
       expect(Number(first)).toBeGreaterThan(20);
       // The window reaches the end of what is loaded and asks for the next page: the list grows.
-      await area.evaluate((el) => (el.scrollTop = el.scrollHeight));
+      await scrollList(page, "end");
       await expect.poll(() => list.getAttribute("style")).not.toContain("height: 5600px");
     });
   });

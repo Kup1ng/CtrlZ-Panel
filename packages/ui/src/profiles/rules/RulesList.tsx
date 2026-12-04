@@ -1,6 +1,7 @@
 "use client";
 
-import {AlertDialog, Button, buttonVariants, Chip, SearchField, ToggleButton, ToggleButtonGroup, toast} from "@heroui/react";
+import {AlertDialog, Button, buttonVariants, Chip, Dropdown, Label, SearchField, ToggleButton, ToggleButtonGroup, toast} from "@heroui/react";
+import {fetchProfileDocument} from "@ctrlz/api-client/hooks/profiles.ts";
 import {useInfiniteQuery} from "@tanstack/react-query";
 import {newIdempotencyKey} from "@ctrlz/api-client/hooks/support.ts";
 import {ruleListQuery, useDeleteRule, useFolders, usePatchRule, useRules, flattenRules, type Folder, type Rule} from "@ctrlz/api-client/hooks/rules.ts";
@@ -13,6 +14,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {SelectionBar, type BarAction} from "../../controls/SelectionBar.tsx";
 import {useListSelection} from "../../controls/useListSelection.ts";
 import {DenseRow, DenseRowSkeleton} from "../../data/DenseRow.tsx";
+import {downloadJson} from "../../data/download.ts";
 import {VirtualRows} from "../../data/VirtualRows.tsx";
 import {needsMore, type Window} from "../../data/virtualWindow.ts";
 import {useTargetName} from "../../destinations/DestinationsDialog.tsx";
@@ -26,6 +28,7 @@ import {useProfileFrame} from "../ProfileFrameContext.tsx";
 import {folderHref} from "../profileRoutes.ts";
 import {BatchEditDialog} from "./BatchEditDialog.tsx";
 import {FolderDialog} from "./FolderDialog.tsx";
+import {UploadDialog} from "./UploadDialog.tsx";
 import {MiniSelect} from "./MiniSelect.tsx";
 import {RuleDialog} from "./RuleDialog.tsx";
 import {RuleRow} from "./RuleRow.tsx";
@@ -83,6 +86,7 @@ export function RulesList({profileId, folder}: RulesListProps) {
   const errorText = useErrorText();
   const {profile, readOnly} = useProfileFrame();
   const dialog = useUrlDialog("ruleDialog");
+  const stickyBar = useRef<HTMLDivElement>(null);
   const parsed = parseRuleDialog(dialog.value);
   const [filter, setFilter] = useState<ListFilter>(NO_FILTER);
   const [view, setView] = useRuleView();
@@ -281,6 +285,7 @@ export function RulesList({profileId, folder}: RulesListProps) {
           </Button>
         )}
         {addRule}
+        {folder ? null : <TopMenu readOnly={readOnly} profileId={profileId} profileName={profile.name} onUpload={() => dialog.open(ruleDialogValue({kind: "upload-new"}))} />}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <MiniSelect
@@ -341,19 +346,22 @@ export function RulesList({profileId, folder}: RulesListProps) {
         </h2>
       </div>
 
-      {toolbar}
+      {/* The page scrolls once (the list has no box of its own, FE-17), so the search and the selection bar stay at the top while the rows pass under them. */}
+      <div ref={stickyBar} className="bg-background sticky top-0 z-10 -mx-1 flex flex-col gap-4 px-1 pb-2" data-testid="rules-sticky">
+        {toolbar}
 
-      {sel.selecting ? (
-        <SelectionBar
-          count={selectedCount}
-          allMatching={sel.allMatching}
-          total={total}
-          countUnknown={unknownCount}
-          onSelectAll={sel.selectAll}
-          onClear={sel.exit}
-          actions={barActions}
-        />
-      ) : null}
+        {sel.selecting ? (
+          <SelectionBar
+            count={selectedCount}
+            allMatching={sel.allMatching}
+            total={total}
+            countUnknown={unknownCount}
+            onSelectAll={sel.selectAll}
+            onClear={sel.exit}
+            actions={barActions}
+          />
+        ) : null}
+      </div>
 
       {filtered && !folder ? <p className="text-muted text-xs">{t("list.searchingAll")}</p> : null}
 
@@ -428,7 +436,9 @@ export function RulesList({profileId, folder}: RulesListProps) {
               count={rules.length}
               setSize={hasMore ? (total ?? -1) : rules.length}
               pitch={PITCH[view]}
-              className={["h-[min(62dvh,42rem)] min-h-72 transition-opacity motion-reduce:transition-none", list.isPlaceholderData ? "pointer-events-none opacity-60" : ""].join(" ")}
+              scroll="page"
+              stickyTop={stickyBar}
+              className={["transition-opacity motion-reduce:transition-none", list.isPlaceholderData ? "pointer-events-none opacity-60" : ""].join(" ")}
               onWindow={onWindow}
               footer={
                 list.isFetchingNextPage ? (
@@ -488,6 +498,7 @@ export function RulesList({profileId, folder}: RulesListProps) {
         folders={folders.data ?? NO_FOLDERS}
         defaultFolderId={folder?.id}
       />
+      <UploadDialog isOpen={parsed?.kind === "upload-new" && !readOnly && !folder} onClose={dialog.close} profileId={profileId} folderId={null} />
       <FolderDialog profileId={profileId} isOpen={parsed?.kind === "folder" && !readOnly} onClose={dialog.close} folderId={parsed?.kind === "folder" ? parsed.folderId : null} folders={folders.data} />
 
       <TransferDialog
@@ -566,3 +577,53 @@ export function RulesList({profileId, folder}: RulesListProps) {
 }
 
 const NO_FOLDERS: readonly Folder[] = [];
+
+/**
+ * The menu at the top of the Rules tab: Upload Folder, which makes a folder from a file, and Export Rules of the rules that are not in a folder
+ * (PR-09). The API exports a folder, or the whole profile, but not the loose rules alone, so the export is cut from the profile's own document:
+ * the rules with no `folder`, in the rules document of spec p2 6.3 (the rule items without their folder, in the order the server wrote them).
+ */
+function TopMenu({profileId, profileName, readOnly, onUpload}: {profileId: string; profileName: string; readOnly: boolean; onUpload: () => void}) {
+  const t = useTranslations("rules");
+  const errorText = useErrorText();
+  const [exporting, setExporting] = useState(false);
+  const exportLoose = async () => {
+    setExporting(true);
+    try {
+      const doc = await fetchProfileDocument(profileId);
+      const rules = (doc.rules ?? []).filter((r) => !r.folder).map((r) => {
+        const item = {...r};
+        delete item.folder;
+        return item;
+      });
+      downloadJson(`${profileName}-rules`, {format: "ctrlz-rules", version: 1, rules});
+    } catch (e) {
+      toast.danger(errorText(e));
+    } finally {
+      setExporting(false);
+    }
+  };
+  return (
+    <Dropdown>
+      <Button isIconOnly variant="secondary" size="sm" aria-label={t("list.moreAria", {name: profileName})}>
+        <Icon name="more" className="size-4" />
+      </Button>
+      <Dropdown.Popover placement="bottom end" className="min-w-52">
+        <Dropdown.Menu
+          aria-label={t("list.moreAria", {name: profileName})}
+          disabledKeys={[...(readOnly ? ["upload"] : []), ...(exporting ? ["export"] : [])]}
+          onAction={(key) => (key === "upload" ? onUpload() : void exportLoose())}
+        >
+          <Dropdown.Item id="upload" textValue={t("list.menuUpload")}>
+            <Icon name="upload" className="text-muted size-4 shrink-0" />
+            <Label>{t("list.menuUpload")}</Label>
+          </Dropdown.Item>
+          <Dropdown.Item id="export" textValue={t("list.menuExport")}>
+            <Icon name="download" className="text-muted size-4 shrink-0" />
+            <Label>{t("list.menuExport")}</Label>
+          </Dropdown.Item>
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown>
+  );
+}

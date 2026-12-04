@@ -1,7 +1,7 @@
 import {createHmac} from "node:crypto";
 import {readFileSync} from "node:fs";
 
-import type {BrowserContext, Page} from "@playwright/test";
+import type {APIRequestContext, BrowserContext, Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {acc} from "./account-support.ts";
@@ -62,6 +62,19 @@ async function signIn(page: Page, lang: "fa" | "en") {
 const dialog = (page: Page) => page.getByRole("dialog");
 
 /**
+ * A step-up token for the one request named (D88, p1-auth 3.5a): the two cleanups below call routes that are on the list. The routes that ask every time answer 403 step_up_required to a
+ * request without `X-Ctrlz-Step-Up`, whatever window is open, so a cleanup that calls them by the API makes one token per call. The proof
+ * is the seeded password, plus one recovery code when TOTP is on (a recovery code does not depend on the clock).
+ */
+async function stepUpToken(request: APIRequestContext, method: string, path: string, recoveryCode?: string): Promise<string> {
+  const made = await request.post("/api/v1/auth/reauth", {
+    data: {password: seed.user.password, ...(recoveryCode ? {recovery_code: recoveryCode} : {}), for: {method, path}},
+  });
+  expect(made.status(), `step-up proof for ${method} ${path}`).toBe(201);
+  return ((await made.json()) as {token: string}).token;
+}
+
+/**
  * Turns TOTP off for a user who has it, so the seeded user is a plain password user again. It spends two of the
  * recovery codes the page showed and no TOTP code: a code is good for one 30 second step and a second one waits
  * for the next window, which is what made a cleanup of this kind outlive the test's timeout (wp8-r4-4).
@@ -79,8 +92,9 @@ async function removeTotp(context: BrowserContext, recovery: () => string[]) {
   await expect.poll(() => recovery().length, {message: "TOTP is on and the recovery codes were not captured: the seeded user is left with TOTP", timeout: 10_000}).toBeGreaterThanOrEqual(2);
   const codes = recovery();
   expect((await context.request.post("/api/v1/auth/login/totp", {data: {ticket: body.ticket, recovery_code: codes[0]}})).status()).toBe(200);
-  expect((await context.request.post("/api/v1/auth/reauth", {data: {password: seed.user.password, recovery_code: codes[1]}})).status()).toBe(204);
-  expect((await context.request.post("/api/v1/account/totp/disable", {data: {}})).status()).toBe(200);
+  // Disabling TOTP asks every time (D88): the second recovery code is spent on a token made for this request, not on a window.
+  const token = await stepUpToken(context.request, "POST", "/account/totp/disable", codes[1]);
+  expect((await context.request.post("/api/v1/account/totp/disable", {data: {}, headers: {"X-Ctrlz-Step-Up": token}})).status()).toBe(200);
 }
 
 /** Removes every passkey of the seeded user; each delete must answer 204 and the list must be empty after. */
@@ -88,9 +102,12 @@ async function removePasskeys(context: BrowserContext) {
   await context.clearCookies();
   const request = context.request;
   expect((await request.post("/api/v1/auth/login/password", {data: {phone: seed.user.phone, password: seed.user.password}})).status(), "sign in for the cleanup").toBe(200);
-  expect((await request.post("/api/v1/auth/reauth", {data: {password: seed.user.password}})).status(), "reauth").toBe(204);
   const list = (await (await request.get("/api/v1/account/passkeys")).json()) as {passkeys: {id: string}[]};
-  for (const p of list.passkeys) expect((await request.delete(`/api/v1/account/passkeys/${p.id}`)).status(), "delete passkey").toBe(204);
+  // A delete asks every time (D88): one token per passkey, made for that passkey's own path.
+  for (const p of list.passkeys) {
+    const token = await stepUpToken(request, "DELETE", `/account/passkeys/${p.id}`);
+    expect((await request.delete(`/api/v1/account/passkeys/${p.id}`, {headers: {"X-Ctrlz-Step-Up": token}})).status(), "delete passkey").toBe(204);
+  }
   const after = (await (await request.get("/api/v1/account/passkeys")).json()) as {passkeys: unknown[]};
   expect(after.passkeys, "no passkey is left on the seeded user").toEqual([]);
 }
@@ -158,6 +175,10 @@ test.describe("account against the real API", () => {
 
       await renamed.getByRole("button", {name: /^Delete passkey/}).click();
       await page.getByRole("alertdialog").getByRole("button", {name: A("passkeys.deleteConfirm")}).click();
+      // A delete asks every time (D88): the confirm opens the step-up dialog and the delete is sent once more after the password.
+      const eachTime = page.getByRole("dialog", {name: A("reauth.eachTime")});
+      await eachTime.locator('input[name="password"]').fill(seed.user.password);
+      await eachTime.getByRole("button", {name: A("reauth.confirm")}).click();
       await expect(renamed).toHaveCount(0);
     } finally {
       await removePasskeys(context);

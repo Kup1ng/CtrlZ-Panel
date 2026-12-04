@@ -102,7 +102,7 @@ export function NodeSummary({node, peerName}: {node: NodeView; peerName: string 
             label: t("node.summary.config"),
             value:
               lag.kind === "none" ? (
-                "-"
+                "—"
               ) : lag.kind === "upToDate" ? (
                 <span className="inline-flex items-center gap-1">
                   <Icon name="check" className="size-4" />
@@ -112,7 +112,7 @@ export function NodeSummary({node, peerName}: {node: NodeView; peerName: string 
                 <span className="inline-flex flex-wrap items-center gap-x-2">
                   <Icon name="warning" className="size-4" />
                   {t("overview.nodes.lag.behind", {count: lag.count})}
-                  <span className="text-muted text-xs">{t("overview.nodes.lag.applied", {applied: format.number(lag.applied), head: format.number(lag.head)})}</span>
+                  <span className="text-muted text-xs">{t("overview.nodes.lag.applied", {applied: format.number(lag.applied, {useGrouping: false}), head: format.number(lag.head, {useGrouping: false})})}</span>
                 </span>
               ),
           },

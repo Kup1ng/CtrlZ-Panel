@@ -2,6 +2,7 @@
 
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {meKeys, useSession} from "@ctrlz/api-client/hooks/me.ts";
+import type {StepUpTarget} from "@ctrlz/api-client/stepUp.ts";
 import {useRouter} from "@ctrlz/i18n/navigation.ts";
 import {Button} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
@@ -31,17 +32,20 @@ import {SecondFactorField, type SecondFactorMode} from "./SecondFactorInput.tsx"
 // ever); it mounts SessionBinding itself, so a refused refresh, another tab's logout and a page restored
 // from the back/forward cache all end it like any other signed-in page.
 //
-// AUTH 4.4 waives the reauth window for this call only when the session was opened with the live one-time
+// AUTH 4.4 waives the step-up token for this call only when the session was opened with the live one-time
 // password. A session opened by an SMS code or a passkey, or one whose one-time password has run out, gets
-// 403 `reauth_required`, and `/auth/reauth` is open to a restricted session. The page therefore asks for the
-// current password (and the authenticator code, if the account has one) in place, opens the window, and sends
-// the new password again, once (wp8-r1-3, r1-12). The reauth dialog of 12.1 belongs to WP9 and is not needed
+// 403 `step_up_required` (AUTH 3.5a), and `/auth/reauth` is open to a restricted session. The page therefore asks for the
+// current password (and the authenticator code, if the account has one) in place, makes a token for this one change
+// (`for: POST /account/password`), and sends the new password with it (wp8-r1-3, r1-12). The reauth dialog of 12.1 belongs to WP9 and is not needed
 // here: when WP9 builds the `ReauthPanel` this page may swap this block for it.
 //
 // `/auth/reauth` takes a recovery code in place of the authenticator code (AUTH 3.5), and the reauth stage offers
 // that switch like the sign-in page does (wp8-r12-2). `/account/password` itself takes only the authenticator code, so
 // before the server has asked for a reauth there is no switch, and a visitor who has lost the authenticator is told
 // the way out (sign out, then Forgot Password with a recovery code) next to Sign out.
+
+/** The one request this page makes a token for (AUTH 3.5a). */
+const CHANGE_PASSWORD: StepUpTarget = {method: "POST", path: "/account/password"};
 
 export function ChangePasswordPage() {
   const router = useRouter();
@@ -83,11 +87,13 @@ function ChangePasswordForm({needsTotp}: {needsTotp: boolean}) {
   const [pending, setPending] = useState(false);
   // Log out asks first, like the shell's (T-109): the dialog is the shell's own and ends the session itself.
   const [logoutOpen, setLogoutOpen] = useState(false);
-  // The server said `reauth_required`: the current password is asked for, here, before the change is sent again.
+  // The server said `step_up_required`: the current password is asked for, here, before the change is sent again.
   const [needsReauth, setNeedsReauth] = useState(false);
-  // The reauth went through and its ten minute window is open: the authenticator code was proved by it and is
-  // not asked again, and a failure of the change itself (a weak password) does not repeat the reauth.
-  const [fresh, setFresh] = useState(false);
+  // The proof went through and made a token for this change (AUTH 3.5a): the authenticator code was proved by it and is
+  // not asked again, and a failure of the change itself (a weak password keeps the token) does not repeat the proof. The token
+  // lives in this component's state for as long as the page is open, and nowhere else.
+  const [stepUp, setStepUp] = useState<string | null>(null);
+  const fresh = stepUp !== null;
   const [current, setCurrent] = useState("");
   const busy = useRef(false);
   const {focusField} = form;
@@ -125,36 +131,41 @@ function ChangePasswordForm({needsTotp}: {needsTotp: boolean}) {
     setPending(true);
     form.clear();
     let stage: "reauth" | "change" = "change";
-    let windowOpen = fresh;
+    let token = stepUp;
     let done = false;
     try {
       if (reauthing) {
         stage = "reauth";
-        await authApi.reauth({
-          password: current,
-          ...(needsTotp ? (effectiveMode === "recovery" ? {recovery_code: code} : {totp_code: code}) : {}),
-        });
-        windowOpen = true;
-        setFresh(true);
+        token =
+          (await authApi.reauth(
+            {
+              password: current,
+              ...(needsTotp ? (effectiveMode === "recovery" ? {recovery_code: code} : {totp_code: code}) : {}),
+            },
+            undefined,
+            CHANGE_PASSWORD,
+          )) ?? null;
+        setStepUp(token);
         stage = "change";
       }
-      await authApi.changePassword({new_password: password, ...(needsTotp && !windowOpen ? {totp_code: code} : {})});
+      await authApi.changePassword({new_password: password, ...(needsTotp && !token ? {totp_code: code} : {})}, undefined, token ?? undefined);
       // The session is no longer restricted: /me is asked again, and the shell finds a ready user (10.7).
       queryClient.removeQueries({queryKey: meKeys.all});
       done = true;
       router.replace("/profiles");
     } catch (error) {
-      if (stage === "change" && hasCode(error, "reauth_required")) {
-        // The server says there is no open window, whether this page never opened one or the ten minutes of
-        // the one it opened have run out (AUTH 3.5; the page does not keep the time). Either way the answer
+      if (stage === "change" && hasCode(error, "step_up_required")) {
+        // The server says it holds no proof for this change: this page never made one, or the five minutes of the
+        // one it made have run out, or it was spent (AUTH 3.5a; the page does not keep the time). Either way the answer
         // is the same: ask for the proof again, with its fields, instead of a message with no control
         // (wp8-r2-5, r2-8).
-        setFresh(false);
+        const hadToken = token !== null;
+        setStepUp(null);
         setNeedsReauth(true);
         setCurrent("");
-        // The code of the first try is the one the reauth needs. After a lapsed window it was spent by that
-        // reauth (the server refuses a step twice), so a fresh one is asked for.
-        if (windowOpen) {
+        // The code of the first try is the one the proof needs. After a lapsed token it was spent by that
+        // proof (the server refuses a step twice), so a fresh one is asked for.
+        if (hadToken) {
           setTotp("");
           setRecovery("");
         }

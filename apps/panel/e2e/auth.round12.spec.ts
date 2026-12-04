@@ -115,13 +115,14 @@ for (const {lang, dir} of LANGS) {
         me: meFixture({user: {must_reset: true}, security: {totp_enabled: true}}),
         handlers: {
           "POST /account/password": (_c, s) => {
-            if (!fresh) return err(403, "reauth_required");
+            if (!fresh) return err(403, "step_up_required");
             s.me = {...s.me, user: {...s.me.user, must_reset: false}};
             return {status: 204};
           },
           "POST /auth/reauth": () => {
             fresh = true;
-            return {status: 204};
+            // A token for one change (AUTH 3.5a): 201, and the page sends it with the new password.
+            return {status: 201, body: {token: "T".repeat(43), expires_at: "2030-01-01T00:00:00Z"}};
           },
         },
       });
@@ -147,7 +148,11 @@ for (const {lang, dir} of LANGS) {
       await field(page, "recovery_code").fill("abcd-efgh-2345-6789");
       await submit(page).click();
       await page.waitForURL(`**/${lang}/profiles`);
-      expect(lastBody(mock, "POST", "/auth/reauth")).toEqual({password: "OneTime-pass-1", recovery_code: "ABCDEFGH23456789"});
+      expect(lastBody(mock, "POST", "/auth/reauth")).toEqual({
+        password: "OneTime-pass-1",
+        recovery_code: "ABCDEFGH23456789",
+        for: {method: "POST", path: "/account/password"},
+      });
       expect(callsTo(mock, "POST", "/account/password").map((c) => c.body)).toEqual([
         {new_password: STRONG_PASSWORD, totp_code: "123456"},
         {new_password: STRONG_PASSWORD},

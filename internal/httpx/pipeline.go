@@ -76,6 +76,17 @@ type TokenReader interface {
 	Resolve(ctx context.Context, credential string, op apispec.Operation, client netip.Addr) (Resolved, error)
 }
 
+// StepUpHeader carries the single-use token of an operation that asks for a proof every time (p1-auth 3.5a). It is a credential: no log,
+// audit row or error may carry it.
+const StepUpHeader = "X-Ctrlz-Step-Up"
+
+// StepUpSpender spends the step-up token of the caller's own session, read from ctx (the principal the resolver set), for the target
+// "METHOD /path". It reports whether one was spent. The service wires it with the store's one conditional UPDATE, so no handler can
+// forget the spend and a token serves one request.
+type StepUpSpender interface {
+	Spend(ctx context.Context, target, token string) (bool, error)
+}
+
 // Pipeline is the request pipeline of spec 2.3 for one service. The same type
 // serves the tenant and the admin API; only the resolver, the class table and
 // the document differ.
@@ -137,6 +148,9 @@ type Pipeline struct {
 	// first-in-first-out work pool. The api makes one and gives it here. Build refuses a document that has a heavy
 	// operation when it is nil, so a route cannot go live without it.
 	Admission *admission.Admission
+	// StepUps spends the token of an operation marked x-ctrlz-step-up (p1-auth 3.5a). Build refuses a document with such an operation
+	// when it is nil, so a marked route cannot go live without its proof being asked for.
+	StepUps StepUpSpender
 }
 
 // BulkThreshold is the body limit above which an operation can be heavy: the import, upload and batch routes and the rule
@@ -202,6 +216,9 @@ func (p *Pipeline) Build() (*API, error) {
 		}
 		if op.MaxBody > BulkThreshold && op.Rate != ratelimit.BulkWrite && op.ID != ruleCreateID {
 			return nil, errors.New("httpx: an operation with a body limit above 64 KiB is neither of the bulk-write class nor a rule create: " + op.ID)
+		}
+		if op.StepUp && p.StepUps == nil {
+			return nil, errors.New("httpx: an operation asks for a step-up proof and the pipeline has no spender: " + op.ID)
 		}
 		if op.Rate == ratelimit.BulkWrite || op.MaxBody > BulkThreshold {
 			if p.Admission == nil {
@@ -557,14 +574,71 @@ func (a *API) perOp(next http.Handler) http.Handler {
 					return
 				}
 			}
-			base := ctx
+			// The proof of an ask-every-time route (p1-auth 3.5a). The gate has already judged the session one class below the route's
+			// own, so what is added is the token made for exactly this request: spent in one UPDATE of the session's own row. A
+			// changePassword spends in its handler (session-setup: the handler knows who may skip the proof and must spend after its
+			// strength check), so it is left alone here.
+			//
+			// A request with no token is refused now, for nothing. The spend itself is the last step before the handler (serveResolved
+			// calls it), after the second class, the day budgets and the admission turn, so a request the pipeline itself turns away
+			// (429, 503 server_busy) has not used its token and its proof (a password and a code) does not have to be made again.
+			in := heavyIn{cookie: cookie, lookupKey: lookupKey}
+			if op.StepUp && op.Auth != apispec.SessionSetup {
+				if stepUpCredential(r) == "" {
+					a.refuse(w, r, New(http.StatusForbidden, CodeStepUpRequired))
+					return
+				}
+				in.spend = func(w http.ResponseWriter, r *http.Request, res Resolved) bool { return a.spendStepUp(w, r, op, res) }
+			}
+			in.base = ctx
 			ctx = res.Ctx
 			r = r.WithContext(ctx)
-			a.serveResolved(w, r, next, op, res, isHeavy, heavyIn{cookie: cookie, lookupKey: lookupKey, base: base})
+			a.serveResolved(w, r, next, op, res, isHeavy, in)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// stepUpTarget is the text a step-up token is bound to: the method and the path of the matched route with its parameters filled in
+// from the request, in the form a client names in `for` (below BaseURL, no query).
+func (a *API) stepUpTarget(r *http.Request, op apispec.Operation) string {
+	// The route context and not chi.URLParam(r, ...): the request goes to no callee the netcut lint cannot read (validate.go reads it the same way).
+	rc := chi.RouteContext(r.Context())
+	return op.Method + " " + apispec.Fill(op.Path, func(n string) string {
+		if rc != nil {
+			for i, k := range rc.URLParams.Keys {
+				if k == n && i < len(rc.URLParams.Values) {
+					return rc.URLParams.Values[i]
+				}
+			}
+		}
+		return ""
+	})
+}
+
+// stepUpCredential reads the step-up header of a request: a token of our own that is shown once and means nothing to anyone else, and not a
+// client address. It is the one reader, so the netcut lint lists this function and no other.
+func stepUpCredential(r *http.Request) string { return r.Header.Get(StepUpHeader) }
+
+// spendStepUp is the pipeline step of p1-auth 3.5a. A missing header costs no database call. A fault of the database is a server
+// fault and not a refusal: the token is not used up, and the client may send the same request again.
+func (a *API) spendStepUp(w http.ResponseWriter, r *http.Request, op apispec.Operation, res Resolved) bool {
+	tok := stepUpCredential(r)
+	if tok == "" {
+		a.refuse(w, r, New(http.StatusForbidden, CodeStepUpRequired))
+		return false
+	}
+	ok, err := a.p.StepUps.Spend(res.Ctx, a.stepUpTarget(r, op), tok)
+	if err != nil {
+		a.fail(w, r, err)
+		return false
+	}
+	if !ok {
+		a.refuse(w, r, New(http.StatusForbidden, CodeStepUpRequired))
+		return false
+	}
+	return true
 }
 
 // resolveToken is steps 8 to 10 of the token path (P3 6.3), after the operation's token class has been charged: the token-miss
@@ -679,9 +753,16 @@ func (a *API) serveResolved(w http.ResponseWriter, r *http.Request, next http.Ha
 		}
 		func() {
 			defer turn()
+			// The spend comes last, inside the turn, and a refusal goes through aw like a handler's own answer.
+			if in.spend != nil && !in.spend(aw, r, res) {
+				return
+			}
 			next.ServeHTTP(aw, r)
 		}()
 		aw.finish(a, r, setWrite)
+		return
+	}
+	if in.spend != nil && !in.spend(w, r, res) {
 		return
 	}
 	next.ServeHTTP(w, r)
@@ -849,6 +930,10 @@ type heavyIn struct {
 	// base is the context of the request before the principal of the first resolve was put on it: the work resolves again
 	// from it, so the principal it ends with is the fresh one and no stale one is under it.
 	base context.Context
+	// spend, when set, is the step-up spend of an ask-every-time route (p1-auth 3.5a). It is the last step before the handler, after every
+	// refusal the pipeline can still make (the second class, the day budgets, the place, the queue, a cut body), so a request the pipeline turns
+	// away has not used its token (AU2-r2-1). It takes the principal the caller ends with: the heavy path resolves again.
+	spend func(w http.ResponseWriter, r *http.Request, res Resolved) bool
 }
 
 // weightOf is the weight of the work of a heavy operation, the most live memory its worst legal and its worst hostile
@@ -1056,6 +1141,9 @@ func (a *API) work(w http.ResponseWriter, r *http.Request, next http.Handler, op
 	if raw != nil {
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		r.ContentLength = size
+	}
+	if in.spend != nil && !in.spend(sw, r, res) {
+		return finish()
 	}
 	next.ServeHTTP(sw, r)
 	if wctx.Err() != nil && sw.status == 0 {

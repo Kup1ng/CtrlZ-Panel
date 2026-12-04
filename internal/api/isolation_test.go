@@ -338,7 +338,10 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			Call:        func() isolation.Result { return result(b().sess.reauthPasskey(b().key)) },
 			CrossStatus: 401,
 			CrossMay:    []string{"auth_tickets"},
-			CrossBMay:   []string{"auth_tickets"},
+			// B's own session row too: the call carries a step-up token of B's own (the client makes it), and the pipeline spends it before
+			// the handler looks at the ids, so a refused call still uses it up (p1-auth 3.5a: a token serves one request, whatever the answer). The slot ends empty, but its two writes
+			// fire touch_updated_at, so the row differs by that column.
+			CrossBMay:   []string{"auth_tickets", "sessions"},
 			CrossReason: "a ceremony ticket dies with its first answer; the 256 bit ticket is held by its owner alone",
 			Cross: func() isolation.Result {
 				return result(b().sess.postT("/auth/reauth/passkey/finish", begin(b(), "/auth/reauth/passkey/begin"), a().body))
@@ -508,7 +511,10 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			// A's new ceremony with B's own attestation (A's ticket, B's id in the body).
 			CrossStatus: 401,
 			CrossMay:    []string{"auth_tickets"},
-			CrossBMay:   []string{"auth_tickets"},
+			// B's own session row too: passkeyFinish is on D88's every-time list, so the call carries a step-up token of B's own (the
+			// client makes it) and the pipeline spends it before the handler looks at the ids (p1-auth 3.5a: a token serves one request,
+			// whatever the answer). Both writes of the slot touch updated_at of B's session; nothing of A's is read or moved.
+			CrossBMay:   []string{"auth_tickets", "sessions"},
 			CrossReason: "a ceremony ticket dies with its first answer; the 256 bit ticket is held by its owner alone",
 			Cross: func() isolation.Result {
 				return result(b().sess.postT("/account/passkeys/finish", begin(b(), "/account/passkeys/begin"), a().body))
@@ -540,6 +546,9 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			}},
 		"deletePasskey": {Effect: isolation.Changes, Status: 204, Arrange: each(func(n *tn) { e.addKey(n); n.sess = e.session(n, true) }),
 			CrossStatus: 404,
+			// B's own session row changes: the token the call carried is spent before the handler answers 404 (p1-auth 3.5a).
+			CrossBMay:   []string{"sessions"},
+			CrossReason: "the refused call spends the step-up token B made for it: both writes of the slot touch updated_at of B's own session row",
 			Cross:       func() isolation.Result { return result(b().sess.do("DELETE", "/account/passkeys/"+a().passkeyID, nil)) },
 			Call:        func() isolation.Result { return result(b().sess.do("DELETE", "/account/passkeys/"+b().passkeyID, nil)) }},
 		"setPasskeyEnforcement": {Effect: isolation.Changes, Status: 200, Arrange: each(func(n *tn) { e.addKey(n); n.sess = e.session(n, true) }),
@@ -730,9 +739,17 @@ func TestIsolation(t *testing.T) {
 				t.Errorf("%s with an admin cookie and a token: %d %s, want %d %s", op.ID, r.Code, r.Body, wantStatus, wantCode)
 			}
 			if op.Auth == apispec.Reauth {
-				if r := call(plain); r.Code != 403 || r.code() != "reauth_required" {
-					t.Errorf("%s with a stale reauth: %d %s", op.ID, r.Code, r.Body)
+				// A route of D88's every-time list asks for a token made for it and never reads the window (p1-auth 3.5a); the
+				// client would make that token by itself, so it is told not to.
+				want := "reauth_required"
+				if op.StepUp {
+					want = "step_up_required"
 				}
+				plain.noStepUp = true
+				if r := call(plain); r.Code != 403 || r.code() != want {
+					t.Errorf("%s with a stale reauth: %d %s, want %s", op.ID, r.Code, r.Body, want)
+				}
+				plain.noStepUp = false
 			}
 			if op.Auth == apispec.Session || op.Auth == apispec.Reauth {
 				oneTime(true)
@@ -779,8 +796,8 @@ func TestIsolation(t *testing.T) {
 			// oldest, which is the remembered browser of this case, so a session for each of the operations of the document (72
 			// with the profile routes) ended its refresh cookie. A logout ends the session that made it, so the next operation opens another.
 			reauth := op.Auth == apispec.Reauth
-			// The reauth window of a session is 10 minutes of the fake clock, which every operation spends one of, so a session is
-			// renewed after five: about 17 of each class in all, far below the cap.
+			// Every operation spends a minute of the fake clock and a session is
+			// renewed after five of them (the window, 2 h, is never the limit): about 17 of each class in all, far below the cap.
 			if w, ok := walk[reauth]; !ok || f.ck.now().Sub(w.at) > 5*time.Minute {
 				walk[reauth] = walked{e.session(e.n[isolation.B], reauth), f.ck.now()}
 			}

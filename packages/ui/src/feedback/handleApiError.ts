@@ -1,6 +1,7 @@
 "use client";
 
 import {hasCode, isApiError, type ErrorCode} from "@ctrlz/api-client/errors.ts";
+import {parseStepUpText, type StepUpTarget} from "@ctrlz/api-client/stepUp.ts";
 import {leaveEndedAdminSession} from "@ctrlz/api-client/admin/session.ts";
 import {isOnLoginPath, isSessionEnding, logoutLocal, type SessionContext} from "@ctrlz/api-client/session.ts";
 import {useRouter} from "@ctrlz/i18n/navigation.ts";
@@ -22,6 +23,7 @@ import {currentNext} from "../shell/currentNext.ts";
 //   setup_required (admin)     /setup
 //   reauth_required (panel)    the reauth dialog, then the call once more
 //   totp_fresh_required (admin) the fresh-TOTP dialog, then the call once more
+//   step_up_required (both)    the same dialog in step-up mode, made for the request that was refused, then the call once more (AUTH 3.5a)
 //   not_found                  the section's own empty or 404 state, if it gave one
 //   anything else              not handled: the caller shows it inline
 //
@@ -34,6 +36,7 @@ export type ApiErrorOutcome =
   | {kind: "navigate"; to: "/change-password" | "/suspended" | "/setup"}
   | {kind: "reauth"}
   | {kind: "fresh_totp"}
+  | {kind: "step_up"; target: StepUpTarget}
   | {kind: "not_found"}
   | {kind: "inline"};
 
@@ -54,6 +57,11 @@ export function classifyApiError(error: unknown, app: AppId): ApiErrorOutcome {
       return app === "panel" ? {kind: "reauth"} : {kind: "inline"};
     case "totp_fresh_required":
       return app === "admin" ? {kind: "fresh_totp"} : {kind: "inline"};
+    case "step_up_required": {
+      // The client names the refused request on the error (core.ts); an error without one cannot be answered by a dialog.
+      const target = error.target ? parseStepUpText(error.target) : undefined;
+      return target ? {kind: "step_up", target} : {kind: "inline"};
+    }
     case "not_found":
       return {kind: "not_found"};
     default:
@@ -74,6 +82,11 @@ export type ApiErrorActions = {
   reauth?(): Promise<boolean>;
   /** Opens the fresh-TOTP dialog. Same contract. */
   freshTotp?(): Promise<boolean>;
+  /**
+   * Opens the dialog of the app in step-up mode for the request that was refused (AUTH 3.5a). Same contract; on `true` the token is
+   * waiting in memory (api-client/stepUp.ts) for the repeat.
+   */
+  stepUp?(target: StepUpTarget): Promise<boolean>;
   /** The section shows its own empty or 404 state for a missing row. */
   onNotFound?(): void;
 };
@@ -123,7 +136,15 @@ export async function callWithRecovery<T>(call: () => Promise<T>, actions: ApiEr
     return await call();
   } catch (first) {
     const outcome = classifyApiError(first, actions.app);
-    const ask = outcome.kind === "reauth" ? actions.reauth : outcome.kind === "fresh_totp" ? actions.freshTotp : undefined;
+    const stepUp = actions.stepUp;
+    const ask =
+      outcome.kind === "reauth"
+        ? actions.reauth
+        : outcome.kind === "fresh_totp"
+          ? actions.freshTotp
+          : outcome.kind === "step_up" && stepUp
+            ? () => stepUp(outcome.target)
+            : undefined;
     if (!ask) {
       handleApiError(first, actions);
       throw first;
@@ -139,7 +160,7 @@ export async function callWithRecovery<T>(call: () => Promise<T>, actions: ApiEr
       return await call();
     } catch (second) {
       // The repeat may meet a dead session or a suspension; it must not ask for the same proof again.
-      if (!hasCode(second, "reauth_required", "totp_fresh_required")) handleApiError(second, actions);
+      if (!hasCode(second, "reauth_required", "totp_fresh_required", "step_up_required")) handleApiError(second, actions);
       throw second;
     }
   }
@@ -164,7 +185,7 @@ export function endSessionFor(app: AppId, context: SessionContext): boolean {
 }
 
 /** The actions bound to the router and the session of this app. `reauth` and `freshTotp` come from the screen. */
-export function useApiErrorActions(extra: Pick<ApiErrorActions, "reauth" | "freshTotp" | "onNotFound"> = {}): ApiErrorActions {
+export function useApiErrorActions(extra: Pick<ApiErrorActions, "reauth" | "freshTotp" | "stepUp" | "onNotFound"> = {}): ApiErrorActions {
   const app = useApp();
   const router = useRouter();
   const queryClient = useQueryClient();

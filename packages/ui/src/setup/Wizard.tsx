@@ -76,15 +76,18 @@ export function Wizard({
           const n = index + 1;
           return (
             <li key={n}>
-              <button
-                type="button"
+              {/* A 32px target (a dot is 8 to 10): the step is reached by a thumb, not only a pointer. */}
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
                 aria-label={t("wizard.goto", {n: format.number(n), total: format.number(total)})}
                 aria-current={n === step ? "step" : undefined}
-                onClick={() => onStep(n)}
-                className="focus-visible:ring-focus flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2"
+                onPress={() => onStep(n)}
+                className="size-8 min-w-8"
               >
                 <span className={n === step ? "bg-accent size-2.5 rounded-full" : "bg-muted/40 size-2 rounded-full"} aria-hidden="true" />
-              </button>
+              </Button>
             </li>
           );
         })}

@@ -318,7 +318,9 @@ if [ "${CTRLZ_WEB_STACK:-0}" = 1 ]; then
   E2E_SEED_FILE="$work/seed/seed.json"
   E2E_PHONE=$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).user.phone)' "$E2E_SEED_FILE")
   E2E_PASSWORD=$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).user.password)' "$E2E_SEED_FILE")
+  # The admin stack spec moves the TOTP stamp of its session back through the stack's Postgres (D88: a two hour window cannot be waited out).
   export E2E_SEED_FILE E2E_PHONE E2E_PASSWORD
+  export E2E_COMPOSE_ENV="$work/env"
   for app in panel admin; do
     (cd "apps/$app" && E2E_MODE=stack pnpm exec playwright test)
   done

@@ -5,7 +5,7 @@ import {errorBody} from "@ctrlz/api-client/testing/fixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {digits, header, openMenu, profileFile, profileRow, profileRows, regionName, rowNames, searchField} from "./profiles-list-support.ts";
-import {LANGS, PROFILE, openProfiles, profileActions, profilePath, profilesPath, screen, text, type Lang} from "./profiles-support.ts";
+import {LANGS, PROFILE, openProfiles, openProfileMenu, profilePath, profilesPath, screen, text, type Lang} from "./profiles-support.ts";
 
 // The profile list and its dialogs (package S1 of P2, spec p2 9.1 and 9.2), in mock mode: T-127, T-128, T-129, T-131, T-132, T-133, T-134,
 // T-135 and T-136. Each case names its rows. The header's Endpoint menu and Add Endpoint (T-137) are in profiles-endpoints.spec.ts.
@@ -48,15 +48,15 @@ for (const {lang, dir} of LANGS) {
       await expect(profileRow(page, lang, "پروفایل فارسی")).toBeVisible();
     });
 
-    test("T-135: a click on the row opens Options, and a click on a counter opens that tab", async ({page, context, baseURL}) => {
+    test("T-135: a click on the row opens Filters, and a click on a counter opens that tab", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL, {rules: 200});
       await page.goto(profilesPath(lang));
       const home = profileRow(page, lang, "Home");
       const box = (await home.boundingBox())!;
       // The empty middle of the row, away from the name, the Endpoint line and the counters.
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${PROFILE.home}/options$`));
-      await expect(screen(page, "profile-options")).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${PROFILE.home}/filters$`));
+      await expect(screen(page, "profile-filters")).toBeVisible();
       await page.goBack();
       await expect(screen(page, "profiles-list")).toBeVisible();
       for (const [tab, segment] of [["filters", "filters"], ["services", "services"], ["rules", "custom-rules"], ["options", "options"]] as const) {
@@ -192,18 +192,41 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")}).fill("  Study ");
       await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.add.submit")}).click();
       await expect(dialog).toBeHidden();
-      await expect(page).not.toHaveURL(/profileDialog/);
+      // The new profile opens on its Filters tab (PR-07).
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/[0-9a-f-]{36}/filters$`));
       const posts = mock.calls.filter((c) => c.method === "POST" && c.path === "/profiles");
       expect(posts.map((c) => c.body)).toEqual([{name: "Study", kind: "kids"}]);
     });
 
-    test("T-136: the new profile is first, with a highlight and the word New, until the list is left", async ({page, context, baseURL}) => {
+    test("FE-15, PR-12: the chosen template says what it switches on, and the list shows the kind of each profile", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(profilesPath(lang));
+      await expect(profileRow(page, lang, "Home").getByTestId("profile-kind")).toHaveText(text(lang, "profiles", "kinds.kids.name"));
+      await expect(profileRow(page, lang, "Travel").getByTestId("profile-kind")).toHaveText(text(lang, "profiles", "kinds.vpn_replacement.name"));
+      await page.goto(`${profilesPath(lang)}?profileDialog=add`);
+      const dialog = dialogNamed(page, lang, "dialogs.add.title");
+      await expect(dialog.getByText(text(lang, "profiles", "dialogs.add.kind"), {exact: true})).toBeVisible();
+      await expect(dialog.getByTestId("template-detail")).toContainText(text(lang, "profiles", "dialogs.add.nothingOn"));
+      await dialog.getByRole("radio", {name: new RegExp(`^${text(lang, "profiles", "kinds.kids.name")}`)}).check({force: true});
+      const detail = dialog.getByTestId("template-detail");
+      await expect(detail).toContainText(lang === "fa" ? "۹ فیلتر را روشن می‌کند" : "Switches on 9 filters");
+      await expect(detail).toContainText(text(lang, "rules", "options.rows.safe_search.name"));
+      await dialog.getByRole("radio", {name: new RegExp(`^${text(lang, "profiles", "kinds.vpn_replacement.name")}`)}).check({force: true});
+      await expect(detail).toContainText(text(lang, "profiles", "dialogs.add.defaultRuleAuto"));
+    });
+
+    test("T-136: the new profile opens on Filters, and in the list it is first, with a highlight and the word New, until the list is left", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(`${profilesPath(lang)}?profileDialog=add`);
       const dialog = dialogNamed(page, lang, "dialogs.add.title");
       await dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")}).fill("Zebra");
       await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.add.submit")}).click();
       await expect(dialog).toBeHidden();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/[0-9a-f-]{36}/filters$`));
+      // Back is the list, and the dialog does not come back with it.
+      await page.goBack();
+      await expect(screen(page, "profiles-list")).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect.poll(async () => (await rowNames(page, lang))[0]).toBe("Zebra");
       const first = profileRows(page, lang).first();
       await expect(first).toContainText(text(lang, "profiles", "list.new"));
@@ -217,6 +240,23 @@ for (const {lang, dir} of LANGS) {
       await expect(screen(page, "profile-filters")).toBeVisible();
       await page.goBack();
       await expect(profileRow(page, lang, "Zebra")).not.toContainText(text(lang, "profiles", "list.new"));
+    });
+
+    test("PF-r1-5: a profile made from the dialog the button opened leaves the list once in the history, so two Backs leave the list", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(`/${lang}/endpoints`);
+      await page.goto(profilesPath(lang));
+      await expect(screen(page, "profiles-list")).toBeVisible();
+      await page.getByRole("button", {name: text(lang, "profiles", "list.create"), exact: true}).click();
+      const dialog = dialogNamed(page, lang, "dialogs.add.title");
+      await dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")}).fill("Yak");
+      await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.add.submit")}).click();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/[0-9a-f-]{36}/filters$`));
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles$`));
+      // The second Back is the page before the list: the list was not in the history twice.
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/endpoints$`));
     });
 
     test("T-129: an empty name is refused under the field before any request, and a name over 64 characters too", async ({page, context, baseURL}) => {
@@ -272,8 +312,10 @@ for (const {lang, dir} of LANGS) {
       expect(posts).toHaveLength(1);
       expect(Buffer.from((posts[0]!.body as {document: string}).document, "base64").toString("utf8")).toBe(file.buffer.toString("utf8"));
       expect(posts[0]!.headers["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
-      await expect.poll(async () => (await rowNames(page, lang))[0]).toBe("Imported");
       await expect(page.getByText(text(lang, "profiles", "dialogs.import.imported", {name: "Imported"}))).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/[0-9a-f-]{36}/filters$`));
+      await page.goBack();
+      await expect.poll(async () => (await rowNames(page, lang))[0]).toBe("Imported");
     });
 
     test("T-134: a file over 4 MiB is refused in the dialog and nothing is sent", async ({page, context, baseURL}) => {
@@ -348,21 +390,23 @@ for (const {lang, dir} of LANGS) {
 
     // ---- Duplicate: T-131 ----
 
-    test("T-131: Duplicate asks for a name, makes the copy, says so, and opens the list with the copy first", async ({page, context, baseURL}) => {
+    test("T-131: Duplicate asks for a name, makes the copy, says so, and opens the copy on its Filters tab", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.office, "options"));
       // Office is locked: reading is allowed, so it can be copied.
-      await profileActions(page).getByRole("button", {name: text(lang, "profiles", "frame.duplicateAria", {name: "Office"})}).click();
+      await (await openProfileMenu(page, lang, "duplicate", "Office")).click();
       await expect(page).toHaveURL(/profileDialog=duplicate/);
       const dialog = dialogNamed(page, lang, "dialogs.duplicate.title", {name: "Office"});
       const field = dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.duplicate.name")});
       await expect(field).toHaveValue(text(lang, "profiles", "dialogs.duplicate.defaultName", {name: "Office"}));
       await field.fill("Office at home");
       await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.duplicate.submit")}).click();
-      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles$`));
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/[0-9a-f-]{36}/filters$`));
       await expect(page.getByText(text(lang, "profiles", "dialogs.duplicate.done", {name: "Office at home"}))).toBeVisible();
-      await expect.poll(async () => (await rowNames(page, lang))[0]).toBe("Office at home");
-      await expect(profileRows(page, lang).first()).toHaveAttribute("data-highlighted", "true");
+      // Back is the profile the copy was made from, and its dialog does not come back with it.
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${PROFILE.office}/options$`));
+      await expect(page.getByRole("dialog")).toHaveCount(0);
       const posts = mock.calls.filter((c) => c.method === "POST" && c.path.endsWith(":duplicate"));
       expect(posts).toHaveLength(1);
       expect(posts[0]!.path).toBe(`/profiles/${PROFILE.office}:duplicate`);
@@ -388,12 +432,80 @@ for (const {lang, dir} of LANGS) {
       });
     });
 
+    test("FE-10: a dialog with a typed name asks before Escape closes it, and one with nothing typed closes at once", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(`${profilesPath(lang)}?profileDialog=add`);
+      const dialog = dialogNamed(page, lang, "dialogs.add.title");
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await page.goto(`${profilesPath(lang)}?profileDialog=add`);
+      await dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")}).fill("Half typed");
+      await page.keyboard.press("Escape");
+      const question = page.getByRole("alertdialog");
+      await expect(question).toContainText(text(lang, "common", "discard.title"));
+      await expect(dialog).toBeVisible();
+      // Escape of the question keeps editing.
+      await page.keyboard.press("Escape");
+      await expect(question).toBeHidden();
+      await expect(dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")})).toHaveValue("Half typed");
+      await page.keyboard.press("Escape");
+      await question.getByRole("button", {name: text(lang, "common", "discard.discard")}).click();
+      await expect(dialog).toBeHidden();
+    });
+
+    test("I6-r1-1: browser Back while the discard question is open closes the dialog and the question with it, and the page stays", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(`/${lang}/endpoints`);
+      await page.goto(profilesPath(lang));
+      await expect(screen(page, "profiles-list")).toBeVisible();
+      // The button pushes a history entry, so Back has the dialog to close and not the page before the list.
+      await page.getByRole("button", {name: text(lang, "profiles", "list.create"), exact: true}).click();
+      const dialog = dialogNamed(page, lang, "dialogs.add.title");
+      await dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")}).fill("Half typed");
+      await page.keyboard.press("Escape");
+      const question = page.getByRole("alertdialog");
+      await expect(question).toContainText(text(lang, "common", "discard.title"));
+      await page.goBack();
+      await expect(page).toHaveURL(new RegExp(`/${lang}/profiles$`));
+      await expect(dialog).toBeHidden();
+      await expect(question).toBeHidden();
+      await expect(screen(page, "profiles-list")).toBeVisible();
+    });
+
+    // ---- Rename ----
+
+    test("Rename: the header opens a dialog with the name, saves it with one PATCH and shows the new name; a locked profile cannot be renamed", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      await page.goto(profilePath(lang, PROFILE.gaming, "options"));
+      await (await openProfileMenu(page, lang, "rename", "Gaming")).click();
+      await expect(page).toHaveURL(/profileDialog=rename/);
+      const dialog = dialogNamed(page, lang, "dialogs.rename.title", {name: "Gaming"});
+      const field = dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.rename.name")});
+      await expect(field).toHaveValue("Gaming");
+      // The same name closes without a request.
+      await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.rename.submit")}).click();
+      await expect(dialog).toBeHidden();
+      expect(mock.calls.filter((c) => c.method === "PATCH" && c.path === `/profiles/${PROFILE.gaming}`)).toHaveLength(0);
+      await (await openProfileMenu(page, lang, "rename", "Gaming")).click();
+      await field.fill("Game night");
+      await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.rename.submit")}).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.getByRole("heading", {level: 1, name: "Game night"})).toBeVisible();
+      const patches = mock.calls.filter((c) => c.method === "PATCH" && c.path === `/profiles/${PROFILE.gaming}`);
+      expect(patches).toHaveLength(1);
+      expect(patches[0]!.body).toEqual({name: "Game night"});
+
+      await page.goto(profilePath(lang, PROFILE.office, "options"));
+      await expect(await openProfileMenu(page, lang, "rename", "Office")).toBeDisabled();
+    });
+
     // ---- Delete: T-132 ----
 
     test("T-132: Delete asks first, then removes the profile and goes back to the list", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.gaming, "options"));
-      await profileActions(page).getByRole("button", {name: text(lang, "profiles", "frame.deleteAria", {name: "Gaming"})}).click();
+      await (await openProfileMenu(page, lang, "delete", "Gaming")).click();
       const dialog = page.getByRole("alertdialog", {name: text(lang, "profiles", "dialogs.delete.title", {name: "Gaming"})});
       await expect(dialog).toBeVisible();
       await expect(dialog).toContainText(text(lang, "profiles", "dialogs.delete.text", {name: "Gaming"}));
@@ -402,7 +514,7 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByRole("button", {name: lang === "fa" ? "انصراف" : "Cancel"}).click();
       await expect(dialog).toBeHidden();
       expect(mock.calls.filter((c) => c.method === "DELETE")).toHaveLength(0);
-      await profileActions(page).getByRole("button", {name: text(lang, "profiles", "frame.deleteAria", {name: "Gaming"})}).click();
+      await (await openProfileMenu(page, lang, "delete", "Gaming")).click();
       await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.delete.submit")}).click();
       await expect(page).toHaveURL(new RegExp(`/${lang}/profiles$`));
       await expect(page.getByText(text(lang, "profiles", "dialogs.delete.done", {name: "Gaming"}))).toBeVisible();
@@ -440,10 +552,8 @@ for (const {lang, dir} of LANGS) {
     test("T-133: Export saves the profile's document as a JSON file named for it", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.home, "options"));
-      const [download] = await Promise.all([
-        page.waitForEvent("download"),
-        profileActions(page).getByRole("button", {name: text(lang, "profiles", "frame.exportAria", {name: "Home"})}).click(),
-      ]);
+      const exportItem = await openProfileMenu(page, lang, "export", "Home");
+      const [download] = await Promise.all([page.waitForEvent("download"), exportItem.click()]);
       expect(download.suggestedFilename()).toBe("ctrlz-profile-Home.json");
       const saved = JSON.parse(readFileSync((await download.path())!, "utf8")) as {format: string; version: number; name: string};
       expect(saved).toMatchObject({format: "ctrlz-profile", version: 1, name: "Home"});

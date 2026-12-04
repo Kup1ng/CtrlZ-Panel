@@ -8,6 +8,7 @@ import {useEffect, useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {UrlModal} from "../../dialog/UrlModal.tsx";
+import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {useUrlDialog, urlWithMany} from "../../dialog/useUrlDialog.ts";
 import {useErrorText} from "../../feedback/errorText.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
@@ -35,6 +36,7 @@ export function XrayConfigDialog({node, configs}: {node: string; configs: readon
   const open = dialog.value === XRAY_CONFIG_DIALOG;
   const existing = idParam.value ? configs.find((c) => c.id === idParam.value) : undefined;
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
 
   // Leaving takes both parameters out of the address, without a second history entry when the tab did not push them.
   const close = () => {
@@ -51,10 +53,11 @@ export function XrayConfigDialog({node, configs}: {node: string; configs: readon
       dialog={{isOpen: open, close}}
       isOpen={open && known}
       isLocked={busy}
+      isDirty={dirty}
       title={existing ? t("xray.editor.titleEdit", {tag: existing.tag}) : t("xray.editor.titleNew")}
       className="sm:max-w-3xl"
     >
-      {open && known ? <EditorForm key={existing?.id ?? "new"} node={node} existing={existing} taken={configs} onClose={close} onBusy={setBusy} /> : null}
+      {open && known ? <EditorForm key={existing?.id ?? "new"} node={node} existing={existing} taken={configs} onClose={close} onBusy={setBusy} onDirty={setDirty} /> : null}
     </UrlModal>
   );
 }
@@ -67,12 +70,14 @@ function EditorForm({
   taken,
   onClose,
   onBusy,
+  onDirty,
 }: {
   node: string;
   existing: XrayConfigView | undefined;
   taken: readonly XrayConfigView[];
   onClose: () => void;
   onBusy: (busy: boolean) => void;
+  onDirty: (dirty: boolean) => void;
 }) {
   const t = useTranslations("nodes");
   const errorText = useErrorText();
@@ -132,6 +137,9 @@ function EditorForm({
   }, []);
 
   const changed = original === null ? false : text.trim() !== original.trim();
+  // The draft as the form opened, to tell an edit that holds something from one that was only opened. A pasted exit holds credentials and takes minutes to fill.
+  const [opened] = useState(() => JSON.stringify(draft));
+  useReportDirty(changed || JSON.stringify(draft) !== opened, onDirty);
   const sendsFragment = existing === undefined || changed;
 
   const movesAway = existing !== undefined && JSON.stringify(locationKeyOf(draft.location)).toLowerCase() !== JSON.stringify(locationKeyOf(draftOfLocation(existing.location))).toLowerCase();

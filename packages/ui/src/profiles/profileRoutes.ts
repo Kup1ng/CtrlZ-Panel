@@ -8,12 +8,12 @@ export type ProfileTab = (typeof PROFILE_TABS)[number];
 const SEGMENT: Record<ProfileTab, string> = {filters: "filters", services: "services", rules: "custom-rules", options: "options"};
 
 export const profilesHref = "/profiles";
-export const profileHref = (id: string, tab: ProfileTab = "options"): string => `/profiles/${id}/${SEGMENT[tab]}`;
+export const profileHref = (id: string, tab: ProfileTab = "filters"): string => `/profiles/${id}/${SEGMENT[tab]}`;
 export const thirdPartyHref = (id: string): string => `/profiles/${id}/filters/third-party`;
 export const folderHref = (id: string, folderId: string): string => `/profiles/${id}/custom-rules/${folderId}`;
 
 /**
- * The tab a path is in, or `null` outside any (`/profiles/<id>` itself, which redirects to Options). `filters/third-party` is the Filters
+ * The tab a path is in, or `null` outside any (`/profiles/<id>` itself, which redirects to Filters). `filters/third-party` is the Filters
  * tab, and `custom-rules/<folderId>` is the Rules tab.
  */
 export function profileTabOf(pathname: string): ProfileTab | null {
@@ -24,7 +24,7 @@ export function profileTabOf(pathname: string): ProfileTab | null {
 
 /** The same tab of another profile: what the switcher opens. A folder or a sub-page does not carry over (it belongs to the first profile). */
 export function switchProfileHref(pathname: string, nextId: string): string {
-  return profileHref(nextId, profileTabOf(pathname) ?? "options");
+  return profileHref(nextId, profileTabOf(pathname) ?? "filters");
 }
 
 /** The id in `/profiles/<id>/...`, or `null`. */

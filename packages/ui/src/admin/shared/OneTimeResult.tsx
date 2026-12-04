@@ -11,6 +11,7 @@ import {useTranslations} from "next-intl";
 import {useEffect, useRef, useState, type ReactNode} from "react";
 
 import {CopyButton} from "./CopyButton.tsx";
+import {CopyNote} from "./CopyNote.tsx";
 import {restoreFocusLater} from "./restoreFocus.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 
@@ -99,9 +100,7 @@ export function OneTimeResult({
               </div>
             </div>
           ))}
-          <p className="text-muted text-xs" data-testid="copy-note">
-            {t("copyNote")}
-          </p>
+          <CopyNote />
         </div>
       </DialogFrame>
 

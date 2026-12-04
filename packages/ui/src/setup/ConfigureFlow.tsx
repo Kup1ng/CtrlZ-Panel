@@ -223,15 +223,10 @@ function PlatformList({platforms, onPick, caption}: {platforms: readonly Platfor
             <ul className="grid grid-cols-2 gap-2">
               {items.map((p) => (
                 <li key={p.id}>
-                  <button
-                    type="button"
-                    onClick={() => onPick(p)}
-                    data-platform={p.id}
-                    className="bg-default hover:bg-default-hover focus-visible:ring-focus flex min-h-12 w-full items-center gap-2 rounded-(--radius-box) px-3 py-2 text-start outline-none focus-visible:ring-2"
-                  >
+                  <Button variant="secondary" fullWidth onPress={() => onPick(p)} data-platform={p.id} className="h-auto min-h-12 justify-start gap-2 px-3 py-2 text-start">
                     <SubIcon group="setup" name={p.icon} className="size-5 shrink-0" />
                     <span className="min-w-0 text-sm">{t(`platforms.names.${p.id}`)}</span>
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>
@@ -277,7 +272,7 @@ function PlatformView({
       else onNavigate({os: null, step: null});
     });
 
-  if (guide.status === "error") return <SectionError error={new Error("guide")} onRetry={guide.retry} />;
+  if (guide.status === "error") return <SectionError error={new Error("guide")} text={t("wizard.guideFailed")} onRetry={guide.retry} />;
   if (guide.status === "loading") {
     return (
       <div role="status" aria-label={t("wizard.loading")} className="flex flex-col gap-3">

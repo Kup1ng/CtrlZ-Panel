@@ -143,7 +143,14 @@ func TestOthers(t *testing.T) {
 // A handler that logs through the package writes nothing but the closed values.
 func TestThroughAHandler(t *testing.T) {
 	var buf bytes.Buffer
-	log := slog.New(slog.NewJSONHandler(&buf, nil))
+	// The time attribute is dropped: its digits (a clock reading of 09:12, a fraction of 912 ms) can spell the
+	// "912" that the check below looks for as a leaked phone number, and the test then failed on some runs.
+	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}))
 	log.Info("x", logattr.Enum("c", colour("09121234567")), logattr.Int("n", 1))
 	if strings.Contains(buf.String(), "912") || !strings.Contains(buf.String(), `"c":"invalid"`) {
 		t.Errorf("%s", buf.String())

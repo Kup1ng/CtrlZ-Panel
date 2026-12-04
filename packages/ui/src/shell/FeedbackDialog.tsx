@@ -23,15 +23,22 @@ import {useApiForm} from "../forms/useApiForm.ts";
 
 const MAX = 4000;
 
-export function FeedbackDialog({kind, onClose}: {kind: FeedbackKind | null; onClose: () => void}) {
+/**
+ * The two kinds this dialog writes: the logo menu has Request Feature and Contact. The other two kinds of `POST /feedback`, a false positive and a
+ * false negative, are reports from a row of the Activity Log and carry that row; they have their own dialog (spec p5 8.7), so no text for them is
+ * kept here.
+ */
+export type FeedbackMessageKind = Extract<FeedbackKind, "feature" | "contact">;
+
+export function FeedbackDialog({kind, onClose}: {kind: FeedbackMessageKind | null; onClose: () => void}) {
   // The dialog keeps the last kind while it animates out, so its title does not change under the closing frame.
-  const [shown, setShown] = useState<FeedbackKind>("feature");
+  const [shown, setShown] = useState<FeedbackMessageKind>("feature");
   // State that follows a prop, set while rendering: an effect would draw one frame with the old kind.
   if (kind && kind !== shown) setShown(kind);
   return <FeedbackBody key={shown} kind={shown} isOpen={kind !== null} onClose={onClose} />;
 }
 
-function FeedbackBody({kind, isOpen, onClose}: {kind: FeedbackKind; isOpen: boolean; onClose: () => void}) {
+function FeedbackBody({kind, isOpen, onClose}: {kind: FeedbackMessageKind; isOpen: boolean; onClose: () => void}) {
   const t = useTranslations("shell");
   const e = useTranslations("errors");
   const c = useTranslations("common");
@@ -69,7 +76,7 @@ function FeedbackBody({kind, isOpen, onClose}: {kind: FeedbackKind; isOpen: bool
   }
 
   return (
-    <DialogFrame isOpen={isOpen} onClose={close} isLocked={send.isPending} title={t(`feedback.${kind}.title`)}>
+    <DialogFrame isOpen={isOpen} onClose={close} isLocked={send.isPending} isDirty={body.trim() !== ""} title={t(`feedback.${kind}.title`)}>
       <AuthForm form={form} onSubmit={() => void submit()}>
         <p className="text-muted text-sm">{t(`feedback.${kind}.text`)}</p>
         <TextField

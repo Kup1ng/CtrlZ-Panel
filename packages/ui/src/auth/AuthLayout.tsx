@@ -6,9 +6,8 @@ import {LoginSessionReset} from "../shell/LoginSessionReset.tsx";
 import {AuthCorner} from "./AuthCorner.tsx";
 
 // Spec 10: a centred column of at most 400px, the logo above it, the language switch at the corner,
-// and no shell. WF has no note for these pages (AUTH finding 9), so each is a `no reference` row of
-// docs/wireframes/p1-comparison.md (T-480, spec 17.6). The rows are still to be added there by the orchestrator:
-// WP8 hands over six (login, register, invite, forgot password, change password, suspended).
+// and no shell. WF has no note for these pages (AUTH finding 9, owner decision D46), so each is a `no reference` row of
+// docs/wireframes/p1-comparison.md (T-480, spec 17.6).
 // An async server component with `getTranslations`: `useTranslations` in a server component pulls next-intl's error
 // text, with a documentation link, into the server bundle, and the URL check of 16.2 refuses a new link. The only
 // client parts are the corner menu and the session reset (which clears the saved-language flag of this tab, so a

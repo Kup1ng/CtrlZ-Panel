@@ -5,7 +5,9 @@ import type {SmsProvider} from "@ctrlz/api-client/admin/hooks/sms.ts";
 // send. A field marked `secret` is typed hidden, and none of them is ever filled back: credentials are sealed on the
 // server at once and never returned (admin-openapi.yaml, `PUT /sms/gateways/{provider}`).
 
-export type CredentialField = {name: string; secret: boolean};
+// A literal union, so that the label key `sms.edit.fields.<name>` is a key the typed messages know and needs no cast.
+export type CredentialName = "api_key" | "username" | "password";
+export type CredentialField = {name: CredentialName; secret: boolean};
 
 export const CREDENTIAL_FIELDS: Record<SmsProvider, readonly CredentialField[]> = {
   sms_ir: [{name: "api_key", secret: true}],

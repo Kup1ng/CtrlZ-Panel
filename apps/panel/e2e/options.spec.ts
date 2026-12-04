@@ -600,7 +600,8 @@ for (const {lang, dir} of LANGS) {
       await expect(lockBanner(page)).toHaveCount(0);
       await expect(lock).not.toBeChecked();
       await expect(row(page, "dns64").getByRole("switch", {name: title(lang, "dns64")})).toBeEnabled();
-      await expect(page.getByRole("button", {name: text(lang, "profiles", "frame.deleteAria", {name: "Office"})})).toBeEnabled();
+      await page.getByTestId("profile-actions").getByRole("button", {name: text(lang, "profiles", "frame.moreAria", {name: "Office"})}).click();
+      await expect(page.getByRole("menuitem", {name: text(lang, "profiles", "frame.deleteAria", {name: "Office"})})).toBeEnabled();
     });
 
     test("T-140: a write refused with 423 because the profile was locked elsewhere puts the value back and shows the lock banner", async ({page, context, baseURL, guard}) => {

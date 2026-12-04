@@ -102,8 +102,10 @@ type Deps struct {
 
 // Server implements the generated strict interface.
 type Server struct {
-	d   Deps
-	cfg *cachex.Loader[store.PublicConfig]
+	d Deps
+	// stepOps are the operations of the tenant document, which a reauth call matches its `for` against (p1-auth 3.5a).
+	stepOps []apispec.Operation
+	cfg     *cachex.Loader[store.PublicConfig]
 	// freeDNS is the 5 s cache of the route without a login that tells whether free DNS is on (p4-nodes 9.3).
 	freeDNS *cachex.Loader[store.PublicFreeDNS]
 	auth    store.AuthLookups
@@ -251,6 +253,7 @@ func build(d Deps, health httpx.Health) (http.Handler, *Server, error) {
 		},
 		phoneChange: &phonechange.Service{DB: d.Store, OTP: otpSvc, Markers: markers, Sessions: d.Sessions, Config: cfg.Get, Now: d.Now},
 		passkeys:    passkey.NewProvider(cfg.Get),
+		stepOps:     ops,
 	}
 
 	pl := &httpx.Pipeline{
@@ -262,6 +265,7 @@ func build(d Deps, health httpx.Health) (http.Handler, *Server, error) {
 		Host:      panelHost(s.cfg, d.PanelHost),
 		ClaimHost: claimHost(d.ClaimHost),
 		Admission: adm,
+		StepUps:   tenantStepUps{db: d.Store, m: d.Sessions},
 	}
 	built, err := pl.Build()
 	if err != nil {

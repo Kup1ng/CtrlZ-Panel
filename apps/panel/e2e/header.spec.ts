@@ -69,9 +69,12 @@ for (const {lang, dir} of LANGS) {
       await expect(field).toBeFocused();
       await page.keyboard.type("ads");
       await expect(echo(page)).toHaveAttribute("data-query", "ads");
-      // A second press folds it again.
+      // The phone field is the same state: it shows what was typed here.
+      await expect(header(page).locator(".page-header__search-mobile").getByRole("searchbox")).toHaveValue("ads");
+      // A second press folds it again, and the filter goes with it: no hidden query is left on the page.
       await button.click();
       await expect(header(page).locator(".page-header__search-inline")).toHaveCount(0);
+      await expect(echo(page)).toHaveAttribute("data-query", "");
     });
 
     test("the three-dot menu lists its actions, runs the one chosen, and + runs its own (T-116)", async ({page, context, baseURL}) => {
@@ -94,6 +97,8 @@ for (const {lang, dir} of LANGS) {
       await page.goto(LAB(lang));
       const trigger = header(page).getByRole("button", {name: shell(lang, "profileSwitcher.label")});
       await expect(trigger).toContainText(S("profileOne"));
+      // The accessible name holds the visible name (WCAG 2.5.3).
+      await expect(trigger).toHaveAccessibleName(shell(lang, "profileSwitcher.current", {name: S("profileOne")}));
       // It comes first in the row, ahead of the title, at the inline start.
       const [t, h] = [(await trigger.boundingBox())!, (await header(page).getByRole("heading", {level: 1}).boundingBox())!];
       if (dir === "ltr") expect(t.x).toBeLessThan(h.x);

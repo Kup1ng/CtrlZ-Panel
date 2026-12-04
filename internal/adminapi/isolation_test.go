@@ -111,7 +111,10 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 	seed := r.setupAdmin(t, true)
 	ready := r.browser()
 	ready.mustLogin(seed)
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes' WHERE revoked_at IS NULL`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours' WHERE revoked_at IS NULL`)
+	// The browser would make the token of an every-time route by itself (autoStepUp); this walk asks what the gate says to a request with
+	// none, so it is turned off. With it on, the token is spent and the handler answers (a 503 for a deployment that mounts no volume).
+	ready.noStepUp = true
 	fresh := 0
 	for _, op := range ops {
 		if op.Auth == apispec.None || op.Path == "/auth/logout" {
@@ -121,6 +124,11 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 		res := ready.call(op.Method, p, body)
 		if op.Auth == apispec.AdminFresh {
 			fresh++
+			if op.StepUp {
+				// A route of D88's every-time list never reads the window: the token decides (p1-auth 3.5a).
+				res.want(403, "step_up_required")
+				continue
+			}
 			res.want(403, "totp_fresh_required")
 			continue
 		}

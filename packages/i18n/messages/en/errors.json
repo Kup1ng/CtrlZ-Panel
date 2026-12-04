@@ -15,6 +15,7 @@
   "registration_closed": "Registration is closed right now.",
   "setup_required": "Finish setting up the account first.",
   "totp_fresh_required": "This needs a fresh code from your authenticator app.",
+  "step_up_required": "This action needs a fresh confirmation every time.",
   "not_found": "Not found.",
   "invite_invalid": "This invite is not valid or has expired.",
   "passkey_unavailable": "Passkey is not available.",

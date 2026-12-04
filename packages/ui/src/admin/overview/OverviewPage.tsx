@@ -3,11 +3,12 @@
 import {contactState, hubParts, nodeHealth, permilleToPercent, useOverview, type NodeView, type Overview} from "@ctrlz/api-client/admin/hooks/nodes.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {reactAriaLocale} from "@ctrlz/i18n/locale.ts";
-import {Link} from "@ctrlz/i18n/navigation.ts";
+import {Link, useRouter} from "@ctrlz/i18n/navigation.ts";
 import {Skeleton} from "@heroui/react";
 import {DataGrid, NumberValue, type DataGridColumn} from "@heroui-pro/react";
 import {KPI} from "@heroui-pro/react/kpi";
 import {useTranslations} from "next-intl";
+import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {useMemo} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
@@ -26,14 +27,16 @@ import {FreeCounters} from "./FreeCounters.tsx";
 
 export function OverviewPage() {
   const t = useTranslations("nodes");
+  const c = useTranslations("common");
   const overview = useOverview();
   return (
     <>
       <PageHeader icon="overview" title={t("pages.overview.title")} subtitle={t("pages.overview.subtitle")} />
       {overview.isPending ? (
         <div role="status" aria-busy="true" data-testid="overview-loading" className="flex flex-col gap-3">
-          <Skeleton className="h-24 w-full rounded-(--radius-box)" />
-          <Skeleton className="h-48 w-full rounded-(--radius-box)" />
+          <span className="sr-only">{c("loading")}</span>
+          <Skeleton aria-hidden className="h-24 w-full rounded-(--radius-box)" />
+          <Skeleton aria-hidden className="h-48 w-full rounded-(--radius-box)" />
         </div>
       ) : !overview.data ? (
         <SectionError error={overview.error} onRetry={keepRetry(() => overview.refetch())} />
@@ -119,6 +122,7 @@ const tech = (chunks: React.ReactNode) => <Tech>{chunks}</Tech>;
 
 function NodesHealth({nodes}: {nodes: NodeView[]}) {
   const t = useTranslations("nodes");
+  const router = useRouter();
   const format = useAppFormat();
 
   const columns = useMemo<DataGridColumn<NodeView>[]>(
@@ -128,6 +132,8 @@ function NodesHealth({nodes}: {nodes: NodeView[]}) {
         isRowHeader: true,
         header: t("overview.nodes.columns.node"),
         minWidth: 150,
+        // The node's name stays at the start edge while the other columns scroll on a narrow screen.
+        pinned: "start",
         cell: (n) => (
           <div className="flex flex-col">
             <Link href={`/nodes/${n.id}`} className="text-sm font-medium underline-offset-2 hover:underline" aria-label={t("nodes.openRow", {name: n.name})}>
@@ -202,7 +208,14 @@ function NodesHealth({nodes}: {nodes: NodeView[]}) {
       </h2>
       {nodes.length === 0 ? (
         <div className="bg-surface rounded-(--radius-box) shadow-surface" data-testid="grid-empty">
-          <SectionEmpty icon="nodes" title={t("overview.nodes.empty.title")} description={t("overview.nodes.empty.text")} size="md" className="py-10" />
+          <SectionEmpty
+            icon="nodes"
+            title={t("overview.nodes.empty.title")}
+            description={t("overview.nodes.empty.text")}
+            action={<PrimaryButton onPress={() => router.push("/nodes/enrol")}>{t("pages.enrol.title")}</PrimaryButton>}
+            size="md"
+            className="py-10"
+          />
         </div>
       ) : (
         <DataGrid
@@ -211,7 +224,7 @@ function NodesHealth({nodes}: {nodes: NodeView[]}) {
           data={nodes}
           getRowId={(n) => n.id}
           contentClassName="min-w-[48rem]"
-          scrollContainerClassName="max-h-[calc(100dvh-14rem)] overflow-auto"
+          scrollContainerClassName="max-h-[70dvh] overflow-auto md:max-h-[calc(100dvh-14rem)]"
         />
       )}
     </section>

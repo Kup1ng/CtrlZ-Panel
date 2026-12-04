@@ -140,7 +140,17 @@ export function FilterTile({card, name, readOnly, onToggle, onMode, onInfo}: Fil
         </>
       }
     >
-      {card.enabled && card.modes.length > 0 ? <ModeMenu card={card} name={name} readOnly={readOnly} onMode={onMode} /> : null}
+      {card.modes.length > 0 ? (
+        card.enabled ? (
+          <ModeMenu card={card} name={name} readOnly={readOnly} onMode={onMode} />
+        ) : (
+          // The mode of a filter that is off is not shown (the profile may remember one, and none is in force), but its row is kept at the same
+          // height with an invisible copy of the menu, so the card does not grow and the cards under it do not jump when the switch goes on (FE-07).
+          <div aria-hidden="true" inert className="invisible">
+            <ModeMenu card={card} name={name} readOnly onMode={onMode} />
+          </div>
+        )
+      ) : null}
       {note ? (
         <p className="text-muted flex items-start gap-1 text-xs">
           <Icon name="info" className="mt-0.5 size-3.5 shrink-0" />

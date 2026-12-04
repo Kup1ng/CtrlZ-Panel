@@ -20,7 +20,7 @@ const ID = "6f1c1b0e-8f35-4d57-9b8f-1d1c2a3b4c5d";
 
 describe("dialog values", () => {
   it("accepts the profile dialogs of spec p2 9.2 and nothing else", () => {
-    for (const v of ["add", "import", "duplicate", "delete", "default-rule"]) expect(parseProfileDialog(v), v).toBe(v);
+    for (const v of ["add", "import", "duplicate", "rename", "delete", "default-rule"]) expect(parseProfileDialog(v), v).toBe(v);
     for (const v of ["", null, undefined, "ADD", "add ", "constructor", "__proto__", "lock", "unlock"]) expect(parseProfileDialog(v), String(v)).toBeNull();
   });
 
@@ -46,10 +46,11 @@ describe("dialog values", () => {
     expect(parseRuleDialog("folder")).toEqual({kind: "folder", folderId: null});
     expect(parseRuleDialog(`folder:${ID}`)).toEqual({kind: "folder", folderId: ID});
     expect(parseRuleDialog("upload")).toEqual({kind: "upload"});
+    expect(parseRuleDialog("upload-new")).toEqual({kind: "upload-new"});
     for (const v of ["add-edit-rule:x", "add-edit-rule:../..", `folder:${ID}:x`, `upload:${ID}`, "folder:", "script", null]) {
       expect(parseRuleDialog(v), String(v)).toBeNull();
     }
-    for (const d of [{kind: "rule", ruleId: ID}, {kind: "rule", ruleId: null}, {kind: "folder", folderId: ID}, {kind: "upload"}] as const) {
+    for (const d of [{kind: "rule", ruleId: ID}, {kind: "rule", ruleId: null}, {kind: "folder", folderId: ID}, {kind: "upload"}, {kind: "upload-new"}] as const) {
       expect(parseRuleDialog(ruleDialogValue(d))).toEqual(d);
     }
   });

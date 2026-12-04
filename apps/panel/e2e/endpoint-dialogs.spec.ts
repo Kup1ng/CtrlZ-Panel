@@ -101,11 +101,34 @@ for (const {lang, dir} of LANGS) {
       expect(callsTo(mock.calls, "POST", "/endpoints")).toHaveLength(0);
     });
 
+    test("a dialog with something typed asks before Escape throws it away, and Cancel does not ask", async ({page, context, baseURL}) => {
+      await openList(context, baseURL);
+      await page.goto(`${endpointsPath(lang)}?deviceDialog=add`);
+      const dialog = dialogOf(page, text("dialogs.add.title"));
+      // Nothing typed: Escape closes it at once.
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      await page.goto(`${endpointsPath(lang)}?deviceDialog=add`);
+      await dialog.getByRole("textbox", {name: text("dialogs.fields.names")}).fill("Typed");
+      await page.keyboard.press("Escape");
+      const ask = page.getByRole("alertdialog");
+      await expect(ask).toBeVisible();
+      await ask.getByRole("button", {name: message(lang, "common", "discard.keep")}).click();
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByRole("textbox", {name: text("dialogs.fields.names")})).toHaveValue("Typed");
+      await page.keyboard.press("Escape");
+      await page.getByRole("alertdialog").getByRole("button", {name: message(lang, "common", "discard.discard")}).click();
+      await expect(dialog).toBeHidden();
+    });
+
     test("T-221: Analytics is None, Some or Full with its sentence, and the comment counts up to 255 and refuses 256", async ({page, context, baseURL}) => {
       const mock = await openList(context, baseURL);
       await page.goto(`${endpointsPath(lang)}?deviceDialog=add`);
       const dialog = dialogOf(page, text("dialogs.add.title"));
       await dialog.getByRole("textbox", {name: text("dialogs.fields.names")}).fill("Counter");
+      // Add shows a type, names and a profile; analytics, the comment and the group sit under More options.
+      await expect(dialog.getByRole("textbox", {name: new RegExp(text("dialogs.fields.comment"))})).toBeHidden();
+      await dialog.getByRole("button", {name: text("dialogs.fields.moreOptions")}).click();
       await expect(dialog).toContainText(text("dialogs.fields.analyticsHint.full"));
       await dialog.getByRole("radio", {name: text("dialogs.fields.analyticsSome")}).click();
       await expect(dialog).toContainText(text("dialogs.fields.analyticsHint.some"));
@@ -131,6 +154,7 @@ for (const {lang, dir} of LANGS) {
       // T-137: the profile is the open one, not the first of the list.
       await expect(dialog).toContainText("Gaming");
       await dialog.getByRole("textbox", {name: text("dialogs.fields.names")}).fill("Console");
+      await dialog.getByRole("button", {name: text("dialogs.fields.moreOptions")}).click();
       await selectOf(dialog, text("dialogs.fields.group")).click();
       await page.getByRole("option", {name: text("dialogs.fields.newGroup")}).click();
       await dialog.getByRole("textbox", {name: text("dialogs.fields.newGroupName")}).fill("Games");

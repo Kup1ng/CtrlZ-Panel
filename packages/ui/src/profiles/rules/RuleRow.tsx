@@ -1,6 +1,6 @@
 "use client";
 
-import {buttonVariants, Switch} from "@heroui/react";
+import {Button, buttonVariants, Dropdown, Label, Switch} from "@heroui/react";
 import type {Folder, Rule} from "@ctrlz/api-client/hooks/rules.ts";
 import type {AppFormat} from "@ctrlz/i18n/format.ts";
 import type {Target} from "@ctrlz/api-client/hooks/services.ts";
@@ -218,6 +218,39 @@ function RuleRowView(props: RuleRowProps) {
                 </RowButton>
               </>
             )}
+            {/* The three buttons that do not fit a phone's row are one menu there (FE-09). Delete asks the same question in the row as it does above. */}
+            <Dropdown>
+              <Button isIconOnly size="sm" variant="ghost" className="bg-default sm:hidden" aria-label={t("row.more", {pattern: name})}>
+                <Icon name="more" className="size-4" />
+              </Button>
+              <Dropdown.Popover placement="bottom end" className="min-w-44">
+                <Dropdown.Menu
+                  aria-label={t("row.more", {pattern: name})}
+                  onAction={(key) => {
+                    if (key === "copy") onCopy(rule);
+                    else if (key === "move") onMove(rule);
+                    else if (key === "delete") onAskDelete(rule);
+                  }}
+                >
+                  <Dropdown.Item id="copy" textValue={t("row.menuCopy")}>
+                    <Icon name="copy" className="text-muted size-4 shrink-0" />
+                    <Label>{t("row.menuCopy")}</Label>
+                  </Dropdown.Item>
+                  {readOnly ? null : (
+                    <Dropdown.Item id="move" textValue={t("row.menuMove")}>
+                      <Icon name="move" className="text-muted size-4 shrink-0" />
+                      <Label>{t("row.menuMove")}</Label>
+                    </Dropdown.Item>
+                  )}
+                  {readOnly ? null : (
+                    <Dropdown.Item id="delete" textValue={t("row.menuDelete")} variant="danger">
+                      <Icon name="trash" className="size-4 shrink-0" />
+                      <Label>{t("row.menuDelete")}</Label>
+                    </Dropdown.Item>
+                  )}
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
           </>
         )
       }

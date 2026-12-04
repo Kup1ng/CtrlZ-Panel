@@ -46,6 +46,8 @@
     }
   },
   "apiDocsPage": {
+    "searchPlaceholder": "Method, path or name",
+    "english": "The reference text, the names and the description of each operation, is in English.",
     "title": "API documentation",
     "subtitle": "The operations a token can reach",
     "download": "Download the OpenAPI file (YAML)",
@@ -64,7 +66,7 @@
   },
   "statusPage": {
     "title": "Status",
-    "subtitle": "Health of the service and the DNS nodes",
+    "subtitle": "Whether the panel is answering",
     "summary": {
       "ok": "The panel is answering",
       "degraded": "The panel answers, but with errors",
@@ -86,16 +88,9 @@
         "name": "Panel and API",
         "text": "This page has just talked to the panel.",
         "ms": "{ms} ms"
-      },
-      "dns": {
-        "name": "DNS nodes",
-        "text": "The health of the nodes is not reported on this page yet."
-      },
-      "analytics": {
-        "name": "Analytics ingest",
-        "text": "The state of the analytics ingest is not reported on this page yet."
       }
     },
+    "scope": "This page only shows whether the panel answers. The state of the DNS service and of analytics is not reported here.",
     "note": "While this page is open and someone is at it, the check repeats every 30 seconds. It does not keep your session alive."
   },
   "tokens": {

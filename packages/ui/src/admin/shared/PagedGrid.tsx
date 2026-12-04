@@ -7,7 +7,7 @@ import {SectionError} from "../../feedback/SectionError.tsx";
 import type {GeneralIconName} from "@ctrlz/icons/hugeicons.ts";
 import {useTranslations} from "next-intl";
 import type {InfiniteData, UseInfiniteQueryResult} from "@tanstack/react-query";
-import type {ReactNode} from "react";
+import {useMemo, type ReactNode} from "react";
 import {RefreshFailed} from "./RefreshFailed.tsx";
 import {keepRetry} from "./restoreFocus.ts";
 
@@ -38,6 +38,8 @@ export type PagedGridProps<T extends object> = {
   /** The failed call was a later page: rows stay and this says it. */
   isNextPageError?: boolean;
   empty: {icon?: GeneralIconName; title: ReactNode; description?: ReactNode; action?: ReactNode};
+  /** The rows on show belong to the last search or filter and the next ones are on their way (a placeholder, or a typed query still waiting out its pause). */
+  isBusy?: boolean;
   /** Under this width the grid scrolls sideways inside its box instead of squeezing a phone number. */
   minWidth?: string;
 };
@@ -56,12 +58,22 @@ export function PagedGrid<T extends object>({
   fetchNextPage,
   isNextPageError = false,
   empty,
+  isBusy = false,
   minWidth = "min-w-[36rem]",
 }: PagedGridProps<T>) {
   const c = useTranslations("common");
   const t = useTranslations("admin");
+  // A grid wider than the screen scrolls sideways, and the first column is the row's name: it stays at the start edge so a value is never read without
+  // it. Only a first column that is the row header is pinned, and one that a caller pinned (or pinned elsewhere) is left as it set it.
+  const shown = useMemo(
+    () => columns.map((column, index) => (index === 0 && column.isRowHeader && column.pinned === undefined ? {...column, pinned: "start" as const} : column)),
+    [columns],
+  );
 
-  if (isPending) {
+  // Rows that are not there yet: the first answer, or a new search or filter whose placeholder (the last key's rows) is empty. Judging
+  // "empty" from that placeholder would state the old answer for the new query ("No user matches" for a digit removed, "Nothing recorded
+  // yet" after Show all actions) until the real answer lands (AD-r2-1). A failed first page stays the error, not a skeleton.
+  if (isPending || (isBusy && rows.length === 0 && !error)) {
     return (
       <div role="status" aria-busy="true" data-testid="grid-loading">
         <span className="sr-only">{c("loading")}</span>
@@ -83,16 +95,16 @@ export function PagedGrid<T extends object>({
   }
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className={["flex flex-col gap-3 transition-opacity motion-reduce:transition-none", isBusy ? "opacity-60" : ""].join(" ")} aria-busy={isBusy || undefined}>
       {/* A refetch that failed while rows are held keeps them (TanStack keeps the data) and says so, as the sms and settings pages do (wp10-r16-3). A failed later page has its own block below. */}
       {error && !isNextPageError ? <RefreshFailed error={error} onRetry={refetch ?? onRetry} /> : null}
       <DataGrid
         aria-label={label}
-        columns={columns}
+        columns={shown}
         data={rows as T[]}
         getRowId={getRowId}
         contentClassName={minWidth}
-        scrollContainerClassName="max-h-[calc(100dvh-14rem)] overflow-auto"
+        scrollContainerClassName="max-h-[70dvh] overflow-auto md:max-h-[calc(100dvh-14rem)]"
         stickyHeader
         isLoadingMore={isFetchingNextPage}
         loadMoreContent={<Spinner size="md" />}
@@ -123,5 +135,6 @@ export function gridState<T, E>(query: UseInfiniteQueryResult<InfiniteData<{item
     isFetchingNextPage: query.isFetchingNextPage,
     fetchNextPage: () => query.fetchNextPage(),
     isNextPageError: query.isFetchNextPageError,
+    isBusy: query.isPlaceholderData,
   };
 }

@@ -24,13 +24,13 @@ for (const {lang, dir} of LANGS) {
       await expect(screen(page, "endpoint-clients")).toBeVisible();
     });
 
-    test("an Endpoint row links to its profile, and the profile opens on its Options", async ({page, context, baseURL}) => {
+    test("an Endpoint row links to its profile, and the profile opens on its Filters", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(endpointsPath(lang));
       await expect(screen(page, "endpoints-list")).toBeVisible();
       await endpointRow(page, "Home router").getByRole("link", {name: "Home", exact: true}).click();
-      await expect(page).toHaveURL(new RegExp(`/profiles/${PROFILE.home}/options$`));
-      await expect(screen(page, "profile-options")).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(`/profiles/${PROFILE.home}/filters$`));
+      await expect(screen(page, "profile-filters")).toBeVisible();
     });
 
     test("an Endpoint made from the list opens its Resolvers dialog, and Help Me Configure goes on from it", async ({page, context, baseURL}) => {

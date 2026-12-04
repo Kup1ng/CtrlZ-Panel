@@ -2,6 +2,7 @@
 
 import {toast} from "@heroui/react";
 import {isJobFinished, isTerminalJobError, useActiveJob, type Job} from "@ctrlz/api-client/hooks/jobs.ts";
+import {useRouter} from "@ctrlz/i18n/navigation.ts";
 import {useTranslations} from "next-intl";
 import {useEffect} from "react";
 
@@ -10,12 +11,13 @@ import {useJobOutcome} from "../jobs/useJobOutcome.ts";
 import {closeJobDialog, resolveFollowedJob, stopFollowingJob, takeJobOutcome, useFollowedJob, type FollowedJobEntry} from "./followedJob.ts";
 import {markNewProfile} from "./newProfile.ts";
 import {useAnnounceFlagged} from "./profileCreated.ts";
+import {profileHref} from "./profileRoutes.ts";
 
 // Spec p2 9.2, 9.6 (T-134, T-136). The follower of the job that Import or Duplicate started. It is mounted by `ProfileDialogs` whenever the
 // store has a job, so the job is followed with the dialog open and after it is closed ("keep going in the background"), and it ends with
 // the job: when the job is done or failed AND the dialog is closed, the follower stops itself.
 //
-// What the end of the job does: the toast about destinations that act as Bypass (`flagged`), the mark "New" on the profile the job made
+// What the end of the job does: a toast that offers to open the new profile, the toast about destinations that act as Bypass (`flagged`), the mark "New" on the profile the job made
 // (`Job.profile_id`, an Import or a Duplicate only), and a toast when the job failed while the dialog was closed. The profile list and the
 // counters are read again by `useJob` (`invalidateAfterJob`), which runs for as long as this component is mounted.
 //
@@ -36,6 +38,7 @@ function Follower({entry, owner}: {entry: FollowedJobEntry; owner: number}) {
   const t = useTranslations("profiles");
   const j = useTranslations("jobs");
   const flagged = useAnnounceFlagged();
+  const router = useRouter();
 
   // The dialog is on screen only for the mount that opened it; a stale one is closed here, in the same commit it was found in.
   const shown = entry.open && entry.owner === owner;
@@ -61,7 +64,21 @@ function Follower({entry, owner}: {entry: FollowedJobEntry; owner: number}) {
     onDone: (done) => {
       if (!takeJobOutcome(done.id)) return;
       flagged(done.result?.flagged ?? 0);
-      if (done.profile_id && MAKES_A_PROFILE.includes(done.kind)) markNewProfile(done.profile_id);
+      if (done.profile_id && MAKES_A_PROFILE.includes(done.kind)) {
+        markNewProfile(done.profile_id);
+        // The person may be on another page by now, so the profile is offered, not opened (PR-07).
+        const id = done.profile_id;
+        const toastId = toast.success(t("dialogs.job.ready"), {
+          timeout: 10000,
+          actionProps: {
+            children: t("dialogs.job.open"),
+            onPress: () => {
+              toast.close(toastId);
+              router.push(profileHref(id, "filters"));
+            },
+          },
+        });
+      }
     },
     onFailed: (failed) => {
       if (!takeJobOutcome(failed.id)) return;

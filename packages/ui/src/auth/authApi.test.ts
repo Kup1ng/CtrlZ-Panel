@@ -1,7 +1,8 @@
 import {ApiError} from "@ctrlz/api-client/errors.ts";
 import {beforeEach, describe, expect, it, vi} from "vitest";
 
-const calls: {path: string; body?: Record<string, unknown>}[] = [];
+const calls: {path: string; body?: Record<string, unknown>; header?: unknown}[] = [];
+let postData: unknown = {};
 let getAnswer: () => Promise<{data: unknown}> = async () => ({data: {}});
 vi.mock("@ctrlz/api-client/client.ts", () => ({
   api: {
@@ -9,9 +10,9 @@ vi.mock("@ctrlz/api-client/client.ts", () => ({
       calls.push({path: route});
       return getAnswer();
     },
-    POST: async (route: string, init: {body: Record<string, unknown>}) => {
-      calls.push({path: route, body: init.body});
-      return {data: {}, response: {status: 204}};
+    POST: async (route: string, init: {body: Record<string, unknown>; params?: {header?: unknown}}) => {
+      calls.push({path: route, body: init.body, ...(init.params?.header ? {header: init.params.header} : {})});
+      return {data: postData, response: {status: 204}};
     },
   },
 }));
@@ -21,6 +22,7 @@ import {authApi} from "./authApi.ts";
 
 beforeEach(() => {
   calls.length = 0;
+  postData = {};
 });
 
 // wp8-r12-1, r12-3: the stall bound of useCompleteSignIn may call a session ended only on a 401 from /me. A 200 is
@@ -62,6 +64,18 @@ describe("authApi.reauth", () => {
   it("sends only the password when there is no code", async () => {
     await authApi.reauth({password: "p"});
     expect(calls[0]?.body).toEqual({password: "p"});
+  });
+
+  // AUTH 3.5a: with a target the same call makes a token for that one request, and the answer is the token.
+  it("names the request in `for` and returns the token the server made", async () => {
+    postData = {token: "T".repeat(43), expires_at: "2026-12-03T10:00:00Z"};
+    const token = await authApi.reauth({password: "p"}, undefined, {method: "POST", path: "/account/password"});
+    expect(calls[0]?.body).toEqual({password: "p", for: {method: "POST", path: "/account/password"}});
+    expect(token).toBe("T".repeat(43));
+  });
+
+  it("returns no token for a plain reauth", async () => {
+    expect(await authApi.reauth({password: "p"})).toBeUndefined();
   });
 });
 
@@ -109,5 +123,12 @@ describe("authApi sends typed codes as ASCII digits", () => {
   it("changePassword converts the authenticator code", async () => {
     await authApi.changePassword({new_password: "x", totp_code: "۱۲۳۴۵۶"});
     expect(calls[0]?.body).toEqual({new_password: "x", totp_code: "123456"});
+  });
+
+  it("changePassword sends the step-up token in its header, and no header without one", async () => {
+    await authApi.changePassword({new_password: "x"}, undefined, "T".repeat(43));
+    await authApi.changePassword({new_password: "x"});
+    expect(calls[0]?.header).toEqual({"X-Ctrlz-Step-Up": "T".repeat(43)});
+    expect(calls[1]?.header).toBeUndefined();
   });
 });

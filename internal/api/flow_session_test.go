@@ -104,9 +104,13 @@ func TestSessionsRefreshAndReauth(t *testing.T) {
 		stale.jar[session.CookieSession] = &oldCookie
 		stale.get("/me").want(401, "session_expired")
 		// The window is open now: a reauth route works, and ends with the window.
-		c.post("/account/totp/disable", nil).want(409, "totp_not_enabled") // a reauth route: the gate passes, the route answers
-		f.ck.add(11 * time.Minute)
-		c.post("/account/totp/disable", nil).want(403, "reauth_required")
+		c.probeWindow(A.Phone).want(422, "validation_failed") // a reauth route: the gate passes, the route answers
+		// D88: the window is two hours, fixed. A request inside it slides the idle limit, so the session is alive when the
+		// window ends, and the end is the window's and not the session's.
+		f.ck.add(session.ProofWindow - 30*time.Minute)
+		c.probeWindow(A.Phone).want(422, "validation_failed")
+		f.ck.add(31 * time.Minute)
+		c.probeWindow(A.Phone).want(403, "reauth_required")
 	})
 
 	t.Run("a user with a password cannot reauth by SMS", func(t *testing.T) {
@@ -203,7 +207,7 @@ func TestRefresh(t *testing.T) {
 		}
 		c.get("/me").want(200, "")
 		// A refresh never inherits a reauth window.
-		c.post("/account/totp/disable", nil).want(403, "reauth_required")
+		c.probeWindow(A.Phone).want(403, "reauth_required")
 
 		// A second tab holding the old cookie inside the 10 second grace gets 204
 		// with no cookies; after the grace the same cookie ends the family.
@@ -239,9 +243,12 @@ func TestPasswordChange(t *testing.T) {
 	keep.mustLogin(A.Phone, pwA)
 	c.loginPassword(A.Phone, pwA, true).want(200, "")
 
-	// A reauth window is needed first.
-	c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "reauth_required")
+	// A step-up token is needed first (D88, p1-auth 3.5a): the window does not serve this route.
+	c.noStepUp = true
+	c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
 	c.reauthPassword(pwA).want(204, "")
+	c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
+	c.noStepUp = false
 
 	t.Run("a weak password is refused with a reason", func(t *testing.T) {
 		r := c.post("/account/password", map[string]any{"new_password": "short"}).want(422, "password_weak")
@@ -348,4 +355,29 @@ func TestTheSessionListIsBoundedAndKeepsTheCallersOwn(t *testing.T) {
 	if got := bs.sessions(); len(got) != bBefore || current(got).ID == "" {
 		t.Errorf("tenant B lists %d sessions, want the %d it had", len(got), bBefore)
 	}
+}
+
+// TestALoginOpensTheReauthWindowAndARefreshClosesIt is D88 over HTTP: a user who has just signed in with the password
+// of an account that has no authenticator reaches a reauth route at once, and an SMS login of the same account (it has a
+// password) does not. A refresh still clears the window: the refresh cookie lives 30 days and is a different, weaker proof
+// than the session cookie, so whoever holds only it must not inherit a proof the owner gave (3.4 step 4).
+func TestALoginOpensTheReauthWindowAndARefreshClosesIt(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A := f.env.A
+
+	c := f.client()
+	c.keepLoginWindow = true
+	c.loginPassword(A.Phone, pwA, true).want(200, "")
+	// The gate passes and the route answers: no password was asked after the login.
+	c.probeWindow(A.Phone).want(422, "validation_failed")
+
+	// A browser restart leaves only the refresh cookie; the session it brings back has no window.
+	c.forget(session.CookieSession)
+	c.post("/auth/refresh", nil).want(204, "")
+	c.probeWindow(A.Phone).want(403, "reauth_required")
+
+	// The default client closes the window of a login, so the other flows keep walking the 403.
+	d := f.client()
+	d.mustLogin(A.Phone, pwA)
+	d.probeWindow(A.Phone).want(403, "reauth_required")
 }

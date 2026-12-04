@@ -11,6 +11,7 @@ import {useMemo, useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {UrlModal} from "../../dialog/UrlModal.tsx";
+import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
 import {EditorActions} from "../../forms/EditorActions.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
@@ -48,14 +49,15 @@ export function PairFormDialog({
 }) {
   const t = useTranslations("nodes");
   const open = mode === "create" || pair !== undefined;
+  const [dirty, setDirty] = useState(false);
   return (
-    <UrlModal dialog={{isOpen, close: onClose}} isOpen={isOpen && open} title={mode === "create" ? t("pair.form.createTitle") : t("pair.form.editTitle")} className="sm:max-w-[520px]">
-      {isOpen && open ? <Form key={pair?.id ?? "new"} mode={mode} pair={pair} nodes={nodes} pairs={pairs} pairsReady={pairsReady} onClose={onClose} /> : null}
+    <UrlModal dialog={{isOpen, close: onClose}} isOpen={isOpen && open} isDirty={dirty} title={mode === "create" ? t("pair.form.createTitle") : t("pair.form.editTitle")} className="sm:max-w-[520px]">
+      {isOpen && open ? <Form key={pair?.id ?? "new"} mode={mode} pair={pair} nodes={nodes} pairs={pairs} pairsReady={pairsReady} onClose={onClose} onDirty={setDirty} /> : null}
     </UrlModal>
   );
 }
 
-function Form({mode, pair, nodes, pairs, pairsReady, onClose}: {mode: "create" | "edit"; pair: PairView | undefined; nodes: readonly NodeView[]; pairs: readonly PairView[]; pairsReady: boolean; onClose: () => void}) {
+function Form({mode, pair, nodes, pairs, pairsReady, onClose, onDirty}: {mode: "create" | "edit"; pair: PairView | undefined; nodes: readonly NodeView[]; pairs: readonly PairView[]; pairsReady: boolean; onClose: () => void; onDirty: (dirty: boolean) => void}) {
   const t = useTranslations("nodes");
   const list = useNameList();
   const create = useCreatePair();
@@ -66,7 +68,11 @@ function Form({mode, pair, nodes, pairs, pairsReady, onClose}: {mode: "create" |
   const [primaryId, setPrimaryId] = useState<string | null>(pair?.primary_node_id ?? null);
   const [fallbackId, setFallbackId] = useState<string | null>(pair?.fallback_node_id ?? null);
   const [makeGlobal, setMakeGlobal] = useState(false);
+  // What the form opened with, kept as it was: a refetch that changes the live pair under an open dialog is not typed work (AD-r1-5).
+  const [opened] = useState(() => ({primary: pair?.primary_node_id ?? null, fallback: pair?.fallback_node_id ?? null}));
   const busy = useRef(false);
+  // A choice that differs from what the form opened with (a new pair starts empty) is work the backdrop and Escape must ask about.
+  useReportDirty(primaryId !== opened.primary || fallbackId !== opened.fallback || makeGlobal, onDirty);
 
   const hasGlobal = pairs.some((p) => p.is_global);
   // With no global pair yet the first pair has to be the global one (`global_pair_required`), so the box is ticked and cannot be cleared.

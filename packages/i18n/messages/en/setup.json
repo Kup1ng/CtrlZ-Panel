@@ -93,6 +93,7 @@
   },
   "wizard": {
     "title": "Setup guide",
+    "guideFailed": "The guide for this device did not load.",
     "loading": "Loading the steps",
     "steps": "Steps",
     "goto": "Go to step {n} of {total}",

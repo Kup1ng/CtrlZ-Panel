@@ -104,6 +104,19 @@ for (const {lang, dir} of LANGS) {
     });
 
     test.describe("reauth", () => {
+      // FE 12.1: one muted line says until when the confirmation of the account stays open, from `Me.security.reauth_until`.
+      test("Confirmed until: the line shows while the window is open and is absent otherwise", async ({page, context, baseURL}) => {
+        const line = (p: Page) => p.locator('[data-row-id="details"]').getByText(lang === "fa" ? /تایید شما تا .+ معتبر است/ : /Confirmed until /);
+        await open(context, baseURL, {me: {security: {reauth_until: new Date(Date.now() + 3_600_000).toISOString()}}});
+        await gotoAccount(page, lang);
+        await expect(line(page)).toBeVisible();
+
+        const closed = await context.newPage();
+        await open(context, baseURL);
+        await gotoAccount(closed, lang);
+        await expect(line(closed)).toHaveCount(0);
+      });
+
       test("password only: the password goes to /auth/reauth and nothing else", async ({page, context, baseURL}) => {
         const mock = await open(context, baseURL);
         await gotoAccount(page, lang);
@@ -140,7 +153,11 @@ for (const {lang, dir} of LANGS) {
         await row(page, "password").locator('input[name="recovery_code"]').fill("abcd-efgh-jkmn-pqrs");
         await row(page, "password").getByRole("button", {name: A("reauth.submit")}).click();
         await expect(row(page, "password").locator('input[name="new_password"]')).toBeVisible();
-        expect(bodies(mock, "POST", "/auth/reauth").at(-1)).toEqual({password: "Correct-Horse-9", recovery_code: "ABCDEFGHJKMNPQRS"});
+        expect(bodies(mock, "POST", "/auth/reauth").at(-1)).toEqual({
+          password: "Correct-Horse-9",
+          recovery_code: "ABCDEFGHJKMNPQRS",
+          for: {method: "POST", path: "/account/password"},
+        });
       });
 
       test("authenticator only: no password field, the code alone", async ({page, context, baseURL}) => {
@@ -441,14 +458,15 @@ for (const {lang, dir} of LANGS) {
       test("a window that ended while the person typed opens the reauth dialog, and the save is repeated once", async ({page, context, baseURL}) => {
         let calls = 0;
         const mock = await open(context, baseURL, {
-          handlers: {"POST /account/password": () => (++calls === 1 ? err(403, "reauth_required") : {status: 204})},
+          handlers: {"POST /account/password": () => (++calls === 1 ? err(403, "step_up_required") : {status: 204})},
         });
         await gotoAccount(page, lang);
         await open_(page);
         await row(page, "password").locator('input[name="new_password"]').fill(STRONG_PASSWORD);
         await row(page, "password").getByRole("button", {name: A("password.save")}).click();
         const dialog = page.getByRole("dialog");
-        await expect(dialog.getByRole("heading", {name: A("reauth.title")})).toBeVisible();
+        // A change of the password asks again every time (AUTH 3.5a), so the dialog is the step-up one.
+        await expect(dialog.getByRole("heading", {name: A("reauth.eachTime")})).toBeVisible();
         await dialog.locator('input[name="password"]').fill("Correct-Horse-9");
         await dialog.getByRole("button", {name: A("reauth.confirm")}).click();
         await expect(page.getByText(A("password.done"))).toBeVisible();
@@ -457,13 +475,13 @@ for (const {lang, dir} of LANGS) {
       });
 
       test("giving up on the reauth dialog leaves the row with the reason", async ({page, context, baseURL}) => {
-        const mock = await open(context, baseURL, {handlers: {"POST /account/password": err(403, "reauth_required")}});
+        const mock = await open(context, baseURL, {handlers: {"POST /account/password": err(403, "step_up_required")}});
         await gotoAccount(page, lang);
         await open_(page);
         await row(page, "password").locator('input[name="new_password"]').fill(STRONG_PASSWORD);
         await row(page, "password").getByRole("button", {name: A("password.save")}).click();
         await page.getByRole("dialog").getByRole("button", {name: lang === "fa" ? "انصراف" : "Cancel"}).click();
-        await expect(row(page, "password").getByText(errorText(lang, "reauth_required"))).toBeVisible();
+        await expect(row(page, "password").getByText(errorText(lang, "step_up_required"))).toBeVisible();
         expect(mock.count("POST /account/password")).toBe(1);
       });
     });
@@ -1953,7 +1971,7 @@ for (const {lang, dir} of LANGS) {
           handlers: {
             "GET /account/passkeys": () => ({body: {passkeys: list}}),
             "DELETE /account/passkeys/{id}": () => {
-              if (++tries === 1) return err(403, "reauth_required");
+              if (++tries === 1) return err(403, "step_up_required");
               list = [];
               return {status: 204};
             },
@@ -1965,7 +1983,8 @@ for (const {lang, dir} of LANGS) {
         await expect(confirm.getByText(A("passkeys.deleteEnforce"))).toBeVisible();
         expect(mock.count(`DELETE /account/passkeys/${PK_A}`)).toBe(0);
         await confirm.getByRole("button", {name: A("passkeys.deleteConfirm")}).click();
-        const reauth = page.getByRole("dialog", {name: A("reauth.title")});
+        // A passkey delete asks every time (AUTH 3.5a): the step-up dialog, then the delete once more.
+        const reauth = page.getByRole("dialog", {name: A("reauth.eachTime")});
         await reauth.locator('input[name="password"]').fill("Correct-Horse-9");
         await reauth.getByRole("button", {name: A("reauth.confirm")}).click();
         await expect(row(page, `passkey-${PK_A}`)).toHaveCount(0);

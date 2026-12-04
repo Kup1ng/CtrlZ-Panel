@@ -58,7 +58,10 @@
     "emptyTitle": "No rules yet",
     "emptyText": "Add a domain to block it, let it through, or redirect it.",
     "emptyFolderText": "This folder has no rules. Add one, or upload a file of rules.",
-    "noMatch": "No rule matches this search."
+    "noMatch": "No rule matches this search.",
+    "moreAria": "More about the rules of profile {name}",
+    "menuUpload": "Upload folder",
+    "menuExport": "Export rules"
   },
   "folder": {
     "title": "Folder",
@@ -396,7 +399,9 @@
     "submitAdd": "{count, plural, =0 {Add} one {Add # rule} other {Add # rules}}",
     "destinationTitle": "Destination of the Redirect",
     "destinationDone": "Use this destination",
-    "fixTags": "Fix the marked names and try again."
+    "fixTags": "Fix the marked names and try again.",
+    "tagInvalid": "This is not a valid domain name.",
+    "tagIp": "An IP address is not a domain. Rules are written for names."
   },
   "filters": {
     "statusLabel": "Filter rules by status",
@@ -447,7 +452,11 @@
       "asn": "Answer from network {number}",
       "asnNot": "Answer not from network {number}",
       "removed": "The rule"
-    }
+    },
+    "more": "More actions for {pattern}",
+    "menuCopy": "Copy",
+    "menuMove": "Move",
+    "menuDelete": "Delete"
   },
   "folderPage": {
     "back": "Back to rules",
@@ -567,7 +576,11 @@
     "newOnlyText": "Rules that are already there stay as they are.",
     "upsert": "Add and update",
     "upsertText": "Rules that are already there take the file's values.",
-    "problems": "Places in the file that were refused"
+    "problems": "Places in the file that were refused",
+    "titleNew": "Upload folder",
+    "folderName": "Folder name",
+    "folderNameHint": "Made from the file. Up to {max, number} characters.",
+    "chooseNew": "Choose the file the new folder is made from"
   },
   "certGuide": {
     "title": "Install the block page certificate",

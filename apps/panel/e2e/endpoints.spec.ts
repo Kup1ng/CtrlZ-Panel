@@ -60,7 +60,7 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByText(text("list.emptyFiltered"))).toBeVisible();
     });
 
-    test("T-217, T-232: a row has the type, the name, the profile, Clients, IPs, statistics, Edit and Resolvers, and the last query", async ({page, context, baseURL}) => {
+    test("T-217, T-232: a row has the type, the name, the profile, Clients, IPs, Edit and Resolvers, and the last query", async ({page, context, baseURL}) => {
       await openList(context, baseURL);
       await page.goto(endpointsPath(lang));
       const row = endpointRow(page, "Home router");
@@ -69,7 +69,8 @@ for (const {lang, dir} of LANGS) {
       await expect(row.getByRole("link", {name: "Home", exact: true})).toHaveAttribute("href", new RegExp(`/profiles/${PROFILE.home}/`));
       await expect(row.getByRole("link", {name: new RegExp(text("list.row.clients"))})).toHaveAttribute("href", new RegExp(`/endpoints/${ENDPOINT.home}/clients$`));
       await expect(row.getByRole("link", {name: new RegExp(text("list.row.ips"))})).toHaveAttribute("href", new RegExp(`/endpoints/${ENDPOINT.home}/ips$`));
-      await expect(row.getByRole("link", {name: text("list.row.statistics", {name: "Home router"})})).toBeVisible();
+      // The statistics link is offered only once the page is real (analyticsPages.ts).
+      await expect(row.getByRole("link", {name: text("list.row.statistics", {name: "Home router"})})).toHaveCount(0);
       await expect(row.getByRole("button", {name: text("list.row.editAria", {name: "Home router"})})).toBeVisible();
       await expect(row.getByRole("button", {name: text("frame.resolversAria", {name: "Home router"})})).toBeVisible();
       // T-232: Last query is on the row, in words.
@@ -368,7 +369,7 @@ for (const {lang, dir} of LANGS) {
       const row = endpointRow(page, "Home router");
       await row.getByRole("link", {name: "Home router", exact: true}).focus();
       const seen: string[] = [];
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < 6; i++) {
         seen.push(await page.evaluate(() => (document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "").trim()));
         await page.keyboard.press("Tab");
       }
@@ -376,9 +377,8 @@ for (const {lang, dir} of LANGS) {
       expect(seen[1]).toBe("Home");
       expect(seen[2]).toContain(text("list.row.clients"));
       expect(seen[3]).toContain(text("list.row.ips"));
-      expect(seen[4]).toBe(text("list.row.statistics", {name: "Home router"}));
-      expect(seen[5]).toBe(text("list.row.editAria", {name: "Home router"}));
-      expect(seen[6]).toBe(text("frame.resolversAria", {name: "Home router"}));
+      expect(seen[4]).toBe(text("list.row.editAria", {name: "Home router"}));
+      expect(seen[5]).toBe(text("frame.resolversAria", {name: "Home router"}));
     });
   });
 }

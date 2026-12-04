@@ -209,7 +209,7 @@
     },
     "status": {
       "title": "Status",
-      "body": "You see the state of the service and the DNS nodes here."
+      "body": "You see here whether the panel is answering."
     },
     "topic": {
       "filter": "Filter",
@@ -232,27 +232,31 @@
     "progress": "{done} of {total} steps done",
     "dismiss": "Hide",
     "done": "Done",
-    "start": "Start",
     "steps": {
       "createProfile": {
         "title": "Create a profile",
-        "text": "Make a profile to hold your filters."
+        "text": "Make a profile to hold your filters.",
+        "action": "Create"
       },
       "enableFilter": {
         "title": "Turn on a filter",
-        "text": "Enable at least one filter in your profile."
+        "text": "Enable at least one filter in your profile.",
+        "action": "Open filters"
       },
       "addEndpoint": {
         "title": "Add an endpoint",
-        "text": "Create an endpoint and attach the profile to it."
+        "text": "Create an endpoint and attach the profile to it.",
+        "action": "Add"
       },
       "configureEndpoint": {
         "title": "Set up the endpoint",
-        "text": "Enter the DNS address on your device."
+        "text": "Enter the DNS address on your device.",
+        "action": "Open endpoints"
       },
       "tutorial": {
         "title": "See the guide",
-        "text": "Read the setup steps for each operating system."
+        "text": "Read the setup steps for each operating system.",
+        "action": "Read the guide"
       }
     },
     "confirm": {
@@ -269,7 +273,8 @@
   "profileSwitcher": {
     "label": "Profile",
     "none": "Choose a profile",
-    "search": "Search profiles…"
+    "search": "Search profiles…",
+    "current": "Profile: {name}"
   },
   "feedback": {
     "counter": "{count} of {max}",

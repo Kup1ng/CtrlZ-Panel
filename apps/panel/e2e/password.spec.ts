@@ -194,28 +194,31 @@ for (const {lang, dir} of LANGS) {
     });
 
     // wp8-r1-3, r1-12: a restricted session that an SMS code or a passkey opened, or whose one-time password has
-    // run out, is refused with reauth_required. The page asks for the current password in place and repeats once.
+    // run out, is refused with step_up_required (AUTH 3.5a). The page asks for the current password in place, makes a token for
+    // this one change (`for`, answered 201) and sends the new password with it.
     const ONE_TIME = "OneTime-pass-1";
+    const FOR = {method: "POST", path: "/account/password"};
+    const TOKEN = {token: "T".repeat(43), expires_at: "2030-01-01T00:00:00Z"};
     function reauthHandlers(extra: {reauth?: () => ReturnType<typeof err> | {status: number}} = {}) {
       const state = {fresh: false};
       return {
         state,
         handlers: {
           "POST /account/password": (_c: unknown, s: {me: ReturnType<typeof restricted>}) => {
-            if (!state.fresh) return err(403, "reauth_required");
+            if (!state.fresh) return err(403, "step_up_required");
             s.me = {...s.me, user: {...s.me.user, must_reset: false}};
             return {status: 204};
           },
           "POST /auth/reauth": () => {
-            const answer = extra.reauth?.() ?? {status: 204};
-            if (answer.status === 204) state.fresh = true;
+            const answer = extra.reauth?.() ?? {status: 201, body: TOKEN};
+            if (answer.status === 201) state.fresh = true;
             return answer;
           },
         },
       };
     }
 
-    test("reauth_required: the current password is asked for here, then the change is sent again, once", async ({page, context, baseURL}) => {
+    test("step_up_required: the current password is asked for here, then the change is sent again, once", async ({page, context, baseURL}) => {
       const {handlers} = reauthHandlers();
       const mock = await restrictedSession(page, context, baseURL, false, handlers);
       await gotoForm(page, `/${lang}/change-password`);
@@ -230,11 +233,11 @@ for (const {lang, dir} of LANGS) {
       await field(page, "reauth_password").fill(ONE_TIME);
       await submit(page).click();
       await page.waitForURL(`**/${lang}/profiles`);
-      expect(lastBody(mock, "POST", "/auth/reauth")).toEqual({password: ONE_TIME});
+      expect(lastBody(mock, "POST", "/auth/reauth")).toEqual({password: ONE_TIME, for: FOR});
       expect(callsTo(mock, "POST", "/account/password").map((c) => c.body)).toEqual([{new_password: STRONG}, {new_password: STRONG}]);
     });
 
-    test("reauth_required with an authenticator: the code is used for the reauth, and the change then needs none", async ({page, context, baseURL}) => {
+    test("step_up_required with an authenticator: the code is used for the reauth, and the change then needs none", async ({page, context, baseURL}) => {
       const {handlers} = reauthHandlers();
       const mock = await restrictedSession(page, context, baseURL, true, handlers);
       await gotoForm(page, `/${lang}/change-password`);
@@ -245,14 +248,14 @@ for (const {lang, dir} of LANGS) {
       await field(page, "reauth_password").fill(ONE_TIME);
       await submit(page).click();
       await page.waitForURL(`**/${lang}/profiles`);
-      expect(lastBody(mock, "POST", "/auth/reauth")).toEqual({password: ONE_TIME, totp_code: "123456"});
+      expect(lastBody(mock, "POST", "/auth/reauth")).toEqual({password: ONE_TIME, totp_code: "123456", for: FOR});
       expect(callsTo(mock, "POST", "/account/password").map((c) => c.body)).toEqual([
         {new_password: STRONG, totp_code: "123456"},
         {new_password: STRONG},
       ]);
     });
 
-    test("reauth_required: a wrong current password is under its field, clears it, and the change is not sent", async ({page, context, baseURL}) => {
+    test("step_up_required: a wrong current password is under its field, clears it, and the change is not sent", async ({page, context, baseURL}) => {
       const {handlers} = reauthHandlers({reauth: () => err(401, "invalid_credentials")});
       const mock = await restrictedSession(page, context, baseURL, false, handlers);
       await gotoForm(page, `/${lang}/change-password`);
@@ -267,7 +270,7 @@ for (const {lang, dir} of LANGS) {
       expect(callsTo(mock, "POST", "/account/password")).toHaveLength(1);
     });
 
-    test("reauth_required: a weak new password after the reauth does not ask for the current one again", async ({page, context, baseURL}) => {
+    test("step_up_required: a weak new password after the reauth does not ask for the current one again", async ({page, context, baseURL}) => {
       const {state, handlers} = reauthHandlers();
       let weak = true;
       const change = handlers["POST /account/password"];
@@ -294,8 +297,8 @@ for (const {lang, dir} of LANGS) {
     });
 
     // wp8-r2-5, r2-8: the ten minutes of the window run out while the visitor retries weak passwords. The next
-    // change is refused with reauth_required again, and the field of the current password has to come back.
-    test("reauth_required after a reauth (the window lapsed): the current password is asked for again, with the focus", async ({page, context, baseURL}) => {
+    // change is refused with step_up_required again, and the field of the current password has to come back.
+    test("step_up_required after a reauth (the token ran out): the current password is asked for again, with the focus", async ({page, context, baseURL}) => {
       const {state, handlers} = reauthHandlers();
       let weak = true;
       const change = handlers["POST /account/password"];
@@ -330,7 +333,7 @@ for (const {lang, dir} of LANGS) {
       expect(callsTo(mock, "POST", "/auth/reauth")).toHaveLength(2);
     });
 
-    test("reauth_required after a reauth, with an authenticator: the code field comes back empty with the current password", async ({page, context, baseURL}) => {
+    test("step_up_required after a reauth, with an authenticator: the code field comes back empty with the current password", async ({page, context, baseURL}) => {
       const {state, handlers} = reauthHandlers();
       let weak = true;
       const change = handlers["POST /account/password"];

@@ -2,12 +2,14 @@
 
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import type {Me} from "@ctrlz/api-client/session.ts";
+import type {StepUpTarget} from "@ctrlz/api-client/stepUp.ts";
 import {isWebAuthnCancel, isWebAuthnSupported} from "@ctrlz/api-client/webauthn.ts";
 import {Button} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useEffect, useRef, useState} from "react";
 
 import {Tech} from "../data/Tech.tsx";
+import {useReportDirty} from "../dialog/useReportDirty.ts";
 import {AuthForm} from "../forms/AuthForm.tsx";
 import {EditorActions} from "../forms/EditorActions.tsx";
 import {FormError, OfflineNotice} from "../forms/FormError.tsx";
@@ -35,6 +37,10 @@ import {useAuthConfig} from "./useAuthConfig.ts";
 // The window itself is the server's. This component keeps nothing of it: `onDone` says the call went
 // through, and a later `reauth_required` asks again.
 //
+// With `stepUpFor` (AUTH 3.5a, D88) the same fields make a token for that one request instead of opening the window: the answer is
+// 201, nothing about the window moves, and the token waits in memory for the one repeat of the call that was refused. The panel does not
+// know the difference beyond what it sends.
+//
 // SMS never stands in for a password or an authenticator: that rule is the server's, and the code fields
 // exist here only for an account with neither. This panel is the panel app's (the admin has its own fresh
 // TOTP, spec 11.3), so its words are in the `account` namespace.
@@ -46,9 +52,13 @@ export type ReauthPanelProps = {
   onCancel?: () => void;
   /** The text of the main button once there is something to send. */
   submitLabel?: string;
+  /** Make a token for this request (AUTH 3.5a) instead of opening the window. */
+  stepUpFor?: StepUpTarget;
+  /** A dialog that holds the panel asks before Escape, the backdrop or the close button drop what was typed. */
+  onDirty?: (dirty: boolean) => void;
 };
 
-export function ReauthPanel({me, onDone, onCancel, submitLabel}: ReauthPanelProps) {
+export function ReauthPanel({me, onDone, onCancel, submitLabel, stepUpFor, onDirty}: ReauthPanelProps) {
   const t = useTranslations("account");
   const a = useTranslations("auth");
   const kind = reauthKind(me);
@@ -66,6 +76,8 @@ export function ReauthPanel({me, onDone, onCancel, submitLabel}: ReauthPanelProp
   const [otp, setOtp] = useState<{challengeId: string; readyAt: number} | null>(null);
   const [otpCode, setOtpCode] = useState("");
   const [pending, setPending] = useState(false);
+  // The password is the one typed thing worth a question: a code is a few seconds old and a new one is a tap away.
+  useReportDirty(password !== "", onDirty);
   const busy = useRef(false);
   const done = useRef(false);
   const ceremony = useRef<AbortController | null>(null);
@@ -142,7 +154,7 @@ export function ReauthPanel({me, onDone, onCancel, submitLabel}: ReauthPanelProp
 
     await run(
       async () => {
-        await reauthApi.prove(proof);
+        await reauthApi.prove(proof, undefined, stepUpFor);
         finish();
       },
       (error) => {
@@ -174,7 +186,7 @@ export function ReauthPanel({me, onDone, onCancel, submitLabel}: ReauthPanelProp
     ceremony.current = controller;
     await run(
       async () => {
-        await reauthApi.passkey(controller.signal);
+        await reauthApi.passkey(controller.signal, stepUpFor);
         finish();
       },
       (error) => {
@@ -193,7 +205,9 @@ export function ReauthPanel({me, onDone, onCancel, submitLabel}: ReauthPanelProp
       <p className="text-muted text-sm">
         {sendStage
           ? t.rich("reauth.textOtp", {phone: me.user.phone_masked, tech: (chunks) => <Tech>{chunks}</Tech>})
-          : t("reauth.text")}
+          : stepUpFor
+            ? t("reauth.eachText")
+            : t("reauth.text")}
       </p>
       {askPassword ? (
         <PasswordField

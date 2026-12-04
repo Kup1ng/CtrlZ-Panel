@@ -1,55 +1,70 @@
 "use client";
 
-import {AUDIT_ACTION_RE, useAudit, type AuditRow} from "@ctrlz/api-client/admin/hooks/audit.ts";
+import {useAudit, type AuditRow} from "@ctrlz/api-client/admin/hooks/audit.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Description, FieldError, Input, Label, TextField} from "@heroui/react";
+import {Button, Chip} from "@heroui/react";
 import type {DataGridColumn} from "@heroui-pro/react";
 import {Tech} from "../../data/Tech.tsx";
-import {stripInvisible} from "../../forms/invisible.ts";
 import {PageHeader} from "../../shell/PageHeader.tsx";
 import {useTranslations} from "next-intl";
-import {useEffect, useMemo, useState} from "react";
+import {useMemo, useState} from "react";
 
+import {FieldSelect, type FieldOption} from "../shared/FieldSelect.tsx";
 import {gridState, PagedGrid} from "../shared/PagedGrid.tsx";
+import {actionMessageKey, AUDIT_ACTIONS, AUDIT_PARAM_KEYS, paramParts} from "./auditView.ts";
 
-// Spec 13.5, T-352. The admin audit log, newest first, read only, loaded by `next_cursor`, with a filter by an exact
-// action name. Dates go through `useAppFormat` (Jalali in Persian). Params are shown as a compact `<Tech>` block of
-// `name=value` text: React escapes it, nothing here is ever HTML, and a value is cut at a bound so one long row cannot
-// push the grid wide.
+// Spec 13.5, T-352. The admin audit log, newest first, read only, loaded by `next_cursor`, with a filter by action. The filter offers the
+// actions the server writes (auditView.ts), each with its words; the name stays under the words, in `<Tech>`, because that is what the CLI
+// and the API call it. A row's params are small labelled values, and a name this page has no words for is shown as it came. Dates go through
+// `useAppFormat` (Jalali in Persian). Everything here is text that React escapes, never HTML.
 
-const FILTER_DELAY_MS = 400;
-const PARAMS_MAX_CHARS = 300;
-
-/** `a=1 b=x,y`: scalars and short lists, as `RowParams` bounds them. */
-export function paramsText(params: AuditRow["params"]): string {
-  const text = Object.entries(params as Record<string, unknown>)
-    .map(([name, value]) => `${name}=${Array.isArray(value) ? value.join(",") : String(value)}`)
-    .join(" ");
-  return text.length > PARAMS_MAX_CHARS ? `${text.slice(0, PARAMS_MAX_CHARS)}…` : text;
-}
+const ALL = "__all";
 
 export function AuditPage() {
   const t = useTranslations("admin");
+  const c = useTranslations("common");
   const format = useAppFormat();
-  const [typed, setTyped] = useState("");
   const [action, setAction] = useState("");
 
-  // The filter is an exact name. Anything that is not one is not sent (the API would answer 400), and the field says so.
-  const trimmed = typed.trim();
-  const valid = trimmed === "" || AUDIT_ACTION_RE.test(trimmed);
-  useEffect(() => {
-    if (!valid) return;
-    const timer = setTimeout(() => setAction(trimmed), FILTER_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [trimmed, valid]);
-
   const audit = useAudit(action);
-  // While the typed text is not a name, `action` still holds the last valid one, and its rows must not stand for what the box holds: the
-  // grid shows the empty state that says why, as Users does for "not a number" (wp10-r7-4).
-  const grid = valid ? gridState(audit) : {...gridState(audit), rows: [], isPending: false, error: null, hasNextPage: false, isNextPageError: false};
+  const grid = gridState(audit);
+
+  const options = useMemo<FieldOption[]>(() => {
+    const word = (name: string) => t(actionMessageKey(name) as never);
+    return [
+      {id: ALL, textValue: t("audit.filter.all"), label: t("audit.filter.all")},
+      ...AUDIT_ACTIONS.map((name) => ({
+        id: name,
+        textValue: `${word(name)} ${name}`,
+        label: (
+          <span className="flex min-w-0 flex-col">
+            <span>{word(name)}</span>
+            <Tech className="text-muted text-xs">{name}</Tech>
+          </span>
+        ),
+      })),
+    ];
+  }, [t]);
 
   const columns = useMemo<DataGridColumn<AuditRow>[]>(
     () => [
+      {
+        id: "action",
+        isRowHeader: true,
+        header: t("audit.columns.action"),
+        minWidth: 220,
+        cell: (r) => {
+          const key = actionMessageKey(r.action);
+          return key ? (
+            <span className="flex min-w-0 flex-col" data-testid="audit-action">
+              <span className="text-sm">{t(key as never)}</span>
+              <Tech className="text-muted text-xs">{r.action}</Tech>
+            </span>
+          ) : (
+            <Tech className="text-sm">{r.action}</Tech>
+          );
+        },
+      },
       {id: "at", header: t("audit.columns.at"), minWidth: 170, cell: (r) => <span className="text-muted text-sm">{format.dateTime(r.at)}</span>},
       {
         id: "admin",
@@ -67,37 +82,50 @@ export function AuditPage() {
             <span className="text-muted">—</span>
           ),
       },
-      {id: "action", isRowHeader: true, header: t("audit.columns.action"), minWidth: 190, cell: (r) => <Tech className="text-sm">{r.action}</Tech>},
       {id: "target", header: t("audit.columns.target"), minWidth: 150, cell: (r) => (r.target ? <Tech className="text-sm [overflow-wrap:anywhere]">{r.target}</Tech> : <span className="text-muted">—</span>)},
       {
         id: "params",
         header: t("audit.columns.params"),
-        minWidth: 280,
-        cell: (r) => <Tech className="text-muted block max-w-md text-xs leading-5 [overflow-wrap:anywhere]">{paramsText(r.params) || "—"}</Tech>,
+        minWidth: 300,
+        cell: (r) => {
+          const {parts, hidden} = paramParts(r.params);
+          if (parts.length === 0) return <span className="text-muted">—</span>;
+          return (
+            <ul className="flex max-w-md flex-wrap gap-1" data-testid="audit-params">
+              {parts.map((p) => (
+                <li key={p.key}>
+                  <Chip size="sm" variant="soft" className="max-w-full">
+                    <Chip.Label className="[overflow-wrap:anywhere]">
+                      <span className="text-muted">{AUDIT_PARAM_KEYS.has(p.key) ? t(`audit.params.${p.key}` as never) : <Tech>{p.key}</Tech>}: </span>
+                      {typeof p.value === "boolean" ? c(p.value ? "yes" : "no") : typeof p.value === "number" ? format.number(p.value, {useGrouping: false}) : <Tech>{p.value}</Tech>}
+                    </Chip.Label>
+                  </Chip>
+                </li>
+              ))}
+              {hidden > 0 ? (
+                <li className="text-muted self-center text-xs">{t("audit.moreParams", {count: format.number(hidden)})}</li>
+              ) : null}
+            </ul>
+          );
+        },
       },
       {id: "ip", header: t("audit.columns.ip"), minWidth: 130, cell: (r) => (r.ip ? <Tech className="text-sm">{r.ip}</Tech> : <span className="text-muted">—</span>)},
     ],
-    [t, format],
+    [t, c, format],
   );
 
   return (
     <>
       <PageHeader icon="audit" title={t("pages.audit.title")} subtitle={t("pages.audit.subtitle")} />
       <div className="mb-4 max-w-sm">
-        <TextField
+        <FieldSelect
           name="action"
-          variant="secondary"
-          fullWidth
-          autoComplete="off"
-          isInvalid={!valid}
-          value={typed}
-          onChange={(value) => setTyped(stripInvisible(value).slice(0, 64))}
-        >
-          <Label>{t("audit.filter.label")}</Label>
-          <Input dir="ltr" className="text-start" spellCheck={false} autoCapitalize="none" />
-          <Description>{t("audit.filter.hint")}</Description>
-          <FieldError>{t("audit.filter.invalid")}</FieldError>
-        </TextField>
+          label={t("audit.filter.label")}
+          description={t("audit.filter.hint")}
+          options={options}
+          value={action === "" ? ALL : action}
+          onChange={(value) => setAction(value === ALL ? "" : value)}
+        />
       </div>
       <PagedGrid
         {...grid}
@@ -106,11 +134,18 @@ export function AuditPage() {
         getRowId={(r) => String(r.id)}
         minWidth="min-w-[62rem]"
         empty={
-          !valid
-            ? {icon: "search", title: t("audit.empty.filterTitle"), description: t("audit.filter.invalid")}
-            : action === ""
-              ? {icon: "audit", title: t("audit.empty.title"), description: t("audit.empty.text")}
-              : {icon: "search", title: t("audit.empty.filterTitle"), description: t("audit.empty.filterText")}
+          action === ""
+            ? {icon: "audit", title: t("audit.empty.title"), description: t("audit.empty.text")}
+            : {
+                icon: "search",
+                title: t("audit.empty.filterTitle"),
+                description: t("audit.empty.filterText"),
+                action: (
+                  <Button variant="secondary" onPress={() => setAction("")}>
+                    {t("audit.empty.showAll")}
+                  </Button>
+                ),
+              }
         }
       />
     </>

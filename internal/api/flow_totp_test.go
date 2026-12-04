@@ -253,7 +253,9 @@ func TestTOTP(t *testing.T) {
 		cl.mfaLoginComplete(A.Phone, pwA, codeAt(seed, time.Now()))
 		other := f.client()
 		other.mustLoginTOTP(A.Phone, pwA, seed, f)
-		cl.post("/account/totp/disable", nil).want(403, "reauth_required")
+		cl.noStepUp = true
+		cl.post("/account/totp/disable", nil).want(403, "step_up_required")
+		cl.noStepUp = false
 		cl.reauthTOTP(pwA, seed)
 		var out struct {
 			Ended int `json:"ended_sessions"`

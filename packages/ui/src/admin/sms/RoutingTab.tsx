@@ -1,7 +1,7 @@
 "use client";
 
 import {gatewaysQueryOptions, useGateways, useSaveRouting, type SmsGatewayRow, type SmsProvider} from "@ctrlz/api-client/admin/hooks/sms.ts";
-import {Button, Card, Skeleton, toast} from "@heroui/react";
+import {Button, Card, toast} from "@heroui/react";
 import {Tech} from "../../data/Tech.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {isHandledError} from "../../feedback/handleApiError.ts";
@@ -19,6 +19,7 @@ import {useServerForm} from "../shared/useServerDraft.ts";
 import {providerLabel} from "./providers.ts";
 import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // Spec 13.3, the Routing tab: which gateway sends first and which one takes over when it fails. Only a gateway with
 // credentials can be chosen (the API refuses one without, and the same one twice), so the lists hold those and the
@@ -27,7 +28,7 @@ import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 export function RoutingTab() {
   const t = useTranslations("admin");
   const gateways = useGateways();
-  if (gateways.isPending) return <Skeleton className="h-40 w-full rounded-(--radius-box)" />;
+  if (gateways.isPending) return <BlockSkeleton height="h-40" />;
   if (!gateways.data) return <SectionError error={gateways.error} onRetry={keepRetry(() => gateways.refetch())} />;
   return (
     <Card className="max-w-xl gap-4 p-6" data-testid="sms-routing">
@@ -153,7 +154,7 @@ function RoutingForm({gateways}: {gateways: SmsGatewayRow[]}) {
             reset();
           }}
         >
-          {t("settings.cancel")}
+          {t("settings.discard")}
         </Button>
         <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || conflicted || form.retryIn > 0}>
           {form.retryIn > 0 ? t("settings.retryIn", {seconds: form.retryIn}) : t("sms.routing.submit")}

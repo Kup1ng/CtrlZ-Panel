@@ -8,7 +8,7 @@ import {useCreateRules, usePatchRule, type Folder, type Rule} from "@ctrlz/api-c
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
-import {useMemo, useRef, useState} from "react";
+import {useEffect, useMemo, useRef, useState} from "react";
 
 import {ThreeStateControl} from "../../controls/ThreeStateControl.tsx";
 import type {Action} from "../../controls/threeState.ts";
@@ -24,8 +24,9 @@ import {DomainTags} from "./DomainTags.tsx";
 import {ExpiryField} from "./ExpiryField.tsx";
 import {GeoRows, type GeoRow} from "./GeoRows.tsx";
 import {MiniSelect} from "./MiniSelect.tsx";
+import {clearRuleDraftDomain, peekRuleDraftDomain} from "./ruleDraft.ts";
+import {hasRefusedToken, tagsWithPending} from "./rulesToken.ts";
 import {
-  addTags,
   COMMENT_MAX,
   createExpiry,
   geoPattern,
@@ -129,7 +130,13 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
   const asGeo = rule !== null && geoOfRule !== null;
 
   const [step, setStep] = useState<Step>("form");
-  const [tags, setTags] = useState<string[]>(rule && !asGeo ? [rule.pattern] : []);
+  // A new rule may start with a domain that Choose Service handed over (PR-05); it waits in `ruleDraft` for this one opening.
+  const [tags, setTags] = useState<string[]>(() => {
+    if (rule) return asGeo ? [] : [rule.pattern];
+    const waiting = peekRuleDraftDomain();
+    return waiting ? [waiting] : [];
+  });
+  useEffect(() => clearRuleDraftDomain(), []);
   const [pending, setPending] = useState("");
   const [geo, setGeo] = useState<GeoRow[]>(geoOfRule ? [{id: 1, ...geoOfRule}] : []);
   const [action, setAction] = useState<Action>(rule?.action ?? "block");
@@ -149,7 +156,7 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
   const hasDestination = locations.data ? locations.data.locations.length > 0 || locations.data.auto_random : true;
   const subject = rule ? rule.pattern : t("dialog.newRule");
 
-  const tagsNow = useMemo(() => (pending.trim() === "" ? tags : addTags(tags, pending).tags), [tags, pending]);
+  const tagsNow = useMemo(() => (pending.trim() === "" ? tags : tagsWithPending(tags, pending)), [tags, pending]);
   const geoReady = geo.filter((g) => g.country !== "");
   const patterns = editing ? [] : [...tagsNow, ...geoReady.map(geoPattern)];
   const count = editing ? 1 : patterns.length;
@@ -183,9 +190,19 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
   const commentTooLong = [...cleanComment].length > COMMENT_MAX;
   const needsTarget = action === "redirect" && target === null && (!editing || rule?.action !== "redirect");
   const geoIncomplete = geo.some((g) => g.country === "");
+  // A name in the box that was refused is never sent, and Add says so instead of dropping it: it asks the box to commit, which puts the reason
+  // under the box, and sends nothing until the name is mended or cleared (PF-r1-3). The button stays enabled so the press can say it.
+  const refusedInBox = hasRefusedToken(pending);
+  const [reveal, setReveal] = useState(0);
   const canSend = !saving && !commentTooLong && !needsTarget && !geoIncomplete && (editing ? patch !== null && !isEmptyPatch(patch) && (asGeo ? !geoIncomplete : tags.length === 1) : patterns.length > 0);
 
+  // Something typed or changed: a new rule that has a name, a Geo row, a comment, another action, an expiry or a folder; an edit that would send a patch.
+  const dirty = editing
+    ? patch !== null && !isEmptyPatch(patch)
+    : tags.length > 0 || pending.trim() !== "" || geo.length > 0 || cleanComment !== "" || action !== "block" || expiry.kind !== "none" || folderId !== (defaultFolderId ?? "");
+
   const send = async () => {
+    if (refusedInBox) return setReveal((n) => n + 1);
     setError(null);
     setSaving(true);
     try {
@@ -299,6 +316,7 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
       isOpen
       onClose={onClose}
       isLocked={saving}
+      isDirty={dirty}
       title={editing ? t("dialog.edit") : t("dialog.add")}
       footer={
         <>
@@ -326,6 +344,7 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
               }}
               pending={pending}
               onPending={setPending}
+              reveal={reveal}
               errors={patternErrors.tagErrors}
               isDisabled={saving}
               max={editing ? 1 : undefined}
@@ -335,10 +354,8 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
           </>
         )}
 
-        <div className="flex flex-col gap-2">
-          <span className="text-sm font-medium" id="rule-action-label">
-            {t("dialog.action")}
-          </span>
+        <fieldset className="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+          <legend className="mb-2 p-0 text-sm font-medium">{t("dialog.action")}</legend>
           <ThreeStateControl
             value={action}
             onChange={chooseAction}
@@ -357,15 +374,15 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
             <span>{t(`actionText.${action}`)}</span>
           </p>
           {needsTarget ? <p className="text-muted text-xs">{t("dialog.needDestination")}</p> : null}
-        </div>
+        </fieldset>
 
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">{t("dialog.expiry")}</span>
+        <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+          <legend className="mb-1.5 p-0 text-sm font-medium">{t("dialog.expiry")}</legend>
           <ExpiryField choice={expiry} onChange={setExpiry} current={rule?.expires_at} subject={subject} isDisabled={saving} />
-        </div>
+        </fieldset>
 
-        <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">{t("dialog.folder")}</span>
+        <fieldset className="m-0 flex min-w-0 flex-col gap-1.5 border-0 p-0">
+          <legend className="mb-1.5 p-0 text-sm font-medium">{t("dialog.folder")}</legend>
           <MiniSelect
             label={t("dialog.folderLabel", {name: subject})}
             value={folderId === "" ? "none" : folderId}
@@ -376,7 +393,7 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
               ...folders.map((f) => ({id: f.id, label: f.name, textValue: f.name})),
             ]}
           />
-        </div>
+        </fieldset>
 
         <TextField value={comment} onChange={setComment} isDisabled={saving} isInvalid={commentTooLong} aria-label={t("dialog.comment")}>
           <Label>{t("dialog.comment")}</Label>

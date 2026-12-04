@@ -328,13 +328,13 @@ func (r *rig) firstConfig(t *testing.T, node string) string {
 	return id
 }
 
-// TestXrayRoutesNeedAFreshAdmin: every mutation asks for a code of the last five minutes, the reveal and the parse among them because they
+// TestXrayRoutesNeedAFreshAdmin: every mutation asks for a code of the last two hours, the reveal and the parse among them because they
 // hand a fragment out, and the reads do not.
 func TestXrayRoutesNeedAFreshAdmin(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
 	c := r.xrayCreate(t, b, seedNode1, "fresh")
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	one := map[string]any{"location": map[string]any{"label": "x"}, "tag": "x", "priority": 0, "enabled": true}
 	b.post(fmt.Sprintf("/nodes/%s/xray-configs", seedNode1), xrayCreateBody("n")).want(403, "totp_fresh_required")
 	b.post(fmt.Sprintf("/nodes/%s/xray-configs:copy", seedNode1), map[string]any{"to_node_id": seedNode2, "ids": []string{c.ID}}).want(403, "totp_fresh_required")
@@ -342,7 +342,10 @@ func TestXrayRoutesNeedAFreshAdmin(t *testing.T) {
 	b.post("/xray-configs:parse", map[string]any{"node_id": seedNode1, "text": "vless://x"}).want(403, "totp_fresh_required")
 	b.put(fmt.Sprintf("/xray-configs/%s", c.ID), one).want(403, "totp_fresh_required")
 	b.call("DELETE", fmt.Sprintf("/xray-configs/%s", c.ID), nil).want(403, "totp_fresh_required")
-	b.post(fmt.Sprintf("/xray-configs/%s:reveal", c.ID), nil).want(403, "totp_fresh_required")
+	// D88 (p1-auth 3.5a): this route asks for a token made for it and never reads the window.
+	b.noStepUp = true
+	b.post(fmt.Sprintf("/xray-configs/%s:reveal", c.ID), nil).want(403, "step_up_required")
+	b.noStepUp = false
 	b.put("/settings/proxy", map[string]any{"grant_width": "exact", "probe_urls": []string{"http://example.org/ok"}}).want(403, "totp_fresh_required")
 	b.get("/locations").want(200, "")
 	b.get("/xray/releases").want(200, "")

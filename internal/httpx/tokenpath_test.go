@@ -404,7 +404,7 @@ func TestABulkOperationByTokenIsTenAMinutePerToken(t *testing.T) {
 	tokens := &heavyTokens{}
 	pl := &httpx.Pipeline{
 		Log: slog.New(slog.DiscardHandler), Service: ratelimit.Tenant, Ops: ops, Doc: api.Tenant(), BaseURL: "/api/v1",
-		Limiter: lim, Resolver: &sessionResolver{}, Host: want, Admission: adm, Tokens: tokens,
+		Limiter: lim, Resolver: &sessionResolver{}, Host: want, Admission: adm, Tokens: tokens, StepUps: noStepUps{},
 		Bearer: func(*http.Request, apispec.Operation) (string, bool) { return "", false },
 	}
 	built, err := pl.Build()

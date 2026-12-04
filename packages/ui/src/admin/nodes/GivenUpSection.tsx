@@ -22,6 +22,7 @@ import {isSafeNow} from "./nodeParts.ts";
 
 export function GivenUpSection() {
   const t = useTranslations("nodes");
+  const c = useTranslations("common");
   const given = useAddressesGivenUp();
   return (
     <section aria-labelledby="given-up" className="flex flex-col gap-3" data-testid="given-up">
@@ -36,7 +37,8 @@ export function GivenUpSection() {
       </div>
       {given.isPending ? (
         <div role="status" aria-busy="true">
-          <Skeleton className="h-24 w-full rounded-(--radius-box)" />
+          <span className="sr-only">{c("loading")}</span>
+          <Skeleton aria-hidden className="h-24 w-full rounded-(--radius-box)" />
         </div>
       ) : !given.data ? (
         <SectionError error={given.error} onRetry={keepRetry(() => given.refetch())} />

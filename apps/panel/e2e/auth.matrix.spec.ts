@@ -467,7 +467,7 @@ const SCREENS: Screen[] = [
       await cookie(context, baseURL);
       await installApiMock(context, {
         me: meFixture({user: {must_reset: true}}),
-        handlers: {"POST /account/password": err(403, "reauth_required")},
+        handlers: {"POST /account/password": err(403, "step_up_required")},
       });
     },
     after: async (page) => {
@@ -497,7 +497,7 @@ const SCREENS: Screen[] = [
       await cookie(context, baseURL);
       await installApiMock(context, {
         me: meFixture({user: {must_reset: true}, security: {totp_enabled: true}}),
-        handlers: {"POST /account/password": err(403, "reauth_required")},
+        handlers: {"POST /account/password": err(403, "step_up_required")},
       });
     },
     after: async (page, lang) => {

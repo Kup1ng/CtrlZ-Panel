@@ -4,7 +4,7 @@ import {profileFixture, uid} from "@ctrlz/api-client/testing/screenFixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {digits, jobReads, profileFile, profileRows, rowNames, sidebarProfilesLink} from "./profiles-list-support.ts";
-import {LANGS, PROFILE, openProfiles, profileActions, profilePath, profilesPath, text, type Lang, type ScreensMock} from "./profiles-support.ts";
+import {LANGS, PROFILE, openProfiles, openProfileMenu, profilePath, profilesPath, text, type Lang, type ScreensMock} from "./profiles-support.ts";
 
 // The job paths of Import and Duplicate, and the answers that need a closer look (package S1 of P2, round 1): the job that ends while its
 // dialog is closed (S1-r1-1, 2, 9, 12), a 409 `job_running` that does not start the request (S1-r1-10), a locked profile in the Delete dialog
@@ -192,7 +192,7 @@ for (const {lang, dir} of LANGS) {
       test("S1-r1-13: a refusal is forgotten when the dialog is closed with Back", async ({page, context, baseURL}) => {
         await openProfiles(context, baseURL, {handlers: {"DELETE /profiles/{id}": {status: 409, body: errorBody("profile_in_use")}}});
         await page.goto(profilePath(lang, PROFILE.gaming, "options"));
-        const open = () => profileActions(page).getByRole("button", {name: text(lang, "profiles", "frame.deleteAria", {name: "Gaming"})}).click();
+        const open = async () => (await openProfileMenu(page, lang, "delete", "Gaming")).click();
         const dialog = page.getByRole("alertdialog", {name: text(lang, "profiles", "dialogs.delete.title", {name: "Gaming"})});
         await open();
         await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.delete.submit")}).click();

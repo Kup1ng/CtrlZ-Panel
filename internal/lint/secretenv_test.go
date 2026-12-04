@@ -447,6 +447,7 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`E2E_PASSWORD=$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).user.password)' "$E2E_SEED_FILE")`: "node's -e is its eval flag; this reads the " +
 			"login password of the throw-away e2e user from the seed file, a value that exists for the length of one run on a stack that is removed at its end",
 		`export E2E_SEED_FILE E2E_PHONE E2E_PASSWORD`:                  "hands the e2e user's login to the short-lived browser test (not a container), see the note above",
+		`export E2E_COMPOSE_ENV="$work/env"`:                           "the path of the substitution file of the throw-away e2e project (names, ports, a directory), which the admin stack spec hands to docker compose to move the TOTP stamp of its session (D88); no credential",
 		`(cd "apps/$app" && E2E_MODE=stack pnpm exec playwright test)`: "a switch for the test run",
 	},
 	"scripts/rotate-spool-key.sh": {

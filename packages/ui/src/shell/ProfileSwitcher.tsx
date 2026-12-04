@@ -30,9 +30,10 @@ export function ProfileSwitcher({
   const [jumpOpen, setJumpOpen] = useState(false);
   const current = profiles.find((p) => p.id === value);
   const label = current?.name ?? t("profileSwitcher.none");
+  // The name of the button holds the words it shows (WCAG 2.5.3): the profile's own name, after what the button is.
 
   const trigger = (
-    <Button variant="outline" aria-label={t("profileSwitcher.label")} onPress={profiles.length > JUMP_THRESHOLD ? () => setJumpOpen(true) : undefined}>
+    <Button variant="outline" aria-label={current ? t("profileSwitcher.current", {name: current.name}) : label} onPress={profiles.length > JUMP_THRESHOLD ? () => setJumpOpen(true) : undefined}>
       <span className="max-w-40 truncate">{label}</span>
       <Icon name="chevron" className="size-4 rotate-90" />
     </Button>

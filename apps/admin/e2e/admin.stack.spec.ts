@@ -1,5 +1,7 @@
 import {createHmac} from "node:crypto";
+import {spawnSync} from "node:child_process";
 import {readFileSync} from "node:fs";
+import {resolve} from "node:path";
 
 import type {APIRequestContext, BrowserContext, Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
@@ -52,6 +54,26 @@ async function apiLogin(request: APIRequestContext) {
   const response = await request.post("/api/v1/auth/login", {data: {username: seed.admin.username, password: seed.admin.password, totp_code: await nextStep()}});
   expect(response.status()).toBe(200);
   expect((await response.json()).state).toBe("ready");
+}
+
+/**
+ * Moves the TOTP check of every admin session of the stack three hours back (D88: the window is two hours and an admin session idles out
+ * after fifteen minutes, so waiting is no way to leave it). The stack's own superuser does it over the container's socket, through the
+ * env file ci-web.sh made for the stack (E2E_COMPOSE_ENV).
+ */
+function ageFreshWindow() {
+  const envFile = process.env.E2E_COMPOSE_ENV;
+  if (!envFile) throw new Error("E2E_COMPOSE_ENV names the env file of the e2e stack (scripts/ci-web.sh step 10f)");
+  const dir = resolve("../../deploy/compose");
+  const files = ["docker-compose.yml", "e2e.yml", "e2e-stack.yml"].flatMap((f) => ["-f", resolve(dir, f)]);
+  const run = spawnSync(
+    "docker",
+    ["compose", "-p", "ctrlz-e2e", "--env-file", envFile, ...files, "exec", "-T", "postgres", "gosu", "postgres", "psql", "-U", "postgres", "-d", "ctrlz", "--no-psqlrc", "-X", "-v", "ON_ERROR_STOP=1", "-c",
+      "UPDATE ctrlz.admin_sessions SET totp_verified_at = totp_verified_at - interval '3 hours'"],
+    {encoding: "utf8"},
+  );
+  // Only the exit class is reported: the output is never printed.
+  expect(run.status, "the stamp of the admin session was moved back, exit " + run.status).toBe(0);
 }
 
 const names = async (context: BrowserContext) => (await context.cookies()).map((c) => c.name);
@@ -137,12 +159,13 @@ test("Audit shows the sign-in of this run", async ({page, context}) => {
 test("a write that needs a fresh code asks for one, repeats once, and the seeded mode is put back", async ({page, context, guard}) => {
   // The 403 totp_fresh_required that opens the dialog is the answer under test, and Chrome logs it.
   guard.allowConsole(/status of 403/);
-  test.setTimeout(420_000);
+  test.setTimeout(150_000);
   await apiLogin(context.request);
-  // The sign-in with a code is itself a TOTP check, and an admin-fresh route is open for five minutes after one (session.Manager,
-  // AdminFresh), so right after the login the write goes through and no dialog opens. Only a session past the window meets
-  // totp_fresh_required, so this case waits it out: the real API is the only place that can show the dialog and its repeat (found by the first real run).
-  await new Promise((resolve) => setTimeout(resolve, 5 * 60_000 + 5_000));
+  // The sign-in with a code is itself a TOTP check, and an admin-fresh route is open for two hours after one (D88, session.ProofWindow), so
+  // right after the login the write goes through and no dialog opens. Only a session past the window meets totp_fresh_required. The window is
+  // longer than a test can wait, so the stamp is moved back in the database, which is the same as the time having passed; the real API is
+  // still the only place that can show the dialog and its repeat.
+  ageFreshWindow();
   try {
     await page.goto("/en/settings");
     await page.getByRole("radio", {name: adm("en", "settings.registration.mode.invite")}).click();

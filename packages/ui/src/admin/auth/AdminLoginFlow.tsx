@@ -180,8 +180,7 @@ export function AdminLoginFlow() {
         />
         <OtpField
           name="totp_code"
-          label={a("fields.totp.label")}
-          description={t("login.totpHint")}
+          label={t("login.totpLabel")}
           value={code}
           onChange={form.bind("totp_code", setCode).onChange}
           onComplete={(full) => (username.trim() && password ? void submit(full) : undefined)}

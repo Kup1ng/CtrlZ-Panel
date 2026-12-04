@@ -1,4 +1,4 @@
-import {infiniteQueryOptions, useInfiniteQuery, useMutation, useQueryClient} from "@tanstack/react-query";
+import {infiniteQueryOptions, keepPreviousData, useInfiniteQuery, useMutation, useQueryClient} from "@tanstack/react-query";
 
 import {required} from "../../core.ts";
 import type {components} from "../../generated/admin";
@@ -31,7 +31,8 @@ export const usersQueryOptions = (q: string) =>
  * start a number, which the API would refuse with 400 validation_failed (the page says "not a number" instead).
  */
 export function useUsers(q: string, enabled = true) {
-  return useInfiniteQuery({...usersQueryOptions(q.trim()), enabled});
+  // The rows of the last search stay on the grid, dimmed, while the next one loads: only the first load shows the skeleton.
+  return useInfiniteQuery({...usersQueryOptions(q.trim()), enabled, placeholderData: keepPreviousData});
 }
 
 /**

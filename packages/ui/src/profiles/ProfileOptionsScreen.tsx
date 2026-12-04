@@ -29,6 +29,7 @@ import {OPTION_ROWS, SWITCH_OPTIONS, TTL_OPTIONS} from "./options/optionModel.ts
 
 export function ProfileOptionsScreen({profileId}: {profileId: string}) {
   const t = useTranslations("rules");
+  const p = useTranslations("profiles");
   const {profile, readOnly} = useProfileFrame();
   const options = useProfileOptions(profileId);
   const help = useUrlDialog("helpPane");
@@ -36,7 +37,10 @@ export function ProfileOptionsScreen({profileId}: {profileId: string}) {
 
   return (
     <div data-screen="profile-options" className="flex flex-col gap-3">
-      <h2 className="sr-only">{t("options.title")}</h2>
+      <div className="flex flex-col gap-0.5">
+        <h2 className="text-base font-semibold">{t("options.title")}</h2>
+        <p className="text-muted text-sm">{p("frame.optionsIntro")}</p>
+      </div>
       {options.isError && !options.data ? (
         <SectionError error={options.error} onRetry={() => void options.refetch()} />
       ) : !options.data ? (

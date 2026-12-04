@@ -1,22 +1,24 @@
 "use client";
 
-import {Button, Radio, RadioGroup} from "@heroui/react";
+import {Button, Description, FieldError, Input, Label, Radio, RadioGroup, TextField} from "@heroui/react";
 import {hasCode, isApiError} from "@ctrlz/api-client/errors.ts";
 import {newIdempotencyKey} from "@ctrlz/api-client/hooks/support.ts";
-import {useUploadFolderRules, type BatchResult} from "@ctrlz/api-client/hooks/rules.ts";
+import {useCreateFolder, useDeleteFolder, useUploadFolderRules, type BatchResult} from "@ctrlz/api-client/hooks/rules.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
-import {useRef, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
 import {CapacityNotice} from "../../feedback/CapacityNotice.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {useScreenFieldText} from "../../feedback/useScreenFieldText.ts";
+import {cleanProse, nameLength} from "../../forms/invisible.ts";
 import {JobDialog} from "../../jobs/JobDialog.tsx";
 import {resultLines} from "../../jobs/jobModel.ts";
 import {toBase64, UPLOAD_MAX_BYTES} from "./rulesModel.ts";
+import {folderToRemove, uploadFailed, uploadFilled, uploadSent, type UploadProgress} from "./uploadCleanup.ts";
 import {useFormErrorText} from "./useFormErrorText.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 
@@ -30,15 +32,24 @@ export type UploadDialogProps = {
   isOpen: boolean;
   onClose: () => void;
   profileId: string;
-  folderId: string;
-  folderName: string;
+  /** The folder to merge into, or `null` from the top of the Rules tab: the folder is then made from the file, with the name asked for in the dialog. */
+  folderId: string | null;
+  folderName?: string;
 };
+
+/** The name of a folder is at most this many code points (`FolderCreate`). */
+const FOLDER_NAME_MAX = 31;
+
+/** A folder name from a file name: without the extension, cleaned, cut to the limit by code points. */
+export function folderNameOf(fileName: string): string {
+  return Array.from(cleanProse(fileName.replace(/\.[^.]*$/u, ""))).slice(0, FOLDER_NAME_MAX).join("");
+}
 
 export function UploadDialog({isOpen, ...rest}: UploadDialogProps) {
   return isOpen ? <UploadForm {...rest} /> : null;
 }
 
-function UploadForm({onClose, profileId, folderId, folderName}: Omit<UploadDialogProps, "isOpen">) {
+function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<UploadDialogProps, "isOpen">) {
   const t = useTranslations("rules");
   const j = useTranslations("jobs");
   const c = useTranslations("common");
@@ -46,6 +57,20 @@ function UploadForm({onClose, profileId, folderId, folderName}: Omit<UploadDialo
   const errorText = useFormErrorText();
   const fieldText = useScreenFieldText();
   const upload = useUploadFolderRules();
+  const createFolder = useCreateFolder();
+  const deleteFolder = useDeleteFolder();
+  // From the top of the Rules tab the folder does not exist yet: it is made when the file is sent, and kept in `made` so a retry after a refused
+  // file uses it and does not make another. A folder that was made and then got nothing is taken away again when the dialog goes away, by Cancel,
+  // Done, Escape or the browser's Back alike (the unmount below), and only when the server refused the file: after an answer that was lost the
+  // rules may be in the folder, and `ambiguous` keeps it (PF-r1-2).
+  const fromFile = folderId === null;
+  const progress = useRef<UploadProgress>({made: null, filled: false, ambiguous: false});
+  // Set when the dialog is unmounted, for a folder that is still being made then.
+  const gone = useRef(false);
+  const [nameLocked, setNameLocked] = useState(false);
+  const [name, setName] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   // One key for one file and one mode: a retry of the same request replays, and another file or mode is another request.
   const key = useRef<{for: string; value: string} | null>(null);
@@ -59,18 +84,61 @@ function UploadForm({onClose, profileId, folderId, folderName}: Omit<UploadDialo
   const tooBig = file !== null && file.size > UPLOAD_MAX_BYTES;
   const empty = file !== null && file.size === 0;
 
+  // The latest delete and ids, for the clean-up that runs when the component is gone.
+  const latest = useRef({remove: deleteFolder.mutateAsync, profileId});
+  latest.current = {remove: deleteFolder.mutateAsync, profileId};
+  const removeEmpty = () => {
+    const id = folderToRemove(progress.current);
+    if (id === null) return;
+    progress.current.made = null;
+    void latest.current.remove({profileId: latest.current.profileId, folderId: id}).catch(() => undefined);
+  };
+  const cleanup = useRef(removeEmpty);
+  cleanup.current = removeEmpty;
+  useEffect(() => {
+    gone.current = false;
+    return () => {
+      gone.current = true;
+      cleanup.current();
+    };
+  }, []);
+
+  const close = () => {
+    removeEmpty();
+    onClose();
+  };
+
   const send = async () => {
     if (!file) return;
     setError(null);
+    const newName = cleanProse(name);
+    if (fromFile && newName === "") return setNameError(fieldText("required", "name"));
+    if (fromFile && nameLength(newName) > FOLDER_NAME_MAX) return setNameError(fieldText("too_long", "name"));
+    setNameError(null);
     setSaving(true);
+    let before: boolean | null = null;
     try {
+      if (fromFile && progress.current.made === null) progress.current.made = (await createFolder.mutateAsync({profileId, name: newName, kind: "standard"})).id;
+      const target = fromFile ? progress.current.made! : folderId;
+      // The dialog went away while the folder was being made: take the empty folder away and send nothing.
+      if (gone.current) return removeEmpty();
+      // The folder has the name asked for the first time, so a later edit of the field would be ignored: the field is locked from here on.
+      if (fromFile) setNameLocked(true);
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const id = `${file.name}:${file.size}:${file.lastModified}:${mode}`;
+      if (gone.current) return removeEmpty();
+      const id = `${target}:${file.name}:${file.size}:${file.lastModified}:${mode}`;
       if (key.current?.for !== id) key.current = {for: id, value: newIdempotencyKey()};
-      const answer = await upload.mutateAsync({profileId, folderId, document: toBase64(bytes), mode, key: key.current.value});
+      before = uploadSent(progress.current);
+      const answer = await upload.mutateAsync({profileId, folderId: target, document: toBase64(bytes), mode, key: key.current.value});
+      uploadFilled(progress.current);
       if (answer.kind === "job") setJob({id: answer.job.id, resume: false});
       else setResult(answer.data);
     } catch (e) {
+      // Sticky: once an attempt ended with no answer, a later refusal (job_running for the job that attempt started) must not clear the doubt.
+      if (before !== null) uploadFailed(progress.current, before, e);
+      // The dialog went away while the request was in flight, so the unmount clean-up ran with the doubt still set and kept the folder. The refusal
+      // that came after it clears the doubt, and nothing else will remove the empty folder (PF-r3-1).
+      if (gone.current) removeEmpty();
       if (hasCode(e, "job_running")) setJob({resume: true});
       else setError(e);
     } finally {
@@ -78,7 +146,8 @@ function UploadForm({onClose, profileId, folderId, folderName}: Omit<UploadDialo
     }
   };
 
-  if (job) return <JobDialog isOpen onClose={onClose} jobId={job.id} resume={job.resume} title={t("upload.title", {name: folderName})} />;
+  const title = fromFile ? t("upload.titleNew") : t("upload.title", {name: folderName});
+  if (job) return <JobDialog isOpen onClose={onClose} jobId={job.id} resume={job.resume} title={title} />;
 
   const lines = result ? resultLines(result) : [];
   const fields = isApiError(error) ? (error.fields ?? []).slice(0, 100) : [];
@@ -86,17 +155,18 @@ function UploadForm({onClose, profileId, folderId, folderName}: Omit<UploadDialo
   return (
     <DialogFrame
       isOpen
-      onClose={onClose}
+      onClose={close}
       isLocked={saving}
-      title={t("upload.title", {name: folderName})}
+      isDirty={!result && (file !== null || name !== "")}
+      title={title}
       footer={
         result ? (
-          <PrimaryButton onPress={onClose}>
+          <PrimaryButton onPress={close}>
             {c("done")}
           </PrimaryButton>
         ) : (
           <>
-            <Button variant="tertiary" isDisabled={saving} onPress={onClose}>
+            <Button variant="tertiary" isDisabled={saving} onPress={close}>
               {c("cancel")}
             </Button>
             <PrimaryButton isPending={saving} isDisabled={saving || file === null || tooBig || empty} onPress={() => void send()}>
@@ -137,12 +207,15 @@ function UploadForm({onClose, profileId, folderId, folderName}: Omit<UploadDialo
               tabIndex={-1}
               aria-hidden="true"
               onChange={(event) => {
-                setFile(event.target.files?.[0] ?? null);
+                const next = event.target.files?.[0] ?? null;
+                setFile(next);
                 setError(null);
+                // The folder is named after the file until the person writes a name of their own.
+                if (fromFile && next && !nameTouched) setName(folderNameOf(next.name));
               }}
             />
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" isDisabled={saving} aria-label={t("upload.choose", {name: folderName})} onPress={() => input.current?.click()}>
+              <Button variant="secondary" isDisabled={saving} aria-label={fromFile ? t("upload.chooseNew") : t("upload.choose", {name: folderName})} onPress={() => input.current?.click()}>
                 <Icon name="upload" className="size-4" />
                 {file ? t("upload.change") : t("upload.pick")}
               </Button>
@@ -157,6 +230,28 @@ function UploadForm({onClose, profileId, folderId, folderName}: Omit<UploadDialo
             {tooBig ? <p className="text-xs text-(--danger-text)">{t("upload.tooBig", {max: format.number(UPLOAD_MAX_BYTES / (1024 * 1024))})}</p> : null}
             {empty ? <p className="text-xs text-(--danger-text)">{t("upload.empty")}</p> : null}
           </div>
+
+          {fromFile ? (
+            <TextField
+              name="folder-name"
+              variant="secondary"
+              fullWidth
+              autoComplete="off"
+              isDisabled={saving || nameLocked}
+              isInvalid={nameError !== null}
+              value={name}
+              onChange={(value) => {
+                setName(value);
+                setNameTouched(true);
+                setNameError(null);
+              }}
+            >
+              <Label>{t("upload.folderName")}</Label>
+              <Input />
+              <Description>{t("upload.folderNameHint", {max: FOLDER_NAME_MAX})}</Description>
+              <FieldError>{nameError}</FieldError>
+            </TextField>
+          ) : null}
 
           <RadioGroup aria-label={t("upload.modeLabel")} value={mode} isDisabled={saving} onChange={(value) => setMode(value === "upsert" ? "upsert" : "new_only")} className="flex flex-col gap-1">
             <Radio value="new_only">

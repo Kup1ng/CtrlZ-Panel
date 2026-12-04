@@ -9,6 +9,7 @@ import {useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {UrlModal} from "../../dialog/UrlModal.tsx";
+import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
 import {useErrorText} from "../../feedback/errorText.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
@@ -48,9 +49,10 @@ export function XrayImportDialog({node, configs}: {node: string; configs: readon
   const dialog = useUrlDialog("dialog");
   const open = dialog.value === XRAY_IMPORT_DIALOG;
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
   return (
-    <UrlModal dialog={dialog} isOpen={open} isLocked={busy} title={t("xray.import.title")} className="sm:max-w-3xl">
-      {open ? <ImportForm node={node} taken={configs} onClose={dialog.close} onBusy={setBusy} /> : null}
+    <UrlModal dialog={dialog} isOpen={open} isLocked={busy} isDirty={dirty} title={t("xray.import.title")} className="sm:max-w-3xl">
+      {open ? <ImportForm node={node} taken={configs} onClose={dialog.close} onBusy={setBusy} onDirty={setDirty} /> : null}
     </UrlModal>
   );
 }
@@ -68,7 +70,7 @@ function initialRows(result: XrayParseResult, taken: ReadonlySet<string>): Row[]
   });
 }
 
-function ImportForm({taken, node, onClose, onBusy}: {taken: readonly XrayConfigView[]; node: string; onClose: () => void; onBusy: (busy: boolean) => void}) {
+function ImportForm({taken, node, onClose, onBusy, onDirty}: {taken: readonly XrayConfigView[]; node: string; onClose: () => void; onBusy: (busy: boolean) => void; onDirty: (dirty: boolean) => void}) {
   const t = useTranslations("nodes");
   const format = useAppFormat();
   const errorText = useErrorText();
@@ -83,6 +85,7 @@ function ImportForm({taken, node, onClose, onBusy}: {taken: readonly XrayConfigV
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const takenTags = new Set(taken.map((c) => c.tag));
+  useReportDirty(text.trim() !== "", onDirty);
 
   const trimmed = text.trim();
   // The route bounds the bytes of the request body, so the size is the encoded body and not the number of characters.

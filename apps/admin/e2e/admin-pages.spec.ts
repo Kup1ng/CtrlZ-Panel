@@ -23,6 +23,8 @@ test.beforeEach(({guard}) => allowAdminErrors(guard));
 
 const CODE = "123456";
 const FRESH = {body: {fresh_until: "2099-01-01T00:00:00Z"}};
+// A step-up proof (AUTH 3.5a): `POST /auth/totp/fresh {code, for}` answers 201 with a token for that one request.
+const STEP_UP = {status: 201, body: {token: "T".repeat(43), expires_at: "2099-01-01T00:00:00Z"}};
 const url = (page: Page) => new URL(page.url());
 
 /**
@@ -106,6 +108,79 @@ for (const {lang, dir} of LANGS) {
         await page.getByRole("searchbox").first().fill("0912");
         await expect(page.getByTestId("grid-empty")).toContainText(A("users.empty.searchTitle"));
         expect(mock.calls.some((c) => c.path === "/users" && c.query.get("q") === "0912")).toBe(true);
+      });
+
+      test("the search says what it matches, and the empty list offers the create dialog its header + opens (A3, A8)", async ({page, context, baseURL}) => {
+        await openAdmin(context, baseURL, {handlers: {"GET /users": {body: {items: []}}}});
+        await goto(page, "/users", A("pages.users.title"));
+        await expect(page.getByPlaceholder(A("users.searchPlaceholder")).first()).toBeAttached();
+        const empty = page.getByTestId("grid-empty");
+        await expect(empty).toContainText(A("users.empty.title"));
+        await empty.getByRole("button", {name: A("users.create.open")}).click();
+        await expect(page.getByRole("dialog", {name: A("users.create.title")})).toBeVisible();
+      });
+
+      test("a new search keeps the rows of the last one, dimmed and marked busy, instead of a skeleton (A6)", async ({page, context, baseURL}) => {
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        await openAdmin(context, baseURL, {
+          handlers: {"GET /users": async (call) => (call.query.get("q") ? (await gate, {body: {items: []}}) : {body: {items: [adminUserFixture()]}})},
+        });
+        await goto(page, "/users", A("pages.users.title"));
+        const grid = page.getByRole("grid", {name: A("users.gridLabel")});
+        await expect(grid.getByRole("row")).toHaveCount(2);
+        await page.getByRole("button", {name: lang === "fa" ? "جستجو" : "Search"}).first().click();
+        await page.getByRole("searchbox").first().fill("0912");
+        await expect(page.locator('[aria-busy="true"]').filter({has: grid})).toBeVisible();
+        await expect(page.getByTestId("grid-loading")).toHaveCount(0);
+        await expect(grid.getByRole("row")).toHaveCount(2);
+        release();
+        await expect(page.getByTestId("grid-empty")).toContainText(A("users.empty.searchTitle"));
+      });
+
+      test("a search with no match offers to clear the search, and the list comes back (AD-r1-3)", async ({page, context, baseURL}) => {
+        await openAdmin(context, baseURL, {handlers: {"GET /users": (call) => ({body: {items: call.query.get("q") ? [] : [adminUserFixture()]}})}});
+        await goto(page, "/users", A("pages.users.title"));
+        await page.getByRole("button", {name: lang === "fa" ? "جستجو" : "Search"}).first().click();
+        await page.getByRole("searchbox").first().fill("0912");
+        const empty = page.getByTestId("grid-empty");
+        await expect(empty).toContainText(A("users.empty.searchTitle"));
+        await empty.getByRole("button", {name: A("users.empty.clearSearch")}).click();
+        await expect(page.getByRole("grid", {name: A("users.gridLabel")}).getByRole("row")).toHaveCount(2);
+        await expect(page.getByRole("searchbox").first()).toHaveValue("");
+      });
+
+      test("below md the grid is bounded, so one page is fetched, not every page at once (AD-r1-1)", async ({page, context, baseURL}) => {
+        await page.setViewportSize({width: 375, height: 800});
+        const rows = () => Array.from({length: 50}, () => adminUserFixture());
+        // Every page names a next one: a grid that loads whenever its sentinel is inside the box would not stop.
+        const mock = await openAdmin(context, baseURL, {
+          handlers: {"GET /users": (call) => ({body: {items: rows(), next_cursor: call.query.get("cursor") ? "more-2" : "more"}})},
+        });
+        await goto(page, "/users", A("pages.users.title"));
+        await expect(page.getByRole("grid", {name: A("users.gridLabel")}).getByRole("row").nth(1)).toBeVisible();
+        await page.waitForTimeout(1500);
+        expect(mock.calls.filter((c) => c.path === "/users" && c.query.get("cursor")).length).toBeLessThanOrEqual(1);
+      });
+
+      test("typing a number in the create dialog makes Escape ask first, and an untouched dialog closes at once (A1)", async ({page, context, baseURL}) => {
+        await openAdmin(context, baseURL, {handlers: {"GET /users": {body: {items: []}}}});
+        await page.goto(`/${lang}/users?dialog=createUser`);
+        const dialog = page.getByRole("dialog", {name: A("users.create.title")});
+        await expect(dialog).toBeVisible();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeHidden();
+        await page.goto(`/${lang}/users?dialog=createUser`);
+        await expect(dialog).toBeVisible();
+        await dialog.locator('input[name="phone"]').fill("09120000000");
+        await page.keyboard.press("Escape");
+        const ask = page.getByRole("alertdialog");
+        await expect(ask).toBeVisible();
+        await ask.getByRole("button", {name: C("discard.keep")}).click();
+        await expect(dialog.locator('input[name="phone"]')).not.toHaveValue("");
+        await page.keyboard.press("Escape");
+        await ask.getByRole("button", {name: C("discard.discard")}).click();
+        await expect(dialog).toBeHidden();
       });
 
       test("a search the API would refuse is not a number, never a failure with Retry (wp10-r2-1)", async ({page, context, baseURL}) => {
@@ -2589,7 +2664,7 @@ for (const {lang, dir} of LANGS) {
         expect(mock.count("PUT /settings/registration")).toBe(0);
       });
 
-      test("passkey: the server is read again after the fresh-code dialog, and a switch turned off meanwhile is not turned back on (wp10-r7-5)", async ({page, context, baseURL}) => {
+      test("passkey: the server is read again after the step-up dialog, and a switch turned off meanwhile is not turned back on (wp10-r7-5, AUTH 3.5a)", async ({page, context, baseURL}) => {
         let server = {rp_id: "panel.example.ir", allowed_origins: ["https://panel.example.ir"], enabled: true};
         let puts = 0;
         const mock = await openAdmin(context, baseURL, {
@@ -2598,8 +2673,8 @@ for (const {lang, dir} of LANGS) {
             "GET /settings/webauthn": () => ({body: server}),
             "GET /settings/registration": reg("invite"),
             "GET /settings/webauthn/impact": {body: {credentials: 4, users: 3, enforced_users: 1}},
-            "PUT /settings/webauthn": (c) => (++puts === 1 ? err(403, "totp_fresh_required") : {body: {...server, ...(c.body as object)}}),
-            "POST /auth/totp/fresh": FRESH,
+            "PUT /settings/webauthn": (c) => (++puts === 1 ? err(403, "step_up_required") : {body: {...server, ...(c.body as object)}}),
+            "POST /auth/totp/fresh": STEP_UP,
           },
         });
         await goto(page, "/settings", A("pages.settings.title"));
@@ -2608,12 +2683,14 @@ for (const {lang, dir} of LANGS) {
         await card.locator('input[name="rp_id"]').fill("example.ir");
         await expect(card.getByTestId("impact-credentials")).toBeVisible();
         await card.getByRole("button", {name: A("settings.webauthn.submit")}).click();
-        await expect(page.getByRole("dialog", {name: A("fresh.title")})).toBeVisible();
+        // Changing the RP ID asks every time: the dialog says so, and the proof is made for this one request.
+        await expect(page.getByRole("dialog", {name: A("fresh.eachTime")})).toBeVisible();
         // Another admin turns Passkey off during an incident while this one looks for the phone.
         server = {...server, enabled: false};
         await typeCode(page, "totp_code", CODE);
         await expect(page.getByText(A("conflict.refreshed"))).toBeVisible();
         expect(mock.count("PUT /settings/webauthn")).toBe(1);
+        expect(bodies(mock, "POST", "/auth/totp/fresh")).toEqual([{code: CODE, for: {method: "PUT", path: "/settings/webauthn"}}]);
         await expect(sw).not.toBeChecked();
       });
 
@@ -2693,51 +2770,60 @@ for (const {lang, dir} of LANGS) {
     // ---- Audit ----------------------------------------------------------------------------------------------------
 
     test.describe("audit", () => {
-      test("rows with the action, target and params as one technical block, never HTML", async ({page, context, baseURL}) => {
+      test("a known action is shown in words with its name under it, its params as labelled values, and nothing as HTML", async ({page, context, baseURL}) => {
         await openAdmin(context, baseURL, {
-          handlers: {"GET /audit": {body: {items: [auditFixture({id: 2, action: "sms.gateway_put", target: "sms_ir", params: {fields: ["credentials"], note: "<b>bold</b>"}}), auditFixture({id: 1})]}}},
+          handlers: {"GET /audit": {body: {items: [auditFixture({id: 2, action: "node.approve", target: "node:1", params: {renamed: true, slot: 3, tag: "<b>bold</b>"}}), auditFixture({id: 1})]}}},
         });
         await goto(page, "/audit", A("pages.audit.title"));
         const grid = page.getByRole("grid", {name: A("audit.gridLabel")});
         await expect(grid.getByRole("row")).toHaveCount(3);
         const row = grid.getByRole("row").nth(1);
-        await expect(row.locator('bdi[dir="ltr"]').first()).toBeVisible();
-        await expect(row).toContainText("fields=credentials");
+        await expect(row.getByTestId("audit-action")).toContainText(A("audit.actions.node.approve"));
+        await expect(row.getByTestId("audit-action").locator('bdi[dir="ltr"]')).toHaveText("node.approve");
+        const params = row.getByTestId("audit-params");
+        await expect(params).toContainText(A("audit.params.renamed"));
+        await expect(params).toContainText(C("yes"));
+        await expect(params).toContainText(A("audit.params.slot"));
         // The text is shown as text.
-        await expect(row).toContainText("<b>bold</b>");
+        await expect(params).toContainText("<b>bold</b>");
         await expect(row.locator("b")).toHaveCount(0);
       });
 
-      test("the filter sends an exact action after a pause, and a malformed name is not sent", async ({page, context, baseURL}) => {
-        const mock = await openAdmin(context, baseURL, {handlers: {"GET /audit": (c) => ({body: {items: c.query.get("action") ? [] : [auditFixture()]}})}});
+      test("an action this page has no words for, and a param name it has none for, are shown as they came", async ({page, context, baseURL}) => {
+        await openAdmin(context, baseURL, {handlers: {"GET /audit": {body: {items: [auditFixture({id: 2, action: "sms.gateway_put", params: {zz_new_field: 1}})]}}}});
         await goto(page, "/audit", A("pages.audit.title"));
-        const field = page.locator('input[name="action"]');
-        await field.fill("Not A Name");
-        await expect(field).toHaveAttribute("aria-invalid", "true");
-        await page.waitForTimeout(700);
-        expect(mock.calls.some((c) => c.path === "/audit" && c.query.get("action"))).toBe(false);
-        await field.fill("admin.login");
-        await expect(page.getByTestId("grid-empty")).toContainText(A("audit.empty.filterTitle"));
-        expect(mock.calls.some((c) => c.path === "/audit" && c.query.get("action") === "admin.login")).toBe(true);
+        const row = page.getByRole("grid", {name: A("audit.gridLabel")}).getByRole("row").nth(1);
+        await expect(row).toContainText("sms.gateway_put");
+        await expect(row.getByTestId("audit-action")).toHaveCount(0);
+        await expect(row.getByTestId("audit-params")).toContainText("zz_new_field");
       });
 
-      test("an invalid filter does not leave the rows of the last valid one on the grid (wp10-r7-4)", async ({page, context, baseURL}) => {
-        await openAdmin(context, baseURL, {
+      test("the filter lists the known actions in words, and the one chosen is what the API is asked for", async ({page, context, baseURL}) => {
+        const mock = await openAdmin(context, baseURL, {
           handlers: {"GET /audit": (c) => ({body: {items: [auditFixture(c.query.get("action") ? {id: 5, action: "user.create"} : {id: 1, action: "admin.login"})]}})},
         });
         await goto(page, "/audit", A("pages.audit.title"));
         const grid = page.getByRole("grid", {name: A("audit.gridLabel")});
-        const field = page.locator('input[name="action"]');
-        await field.fill("user.create");
-        await expect(grid.getByRole("row")).toHaveCount(2);
-        await expect(grid).toContainText("user.create");
-        // The box now holds text that is not an action name: nothing is filtered by it, so nothing of the old filter may stay on show.
-        await field.fill("User.Create");
-        await expect(field).toHaveAttribute("aria-invalid", "true");
-        await expect(grid).toHaveCount(0);
-        await expect(page.getByTestId("grid-empty")).toContainText(A("audit.filter.invalid"));
-        // A valid name brings its rows back.
-        await field.fill("user.create");
+        await expect(grid).toContainText(A("audit.actions.admin.login"));
+        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await expect(page.getByRole("option")).toHaveCount(51);
+        await page.getByRole("option", {name: new RegExp(A("audit.actions.user.create"))}).click();
+        await expect(grid.getByTestId("audit-action")).toContainText(A("audit.actions.user.create"));
+        expect(mock.calls.some((c) => c.path === "/audit" && c.query.get("action") === "user.create")).toBe(true);
+        // Back to all.
+        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await page.getByRole("option", {name: A("audit.filter.all")}).click();
+        await expect(grid.getByTestId("audit-action")).toContainText(A("audit.actions.admin.login"));
+      });
+
+      test("a filter with no entries says so and offers all actions", async ({page, context, baseURL}) => {
+        await openAdmin(context, baseURL, {handlers: {"GET /audit": (c) => ({body: {items: c.query.get("action") ? [] : [auditFixture()]}})}});
+        await goto(page, "/audit", A("pages.audit.title"));
+        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await page.getByRole("option", {name: new RegExp(A("audit.actions.invite.revoke"))}).click();
+        await expect(page.getByTestId("grid-empty")).toContainText(A("audit.empty.filterTitle"));
+        // The empty state's own button is the way back to every action (AD-r1-3).
+        await page.getByTestId("grid-empty").getByRole("button", {name: A("audit.empty.showAll")}).click();
         await expect(page.getByRole("grid", {name: A("audit.gridLabel")}).getByRole("row")).toHaveCount(2);
       });
 
@@ -2774,7 +2860,8 @@ for (const {lang, dir} of LANGS) {
         // The first page is still there: a page appends, it does not replace.
         await expect(grid.getByTestId("audit-admin-id")).toHaveText(DELETED);
         // A filter starts again from the first page, with no cursor.
-        await page.locator('input[name="action"]').fill("user.create");
+        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await page.getByRole("option", {name: new RegExp(A("audit.actions.user.create"))}).click();
         await expect.poll(() => mock.calls.some((c) => c.path === "/audit" && c.query.get("action") === "user.create" && c.query.get("cursor") === null)).toBe(true);
       });
 

@@ -3,7 +3,7 @@
 import {domainQueryOptions, TRANSITION_DAYS_DEFAULT, TRANSITION_DAYS_MAX, TRANSITION_DAYS_MIN, useDomainImpact, useSaveDomain, type DomainSettings} from "@ctrlz/api-client/admin/hooks/domain.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {Button, Card, Skeleton, toast} from "@heroui/react";
+import {Button, Card, toast} from "@heroui/react";
 import {useTranslations} from "next-intl";
 import {useRef} from "react";
 
@@ -19,6 +19,7 @@ import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {useServerForm} from "../shared/useServerDraft.ts";
 import {formProblems, liveZones, ltr, normaliseName, PLACEHOLDER, sameDomainDraft, startsTransition, transitionRunning, ZONE_PREFIX, type DomainValues, type NameProblem} from "./domainParts.ts";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // T-344, p4-nodes 10.4. The three values of the domain, with a placeholder for the shape of each: the DNS zone (`dns.` and a domain of the
 // owner), the panel host and the admin host. Changing the zone from one to another starts a transition in which the nodes serve both
@@ -171,7 +172,7 @@ export function DomainForm({current}: {current: DomainSettings}) {
                 reset();
               }}
             >
-              {a("settings.cancel")}
+              {a("settings.discard")}
             </Button>
             <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || conflicted || form.retryIn > 0}>
               {form.retryIn > 0 ? a("settings.retryIn", {seconds: form.retryIn}) : t("domain.form.submit")}
@@ -195,7 +196,7 @@ function Impact({enabled, days}: {enabled: boolean; days: number | undefined}) {
         {t("domain.impact.title")}
       </h3>
       {impact.isPending ? (
-        <Skeleton className="h-10 w-full rounded-(--radius-box)" />
+        <BlockSkeleton height="h-10" />
       ) : impact.data ? (
         <>
           <p className="text-sm">

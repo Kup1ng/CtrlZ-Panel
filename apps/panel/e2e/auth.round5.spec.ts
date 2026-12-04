@@ -279,7 +279,7 @@ for (const {lang, dir} of LANGS) {
       await installApiMock(context, {
         me: meFixture({user: {must_reset: true}}),
         handlers: {
-          "POST /account/password": err(403, "reauth_required"),
+          "POST /account/password": err(403, "step_up_required"),
           "POST /auth/reauth": {status: 422, body: errorBody("validation_failed", {fields: [{name: "password", code: "too_long"}]})},
         },
       });

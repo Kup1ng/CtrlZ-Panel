@@ -2,6 +2,7 @@ import {api} from "./client.ts";
 import {required} from "./core.ts";
 import type {createApiClient} from "./core.ts";
 import type {components, paths} from "./generated/panel";
+import type {StepUpTarget} from "./stepUp.ts";
 
 // Spec 14.2. The WebAuthn routes carry the browser's credential JSON as the body
 // and the ticket in the `X-Ctrlz-Ticket` header. No WebAuthn library: the browser
@@ -205,13 +206,15 @@ export function webauthnRoutes(client: Client) {
     },
 
     /** Reauth with a passkey, `POST /auth/reauth/passkey/begin` and `finish` (AUTH 3.5, 7.6). */
-    async passkeyReauth({signal}: Ceremony = {}) {
-      const begin = required(await client.POST("/auth/reauth/passkey/begin", {signal}));
+    async passkeyReauth({signal, for: target}: Ceremony & {for?: StepUpTarget} = {}) {
+      // With `for` the finish answers 201 and a token for that one request (AUTH 3.5a), and it opens no window; without it, 204 and the window.
+      const begin = required(await client.POST("/auth/reauth/passkey/begin", {body: target ? {for: target} : {}, signal}));
       const assertion = await getAssertion(begin.options, signal);
       // A `finish` that was sent is not cancelled, for every ceremony (gate-r16-9, see passkeyLogin): this one opens a reauth window that
       // the page would never learn of.
       signal?.throwIfAborted();
-      await client.POST("/auth/reauth/passkey/finish", {params: {header: {"X-Ctrlz-Ticket": begin.ticket}}, body: assertion});
+      const done = await client.POST("/auth/reauth/passkey/finish", {params: {header: {"X-Ctrlz-Ticket": begin.ticket}}, body: assertion});
+      return target && done.data ? done.data.token : undefined;
     },
 
     /** Add a passkey, `POST /account/passkeys/begin` and `finish`. Needs a live reauth. */

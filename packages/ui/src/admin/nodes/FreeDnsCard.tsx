@@ -25,6 +25,7 @@ import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {useServerForm} from "../shared/useServerDraft.ts";
 import {PlainCopyButton} from "./PlainCopyButton.tsx";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // T-556. What free DNS gives out and the switch that stops it. The addresses are the advertised FREE_IP addresses of the global pair (D82), the
 // primary first, each with a copy button. The switch and `qps` are one form: the write needs the fresh TOTP window (the dialog opens
@@ -92,7 +93,7 @@ function Addresses() {
         {t("freeDns.addresses.title")}
       </h3>
       {loading ? (
-        <Skeleton className="h-16 w-full rounded-(--radius-box)" />
+        <BlockSkeleton height="h-16" />
       ) : failed && (!pairs.data || !nodes.data) ? (
         <SectionError error={failed} onRetry={keepRetry(() => Promise.all([pairs.refetch(), nodes.refetch()]))} />
       ) : addresses.length === 0 ? (
@@ -269,7 +270,7 @@ function Editor({current}: {current: FreeDnsSettings}) {
             reset();
           }}
         >
-          {a("settings.cancel")}
+          {a("settings.discard")}
         </Button>
         <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || conflicted || form.retryIn > 0}>
           {form.retryIn > 0 ? a("settings.retryIn", {seconds: form.retryIn}) : t("freeDns.submit")}

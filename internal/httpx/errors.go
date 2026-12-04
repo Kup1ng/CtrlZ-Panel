@@ -38,6 +38,7 @@ const (
 	CodeRegistrationClosed   = "registration_closed"
 	CodeSetupRequired        = "setup_required"
 	CodeTOTPFreshRequired    = "totp_fresh_required"
+	CodeStepUpRequired       = "step_up_required" // p1-auth 3.5a: the single-use proof of an ask-every-time route is missing, spent, expired or for another request
 	CodeNotFound             = "not_found"
 	CodeInviteInvalid        = "invite_invalid"
 	CodePasskeyUnavailable   = "passkey_unavailable"

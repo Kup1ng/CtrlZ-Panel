@@ -3,7 +3,7 @@ import {createNodeMock} from "@ctrlz/api-client/testing/nodeMock.ts";
 import type {Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
-import {allowAdminErrors, bodies, gotoShell, LANGS, nodesText, openAdmin, type Lang} from "./admin-support.ts";
+import {adm, allowAdminErrors, bodies, gotoShell, LANGS, nodesText, openAdmin, type Lang} from "./admin-support.ts";
 
 // p4b-proxy 8.2, 9.1 and 14.1 (package B10): the Resolver and Addresses tabs of a node, in mock mode (spec 17.1). The mock refuses what the
 // route refuses (an unknown group, a location the node has not got), so the cases drive the page through the whole save.
@@ -89,6 +89,28 @@ for (const {lang, dir} of LANGS) {
       await card.getByRole("button", {name: N("node.bind.submit")}).click();
       await expect(card.getByText(N("node.addresses.invalid"))).toBeVisible();
       expect(bodies(mock, "PUT", `/nodes/${w.a.id}/bind-addresses`)).toHaveLength(1);
+    });
+
+    // AD: the button that takes a draft back is "Discard changes" on every admin form, and it sends nothing.
+    test("Discard changes takes the resolver and the bind address drafts back to what the node holds", async ({page, context, baseURL}) => {
+      const w = world({dns_bind_ip: "10.0.0.5", proxy_bind_ip: "10.0.0.6"});
+      const mock = await openAdmin(context, baseURL, {handlers: w.handlers});
+      const discard = adm(lang, "settings.discard");
+      await goto(page, `/nodes/${w.a.id}?tab=resolve`, "tehran-1");
+      await expect(page.getByRole("button", {name: discard})).toBeDisabled();
+      await page.getByText(N("node.resolve.mode.upstream.title"), {exact: true}).click();
+      await expect(page.getByTestId("resolve-leaves")).toHaveAttribute("data-mode", "upstream");
+      await page.getByRole("button", {name: discard}).click();
+      await expect(page.getByTestId("resolve-leaves")).toHaveAttribute("data-mode", "recursive");
+      await expect(page.getByRole("button", {name: discard})).toBeDisabled();
+
+      await goto(page, `/nodes/${w.a.id}?tab=addresses`, "tehran-1");
+      const card = page.getByTestId("node-bind");
+      await card.locator('input[name="dns_bind_ip"]').fill("10.0.0.99");
+      await card.getByRole("button", {name: discard}).click();
+      await expect(card.locator('input[name="dns_bind_ip"]')).toHaveValue("10.0.0.5");
+      expect(bodies(mock, "PUT", `/nodes/${w.a.id}/resolver`)).toHaveLength(0);
+      expect(bodies(mock, "PUT", `/nodes/${w.a.id}/bind-addresses`)).toHaveLength(0);
     });
   });
 }

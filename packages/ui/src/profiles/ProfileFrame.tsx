@@ -1,6 +1,6 @@
 "use client";
 
-import {Alert, Button, Dropdown, Label, Skeleton, toast} from "@heroui/react";
+import {Alert, Button, Description, Dropdown, Label, Skeleton, toast} from "@heroui/react";
 import {fetchProfileDocument, useProfile, useProfiles} from "@ctrlz/api-client/hooks/profiles.ts";
 import {isUuid} from "@ctrlz/api-client/hooks/support.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
@@ -30,14 +30,14 @@ import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 // Spec p2 9.3, WF "Profiles" (the header of a profile). The layout of `/profiles/[id]/*`:
 //
 //   [switcher] [icon] name / last change            [Endpoint menu or Add Endpoint]
-//   [Duplicate] [Delete] [Export] [Lock]
+//   [Lock or Unlock] [more: Rename, Duplicate, Export | Delete]
 //   [Filters] [Services] [Rules] [Options]     pill tabs, links
 //   the lock banner, when the profile is locked
 //   the screen
 //
 // What it owns: the profile (one query, shared with the list), the 404 of an id that is not one or that the API does not know (the text
 // never says which: spec 14.3), the lock banner and the read-only state of every screen under it, the state-only lock dialogs, and the
-// URL dialogs that act on a profile (`profileDialog=duplicate|delete`, drawn by `ProfileDialogs`) and the Endpoint dialogs, since Add Endpoint of the header opens one (`EndpointDialogs`, with
+// URL dialogs that act on a profile (`profileDialog=duplicate|rename|delete`, drawn by `ProfileDialogs`) and the Endpoint dialogs, since Add Endpoint of the header opens one (`EndpointDialogs`, with
 // this profile as its default). A screen gets the profile and the lock
 // from `useProfileFrame()`.
 
@@ -114,20 +114,9 @@ function ProfileFrameBody({profile, children}: {profile: ProfileFrameValue["prof
         }
       />
 
+      {/* One row at every width: the Endpoint control and Lock are the two things done most often, and the rest are in the menu (FE-05). */}
       <div className="profile-frame__actions flex flex-wrap items-center gap-2" data-testid="profile-actions">
         <EndpointMenu profile={profile} onAdd={() => devices.open("add")} />
-        <Button size="sm" variant="outline" aria-label={t("frame.duplicateAria", {name: profile.name})} onPress={() => profileDialog.open("duplicate")}>
-          <Icon name="copy" className="size-4" />
-          {t("frame.duplicate")}
-        </Button>
-        <Button size="sm" variant="outline" aria-label={t("frame.deleteAria", {name: profile.name})} isDisabled={locked} onPress={() => profileDialog.open("delete")}>
-          <Icon name="trash" className="size-4" />
-          {t("frame.delete")}
-        </Button>
-        <Button size="sm" variant="outline" aria-label={t("frame.exportAria", {name: profile.name})} isPending={exporting} onPress={() => void exportProfile()}>
-          <Icon name="download" className="size-4" />
-          {t("frame.export")}
-        </Button>
         {locked ? (
           <Button size="sm" variant="outline" aria-label={t("lock.banner.unlockAria", {name: profile.name})} onPress={value.openUnlock}>
             <Icon name="unlock" className="size-4" />
@@ -139,6 +128,15 @@ function ProfileFrameBody({profile, children}: {profile: ProfileFrameValue["prof
             {t("lock.dialog.lock")}
           </Button>
         )}
+        <MoreMenu
+          profile={profile}
+          locked={locked}
+          exporting={exporting}
+          onRename={() => profileDialog.open("rename")}
+          onDuplicate={() => profileDialog.open("duplicate")}
+          onExport={() => void exportProfile()}
+          onDelete={() => profileDialog.open("delete")}
+        />
       </div>
 
       {locked ? <LockBanner name={profile.name} message={profile.lock_message} onUnlock={value.openUnlock} /> : null}
@@ -211,6 +209,70 @@ function EndpointMenu({profile, onAdd}: {profile: ProfileFrameValue["profile"]; 
               <Label>{e.name}</Label>
             </Dropdown.Item>
           ))}
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown>
+  );
+}
+
+/**
+ * Rename, Duplicate and Export, then Delete apart in its own section and in the danger style (FE-05, PR-10). A locked profile cannot be
+ * renamed or deleted, and the item says why instead of only going grey. Each item carries the full name of what it does as its
+ * accessible name, with the profile in it, as the buttons it replaces did.
+ */
+function MoreMenu({
+  profile,
+  locked,
+  exporting,
+  onRename,
+  onDuplicate,
+  onExport,
+  onDelete,
+}: {
+  profile: ProfileFrameValue["profile"];
+  locked: boolean;
+  exporting: boolean;
+  onRename: () => void;
+  onDuplicate: () => void;
+  onExport: () => void;
+  onDelete: () => void;
+}) {
+  const t = useTranslations("profiles");
+  const actions: Record<string, () => void> = {rename: onRename, duplicate: onDuplicate, export: onExport, delete: onDelete};
+  const why = locked ? <Description>{t("frame.lockedWhy")}</Description> : null;
+  return (
+    <Dropdown>
+      <Button isIconOnly size="sm" variant="outline" className="ms-auto" aria-label={t("frame.moreAria", {name: profile.name})}>
+        <Icon name="more" className="size-4" />
+      </Button>
+      <Dropdown.Popover placement="bottom end" className="min-w-56">
+        <Dropdown.Menu aria-label={t("frame.moreAria", {name: profile.name})} disabledKeys={[...(locked ? ["rename", "delete"] : []), ...(exporting ? ["export"] : [])]} onAction={(key) => actions[String(key)]?.()}>
+          <Dropdown.Section aria-label={t("frame.moreAria", {name: profile.name})}>
+            <Dropdown.Item id="rename" textValue={t("frame.rename")} aria-label={t("frame.renameAria", {name: profile.name})}>
+              <Icon name="edit" className="text-muted size-4 shrink-0" />
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <Label>{t("frame.rename")}</Label>
+                {why}
+              </div>
+            </Dropdown.Item>
+            <Dropdown.Item id="duplicate" textValue={t("frame.duplicate")} aria-label={t("frame.duplicateAria", {name: profile.name})}>
+              <Icon name="copy" className="text-muted size-4 shrink-0" />
+              <Label>{t("frame.duplicate")}</Label>
+            </Dropdown.Item>
+            <Dropdown.Item id="export" textValue={t("frame.export")} aria-label={t("frame.exportAria", {name: profile.name})}>
+              <Icon name="download" className="text-muted size-4 shrink-0" />
+              <Label>{t("frame.export")}</Label>
+            </Dropdown.Item>
+          </Dropdown.Section>
+          <Dropdown.Section aria-label={t("frame.deleteSection")}>
+            <Dropdown.Item id="delete" textValue={t("frame.delete")} variant="danger" aria-label={t("frame.deleteAria", {name: profile.name})}>
+              <Icon name="trash" className="size-4 shrink-0" />
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <Label>{t("frame.delete")}</Label>
+                {why}
+              </div>
+            </Dropdown.Item>
+          </Dropdown.Section>
         </Dropdown.Menu>
       </Dropdown.Popover>
     </Dropdown>

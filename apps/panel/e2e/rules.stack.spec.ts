@@ -133,7 +133,7 @@ test("a locked profile shows its rules, disables every write, and the API refuse
     made = await makeProfile(context.request);
     const created = await context.request.post(`/api/v1/profiles/${made.id}/rules`, {data: {patterns: ["kept.test"], action: "block"}});
     expect(created.status(), "a rule to look at").toBe(201);
-    // A lock needs a live reauth, and a fresh sign-in does not open the window: without it the API answers 403 (measured on the stack run of 2026-11-27).
+    // A lock needs a live reauth. This user's sign-in already opened the window (D88: password only, no authenticator), and the reauth stays here so the test holds for an account that signed in with less.
     expect((await context.request.post("/api/v1/auth/reauth", {data: {password: process.env.E2E_PASSWORD}})).status(), "reauth").toBe(204);
     const lock = await context.request.post(`/api/v1/profiles/${made.id}/lock`, {data: {password: lockPassword, message: "stack"}});
     expect(lock.status(), "lock").toBeLessThan(300);

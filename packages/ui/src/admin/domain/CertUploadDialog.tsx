@@ -9,6 +9,7 @@ import {useRef, useState} from "react";
 
 import {answerMayBeLost} from "../../account/accountApi.ts";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
+import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
 import {EditorActions} from "../../forms/EditorActions.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
@@ -31,14 +32,15 @@ import {PemField} from "./PemField.tsx";
 export function CertUploadDialog({open, onClose}: {open: boolean; onClose: () => void}) {
   const t = useTranslations("nodes");
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
   return (
-    <DialogFrame isOpen={open} onClose={onClose} isLocked={busy} title={t("domain.certs.upload.title")} className="sm:max-w-[560px]">
-      {open ? <Form onClose={onClose} onBusy={setBusy} /> : null}
+    <DialogFrame isOpen={open} onClose={onClose} isLocked={busy} isDirty={dirty} title={t("domain.certs.upload.title")} className="sm:max-w-[560px]">
+      {open ? <Form onClose={onClose} onBusy={setBusy} onDirty={setDirty} /> : null}
     </DialogFrame>
   );
 }
 
-function Form({onClose, onBusy}: {onClose: () => void; onBusy: (busy: boolean) => void}) {
+function Form({onClose, onBusy, onDirty}: {onClose: () => void; onBusy: (busy: boolean) => void; onDirty: (dirty: boolean) => void}) {
   const t = useTranslations("nodes");
   const format = useAppFormat();
   const upload = useUploadCertificate();
@@ -50,6 +52,8 @@ function Form({onClose, onBusy}: {onClose: () => void; onBusy: (busy: boolean) =
   const [key, setKey] = useState("");
   const [lost, setLost] = useState(false);
   const busy = useRef(false);
+  // The pasted chain and key are work that is gone with the dialog (the key is wiped on purpose), so Escape, the backdrop and the close button ask first.
+  useReportDirty(kind !== null || chain.trim() !== "" || key.trim() !== "", onDirty);
 
   const problem = (field: "chain" | "key", code: PemProblem | "unreadable" | "keyInChain") => form.setFieldError(field === "chain" ? "chain_pem" : "key_pem", t(`domain.certs.upload.problem.${code}`));
 

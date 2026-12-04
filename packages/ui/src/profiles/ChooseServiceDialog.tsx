@@ -4,12 +4,14 @@ import {Alert, Button, Checkbox, Chip, Description, Label, ListBox, ListLayout, 
 import {useBatchProfileServices, useCatalogServices, useProfileServices, type CatalogService} from "@ctrlz/api-client/hooks/services.ts";
 import {normalizeFaSearch} from "@ctrlz/i18n/digits.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
+import {useRouter} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {ServiceLogo} from "@ctrlz/icons/ServiceLogo.tsx";
 import {useLocale, useTranslations} from "next-intl";
 import {useMemo, useState, type ReactNode} from "react";
 
 import {ThreeStateControl} from "../controls/ThreeStateControl.tsx";
+import {Tech} from "../data/Tech.tsx";
 import type {Action} from "../controls/threeState.ts";
 import {DestinationsFields, useDestinationDraft, useTargetName, withLocation} from "../destinations/DestinationsDialog.tsx";
 import {EMPTY_DRAFT, targetFits} from "../destinations/destinations.ts";
@@ -18,6 +20,9 @@ import {SectionEmpty} from "../feedback/SectionEmpty.tsx";
 import {SectionError} from "../feedback/SectionError.tsx";
 import {useWriteErrorText} from "../feedback/useWriteErrorText.ts";
 import {catalogName} from "./filtersModel.ts";
+import {profileHref} from "./profileRoutes.ts";
+import {setRuleDraftDomain} from "./rules/ruleDraft.ts";
+import {checkToken} from "./rules/rulesToken.ts";
 import {categoryCheck, chooseGroups, riskyOf, selectionNeverProxied, toggleCategory, type ChooseGroup} from "./servicesModel.ts";
 import {TargetMark} from "./TargetMark.tsx";
 import {useSelectionLocations} from "./useSelectionLocations.ts";
@@ -272,9 +277,7 @@ function ChooseServiceContent({profileId, onClose}: {profileId: string; onClose:
           query.trim() === "" ? (
             <SectionEmpty icon="services" title={t("choose.allAdded")} description={t("choose.allAddedText")} />
           ) : (
-            <p className="text-muted py-3 text-sm" role="status">
-              {t("choose.noMatch")}
-            </p>
+            <NoMatch profileId={profileId} query={query} />
           )
         ) : (
           <ul aria-label={t("choose.categories")} className="flex flex-col gap-1">
@@ -411,5 +414,34 @@ function CategoryList({group, name, selected, onChange, locale}: {group: ChooseG
         }}
       </ListBox>
     </Virtualizer>
+  );
+}
+
+/**
+ * A search that found no service. The catalogue is a short list of big brands, so the way on is a Custom Rule for the name: the button opens
+ * the rule dialog on the Rules tab with what was typed as its domain, when that parses as one (PR-05). Anything else opens the empty dialog.
+ */
+function NoMatch({profileId, query}: {profileId: string; query: string}) {
+  const t = useTranslations("services");
+  const router = useRouter();
+  const checked = checkToken(query);
+  const domain = checked.ok && /[.*]/.test(checked.value) && !/^[!@#]/.test(checked.value) ? checked.value : null;
+  return (
+    <div className="flex flex-col items-start gap-2 py-3" role="status">
+      <p className="text-sm font-medium">{t("choose.noMatch")}</p>
+      <p className="text-muted text-sm">{t("choose.noMatchText")}</p>
+      <Button
+        size="sm"
+        variant="secondary"
+        onPress={() => {
+          if (domain) setRuleDraftDomain(domain);
+          router.push(`${profileHref(profileId, "rules")}?ruleDialog=add-edit-rule`);
+        }}
+      >
+        <Icon name="plus" className="size-4" />
+        {t("choose.addAsRule")}
+        {domain ? <Tech>{domain}</Tech> : null}
+      </Button>
+    </div>
   );
 }

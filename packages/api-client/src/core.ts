@@ -1,6 +1,7 @@
 import createClient, {defaultPathSerializer, type Middleware, type PathSerializer} from "openapi-fetch";
 
 import {ApiError, apiErrorFromResponse} from "./errors.ts";
+import {stepUpMiddleware, stepUpTargetOf} from "./stepUp.ts";
 
 // Spec 14.2 to 14.4. Both clients (tenant and admin) are made here, so they cannot
 // drift apart. The browser talks to its own origin only: `baseUrl` is a path and
@@ -11,9 +12,15 @@ import {ApiError, apiErrorFromResponse} from "./errors.ts";
 
 /** Turns every non-2xx answer into an `ApiError`, thrown out of the call (spec 14.3). */
 export const errorMiddleware: Middleware = {
-  async onResponse({response}) {
+  async onResponse({request, response, options}) {
     if (response.ok) return undefined;
-    throw await apiErrorFromResponse(response);
+    const error = await apiErrorFromResponse(response);
+    // A refused every-time route names the request the proof is for (AUTH 3.5a); nothing of the body or the query goes with it.
+    if (error.code === "step_up_required") {
+      const target = stepUpTargetOf(request, options.baseUrl);
+      if (target) throw new ApiError(error.status, error.code, error.requestId, error.retryAfterS, error.fields, target);
+    }
+    throw error;
   },
 };
 
@@ -212,6 +219,9 @@ export function createApiClient<Paths extends object>({baseUrl = "/api/v1", fetc
   });
   // Responses run in reverse order, so the refresh sees the 401 before it becomes an error.
   client.use(errorMiddleware);
+  // The token of a step-up goes on the request it was made for (AUTH 3.5a). A repeat after a refresh is cut from the clone the refresh
+  // middleware keeps, which already carries it.
+  client.use(stepUpMiddleware);
   if (refresh !== undefined && refresh !== false) client.use(createRefreshMiddleware(refresh));
   return client;
 }

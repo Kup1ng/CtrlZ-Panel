@@ -9,7 +9,7 @@ import {adminApi} from "../client.ts";
 // Spec 13.3. The SMS page: gateways, routing, templates, limits, stats and the test send. Credentials are
 // write-only: a request carries them, nothing here reads them back, and no variable of a call is kept (the
 // mutations are used through `mutateAsync` by screens that clear their fields when the call goes out).
-// The calls marked `admin-fresh` in the document answer 403 `totp_fresh_required` outside the five minute window;
+// The calls marked `admin-fresh` in the document answer 403 `totp_fresh_required` outside the fresh window (two hours, D88);
 // the screens run them through `useFreshRecoverable` (ui/auth/FreshTotpDialog.tsx), which opens the dialog and repeats once.
 
 type S = components["schemas"];

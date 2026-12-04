@@ -150,3 +150,4 @@ enabled # a key, a file or a command typed as written in the certificate guide
 Bypass # the name of a rule action, shown as the Rules screens show it
 Alt # the name of the keyboard key, in the help of the order handles of the resolver rules and upstreams
 geosite # the typed prefix of a service group rule, as it is written in the value field
+VPS # a rented server, as the claim link script help calls it

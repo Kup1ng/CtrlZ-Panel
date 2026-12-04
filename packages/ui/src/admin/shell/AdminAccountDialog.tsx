@@ -9,6 +9,7 @@ import {useQueryClient} from "@tanstack/react-query";
 import {useTranslations} from "next-intl";
 import {useRef, useState} from "react";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
+import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
 import {EditorActions} from "../../forms/EditorActions.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
@@ -31,14 +32,15 @@ import {keepFocus} from "../shared/restoreFocus.ts";
 
 export function AdminAccountDialog({isOpen, onClose}: {isOpen: boolean; onClose: () => void}) {
   const t = useTranslations("admin");
+  const [dirty, setDirty] = useState(false);
   return (
-    <DialogFrame isOpen={isOpen} onClose={onClose} title={t("account.title")}>
-      {isOpen ? <AccountForm onClose={onClose} /> : null}
+    <DialogFrame isOpen={isOpen} onClose={onClose} isDirty={dirty} title={t("account.title")}>
+      {isOpen ? <AccountForm onClose={onClose} onDirty={setDirty} /> : null}
     </DialogFrame>
   );
 }
 
-function AccountForm({onClose}: {onClose: () => void}) {
+function AccountForm({onClose, onDirty}: {onClose: () => void; onDirty: (dirty: boolean) => void}) {
   const t = useTranslations("admin");
   const a = useTranslations("auth");
   const queryClient = useQueryClient();
@@ -51,6 +53,8 @@ function AccountForm({onClose}: {onClose: () => void}) {
   const [code, setCode] = useState("");
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
+  // Two passwords typed from another window are the work Escape and the backdrop must ask about.
+  useReportDirty(current !== "" || next !== "" || code !== "", onDirty);
 
   async function submit(override?: string) {
     if (busy.current || form.blocked) return;

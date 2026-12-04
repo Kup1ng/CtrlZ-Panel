@@ -19,6 +19,8 @@ vi.mock("../shell/currentNext.ts", () => ({currentNext: (app: string) => `/next-
 import {callWithRecovery, classifyApiError, endSessionFor, handleApiError, isHandledError, type ApiErrorActions} from "./handleApiError.ts";
 
 const err = (code: ErrorCode, status = 400) => new ApiError(status, code);
+// A refused every-time route names the request (api-client core.ts), and the dialog makes the token for it (AUTH 3.5a).
+const stepErr = (target = "DELETE /account/passkeys/abc") => new ApiError(403, "step_up_required", undefined, undefined, undefined, target);
 
 function actions(over: Partial<ApiErrorActions> = {}) {
   return {app: "panel", navigate: vi.fn(), endSession: vi.fn(() => true), ...over} as ApiErrorActions & {
@@ -132,6 +134,37 @@ describe("callWithRecovery", () => {
     expect(await callWithRecovery(call, actions({app: "admin", freshTotp, reauth}))).toBe(1);
     expect(freshTotp).toHaveBeenCalledOnce();
     expect(reauth).not.toHaveBeenCalled();
+  });
+
+  it("reads step_up_required as a step-up for the request it names, in both apps, and as inline without one", () => {
+    const want = {kind: "step_up", target: {method: "DELETE", path: "/account/passkeys/abc"}};
+    expect(classifyApiError(stepErr(), "panel")).toEqual(want);
+    expect(classifyApiError(stepErr(), "admin")).toEqual(want);
+    expect(classifyApiError(err("step_up_required", 403), "panel")).toEqual({kind: "inline"});
+    expect(classifyApiError(stepErr("GET /me"), "panel")).toEqual({kind: "inline"});
+  });
+
+  it("opens the step-up dialog for the refused request and repeats the call once", async () => {
+    const call = vi.fn().mockRejectedValueOnce(stepErr("POST /api-tokens")).mockResolvedValueOnce("made");
+    const stepUp = vi.fn().mockResolvedValue(true);
+    expect(await callWithRecovery(call, actions({stepUp}))).toBe("made");
+    expect(stepUp).toHaveBeenCalledOnce();
+    expect(stepUp).toHaveBeenCalledWith({method: "POST", path: "/api-tokens"});
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not loop on a second step_up_required, and does not repeat when the person gives up", async () => {
+    const second = stepErr();
+    const call = vi.fn().mockRejectedValueOnce(stepErr()).mockRejectedValueOnce(second);
+    const stepUp = vi.fn().mockResolvedValue(true);
+    await expect(callWithRecovery(call, actions({stepUp}))).rejects.toBe(second);
+    expect(stepUp).toHaveBeenCalledOnce();
+    expect(call).toHaveBeenCalledTimes(2);
+
+    const first = stepErr();
+    const once = vi.fn().mockRejectedValue(first);
+    await expect(callWithRecovery(once, actions({stepUp: vi.fn().mockResolvedValue(false)}))).rejects.toBe(first);
+    expect(once).toHaveBeenCalledOnce();
   });
 
   it("applies the global rules to the error of the repeat", async () => {

@@ -223,7 +223,7 @@ func TestRestrictedSessionLosesTheWaiverWhenTheOneTimePasswordExpires(t *testing
 	// The one-time password expires; both sessions are still alive.
 	f.env.Exec(t, `UPDATE ctrlz.users SET password_expires_at = now() - interval '1 hour' WHERE id = $1`, A.User)
 	a.post("/auth/refresh", nil).want(204, "") // Remember me keeps it going
-	a.post("/account/password", map[string]any{"new_password": newPw}).want(403, "reauth_required")
+	a.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
 	if f.count(`SELECT count(*) FROM ctrlz.users WHERE id = $1 AND must_reset`, A.User) != 1 {
 		t.Fatal("the refused call changed the user")
 	}

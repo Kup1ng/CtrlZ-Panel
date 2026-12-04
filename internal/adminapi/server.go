@@ -19,6 +19,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/throttle"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/token"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/budget"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
@@ -138,6 +139,8 @@ type Server struct {
 	strength *pwstrength.Checker
 	throttle *throttle.Service
 	markers  *marker.Service
+	// stepOps are the operations of the admin document, which a fresh call matches its `for` against (p1-auth 3.5a).
+	stepOps []apispec.Operation
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -172,6 +175,8 @@ func New(d Deps, health httpx.Health) (http.Handler, error) {
 		Resolver: resolver{m: d.Sessions}, BaseURL: "/api/v1",
 		Proof: markers.RequestProof(marker.Admin),
 		Host:  httpx.StaticHost(d.AdminHost),
+		// The seven operations of D88's every-time list spend their token here (p1-auth 3.5a).
+		StepUps: adminStepUps{db: d.Store, m: d.Sessions},
 	}
 	built, err := pl.Build()
 	if err != nil {
@@ -180,7 +185,7 @@ func New(d Deps, health httpx.Health) (http.Handler, error) {
 	s := &Server{
 		d: d, hasher: d.Hasher, strength: pwstrength.New(),
 		throttle: throttle.NewAdmin(d.Store.Admin(), d.Keys).WithCeilingHook(throttle.CeilingLog(d.Log)).WithRefusalHook(throttle.RefusalLog(d.Log, budget.NewRefusals())),
-		markers:  markers, slots: d.lookupSlots,
+		markers:  markers, slots: d.lookupSlots, stepOps: ops,
 	}
 	if s.slots == nil {
 		s.slots = newLookupSlots(deferredLookupSlots)
@@ -227,7 +232,7 @@ func (r resolver) Resolve(ctx context.Context, cookie string, op apispec.Operati
 		res.SessionID = info.SessionID.String() // the key that survives a rotation of the cookie (tenant-r6-5)
 	}
 	res.Dead = errors.Is(setupErr, session.ErrExpired)
-	if err := r.m.AdminCheck(info, op.Auth); err != nil {
+	if err := r.m.AdminCheck(info, op.GateAuth()); err != nil {
 		return res, gateError(err)
 	}
 	if r.m.AdminNeedsTouch(info) {
@@ -238,7 +243,9 @@ func (r resolver) Resolve(ctx context.Context, cookie string, op apispec.Operati
 	// A session that passed its gate is a proof: its hashes (a password change, a new account's
 	// one-time password, a re-issue) are served before any stranger's when the Argon2 gate is full
 	// (password.Proved, round 5 admin-r5-9).
-	res.Ctx = password.Proved(session.WithAdmin(ctx, session.AdminPrincipalOf(info)))
+	pr := session.AdminPrincipalOf(info)
+	pr.CookieHash = token.HashString(cookie)
+	res.Ctx = password.Proved(session.WithAdmin(ctx, pr))
 	return res, nil
 }
 

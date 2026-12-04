@@ -164,9 +164,11 @@ function ConfigSkeleton() {
 
 function SignInStep({state, dispatch, applyResult, onError, step, config}: LoginStepProps & {step: LoginStep; config: AuthConfig}) {
   const t = useTranslations("auth");
+  const c = useTranslations("common");
   const href = useAuthHref();
   const supportsPasskey = useWebAuthnSupport();
   const smsUsable = config.status === "ready" && config.smsAvailable;
+  const loadingConfig = config.status === "loading";
   const showPasskey = config.status === "ready" && config.passkeyEnabled && supportsPasskey && !state.passkeyGone;
   const mode = config.registrationMode;
   // A call of the form that is shown is still running: the visitor stays on that form until it answers, or its
@@ -202,8 +204,9 @@ function SignInStep({state, dispatch, applyResult, onError, step, config}: Login
         disabledKeys={disabledTabs}
         onSelectionChange={(key) => dispatch({type: "tab", step: key === "otp-phone" ? "otp-phone" : "password"})}
       >
-        <Tabs.ListContainer className={smsUsable ? undefined : "hidden"}>
-          <Tabs.List aria-label={t("login.methodsLabel")}>
+        {/* While /auth/config is awaited the bar's place is kept (the tabs invisible, a skeleton over them), so the form is where it will be when SMS turns out usable and does not move down under a typing hand. */}
+        <Tabs.ListContainer className={loadingConfig ? "relative" : smsUsable ? undefined : "hidden"}>
+          <Tabs.List aria-label={t("login.methodsLabel")} className={loadingConfig ? "invisible" : undefined}>
             <Tabs.Tab id="password">
               {t("login.tabPassword")}
               <Tabs.Indicator />
@@ -213,9 +216,16 @@ function SignInStep({state, dispatch, applyResult, onError, step, config}: Login
               <Tabs.Indicator />
             </Tabs.Tab>
           </Tabs.List>
+          {loadingConfig ? (
+            <>
+              <span role="status" aria-busy="true" className="sr-only">
+                {c("loading")}
+              </span>
+              <Skeleton aria-hidden className="absolute inset-0 rounded-(--radius-box)" />
+            </>
+          ) : null}
         </Tabs.ListContainer>
-        {config.status === "loading" ? <Skeleton aria-hidden className="h-10 w-full rounded-(--radius-box)" /> : null}
-        <Tabs.Panel id="password" className={smsUsable ? "px-0 pt-4 pb-0" : "p-0"}>
+        <Tabs.Panel id="password" className={smsUsable || loadingConfig ? "px-0 pt-4 pb-0" : "p-0"}>
           <PasswordForm {...{state, dispatch, applyResult, onError, onBusy: setBusy}} />
         </Tabs.Panel>
         {smsUsable ? (

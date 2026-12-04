@@ -14,13 +14,15 @@ import {useTranslations} from "next-intl";
 import {useEffect, useRef, useState} from "react";
 
 import {ConfirmFrame} from "../dialog/ConfirmFrame.tsx";
+import {PrimaryButton} from "../forms/PrimaryButton.tsx";
+import {profileHref} from "../profiles/profileRoutes.ts";
 
 // T-119, T-309, spec 8.12. The first-run checklist at the top of /profiles.
 //
 // Steps 1 to 4 are FACTS derived from API data as phases deliver it (a profile
 // exists, a filter is on, ...). They are never stored, or they would drift. Only
 // `dismissed_at` and `tutorial_seen_at` live on the server, in
-// users.onboarding_state.
+// users.onboarding_state. Every step has a button that goes where the step is done.
 
 export type OnboardingFacts = {
   createProfile: boolean;
@@ -57,14 +59,16 @@ export function useOnboardingState() {
 
 type StepId = keyof OnboardingFacts | "tutorial";
 
-const STEPS: readonly {id: StepId; icon: GeneralIconName; href?: string}[] = [
+const STEPS: readonly {id: StepId; icon: GeneralIconName}[] = [
   {id: "createProfile", icon: "profiles"},
   {id: "enableFilter", icon: "filters"},
-  {id: "addEndpoint", icon: "endpoints", href: "/endpoints"},
-  {id: "configureEndpoint", icon: "settings", href: "/endpoints"},
-  // The tutorial is the docs (P7); no page to open yet. Its button appears with its target.
+  {id: "addEndpoint", icon: "endpoints"},
+  {id: "configureEndpoint", icon: "settings"},
   {id: "tutorial", icon: "help"},
 ];
+
+/** The profile list opens its Add dialog from this parameter, so the step works from any page that shows the card. */
+const ADD_PROFILE_HREF = "/profiles?profileDialog=add";
 
 /**
  * The card goes once the dismissal is saved, and the Hide button that had focus goes with it, so focus
@@ -91,7 +95,8 @@ export function OnboardingCard({facts: given}: {facts?: OnboardingFacts} = {}) {
   const router = useRouter();
   const own = useOnboardingFacts();
   const facts = given ?? own;
-  const {hintsEnabled, dismissed, dismiss} = useOnboardingState();
+  const {hintsEnabled, dismissed, tutorialSeen, dismiss, markTutorialSeen} = useOnboardingState();
+  const firstProfileId = useProfiles().data?.[0]?.id;
   const [confirmOpen, setConfirmOpen] = useState(false);
   // Set when THIS card saved the dismissal, so that hiding it through Account (hints off) moves no focus.
   const savedHere = useRef(false);
@@ -105,7 +110,23 @@ export function OnboardingCard({facts: given}: {facts?: OnboardingFacts} = {}) {
   // Hints off in Account hides the card without dismissing it.
   if (!hintsEnabled || dismissed) return null;
 
-  const isDone = (id: StepId) => (id === "tutorial" ? false : facts[id]);
+  // The guide counts as done once it was opened (`tutorial_seen_at`); the other four are facts.
+  const isDone = (id: StepId) => (id === "tutorial" ? tutorialSeen : facts[id]);
+  const open = (id: StepId) => {
+    switch (id) {
+      case "createProfile":
+        return router.push(ADD_PROFILE_HREF);
+      case "enableFilter":
+        return router.push(firstProfileId ? profileHref(firstProfileId, "filters") : ADD_PROFILE_HREF);
+      case "addEndpoint":
+      case "configureEndpoint":
+        return router.push("/endpoints");
+      case "tutorial":
+        // Failing to remember that it was opened must not stop the person from reading it.
+        void markTutorialSeen().catch(() => undefined);
+        return router.push("/docs");
+    }
+  };
   const done = STEPS.filter((s) => isDone(s.id)).length;
 
   return (
@@ -141,13 +162,13 @@ export function OnboardingCard({facts: given}: {facts?: OnboardingFacts} = {}) {
                 <ItemCard.Action>
                   <span className="text-success-soft-foreground text-sm">{t("onboarding.done")}</span>
                 </ItemCard.Action>
-              ) : step.href ? (
+              ) : (
                 <ItemCard.Action>
-                  <Button size="sm" variant="outline" onPress={() => router.push(step.href!)}>
-                    {t("onboarding.start")}
+                  <Button size="sm" variant="outline" onPress={() => open(step.id)}>
+                    {t(`onboarding.steps.${step.id}.action`)}
                   </Button>
                 </ItemCard.Action>
-              ) : null}
+              )}
             </ItemCard>
           );
         })}
@@ -163,8 +184,7 @@ export function OnboardingCard({facts: given}: {facts?: OnboardingFacts} = {}) {
             <Button slot="close" variant="tertiary">
               {c("cancel")}
             </Button>
-            <Button
-              variant="danger"
+            <PrimaryButton
               onPress={async () => {
                 setConfirmOpen(false);
                 savedHere.current = true;
@@ -178,7 +198,7 @@ export function OnboardingCard({facts: given}: {facts?: OnboardingFacts} = {}) {
               }}
             >
               {t("onboarding.confirm.action")}
-            </Button>
+            </PrimaryButton>
           </>
         }
       >

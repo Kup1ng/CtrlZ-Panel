@@ -23,7 +23,7 @@ import {EditorActions} from "../forms/EditorActions.tsx";
 import {FormError} from "../forms/FormError.tsx";
 import {useApiForm} from "../forms/useApiForm.ts";
 import {MAX_IMPORT_BYTES, toBase64} from "./profileList.ts";
-import {useAnnounceCreated} from "./profileCreated.ts";
+import {useAnnounceCreated, useOpenCreated} from "./profileCreated.ts";
 import {FooterPortal, useFooterSlot} from "./footerSlot.tsx";
 import type {JobTarget} from "./jobTarget.ts";
 import {JobRunningNotice} from "./JobRunningNotice.tsx";
@@ -62,6 +62,7 @@ function ImportForm({onClose, onBusy, onJob, slot}: {onClose: () => void; onBusy
   const fieldText = useScreenFieldText();
   const importProfile = useImportProfile();
   const announce = useAnnounceCreated();
+  const openCreated = useOpenCreated();
   const form = useApiForm({fieldNamespace: "profiles"});
   const [file, setFile] = useState<Picked | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
@@ -116,7 +117,11 @@ function ImportForm({onClose, onBusy, onJob, slot}: {onClose: () => void; onBusy
       if (!alive()) return;
       finish();
       if (result.kind === "job") onJob({jobId: result.job.id, kind: "import"});
-      else announce(result.data, t("dialogs.import.imported", {name: result.data.profile.name}));
+      else {
+        announce(result.data, t("dialogs.import.imported", {name: result.data.profile.name}));
+        openCreated(result.data.profile.id);
+        return;
+      }
       onClose();
     } catch (error) {
       if (!alive()) return;

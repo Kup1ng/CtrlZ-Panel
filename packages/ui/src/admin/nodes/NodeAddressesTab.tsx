@@ -13,6 +13,7 @@ import {isHandledError} from "../../feedback/handleApiError.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 import {keepFocus} from "../shared/restoreFocus.ts";
 import {useAdminForm} from "../shared/useAdminForm.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
@@ -170,7 +171,7 @@ function BindCard({node}: {node: NodeView}) {
                 take(base);
               }}
             >
-              {a("settings.cancel")}
+              {a("settings.discard")}
             </Button>
             <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || conflict || form.retryIn > 0}>
               {form.retryIn > 0 ? a("settings.retryIn", {seconds: form.retryIn}) : t("node.bind.submit")}
@@ -190,7 +191,7 @@ function OldAddresses({node}: {node: NodeView}) {
   const mine = given.data?.filter((r) => r.node_id === node.id) ?? [];
   return (
     <NodeCard title={t("node.addressesTab.old.title")} description={t("node.addressesTab.old.text")} testId="addresses-old" className="lg:col-span-2">
-      {given.isPending ? <p className="text-muted text-sm">{t("node.addressesTab.old.loading")}</p> : null}
+      {given.isPending ? <BlockSkeleton height="h-12" label={t("node.addressesTab.old.loading")} /> : null}
       {given.isError ? <p className="text-danger text-sm">{t("node.addressesTab.old.error")}</p> : null}
       {given.data && mine.length === 0 ? <p className="text-muted text-sm">{t("node.addressesTab.old.empty")}</p> : null}
       {mine.length > 0 ? (

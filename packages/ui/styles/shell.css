@@ -112,6 +112,7 @@
 
 /* Collapsed to the icon rail (48px): only the mark stays. */
 .sidebar[data-state="collapsed"] .shell-logo-name,
+.sidebar[data-state="collapsed"] .shell-logo-caret,
 .sidebar[data-state="collapsed"] .shell-bell {
   display: none;
 }
@@ -208,6 +209,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A phone has no room for a second line of ellipsis: the subtitle is the explanation of the page, so it wraps (two lines at most) and the title keeps one line. */
+@media (width < 48rem) {
+  .page-header__subtitle {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .page-header__tools {

@@ -82,7 +82,7 @@ for (const {lang, dir} of LANGS) {
       const mock = await installApiMock(context, {
         me: meFixture({user: {must_reset: true}, security: {totp_enabled: true}}),
         handlers: {
-          "POST /account/password": err(403, "reauth_required"),
+          "POST /account/password": err(403, "step_up_required"),
           "POST /auth/reauth": (call) => {
             const body = call.body as {password?: string; recovery_code?: string};
             return body.password === "wrong-current-1" ? err(401, "invalid_credentials") : err(401, "totp_invalid");

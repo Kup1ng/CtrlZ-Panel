@@ -77,6 +77,8 @@ type (
 	}
 	ReauthOK struct {
 		Method Method `json:"method"`
+		// For is the operation id a step-up token was made for (p1-auth 3.5a); empty when the reauth opened the window.
+		For StepUpFor `json:"for,omitempty"`
 	}
 	ReauthFailed struct {
 		Method Method `json:"method"`
@@ -320,6 +322,8 @@ type (
 	}
 	AdminTOTPFresh struct {
 		Admin uuid.UUID `json:"-"`
+		// For is the operation id a step-up token was made for (p1-auth 3.5a); empty when the call opened the window.
+		For StepUpFor `json:"for,omitempty"`
 	}
 	// AdminNoticesAck is written when an admin acknowledges the banner. It records
 	// how many notices the session was allowed to clear and how many it was not

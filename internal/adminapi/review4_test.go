@@ -21,7 +21,7 @@ func within(t *testing.T, what string, a, b time.Time, d time.Duration) {
 	}
 }
 
-// TestAdminSessionClocksUseTheApplicationClock covers admin-r4-1. The five minute
+// TestAdminSessionClocksUseTheApplicationClock covers admin-r4-1. The 2 hour
 // window and the notice cutoff are compared with the application clock, so the
 // session columns they read must be stamped with it. They were stamped by the
 // database's now(): a database 3 hours ahead kept the window open for hours, one
@@ -42,7 +42,7 @@ func TestAdminSessionClocksUseTheApplicationClock(t *testing.T) {
 			within(t, "totp_verified_at against the application clock", verified, r.ck.now(), 2*time.Second)
 			within(t, "created_at against the application clock", created, r.ck.now(), 2*time.Second)
 
-			// The window opened by the login lasts five minutes of application time.
+			// The window opened by the login lasts two hours of application time (D88).
 			b.put("/settings/registration", map[string]any{"mode": "closed"}).want(200, "")
 			var me struct {
 				FreshUntil *time.Time `json:"fresh_until"`
@@ -51,10 +51,11 @@ func TestAdminSessionClocksUseTheApplicationClock(t *testing.T) {
 			if me.FreshUntil == nil {
 				t.Fatal("no fresh_until right after a login with a code")
 			}
-			within(t, "fresh_until", *me.FreshUntil, r.ck.now().Add(5*time.Minute), 2*time.Second)
+			within(t, "fresh_until", *me.FreshUntil, r.ck.now().Add(session.ProofWindow), 2*time.Second)
 			r.ck.add(4 * time.Minute)
 			b.put("/settings/registration", map[string]any{"mode": "closed"}).want(200, "")
-			r.ck.add(2 * time.Minute)
+			// The window is longer than the admin idle life, so the end of it is reached by moving the stamp.
+			r.ageFresh(t, session.ProofWindow)
 			b.put("/settings/registration", map[string]any{"mode": "closed"}).want(403, "totp_fresh_required")
 
 			// A fresh code reopens it from the application time as well.
@@ -63,7 +64,7 @@ func TestAdminSessionClocksUseTheApplicationClock(t *testing.T) {
 				FreshUntil time.Time `json:"fresh_until"`
 			}
 			b.post("/auth/totp/fresh", map[string]any{"code": totpNow(seed)}).want(200, "").json(&win)
-			within(t, "fresh_until after /auth/totp/fresh", win.FreshUntil, r.ck.now().Add(5*time.Minute), 2*time.Second)
+			within(t, "fresh_until after /auth/totp/fresh", win.FreshUntil, r.ck.now().Add(session.ProofWindow), 2*time.Second)
 			r.env.Scan(t, `SELECT totp_verified_at FROM ctrlz.admin_sessions WHERE admin_id = $1`, []any{seedAdmin}, &verified)
 			within(t, "totp_verified_at after /auth/totp/fresh", verified, r.ck.now(), 2*time.Second)
 			b.put("/settings/registration", map[string]any{"mode": "closed"}).want(200, "")

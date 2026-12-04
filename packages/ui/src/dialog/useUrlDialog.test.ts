@@ -60,7 +60,7 @@ describe("useUrlDialog", () => {
   async function setup(startUrl: string) {
     vi.resetModules();
     const store = new Map<string, string>();
-    const listeners = new Map<string, () => void>();
+    const listeners = new Map<string, Array<() => void>>();
     const win = {
       location: {href: startUrl},
       history: {
@@ -68,8 +68,11 @@ describe("useUrlDialog", () => {
         replaceState: vi.fn((_s: unknown, _t: string, url: string) => void (win.location.href = new URL(url, win.location.href).href)),
         back: vi.fn(),
       },
-      addEventListener: (name: string, fn: () => void) => void listeners.set(name, fn),
+      addEventListener: (name: string, fn: () => void) => void listeners.set(name, [...(listeners.get(name) ?? []), fn]),
+      removeEventListener: (name: string, fn: () => void) => void listeners.set(name, (listeners.get(name) ?? []).filter((f) => f !== fn)),
     };
+    // The browser calls every listener of an event, in the order they were added.
+    const fire = (name: string) => [...(listeners.get(name) ?? [])].forEach((fn) => fn());
     vi.stubGlobal("window", win);
     vi.stubGlobal("sessionStorage", {
       getItem: (k: string) => store.get(k) ?? null,
@@ -90,7 +93,7 @@ describe("useUrlDialog", () => {
       );
       return dialog;
     };
-    return {win, store, listeners, read, mod};
+    return {win, store, listeners, fire, read, mod};
   }
 
   it("pushes one entry to open, and Back is what closes a dialog this tab opened", async () => {
@@ -129,19 +132,62 @@ describe("useUrlDialog", () => {
   });
 
   it("forgets the pushed flag when the history moved past the entry, so a later close cannot leave the app", async () => {
-    const {win, store, listeners, read, mod} = await setup("https://x.test/fa/p");
+    const {win, store, fire, read, mod} = await setup("https://x.test/fa/p");
     read().open("tall");
     expect(store.get(mod.pushedKey("ruleDialog"))).toBe("1");
     win.location.href = "https://x.test/fa/p"; // Back: the parameter is gone
-    listeners.get("popstate")!();
+    fire("popstate");
     expect(store.has(mod.pushedKey("ruleDialog"))).toBe(false);
   });
 
   it("keeps the flag of a dialog that is still in the URL on popstate", async () => {
-    const {win, store, listeners, read, mod} = await setup("https://x.test/fa/p");
+    const {win, store, fire, read, mod} = await setup("https://x.test/fa/p");
     read().open("tall");
-    listeners.get("popstate")!();
+    fire("popstate");
     expect(win.location.href).toContain("ruleDialog=tall");
     expect(store.get(mod.pushedKey("ruleDialog"))).toBe("1");
+  });
+
+  // PF-r1-5: opening a page from a dialog (Add, Import, Duplicate) must not leave the list twice in the history.
+  describe("leaveDialogEntry", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("drops the entry this tab pushed with one Back, and goes on only after the history has moved", async () => {
+      vi.useFakeTimers();
+      const {win, store, fire, read, mod} = await setup("https://x.test/fa/profiles");
+      read().open("add");
+      const then = vi.fn();
+      mod.leaveDialogEntry("ruleDialog", then);
+      expect(win.history.back).toHaveBeenCalledOnce();
+      expect(win.history.replaceState).not.toHaveBeenCalled();
+      expect(store.has(mod.pushedKey("ruleDialog"))).toBe(false);
+      expect(then).not.toHaveBeenCalled();
+      win.location.href = "https://x.test/fa/profiles"; // Back landed on the list
+      fire("popstate");
+      vi.advanceTimersByTime(1);
+      expect(then).toHaveBeenCalledOnce();
+      vi.advanceTimersByTime(1000); // the fallback timer is gone: it does not run it again
+      expect(then).toHaveBeenCalledOnce();
+    });
+
+    it("goes on after a short wait when no popstate comes", async () => {
+      vi.useFakeTimers();
+      const {win, read, mod} = await setup("https://x.test/fa/profiles");
+      read().open("add");
+      const then = vi.fn();
+      mod.leaveDialogEntry("ruleDialog", then);
+      vi.advanceTimersByTime(700);
+      expect(then).toHaveBeenCalledOnce();
+      expect(win.history.back).toHaveBeenCalledOnce();
+    });
+
+    it("strips the parameter and goes on at once when the visitor arrived on the link", async () => {
+      const {win, mod} = await setup("https://x.test/fa/profiles?ruleDialog=add");
+      const then = vi.fn();
+      mod.leaveDialogEntry("ruleDialog", then);
+      expect(win.history.back).not.toHaveBeenCalled();
+      expect(win.location.href).toBe("https://x.test/fa/profiles");
+      expect(then).toHaveBeenCalledOnce();
+    });
   });
 });

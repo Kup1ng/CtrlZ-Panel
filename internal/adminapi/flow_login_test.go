@@ -237,7 +237,7 @@ func TestAdminFreshTOTP(t *testing.T) {
 	b.mustLogin(seed)
 
 	stale := func() {
-		r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+		r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	}
 	stale()
 	b.put("/settings/registration", map[string]any{"mode": "closed"}).want(403, "totp_fresh_required")
@@ -255,7 +255,7 @@ func TestAdminFreshTOTP(t *testing.T) {
 		FreshUntil time.Time `json:"fresh_until"`
 	}
 	b.post("/auth/totp/fresh", map[string]any{"code": c}).want(200, "").json(&win)
-	if d := time.Until(win.FreshUntil); d < 4*time.Minute || d > 5*time.Minute+5*time.Second {
+	if d := time.Until(win.FreshUntil); d < session.ProofWindow-time.Minute || d > session.ProofWindow+5*time.Second {
 		t.Fatalf("fresh_until is %v away", d)
 	}
 	b.put("/settings/registration", map[string]any{"mode": "closed"}).want(200, "")

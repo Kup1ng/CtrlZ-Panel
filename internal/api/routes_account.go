@@ -101,6 +101,12 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 	if err != nil {
 		return nil, err
 	}
+	// The end of the reauth window comes from the session lookup the request already made, so it costs no query. A step-up token
+	// (p1-auth 3.5a) never moves it.
+	if until := s.d.Sessions.ReauthUntil(p.ReauthAt); until != nil {
+		u := until.UTC()
+		m.Security.ReauthUntil = &u
+	}
 	return gen.GetMe200JSONResponse{MeJSONResponse: gen.MeJSONResponse(m)}, nil
 }
 

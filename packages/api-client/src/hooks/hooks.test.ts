@@ -72,7 +72,7 @@ import {
   securityUnread,
   unreadPastCap,
 } from "./notifications.ts";
-import {dismissedOnboardingState, dismissOnboarding, isOnboardingDismissed, updatePreferences, useOnboarding} from "./preferences.ts";
+import {dismissedOnboardingState, dismissOnboarding, isOnboardingDismissed, isTutorialSeen, updatePreferences, useOnboarding} from "./preferences.ts";
 import {publicConfigQueryOptions} from "./config.ts";
 import {logoutAllMutationOptions, sessionKeys, sessionsQueryOptions} from "./sessions.ts";
 import {passkeyKeys, passkeyMutationOptions, passkeysQueryOptions} from "./passkeys.ts";
@@ -639,6 +639,19 @@ describe("preferences and onboarding", () => {
     expect(body.onboarding_state).toMatchObject({v: 1, tutorial_seen_at: "2026-11-01T00:00:00Z"});
     expect(typeof (body.onboarding_state as {dismissed_at: unknown}).dismissed_at).toBe("string");
     expect(Object.keys(body)).toEqual(["onboarding_state"]);
+  });
+
+  it("markTutorialSeen PATCHes the stored state plus tutorial_seen_at, and the hook then reads it as seen", async () => {
+    const client = newClient();
+    client.setQueryData(meKeys.all, meFixture({user: {onboarding_state: {v: 1, custom: 3}}}));
+    expect(renderHook(client, useOnboarding).tutorialSeen).toBe(false);
+    server.answer = (s) => json(200, meFixture({user: {onboarding_state: (s.body as {onboarding_state: Record<string, string | number>}).onboarding_state}}));
+    await renderHook(client, useOnboarding).markTutorialSeen();
+    const sent = (server.seen[0]!.body as {onboarding_state: Record<string, unknown>}).onboarding_state;
+    expect(sent).toMatchObject({v: 1, custom: 3});
+    expect(isTutorialSeen(sent as never)).toBe(true);
+    expect(renderHook(client, useOnboarding).tutorialSeen).toBe(true);
+    for (const state of [undefined, {}, {tutorial_seen_at: ""}, {tutorial_seen_at: 1}] as const) expect(isTutorialSeen(state as never)).toBe(false);
   });
 });
 

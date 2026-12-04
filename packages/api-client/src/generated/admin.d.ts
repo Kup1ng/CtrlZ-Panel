@@ -97,8 +97,10 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Prove the authenticator again, for the next five minutes
-         * @description Errors: `totp_invalid`, `totp_step_reused`, `too_many_attempts`.
+         * Prove the authenticator again, for the next two hours, or make a step-up token for one request
+         * @description Without `for` the window opens for two hours (200). With `for` (the method and the path of one request of the step-up
+         *     list, p1-auth 3.5a) the answer is 201 `StepUp`: a token for that one request; the window is not opened or moved.
+         *     Errors: `totp_invalid`, `totp_step_reused`, `too_many_attempts`, `validation_failed`.
          */
         post: operations["adminTotpFresh"];
         delete?: never;
@@ -257,8 +259,8 @@ export interface paths {
          *     password, expired or not, and who holds no second factor. A user who set
          *     their own password, and an OTP-only user, are `password_not_one_time`.
          *     Revokes every session and refresh token of the user and their open mfa and
-         *     reset tickets. Errors: `not_found`, `password_not_one_time`,
-         *     `totp_fresh_required`, `server_busy`.
+         *     reset tickets. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `not_found`, `password_not_one_time`,
+         *     `step_up_required`, `server_busy`.
          */
         post: operations["reissueOneTimePassword"];
         delete?: never;
@@ -372,7 +374,7 @@ export interface paths {
          *     A change of RP ID ends an unfinished
          *     `webauthn_rp_change` job (a newer change replaces it), so `conflict` means
          *     another admin changed it at the same moment and this one retries.
-         *     Errors: `validation_failed`, `conflict`, `totp_fresh_required`,
+         *     Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `validation_failed`, `conflict`, `step_up_required`,
          *     `cert_not_public`.
          */
         put: operations["putWebauthn"];
@@ -826,8 +828,8 @@ export interface paths {
         put?: never;
         /**
          * Move a pending node to active (p4-nodes 4.2 step 5)
-         * @description The table the log would carry with the node active must be valid (SC 8a.4). Errors: `not_found`,
-         *     `node_state`, `table_invalid`, `totp_fresh_required`.
+         * @description The table the log would carry with the node active must be valid (SC 8a.4). Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `not_found`,
+         *     `node_state`, `table_invalid`, `step_up_required`.
          */
         post: operations["approveNode"];
         delete?: never;
@@ -848,8 +850,8 @@ export interface paths {
         /**
          * Revoke an active node, which is terminal (p4-nodes 4.5)
          * @description Queues the `node_revoked` job in the same transaction. Never refused for the state of the table: a
-         *     revocation is the answer to a compromise. A pending node is removed, not revoked. Errors: `not_found`,
-         *     `node_state`, `totp_fresh_required`.
+         *     revocation is the answer to a compromise. A pending node is removed, not revoked. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `not_found`,
+         *     `node_state`, `step_up_required`.
          */
         post: operations["revokeNode"];
         delete?: never;
@@ -1130,8 +1132,8 @@ export interface paths {
         /**
          * Change the zone and the hosts (p4-nodes 9.2, 10.4)
          * @description The body replaces the three values: an absent `panel_host` or `admin_host` clears the requested host. A change of
-         *     `dns_zone` from one value to another starts a transition of `transition_days` and queues `domain_change`. Errors:
-         *     `domain_invalid`, `transition_active`, `totp_fresh_required`.
+         *     `dns_zone` from one value to another starts a transition of `transition_days` and queues `domain_change`. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors:
+         *     `domain_invalid`, `transition_active`, `step_up_required`.
          */
         put: operations["putDomainSettings"];
         post?: never;
@@ -1175,9 +1177,9 @@ export interface paths {
          * Upload a certificate chain and its key (p4-nodes 4.3, 9.2)
          * @description The chain and the key are checked before anything is stored: the key must be the leaf's, the leaf valid now and for
          *     at least 7 days, the chain verified against the public roots embedded in the binary, and the names the rule of the
-         *     kind. The key is sealed to the intake key of its kind and is never stored, answered or logged in the clear. Errors:
+         *     kind. The key is sealed to the intake key of its kind and is never stored, answered or logged in the clear. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors:
          *     `cert_invalid`, `cert_key_mismatch`, `cert_not_public`, `cert_expiring`, `service_unavailable`,
-         *     `totp_fresh_required`.
+         *     `step_up_required`.
          */
         post: operations["uploadCertificate"];
         delete?: never;
@@ -1366,7 +1368,7 @@ export interface paths {
         put?: never;
         /**
          * The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
-         * @description Writes an audit row with ids only. Errors: `not_found`, `totp_fresh_required`.
+         * @description Writes an audit row with ids only. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the fresh window does not serve it. Errors: `not_found`, `step_up_required`.
          */
         post: operations["revealXrayConfig"];
         delete?: never;
@@ -1451,6 +1453,23 @@ export interface components {
         TotpCodeRequest: {
             code: string;
         };
+        AdminFreshRequest: {
+            code: string;
+            for?: components["schemas"]["StepUpTarget"];
+        };
+        /** @description The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in, for example `{"method": "POST", "path": "/nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve"}`. */
+        StepUpTarget: {
+            /** @enum {string} */
+            method: "POST" | "PUT" | "PATCH" | "DELETE";
+            /** @example /nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve */
+            path: string;
+        };
+        /** @description A step-up token (p1-auth 3.5a). The token is shown once; it opens no window. */
+        StepUp: {
+            token: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
         FreshWindow: {
             /** Format: date-time */
             fresh_until: string;
@@ -1467,7 +1486,7 @@ export interface components {
             totp_enrolled: boolean;
             /**
              * Format: date-time
-             * @description Present while the five minute window is open.
+             * @description Present while the two hour window is open.
              */
             fresh_until?: string;
             notices: components["schemas"]["AdminNotice"][];
@@ -2337,6 +2356,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description A step-up token for the one request named in `for`. The window is not opened or moved. */
+        StepUpMade: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["StepUp"];
+            };
+        };
         /** @description No admin session, or it is revoked, disabled or past its limit (`session_expired`). */
         SessionExpired: {
             headers: {
@@ -2384,6 +2412,11 @@ export interface components {
     };
     parameters: {
         Id: string;
+        /**
+         * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+         *     stored, logged or put in a URL.
+         */
+        StepUpToken: string;
         /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
         Cursor: string;
         Limit: number;
@@ -2503,7 +2536,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TotpCodeRequest"];
+                "application/json": components["schemas"]["AdminFreshRequest"];
             };
         };
         responses: {
@@ -2516,6 +2549,7 @@ export interface operations {
                     "application/json": components["schemas"]["FreshWindow"];
                 };
             };
+            201: components["responses"]["StepUpMade"];
             default: components["responses"]["Problem"];
         };
     };
@@ -2685,7 +2719,13 @@ export interface operations {
     reissueOneTimePassword: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path: {
                 tenant_id: string;
                 user_id: string;
@@ -2874,7 +2914,13 @@ export interface operations {
     putWebauthn: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -3484,7 +3530,13 @@ export interface operations {
     approveNode: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -3511,7 +3563,13 @@ export interface operations {
     revokeNode: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -3934,7 +3992,13 @@ export interface operations {
     putDomainSettings: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4005,7 +4069,13 @@ export interface operations {
     uploadCertificate: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4258,7 +4328,13 @@ export interface operations {
     revealXrayConfig: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };

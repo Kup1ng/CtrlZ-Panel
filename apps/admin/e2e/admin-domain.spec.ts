@@ -302,6 +302,28 @@ for (const {lang, dir} of LANGS) {
       await dialog.page().getByRole("option", {name: N(`domain.certs.kinds.${kind}`)}).click();
     };
 
+    test("A1: Escape on a clean upload dialog closes it, and on pasted work it asks first (Keep editing stays, Cancel is a decision)", async ({page, context, baseURL}) => {
+      await openAdmin(context, baseURL, {handlers: world().handlers});
+      await goto(page);
+      let dialog = await openUpload(page);
+      await page.keyboard.press("Escape");
+      await expect(dialog).toBeHidden();
+      dialog = await openUpload(page);
+      await dialog.getByTestId("cert-chain").fill(CHAIN);
+      await page.keyboard.press("Escape");
+      const ask = page.getByRole("alertdialog");
+      await expect(ask).toBeVisible();
+      await ask.getByRole("button", {name: commonText(lang, "discard.keep")}).click();
+      await expect(ask).toBeHidden();
+      await expect(dialog.getByTestId("cert-chain")).toHaveValue(CHAIN);
+      // The close button asks the same, and Discard closes the dialog and drops the text.
+      await dialog.getByRole("button", {name: commonText(lang, "close")}).click();
+      await ask.getByRole("button", {name: commonText(lang, "discard.discard")}).click();
+      await expect(dialog).toBeHidden();
+      dialog = await openUpload(page);
+      await expect(dialog.getByTestId("cert-chain")).toHaveValue("");
+    });
+
     test("T-344: an upload sends the kind, the chain and the key once (after the fresh code), shows the new row, and leaves no key behind", async ({page, context, baseURL}) => {
       const w = world({freshRequired: true});
       const mock = await openAdmin(context, baseURL, {handlers: w.handlers});

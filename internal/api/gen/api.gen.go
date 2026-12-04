@@ -2181,6 +2181,30 @@ func (e ShareAppleParamsProtocol) Valid() bool {
 	}
 }
 
+// Defines values for StepUpTargetMethod.
+const (
+	DELETE StepUpTargetMethod = "DELETE"
+	PATCH  StepUpTargetMethod = "PATCH"
+	POST   StepUpTargetMethod = "POST"
+	PUT    StepUpTargetMethod = "PUT"
+)
+
+// Valid indicates whether the value is a known member of the StepUpTargetMethod enum.
+func (e StepUpTargetMethod) Valid() bool {
+	switch e {
+	case DELETE:
+		return true
+	case PATCH:
+		return true
+	case POST:
+		return true
+	case PUT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TargetKind.
 const (
 	TargetKindAuto     TargetKind = "auto"
@@ -3450,8 +3474,11 @@ type Me struct {
 		EnforcePasskey        bool       `json:"enforce_passkey"`
 		PasskeyReviewRequired bool       `json:"passkey_review_required"`
 		Passkeys              int        `json:"passkeys"`
-		RecoveryCodesLeft     int        `json:"recovery_codes_left"`
-		TotpEnabled           bool       `json:"totp_enabled"`
+
+		// ReauthUntil The end of the reauth window; present while it is open.
+		ReauthUntil       *time.Time `json:"reauth_until,omitempty"`
+		RecoveryCodesLeft int        `json:"recovery_codes_left"`
+		TotpEnabled       bool       `json:"totp_enabled"`
 	} `json:"security"`
 	Tenant struct {
 		// AccountCode The six characters the claim link page shows (P3 7.5): the person compares them with this.
@@ -3861,8 +3888,18 @@ type PublicFreeDns struct {
 	PrimaryFreeIp  *string `json:"primary_free_ip,omitempty"`
 }
 
+// ReauthPasskeyBeginRequest defines model for ReauthPasskeyBeginRequest.
+type ReauthPasskeyBeginRequest struct {
+	// For The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in,
+	// for example `{"method": "DELETE", "path": "/account/passkeys/0193f0e2-7c1a-7d00-8000-000000000000"}`.
+	For *StepUpTarget `json:"for,omitempty"`
+}
+
 // ReauthRequest defines model for ReauthRequest.
 type ReauthRequest struct {
+	// For The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in,
+	// for example `{"method": "DELETE", "path": "/account/passkeys/0193f0e2-7c1a-7d00-8000-000000000000"}`.
+	For            *StepUpTarget       `json:"for,omitempty"`
 	OtpChallengeId *openapi_types.UUID `json:"otp_challenge_id,omitempty"`
 	OtpCode        *string             `json:"otp_code,omitempty"`
 	Password       *string             `json:"password,omitempty"`
@@ -4269,6 +4306,22 @@ type StampOfAddress struct {
 	Stamp string    `json:"stamp"`
 }
 
+// StepUp A step-up token (p1-auth 3.5a). The token is shown once; it opens no window and moves no cookie.
+type StepUp struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Token     string    `json:"token"`
+}
+
+// StepUpTarget The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in,
+// for example `{"method": "DELETE", "path": "/account/passkeys/0193f0e2-7c1a-7d00-8000-000000000000"}`.
+type StepUpTarget struct {
+	Method StepUpTargetMethod `json:"method"`
+	Path   string             `json:"path"`
+}
+
+// StepUpTargetMethod defines model for StepUpTarget.Method.
+type StepUpTargetMethod string
+
 // Target Where a Redirect goes. A request names a location by `location_id`; `location` is in responses only, read by
 // id, so a row whose location left the set can still be shown.
 type Target struct {
@@ -4413,6 +4466,9 @@ type ShareId = openapi_types.UUID
 // Slug defines model for Slug.
 type Slug = string
 
+// StepUpToken defines model for StepUpToken.
+type StepUpToken = string
+
 // Ticket defines model for Ticket.
 type Ticket = string
 
@@ -4428,6 +4484,9 @@ type RateLimited = Error
 // SessionExpired defines model for SessionExpired.
 type SessionExpired = Error
 
+// StepUpMade A step-up token (p1-auth 3.5a). The token is shown once; it opens no window and moves no cookie.
+type StepUpMade = StepUp
+
 // Unavailable defines model for Unavailable.
 type Unavailable = Error
 
@@ -4438,6 +4497,38 @@ type LoginPassword = LoginPasswordRequest
 type PasskeyFinishParams struct {
 	// XCtrlzTicket The ticket a begin route returned.
 	XCtrlzTicket Ticket `json:"X-Ctrlz-Ticket"`
+
+	// XCtrlzStepUp The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL. Ignored by a route that does not ask for one.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
+// DeletePasskeyParams defines parameters for DeletePasskey.
+type DeletePasskeyParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL. Ignored by a route that does not ask for one.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
+// ChangePasswordParams defines parameters for ChangePassword.
+type ChangePasswordParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL. Ignored by a route that does not ask for one.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
+// TotpDisableParams defines parameters for TotpDisable.
+type TotpDisableParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL. Ignored by a route that does not ask for one.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
+// RegenerateRecoveryCodesParams defines parameters for RegenerateRecoveryCodes.
+type RegenerateRecoveryCodesParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL. Ignored by a route that does not ask for one.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
 // ListAnnouncementsParams defines parameters for ListAnnouncements.
@@ -4445,6 +4536,13 @@ type ListAnnouncementsParams struct {
 	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// CreateApiTokenParams defines parameters for CreateApiToken.
+type CreateApiTokenParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL. Ignored by a route that does not ask for one.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
 // PasskeyLoginFinishParams defines parameters for PasskeyLoginFinish.
@@ -4691,6 +4789,9 @@ type ResetVerifyJSONRequestBody = ResetVerifyRequest
 // ReauthJSONRequestBody defines body for Reauth for application/json ContentType.
 type ReauthJSONRequestBody = ReauthRequest
 
+// ReauthPasskeyBeginJSONRequestBody defines body for ReauthPasskeyBegin for application/json ContentType.
+type ReauthPasskeyBeginJSONRequestBody = ReauthPasskeyBeginRequest
+
 // ReauthPasskeyFinishJSONRequestBody defines body for ReauthPasskeyFinish for application/json ContentType.
 type ReauthPasskeyFinishJSONRequestBody = WebAuthnResponse
 
@@ -4860,13 +4961,13 @@ type ServerInterface interface {
 	ReviewPasskeys(w http.ResponseWriter, r *http.Request)
 	// DeletePasskey Delete a passkey
 	// (DELETE /account/passkeys/{id})
-	DeletePasskey(w http.ResponseWriter, r *http.Request, id Id)
+	DeletePasskey(w http.ResponseWriter, r *http.Request, id Id, params DeletePasskeyParams)
 	// RenamePasskey Rename a passkey
 	// (PATCH /account/passkeys/{id})
 	RenamePasskey(w http.ResponseWriter, r *http.Request, id Id)
 	// ChangePassword Set a new password
 	// (POST /account/password)
-	ChangePassword(w http.ResponseWriter, r *http.Request)
+	ChangePassword(w http.ResponseWriter, r *http.Request, params ChangePasswordParams)
 	// StartPhoneChange Start a phone change; a code goes to both numbers
 	// (POST /account/phone/change)
 	StartPhoneChange(w http.ResponseWriter, r *http.Request)
@@ -4887,10 +4988,10 @@ type ServerInterface interface {
 	TotpConfirm(w http.ResponseWriter, r *http.Request)
 	// TotpDisable Turn TOTP off
 	// (POST /account/totp/disable)
-	TotpDisable(w http.ResponseWriter, r *http.Request)
+	TotpDisable(w http.ResponseWriter, r *http.Request, params TotpDisableParams)
 	// RegenerateRecoveryCodes Replace the recovery codes
 	// (POST /account/totp/recovery-codes)
-	RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request)
+	RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request, params RegenerateRecoveryCodesParams)
 	// TotpSetup Make a TOTP secret, not yet enabled
 	// (POST /account/totp/setup)
 	TotpSetup(w http.ResponseWriter, r *http.Request)
@@ -4905,7 +5006,7 @@ type ServerInterface interface {
 	ListApiTokens(w http.ResponseWriter, r *http.Request)
 	// CreateApiToken Make an API token
 	// (POST /api-tokens)
-	CreateApiToken(w http.ResponseWriter, r *http.Request)
+	CreateApiToken(w http.ResponseWriter, r *http.Request, params CreateApiTokenParams)
 	// DeleteApiToken Delete a token
 	// (DELETE /api-tokens/{tid})
 	DeleteApiToken(w http.ResponseWriter, r *http.Request, tid ApiTokenId)
@@ -4960,7 +5061,7 @@ type ServerInterface interface {
 	// ResetVerify Check the Forgot Password code and say what else is needed
 	// (POST /auth/password/reset/verify)
 	ResetVerify(w http.ResponseWriter, r *http.Request)
-	// Reauth Prove the current factors again and open a ten minute reauth window
+	// Reauth Prove the current factors again and open a two hour reauth window, or make a step-up token for one request
 	// (POST /auth/reauth)
 	Reauth(w http.ResponseWriter, r *http.Request)
 	// ReauthOtpRequest Send a reauth code to the signed-in user's own number
@@ -5301,7 +5402,7 @@ func (_ Unimplemented) ReviewPasskeys(w http.ResponseWriter, r *http.Request) {
 
 // DeletePasskey Delete a passkey
 // (DELETE /account/passkeys/{id})
-func (_ Unimplemented) DeletePasskey(w http.ResponseWriter, r *http.Request, id Id) {
+func (_ Unimplemented) DeletePasskey(w http.ResponseWriter, r *http.Request, id Id, params DeletePasskeyParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5313,7 +5414,7 @@ func (_ Unimplemented) RenamePasskey(w http.ResponseWriter, r *http.Request, id 
 
 // ChangePassword Set a new password
 // (POST /account/password)
-func (_ Unimplemented) ChangePassword(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) ChangePassword(w http.ResponseWriter, r *http.Request, params ChangePasswordParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5355,13 +5456,13 @@ func (_ Unimplemented) TotpConfirm(w http.ResponseWriter, r *http.Request) {
 
 // TotpDisable Turn TOTP off
 // (POST /account/totp/disable)
-func (_ Unimplemented) TotpDisable(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) TotpDisable(w http.ResponseWriter, r *http.Request, params TotpDisableParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
 // RegenerateRecoveryCodes Replace the recovery codes
 // (POST /account/totp/recovery-codes)
-func (_ Unimplemented) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request, params RegenerateRecoveryCodesParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5391,7 +5492,7 @@ func (_ Unimplemented) ListApiTokens(w http.ResponseWriter, r *http.Request) {
 
 // CreateApiToken Make an API token
 // (POST /api-tokens)
-func (_ Unimplemented) CreateApiToken(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) CreateApiToken(w http.ResponseWriter, r *http.Request, params CreateApiTokenParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5503,7 +5604,7 @@ func (_ Unimplemented) ResetVerify(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// Reauth Prove the current factors again and open a ten minute reauth window
+// Reauth Prove the current factors again and open a two hour reauth window, or make a step-up token for one request
 // (POST /auth/reauth)
 func (_ Unimplemented) Reauth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -6198,6 +6299,25 @@ func (siw *ServerInterfaceWrapper) PasskeyFinish(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PasskeyFinish(w, r, params)
 	}))
@@ -6238,8 +6358,32 @@ func (siw *ServerInterfaceWrapper) DeletePasskey(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DeletePasskeyParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.DeletePasskey(w, r, id)
+		siw.Handler.DeletePasskey(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6278,8 +6422,35 @@ func (siw *ServerInterfaceWrapper) RenamePasskey(w http.ResponseWriter, r *http.
 // ChangePassword operation middleware
 func (siw *ServerInterfaceWrapper) ChangePassword(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ChangePasswordParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ChangePassword(w, r)
+		siw.Handler.ChangePassword(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6400,8 +6571,35 @@ func (siw *ServerInterfaceWrapper) TotpConfirm(w http.ResponseWriter, r *http.Re
 // TotpDisable operation middleware
 func (siw *ServerInterfaceWrapper) TotpDisable(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params TotpDisableParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.TotpDisable(w, r)
+		siw.Handler.TotpDisable(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6414,8 +6612,35 @@ func (siw *ServerInterfaceWrapper) TotpDisable(w http.ResponseWriter, r *http.Re
 // RegenerateRecoveryCodes operation middleware
 func (siw *ServerInterfaceWrapper) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RegenerateRecoveryCodesParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.RegenerateRecoveryCodes(w, r)
+		siw.Handler.RegenerateRecoveryCodes(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -6528,8 +6753,35 @@ func (siw *ServerInterfaceWrapper) ListApiTokens(w http.ResponseWriter, r *http.
 // CreateApiToken operation middleware
 func (siw *ServerInterfaceWrapper) CreateApiToken(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CreateApiTokenParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.CreateApiToken(w, r)
+		siw.Handler.CreateApiToken(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10388,6 +10640,8 @@ type SessionOtpIssuedJSONResponse SessionOtpIssued
 
 type SessionsEndedJSONResponse SessionsEnded
 
+type StepUpMadeJSONResponse StepUp
+
 type UnavailableJSONResponse Error
 
 type SetHomeCountriesRequestObject struct {
@@ -10685,7 +10939,8 @@ func (response ReviewPasskeysdefaultJSONResponse) VisitReviewPasskeysResponse(w 
 }
 
 type DeletePasskeyRequestObject struct {
-	Id Id `json:"id"`
+	Id     Id `json:"id"`
+	Params DeletePasskeyParams
 }
 
 type DeletePasskeyResponseObject interface {
@@ -10766,7 +11021,8 @@ func (response RenamePasskeydefaultJSONResponse) VisitRenamePasskeyResponse(w ht
 }
 
 type ChangePasswordRequestObject struct {
-	Body *ChangePasswordJSONRequestBody
+	Params ChangePasswordParams
+	Body   *ChangePasswordJSONRequestBody
 }
 
 type ChangePasswordResponseObject interface {
@@ -11049,7 +11305,8 @@ func (response TotpConfirmdefaultJSONResponse) VisitTotpConfirmResponse(w http.R
 }
 
 type TotpDisableRequestObject struct {
-	Body *TotpDisableJSONRequestBody
+	Params TotpDisableParams
+	Body   *TotpDisableJSONRequestBody
 }
 
 type TotpDisableResponseObject interface {
@@ -11092,7 +11349,8 @@ func (response TotpDisabledefaultJSONResponse) VisitTotpDisableResponse(w http.R
 }
 
 type RegenerateRecoveryCodesRequestObject struct {
-	Body *RegenerateRecoveryCodesJSONRequestBody
+	Params RegenerateRecoveryCodesParams
+	Body   *RegenerateRecoveryCodesJSONRequestBody
 }
 
 type RegenerateRecoveryCodesResponseObject interface {
@@ -11300,7 +11558,8 @@ func (response ListApiTokensdefaultJSONResponse) VisitListApiTokensResponse(w ht
 }
 
 type CreateApiTokenRequestObject struct {
-	Body *CreateApiTokenJSONRequestBody
+	Params CreateApiTokenParams
+	Body   *CreateApiTokenJSONRequestBody
 }
 
 type CreateApiTokenResponseObject interface {
@@ -12166,6 +12425,20 @@ type ReauthResponseObject interface {
 	VisitReauthResponse(w http.ResponseWriter) error
 }
 
+type Reauth201JSONResponse struct{ StepUpMadeJSONResponse }
+
+func (response Reauth201JSONResponse) VisitReauthResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type Reauth204Response struct {
 }
 
@@ -12238,6 +12511,7 @@ func (response ReauthOtpRequestdefaultJSONResponse) VisitReauthOtpRequestRespons
 }
 
 type ReauthPasskeyBeginRequestObject struct {
+	Body *ReauthPasskeyBeginJSONRequestBody
 }
 
 type ReauthPasskeyBeginResponseObject interface {
@@ -12286,6 +12560,20 @@ type ReauthPasskeyFinishRequestObject struct {
 
 type ReauthPasskeyFinishResponseObject interface {
 	VisitReauthPasskeyFinishResponse(w http.ResponseWriter) error
+}
+
+type ReauthPasskeyFinish201JSONResponse struct{ StepUpMadeJSONResponse }
+
+func (response ReauthPasskeyFinish201JSONResponse) VisitReauthPasskeyFinishResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type ReauthPasskeyFinish204Response struct {
@@ -16477,7 +16765,7 @@ type StrictServerInterface interface {
 	// ResetVerify Check the Forgot Password code and say what else is needed
 	// (POST /auth/password/reset/verify)
 	ResetVerify(ctx context.Context, request ResetVerifyRequestObject) (ResetVerifyResponseObject, error)
-	// Reauth Prove the current factors again and open a ten minute reauth window
+	// Reauth Prove the current factors again and open a two hour reauth window, or make a step-up token for one request
 	// (POST /auth/reauth)
 	Reauth(ctx context.Context, request ReauthRequestObject) (ReauthResponseObject, error)
 	// ReauthOtpRequest Send a reauth code to the signed-in user's own number
@@ -17021,10 +17309,11 @@ func (sh *strictHandler) ReviewPasskeys(w http.ResponseWriter, r *http.Request) 
 }
 
 // DeletePasskey operation middleware
-func (sh *strictHandler) DeletePasskey(w http.ResponseWriter, r *http.Request, id Id) {
+func (sh *strictHandler) DeletePasskey(w http.ResponseWriter, r *http.Request, id Id, params DeletePasskeyParams) {
 	var request DeletePasskeyRequestObject
 
 	request.Id = id
+	request.Params = params
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.DeletePasskey(ctx, request.(DeletePasskeyRequestObject))
@@ -17080,8 +17369,10 @@ func (sh *strictHandler) RenamePasskey(w http.ResponseWriter, r *http.Request, i
 }
 
 // ChangePassword operation middleware
-func (sh *strictHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) ChangePassword(w http.ResponseWriter, r *http.Request, params ChangePasswordParams) {
 	var request ChangePasswordRequestObject
+
+	request.Params = params
 
 	var body ChangePasswordJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -17287,8 +17578,10 @@ func (sh *strictHandler) TotpConfirm(w http.ResponseWriter, r *http.Request) {
 }
 
 // TotpDisable operation middleware
-func (sh *strictHandler) TotpDisable(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) TotpDisable(w http.ResponseWriter, r *http.Request, params TotpDisableParams) {
 	var request TotpDisableRequestObject
+
+	request.Params = params
 
 	var body TotpDisableJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -17321,8 +17614,10 @@ func (sh *strictHandler) TotpDisable(w http.ResponseWriter, r *http.Request) {
 }
 
 // RegenerateRecoveryCodes operation middleware
-func (sh *strictHandler) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) RegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request, params RegenerateRecoveryCodesParams) {
 	var request RegenerateRecoveryCodesRequestObject
+
+	request.Params = params
 
 	var body RegenerateRecoveryCodesJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -17465,8 +17760,10 @@ func (sh *strictHandler) ListApiTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 // CreateApiToken operation middleware
-func (sh *strictHandler) CreateApiToken(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) CreateApiToken(w http.ResponseWriter, r *http.Request, params CreateApiTokenParams) {
 	var request CreateApiTokenRequestObject
+
+	request.Params = params
 
 	var body CreateApiTokenJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -18089,6 +18386,16 @@ func (sh *strictHandler) ReauthOtpRequest(w http.ResponseWriter, r *http.Request
 // ReauthPasskeyBegin operation middleware
 func (sh *strictHandler) ReauthPasskeyBegin(w http.ResponseWriter, r *http.Request) {
 	var request ReauthPasskeyBeginRequestObject
+
+	var body ReauthPasskeyBeginJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
 
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ReauthPasskeyBegin(ctx, request.(ReauthPasskeyBeginRequestObject))

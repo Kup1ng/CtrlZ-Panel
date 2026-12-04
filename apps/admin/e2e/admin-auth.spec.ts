@@ -53,7 +53,7 @@ for (const {lang, dir} of LANGS) {
       await expect(page.locator('input[name="password"]')).toHaveAttribute("autocomplete", "current-password");
       await expect(page.locator('input[name="totp_code"]')).toHaveAttribute("autocomplete", "one-time-code");
       // The code field is always there, with the hint that it stays empty the first time (spec 11.1).
-      await expect(page.getByText(A("login.totpHint"))).toBeVisible();
+      await expect(page.getByText(A("login.totpLabel"))).toBeVisible();
       // No Remember me, no passkey (spec 11.1).
       await expect(page.getByRole("checkbox")).toHaveCount(0);
       await expect(page.getByText("Passkey")).toHaveCount(0);
@@ -730,7 +730,9 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByText(authText(lang, "fields.totp.required"))).toHaveCount(0);
     });
 
-    test("a code that was just used says to wait, and the dialog stays for the next one", async ({page, context, baseURL}) => {
+    test("a code that was just used says to wait, counts down to the next one, and the dialog stays for it", async ({page, context, baseURL}) => {
+      // AD A13: the button waits out the rest of the authenticator's 30 second step, so the clock is the test's.
+      await page.clock.install();
       let tries = 0;
       const mock = await openAdmin(context, baseURL, {
         handlers: {
@@ -747,6 +749,9 @@ for (const {lang, dir} of LANGS) {
       await typeCode(page, "totp_code", CODE);
       await expect(dialog.getByText(errText(lang, "totp_step_reused"))).toBeVisible();
       await expect(dialog.locator('input[name="totp_code"]')).toHaveValue("");
+      await expect(dialog.locator('button[type="submit"]')).toBeDisabled();
+      await page.clock.fastForward(31_000);
+      await expect(dialog.locator('button[type="submit"]')).toBeEnabled();
       await typeCode(page, "totp_code", "654321");
       await expect(dialog).toHaveCount(0);
       expect(bodies(mock, "POST", "/auth/totp/fresh")).toEqual([{code: CODE}, {code: "654321"}]);

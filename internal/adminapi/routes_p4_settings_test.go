@@ -531,15 +531,18 @@ func TestApplyPendingFollowsTheChoiceRule(t *testing.T) {
 	}
 }
 
-// TestSettingsRoutesNeedAFreshAdmin: every change asks for a code of the last five minutes, and the reads do not.
+// TestSettingsRoutesNeedAFreshAdmin: every change asks for a code inside the fresh window (D88: two hours), and the reads do not.
 func TestSettingsRoutesNeedAFreshAdmin(t *testing.T) {
 	r := newIntakeRig(t)
 	b, _ := r.admin(t)
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	id := uuid.NewString()
 	b.put("/settings/free-dns", map[string]any{"enabled": true, "qps": 10}).want(403, "totp_fresh_required")
-	b.put("/settings/domain", map[string]any{"dns_zone": "dns.example.ir"}).want(403, "totp_fresh_required")
-	b.post("/certificates", map[string]any{"kind": "panel", "chain_pem": "-----BEGIN CERTIFICATE-----" + strings.Repeat("A", 60), "key_pem": "-----BEGIN PRIV" + "ATE KEY-----" + strings.Repeat("A", 60)}).want(403, "totp_fresh_required")
+	// D88 (p1-auth 3.5a): this route asks for a token made for it and never reads the window.
+	b.noStepUp = true
+	b.put("/settings/domain", map[string]any{"dns_zone": "dns.example.ir"}).want(403, "step_up_required")
+	b.post("/certificates", map[string]any{"kind": "panel", "chain_pem": "-----BEGIN CERTIFICATE-----" + strings.Repeat("A", 60), "key_pem": "-----BEGIN PRIV" + "ATE KEY-----" + strings.Repeat("A", 60)}).want(403, "step_up_required")
+	b.noStepUp = false
 	b.post("/certificates/"+id+":retire", nil).want(403, "totp_fresh_required")
 	for _, path := range []string{"/overview", "/free-dns/counters", "/settings/free-dns", "/settings/domain", "/settings/domain/impact", "/certificates"} {
 		b.get(path).want(200, "")

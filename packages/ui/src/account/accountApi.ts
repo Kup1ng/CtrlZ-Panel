@@ -31,8 +31,10 @@ export const accountApi = {
   },
 
   /** 204. The first password of an SMS-only account uses the same route. */
-  async changePassword(newPassword: string, signal?: AbortSignal) {
-    await api.POST("/account/password", {body: {new_password: newPassword}, signal});
+  async changePassword(newPassword: string, signal?: AbortSignal, stepUp?: string) {
+    // The token of a step-up (AUTH 3.5a) goes in its header from the page, not from the shared slot: a weak password refuses the change and
+    // the server keeps the token, so the page sends the same one again.
+    await api.POST("/account/password", {body: {new_password: newPassword}, signal, ...(stepUp ? {params: {header: {"X-Ctrlz-Step-Up": stepUp}}} : {})});
   },
 
   /** A pending secret lives 15 minutes (AUTH 6.4). Resolves to the secret and the otpauth URI, shown once. */

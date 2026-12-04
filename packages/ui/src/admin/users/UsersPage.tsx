@@ -3,11 +3,12 @@
 import {useUsers, type AdminUserRow} from "@ctrlz/api-client/admin/hooks/users.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Chip} from "@heroui/react";
+import {Button, Chip} from "@heroui/react";
 import type {DataGridColumn} from "@heroui-pro/react";
 import {Tech} from "../../data/Tech.tsx";
 import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
 import {stripInvisible} from "../../forms/invisible.ts";
+import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
 import {useTranslations} from "next-intl";
 import {useEffect, useMemo, useState} from "react";
@@ -44,7 +45,10 @@ export function UsersPage() {
   const sendable = isPhonePrefix(query);
   const users = useUsers(query, sendable);
   const notNumber = query !== "" && (!sendable || hasCode(users.error, "validation_failed"));
-  const grid = notNumber ? {...gridState(users), rows: [], isPending: false, error: null, hasNextPage: false, isNextPageError: false} : gridState(users);
+  // The rows of the last search are dimmed while the next one loads, and during the pause before it is asked (the grid says it is busy, so a typed number is never met by a silent page).
+  const grid = notNumber
+    ? {...gridState(users), rows: [], isPending: false, error: null, hasNextPage: false, isNextPageError: false, isBusy: false}
+    : {...gridState(users), isBusy: users.isPlaceholderData || typed !== query};
 
   const columns = useMemo<DataGridColumn<AdminUserRow>[]>(
     () => [
@@ -84,6 +88,8 @@ export function UsersPage() {
         title={t("pages.users.title")}
         subtitle={t("pages.users.subtitle")}
         onSearch={(value) => setTyped(stripInvisible(value).slice(0, MAX_PREFIX))}
+        searchPlaceholder={t("users.searchPlaceholder")}
+        searchValue={typed}
         onCreate={() => dialog.open("createUser")}
         createLabel={t("users.create.open")}
       />
@@ -94,8 +100,29 @@ export function UsersPage() {
         getRowId={(u) => `${u.tenant_id}:${u.user_id}`}
         empty={
           query === ""
-            ? {icon: "users", title: t("users.empty.title"), description: t("users.empty.text")}
-            : {icon: "search", title: t("users.empty.searchTitle"), description: t(notNumber ? "users.empty.notNumberText" : "users.empty.searchText")}
+            ? {
+                icon: "users",
+                title: t("users.empty.title"),
+                description: t("users.empty.text"),
+                action: <PrimaryButton onPress={() => dialog.open("createUser")}>{t("users.create.open")}</PrimaryButton>,
+              }
+            : {
+                icon: "search",
+                title: t("users.empty.searchTitle"),
+                description: t(notNumber ? "users.empty.notNumberText" : "users.empty.searchText"),
+                // The query is set at once as well, so the list does not wait out the pause to come back.
+                action: (
+                  <Button
+                    variant="secondary"
+                    onPress={() => {
+                      setTyped("");
+                      setQuery("");
+                    }}
+                  >
+                    {t("users.empty.clearSearch")}
+                  </Button>
+                ),
+              }
         }
       />
       <CreateUserDialog dialog={dialog} />

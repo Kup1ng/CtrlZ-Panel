@@ -108,9 +108,9 @@ func TestGatesInTheOrderOfTheTable(t *testing.T) {
 		return store.SessionInfo{TenantStatus: "active", State: credstate.Ready, IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(10 * time.Hour)}
 	}
 	rv := now.Add(-time.Second)
-	stale := now.Add(-11 * time.Minute)
-	fresh := now.Add(-9 * time.Minute)
-	edge := now.Add(-10 * time.Minute)
+	stale := now.Add(-session.ProofWindow - time.Minute)
+	fresh := now.Add(-session.ProofWindow + time.Minute)
+	edge := now.Add(-session.ProofWindow)
 	// A stamp written before the host clock stepped back is in the future now.
 	ahead3h := now.Add(3 * time.Hour)
 	ahead4m := now.Add(4 * time.Minute)
@@ -135,7 +135,7 @@ func TestGatesInTheOrderOfTheTable(t *testing.T) {
 		{"restricted on session-setup", func(i *store.SessionInfo) { i.State = credstate.OneTimeLive }, session.Gate{Auth: apispec.SessionSetup}, nil},
 		{"reauth with no window", func(*store.SessionInfo) {}, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
 		{"reauth stale", func(i *store.SessionInfo) { i.ReauthAt = &stale }, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
-		{"reauth exactly ten minutes old", func(i *store.SessionInfo) { i.ReauthAt = &edge }, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
+		{"reauth exactly one window old", func(i *store.SessionInfo) { i.ReauthAt = &edge }, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
 		{"reauth fresh", func(i *store.SessionInfo) { i.ReauthAt = &fresh }, session.Gate{Auth: apispec.Reauth}, nil},
 		{"reauth stamped 3 hours ahead is not fresh", func(i *store.SessionInfo) { i.ReauthAt = &ahead3h }, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
 		{"reauth stamped 4 minutes ahead is inside the skew", func(i *store.SessionInfo) { i.ReauthAt = &ahead4m }, session.Gate{Auth: apispec.Reauth}, nil},
@@ -180,7 +180,7 @@ func TestAdminGates(t *testing.T) {
 		te := now.Add(-time.Hour)
 		return store.AdminSessionInfo{IdleExpiresAt: now.Add(10 * time.Minute), AbsoluteExpiresAt: now.Add(time.Hour), TOTPEnabledAt: &te, State: credstate.Ready}
 	}
-	old, recent := now.Add(-5*time.Minute), now.Add(-4*time.Minute)
+	old, recent := now.Add(-session.ProofWindow), now.Add(-session.ProofWindow+time.Minute)
 	ahead3h := now.Add(3 * time.Hour)
 	dis := now.Add(-time.Minute)
 	for _, c := range []struct {
@@ -199,8 +199,8 @@ func TestAdminGates(t *testing.T) {
 		{"setup route when ready", func(*store.AdminSessionInfo) {}, apispec.AdminSetup, nil},
 		{"fresh route in setup", func(i *store.AdminSessionInfo) { i.TOTPEnabledAt = nil; i.State = credstate.ChosenNoSecondFactor }, apispec.AdminFresh, session.ErrSetupRequired},
 		{"fresh route with no check", func(*store.AdminSessionInfo) {}, apispec.AdminFresh, session.ErrFreshRequired},
-		{"fresh route, check five minutes old", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &old }, apispec.AdminFresh, session.ErrFreshRequired},
-		{"fresh route, check four minutes old", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &recent }, apispec.AdminFresh, nil},
+		{"fresh route, check exactly one window old", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &old }, apispec.AdminFresh, session.ErrFreshRequired},
+		{"fresh route, check a minute inside the window", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &recent }, apispec.AdminFresh, nil},
 		{"fresh route, check stamped 3 hours ahead", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &ahead3h }, apispec.AdminFresh, session.ErrFreshRequired},
 		{"disabled", func(i *store.AdminSessionInfo) { i.DisabledAt = &dis }, apispec.Admin, session.ErrExpired},
 		{"revoked", func(i *store.AdminSessionInfo) { i.RevokedAt = &dis }, apispec.AdminSetup, session.ErrExpired},
@@ -1053,7 +1053,7 @@ func TestRefreshLifeIsCappedAtTheAbsoluteLimit(t *testing.T) {
 
 // TestReauthWindowUsesTheApplicationClock is primitives-r3-4. reauth_at used to be
 // stamped by the database clock and compared with the application clock, so a
-// skew between the two stretched the 10 minute window or closed it on arrival.
+// skew between the two stretched the reauth window or closed it on arrival.
 // Both clocks are put 3 hours away from the database's here, in both directions.
 func TestReauthWindowUsesTheApplicationClock(t *testing.T) {
 	for name, skew := range map[string]time.Duration{"app ahead": 3 * time.Hour, "app behind": -3 * time.Hour} {
@@ -1079,13 +1079,13 @@ func TestReauthWindowUsesTheApplicationClock(t *testing.T) {
 			if !r.m.ReauthFresh(info.ReauthAt) {
 				t.Fatal("a reauth just made must be fresh")
 			}
-			r.ck.add(9 * time.Minute)
+			r.ck.add(session.ProofWindow - time.Minute)
 			if !r.m.ReauthFresh(info.ReauthAt) {
-				t.Fatal("still fresh after 9 minutes")
+				t.Fatal("still fresh a minute before the window ends")
 			}
 			r.ck.add(2 * time.Minute)
 			if r.m.ReauthFresh(info.ReauthAt) {
-				t.Fatal("stale after 11 minutes, whatever the database clock says")
+				t.Fatal("stale a minute after the window, whatever the database clock says")
 			}
 		})
 	}
@@ -1652,5 +1652,35 @@ func TestARevivableSessionCountsTowardTheCap(t *testing.T) {
 	r.env.Scan(t, `SELECT count(*) FROM ctrlz.sessions WHERE user_id = $1 AND revoked_at IS NULL AND id = $2`, []any{A.User, short.SessionID}, &live)
 	if live != 1 {
 		t.Error("the cap ended a session that was already dead: it counted a session that no refresh can bring back")
+	}
+}
+
+// TestReauthUntilIsTheEndOfTheWindow (no database): GET /me shows the window's end (p1-auth 12.1), and only while the window is open.
+func TestReauthUntilIsTheEndOfTheWindow(t *testing.T) {
+	ck := newClock()
+	m := session.NewManager(nil, session.DefaultPolicy(), ck.now)
+	now := ck.now()
+	if m.ReauthUntil(nil) != nil {
+		t.Fatal("no stamp, no window")
+	}
+	for name, at := range map[string]time.Time{
+		"exactly a window old":        now.Add(-session.ProofWindow),
+		"older":                       now.Add(-session.ProofWindow - time.Minute),
+		"further ahead than the skew": now.Add(session.FutureStampSkew + time.Minute),
+	} {
+		if got := m.ReauthUntil(&at); got != nil {
+			t.Errorf("%s: a window ending %v is shown", name, got)
+		}
+	}
+	for name, at := range map[string]time.Time{
+		"just made":     now,
+		"half way":      now.Add(-session.ProofWindow / 2),
+		"nearly over":   now.Add(-session.ProofWindow + time.Second),
+		"inside a skew": now.Add(session.FutureStampSkew - time.Second),
+	} {
+		got := m.ReauthUntil(&at)
+		if got == nil || !got.Equal(at.Add(session.ProofWindow)) {
+			t.Errorf("%s: window end %v, want %v", name, got, at.Add(session.ProofWindow))
+		}
 	}
 }

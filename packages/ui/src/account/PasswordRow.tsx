@@ -1,6 +1,7 @@
 "use client";
 
 import type {Me} from "@ctrlz/api-client/session.ts";
+import {takeStepUp, type StepUpTarget} from "@ctrlz/api-client/stepUp.ts";
 import {ReauthPanel} from "../auth/ReauthPanel.tsx";
 import {useRecoverable} from "../auth/ReauthDialog.tsx";
 import {PasswordMeter} from "../auth/PasswordMeter.tsx";
@@ -38,13 +39,30 @@ export function PasswordRow({me}: {me: Me}) {
   );
 }
 
+const CHANGE_PASSWORD: StepUpTarget = {method: "POST", path: "/account/password"};
+
 function PasswordEditor({me, close}: {me: Me; close: () => void}) {
   const [proved, setProved] = useState(false);
-  if (!proved) return <ReauthPanel me={me} onDone={() => setProved(true)} onCancel={close} />;
-  return <NewPasswordForm first={!me.user.has_password} close={close} />;
+  // A password change asks for a token made for it every time (AUTH 3.5a). The form takes it out of the shared slot and keeps it: a weak
+  // password is refused with 422 and the server keeps the token, so the retry must send the same one and not ask for a second proof.
+  const [made, setMade] = useState<string | undefined>(undefined);
+  if (!proved) {
+    return (
+      <ReauthPanel
+        me={me}
+        stepUpFor={CHANGE_PASSWORD}
+        onDone={() => {
+          setMade(takeStepUp(CHANGE_PASSWORD));
+          setProved(true);
+        }}
+        onCancel={close}
+      />
+    );
+  }
+  return <NewPasswordForm first={!me.user.has_password} close={close} madeToken={made} />;
 }
 
-function NewPasswordForm({first, close}: {first: boolean; close: () => void}) {
+function NewPasswordForm({first, close, madeToken}: {first: boolean; close: () => void; madeToken: string | undefined}) {
   const t = useTranslations("account");
   const a = useTranslations("auth");
   const queryClient = useQueryClient();
@@ -54,6 +72,7 @@ function NewPasswordForm({first, close}: {first: boolean; close: () => void}) {
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const done = useRef(false);
+  const token = useRef(madeToken);
 
   async function submit() {
     if (busy.current || form.blocked) return;
@@ -63,8 +82,13 @@ function NewPasswordForm({first, close}: {first: boolean; close: () => void}) {
     setPending(true);
     form.clear();
     try {
-      // The window may have ended while the person typed: a 403 asks again and repeats this once.
-      await recover(() => accountApi.changePassword(password));
+      // The token may have run out while the person typed: a 403 `step_up_required` asks again, the new proof leaves its token in the
+      // shared slot, and the repeat takes that one in place of the dead one. Any other refusal (a weak password, a busy server) keeps
+      // the token on the server, and it is sent again.
+      await recover(() => {
+        token.current = takeStepUp(CHANGE_PASSWORD) ?? token.current;
+        return accountApi.changePassword(password, undefined, token.current);
+      });
       done.current = true;
       toast.success(first ? t("password.doneFirst") : t("password.done"));
       await refreshAccount(queryClient);

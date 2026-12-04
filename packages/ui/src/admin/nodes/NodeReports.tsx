@@ -1,7 +1,7 @@
 "use client";
 
 import {useNodeReports} from "@ctrlz/api-client/admin/hooks/nodes.ts";
-import {Skeleton} from "@heroui/react";
+
 import {useTranslations} from "next-intl";
 import {useId, useMemo} from "react";
 
@@ -10,6 +10,7 @@ import {Tech} from "../../data/Tech.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
 import {NodeCard} from "./NodeCard.tsx";
 import {reportsFrom} from "./nodeParts.ts";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // p4-nodes 4.5, as D82 changes it: no claim is taken on a node's observation any more, so the page of a revoked node no longer lists claims or asks for a
 // window. What stays is the learned rows the `node_revoked` job could not delete, which the runbook's next step clears. The route still wants a start
@@ -26,7 +27,7 @@ export function NodeReports({nodeId}: {nodeId: string}) {
   return (
     <NodeCard title={t("node.reports.title")} description={t("node.reports.text")} testId="node-reports" className="lg:col-span-2">
       {query.isPending ? (
-        <Skeleton className="h-16 w-full rounded-(--radius-box)" />
+        <BlockSkeleton height="h-16" />
       ) : !kept ? (
         <SectionError error={query.error} onRetry={keepRetry(() => query.refetch())} />
       ) : (

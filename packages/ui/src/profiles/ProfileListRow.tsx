@@ -20,7 +20,7 @@ import {profileHref, type ProfileTab} from "./profileRoutes.ts";
 //
 // The icon wears the flag of the Default Rule's destination when it redirects. The icon box is decoration (ListRow hides it from readers), so
 // the same fact is also said in words after the name, for screen readers, and the row never relies on the flag alone.
-// A click on the row opens Options, and a click on a counter opens that tab (T-135): the counter is its own link above the row's action.
+// A click on the row opens Filters, the first tab, and a click on a counter opens that tab (T-135): the counter is its own link above the row's action.
 // A profile with no Endpoint offers Add Endpoint and one with some has the menu of them (T-137). Locked and disabled profiles say so with a
 // word and an icon, and the profile that was just made carries the word "New" besides the highlight (T-136).
 
@@ -50,8 +50,16 @@ export function ProfileListRow({profile, isNew}: {profile: Profile; isNew: boole
           {redirect ? <span className="sr-only">{` (${redirect})`}</span> : null}
         </>
       }
-      subtitle={<EndpointLine profile={profile} />}
-      href={profileHref(profile.id, "options")}
+      subtitle={
+        <>
+          {/* The kind the profile was started from, so a list of profiles can be told apart by more than their names (PR-12). */}
+          <span className="block" data-testid="profile-kind">
+            {t(`kinds.${profile.kind}.name`)}
+          </span>
+          <EndpointLine profile={profile} />
+        </>
+      }
+      href={profileHref(profile.id, "filters")}
       counters={<RowCounters items={counters} />}
       trailing={
         <span className="flex items-center gap-1.5">

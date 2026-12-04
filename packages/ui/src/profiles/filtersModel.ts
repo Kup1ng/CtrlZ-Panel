@@ -77,6 +77,36 @@ export function onCount(filters: readonly CatalogFilter[], rows: readonly Profil
 export const manyListsOn = (count: number): boolean => count >= 2;
 
 /**
+ * The many-filters warning (PR-13): every filter adds some mistaken blocks, so a profile with more than half of the 20 Native filters on, or the
+ * same number counted across Native and 3rd Party, is told. The number is a signal for a person to look again, not a limit.
+ */
+export const MANY_FILTERS = 12;
+export const manyFiltersOn = (nativeOn: number, thirdPartyOn: number): boolean => nativeOn + thirdPartyOn >= MANY_FILTERS;
+
+// ---- the groups of the Native page (FE-07) ----
+
+/**
+ * The Native filters by purpose, in the order a person reaches for them: what protects, what removes ads and tracking, what hides adult and
+ * risky content, what keeps attention, what limits the network. The catalogue has no group of its own (each filter is its own category), so the
+ * grouping is the screen's, by filter id; a filter this table does not know (a new one) lands in `other` and is never lost.
+ */
+export const FILTER_GROUPS = [
+  {id: "security", filters: ["malware", "phishing", "new-domains", "dynamic-dns", "url-shorteners"]},
+  {id: "privacy", filters: ["ads-trackers", "iot-telemetry", "clickbait"]},
+  {id: "content", filters: ["adult", "dating", "gambling", "drugs"]},
+  {id: "distraction", filters: ["social", "games", "ai"]},
+  {id: "network", filters: ["torrents", "file-hosting", "vpn-dns"]},
+  {id: "other", filters: []},
+] as const;
+export type FilterGroupId = (typeof FILTER_GROUPS)[number]["id"];
+
+/** The items cut into the groups above, each group keeping the order of `items`; an empty group is left out. */
+export function groupFilters<T extends {filter: Pick<CatalogFilter, "id">}>(items: readonly T[]): {id: FilterGroupId; items: T[]}[] {
+  const known = new Map<string, FilterGroupId>(FILTER_GROUPS.flatMap((g) => g.filters.map((id) => [id, g.id] as const)));
+  return FILTER_GROUPS.map((g) => ({id: g.id, items: items.filter((i) => (known.get(i.filter.id) ?? "other") === g.id)})).filter((g) => g.items.length > 0);
+}
+
+/**
  * The `.ir` warning of D45 (T-537): shown when New Domains is switched on, and when its mode changes while it is on. Switching it off,
  * or any other filter, says nothing.
  */

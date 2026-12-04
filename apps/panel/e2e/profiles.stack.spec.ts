@@ -84,6 +84,9 @@ test.describe("Add profile against the real API", () => {
         expect(body).toEqual({name, kind});
         // The dialog is gone, and the list the API gives back has it first with the highlight and the word "New".
         await expect(dialog).toBeHidden();
+        // The new profile opens on its Filters tab; Back is the list, where it is first with the highlight and the word "New".
+        await expect(page).toHaveURL(new RegExp(`/${lang}/profiles/${created.id}/filters$`));
+        await page.goBack();
         const row = profileRow(page, lang, name);
         await expect(row).toBeVisible();
         await expect(row).toHaveAttribute("data-highlighted", "true");

@@ -1,6 +1,7 @@
 import {api} from "@ctrlz/api-client/client.ts";
 import {required} from "@ctrlz/api-client/core.ts";
 import {ApiError} from "@ctrlz/api-client/errors.ts";
+import type {StepUpTarget} from "@ctrlz/api-client/stepUp.ts";
 import {toAsciiDigits} from "@ctrlz/i18n/digits.ts";
 
 import {stripInvisible} from "../forms/invisible.ts";
@@ -101,23 +102,28 @@ export const authApi = {
   },
 
   /**
-   * 204, and a ten minute reauth window (AUTH 3.5). `/auth/reauth` is `session-setup`, so a restricted session can
+   * 204, and a two hour reauth window (AUTH 3.5, D88). `/auth/reauth` is `session-setup`, so a restricted session can
    * use it; the forced password change needs it when the session was opened by an SMS code or a passkey
    * (wp8-r1-3). Only what a restricted account can send: its password, and its authenticator code or a recovery code (wp8-r12-2).
    */
-  async reauth(body: {password: string; totp_code?: string; recovery_code?: string}, signal?: AbortSignal) {
+  async reauth(body: {password: string; totp_code?: string; recovery_code?: string}, signal?: AbortSignal, target?: StepUpTarget) {
     const clean = {
       ...body,
       ...(body.totp_code === undefined ? {} : {totp_code: ascii(body.totp_code)}),
       ...(body.recovery_code === undefined ? {} : {recovery_code: ascii(body.recovery_code)}),
+      ...(target ? {for: target} : {}),
     };
-    await api.POST("/auth/reauth", {body: clean, signal});
+    const made = await api.POST("/auth/reauth", {body: clean, signal});
+    // With a `for` the answer is 201 and a token for that one request (AUTH 3.5a); the caller sends it with the request.
+    return target && made.data && "token" in made.data ? made.data.token : undefined;
   },
 
   /** 204. The restricted session of 10.7: `totp_code` only for an account with an authenticator. */
-  async changePassword(body: {new_password: string; totp_code?: string}, signal?: AbortSignal) {
+  async changePassword(body: {new_password: string; totp_code?: string}, signal?: AbortSignal, stepUp?: string) {
     const clean = body.totp_code === undefined ? body : {...body, totp_code: ascii(body.totp_code)};
-    await api.POST("/account/password", {body: clean, signal});
+    // The token of a step-up (AUTH 3.5a) goes in its header. This page keeps it in state, not in the shared slot, because a weak
+    // password refuses the change and keeps the token, and the page then sends the same one again.
+    await api.POST("/account/password", {body: clean, signal, ...(stepUp ? {params: {header: {"X-Ctrlz-Step-Up": stepUp}}} : {})});
   },
 };
 

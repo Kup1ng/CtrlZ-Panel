@@ -422,7 +422,7 @@ export function screenHandlers(state: ScreenState): Record<MockKey, MockHandler>
     },
     "GET /profiles/{id}/export": (c) => {
       const p = profile(c);
-      return p ? ok({format: "ctrlz-profile", version: 1, name: p.name, kind: p.kind, filters: (state.filters.get(p.id) ?? []).map((f) => ({id: f.filter_id, enabled: f.enabled, ...(f.mode ? {mode: f.mode} : {})}))}) : notFound;
+      return p ? ok({format: "ctrlz-profile", version: 1, name: p.name, kind: p.kind, filters: (state.filters.get(p.id) ?? []).map((f) => ({id: f.filter_id, enabled: f.enabled, ...(f.mode ? {mode: f.mode} : {})})), rules: (state.rules.get(p.id) ?? []).map((r) => ({pattern: r.pattern, action: r.action, enabled: r.enabled, ...(r.folder_id ? {folder: r.folder_id} : {})}))}) : notFound;
     },
     "PUT /profiles/{id}/disabled": (c) =>
       guarded(c, (p) => {

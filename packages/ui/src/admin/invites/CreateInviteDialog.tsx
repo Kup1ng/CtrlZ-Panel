@@ -7,6 +7,7 @@ import {Alert} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
 import {answerMayBeLost} from "../../account/accountApi.ts";
 import {useLeaveGuard} from "../../dialog/useLeaveGuard.ts";
+import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {UrlModal} from "../../dialog/UrlModal.tsx";
 import type {UrlDialog} from "../../dialog/useUrlDialog.ts";
 import {useErrorText} from "../../feedback/errorText.ts";
@@ -36,11 +37,12 @@ export function CreateInviteDialog({dialog}: {dialog: UrlDialog}) {
   const [result, setResult] = useState<{link: string} | null>(null);
   // The POST is in flight: its answer carries a link that cannot be shown again, so the dialog stays (gate-r32-6).
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
 
   return (
     <>
-      <UrlModal dialog={dialog} isOpen={open} isLocked={busy} title={t("invites.create.title")}>
-        {open ? <CreateForm onClose={dialog.close} onBusy={setBusy} onCreated={setResult} /> : null}
+      <UrlModal dialog={dialog} isOpen={open} isLocked={busy} isDirty={dirty} title={t("invites.create.title")}>
+        {open ? <CreateForm onClose={dialog.close} onBusy={setBusy} onDirty={setDirty} onCreated={setResult} /> : null}
       </UrlModal>
       {result ? (
         <OneTimeResult
@@ -58,10 +60,12 @@ export function CreateInviteDialog({dialog}: {dialog: UrlDialog}) {
 function CreateForm({
   onClose,
   onBusy,
+  onDirty,
   onCreated,
 }: {
   onClose: () => void;
   onBusy: (busy: boolean) => void;
+  onDirty: (dirty: boolean) => void;
   onCreated: (result: {link: string}) => void;
 }) {
   const t = useTranslations("admin");
@@ -81,6 +85,8 @@ function CreateForm({
   const busy = useRef(false);
   // Back, a reload and a closed tab ask first while the call runs: leaving would drop the link the answer carries (gate-r32-6).
   useLeaveGuard(pending);
+  // A number typed is the one thing this form holds that the admin would have to look up again.
+  useReportDirty(phone.trim() !== "", onDirty);
 
   async function submit() {
     if (busy.current || form.blocked) return;

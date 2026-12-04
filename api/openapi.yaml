@@ -24,7 +24,7 @@ info:
 
     - `x-ctrlz-auth`: `none`, `session`, `session-setup` (also while the
       session is restricted by a one-time password) or `reauth` (a reauth in the
-      last 10 minutes);
+      last 2 hours (D88));
     - `x-ctrlz-rate`: the rate class of spec 14.1.
 
     A third, optional, `x-ctrlz-max-body`, sets the request body limit: above the
@@ -367,17 +367,20 @@ paths:
     post:
       tags: [auth]
       operationId: reauth
-      summary: Prove the current factors again and open a ten minute reauth window
+      summary: Prove the current factors again and open a two hour reauth window, or make a step-up token for one request
       description: |
         What must be sent depends on what the user has (spec 3.5): the password,
         the password and a TOTP or recovery code, a TOTP or recovery code alone,
         or, for a user with neither, a code from `/auth/reauth/otp/request`. SMS
-        never satisfies a user who has a password or TOTP. The session token is
-        rotated and both cookies are set. Errors: `invalid_credentials`,
+        never satisfies a user who has a password or TOTP. Without `for` the
+        window opens, the session token is rotated and both cookies are set (204).
+        With `for` (the method and the path of one request of the step-up list,
+        p1-auth 3.5a) the answer is 201 `StepUp`: a token for that one request,
+        and neither the window nor the cookie moves. Errors: `invalid_credentials`,
         `totp_invalid`, `totp_step_reused`, `otp_invalid`, `otp_expired`,
         `otp_locked`, `too_many_attempts`, `conflict` (a credential moved while the
         request ran: start again), `server_busy` (the Argon2 gate was full; nothing was
-        counted against the user).
+        counted against the user), `validation_failed` (`for` names no request of the list).
       x-ctrlz-auth: session-setup
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
@@ -389,6 +392,7 @@ paths:
           application/json:
             schema: {$ref: "#/components/schemas/ReauthRequest"}
       responses:
+        "201": {$ref: "#/components/responses/StepUpMade"}
         "204": {description: The reauth window is open. New cookies are set.}
         default: {$ref: "#/components/responses/Problem"}
   /auth/reauth/otp/request:
@@ -413,12 +417,19 @@ paths:
       tags: [auth]
       operationId: reauthPasskeyBegin
       summary: Start a Passkey assertion for the signed-in user
-      description: 'Errors: `passkey_unavailable`, `passkey_invalid`.'
+      description: |
+        `for` (optional) names the one request the finish makes a step-up token for (p1-auth 3.5a); the ticket keeps it.
+        Errors: `passkey_unavailable`, `passkey_invalid`, `validation_failed`.
       x-ctrlz-auth: session
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReauthPasskeyBeginRequest"}
       responses:
         "200": {$ref: "#/components/responses/PasskeyCeremony"}
         default: {$ref: "#/components/responses/Problem"}
@@ -427,7 +438,9 @@ paths:
       tags: [auth]
       operationId: reauthPasskeyFinish
       summary: Finish a Passkey reauth
-      description: 'Errors: `passkey_invalid`, `ticket_invalid`, `too_many_attempts`. Inside a 200 ms floor.'
+      description: |
+        204 and the window when the begin had no `for`; 201 `StepUp` and no window when it had one (p1-auth 3.5a).
+        Errors: `passkey_invalid`, `ticket_invalid`, `too_many_attempts`. Inside a 200 ms floor.
       x-ctrlz-auth: session
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
@@ -438,6 +451,7 @@ paths:
         - {$ref: "#/components/parameters/Ticket"}
       requestBody: {$ref: "#/components/requestBodies/WebAuthnResponse"}
       responses:
+        "201": {$ref: "#/components/responses/StepUpMade"}
         "204": {description: The reauth window is open. New cookies are set.}
         default: {$ref: "#/components/responses/Problem"}
   /auth/register:
@@ -697,19 +711,23 @@ paths:
       operationId: changePassword
       summary: Set a new password
       description: |
-        Needs a reauth window, except for a session opened by the live one-time
-        password (it just proved knowledge of it). Inside a fresh reauth window no
-        code is asked, because that window already proved the second factor. Only
-        in the excepted case, outside a fresh window, and when the user has TOTP,
-        `totp_code` is required. Rotates this session and ends the others and the
-        API tokens. Errors: `password_weak`, `totp_invalid`, `totp_step_reused`,
-        `too_many_attempts`, `reauth_required`, `session_expired`, `conflict` (a
-        credential moved while the request ran: start again), `server_busy`.
+        Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. The handler spends the token inside its own
+        transaction, after the strength check, so a weak password keeps it. The one
+        exception is a restricted session opened by the live one-time password, which
+        just proved knowledge of it: there no token is needed, and a user with TOTP
+        sends `totp_code`. A token made with a code needs no `totp_code`. Rotates
+        this session and ends the others and the API tokens. Errors: `password_weak`,
+        `totp_invalid`, `totp_step_reused`, `too_many_attempts`, `step_up_required`,
+        `session_expired`, `conflict` (a credential moved while the request ran: start
+        again), `server_busy`.
       x-ctrlz-auth: session-setup
+      x-ctrlz-step-up: each
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
+      parameters:
+        - {$ref: "#/components/parameters/StepUpToken"}
       requestBody:
         required: true
         content:
@@ -813,12 +831,16 @@ paths:
       tags: [account]
       operationId: totpDisable
       summary: Turn TOTP off
-      description: 'Errors: `totp_not_enabled`.'
+      description: |
+        Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. Errors: `totp_not_enabled`, `step_up_required`.
       x-ctrlz-auth: reauth
+      x-ctrlz-step-up: each
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
+      parameters:
+        - {$ref: "#/components/parameters/StepUpToken"}
       requestBody:
         required: false
         content:
@@ -832,12 +854,16 @@ paths:
       tags: [account]
       operationId: regenerateRecoveryCodes
       summary: Replace the recovery codes
-      description: 'Errors: `totp_not_enabled`.'
+      description: |
+        Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. Errors: `totp_not_enabled`, `step_up_required`.
       x-ctrlz-auth: reauth
+      x-ctrlz-step-up: each
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
+      parameters:
+        - {$ref: "#/components/parameters/StepUpToken"}
       requestBody:
         required: false
         content:
@@ -873,8 +899,10 @@ paths:
       tags: [account]
       operationId: passkeyBegin
       summary: Start adding a passkey
-      description: 'Errors: `passkey_unavailable`, `validation_failed` (too many passkeys).'
-      x-ctrlz-auth: reauth
+      description: |
+        Class `session` since AU2: it writes only a ticket of this session, and the step-up token is asked for at finish
+        (p1-auth 3.5a). Errors: `passkey_unavailable`, `validation_failed` (too many passkeys).
+      x-ctrlz-auth: session
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
       x-ctrlz-lock: none
@@ -895,8 +923,10 @@ paths:
       description: |
         The ticket is in the `X-Ctrlz-Ticket` header and the body is the
         browser's attestation JSON, untouched. The chosen name is set afterwards
-        with PATCH. Errors: `passkey_invalid`, `ticket_invalid`.
+        with PATCH. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. Errors: `passkey_invalid`, `ticket_invalid`,
+        `step_up_required`.
       x-ctrlz-auth: reauth
+      x-ctrlz-step-up: each
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
       x-ctrlz-lock: none
@@ -904,6 +934,7 @@ paths:
       x-ctrlz-max-body: 65536
       parameters:
         - {$ref: "#/components/parameters/Ticket"}
+        - {$ref: "#/components/parameters/StepUpToken"}
       requestBody: {$ref: "#/components/requestBodies/WebAuthnResponse"}
       responses:
         "201":
@@ -959,14 +990,18 @@ paths:
       tags: [account]
       operationId: deletePasskey
       summary: Delete a passkey
-      description: Deleting the last live passkey turns Enforce Passkey off.
+      description: |
+        Deleting the last live passkey turns Enforce Passkey off. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it.
+        Errors: `step_up_required`.
       x-ctrlz-auth: reauth
+      x-ctrlz-step-up: each
       x-ctrlz-rate: sensitive
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
       parameters:
         - {$ref: "#/components/parameters/Id"}
+        - {$ref: "#/components/parameters/StepUpToken"}
       responses:
         "204": {description: Deleted.}
         default: {$ref: "#/components/responses/Problem"}
@@ -2982,17 +3017,20 @@ paths:
       operationId: createApiToken
       summary: Make an API token
       description: |
-        Needs a reauth window. The value is in the answer once and nowhere else. The token lives 365 days and is for `read` or `write`
+        Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. The value is in the answer once and nowhere else. The token lives 365 days and is for `read` or `write`
         for good: its kind cannot be changed. `allowed_ips` limits where it may be used from, at most 32 addresses or subnets, empty
-        for anywhere. A day budget of the tenant bounds how many a tenant makes (`rate_limited`). Errors: `reauth_required`,
+        for anywhere. A day budget of the tenant bounds how many a tenant makes (`rate_limited`). Errors: `step_up_required`,
         `session_expired` (a credential changed while the request ran), `validation_failed` (`max_api_tokens` exceeded,
         `/allowed_ips/<i>` `invalid`, `exceeded`), `service_unavailable`.
       x-ctrlz-auth: reauth
+      x-ctrlz-step-up: each
       x-ctrlz-rate: sensitive
       x-ctrlz-rate-also: token-create
       x-ctrlz-token: none
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
+      parameters:
+        - {$ref: "#/components/parameters/StepUpToken"}
       requestBody:
         required: true
         content:
@@ -3350,6 +3388,14 @@ components:
       in: path
       required: true
       schema: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+    StepUpToken:
+      name: X-Ctrlz-Step-Up
+      in: header
+      required: false
+      description: |
+        The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+        stored, logged or put in a URL. Ignored by a route that does not ask for one.
+      schema: {type: string, minLength: 43, maxLength: 43, pattern: *b64url, x-ctrlz-rowref: false}
     Ticket:
       name: X-Ctrlz-Ticket
       in: header
@@ -3443,6 +3489,11 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/WebAuthnResponse"}
   responses:
+    StepUpMade:
+      description: A step-up token for the one request named in `for`. No window opens and no cookie is set.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/StepUp"}
     SessionExpired:
       description: No session, or it is revoked or past its idle or absolute limit (`session_expired`).
       content:
@@ -3450,7 +3501,7 @@ components:
           schema: {$ref: "#/components/schemas/Error"}
     Forbidden:
       description: |
-        `csrf_rejected`, `password_change_required`, `reauth_required` or `account_suspended`.
+        `csrf_rejected`, `password_change_required`, `reauth_required`, `step_up_required` or `account_suspended`.
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
@@ -3743,10 +3794,33 @@ components:
             type: array
             maxItems: 16
             items: {type: string, maxLength: 24, pattern: *word}
+    StepUpTarget:
+      type: object
+      additionalProperties: false
+      required: [method, path]
+      description: |
+        The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in,
+        for example `{"method": "DELETE", "path": "/account/passkeys/0193f0e2-7c1a-7d00-8000-000000000000"}`.
+      properties:
+        method: {type: string, maxLength: 6, enum: [POST, PUT, PATCH, DELETE]}
+        path: {type: string, minLength: 1, maxLength: 512, pattern: '^/[A-Za-z0-9._~:/-]*$', example: /account/passkeys/0193f0e2-7c1a-7d00-8000-000000000000, x-ctrlz-rowref: false}
+    StepUp:
+      type: object
+      required: [token, expires_at]
+      description: A step-up token (p1-auth 3.5a). The token is shown once; it opens no window and moves no cookie.
+      properties:
+        token: {type: string, minLength: 43, maxLength: 43, pattern: *b64url}
+        expires_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+    ReauthPasskeyBeginRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        for: {$ref: "#/components/schemas/StepUpTarget"}
     ReauthRequest:
       type: object
       additionalProperties: false
       properties:
+        for: {$ref: "#/components/schemas/StepUpTarget"}
         password: {type: string, maxLength: 2048, pattern: *prose, x-ctrlz-rowref: false}
         totp_code: {type: string, maxLength: 64, pattern: *pasted, x-ctrlz-rowref: false}
         recovery_code: {type: string, minLength: 1, maxLength: 64, pattern: *pastedcontent, x-ctrlz-rowref: false}
@@ -3843,6 +3917,7 @@ components:
             enforce_passkey: {type: boolean}
             enforce_lift_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
             passkey_review_required: {type: boolean}
+            reauth_until: {type: string, format: date-time, maxLength: 40, pattern: *datetime, description: The end of the reauth window; present while it is open.}
         tenant:
           type: object
           required: [id, status, home_countries, account_code]

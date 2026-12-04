@@ -3,7 +3,7 @@
 import {STATS_DAYS, useStats, type SmsStats} from "@ctrlz/api-client/admin/hooks/sms.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {reactAriaLocale} from "@ctrlz/i18n/locale.ts";
-import {Skeleton} from "@heroui/react";
+
 import {DataGrid, NumberValue, type DataGridColumn} from "@heroui-pro/react";
 import {KPI} from "@heroui-pro/react/kpi";
 import {Tech} from "../../data/Tech.tsx";
@@ -14,6 +14,7 @@ import {useMemo} from "react";
 
 import {providerLabel} from "./providers.ts";
 import {keepRetry} from "../shared/restoreFocus.ts";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // Spec 13.3, the Stats tab: per-day counts and cost, per-gateway accepted and failed. A KPI row of the totals and two
 // small tables, no chart in P1. The figures hold no phone number and no text (the API leaves both out). Money is Rial as a
@@ -25,7 +26,7 @@ type GatewayStat = SmsStats["gateways"][number];
 export function StatsTab() {
   const t = useTranslations("admin");
   const stats = useStats();
-  if (stats.isPending) return <Skeleton className="h-48 w-full rounded-(--radius-box)" />;
+  if (stats.isPending) return <BlockSkeleton height="h-48" />;
   if (stats.error || !stats.data) return <SectionError error={stats.error} onRetry={keepRetry(() => stats.refetch())} />;
   if (stats.data.days.length === 0 && stats.data.gateways.length === 0) {
     return <SectionEmpty icon="sms" title={t("sms.stats.empty")} description={t("sms.stats.emptyText", {days: STATS_DAYS})} />;

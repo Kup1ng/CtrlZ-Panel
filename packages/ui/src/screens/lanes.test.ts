@@ -74,7 +74,7 @@ describe("profile routes", () => {
   it("builds the path of each tab by id, never by name", () => {
     expect(profileHref(ID, "filters")).toBe(`/profiles/${ID}/filters`);
     expect(profileHref(ID, "rules")).toBe(`/profiles/${ID}/custom-rules`);
-    expect(profileHref(ID)).toBe(`/profiles/${ID}/options`);
+    expect(profileHref(ID)).toBe(`/profiles/${ID}/filters`);
     expect(thirdPartyHref(ID)).toBe(`/profiles/${ID}/filters/third-party`);
     expect(folderHref(ID, "f1")).toBe(`/profiles/${ID}/custom-rules/f1`);
   });
@@ -94,7 +94,7 @@ describe("profile routes", () => {
     const other = "11111111-1111-4111-8111-111111111111";
     expect(switchProfileHref(`/profiles/${ID}/services`, other)).toBe(`/profiles/${other}/services`);
     expect(switchProfileHref(`/profiles/${ID}/custom-rules/f1`, other)).toBe(`/profiles/${other}/custom-rules`);
-    expect(switchProfileHref(`/profiles/${ID}`, other)).toBe(`/profiles/${other}/options`);
+    expect(switchProfileHref(`/profiles/${ID}`, other)).toBe(`/profiles/${other}/filters`);
   });
 });
 

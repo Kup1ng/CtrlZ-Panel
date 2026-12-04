@@ -234,6 +234,8 @@ for (const {lang, dir} of LANGS) {
       await ready(page);
       await expect(grid(page, lang, C.video).getByRole("listitem")).toHaveCount(2);
       await expect(grid(page, lang, C.social).getByRole("listitem")).toHaveCount(2);
+      // Until the catalogue delivery of P6 is in place the page says, once and calmly, that nothing changes on the network yet (PR-03).
+      await expect(page.getByTestId("catalog-delivery-notice")).toHaveText(text(lang, "profiles", "delivery.services"));
       const removeAll = page.getByRole("button", {name: S(lang, "category.removeAllAria", {category: C.video})});
       await removeAll.click();
       const confirm = page.getByRole("alertdialog");
@@ -246,6 +248,35 @@ for (const {lang, dir} of LANGS) {
       await expect(grid(page, lang, C.video)).toHaveCount(0);
       expect(mock.screens.services.get(PROFILE.home)?.map((s) => s.slug).sort()).toEqual(["instagram", "spotify", "steam", "telegram"]);
       await expect(grid(page, lang, C.social).getByRole("listitem")).toHaveCount(2);
+    });
+
+    test("PR-06: Set all in a category asks first, changes every service of it in batches, and keeps each one's switch", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      const rows = mock.screens.services.get(PROFILE.home)!;
+      for (const row of rows) if (row.slug === "telegram" || row.slug === "instagram") row.action = "block";
+      rows.find((r) => r.slug === "telegram")!.enabled = false;
+      await page.goto(profilePath(lang, PROFILE.home, "services"));
+      await ready(page);
+      await page.getByRole("button", {name: S(lang, "category.setAllAria", {category: C.social})}).click();
+      await page.getByRole("menuitem", {name: text(lang, "rules", "action.bypass")}).click();
+      const confirm = page.getByRole("alertdialog");
+      await expect(confirm).toContainText(S(lang, "category.setAllTitle", {category: C.social, action: text(lang, "rules", "action.bypass")}));
+      // Cancel writes nothing.
+      await confirm.getByRole("button", {name: COMMON[lang].cancel}).click();
+      expect(mock.calls.filter((c) => c.path.endsWith("services:batch"))).toHaveLength(0);
+      await page.getByRole("button", {name: S(lang, "category.setAllAria", {category: C.social})}).click();
+      await page.getByRole("menuitem", {name: text(lang, "rules", "action.bypass")}).click();
+      await confirm.getByRole("button", {name: S(lang, "category.setAllConfirm", {action: text(lang, "rules", "action.bypass")})}).click();
+      await expect(confirm).toBeHidden();
+      // The switched-on service and the switched-off one go as two batches, so the off one stays off.
+      await expect.poll(() => mock.calls.filter((c) => c.path.endsWith("services:batch")).length).toBe(2);
+      const after = mock.screens.services.get(PROFILE.home)!;
+      expect(after.find((r) => r.slug === "telegram")).toMatchObject({action: "bypass", enabled: false});
+      expect(after.find((r) => r.slug === "instagram")).toMatchObject({action: "bypass", enabled: true});
+      // Nothing is left to change, so a second try says so and asks nothing.
+      await page.getByRole("button", {name: S(lang, "category.setAllAria", {category: C.social})}).click();
+      await page.getByRole("menuitem", {name: text(lang, "rules", "action.bypass")}).click();
+      await expect(page.getByText(S(lang, "category.setAllNothing", {action: text(lang, "rules", "action.bypass")}))).toBeVisible();
     });
 
     test("T-164: Choose Service lists the categories with counts, without the services the profile already has", async ({page, context, baseURL}) => {
@@ -313,6 +344,19 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByRole("button", {name: addName(lang, 1)}).click();
       await expect(dialog).toBeHidden();
       expect(mock.screens.services.get(PROFILE.home)?.some((s) => s.slug === "digikala")).toBe(true);
+    });
+
+    test("PR-05: a search that finds nothing explains why and offers the name as a custom rule, with the domain filled in when it is one", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL);
+      await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      const dialog = chooseDialog(page, lang);
+      const search = dialog.getByRole("searchbox", {name: S(lang, "choose.searchLabel")});
+      await search.fill("Https://Brand-New.example/page");
+      await expect(dialog.getByText(S(lang, "choose.noMatchText"))).toBeVisible();
+      await dialog.getByRole("button", {name: new RegExp(S(lang, "choose.addAsRule"))}).click();
+      await expect(page).toHaveURL(new RegExp(`/profiles/${PROFILE.home}/custom-rules\\?ruleDialog=add-edit-rule`));
+      const rule = page.getByRole("dialog", {name: text(lang, "rules", "dialog.add"), exact: true});
+      await expect(rule.getByRole("list", {name: text(lang, "rules", "dialog.tagsLabel")}).getByRole("listitem")).toHaveText(/brand-new\.example/);
     });
 
     test("T-164: while a search runs a category can be hidden, and its check box takes the services that were found, as its name says", async ({page, context, baseURL}) => {

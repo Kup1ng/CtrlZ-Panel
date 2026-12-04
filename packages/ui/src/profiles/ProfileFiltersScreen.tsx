@@ -1,6 +1,6 @@
 "use client";
 
-// Spec p2 9.3, WF "Filters" (T-144 to T-148, T-150, T-537): the card grid of the 20 Native filters, a switch and a mode menu on each card,
+// Spec p2 9.3, WF "Filters" (T-144 to T-148, T-150, T-537): the 20 Native filters as card grids under a heading for each purpose (filtersModel FILTER_GROUPS), a switch and a mode menu on each card,
 // the explanation of each filter in `helpPane=filter.<id>`, and the link to the 3rd Party page. Everything is written at once: P2 has no
 // preview (T-147; the preview is P5's).
 
@@ -12,9 +12,12 @@ import {CardGrid} from "../data/CardGrid.tsx";
 import {useUrlDialog} from "../dialog/useUrlDialog.ts";
 import {SectionEmpty} from "../feedback/SectionEmpty.tsx";
 import {SectionError} from "../feedback/SectionError.tsx";
+import {Alert} from "@heroui/react";
+
 import {FilterGridSkeleton, ScreenStack, useSortedFilters} from "./FilterGridShell.tsx";
+import {CatalogDeliveryNotice} from "./CatalogDeliveryNotice.tsx";
 import {FilterKindNav, FilterTile} from "./FilterTile.tsx";
-import {cardOf, nativeFilters, onCount} from "./filtersModel.ts";
+import {cardOf, groupFilters, manyFiltersOn, nativeFilters, onCount, thirdPartyFilters} from "./filtersModel.ts";
 import {NewDomainsNotice} from "./NewDomainsNotice.tsx";
 import {useProfileFrame} from "./ProfileFrameContext.tsx";
 import {profileHref, thirdPartyHref} from "./profileRoutes.ts";
@@ -30,7 +33,7 @@ export function ProfileFiltersScreen({profileId}: {profileId: string}) {
   const help = useUrlDialog("helpPane");
   const native = nativeFilters(catalog.data);
   const sorted = useSortedFilters(native);
-  const label = t("filters.gridLabel", {name: profile.name});
+  const groups = groupFilters(sorted);
 
   if (catalog.isError || rows.isError) {
     return (
@@ -55,22 +58,46 @@ export function ProfileFiltersScreen({profileId}: {profileId: string}) {
         </h2>
         <FilterKindNav current="native" nativeHref={profileHref(profileId, "filters")} thirdPartyHref={thirdPartyHref(profileId)} />
       </div>
+      <CatalogDeliveryNotice kind="filters" />
+      {/* The live region stays in the page and only its content changes, so a reader hears it when the count crosses the threshold. */}
+      <div role="status" data-testid="many-filters" className="empty:sr-only">
+        {manyFiltersOn(onCount(native, rows.data), onCount(thirdPartyFilters(catalog.data), rows.data)) ? (
+          <Alert status="warning">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>{t("filters.many.title")}</Alert.Title>
+              <Alert.Description>{t("filters.many.text")}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        ) : null}
+      </div>
       {sorted.length === 0 ? (
         <SectionEmpty icon="filters" title={t("filters.empty")} description={t("filters.emptyText")} />
       ) : (
-        <CardGrid label={label} columns="compact">
-          {sorted.map(({filter, name}) => (
-            <FilterTile
-              key={filter.id}
-              card={cardOf(filter, rows.data)}
-              name={name}
-              readOnly={readOnly}
-              onToggle={(enabled) => changes.toggle(filter, enabled)}
-              onMode={(mode) => changes.setMode(filter, mode)}
-              onInfo={() => help.open(`filter.${filter.id}`)}
-            />
-          ))}
-        </CardGrid>
+        groups.map((group) => {
+          const groupName = t(`filters.groups.${group.id}`);
+          const headingId = `filter-group-${group.id}`;
+          return (
+            <section key={group.id} aria-labelledby={headingId} data-group={group.id} className="flex flex-col gap-2">
+              <p id={headingId} className="text-muted text-xs font-medium">
+                {groupName}
+              </p>
+              <CardGrid label={t("filters.groupGrid", {group: groupName, name: profile.name})} columns="compact">
+                {group.items.map(({filter, name}) => (
+                  <FilterTile
+                    key={filter.id}
+                    card={cardOf(filter, rows.data)}
+                    name={name}
+                    readOnly={readOnly}
+                    onToggle={(enabled) => changes.toggle(filter, enabled)}
+                    onMode={(mode) => changes.setMode(filter, mode)}
+                    onInfo={() => help.open(`filter.${filter.id}`)}
+                  />
+                ))}
+              </CardGrid>
+            </section>
+          );
+        })
       )}
       <NewDomainsNotice isOpen={changes.notice} onClose={changes.closeNotice} />
     </ScreenStack>

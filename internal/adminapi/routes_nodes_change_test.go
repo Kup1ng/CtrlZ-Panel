@@ -572,10 +572,13 @@ func TestPairs(t *testing.T) {
 func TestNodeChangeRoutesNeedAFreshAdmin(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	id := uuid.NewString()
-	b.post("/nodes/"+id+":approve", nil).want(403, "totp_fresh_required")
-	b.post("/nodes/"+id+":revoke", nil).want(403, "totp_fresh_required")
+	// D88 (p1-auth 3.5a): this route asks for a token made for it and never reads the window.
+	b.noStepUp = true
+	b.post("/nodes/"+id+":approve", nil).want(403, "step_up_required")
+	b.post("/nodes/"+id+":revoke", nil).want(403, "step_up_required")
+	b.noStepUp = false
 	b.call("DELETE", "/nodes/"+id, nil).want(403, "totp_fresh_required")
 	b.call("PATCH", "/nodes/"+id, map[string]any{"name": "x"}).want(403, "totp_fresh_required")
 	b.put("/nodes/"+id+"/addresses", map[string]any{"dns_advertised_ip": "93.184.230.9", "proxy_advertised_ip": "93.184.230.109"}).want(403, "totp_fresh_required")

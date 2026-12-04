@@ -101,9 +101,22 @@ async function signInByApi(request: APIRequestContext, remember = false) {
   expect(response.status()).toBe(200);
 }
 
-/** Opens the ten minute reauth window with the user's password, which is the seeded one unless a test has changed it. */
+/** Opens the two hour reauth window with the user's password, which is the seeded one unless a test has changed it. */
 async function reauth(request: APIRequestContext, password = seed.user.password) {
   expect((await request.post("/api/v1/auth/reauth", {data: {password}})).status(), "reauth").toBe(204);
+}
+
+/**
+ * A step-up token for the one request named (D88, p1-auth 3.5a): each of these calls is on the list. The routes that ask every time answer 403 step_up_required to a
+ * request without `X-Ctrlz-Step-Up`, whatever window is open, so a cleanup that calls them by the API makes one token per call. The proof
+ * is the seeded password, plus one recovery code when TOTP is on (a recovery code does not depend on the clock).
+ */
+async function stepUpToken(request: APIRequestContext, method: string, path: string, recoveryCode?: string): Promise<string> {
+  const made = await request.post("/api/v1/auth/reauth", {
+    data: {password: seed.user.password, ...(recoveryCode ? {recovery_code: recoveryCode} : {}), for: {method, path}},
+  });
+  expect(made.status(), `step-up proof for ${method} ${path}`).toBe(201);
+  return ((await made.json()) as {token: string}).token;
 }
 
 /** Turns TOTP on for the signed-in user and returns the secret and every recovery code. */
@@ -128,8 +141,9 @@ async function removeTotp(context: BrowserContext, spare: [string, string]) {
   const first = await context.request.post("/api/v1/auth/login/password", {data: {phone: seed.user.phone, password: seed.user.password}});
   const {ticket} = (await first.json()) as {ticket: string};
   expect((await context.request.post("/api/v1/auth/login/totp", {data: {ticket, recovery_code: spare[0]}})).status()).toBe(200);
-  expect((await context.request.post("/api/v1/auth/reauth", {data: {password: seed.user.password, recovery_code: spare[1]}})).status()).toBe(204);
-  expect((await context.request.post("/api/v1/account/totp/disable", {data: {}})).status()).toBe(200);
+  // Disabling TOTP asks every time (D88): the second recovery code is spent on a token made for this request, not on a window.
+  const token = await stepUpToken(context.request, "POST", "/account/totp/disable", spare[1]);
+  expect((await context.request.post("/api/v1/account/totp/disable", {data: {}, headers: {"X-Ctrlz-Step-Up": token}})).status()).toBe(200);
 }
 
 /**
@@ -140,9 +154,12 @@ async function removeTotp(context: BrowserContext, spare: [string, string]) {
 async function removePasskeys(context: BrowserContext) {
   await context.clearCookies();
   await signInByApi(context.request);
-  await reauth(context.request);
   const list = (await (await context.request.get("/api/v1/account/passkeys")).json()) as {passkeys: {id: string}[]};
-  for (const p of list.passkeys) expect((await context.request.delete(`/api/v1/account/passkeys/${p.id}`)).status(), "delete passkey").toBe(204);
+  // A delete asks every time (D88): one token per passkey, made for that passkey's own path.
+  for (const p of list.passkeys) {
+    const token = await stepUpToken(context.request, "DELETE", `/account/passkeys/${p.id}`);
+    expect((await context.request.delete(`/api/v1/account/passkeys/${p.id}`, {headers: {"X-Ctrlz-Step-Up": token}})).status(), "delete passkey").toBe(204);
+  }
   const after = (await (await context.request.get("/api/v1/account/passkeys")).json()) as {passkeys: unknown[]};
   expect(after.passkeys, "no passkey is left on the seeded user").toEqual([]);
 }
@@ -249,8 +266,14 @@ test.describe("forgot password", () => {
     // Put the seeded password back, so the other tests keep working. The password is `next` now, so the
     // reauth proves `next`, and a restore that fails fails this test: a seeded user who kept `next` would
     // break every test after it, in this file and in session.stack.spec.ts, with a 401 that points nowhere.
-    await reauth(context.request, next);
-    expect((await context.request.post("/api/v1/account/password", {data: {new_password: seed.user.password}})).status(), "the seeded password is restored").toBe(204);
+    // A change of the password asks every time (D88): the token is made with `next` and for this very request.
+    const restore = await context.request.post("/api/v1/auth/reauth", {data: {password: next, for: {method: "POST", path: "/account/password"}}});
+    expect(restore.status(), "step-up proof for the restore").toBe(201);
+    const restoreToken = ((await restore.json()) as {token: string}).token;
+    expect(
+      (await context.request.post("/api/v1/account/password", {data: {new_password: seed.user.password}, headers: {"X-Ctrlz-Step-Up": restoreToken}})).status(),
+      "the seeded password is restored",
+    ).toBe(204);
   });
 });
 
@@ -305,9 +328,10 @@ test.describe("passkey, on Chrome's virtual authenticator (AUTH 7.5)", () => {
       await cdp.send("WebAuthn.addVirtualAuthenticator", {
         options: {protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true},
       });
-      await reauth(context.request);
+      // Finishing a registration asks every time (D88): the token is made for the finish, and it is only spent there. Begin needs no proof.
+      const stepUp = await stepUpToken(context.request, "POST", "/account/passkeys/finish");
       // Registration: the page runs the browser half with the options the API gave, and sends the result back.
-      const added = await page.evaluate(async () => {
+      const added = await page.evaluate(async (stepUpHeader) => {
         const begin = await (await fetch("/api/v1/account/passkeys/begin", {method: "POST", headers: {"content-type": "application/json"}, body: "{}"})).json();
         const options = (PublicKeyCredential as unknown as {parseCreationOptionsFromJSON(j: unknown): PublicKeyCredentialCreationOptions}).parseCreationOptionsFromJSON(
           begin.options.publicKey,
@@ -315,11 +339,11 @@ test.describe("passkey, on Chrome's virtual authenticator (AUTH 7.5)", () => {
         const credential = (await navigator.credentials.create({publicKey: options})) as PublicKeyCredential;
         const finish = await fetch("/api/v1/account/passkeys/finish", {
           method: "POST",
-          headers: {"content-type": "application/json", "X-Ctrlz-Ticket": begin.ticket},
+          headers: {"content-type": "application/json", "X-Ctrlz-Ticket": begin.ticket, "X-Ctrlz-Step-Up": stepUpHeader},
           body: JSON.stringify((credential as unknown as {toJSON(): unknown}).toJSON()),
         });
         return finish.status;
-      });
+      }, stepUp);
       expect(added).toBe(201);
 
       await context.clearCookies();

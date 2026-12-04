@@ -10,6 +10,7 @@ import {useTranslations} from "next-intl";
 import {ListRow} from "../data/ListRow.tsx";
 import {RowCounters, type RowCounter} from "../data/RowCounters.tsx";
 import {profileHref} from "../profiles/profileRoutes.ts";
+import {ANALYTICS_PAGES} from "../shell/analyticsPages.ts";
 import {endpointHref} from "./endpointRoutes.ts";
 import {EndpointTypeIcon} from "./EndpointTypeIcon.tsx";
 import {PrimaryButton} from "../forms/PrimaryButton.tsx";
@@ -126,12 +127,14 @@ export function EndpointRow({endpoint: e, typeName, typeIcon, profileName, selec
       trailing={
         selecting ? undefined : (
           <div className="flex items-center gap-1">
-            {/* The statistics page is a stub (P5): on a phone its place goes to the name. */}
-            <span className="hidden sm:contents">
-              <Link href="/analytics/statistics" aria-label={t("list.row.statistics", {name: e.name})} className={`${buttonVariants({variant: "ghost", size: "sm", isIconOnly: true})}`}>
-                <Icon name="statistics" className="size-4" />
-              </Link>
-            </span>
+            {/* Offered only once the statistics page is real (analyticsPages.ts); on a phone its place goes to the name. */}
+            {ANALYTICS_PAGES.statistics ? (
+              <span className="hidden sm:contents">
+                <Link href="/analytics/statistics" aria-label={t("list.row.statistics", {name: e.name})} className={`${buttonVariants({variant: "ghost", size: "sm", isIconOnly: true})}`}>
+                  <Icon name="statistics" className="size-4" />
+                </Link>
+              </span>
+            ) : null}
             <Button isIconOnly size="sm" variant="ghost" aria-label={t("list.row.editAria", {name: e.name})} onPress={onEdit}>
               <Icon name="edit" className="size-4" />
             </Button>

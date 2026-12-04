@@ -140,6 +140,14 @@ export async function dismissOnboarding(queryClient: QueryClient, now: Date = ne
   }));
 }
 
+/** The checklist's last step ("see the guide") is done when the guide was opened once: `tutorial_seen_at`, set by the card's own button (spec p1-frontend 8.12). */
+export const TUTORIAL_SEEN_KEY = "tutorial_seen_at";
+
+export function isTutorialSeen(state: OnboardingState | undefined): boolean {
+  const at = state?.[TUTORIAL_SEEN_KEY];
+  return typeof at === "string" && at !== "";
+}
+
 /**
  * The first-run checklist's state (spec 8.12). `hintsEnabled` off hides the card
  * without dismissing it. Before `/me` has answered the card stays hidden, so it
@@ -156,10 +164,19 @@ export function useOnboarding() {
     await dismissOnboarding(queryClient);
   }, [queryClient]);
 
+  /** Remembers that the guide was opened. The whole object is sent, built from the newest cache, because the field replaces. */
+  const markTutorialSeen = useCallback(async () => {
+    await updatePreferences(queryClient, () => ({
+      onboarding_state: {...queryClient.getQueryData<Me>(meKeys.all)?.user.onboarding_state, v: 1, [TUTORIAL_SEEN_KEY]: new Date().toISOString()},
+    }));
+  }, [queryClient]);
+
   return {
     hintsEnabled: known && me.user.onboarding_hints.enabled,
     dismissed: !known || isOnboardingDismissed(state),
+    tutorialSeen: isTutorialSeen(state),
     dismiss,
+    markTutorialSeen,
   };
 }
 

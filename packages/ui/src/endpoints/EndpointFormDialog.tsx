@@ -28,6 +28,7 @@ import {DialogFrame} from "../dialog/DialogFrame.tsx";
 import {CapacityNotice} from "../feedback/CapacityNotice.tsx";
 import {AuthForm} from "../forms/AuthForm.tsx";
 import {FormError} from "../forms/FormError.tsx";
+import {useOpenOnError} from "../forms/useOpenOnError.ts";
 import {cleanProse, nameLength} from "../forms/invisible.ts";
 import {useApiForm} from "../forms/useApiForm.ts";
 import {useOnlineStatus} from "../forms/useOnlineStatus.ts";
@@ -54,8 +55,10 @@ import {FreeDnsLegacyOff} from "../freeDns/FreeDnsNotices.tsx";
 
 // Spec p3 10, WF "Endpoints": the dialog that adds and edits an Endpoint (`deviceDialog=add`, `deviceDialog=edit` + `deviceId`).
 //
-//   Type (a menu with search)  Names (several, on add) or Name (edit)  Profile, with + for Profile 2  Analytics  Comment with a counter
-//   Group with New group  [Advanced: Legacy DNS, Secure DNS, Dynamic DNS, Expose IP, and on edit Require Authorized IPs]
+//   Always: Type (a menu with search), Names (several, on add) or Name (edit), Profile with + for Profile 2, and on edit the Status.
+//   [More options: Analytics, Comment with a counter, Group with New group]  closed on add, open on edit
+//   [Advanced settings: Legacy DNS, Secure DNS, Dynamic DNS, Expose IP, and on edit Require Authorized IPs]  closed
+//   A section that holds a field with an error opens by itself. Escape and a click outside ask before dropping what was typed.
 //   Edit also has: Status, the hold notice (D34), the Schedule clock, a new Resolver ID (Rotate) and Delete.
 //
 // A change that takes a locked profile off a device asks for its lock password in a state-only dialog, and one that makes destinations
@@ -116,7 +119,6 @@ export function EndpointFormDialog({mode, onClose}: {mode: Mode; onClose: () => 
   const [requireIps, setRequireIps] = useState(edit?.require_authorized_ips ?? false);
   const [addingGroup, setAddingGroup] = useState(false);
   const [rotateOpen, setRotateOpen] = useState(false);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pending, setPending] = useState(false);
 
   // What shows before the person chooses: the catalogue's own "other" type (migration 0076 names it other_endpoint), else the first. A person who
@@ -124,6 +126,29 @@ export function EndpointFormDialog({mode, onClose}: {mode: Mode; onClose: () => 
   const effectiveType = typeKey ?? (firstEdit ? firstEdit.type : (typeList.find((x) => x.key === OTHER_TYPE) ?? typeList[0])?.key ?? null);
   const effectiveProfile = profileId ?? (firstEdit ? firstEdit.profile_id : (profiles.data?.[0]?.id ?? null));
   const names = parseNames(namesText);
+  // A field with a message must not stay behind a closed section (the message and the focus would be invisible).
+  const moreShowsError = ["comment", "group", "analytics"].some((field) => form.fieldMessage(field) !== undefined);
+  const advancedShowsError = ["requireIps"].some((field) => form.fieldMessage(field) !== undefined);
+  // Add asks for a type, names and a profile and nothing else up front; the rest is one tap away. Edit opens the details, because a person who
+  // comes to an existing Endpoint is there to change one of them. A message in a section opens it (useOpenOnError).
+  const [moreOpen, setMoreOpen] = useOpenOnError(edit !== null, moreShowsError);
+  const [advancedOpen, setAdvancedOpen] = useOpenOnError(false, advancedShowsError);
+  // Typed and not saved: the dialog asks before Escape or a click outside throws it away.
+  const dirty = firstEdit
+    ? name !== firstEdit.name ||
+      (typeKey !== null && typeKey !== firstEdit.type) ||
+      (profileId !== null && profileId !== firstEdit.profile_id) ||
+      profile2Id !== (firstEdit.profile2_id ?? null) ||
+      analytics !== firstEdit.analytics_level ||
+      comment !== (firstEdit.comment ?? "") ||
+      groupId !== (firstEdit.group_id ?? NO_GROUP) ||
+      status !== statusWord(firstEdit) ||
+      legacy !== firstEdit.legacy_dns ||
+      secureDns !== firstEdit.authorize_secure_dns ||
+      ddns !== firstEdit.authorize_ddns ||
+      exposeIp !== firstEdit.expose_ip ||
+      requireIps !== firstEdit.require_authorized_ips
+    : namesText.trim() !== "" || comment.trim() !== "" || profile2Id !== null || groupId !== NO_GROUP || analytics !== "full" || legacy || secureDns || ddns || exposeIp;
 
   const profileChoices: Choice[] = (profiles.data ?? []).map((p) => ({
     id: p.id,
@@ -317,6 +342,7 @@ export function EndpointFormDialog({mode, onClose}: {mode: Mode; onClose: () => 
         isOpen
         onClose={onClose}
         isLocked={pending}
+        isDirty={dirty}
         title={title}
         className="sm:max-w-[480px]"
         footer={
@@ -466,88 +492,6 @@ export function EndpointFormDialog({mode, onClose}: {mode: Mode; onClose: () => 
             )}
           </div>
 
-          <div className="flex flex-col gap-2">
-            <span className="text-sm font-medium" id="analytics-label">
-              {t("dialogs.fields.analytics")}
-            </span>
-            <ToggleButtonGroup
-              aria-labelledby="analytics-label"
-              selectionMode="single"
-              disallowEmptySelection
-              isDisabled={pending}
-              selectedKeys={[analytics]}
-              onSelectionChange={(keys) => {
-                const next = [...keys][0];
-                if (typeof next === "string") setAnalytics(next as AnalyticsLevel);
-              }}
-            >
-              {(["none", "some", "full"] as const).map((level, index) => (
-                <ToggleButton key={level} id={level} className="min-w-0 flex-1">
-                  {index > 0 ? <ToggleButtonGroup.Separator /> : null}
-                  {t(`dialogs.fields.analytics${level === "none" ? "None" : level === "some" ? "Some" : "Full"}`)}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-            <p className="text-muted text-xs">{t(`dialogs.fields.analyticsHint.${analytics}`)}</p>
-          </div>
-
-          <TextField
-            fullWidth
-            name="comment"
-            isDisabled={pending}
-            isInvalid={form.fieldMessage("comment") !== undefined}
-            value={comment}
-            onChange={(v) => form.bind("comment", setComment).onChange(v)}
-          >
-            <Label>
-              {t("dialogs.fields.comment")} <span className="text-muted font-normal">({c("optional")})</span>
-            </Label>
-            <TextArea rows={2} autoComplete="off" />
-            <Description className={commentLength(comment) > MAX_COMMENT_LENGTH ? "text-danger-soft-foreground" : undefined}>
-              {t("dialogs.fields.commentCount", {count: commentLength(comment), max: MAX_COMMENT_LENGTH})}
-            </Description>
-            <FieldError>{form.fieldMessage("comment")}</FieldError>
-          </TextField>
-
-          <div className="flex flex-col gap-2">
-            <SelectField
-              name="group"
-              label={t("dialogs.fields.group")}
-              options={groupChoices}
-              value={groupId}
-              isDisabled={pending}
-              error={form.fieldMessage("group")}
-              onChange={(v) => {
-                form.clearField("group");
-                setGroupId(v);
-                setAddingGroup(v === NEW_GROUP);
-              }}
-            />
-            {addingGroup ? (
-              <div className="bg-default flex flex-col gap-2 rounded-(--radius-box) p-3">
-                <TextField fullWidth name="new-group" value={newGroupName} onChange={setNewGroupName} isDisabled={createGroup.isPending}>
-                  <Label>{t("dialogs.fields.newGroupName")}</Label>
-                  <Input autoComplete="off" />
-                </TextField>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button size="sm" variant="secondary" isPending={createGroup.isPending} onPress={() => void makeGroup()}>
-                    {t("dialogs.fields.newGroupCreate")}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="tertiary"
-                    onPress={() => {
-                      setAddingGroup(false);
-                      setGroupId(edit?.group_id ?? NO_GROUP);
-                    }}
-                  >
-                    {t("dialogs.fields.newGroupCancel")}
-                  </Button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-
           {edit ? (
             <SelectField
               name="status"
@@ -569,6 +513,101 @@ export function EndpointFormDialog({mode, onClose}: {mode: Mode; onClose: () => 
               </Alert.Content>
             </Alert>
           ) : null}
+
+          {/* The rest of the details. Closed on Add, so a first Endpoint is a type, a name and a profile. */}
+          <Disclosure isExpanded={moreOpen} onExpandedChange={setMoreOpen}>
+            <Disclosure.Heading>
+              <Button slot="trigger" variant="tertiary" size="sm" className="w-full justify-between">
+                {t("dialogs.fields.moreOptions")}
+                <Disclosure.Indicator />
+              </Button>
+            </Disclosure.Heading>
+            <Disclosure.Content>
+              <Disclosure.Body className="flex flex-col gap-4 pt-3">
+                <div className="flex flex-col gap-2">
+                  <span className="text-sm font-medium" id="analytics-label">
+                    {t("dialogs.fields.analytics")}
+                  </span>
+                  <ToggleButtonGroup
+                    aria-labelledby="analytics-label"
+                    selectionMode="single"
+                    disallowEmptySelection
+                    isDisabled={pending}
+                    selectedKeys={[analytics]}
+                    onSelectionChange={(keys) => {
+                      const next = [...keys][0];
+                      if (typeof next === "string") setAnalytics(next as AnalyticsLevel);
+                    }}
+                  >
+                    {(["none", "some", "full"] as const).map((level, index) => (
+                      <ToggleButton key={level} id={level} className="min-w-0 flex-1">
+                        {index > 0 ? <ToggleButtonGroup.Separator /> : null}
+                        {t(`dialogs.fields.analytics${level === "none" ? "None" : level === "some" ? "Some" : "Full"}`)}
+                      </ToggleButton>
+                    ))}
+                  </ToggleButtonGroup>
+                  <p className="text-muted text-xs">{t(`dialogs.fields.analyticsHint.${analytics}`)}</p>
+                </div>
+
+                <TextField
+                  fullWidth
+                  name="comment"
+                  isDisabled={pending}
+                  isInvalid={form.fieldMessage("comment") !== undefined}
+                  value={comment}
+                  onChange={(v) => form.bind("comment", setComment).onChange(v)}
+                >
+                  <Label>
+                    {t("dialogs.fields.comment")} <span className="text-muted font-normal">({c("optional")})</span>
+                  </Label>
+                  <TextArea rows={2} autoComplete="off" />
+                  <Description className={commentLength(comment) > MAX_COMMENT_LENGTH ? "text-danger-soft-foreground" : undefined}>
+                    {t("dialogs.fields.commentCount", {count: commentLength(comment), max: MAX_COMMENT_LENGTH})}
+                  </Description>
+                  <FieldError>{form.fieldMessage("comment")}</FieldError>
+                </TextField>
+
+                <div className="flex flex-col gap-2">
+                  <SelectField
+                    name="group"
+                    label={t("dialogs.fields.group")}
+                    options={groupChoices}
+                    value={groupId}
+                    isDisabled={pending}
+                    error={form.fieldMessage("group")}
+                    onChange={(v) => {
+                      form.clearField("group");
+                      setGroupId(v);
+                      setAddingGroup(v === NEW_GROUP);
+                    }}
+                  />
+                  {addingGroup ? (
+                    <div className="bg-default flex flex-col gap-2 rounded-(--radius-box) p-3">
+                      <TextField fullWidth name="new-group" value={newGroupName} onChange={setNewGroupName} isDisabled={createGroup.isPending}>
+                        <Label>{t("dialogs.fields.newGroupName")}</Label>
+                        <Input autoComplete="off" />
+                      </TextField>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button size="sm" variant="secondary" isPending={createGroup.isPending} onPress={() => void makeGroup()}>
+                          {t("dialogs.fields.newGroupCreate")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="tertiary"
+                          onPress={() => {
+                            setAddingGroup(false);
+                            setGroupId(edit?.group_id ?? NO_GROUP);
+                          }}
+                        >
+                          {t("dialogs.fields.newGroupCancel")}
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </Disclosure.Body>
+            </Disclosure.Content>
+          </Disclosure>
 
           <Disclosure isExpanded={advancedOpen} onExpandedChange={setAdvancedOpen}>
             <Disclosure.Heading>

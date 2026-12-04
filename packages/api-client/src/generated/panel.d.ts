@@ -261,16 +261,19 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Prove the current factors again and open a ten minute reauth window
+         * Prove the current factors again and open a two hour reauth window, or make a step-up token for one request
          * @description What must be sent depends on what the user has (spec 3.5): the password,
          *     the password and a TOTP or recovery code, a TOTP or recovery code alone,
          *     or, for a user with neither, a code from `/auth/reauth/otp/request`. SMS
-         *     never satisfies a user who has a password or TOTP. The session token is
-         *     rotated and both cookies are set. Errors: `invalid_credentials`,
+         *     never satisfies a user who has a password or TOTP. Without `for` the
+         *     window opens, the session token is rotated and both cookies are set (204).
+         *     With `for` (the method and the path of one request of the step-up list,
+         *     p1-auth 3.5a) the answer is 201 `StepUp`: a token for that one request,
+         *     and neither the window nor the cookie moves. Errors: `invalid_credentials`,
          *     `totp_invalid`, `totp_step_reused`, `otp_invalid`, `otp_expired`,
          *     `otp_locked`, `too_many_attempts`, `conflict` (a credential moved while the
          *     request ran: start again), `server_busy` (the Argon2 gate was full; nothing was
-         *     counted against the user).
+         *     counted against the user), `validation_failed` (`for` names no request of the list).
          */
         post: operations["reauth"];
         delete?: never;
@@ -312,7 +315,8 @@ export interface paths {
         put?: never;
         /**
          * Start a Passkey assertion for the signed-in user
-         * @description Errors: `passkey_unavailable`, `passkey_invalid`.
+         * @description `for` (optional) names the one request the finish makes a step-up token for (p1-auth 3.5a); the ticket keeps it.
+         *     Errors: `passkey_unavailable`, `passkey_invalid`, `validation_failed`.
          */
         post: operations["reauthPasskeyBegin"];
         delete?: never;
@@ -332,7 +336,8 @@ export interface paths {
         put?: never;
         /**
          * Finish a Passkey reauth
-         * @description Errors: `passkey_invalid`, `ticket_invalid`, `too_many_attempts`. Inside a 200 ms floor.
+         * @description 204 and the window when the begin had no `for`; 201 `StepUp` and no window when it had one (p1-auth 3.5a).
+         *     Errors: `passkey_invalid`, `ticket_invalid`, `too_many_attempts`. Inside a 200 ms floor.
          */
         post: operations["reauthPasskeyFinish"];
         delete?: never;
@@ -593,14 +598,15 @@ export interface paths {
         put?: never;
         /**
          * Set a new password
-         * @description Needs a reauth window, except for a session opened by the live one-time
-         *     password (it just proved knowledge of it). Inside a fresh reauth window no
-         *     code is asked, because that window already proved the second factor. Only
-         *     in the excepted case, outside a fresh window, and when the user has TOTP,
-         *     `totp_code` is required. Rotates this session and ends the others and the
-         *     API tokens. Errors: `password_weak`, `totp_invalid`, `totp_step_reused`,
-         *     `too_many_attempts`, `reauth_required`, `session_expired`, `conflict` (a
-         *     credential moved while the request ran: start again), `server_busy`.
+         * @description Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. The handler spends the token inside its own
+         *     transaction, after the strength check, so a weak password keeps it. The one
+         *     exception is a restricted session opened by the live one-time password, which
+         *     just proved knowledge of it: there no token is needed, and a user with TOTP
+         *     sends `totp_code`. A token made with a code needs no `totp_code`. Rotates
+         *     this session and ends the others and the API tokens. Errors: `password_weak`,
+         *     `totp_invalid`, `totp_step_reused`, `too_many_attempts`, `step_up_required`,
+         *     `session_expired`, `conflict` (a credential moved while the request ran: start
+         *     again), `server_busy`.
          */
         post: operations["changePassword"];
         delete?: never;
@@ -700,7 +706,7 @@ export interface paths {
         put?: never;
         /**
          * Turn TOTP off
-         * @description Errors: `totp_not_enabled`.
+         * @description Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. Errors: `totp_not_enabled`, `step_up_required`.
          */
         post: operations["totpDisable"];
         delete?: never;
@@ -720,7 +726,7 @@ export interface paths {
         put?: never;
         /**
          * Replace the recovery codes
-         * @description Errors: `totp_not_enabled`.
+         * @description Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. Errors: `totp_not_enabled`, `step_up_required`.
          */
         post: operations["regenerateRecoveryCodes"];
         delete?: never;
@@ -760,7 +766,8 @@ export interface paths {
         put?: never;
         /**
          * Start adding a passkey
-         * @description Errors: `passkey_unavailable`, `validation_failed` (too many passkeys).
+         * @description Class `session` since AU2: it writes only a ticket of this session, and the step-up token is asked for at finish
+         *     (p1-auth 3.5a). Errors: `passkey_unavailable`, `validation_failed` (too many passkeys).
          */
         post: operations["passkeyBegin"];
         delete?: never;
@@ -782,7 +789,8 @@ export interface paths {
          * Finish adding a passkey with the browser's attestation
          * @description The ticket is in the `X-Ctrlz-Ticket` header and the body is the
          *     browser's attestation JSON, untouched. The chosen name is set afterwards
-         *     with PATCH. Errors: `passkey_invalid`, `ticket_invalid`.
+         *     with PATCH. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. Errors: `passkey_invalid`, `ticket_invalid`,
+         *     `step_up_required`.
          */
         post: operations["passkeyFinish"];
         delete?: never;
@@ -823,7 +831,8 @@ export interface paths {
         post?: never;
         /**
          * Delete a passkey
-         * @description Deleting the last live passkey turns Enforce Passkey off.
+         * @description Deleting the last live passkey turns Enforce Passkey off. Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it.
+         *     Errors: `step_up_required`.
          */
         delete: operations["deletePasskey"];
         options?: never;
@@ -2227,9 +2236,9 @@ export interface paths {
         put?: never;
         /**
          * Make an API token
-         * @description Needs a reauth window. The value is in the answer once and nowhere else. The token lives 365 days and is for `read` or `write`
+         * @description Asks every time (D88, p1-auth 3.5a): send `X-Ctrlz-Step-Up` with a token made for this request; the reauth window does not serve it. The value is in the answer once and nowhere else. The token lives 365 days and is for `read` or `write`
          *     for good: its kind cannot be changed. `allowed_ips` limits where it may be used from, at most 32 addresses or subnets, empty
-         *     for anywhere. A day budget of the tenant bounds how many a tenant makes (`rate_limited`). Errors: `reauth_required`,
+         *     for anywhere. A day budget of the tenant bounds how many a tenant makes (`rate_limited`). Errors: `step_up_required`,
          *     `session_expired` (a credential changed while the request ran), `validation_failed` (`max_api_tokens` exceeded,
          *     `/allowed_ips/<i>` `invalid`, `exceeded`), `service_unavailable`.
          */
@@ -2630,7 +2639,27 @@ export interface components {
             id?: string;
             transports?: string[];
         }[];
+        /**
+         * @description The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in,
+         *     for example `{"method": "DELETE", "path": "/account/passkeys/0193f0e2-7c1a-7d00-8000-000000000000"}`.
+         */
+        StepUpTarget: {
+            /** @enum {string} */
+            method: "POST" | "PUT" | "PATCH" | "DELETE";
+            /** @example /account/passkeys/0193f0e2-7c1a-7d00-8000-000000000000 */
+            path: string;
+        };
+        /** @description A step-up token (p1-auth 3.5a). The token is shown once; it opens no window and moves no cookie. */
+        StepUp: {
+            token: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        ReauthPasskeyBeginRequest: {
+            for?: components["schemas"]["StepUpTarget"];
+        };
         ReauthRequest: {
+            for?: components["schemas"]["StepUpTarget"];
             password?: string;
             totp_code?: string;
             recovery_code?: string;
@@ -2702,6 +2731,11 @@ export interface components {
                 /** Format: date-time */
                 enforce_lift_at?: string;
                 passkey_review_required: boolean;
+                /**
+                 * Format: date-time
+                 * @description The end of the reauth window; present while it is open.
+                 */
+                reauth_until?: string;
             };
             tenant: {
                 /** Format: uuid */
@@ -3965,6 +3999,15 @@ export interface components {
         };
     };
     responses: {
+        /** @description A step-up token for the one request named in `for`. No window opens and no cookie is set. */
+        StepUpMade: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["StepUp"];
+            };
+        };
         /** @description No session, or it is revoked or past its idle or absolute limit (`session_expired`). */
         SessionExpired: {
             headers: {
@@ -3974,7 +4017,7 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
-        /** @description `csrf_rejected`, `password_change_required`, `reauth_required` or `account_suspended`. */
+        /** @description `csrf_rejected`, `password_change_required`, `reauth_required`, `step_up_required` or `account_suspended`. */
         Forbidden: {
             headers: {
                 [name: string]: unknown;
@@ -4082,6 +4125,11 @@ export interface components {
         ClientLabel: string;
         ShareId: string;
         Id: string;
+        /**
+         * @description The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+         *     stored, logged or put in a URL. Ignored by a route that does not ask for one.
+         */
+        StepUpToken: string;
         /** @description The ticket a begin route returned. */
         Ticket: string;
         /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
@@ -4367,6 +4415,7 @@ export interface operations {
             };
         };
         responses: {
+            201: components["responses"]["StepUpMade"];
             /** @description The reauth window is open. New cookies are set. */
             204: {
                 headers: {
@@ -4397,7 +4446,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ReauthPasskeyBeginRequest"];
+            };
+        };
         responses: {
             200: components["responses"]["PasskeyCeremony"];
             default: components["responses"]["Problem"];
@@ -4415,6 +4468,7 @@ export interface operations {
         };
         requestBody: components["requestBodies"]["WebAuthnResponse"];
         responses: {
+            201: components["responses"]["StepUpMade"];
             /** @description The reauth window is open. New cookies are set. */
             204: {
                 headers: {
@@ -4677,7 +4731,13 @@ export interface operations {
     changePassword: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL. Ignored by a route that does not ask for one.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4800,7 +4860,13 @@ export interface operations {
     totpDisable: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL. Ignored by a route that does not ask for one.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4817,7 +4883,13 @@ export interface operations {
     regenerateRecoveryCodes: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL. Ignored by a route that does not ask for one.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path?: never;
             cookie?: never;
         };
@@ -4883,6 +4955,11 @@ export interface operations {
             header: {
                 /** @description The ticket a begin route returned. */
                 "X-Ctrlz-Ticket": components["parameters"]["Ticket"];
+                /**
+                 * @description The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL. Ignored by a route that does not ask for one.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
             };
             path?: never;
             cookie?: never;
@@ -4927,7 +5004,13 @@ export interface operations {
     deletePasskey: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL. Ignored by a route that does not ask for one.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -7137,7 +7220,13 @@ export interface operations {
     createApiToken: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /**
+                 * @description The single-use token a `for` call of the reauth routes made for this very request (p1-auth 3.5a). A credential: never
+                 *     stored, logged or put in a URL. Ignored by a route that does not ask for one.
+                 */
+                "X-Ctrlz-Step-Up"?: components["parameters"]["StepUpToken"];
+            };
             path?: never;
             cookie?: never;
         };

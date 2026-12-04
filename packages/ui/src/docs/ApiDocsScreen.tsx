@@ -69,9 +69,10 @@ export function ApiDocsScreen() {
         subtitle={t("apiDocsPage.subtitle")}
         helpKey="apiTokens"
         onSearch={setQuery}
+        searchPlaceholder={t("apiDocsPage.searchPlaceholder")}
         actions={
           api
-            ? [{id: "download", label: t("apiDocsPage.download"), icon: "download", onAction: () => void download()}]
+            ? [{id: "download", label: t("apiDocsPage.download"), icon: "download", direct: true, onAction: () => void download()}]
             : undefined
         }
       />
@@ -89,7 +90,7 @@ export function ApiDocsScreen() {
           <>
             <section className="bg-surface flex flex-col gap-3 rounded-(--radius-box) p-4" aria-label={t("apiDocsPage.about")}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-semibold" dir="ltr">
+                <h2 className="text-base font-semibold" dir="ltr" lang="en">
                   {api.title}
                 </h2>
                 <Chip size="sm" variant="soft">
@@ -110,6 +111,9 @@ export function ApiDocsScreen() {
               </p>
             </section>
 
+            <p className="text-muted text-xs" data-testid="docs-english">
+              {t("apiDocsPage.english")}
+            </p>
             <p className="text-muted text-xs" role="status" aria-live="polite" data-testid="docs-count">
               {searching ? t("apiDocsPage.found", {count: shownCount, total: api.operations.length}) : t("apiDocsPage.total", {count: api.operations.length, groups: groups.length})}
             </p>
@@ -132,7 +136,7 @@ export function ApiDocsScreen() {
                           <span dir="ltr" className="text-sm font-semibold">
                             {group.tag}
                           </span>
-                          <span dir="ltr" className="text-muted text-xs font-normal">
+                          <span dir="ltr" lang="en" className="text-muted text-xs font-normal">
                             {group.description}
                           </span>
                         </span>
@@ -153,10 +157,10 @@ export function ApiDocsScreen() {
                             <Accordion.Item key={op.id} id={op.id}>
                               <Accordion.Heading>
                                 <Accordion.Trigger>
-                                  <span dir="ltr" className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-start">
+                                  <span dir="ltr" lang="en" className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-start">
                                     <Tech className="text-xs font-semibold">{op.method}</Tech>
                                     <Tech className="text-sm [overflow-wrap:anywhere]">{op.path}</Tech>
-                                    <span className="text-muted w-full text-xs font-normal">{op.summary}</span>
+                                    <span lang="en" dir="ltr" className="text-muted w-full text-xs font-normal">{op.summary}</span>
                                   </span>
                                   <Chip size="sm" variant="soft" color={op.token === "write" ? "warning" : "default"}>
                                     <Icon name={op.token === "write" ? "edit" : "search"} className="size-3.5" />

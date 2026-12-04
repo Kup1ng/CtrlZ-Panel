@@ -1,7 +1,7 @@
 "use client";
 
 // Spec p2 9.4 and 9.5, WF "Services" and "Destinations" (T-162 to T-166, T-521): the profile's services as cards grouped by category, each
-// category with a remove-all (confirmed), `+` for Choose Service (`serviceDialog=choose`), and the Destinations dialog of one service
+// category with Set all to Block, Bypass or Redirect (CategoryActions) and a remove-all (confirmed), `+` for Choose Service (`serviceDialog=choose`), and the Destinations dialog of one service
 // (`serviceDialog=destination:<slug>`), which is where a Redirect gets its target.
 
 import {AlertDialog, Button, Chip, SearchField, Skeleton, toast} from "@heroui/react";
@@ -29,6 +29,8 @@ import {useUrlDialog} from "../dialog/useUrlDialog.ts";
 import {useErrorText} from "../feedback/errorText.ts";
 import {SectionEmpty} from "../feedback/SectionEmpty.tsx";
 import {SectionError} from "../feedback/SectionError.tsx";
+import {CatalogDeliveryNotice} from "./CatalogDeliveryNotice.tsx";
+import {CategoryActions} from "./CategoryActions.tsx";
 import {ChooseServiceDialog} from "./ChooseServiceDialog.tsx";
 import {catalogName} from "./filtersModel.ts";
 import {useProfileFrame} from "./ProfileFrameContext.tsx";
@@ -212,6 +214,8 @@ export function ProfileServicesScreen({profileId}: {profileId: string}) {
         {own.data.length === 0 && !readOnly ? null : addButton}
       </div>
 
+      <CatalogDeliveryNotice kind="services" />
+
       {own.data.length === 0 ? (
         <SectionEmpty icon="services" title={t("page.emptyTitle")} description={t("page.emptyText")} action={readOnly ? undefined : addButton} />
       ) : (
@@ -242,15 +246,24 @@ export function ProfileServicesScreen({profileId}: {profileId: string}) {
                           <Chip.Label>{format.number(group.items.length)}</Chip.Label>
                         </Chip>
                       </h3>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        isDisabled={readOnly}
-                        aria-label={t("category.removeAllAria", {category: categoryName})}
-                        onPress={() => setConfirming(everything.find((g) => g.category.id === group.category.id) ?? group)}
-                      >
-                        {t("category.removeAll")}
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <CategoryActions
+                          profileId={profileId}
+                          group={everything.find((g) => g.category.id === group.category.id) ?? group}
+                          categoryName={categoryName}
+                          readOnly={readOnly}
+                          hasDestination={hasDestination}
+                        />
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          isDisabled={readOnly}
+                          aria-label={t("category.removeAllAria", {category: categoryName})}
+                          onPress={() => setConfirming(everything.find((g) => g.category.id === group.category.id) ?? group)}
+                        >
+                          {t("category.removeAll")}
+                        </Button>
+                      </div>
                     </div>
                     {limitOf(group.category.id) > 0 ? (
                       <CardGrid label={t("page.gridLabel", {category: categoryName})} columns="wide">

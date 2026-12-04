@@ -1,6 +1,12 @@
 {
   "appName": "Ctrl Z",
   "close": "Close",
+  "discard": {
+    "title": "Discard your changes?",
+    "text": "What you entered here has not been saved.",
+    "keep": "Keep editing",
+    "discard": "Discard"
+  },
   "cancel": "Cancel",
   "save": "Save",
   "saving": "Saving",

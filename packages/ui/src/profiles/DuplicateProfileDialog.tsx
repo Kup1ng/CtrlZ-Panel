@@ -6,14 +6,14 @@ import {exceededCap} from "@ctrlz/api-client/hooks/limits.ts";
 import {useDuplicateProfile, type Profile} from "@ctrlz/api-client/hooks/profiles.ts";
 import {newIdempotencyKey} from "@ctrlz/api-client/hooks/support.ts";
 import {sessionGuard} from "@ctrlz/api-client/sessionEnd.ts";
-import {Link, useRouter} from "@ctrlz/i18n/navigation.ts";
+import {Link} from "@ctrlz/i18n/navigation.ts";
 import {useTranslations} from "next-intl";
-import {useRef, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 
 import {Tech} from "../data/Tech.tsx";
 import {UrlModal} from "../dialog/UrlModal.tsx";
 import {parseProfileDialog} from "../dialog/dialogValues.ts";
-import {writePushed, type UrlDialog} from "../dialog/useUrlDialog.ts";
+import type {UrlDialog} from "../dialog/useUrlDialog.ts";
 import {CapacityNotice} from "../feedback/CapacityNotice.tsx";
 import {useScreenFieldText} from "../feedback/useScreenFieldText.ts";
 import {AuthForm} from "../forms/AuthForm.tsx";
@@ -24,13 +24,13 @@ import {useApiForm} from "../forms/useApiForm.ts";
 import {PROFILE_NAME_MAX} from "./AddProfileDialog.tsx";
 import type {JobTarget} from "./jobTarget.ts";
 import {JobRunningNotice} from "./JobRunningNotice.tsx";
-import {useAnnounceCreated} from "./profileCreated.ts";
+import {useAnnounceCreated, useOpenCreated} from "./profileCreated.ts";
 import {ProfileNameField} from "./ProfileNameField.tsx";
-import {profileHref, profilesHref} from "./profileRoutes.ts";
+import {profileHref} from "./profileRoutes.ts";
 
 // Spec p2 9.2, 6.4, WF "Profiles" (T-131). `profileDialog=duplicate` on a profile's page: a name for the copy. The copy is a new, unlocked
 // profile with the same content; reading a locked profile is allowed, so a locked one can be copied. On success a toast says so and the
-// list opens with the copy first (T-136). A profile of more than 1,000 rules is a job: the dialog gives way to the job dialog.
+// copy opens on its Filters tab (it is also marked new in the list, T-136). A profile of more than 1,000 rules is a job: the dialog gives way to the job dialog.
 //
 // `iranian_name` (spec p2 3.6): a rule or service that redirects a name on the never-proxied list is kept where it is, but cannot travel
 // into a new profile, so the copy is refused and the answer names each one by its JSON pointer. The text says what to do: set them to
@@ -44,9 +44,10 @@ export function DuplicateProfileDialog({dialog, profile, onJob}: {dialog: UrlDia
   const t = useTranslations("profiles");
   const open = parseProfileDialog(dialog.value) === "duplicate";
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
   return (
-    <UrlModal dialog={dialog} isOpen={open} isLocked={busy} title={t("dialogs.duplicate.title", {name: profile.name})}>
-      {open ? <DuplicateForm profile={profile} onClose={dialog.close} onBusy={setBusy} onJob={onJob} /> : null}
+    <UrlModal dialog={dialog} isOpen={open} isLocked={busy} isDirty={dirty} title={t("dialogs.duplicate.title", {name: profile.name})}>
+      {open ? <DuplicateForm profile={profile} onClose={dialog.close} onBusy={setBusy} onDirty={setDirty} onJob={onJob} /> : null}
     </UrlModal>
   );
 }
@@ -56,12 +57,12 @@ function defaultCopyName(text: string): string {
   return Array.from(text).slice(0, PROFILE_NAME_MAX).join("");
 }
 
-function DuplicateForm({profile, onClose, onBusy, onJob}: {profile: Profile; onClose: () => void; onBusy: (busy: boolean) => void; onJob: (job: JobTarget) => void}) {
+function DuplicateForm({profile, onClose, onBusy, onDirty, onJob}: {profile: Profile; onClose: () => void; onBusy: (busy: boolean) => void; onDirty: (dirty: boolean) => void; onJob: (job: JobTarget) => void}) {
   const t = useTranslations("profiles");
-  const router = useRouter();
   const fieldText = useScreenFieldText();
   const duplicate = useDuplicateProfile();
   const announce = useAnnounceCreated();
+  const openCreated = useOpenCreated();
   const form = useApiForm({focus: "name", fieldNamespace: "profiles"});
   const [name, setName] = useState(() => defaultCopyName(t("dialogs.duplicate.defaultName", {name: profile.name})));
   const [pending, setPending] = useState(false);
@@ -69,6 +70,12 @@ function DuplicateForm({profile, onClose, onBusy, onJob}: {profile: Profile; onC
   const [iranian, setIranian] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
   const busy = useRef(false);
+  const initial = useRef(name);
+  const dirty = name !== initial.current;
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
   const key = useRef<{sig: string; value: string} | null>(null);
 
   function finish() {
@@ -102,9 +109,8 @@ function DuplicateForm({profile, onClose, onBusy, onJob}: {profile: Profile; onC
         onJob({jobId: result.job.id, kind: "duplicate"});
       } else {
         announce(result.data, t("dialogs.duplicate.done", {name: result.data.profile.name}));
-        // The list is another page, so the parameter goes with it: closing by Back would undo the navigation.
-        writePushed("profileDialog", false);
-        router.push(profilesHref);
+        // The copy is another page, so the parameter goes with this one (useOpenCreated): closing by Back would undo the navigation.
+        openCreated(result.data.profile.id);
         return;
       }
       onClose();

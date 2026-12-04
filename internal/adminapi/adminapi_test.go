@@ -325,7 +325,7 @@ func TestSetupGateAndFreshTOTP(t *testing.T) {
 	// admin-fresh needs a TOTP check. The session was made without one.
 	expect(t, r.do(h, "POST", "/api/v1/t/fresh", adminHost, cks, "", nil), 403, "totp_fresh_required")
 
-	// A TOTP check opens a five minute window.
+	// A TOTP check opens the fresh window (D88: two hours).
 	if err := r.adm.WithGlobal(r.env.Ctx, store.TxOpts{}, func(g store.GlobalTx) error {
 		_, ok, err := g.AdminSessionFresh(s.SessionID, r.ck.now())
 		if !ok {
@@ -336,8 +336,8 @@ func TestSetupGateAndFreshTOTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, r.do(h, "POST", "/api/v1/t/fresh", adminHost, cks, "", nil), 200, "")
-	r.ck.add(5*time.Minute + time.Second)
-	// (the idle limit is 15 minutes, so the session itself is alive)
+	r.ageFresh(t, session.ProofWindow+time.Second)
+	// (the clock cannot walk two hours inside the 15 minute idle limit, so the stamp moves and the session is alive)
 	expect(t, r.do(h, "POST", "/api/v1/t/fresh", adminHost, cks, "", nil), 403, "totp_fresh_required")
 }
 

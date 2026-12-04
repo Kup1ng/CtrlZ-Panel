@@ -2,7 +2,7 @@
 
 import {useSaveWebauthn, useWebauthn, useWebauthnImpact, webauthnQueryOptions, type WebauthnConfig} from "@ctrlz/api-client/admin/hooks/settings.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
-import {Button, Card, Description, FieldError, Input, Label, Skeleton, Switch, TextField, toast} from "@heroui/react";
+import {Button, Card, Description, FieldError, Input, Label, Switch, TextField, toast} from "@heroui/react";
 import {Tech} from "../../data/Tech.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {isHandledError} from "../../feedback/handleApiError.ts";
@@ -21,6 +21,7 @@ import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {useServerForm} from "../shared/useServerDraft.ts";
 import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // Spec 13.4, T-331. The Passkey configuration: `rp_id` and `enabled` are editable, `allowed_origins` is read-only (the
 // server writes it, AUTH 7.2). Changing the RP ID makes passkeys made under the old one stale, so
@@ -48,7 +49,7 @@ export function WebauthnCard() {
       </Card.Header>
       <Card.Content>
         {webauthn.isPending ? (
-          <Skeleton className="h-32 w-full rounded-(--radius-box)" />
+          <BlockSkeleton height="h-32" />
         ) : !webauthn.data ? (
           <SectionError error={webauthn.error} onRetry={keepRetry(() => webauthn.refetch())} />
         ) : (
@@ -167,23 +168,28 @@ function Editor({current}: {current: WebauthnConfig}) {
         />
       ) : null}
 
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-col">
-          <span className="text-sm font-medium">{t("settings.webauthn.enabled")}</span>
-          <span className="text-muted text-xs">{t("settings.webauthn.enabledHint")}</span>
-        </div>
-        <Switch name="enabled" aria-label={t("settings.webauthn.enabled")} isSelected={enabled}
-          onChange={(value) => {
-            edit({enabled: value});
-            form.clear();
-          }} isDisabled={pending}>
-          <Switch.Content>
-            <Switch.Control>
-              <Switch.Thumb />
-            </Switch.Control>
-          </Switch.Content>
-        </Switch>
-      </div>
+      {/* The words are inside the Switch, so a press anywhere on the row toggles it, and the control stays at the end of the row. */}
+      <Switch
+        name="enabled"
+        className="w-full"
+        aria-label={t("settings.webauthn.enabled")}
+        isSelected={enabled}
+        onChange={(value) => {
+          edit({enabled: value});
+          form.clear();
+        }}
+        isDisabled={pending}
+      >
+        <Switch.Content className="flex w-full items-center justify-between gap-3">
+          <span className="flex min-w-0 flex-col">
+            <span className="text-sm font-medium">{t("settings.webauthn.enabled")}</span>
+            <span className="text-muted text-xs">{t("settings.webauthn.enabledHint")}</span>
+          </span>
+          <Switch.Control>
+            <Switch.Thumb />
+          </Switch.Control>
+        </Switch.Content>
+      </Switch>
 
       {conflicts.includes("enabled") ? (
         <ConflictNote
@@ -241,7 +247,7 @@ function Editor({current}: {current: WebauthnConfig}) {
       <OfflineNotice />
       <div className="flex flex-wrap justify-end gap-2">
         <Button variant="tertiary" isDisabled={!dirty || pending} onPress={reset}>
-          {t("settings.cancel")}
+          {t("settings.discard")}
         </Button>
         <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || !impactReady || conflicted || form.retryIn > 0}>
           {form.retryIn > 0 ? t("settings.retryIn", {seconds: form.retryIn}) : t("settings.webauthn.submit")}

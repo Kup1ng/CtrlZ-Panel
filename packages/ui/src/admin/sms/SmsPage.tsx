@@ -12,7 +12,7 @@ import {SmsAlerts} from "./SmsAlerts.tsx";
 import {StatsTab} from "./StatsTab.tsx";
 import {TemplatesTab} from "./TemplatesTab.tsx";
 
-// Spec 13.3, T-328. The SMS service in six tabs, with the unresolved SMS alerts above them. A tab's panel mounts only while
+// Spec 13.3, T-328. The SMS service in five tabs, with the unresolved SMS alerts above them. A tab's panel mounts only while
 // it is the selected one (`Tabs.Panel` does that), so the page asks for the lists of the tab in front and nothing more.
 // `noop` appears only if the API lists it (dev and test), because every list here is the API's own.
 

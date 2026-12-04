@@ -16,11 +16,12 @@ import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {useQueryClient} from "@tanstack/react-query";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {isLocale} from "@ctrlz/i18n/locale.ts";
-import {Alert, Button, Card, Chip, FieldError, Input, Label, Skeleton, Spinner, TextField, toast} from "@heroui/react";
+import {Alert, Button, Card, Chip, FieldError, Input, Label, Spinner, TextField, toast} from "@heroui/react";
 import {answerMayBeLost} from "../../account/accountApi.ts";
 import {Tech} from "../../data/Tech.tsx";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
 import {useLeaveGuard} from "../../dialog/useLeaveGuard.ts";
+import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {isHandledError} from "../../feedback/handleApiError.ts";
@@ -45,6 +46,7 @@ import {isMoney, normalizeMoney, sameMoney} from "../shared/money.ts";
 import {CREDENTIAL_FIELDS, providerLabel} from "./providers.ts";
 import {OneTimeResult} from "../shared/OneTimeResult.tsx";
 import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
+import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 
 // Spec 13.3, the Gateways tab: one card per provider with what the API knows of it (configured, the masked hint, the last
 // success and the last error, a breaker that is open, the price), then Edit credentials and Test send. Credentials are
@@ -66,13 +68,16 @@ export function GatewaysTab() {
   // The credentials PUT is in flight: its answer carries a fingerprint that cannot be asked for again, so the dialog stays shut to Escape
   // and a click outside, as the create dialogs of users and invites do (merge-r3-13, gate-r32-6).
   const [saving, setSaving] = useState(false);
+  // API keys typed or pasted from another window, and a number typed for a test, are not recoverable: Escape, the backdrop and the X ask first.
+  const [editDirty, setEditDirty] = useState(false);
+  const [testDirty, setTestDirty] = useState(false);
 
   const editing = gateways.data?.find((g) => g.provider === editingProvider) ?? null;
   const setEditing = (row: SmsGatewayRow | null) => setEditingProvider(row?.provider ?? null);
   // A save closes only its own provider's dialog: the answer can come after another provider's dialog was opened.
   const closeEditing = (provider: string) => setEditingProvider((current) => (current === provider ? null : current));
 
-  if (gateways.isPending) return <Skeleton className="h-40 w-full rounded-(--radius-box)" />;
+  if (gateways.isPending) return <BlockSkeleton height="h-40" />;
   if (!gateways.data) return <SectionError error={gateways.error} onRetry={keepRetry(() => gateways.refetch())} />;
   if (gateways.data.length === 0) return <SectionEmpty icon="sms" title={t("sms.gateways.empty")} />;
 
@@ -86,18 +91,19 @@ export function GatewaysTab() {
           </li>
         ))}
       </ul>
-      <DialogFrame isOpen={editing !== null} isLocked={saving} onClose={() => setEditing(null)} title={t("sms.edit.title", {provider: providerLabel(editing?.provider ?? "")})}>
+      <DialogFrame isOpen={editing !== null} isLocked={saving} isDirty={editDirty} onClose={() => setEditing(null)} title={t("sms.edit.title", {provider: providerLabel(editing?.provider ?? "")})}>
         {editing ? (
           <EditForm
             gateway={editing}
             onClose={() => closeEditing(editing.provider)}
             onBusy={setSaving}
+            onDirty={setEditDirty}
             onStaged={(fingerprint) => setStaged({provider: editing.provider, fingerprint})}
           />
         ) : null}
       </DialogFrame>
-      <DialogFrame isOpen={testing !== null} onClose={() => setTesting(null)} title={t("sms.test.title", {provider: providerLabel(testing?.provider ?? "")})}>
-        {testing ? <TestForm gateway={testing} onClose={() => setTesting(null)} /> : null}
+      <DialogFrame isOpen={testing !== null} isDirty={testDirty} onClose={() => setTesting(null)} title={t("sms.test.title", {provider: providerLabel(testing?.provider ?? "")})}>
+        {testing ? <TestForm gateway={testing} onClose={() => setTesting(null)} onDirty={setTestDirty} /> : null}
       </DialogFrame>
       {staged ? <StagedResult staged={staged} onClose={() => setStaged(null)} /> : null}
     </>
@@ -241,11 +247,13 @@ function EditForm({
   gateway,
   onClose,
   onBusy,
+  onDirty,
   onStaged,
 }: {
   gateway: SmsGatewayRow;
   onClose: () => void;
   onBusy: (busy: boolean) => void;
+  onDirty: (dirty: boolean) => void;
   onStaged: (fingerprint: string) => void;
 }) {
   const t = useTranslations("admin");
@@ -270,6 +278,7 @@ function EditForm({
   // Back, a reload and a closed tab ask first while a save of credentials runs: leaving would drop the fingerprint that the answer carries (gate-r32-6).
   const typedCredentials = fields.some((f) => (values[f.name] ?? "").trim() !== "");
   useLeaveGuard(pending && typedCredentials);
+  useReportDirty(typedCredentials || !sameMoney(normalizeMoney(cost), gateway.cost_per_message ?? ""), onDirty);
 
   async function submit() {
     if (busy.current || form.blocked || conflict) return;
@@ -351,7 +360,7 @@ function EditForm({
       {fields.map((f) => {
         const hint = gateway.provider === "melipayamak" && f.name === "password" ? t("sms.edit.melipayamakPasswordHint") : undefined;
         const set = (value: string) => setValues((prev) => ({...prev, [f.name]: value}));
-        const label = t(`sms.edit.fields.${f.name}` as never);
+        const label = t(`sms.edit.fields.${f.name}`);
         return f.secret ? (
           <PasswordField
             key={f.name}
@@ -420,7 +429,7 @@ function EditForm({
   );
 }
 
-function TestForm({gateway, onClose}: {gateway: SmsGatewayRow; onClose: () => void}) {
+function TestForm({gateway, onClose, onDirty}: {gateway: SmsGatewayRow; onClose: () => void; onDirty: (dirty: boolean) => void}) {
   const t = useTranslations("admin");
   const a = useTranslations("auth");
   const pageLocale = useLocale();
@@ -434,6 +443,7 @@ function TestForm({gateway, onClose}: {gateway: SmsGatewayRow; onClose: () => vo
   const [outboxId, setOutboxId] = useState<string | undefined>(undefined);
   const busy = useRef(false);
   const outbox = useOutbox(outboxId);
+  useReportDirty(phone.trim() !== "", onDirty);
 
   const keys = useMemo(() => [...new Set((templates.data ?? []).map((row) => row.key))], [templates.data]);
   const chosen = template ?? keys[0] ?? null;

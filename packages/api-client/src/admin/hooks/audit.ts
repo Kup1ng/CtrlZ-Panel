@@ -1,4 +1,4 @@
-import {infiniteQueryOptions, useInfiniteQuery} from "@tanstack/react-query";
+import {infiniteQueryOptions, keepPreviousData, useInfiniteQuery} from "@tanstack/react-query";
 
 import {required} from "../../core.ts";
 import type {components} from "../../generated/admin";
@@ -23,7 +23,8 @@ export const auditQueryOptions = (action: string) =>
 
 /** `action` is an exact name (`^[a-z][a-z0-9_.-]*$`); the screen checks the shape before it asks. */
 export function useAudit(action: string) {
-  return useInfiniteQuery(auditQueryOptions(action));
+  // The rows of the last filter stay on the grid, dimmed, while the next one loads: only the first load shows the skeleton.
+  return useInfiniteQuery({...auditQueryOptions(action), placeholderData: keepPreviousData});
 }
 
 /** The shape the API accepts for the filter. Anything else is not sent, so the call can never be a 400. */

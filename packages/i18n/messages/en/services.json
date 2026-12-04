@@ -77,7 +77,17 @@
     "confirm": "Remove all",
     "removedAll": "{count, plural, one {# service was removed.} other {# services were removed.}}",
     "showMore": "Show {count, number} more",
-    "showMoreAria": "Show {count, number} more {category} services"
+    "showMoreAria": "Show {count, number} more {category} services",
+    "setAll": "Set all",
+    "setAllAria": "Change the action of every {category} service",
+    "setAllTitle": "Set every {category} service to {action}?",
+    "setAllText": "{count, plural, one {# service will change.} other {# services will change.}} A service that is switched off stays off.",
+    "setAllConfirm": "Set to {action}",
+    "setAllDone": "{count, plural, one {# service was set to {action}.} other {# services were set to {action}.}}",
+    "setAllNothing": "Every service here is already set to {action}.",
+    "noRedirectNever": "Some of these services are never sent through a proxy.",
+    "noRedirectPlace": "There is no location to redirect to.",
+    "redirectText": "Only the places that all {count, plural, one {# service} other {# services}} can reach are listed."
   },
   "choose": {
     "title": "Choose services",
@@ -94,7 +104,7 @@
     "addCount": "Add ({count, number})",
     "nothing": "No service is selected yet.",
     "selected": "{count, plural, one {# service selected.} other {# services selected.}}",
-    "noMatch": "No service found.",
+    "noMatch": "No service has that name.",
     "allAdded": "Every service is in this profile",
     "allAddedText": "There is no new service left to add.",
     "regionLimited": "Only in some locations",
@@ -110,7 +120,9 @@
     "retryLocations": "Read the locations again",
     "neverProxied": "{name} is never proxied, so Redirect is not offered for this selection.",
     "selectMatching": "Select the {category} services that were found",
-    "destinationDropped": "The destination does not fit the new selection, so the action went back to Block. Choose a destination again to redirect."
+    "destinationDropped": "The destination does not fit the new selection, so the action went back to Block. Choose a destination again to redirect.",
+    "noMatchText": "The list holds well-known services only. Any other site can be blocked, bypassed or redirected with a custom rule for its domain.",
+    "addAsRule": "Add as a custom rule"
   },
   "risk": {
     "title": "Your selection has a high-risk service",

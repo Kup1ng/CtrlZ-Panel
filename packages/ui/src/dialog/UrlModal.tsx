@@ -23,6 +23,8 @@ export type UrlModalProps = {
   isDismissable?: boolean;
   /** A call is in flight whose answer the dialog must show (see DialogFrame): Escape, the backdrop and the close button are off. */
   isLocked?: boolean;
+  /** The form holds changes: leaving by Escape, the backdrop or the close button asks first (DialogFrame). */
+  isDirty?: boolean;
   className?: string;
 };
 

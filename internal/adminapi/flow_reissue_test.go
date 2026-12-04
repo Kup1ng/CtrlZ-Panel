@@ -385,9 +385,12 @@ func TestReissueGates(t *testing.T) {
 	b, _ := r.admin(t)
 	u := r.newOTUser(t, b)
 
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	before, audits := r.hashOf(t, u), r.reissueAudits(t)
-	b.post(reissuePath(u), map[string]any{}).want(403, "totp_fresh_required")
+	// D88 (p1-auth 3.5a): this route asks for a token made for it and never reads the window.
+	b.noStepUp = true
+	b.post(reissuePath(u), map[string]any{}).want(403, "step_up_required")
+	b.noStepUp = false
 	if r.hashOf(t, u) != before || r.reissueAudits(t) != audits {
 		t.Fatal("a refused call changed something")
 	}

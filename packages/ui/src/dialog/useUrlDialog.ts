@@ -98,6 +98,33 @@ export function pushDialogParams(values: Partial<Record<DialogParam, string>>): 
 
 export const wasPushed = (param: DialogParam): boolean => readPushed(param);
 
+/**
+ * Leaves the entry that holds a dialog and then runs `then` (a navigation to another page). When this tab pushed the entry it is dropped with
+ * Back, so the history is [page, next page] and not [page, page, next page], where a second Back would stay on the same page. `then` runs after
+ * the history has moved (the popstate, or a short wait if none comes). A visitor who arrived on the dialog's link has no entry of ours to drop:
+ * the parameter is stripped from the entry they are on.
+ */
+export function leaveDialogEntry(param: DialogParam, then: () => void): void {
+  if (!readPushed(param)) {
+    window.history.replaceState(null, "", urlWith(window.location.href, param, null));
+    then();
+    return;
+  }
+  writePushed(param, false);
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    window.removeEventListener("popstate", finish);
+    clearTimeout(timer);
+    // After the router's own popstate handler has run, so the navigation starts from the page that Back returned to.
+    setTimeout(then, 0);
+  };
+  const timer = setTimeout(finish, 600);
+  window.addEventListener("popstate", finish);
+  window.history.back();
+}
+
 export function useUrlDialog(param: DialogParam): UrlDialog {
   const value = useSearchParams().get(param) || null;
 

@@ -17,6 +17,57 @@ import (
 // a request) to a member or to one fixed unknown member. The callers use it; an
 // event that is given a value built some other way is caught by Valid.
 
+// StepUpFor is the operation id a step-up token was made for (p1-auth 3.5a), or empty when the call opened a window and made no token. The
+// list is the operations marked x-ctrlz-step-up in the two documents; internal/apispec TestStepUpForListsTheMarkedOperations keeps it equal to
+// them, so a route marked later cannot make an audit write refuse its own row. It is an id of our own document and never a client's text.
+type StepUpFor string
+
+// The marked operations of the tenant document and of the admin document.
+const (
+	StepUpChangePassword          StepUpFor = "changePassword"
+	StepUpTotpDisable             StepUpFor = "totpDisable"
+	StepUpRegenerateRecoveryCodes StepUpFor = "regenerateRecoveryCodes"
+	StepUpPasskeyFinish           StepUpFor = "passkeyFinish"
+	StepUpDeletePasskey           StepUpFor = "deletePasskey"
+	StepUpCreateAPIToken          StepUpFor = "createApiToken"
+	StepUpReissueOneTimePassword  StepUpFor = "reissueOneTimePassword"
+	StepUpPutWebauthn             StepUpFor = "putWebauthn"
+	StepUpApproveNode             StepUpFor = "approveNode"
+	StepUpRevokeNode              StepUpFor = "revokeNode"
+	StepUpPutDomainSettings       StepUpFor = "putDomainSettings"
+	StepUpUploadCertificate       StepUpFor = "uploadCertificate"
+	StepUpRevealXrayConfig        StepUpFor = "revealXrayConfig"
+)
+
+// StepUpForIDs is the list, in document order, for the test that compares it with the documents.
+func StepUpForIDs() []StepUpFor {
+	return []StepUpFor{StepUpChangePassword, StepUpTotpDisable, StepUpRegenerateRecoveryCodes, StepUpPasskeyFinish, StepUpDeletePasskey,
+		StepUpCreateAPIToken, StepUpReissueOneTimePassword, StepUpPutWebauthn, StepUpApproveNode, StepUpRevokeNode, StepUpPutDomainSettings,
+		StepUpUploadCertificate, StepUpRevealXrayConfig}
+}
+
+// StepUpNone is the empty member: a call that opened a window names no request (the field is then left out of the row).
+const StepUpNone StepUpFor = ""
+
+// ParseStepUpFor is the one way a text becomes a StepUpFor; ok is false for anything that is not a member. The empty text is the
+// member StepUpNone, so a caller that has no `for` gets it without a branch.
+func ParseStepUpFor(s string) (StepUpFor, bool) {
+	f := StepUpFor(s)
+	return f, f.Valid()
+}
+
+// Valid reports membership. It is a switch on the receiver, not a loop over StepUpForIDs, so that the closed-valid lint can see the
+// list; TestStepUpForListsTheMarkedOperations checks that every id of StepUpForIDs is a member.
+func (f StepUpFor) Valid() bool {
+	switch f {
+	case StepUpNone, StepUpChangePassword, StepUpTotpDisable, StepUpRegenerateRecoveryCodes, StepUpPasskeyFinish, StepUpDeletePasskey,
+		StepUpCreateAPIToken, StepUpReissueOneTimePassword, StepUpPutWebauthn, StepUpApproveNode, StepUpRevokeNode, StepUpPutDomainSettings,
+		StepUpUploadCertificate, StepUpRevealXrayConfig:
+		return true
+	}
+	return false
+}
+
 // Method says how a proof was given.
 type Method string
 

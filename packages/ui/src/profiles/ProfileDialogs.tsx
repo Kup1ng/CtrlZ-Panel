@@ -11,12 +11,13 @@ import {FollowedJob} from "./FollowedJob.tsx";
 import {followJob, newFollowOwner} from "./followedJob.ts";
 import type {JobTarget} from "./jobTarget.ts";
 import {ImportProfileDialog} from "./ImportProfileDialog.tsx";
+import {RenameProfileDialog} from "./RenameProfileDialog.tsx";
 
-// Spec p2 9.2 (T-128, T-131, T-132, T-134): the URL dialogs that act on profiles, `profileDialog=add|import|duplicate|delete`, parsed with
+// Spec p2 9.2 (T-128, T-131, T-132, T-134): the URL dialogs that act on profiles, `profileDialog=add|import|duplicate|rename|delete`, parsed with
 // `parseProfileDialog`. Two mounts, so each dialog is drawn once:
 //
 //   the list page (no `profile`)  add and import, which belong to the list
-//   ProfileFrame (`profile`)      duplicate and delete, which belong to the open profile
+//   ProfileFrame (`profile`)      duplicate, rename and delete, which belong to the open profile
 //
 // `default-rule` (the Default Rule's destination step, spec p2 9.5 and 9.7) is the Options screen's, and `profileDialog=default-rule` is
 // not drawn here. Export is the frame's own button, and the lock dialogs are state-only (FE 9) and live in the frame.
@@ -35,6 +36,7 @@ export function ProfileDialogs({profile}: {profile?: Profile}) {
       {profile ? (
         <>
           <DuplicateProfileDialog dialog={dialog} profile={profile} onJob={onJob} />
+          <RenameProfileDialog dialog={dialog} profile={profile} />
           <DeleteProfileDialog dialog={dialog} profile={profile} />
         </>
       ) : (
