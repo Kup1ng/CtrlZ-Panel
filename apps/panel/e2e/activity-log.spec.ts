@@ -159,6 +159,26 @@ for (const {lang, dir} of LANGS) {
       expect(callsTo(mock.calls, "POST", "/domain-tests").map((c) => c.body)).toEqual([{endpoint_id: ENDPOINT.home, domain: "allowed.example.test", qtype: "A"}]);
     });
 
+    test("8.7: a second Test now shows only the wait card until the new answer, not the old Now side", async ({page, context, baseURL}) => {
+      await openActivity(context, baseURL, {scenario: {pages: [[logRow(0, {qname: "allowed.example.test"})]]}});
+      await page.goto(activityPath(lang));
+      await page.getByTestId("log-row").first().getByTestId("row-info").click();
+      await page.getByTestId("test-now-button").click();
+      await expect(page.getByTestId("test-now-compare")).toBeVisible();
+      // Hold the second POST: while it is in flight the first answer must be gone.
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      await page.route("**/domain-tests", async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        await gate;
+        return route.fallback();
+      });
+      await page.getByTestId("test-now-button").click();
+      await expect(page.getByTestId("test-now-compare")).toHaveCount(0);
+      release();
+      await expect(page.getByTestId("test-now-compare")).toBeVisible();
+    });
+
     test("8.7: Test now says what happened when the test ends without an answer, and is off for an Endpoint that is gone", async ({page, context, baseURL}) => {
       await openActivity(context, baseURL, {scenario: {pages: [[logRow(0, {qname: "nonode.example.test"}), logRow(1, {endpoint_deleted: true})]]}});
       await page.goto(activityPath(lang));
@@ -266,6 +286,13 @@ for (const {lang, dir} of LANGS) {
       await page.goto(activityPath(lang, `?endpoint=${ENDPOINT.home}&action=block`));
       await expect(page.getByTestId("log-clear-button")).toBeDisabled();
       await expect(page.getByTestId("log-clear-reason")).toHaveText(t("clear.blocked"));
+    });
+
+    test("T-313: an Endpoint the list does not hold keeps Clear off with its own line, not the one about other filters", async ({page, context, baseURL}) => {
+      await openActivity(context, baseURL);
+      await page.goto(activityPath(lang, `?endpoint=${ENDPOINT.unknown}`));
+      await expect(page.getByTestId("log-clear-button")).toBeDisabled();
+      await expect(page.getByTestId("log-clear-reason")).toHaveText(t("clear.endpointUnknown"));
     });
 
     test("T-299: Export asks for the same rows in Iran's zone and saves a file", async ({page, context, baseURL}) => {

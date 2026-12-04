@@ -445,7 +445,8 @@
     },
     "clear": {
       "button": "Clear",
-      "blocked": "Clear works on the whole account or on one Endpoint. Remove the other filters and the search text, and keep at most one Endpoint."
+      "blocked": "Clear works on the whole account or on one Endpoint. Remove the other filters and the search text, and keep at most one Endpoint.",
+      "endpointUnknown": "This Endpoint is not in the loaded list yet, or it no longer exists, so Clear cannot name it."
     }
   },
   "domainTest": {

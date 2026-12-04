@@ -25,7 +25,8 @@ export function ClearLogButton({target, endpoint}: {target: ClearTarget; /** The
         </Button>
         {ready ? null : (
           <span id={reasonId} className="text-muted max-w-64 text-xs" data-testid="log-clear-reason">
-            {t("log.clear.blocked")}
+            {/* Other filters are the person's to remove; a missing Endpoint name is not, so the two get different lines. */}
+            {target.kind === "endpoint" ? t("log.clear.endpointUnknown") : t("log.clear.blocked")}
           </span>
         )}
       </span>

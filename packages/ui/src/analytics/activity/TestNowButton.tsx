@@ -75,7 +75,8 @@ export function TestNowButton({row}: {row: AnalyticsLogRow}) {
     }
   }
 
-  const result = runner.test.data?.state === "done" ? runner.test.data.result : undefined;
+  // While a new run is starting (waiting includes the POST) the old run's answer must not stay beside the wait card.
+  const result = !runner.waiting && runner.test.data?.state === "done" ? runner.test.data.result : undefined;
   const changed = result !== undefined && (result.action !== actionOf(row) || result.stage !== (row.decision_stage || "none"));
 
   return (
