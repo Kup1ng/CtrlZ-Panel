@@ -233,8 +233,8 @@
       "text": "An admin asked for this node to return now, and the hub cleared its withdrawal and its hold."
     },
     "failover_flapping": {
-      "title": "DNS keeps moving between the nodes",
-      "text": "The addresses in the DNS answer changed several times in a short while. Check the network and the health of the primary node."
+      "title": "DNS keeps moving node {node} in and out",
+      "text": "Node {node} was taken out of the DNS answer again soon after it came back. It now has to stay healthy for a day before it returns. Check this node and its network."
     },
     "failover_event_not_committed": {
       "title": "A DNS failover event was not recorded",

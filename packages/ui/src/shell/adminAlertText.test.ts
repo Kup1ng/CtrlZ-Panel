@@ -73,10 +73,10 @@ describe("alertText", () => {
   // Rows F3 to F6 of the pair table (shared-contract 8a.6) act on one node X, which is whichever node of the pair was withdrawn, so the
   // title names it; a title that says "the primary node" is wrong when X is the fallback. F4 withdraws X, so its text must not say that
   // the hub moves nothing (GTP-r1-1, GTP-r1-2).
-  it("names the node in the alerts of a failback, a hold, a release and a forced failback, and says that a hold takes the node out", () => {
+  it("names the node in the alerts of a failback, a hold, a release, a forced failback and a flapping node, and says that a hold takes the node out", () => {
     for (const lang of ["en", "fa"]) {
       const tree = catalogue(lang) as unknown as Record<string, {title: string; text: string}>;
-      for (const kind of ["failover_failback", "failover_hold", "failover_release", "failover_force_failback"]) {
+      for (const kind of ["failover_failback", "failover_hold", "failover_release", "failover_force_failback", "failover_flapping"]) {
         expect(tree[kind].title, `${lang} ${kind}`).toContain("{node}");
       }
     }
@@ -84,6 +84,10 @@ describe("alertText", () => {
     expect(en.failover_hold.text).not.toMatch(/moves nothing|stay as it is/i);
     expect(en.failover_hold.text).toMatch(/out of the DNS answer/);
     expect(en.failover_failback.title).not.toMatch(/primary/i);
+    // GTP-r2-1, -2: the flapping node is the one the alert names, which may be the fallback, so no text sends the operator to "the primary".
+    expect(en.failover_flapping.text).not.toMatch(/primary/i);
+    expect(en.failover_flapping.text).toMatch(/{node}/);
+    expect((catalogue("fa") as unknown as Record<string, {text: string}>).failover_flapping.text).not.toContain("اصلی");
   });
 
   it("falls back to the generic words for a kind of a later phase", () => {

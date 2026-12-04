@@ -13,6 +13,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubprobe"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 type fakeBeats struct {
@@ -276,7 +277,8 @@ func TestTheTimedSweepEndsTheAlertOfTheLastNodeToLeave(t *testing.T) {
 // GTP-r1-5: a sweep that runs between the moment judge marks an alert open and the moment it queues the raise must not end it before it
 // exists. The membership loses the node inside Raise (a revoke while a probe round was in flight), and a timed sweep starts at that
 // moment; it must wait, so the end is queued after the raise and the row is closed. Without the serialization the sweep ran in the gap,
-// the end found no row, and the alert opened after it stayed for good. The short sleep only gives an unserialized sweep time to run.
+// the end found no row, and the alert opened after it stayed for good. Inside the raise the test looks, for a short while, for an end
+// that has been queued: an unserialized sweep makes one at once, a serialized sweep is parked on the lock and makes none.
 func TestASweepInTheGapBetweenMarkAndRaiseEndsTheAlertAfterTheRaise(t *testing.T) {
 	r := newRig(t)
 	r.left = []uuid.UUID{r.a}
@@ -284,7 +286,14 @@ func TestASweepInTheGapBetweenMarkAndRaiseEndsTheAlertAfterTheRaise(t *testing.T
 	r.onRaise = func() {
 		r.left = []uuid.UUID{}
 		go func() { r.m.Sweep(); close(swept) }()
-		time.Sleep(50 * time.Millisecond)
+		endQueued := func() bool {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			return len(r.ops) > 0
+		}
+		if testwait.Holds(100*time.Millisecond, 5*time.Millisecond, endQueued) {
+			t.Error("the sweep ended the alert before its raise was queued")
+		}
 	}
 	r.round(3, false)
 	select {
@@ -325,5 +334,34 @@ func TestRunSweepsOnItsTimerAndStopsWithItsContext(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not stop with its context")
+	}
+}
+
+// GTP-r2-3: the timed sweep ends the alerts of the nodes that left and nothing else. Two nodes have an open alert, one of them leaves,
+// and the sweep ends that one; the other, still in the membership, keeps its alert open (a sweep that closed every open key once a
+// membership is loaded would end both, and the next round would raise the second again).
+func TestTheTimedSweepLeavesTheAlertOfANodeStillInTheMembership(t *testing.T) {
+	r := newRig(t)
+	for i := 0; i < 3; i++ {
+		r.now = r.now.Add(5 * time.Second)
+		r.m.Report(hubprobe.ProxyResult{Node: r.a, At: r.now, OK: false})
+		r.m.Report(hubprobe.ProxyResult{Node: r.b, At: r.now, OK: false})
+	}
+	if raised, _ := r.counts(); raised != 2 {
+		t.Fatalf("raised %d, want 2", raised)
+	}
+	r.left = []uuid.UUID{r.b, r.c}
+	r.m.Sweep()
+	r.m.Sweep()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.ended) != 1 || r.ended[0] != r.a.String() {
+		t.Fatalf("ended %v, want only the node that left", r.ended)
+	}
+	if !r.m.open.Raised(r.b.String()) {
+		t.Fatal("the alert of a node still in the membership was ended")
+	}
+	if r.m.open.Raised(r.a.String()) {
+		t.Fatal("the alert of the node that left is still open")
 	}
 }
