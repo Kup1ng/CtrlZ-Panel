@@ -1,0 +1,472 @@
+{
+  "none": "Analytics is off for these Endpoints, so no statistics are recorded. Filtering works as before.",
+  "full_only": "This part needs the Full level. These Endpoints are set to Some, which records counts only and no domain names.",
+  "log_full_only": "The activity log is recorded only for Endpoints at the Full level.",
+  "log_mixed": "Some Endpoints are not at the Full level, so their queries are not in this list.",
+  "preview_full_only": "The preview needs the log. No Endpoint of this profile is at the Full level.",
+  "do_not_log": "Traffic of a Do Not Log folder is in no statistic and no log.",
+  "maintenance": "Analytics is temporarily unavailable. DNS filtering is not affected.",
+  "delayed": "Data is arriving late. Latest data: {time}.",
+  "partial": "Partial data: {reasons}",
+  "too_heavy": "This range is too large. Choose a shorter one.",
+  "raw_range": "The raw log is kept for {days} days only.",
+  "test_types": "Domain Test covers A and AAAA records only.",
+  "cleared": "Cleared. The data is hidden from now and leaves the disk within 35 days.",
+  "retention_confirm": "I understand that older data will be deleted",
+  "series": {
+    "blocked": "Blocked",
+    "bypassed": "Bypassed",
+    "redirected": "Redirected"
+  },
+  "kpi": {
+    "label": "Summary of the period",
+    "all": "All queries",
+    "refused": "{count, plural, one {# refused} other {# refused}}",
+    "previous": "Before: {value}",
+    "change": {
+      "up": "Up {percent} from the previous period",
+      "down": "Down {percent} from the previous period",
+      "same": "No change from the previous period",
+      "none": "No data in the previous period"
+    }
+  },
+  "chart": {
+    "title": "Queries over time",
+    "type": {
+      "label": "Chart type",
+      "line": "Line",
+      "bars": "Bars"
+    },
+    "legend": "Series",
+    "empty": "No queries in this range.",
+    "zoom": {
+      "label": "Zoom",
+      "hint": "Drag across the chart to pick a span. With the keyboard, move the two handles with the arrow keys and press Enter.",
+      "start": "Start of the span",
+      "end": "End of the span",
+      "apply": "Zoom to span",
+      "reset": "Reset zoom",
+      "range": "Showing {from} to {to}"
+    },
+    "table": {
+      "show": "Show as a table",
+      "caption": "Queries in each step",
+      "time": "Time",
+      "truncated": "Showing the first {count, number} steps. Zoom in to read the rest.",
+      "total": "Total"
+    }
+  },
+  "geo": {
+    "map": "Map of countries",
+    "list": "Countries",
+    "queries": "{count, plural, one {# query} other {# queries}}",
+    "named": "{country}: {queries}",
+    "unknown": "Unknown",
+    "noData": "No data",
+    "empty": "No country in this range.",
+    "noShape": "Too small to draw on the map; it is in the list.",
+    "refine": "Refine by {country}",
+    "scale": "Fewer queries to more queries"
+  },
+  "stats": {
+    "toolbar": {
+      "label": "Statistics filters",
+      "profile": "Profile",
+      "allProfiles": "All profiles",
+      "range": "Time range",
+      "refresh": "Refresh"
+    },
+    "range": {
+      "1h": "Last hour",
+      "24h": "Last 24 hours",
+      "7d": "Last 7 days",
+      "30d": "Last 30 days",
+      "3m": "Last 3 months",
+      "6m": "Last 6 months",
+      "12m": "Last 12 months",
+      "custom": "Custom",
+      "customShown": "{from} to {to}",
+      "disabled": "Statistics are kept for {months, plural, one {# month} other {# months}} only."
+    },
+    "custom": {
+      "title": "Custom range",
+      "calendar": "Dates of the range",
+      "startTime": "Start time",
+      "endTime": "End time",
+      "apply": "Apply",
+      "pick": "Pick the first and the last day.",
+      "order": "The end must be after the start.",
+      "future": "The end cannot be in the future.",
+      "long": "A range is at most 366 days."
+    },
+    "chips": {
+      "label": "Refined by",
+      "clear": "Clear all",
+      "remove": "Remove {name}",
+      "kind": {
+        "endpoint": "Endpoint",
+        "client": "Client",
+        "category": "Category",
+        "filter": "Filter",
+        "service": "Service",
+        "rule": "Rule",
+        "domain": "Domain",
+        "source_country": "Source country",
+        "destination_country": "Destination country",
+        "source_network": "Source network",
+        "destination_network": "Destination network"
+      },
+      "network": "Network {number}",
+      "unnamed": "{kind} {value}"
+    },
+    "refine": {
+      "button": "Refine",
+      "aria": "Refine by {name}",
+      "addRule": "Add custom rule",
+      "addRuleAria": "Add a custom rule for {domain}"
+    },
+    "rule": {
+      "title": "Add custom rule",
+      "text": "Choose the profile that will hold the rule.",
+      "loading": "Loading the profiles",
+      "none": "There is no profile yet. Create one first.",
+      "choose": "Profile for the rule"
+    },
+    "security": {
+      "title": "Security overview",
+      "encrypted": {
+        "title": "Encrypted DNS",
+        "text": "{share} of the queries used an encrypted protocol.",
+        "empty": "No queries to measure."
+      },
+      "protocol": {
+        "doh": "DoH",
+        "dot": "DoT",
+        "doq": "DoQ",
+        "doh3": "DoH3",
+        "tcp": "TCP",
+        "udp": "UDP"
+      },
+      "benign": {
+        "title": "Benign Blocks",
+        "text": "{share} of the blocked queries ({count}) were not blocked for a security reason.",
+        "empty": "Nothing was blocked in this range."
+      },
+      "home": {
+        "title": "Home country traffic",
+        "text": "{share} of the queries came from your home countries.",
+        "none": "No home country is set, so this cannot be measured.",
+        "set": "Set Home Countries",
+        "empty": "No queries to measure."
+      }
+    },
+    "endpoints": {
+      "title": "Endpoints",
+      "clientsTitle": "Clients",
+      "tabs": "Order of the list",
+      "trending": "Trending",
+      "top": "Top",
+      "bottom": "Bottom",
+      "empty": "No Endpoint has queries in this range.",
+      "clientsEmpty": "No client has queries in this range."
+    },
+    "categories": {
+      "title": "Traffic categories",
+      "order": "Order of the categories",
+      "most": "Most",
+      "least": "Least",
+      "empty": "No categorised queries in this range.",
+      "group": {
+        "security": "Security",
+        "content": "Content",
+        "services": "Services",
+        "uncategorized": "Uncategorized"
+      },
+      "open": "Show the categories of {group}",
+      "close": "Hide the categories of {group}"
+    },
+    "activity": {
+      "tabs": "Kind of decision",
+      "filters": "Top filters",
+      "services": "Top services",
+      "domains": "Top domains",
+      "rules": "Top rules",
+      "order": "Order of the list",
+      "most": "Most",
+      "least": "Least",
+      "empty": "Nothing in this range."
+    },
+    "geo": {
+      "title": "Geography",
+      "tabs": "What the list counts",
+      "sources": "Sources",
+      "destinations": "Destinations",
+      "networkSources": "Network sources",
+      "networkDestinations": "Network destinations",
+      "empty": "No data in this range."
+    },
+    "list": {
+      "other": {
+        "domain": "Other domains",
+        "client": "Other clients"
+      },
+      "deleted": "Deleted",
+      "empty": "Nothing to show in this range.",
+      "noName": "Unnamed"
+    },
+    "coverage": {
+      "retention": "the range starts before the data that is kept",
+      "cleared": "part of the data was cleared",
+      "raw_only": "only the recorded part of the traffic is counted",
+      "level": "some Endpoints are not at the Full level",
+      "shed": "some queries were not recorded under load",
+      "lost": "there is a gap in the data",
+      "delayed": "the latest data is still arriving"
+    },
+    "state": {
+      "loading": "Loading",
+      "failed": "This part could not be loaded.",
+      "retry": "Try again",
+      "refreshing": "Updating"
+    }
+  },
+  "categoryName": {
+    "0": "Uncategorized",
+    "1": "Ads & Trackers",
+    "2": "Adult",
+    "3": "AI",
+    "4": "Clickbait",
+    "5": "Crypto",
+    "6": "Dating",
+    "7": "Drugs",
+    "8": "Dynamic DNS",
+    "9": "File Hosting",
+    "10": "Gambling",
+    "11": "Games",
+    "12": "Government",
+    "13": "IoT Telemetry",
+    "14": "Malware",
+    "15": "New Domains",
+    "16": "Phishing",
+    "17": "Social",
+    "18": "Torrents",
+    "19": "URL Shorteners",
+    "20": "VPN & DNS",
+    "101": "Audio",
+    "102": "Career",
+    "103": "Finance",
+    "104": "Gaming",
+    "105": "Hosting",
+    "106": "News",
+    "107": "Recreation",
+    "108": "Shop",
+    "109": "Social apps",
+    "110": "Tools",
+    "111": "Vendors",
+    "112": "Video",
+    "unknown": "Category {id}"
+  },
+  "log": {
+    "search": {
+      "label": "Search the activity log",
+      "placeholder": "Search a domain name",
+      "hint": "A part of a name, a suffix when it starts with a dot, or the exact name in quotes."
+    },
+    "toolbar": {
+      "label": "Activity log filters"
+    },
+    "filters": {
+      "endpoint": "Endpoint",
+      "client": "Client",
+      "action": "Action",
+      "protocol": "Protocol",
+      "rcode": "Response code",
+      "qtype": "Record type",
+      "filter": "Filter",
+      "service": "Service",
+      "location": "Location"
+    },
+    "filter": {
+      "buttonSelected": "{name}, {count} selected",
+      "search": "Search in {name}",
+      "searchPlaceholder": "Search",
+      "none": "Nothing to choose from.",
+      "noMatch": "Nothing matches.",
+      "clear": "Clear this filter",
+      "clearAll": "Clear all filters",
+      "clientHint": "Choose one Endpoint first, then its clients."
+    },
+    "range": {
+      "label": "Time range",
+      "realtime": "Real-Time",
+      "1h": "Last hour",
+      "24h": "Last day",
+      "7d": "Last week",
+      "30d": "Last month",
+      "custom": "Custom"
+    },
+    "reload": "Reload",
+    "list": {
+      "label": "Queries",
+      "pageSize": "Rows per page",
+      "perPage": "{count} per page",
+      "more": "Load more"
+    },
+    "export": {
+      "button": "Export",
+      "done": "The file was saved.",
+      "truncated": "The file was cut at 50,000 rows or 15 MB. Choose a shorter range to get the rest."
+    },
+    "live": {
+      "label": "Real-Time",
+      "connecting": "Connecting...",
+      "live": "Live. New queries appear at the top.",
+      "paused": "Paused. Press Resume to continue from where it stopped.",
+      "limit": "{max, plural, one {Your # Real-Time view is} other {Your # Real-Time views are}} in use. Close one in another tab and try again.",
+      "session": "Your session ended, so the stream stopped.",
+      "unavailable": "Analytics is temporarily unavailable, so the stream stopped.",
+      "error": "The stream stopped. Try again.",
+      "pause": "Pause",
+      "resume": "Resume",
+      "kept": "The page keeps the newest {count} queries."
+    },
+    "empty": {
+      "title": "No queries found",
+      "text": "No query was recorded in this range.",
+      "filtered": "No query matches the search and the filters. Change or clear them.",
+      "liveTitle": "Waiting for queries",
+      "liveText": "A query from one of your Endpoints appears here as it arrives."
+    },
+    "action": {
+      "block": "Blocked",
+      "bypass": "Bypassed",
+      "redirect": "Redirected",
+      "none": "No action"
+    },
+    "rcode": {
+      "other": "Other"
+    },
+    "reason": {
+      "rule": "A custom rule",
+      "service": "A service",
+      "filter": "A filter",
+      "geo": "A Geo rule",
+      "default": "Default",
+      "system": "System",
+      "soft_disabled": "Soft disabled",
+      "exfiltration": "Exfiltration guard",
+      "degraded": "Degraded mode",
+      "none": "No rule",
+      "named": {
+        "rule": "Rule: {name}",
+        "service": "Service: {name}",
+        "filter": "Filter: {name}",
+        "geo": "Geo rule: {name}"
+      }
+    },
+    "stage": {
+      "none": "None",
+      "rule": "A rule",
+      "geo": "A Geo rule",
+      "service": "A service",
+      "filter": "A filter",
+      "default": "The default",
+      "system": "The system",
+      "soft_disabled": "Soft disabled"
+    },
+    "tag": {
+      "cname": "via CNAME"
+    },
+    "deleted": "deleted",
+    "row": {
+      "select": "Select {domain}",
+      "info": "More info about {domain}",
+      "more": "Actions for {domain}",
+      "answerFlag": "Answer from {country}"
+    },
+    "menu": {
+      "copyDomain": "Copy the domain",
+      "copyRow": "Copy the row",
+      "edit": "Edit log entry",
+      "false_positive": "Report a wrong block",
+      "false_negative": "Report a missed block"
+    },
+    "selection": {
+      "label": "Selected queries",
+      "page": "Select page",
+      "createRule": "Create rule",
+      "noRuleNames": "None of the selected names can be made a rule.",
+      "cut": "{over, plural, =0 {} one {# more name is left out: a rule takes 100 names. } other {# more names are left out: a rule takes 100 names. }}{skipped, plural, =0 {} one {# name that cannot be a rule is left out.} other {# names that cannot be rules are left out.}}"
+    },
+    "entry": {
+      "title": "Edit log entry",
+      "text": "The log itself never changes. Choose the name to make a rule for. You can still edit it in the next step.",
+      "choose": "The name of the rule",
+      "continue": "Continue",
+      "offer": {
+        "name": "This name only",
+        "wildcard": "Every name under its parent",
+        "parent": "Its parent name"
+      }
+    },
+    "info": {
+      "title": "Query details",
+      "time": "Time",
+      "action": "Action",
+      "stage": "Decided by",
+      "reason": "Reason",
+      "profile": "Profile",
+      "profile2": "Second profile",
+      "schedule": "Schedule",
+      "scheduleActive": "A schedule window was active",
+      "location": "Location",
+      "locationNumber": "Location {number}",
+      "type": "Record type",
+      "rcode": "Response code",
+      "cname": "CNAME chain",
+      "protocol": "Protocol",
+      "endpoint": "Endpoint",
+      "client": "Client",
+      "sourceAddress": "Source address",
+      "sourceCountry": "Source country and network",
+      "answerCountry": "Answer country and network",
+      "category": "Category",
+      "latency": "Response time",
+      "latencyValue": "{ms} ms",
+      "configSeq": "Configuration number",
+      "catalogVersion": "Catalogue version",
+      "unknown": "Unknown",
+      "testNow": "Test now",
+      "testNowLater": "Testing this name again is not available here yet."
+    },
+    "clear": {
+      "button": "Clear",
+      "later": "Clearing the log is not available here yet."
+    },
+    "report": {
+      "title": {
+        "false_positive": "Report a wrong block",
+        "false_negative": "Report a missed block"
+      },
+      "text": {
+        "false_positive": "Say that this name should not have been blocked. The report goes only to the team that runs the service.",
+        "false_negative": "Say that this name should have been blocked. The report goes only to the team that runs the service."
+      },
+      "sentTitle": "What is sent",
+      "fact": {
+        "domain": "Domain",
+        "endpoint": "Endpoint",
+        "profile": "Profile",
+        "result": "Result"
+      },
+      "comment": "Comment (optional)",
+      "counter": "{count} of {max}",
+      "send": "Send report",
+      "sent": "The report was sent. Thank you.",
+      "defaultBody": {
+        "false_positive": "Reported from the activity log: this name was blocked and should not have been.",
+        "false_negative": "Reported from the activity log: this name was let through and should have been blocked."
+      }
+    }
+  }
+}
