@@ -174,7 +174,7 @@ function BundleItem({row, all, onAction}: {row: BundleRow; all: readonly BundleR
             </Fact>
           ) : null}
         </dl>
-        {err ? <p className="text-sm text-(--danger-text)">{t("bundles.error", {error: t(`lastError.${err}` as never)})}</p> : null}
+        {err ? <p className="text-sm text-(--danger-text)">{t("bundles.error", {error: t(err as never)})}</p> : null}
       </div>
       <div className="flex flex-wrap items-start gap-2 lg:flex-col lg:items-stretch">
         {canActivate(row) ? (

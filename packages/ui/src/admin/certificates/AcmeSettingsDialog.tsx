@@ -6,7 +6,7 @@ import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Button, Chip, Description, FieldError, Input, Label, Switch, TextField, toast} from "@heroui/react";
 import {useTranslations} from "next-intl";
-import {useState} from "react";
+import {useEffect, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {UrlModal} from "../../dialog/UrlModal.tsx";
@@ -21,6 +21,7 @@ import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {ListSkeleton} from "../updates/OpsChrome.tsx";
+import {errorKey} from "../updates/opsParts.ts";
 import {accountOf, CAA_FRESH_MS, hostSteps} from "./certParts.ts";
 import {useNow} from "../updates/useNow.ts";
 
@@ -32,13 +33,39 @@ import {useNow} from "../updates/useNow.ts";
 
 export const ACME_DIALOG = "acme";
 
+/**
+ * What the admin has typed or picked and not yet written. It lives in the dialog, not in the EAB part, so that the dialog can ask before it closes
+ * on typed keys (the HMAC is a secret to retype), and so that a CA picked here reaches the EAB part: ZeroSSL cannot be written without its keys
+ * (`acme_eab_needed`), so the pick waits as a draft until the keys come and both go in one PUT.
+ */
+type Draft = {
+  ca: AcmeCa | null;
+  setCa: (ca: AcmeCa | null) => void;
+  kid: string;
+  setKid: (v: string) => void;
+  hmac: string;
+  setHmac: (v: string) => void;
+};
+
 export function AcmeSettingsDialog() {
   const t = useTranslations("ops");
   const dialog = useUrlDialog("dialog");
   const open = dialog.value === ACME_DIALOG;
+  const [ca, setCa] = useState<AcmeCa | null>(null);
+  const [kid, setKid] = useState("");
+  const [hmac, setHmac] = useState("");
+  // The dialog stays mounted while closed, so a draft must not survive into the next opening.
+  useEffect(() => {
+    if (!open) {
+      setCa(null);
+      setKid("");
+      setHmac("");
+    }
+  }, [open]);
+  const draft: Draft = {ca, setCa, kid, setKid, hmac, setHmac};
   return (
-    <UrlModal dialog={dialog} isOpen={open} title={t("acme.title")} className="sm:max-w-2xl">
-      {open ? <Body /> : null}
+    <UrlModal dialog={dialog} isOpen={open} title={t("acme.title")} className="sm:max-w-2xl" isDirty={kid !== "" || hmac !== ""}>
+      {open ? <Body draft={draft} /> : null}
     </UrlModal>
   );
 }
@@ -46,7 +73,7 @@ export function AcmeSettingsDialog() {
 /** The part of the settings that every control writes, as one string: two admins' views of it differ when this does. */
 const settingsKey = (s: AcmeSettings): string => [s.enabled, s.ca, s.auto_panel, s.auto_admin].join("|");
 
-function Body() {
+function Body({draft}: {draft: Draft}) {
   const t = useTranslations("ops");
   const query = useAcmeSettings();
   const s = query.data;
@@ -55,7 +82,7 @@ function Body() {
   return (
     <div className="flex flex-col gap-6" data-testid="acme-settings">
       <RefreshFailed error={query.error} onRetry={() => query.refetch()} />
-      <Controls settings={s} />
+      <Controls settings={s} draft={draft} />
       <Accounts settings={s} />
       <Hosts settings={s} />
     </div>
@@ -81,9 +108,20 @@ function useSettingsWrite(settings: AcmeSettings) {
   return {change, send, pending, errorText};
 }
 
-function Controls({settings}: {settings: AcmeSettings}) {
+function Controls({settings, draft}: {settings: AcmeSettings; draft: Draft}) {
   const t = useTranslations("ops");
   const {change, pending} = useSettingsWrite(settings);
+  const needsKeys = (ca: AcmeCa) => ca === "zerossl" && !accountOf(settings, "zerossl")?.eab_set;
+  function pick(next: AcmeCa) {
+    if (next === (draft.ca ?? settings.ca)) return;
+    // ZeroSSL without stored keys is not sent: the EAB fields appear and the save there carries the CA and the keys together.
+    if (needsKeys(next)) {
+      draft.setCa(next);
+      return;
+    }
+    draft.setCa(null);
+    if (next !== settings.ca) void change({ca: next});
+  }
   return (
     <section className="flex flex-col gap-4" aria-labelledby="acme-controls">
       <h3 id="acme-controls" className="text-base font-medium">
@@ -105,30 +143,30 @@ function Controls({settings}: {settings: AcmeSettings}) {
       <FieldSelect
         label={t("acme.ca")}
         description={t("acme.caHint")}
-        value={settings.ca}
+        value={draft.ca ?? settings.ca}
         isDisabled={pending}
-        onChange={(next) => void change({ca: next as AcmeCa})}
+        onChange={(next) => pick(next as AcmeCa)}
         options={ACME_CAS.map((ca) => ({id: ca, label: t(`acme.cas.${ca}`), textValue: t(`acme.cas.${ca}`)}))}
       />
-      <EabFields settings={settings} />
+      <EabFields settings={settings} draft={draft} />
     </section>
   );
 }
 
 /** The EAB keys. Write-only: two fields, a button, and the fact that keys are stored. The values are cleared once written and never read back. */
-function EabFields({settings}: {settings: AcmeSettings}) {
+function EabFields({settings, draft}: {settings: AcmeSettings; draft: Draft}) {
   const t = useTranslations("ops");
   const {change, pending} = useSettingsWrite(settings);
-  const [kid, setKid] = useState("");
-  const [hmac, setHmac] = useState("");
+  const {kid, setKid, hmac, setHmac} = draft;
   const account = accountOf(settings, "zerossl");
-  if (settings.ca !== "zerossl" && !account?.eab_set) return null;
+  if (settings.ca !== "zerossl" && draft.ca !== "zerossl" && !account?.eab_set) return null;
   const ready = kid.trim() !== "" && hmac.trim() !== "";
   async function save() {
     if (!ready) return;
-    if (await change({eab: {kid: kid.trim(), hmac: hmac.trim()}}, t("acme.eab.saved"))) {
+    if (await change({...(draft.ca ? {ca: draft.ca} : {}), eab: {kid: kid.trim(), hmac: hmac.trim()}}, t("acme.eab.saved"))) {
       setKid("");
       setHmac("");
+      draft.setCa(null);
     }
   }
   return (
@@ -239,7 +277,7 @@ function Account({account, settings}: {account: AcmeAccountView; settings: AcmeS
           <p className="text-muted text-xs">{t("acme.accounts.lostSteps")}</p>
         </div>
       ) : account.error_code && !lost ? (
-        <p className="text-sm text-(--danger-text)">{t(`acmeError.${account.error_code}` as never)}</p>
+        <p className="text-sm text-(--danger-text)">{t((errorKey(account.error_code) ?? "lastError.unknown") as never)}</p>
       ) : null}
       {account.deactivate_requested ? <p className="text-muted text-xs">{t("acme.accounts.deactivating")}</p> : null}
       {account.state === "ready" && !account.deactivate_requested ? (

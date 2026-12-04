@@ -130,7 +130,7 @@ function ClassRow({row, onUpload}: {row: UpdateRow; onUpload: () => void}) {
         </dl>
         {errKey ? (
           <p className="text-sm text-(--danger-text)" data-testid={`class-error-${row.class}`}>
-            {t("updates.row.lastError", {error: t(`lastError.${errKey}` as never)})}
+            {t("updates.row.lastError", {error: t(errKey as never)})}
             {row.failures > 0 ? <span className="text-muted"> · {t("updates.row.failures", {count: row.failures})}</span> : null}
             {row.last_error === "held" && row.held_reason ? (
               <>

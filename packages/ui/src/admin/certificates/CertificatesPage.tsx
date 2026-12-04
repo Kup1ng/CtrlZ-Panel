@@ -193,7 +193,7 @@ function Order({order}: {order: AcmeOrderRow}) {
       </p>
       {err ? (
         <p className="text-sm text-(--danger-text)" data-testid={`order-error-${order.id}`}>
-          {t(`acmeError.${err}` as never)}
+          {t(err as never)}
           {order.error_detail ? (
             <>
               {" "}

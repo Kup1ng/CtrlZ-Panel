@@ -178,13 +178,30 @@ for (const {lang, dir} of LANGS) {
       await expect.poll(() => w.ops.state.acme.enabled).toBe(false);
     });
 
+    test("ACME settings: ZeroSSL is picked first, the keys are typed, and the CA and the keys go in one write", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/certificates?dialog=acme", "pages.certificates.title");
+      const dialog = page.getByRole("dialog", {name: O("acme.title")});
+      await expect(dialog.getByTestId("acme-eab")).toHaveCount(0);
+      await dialog.getByRole("button", {name: new RegExp(O("acme.ca"))}).click();
+      await page.getByRole("option", {name: O("acme.cas.zerossl")}).click();
+      // Nothing was sent: the authority refuses ZeroSSL without keys, so the pick waits for them.
+      expect(w.ops.state.acme.ca).toBe("letsencrypt");
+      await expect(dialog.getByTestId("acme-eab")).toBeVisible();
+      await dialog.locator("input[name=eab_kid]").fill("kid-1");
+      await dialog.locator("input[name=eab_hmac]").fill("hmac-secret-value");
+      await dialog.getByTestId("acme-eab-save").click();
+      await expect.poll(() => w.ops.state.acme.ca).toBe("zerossl");
+    });
+
     test("Versions: the exact command appears only when a bundle is ready and newer than what runs, and an ask is one write", async ({page, context, baseURL}) => {
       const w = world();
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await gotoShell(page, lang as Lang, `/nodes/${w.node.id}?tab=versions`, "tehran-1");
       await expect(page.getByTestId("node-versions")).toBeVisible();
       await expect(page.getByTestId("versions-command-xray")).toContainText("sudo ctrlz-node upgrade xray v26.11.9");
-      await expect(page.getByTestId("versions-command-node")).toContainText("sudo ctrlz-node upgrade");
+      await expect(page.getByTestId("versions-command-node")).toContainText("sudo ctrlz-node upgrade 42");
       // Unbound is still downloading and the geography file installs itself: no command for either.
       await expect(page.getByTestId("versions-command-unbound")).toHaveCount(0);
       await expect(page.getByTestId("versions-command-geoip")).toHaveCount(0);

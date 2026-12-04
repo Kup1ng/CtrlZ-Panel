@@ -129,7 +129,9 @@ function UploadBody() {
   }
 
   async function resumeRun() {
-    if (!file || !sha) return;
+    if (!file) return;
+    // A hash that failed (a read error) left no digest: the run starts over instead of leaving a Continue that does nothing.
+    if (!sha) return begin(file);
     controller.current?.abort();
     const abort = new AbortController();
     controller.current = abort;
@@ -143,10 +145,10 @@ function UploadBody() {
   }
 
   async function cancelOpen() {
-    const id = server?.id;
-    if (!id) return;
     try {
-      await send(() => uploadCalls.cancel(id));
+      // The server's row is read now: the cached one was fetched when the dialog opened and knows nothing of an upload this run created.
+      const row = await uploadCalls.current();
+      if (row?.state === "open") await send(() => uploadCalls.cancel(row.id));
       await queryClient.invalidateQueries({queryKey: opsKeys.upload});
       reset();
     } catch (failure) {
@@ -274,7 +276,7 @@ function UploadBody() {
       {failed ? (
         <div className="flex flex-col gap-3" data-testid="upload-failed">
           <p role="alert" className="text-sm text-(--danger-text)">
-            {t("upload.failed", {reason: failKey ? t(`lastError.${failKey}` as never) : t("lastError.unknown")})}
+            {t("upload.failed", {reason: t((failKey ?? "lastError.unknown") as never)})}
           </p>
           <Button variant="secondary" size="sm" className="self-start" onPress={reset}>
             {t("upload.another")}

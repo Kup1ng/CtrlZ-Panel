@@ -72,9 +72,9 @@ describe("classes", () => {
   });
 
   it("words a code it knows and gives the generic line to one it does not, never the raw code", () => {
-    expect(errorKey("signature")).toBe("signature");
-    expect(errorKey("acme_rate_limited")).toBe("acme_rate_limited");
-    expect(errorKey("something_new")).toBe("unknown");
+    expect(errorKey("signature")).toBe("lastError.signature");
+    expect(errorKey("acme_rate_limited")).toBe("acmeError.acme_rate_limited");
+    expect(errorKey("something_new")).toBe("lastError.unknown");
     expect(errorKey(undefined)).toBeNull();
   });
 });
@@ -197,7 +197,7 @@ describe("a node's versions", () => {
     expect(nodeCommand(n({kind: "xray", tag: "v26.11.9", fetched: 4, fetch_state: "ready", installed: 3}))).toBe("sudo ctrlz-node upgrade xray v26.11.9");
     expect(nodeCommand(n({kind: "unbound", fetched: 7, fetch_state: "ready"}))).toBe("sudo ctrlz-node upgrade unbound 7");
     expect(nodeCommand(n({kind: "os_debs", fetched: 12, fetch_state: "ready", installed: 11}))).toBe("sudo ctrlz-node upgrade os 12");
-    expect(nodeCommand(n({kind: "node", fetched: 9, fetch_state: "ready", installed: 8}))).toBe("sudo ctrlz-node upgrade");
+    expect(nodeCommand(n({kind: "node", fetched: 9, fetch_state: "ready", installed: 8}))).toBe("sudo ctrlz-node upgrade 9");
   });
   it("gives none while fetching, after a failure, when it already runs, and for the kinds the agent installs by itself", () => {
     expect(nodeCommand(n({kind: "xray", fetched: 4, fetch_state: "fetching"}))).toBeNull();

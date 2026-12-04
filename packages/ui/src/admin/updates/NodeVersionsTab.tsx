@@ -133,7 +133,7 @@ function KindCard({node, row}: {node: NodeView; row: NodeBundleRow}) {
       </dl>
       {failKey ? (
         <p role="alert" className="text-sm text-(--danger-text)">
-          {t("versions.fetchFailed", {error: t(`lastError.${failKey}` as never)})}
+          {t("versions.fetchFailed", {error: t(failKey as never)})}
         </p>
       ) : null}
       {command ? (

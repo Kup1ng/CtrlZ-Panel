@@ -125,7 +125,7 @@ export function CertCard({
       ) : null}
       {failKey && latest ? (
         <p className="text-sm text-(--danger-text)" data-testid={`cert-failure-${target.key}`}>
-          {t("certs.lastFailure", {error: t(`acmeError.${failKey}` as never)})}
+          {t("certs.lastFailure", {error: t(failKey as never)})}
           {latest.error_detail ? (
             <>
               {" "}

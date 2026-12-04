@@ -57,9 +57,15 @@ export const STATE_LOOK: Record<UpdateState, {color: "success" | "danger" | "war
   never: {color: "default", icon: "info"},
 };
 
-const KNOWN_ERRORS = new Set<string>([...UPDATE_ERROR_CODES, ...ACME_ERROR_CODES]);
-/** The message key of a `last_error`: a code this page has no sentence for reads as the generic line, never as the raw code. */
-export const errorKey = (code: string | undefined): string | null => (code === undefined ? null : KNOWN_ERRORS.has(code) ? code : "unknown");
+const UPDATE_ERRORS = new Set<string>(UPDATE_ERROR_CODES);
+const ACME_ERRORS = new Set<string>(ACME_ERROR_CODES);
+/**
+ * The full message key (under `ops`) of an error code. The update codes and the ACME codes have their own tables (`lastError`, `acmeError`), and a
+ * code of one kind turns up where the other is expected (the `certificate` class carries an ACME code), so the key names its own table. A code this
+ * page has no sentence for reads as the generic line, never as the raw code.
+ */
+export const errorKey = (code: string | undefined): `lastError.${string}` | `acmeError.${string}` | null =>
+  code === undefined ? null : UPDATE_ERRORS.has(code) ? `lastError.${code}` : ACME_ERRORS.has(code) ? `acmeError.${code}` : "lastError.unknown";
 
 /**
  * The classes in the order of 6.1 whatever order the answer came in. A class the page does not know (a later release's) is dropped, so a row
@@ -205,13 +211,17 @@ export function commandVersion(row: NodeBundleRow): string | null {
 
 /**
  * The exact command to run on the node for a kind (7.3, P4 7.1, P4b 7.7), or null for a kind the agent installs by itself (`geoip`,
- * `dnsroot`) and for one with nothing fetched yet. A `node` upgrade takes no version: it names the newest signed one itself.
+ * `dnsroot`) and for one with nothing fetched yet. A `node` upgrade names the fetched number, which the node requires.
  */
 export function nodeCommand(row: NodeBundleRow): string | null {
   if (row.kind === "geoip" || row.kind === "dnsroot" || row.kind === "filters" || row.kind === "services") return null;
   if (row.fetch_state !== "ready") return null;
   if (row.installed !== undefined && row.fetched !== undefined && row.installed >= row.fetched) return null;
-  if (row.kind === "node") return "sudo ctrlz-node upgrade";
+  // The node parser takes exactly one numeric argument (never the tag), so the node bundle names its number.
+  if (row.kind === "node") {
+    const number = row.fetched ?? row.wanted;
+    return number === undefined ? null : `sudo ctrlz-node upgrade ${number}`;
+  }
   const version = commandVersion(row);
   if (version === null) return null;
   return `sudo ctrlz-node upgrade ${row.kind === "os_debs" ? "os" : row.kind} ${version}`;
