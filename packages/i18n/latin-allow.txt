@@ -1,0 +1,153 @@
+# Latin words that may appear in a Persian message. One word per line, then
+# " # reason". A new word needs a reason a reviewer accepts: Persian has a word
+# for almost everything, and a product name or a protocol is the exception.
+Ctrl # product name
+Z # product name
+English # the language's own name in the language switch
+Passkey # the name users see in browsers and phones
+TOTP # protocol name, shown beside the app's code field
+OTP # same, for the one-time SMS code
+SMS # used as is in Persian text
+DNS # product category
+IP # used as is
+API # the name of the interface, as in the sidebar entry and its help text
+GSM # the name of the SMS character set, as in "GSM-7", shown in the template editor count
+QR # the name of the scan code, as in "QR code"
+RP # the WebAuthn term in the name of the "RP ID" field
+VPN # the service category users know by this name, as in the "VPN replacement" profile type
+A # the DNS record type, in the Destinations dialog's A or CNAME choice
+CNAME # the DNS record type
+IPv # the start of "IPv4" and "IPv6", the address family names
+JSON # the file format of a profile export, as in "JSON file"
+DNSSEC # the signature check of DNS, a protocol name, in the Profile Options row
+TTL # the time an answer may be kept, a protocol term, in the Profile Options rows
+ECS # EDNS client subnet, a protocol term, in the Profile Options row
+NXDOMAIN # the DNS answer code that says a name does not exist, shown as a choice of Block response
+REFUSED # the DNS answer code that refuses a query, shown as a choice of Block response
+AAAA # the DNS record type of an IPv6 address, beside A
+ir # the country suffix of Iranian domain names, as in the New Domains warning
+CSV # the file format of the Endpoints export, as in "Export CSV"
+Plain # the name of the setting "Plain DNS" (unencrypted DNS), the UI name of Legacy DNS (Plan.md 1536), shown in the Endpoint dialog
+Secure # the name of the setting "Authorize by Secure DNS", the encrypted DNS the Endpoint is set up with
+Dynamic # the name of the setting "Authorize by Dynamic DNS", the service that keeps a host name at an address
+Resolver # the name of the Resolver ID that an Endpoint has, as in the Resolvers dialog
+DoH # protocol name (DNS over HTTPS), in the DoH token that a new Resolver ID changes
+TCP # the transport name, as in the proof of an address ("a TXT query over TCP")
+UDP # the transport name, as in the proof of an address
+TXT # the DNS record type that carries the proof code
+DoT # protocol name (DNS over TLS), in the protocol the proof query came over
+DoQ # protocol name (DNS over QUIC), in the protocol the proof query came over
+dig # the command a person runs for the proof query
+nslookup # the command a person runs for the proof query
+MAC # the hardware address of a client, as in "Hostname, MAC and IP"
+Enter # the name of the key on a keyboard, in the hint of the Schedule grid
+HTTP # the protocol name, in "DoH3 (HTTP/3)"
+Stamp # the name of the sdns:// format that DNS apps take ("DNS Stamp")
+Bootstrap # the name of the field in DNS apps ("Bootstrap IPs")
+Authorization # the name of the HTTP header that carries an API token
+Bearer # the scheme word of that header
+ctz # the prefix of an API token value, as in "ctz_..."
+OpenAPI # the name of the standard of the API file, offered for download on the API documentation page
+YAML # the format of that file, as written in its extension
+NS # record type, as in "the NS record" of the node runbook
+Unbound # name of the resolver software, shown beside its version
+NAT # the network term, as in "1:1 NAT" of the node enrolment
+sudo # the name of the command the install command runs under
+PEM # name of the certificate text format, as in "PEM format" of the certificate upload
+CAA # record type that names the authorities allowed to issue certificates for a zone, as in the compromise runbook
+Do # the name of the folder kind "Do Not Log", kept as the product names it, in the text that says its traffic is in no statistic
+Not # same name
+Log # same name
+Xray # the name of the proxy core, as in the sidebar entry and the releases page
+outbound # the Xray term for one exit entry of a configuration, as in the paste of exits
+HTTPS # protocol or file format name, as in the block page section and the certificate guide
+http # protocol or file format name, as in the block page section and the certificate guide
+https # protocol or file format name, as in the block page section and the certificate guide
+PNG # protocol or file format name, as in the block page section and the certificate guide
+JPEG # protocol or file format name, as in the block page section and the certificate guide
+WebP # protocol or file format name, as in the block page section and the certificate guide
+SHA # protocol or file format name, as in the block page section and the certificate guide
+crt # protocol or file format name, as in the block page section and the certificate guide
+pem # protocol or file format name, as in the block page section and the certificate guide
+CA # protocol or file format name, as in the block page section and the certificate guide
+NSS # protocol or file format name, as in the block page section and the certificate guide
+blocked # the example domain name of the block page preview, written as a domain
+example # the example domain name of the block page preview, written as a domain
+Install # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Certificate # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Current # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+User # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Local # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Machine # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Next # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Place # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+all # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+certificates # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+in # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+the # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+following # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+store # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Browse # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Trusted # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Root # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Certification # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Authorities # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Finish # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Certificates # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Block # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Page # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Allow # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Profile # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Downloaded # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+General # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+About # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Trust # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Settings # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Device # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Management # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Remove # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Keychain # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Access # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+System # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+When # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+using # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+this # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+certificate # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Always # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Privacy # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Security # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Profiles # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+View # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Import # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+to # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+identify # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+websites # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+OK # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Delete # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Distrust # a button or menu of the operating system or browser, written as the device shows it (P4b certificate guide, T-459)
+Win # a key, a file or a command typed as written in the certificate guide
+R # a key, a file or a command typed as written in the certificate guide
+certmgr # a key, a file or a command typed as written in the certificate guide
+msc # a key, a file or a command typed as written in the certificate guide
+usr # a key, a file or a command typed as written in the certificate guide
+local # a key, a file or a command typed as written in the certificate guide
+share # a key, a file or a command typed as written in the certificate guide
+ca # a key, a file or a command typed as written in the certificate guide
+ctrlz # a key, a file or a command typed as written in the certificate guide
+block # a key, a file or a command typed as written in the certificate guide
+update # a key, a file or a command typed as written in the certificate guide
+etc # a key, a file or a command typed as written in the certificate guide
+pki # a key, a file or a command typed as written in the certificate guide
+trust # a key, a file or a command typed as written in the certificate guide
+source # a key, a file or a command typed as written in the certificate guide
+anchors # a key, a file or a command typed as written in the certificate guide
+certutil # a key, a file or a command typed as written in the certificate guide
+certifi # a key, a file or a command typed as written in the certificate guide
+security # a key, a file or a command typed as written in the certificate guide
+enterprise # a key, a file or a command typed as written in the certificate guide
+roots # a key, a file or a command typed as written in the certificate guide
+enabled # a key, a file or a command typed as written in the certificate guide
+Bypass # the name of a rule action, shown as the Rules screens show it
+Alt # the name of the keyboard key, in the help of the order handles of the resolver rules and upstreams
+geosite # the typed prefix of a service group rule, as it is written in the value field
+VPS # a rented server, as the claim link script help calls it
