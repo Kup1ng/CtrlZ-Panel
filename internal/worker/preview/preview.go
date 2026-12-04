@@ -180,7 +180,7 @@ func (r *Runner) claim(ctx context.Context, tenant, id uuid.UUID) (job store.Pre
 		// A claim that did not commit leaves the row queued: River does not retry (one attempt), and the sweep ends it.
 		return job, cat, false, end{}
 	}
-	return job, cat, claimed, end{}
+	return job, cat, claimed, e
 }
 
 // finish is step 6: one transaction reads the profile's version and the retention and the floors again, and ends the row. A change
