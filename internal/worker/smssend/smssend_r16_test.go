@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,7 +35,16 @@ func TestTheJudgementOfUnreadableCredentialsIsWrittenByThePollWithNoRowWaiting(t
 	defer cancel()
 	log := slog.New(slog.NewJSONHandler(r.logs, nil))
 	src := smssend.NewSource(r.worker, r.ring, senderEnv(r.noopFile), log)
-	src.Build = r.build
+	// Counts the senders the first load builds, so the test can tell when the worker's start-up load
+	// (checkGateways in Run) has read the rows. Without it the credentials below could be replaced
+	// before that first load, which then judges them itself and the poll proves nothing: a worker
+	// that never asked again would pass (the mutant that drops keepSnapshotFresh survived on a slow
+	// runner).
+	var builds atomic.Int32
+	src.Build = func(provider string, creds secret.Bytes) (sms.Sender, error) {
+		builds.Add(1)
+		return r.build(provider, creds)
+	}
 	router := sms.NewRouter(src, classify.Routing{}, sms.WithRefresh(100*time.Millisecond))
 	w, err := smssend.New(smssend.Config{Store: r.worker, Router: router, Keys: r.ring, Log: log, Poll: 30 * time.Millisecond})
 	if err != nil {
@@ -44,6 +54,13 @@ func TestTheJudgementOfUnreadableCredentialsIsWrittenByThePollWithNoRowWaiting(t
 	go func() { defer close(done); _ = w.Run(ctx) }()
 	defer func() { cancel(); <-done }()
 
+	loaded := time.Now().Add(10 * time.Second)
+	for builds.Load() < 2 && time.Now().Before(loaded) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if builds.Load() < 2 {
+		t.Fatal("the worker did not load its two gateways at start")
+	}
 	if !r.available() {
 		t.Fatal("two working routed gateways read as unavailable")
 	}
