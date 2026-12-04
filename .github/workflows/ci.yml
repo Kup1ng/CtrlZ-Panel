@@ -5,15 +5,16 @@
 # Rules this file keeps:
 #   - no pull_request or pull_request_target trigger: the repository is public and a fork
 #     must never get to run these jobs;
-#   - read-only token and no repository credential of any kind (the HeroUI token does not
-#     exist here, so the web stack is not built here); check-tree.mjs refuses the word that
-#     names them, comments included, so it is not written in this file;
+#   - read-only token, and one repository credential: the HeroUI install token, handed to one step of
+#     the web job and to nothing else (D94; check-tree.mjs allows exactly that line, refuses the word
+#     that names such values anywhere else, comments included, and the comments here avoid it);
 #   - actions are pinned to a full commit SHA, the version in the comment, and only
 #     actions/checkout and actions/setup-go are used. A release is pinned only when it is at
 #     least 14 days old (setup-go v7.1.0 was two days old and is not used yet);
-#   - at most 19 jobs at once: five fixed jobs besides the shards (static, tests (lab), compose
-#     smoke, scan, xray corpus), 8 test shards and 6 mutant shards (a lane branch has none, plan.sh). The Node run adds 5, which is 24
-#     against the 20 of the free account, so the last jobs queue (a queued job waits, it does not fail);
+#   - at most 20 jobs at once: six fixed jobs besides the shards (static, tests (lab), compose
+#     smoke, scan, xray corpus, web), 8 test shards and 6 mutant shards (a lane branch has none, plan.sh, and runs
+#     the web job only when it changes what the web job reads). The Node run adds 5, which is 25 against the 20 of
+#     the free account, so the last jobs queue (a queued job waits, it does not fail);
 #   - xray corpus is the one job that fetches from outside the module proxy: the pinned Xray release from github.com,
 #     checked against its pinned SHA-256 (.github/ci/xray-corpus.sh).
 name: ci
@@ -46,6 +47,7 @@ jobs:
       test_shards: ${{ steps.plan.outputs.test_shards }}
       mutant_shards: ${{ steps.plan.outputs.mutant_shards }}
       local_mutants: ${{ steps.plan.outputs.local_mutants }}
+      web: ${{ steps.plan.outputs.web }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -260,13 +262,45 @@ jobs:
       - name: The accepted corpus through the pinned Xray
         run: sh .github/ci/xray-corpus.sh
 
+  # The web tier (D94): steps 1 to 9 of scripts/ci-web.sh, both Next.js apps and the packages they share. One job,
+  # so one HeroUI download per run (no cache action is allowed, and HeroUI counts every install that reuses nothing);
+  # plan.sh says whether this run carries it (main, ci/full-*, a run by hand, and a lane that changes what it reads).
+  # The step order is a rule of check-tree.mjs: the checkout, then three steps that run only overlay code (lock is the
+  # last use of root and makes a second user for the tree's code, toolchain fetches pinned Node and pnpm, deps installs
+  # with every script off as that user), then the one step that holds the install token and runs the HeroUI postinstall
+  # alone from a closure that web.sh pins, then the tree's own code, as that user and never as the runner's.
+  # It needs only the plan, so it runs beside the Go jobs; it is the longest job of the run (two to three hours were
+  # measured for these steps on the owner's machine, never on a runner), hence the bound below the 360 of GitHub.
+  web:
+    name: web
+    needs: plan
+    if: ${{ needs.plan.outputs.web != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No root for the rest of the job
+        run: sh .github/ci/web.sh lock
+      - name: Node and pnpm at the pinned versions
+        run: sh .github/ci/web.sh toolchain
+      - name: Install with every script off
+        run: sh .github/ci/web.sh deps
+      - name: HeroUI Pro download, the one step with the install token
+        env:
+          HEROUI_AUTH_TOKEN: ${{ secrets.HEROUI_AUTH_TOKEN }}
+        run: sh .github/ci/web.sh heroui
+      - name: Steps 1 to 9 of scripts/ci-web.sh
+        run: sh .github/ci/web.sh run
+
   # One place to read the run: every job's duration, and a failure if any job failed. Not
   # run when the run was cancelled: a newer push cancels an older run through the concurrency
   # group, and a red summary for a run that was only superseded would be noise.
   summary:
     name: summary
     if: ${{ !cancelled() }}
-    needs: [plan, static, tests, tests-lab, mutants, compose, scan, xray-corpus]
+    needs: [plan, static, tests, tests-lab, mutants, compose, scan, xray-corpus, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -290,5 +324,7 @@ jobs:
           COMPOSE_RESULT: ${{ needs.compose.result }}
           SCAN_RESULT: ${{ needs.scan.result }}
           XRAY_CORPUS_RESULT: ${{ needs.xray-corpus.result }}
+          WEB_RESULT: ${{ needs.web.result }}
           MUTANT_SHARDS: ${{ needs.plan.outputs.mutant_shards }}
+          WEB_PLAN: ${{ needs.plan.outputs.web }}
         run: sh .github/ci/summary.sh

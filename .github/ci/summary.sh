@@ -25,7 +25,7 @@ tab=$(printf '\t')
   echo
   echo "Still owed by the local run (ci/local-only.sh in the workspace runs all of them; the IPv6 one is OPEN until a host with real IPv6 runs it):"
   echo
-  echo "- the web stack of the dashboards (it needs the HeroUI token, which is not on GitHub; a tree with a web workspace and no scripts/ci-web.sh is OPEN there, in bold, and no job anywhere runs that stack);"
+  echo "- step 10 of scripts/ci-web.sh, the web stack in Docker (images, Caddy, the offline run): the web job here runs steps 1 to 9 only, and builds with stand-ins for the Dana font and the carried-over Glass rules, which the snapshot does not hold (the web job's own summary names what that leaves unproved);"
   echo "- the workspace mutants and the tests that read the workspace documents (the expected skips listed in the shard summaries);"
   echo "- the equality of the two shared copies (it needs both repositories);"
   echo "- gitleaks over the real history (GitHub holds snapshots only);"
@@ -35,17 +35,22 @@ tab=$(printf '\t')
     ci/full-*) ;;
     ci/*) echo "- **the mutants**: $GITHUB_REF_NAME is a lane branch, which does not run them (plan.sh); ci/full-<label> and main do;" ;;
   esac
+  if [ "${WEB_PLAN:-}" = "0" ]; then
+    echo "- **the web job**: it did not run, because no path it reads differs from the snapshot of main on GitHub (the plan job's log names the count); main's run carries the web verdict for this web tree, and ci/full-<label> runs it again;"
+  fi
 } >> "$out"
 rm -f "$rows"
 
 # The mutants job is skipped, legitimately, when the tree has no mutant for GitHub to run
-# (the plan said so with a shard count of 0). Every other job must have succeeded.
+# (the plan said so with a shard count of 0), and the web job when the plan said web=0 (a lane
+# that changes nothing the web job reads, web.sh plan). Every other job must have succeeded.
 bad=""
-for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_RESULT:-}" tests-lab:"${TESTS_LAB_RESULT:-}" mutants:"${MUTANTS_RESULT:-}" compose:"${COMPOSE_RESULT:-}" scan:"${SCAN_RESULT:-}" xray-corpus:"${XRAY_CORPUS_RESULT:-}"; do
+for pair in plan:"${PLAN_RESULT:-}" static:"${STATIC_RESULT:-}" tests:"${TESTS_RESULT:-}" tests-lab:"${TESTS_LAB_RESULT:-}" mutants:"${MUTANTS_RESULT:-}" compose:"${COMPOSE_RESULT:-}" scan:"${SCAN_RESULT:-}" xray-corpus:"${XRAY_CORPUS_RESULT:-}" web:"${WEB_RESULT:-}"; do
   job=${pair%%:*}
   result=${pair#*:}
   [ "$result" = success ] && continue
   [ "$job" = mutants ] && [ "$result" = skipped ] && [ "${MUTANT_SHARDS:-}" = "0" ] && continue
+  [ "$job" = web ] && [ "$result" = skipped ] && [ "${WEB_PLAN:-}" = "0" ] && continue
   bad="$bad$job: ${result:-unknown}
 "
 done

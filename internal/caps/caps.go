@@ -321,6 +321,8 @@ func Bounds() []Bound {
 		{"BundleMaxTime", "longest time one bundle download may take; a time bound of one response, nothing shared that racing actors could spend"},
 		{"StaticMaxTime", "longest time one static install file may take; a time bound of one response, nothing shared that racing actors could spend"},
 		{"maxCached", "bundles the install handler keeps in memory, one process, a cache bound and not an amount racing actors spend"},
+		{"maxCandidates", "version directories the install handler and the admin's install command try, highest first (hubinstall, nodeadmin; O2b-r2-1): a bound on the work of one request over a listing in hand, nothing in a database that racing actors could spend"},
+		{"maxBad", "failed manifests the install handler remembers (hubinstall; O2b-r2-1): one process, a memory bound that is cleared when full, and nothing racing actors spend"},
 		{"maxEnvelope", "length of one manifest envelope the install handler reads, checked on the value in hand"},
 		{"maxRoot", "length of root.json the install handler reads, checked on the value in hand"},
 		{"PressMaxAge", "how long a press ticket of a claim link stays usable (claimlink): a MAC checked on the value in hand against the time it names, stored nowhere, so nothing shared that racing actors could spend"},

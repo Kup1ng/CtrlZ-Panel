@@ -134,6 +134,7 @@ var moduleStdSafe = map[string]string{
 	"archive/tar":     "the reader and writer of the base of the catalogue (internal/catalog/base): a codec over a reader whose entries, names and bytes are bounded as it streams, with no path made from an entry name",
 	"bufio":           "buffered I/O",
 	"bytes":           "bytes",
+	"cmp":             "ordering of version numbers (cmp.Compare in the highest-first sort of the node bundle directories: a pure comparison of two values)",
 	"compress/gzip":   "the reader of the catalogue's stored raw files (internal/catalog/parse.Gunzip): a codec over bytes in memory, whose output the parser bounds as it streams",
 	"container/heap":  "the heap order of the streaming merge of the global table (shared/gtable), over a slice in memory",
 	"container/list":  "a list",

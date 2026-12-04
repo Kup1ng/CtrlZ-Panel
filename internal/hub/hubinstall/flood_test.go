@@ -61,17 +61,50 @@ func TestAFloodOfFailingBundleDirectoriesIsBoundedAndRemembered(t *testing.T) {
 		t.Fatalf("%d manifests were verified for one request, want %d", len(h.bad), maxCandidates)
 	}
 
-	// A failure is remembered: with the file gone, the answer is still the remembered one, until cacheTTL has passed.
+	// A failure is remembered as the bytes that failed: the same bytes are not verified again until cacheTTL has passed, which shows
+	// as the remembered answer; the file is still read, so a missing one is not remembered.
 	top := uint64(100 + 5*maxCandidates - 1)
-	if err := os.Remove(filepath.Join(dir, "node", strconv.FormatUint(top, 10), "manifest.json")); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := h.bundle(top); err == nil || !strings.Contains(err.Error(), "a moment ago") {
-		t.Fatalf("the second request read the manifest again: %v", err)
+		t.Fatalf("the second request verified the same manifest again: %v", err)
 	}
 	now = now.Add(cacheTTL + time.Second)
 	if _, err := h.bundle(top); err == nil || strings.Contains(err.Error(), "a moment ago") {
 		t.Fatalf("a failure was remembered past cacheTTL: %v", err)
+	}
+}
+
+// O2b-r3-2: the memory of a failed manifest is keyed on its bytes, so a copy that finishes within cacheTTL is served at once. The admin
+// (nodeadmin.scriptHash) checks every time; a hub that kept skipping the version for cacheTTL would serve an older node.sh than the
+// hash the admin showed, and the install command would fail its own hash check.
+//
+// Fails if: bad is keyed on the version alone (newest() still returns the older version, or none, after the manifest is replaced).
+func TestAReplacedManifestIsCheckedAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	writeBundle(t, dir, now)
+	path := filepath.Join(dir, "node", "1", "manifest.json")
+	valid, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Version 1 is half copied: truncated, so it does not decode.
+	if err := os.WriteFile(path, valid[:len(valid)/2], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
+	if _, _, err := h.newest(); err == nil {
+		t.Fatal("a half-written manifest was served")
+	}
+	if len(h.bad) != 1 {
+		t.Fatalf("%d failures remembered, want 1", len(h.bad))
+	}
+	// The copy finishes within cacheTTL.
+	if err := os.WriteFile(path, valid, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Second)
+	if v, _, err := h.newest(); err != nil || v != 1 {
+		t.Fatalf("newest = %d, %v: a manifest replaced by a valid one was not served at once", v, err)
 	}
 }
 

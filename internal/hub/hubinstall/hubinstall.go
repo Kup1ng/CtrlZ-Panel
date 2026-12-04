@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -114,13 +115,17 @@ type Handler struct {
 	bundles    map[uint64]*cachedBundle
 	// bad remembers for cacheTTL a version whose manifest was read and failed a check, so a directory the worker filled with garbage costs one
 	// verification in that time and not one for each request.
-	bad     map[uint64]stamp
+	bad     map[uint64]stamp // keyed on the failing bytes as well as the version (O2b-r3-2)
 	recheck time.Duration
 }
 
 // stamp is a time in a type of its own: a struct that holds a mutex and a time.Time reads to the cache lint
 // as a hand-written cache, and the handler's copies of root.json and the bundles are read-through ones.
-type stamp struct{ t time.Time }
+type stamp struct {
+	t time.Time
+	// sum is set on a failed-manifest memory only: the hash of the root and manifest bytes that failed.
+	sum [sha256.Size]byte
+}
 
 type cachedBundle struct {
 	at    time.Time
@@ -237,7 +242,7 @@ func (h *Handler) loadRoot() (*signv1.Root, []byte, error) {
 		return nil, nil, err
 	}
 	h.mu.Lock()
-	h.root, h.rootJSON, h.rootAt = root, b, stamp{now}
+	h.root, h.rootJSON, h.rootAt = root, b, stamp{t: now}
 	h.mu.Unlock()
 	return root, b, nil
 }
@@ -262,30 +267,49 @@ func nodeFile(version uint64, rel string) string {
 
 // bundle loads and verifies the manifest of node bundle version: its signature against the root's
 // bundle grant before it is parsed (manifest.VerifyManifest), and the version it says against the
-// directory it is in. A manifest that was read and failed a check is remembered for cacheTTL (the worker writes the directory, so
-// a flood of garbage manifests would otherwise be read and verified again on every request, O2b-r2-1); a file that is missing or
-// unreadable is not, since that costs one failed open.
+// directory it is in. A manifest that was read and failed a check is remembered for cacheTTL as the hash of those bytes (the worker
+// writes the directory, so a flood of garbage manifests would otherwise be verified again on every request, O2b-r2-1); the file is still
+// read each time, which is cheap, so a manifest that has been replaced is verified at once and nodeadmin, which checks every time, never
+// names a bundle the hub would skip (O2b-r3-2). A file that is missing or unreadable is not remembered, since that costs one failed open.
 func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 	h.mu.Lock()
-	now := h.cfg.Now()
-	if c := h.bundles[version]; c != nil && now.Sub(c.at) < cacheTTL {
+	if c := h.bundles[version]; c != nil && h.cfg.Now().Sub(c.at) < cacheTTL {
 		h.mu.Unlock()
 		return c, nil
 	}
-	if at, ok := h.bad[version]; ok && now.Sub(at.t) < cacheTTL {
+	h.mu.Unlock()
+	root, rootJSON, err := h.loadRoot()
+	if err != nil {
+		return nil, err
+	}
+	raw, err := h.bundleTree.ReadFile(nodeFile(version, "manifest.json"), maxEnvelope)
+	if err != nil {
+		return nil, err
+	}
+	// The root is part of the key: a root that was replaced since the failure may now accept the same bytes.
+	hh := sha256.New()
+	hh.Write(rootJSON)
+	hh.Write(raw)
+	var sum [sha256.Size]byte
+	hh.Sum(sum[:0])
+	h.mu.Lock()
+	now := h.cfg.Now()
+	if b, ok := h.bad[version]; ok && b.sum == sum && now.Sub(b.t) < cacheTTL {
 		h.mu.Unlock()
 		return nil, errors.New("hubinstall: the manifest failed a check a moment ago")
 	}
 	h.mu.Unlock()
-	c, fault, err := h.loadBundle(version)
+	c, remember, err := h.checkBundle(raw, root, version)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err != nil {
-		if fault {
+		if remember {
 			if len(h.bad) >= maxBad {
 				clear(h.bad)
 			}
-			h.bad[version] = stamp{now}
+			h.bad[version] = stamp{t: now, sum: sum}
+		} else {
+			delete(h.bad, version)
 		}
 		return nil, err
 	}
@@ -297,16 +321,9 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 	return c, nil
 }
 
-// loadBundle reads and checks the manifest; fault is true when the file was read and a check failed.
-func (h *Handler) loadBundle(version uint64) (c *cachedBundle, fault bool, err error) {
-	root, _, err := h.loadRoot()
-	if err != nil {
-		return nil, false, err
-	}
-	raw, err := h.bundleTree.ReadFile(nodeFile(version, "manifest.json"), maxEnvelope)
-	if err != nil {
-		return nil, errors.Is(err, bundleroot.ErrTooLarge) || errors.Is(err, bundleroot.ErrNotRegular), err
-	}
+// checkBundle checks the manifest bytes; remember is true when they failed a check that more time cannot change. A manifest dated in
+// the future (a clock a little behind the signer's) passes once the clock catches up, so it is checked again on every request.
+func (h *Handler) checkBundle(raw []byte, root *signv1.Root, version uint64) (c *cachedBundle, remember bool, err error) {
 	env := &signv1.Envelope{}
 	if err := (protojson.UnmarshalOptions{}).Unmarshal(raw, env); err != nil {
 		return nil, true, errors.New("hubinstall: the manifest does not decode")
@@ -316,7 +333,7 @@ func (h *Handler) loadBundle(version uint64) (c *cachedBundle, fault bool, err e
 		return nil, true, errors.New("hubinstall: the manifest does not verify")
 	}
 	if err := manifest.CheckManifestFresh(m, h.cfg.Now().Unix(), 0); err != nil {
-		return nil, true, errors.New("hubinstall: the manifest is expired")
+		return nil, !errors.Is(err, manifest.ErrFuture), errors.New("hubinstall: the manifest is expired or not yet valid")
 	}
 	if m.GetVersion() != version {
 		return nil, true, errors.New("hubinstall: the manifest is for another version")
