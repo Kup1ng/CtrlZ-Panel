@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Ctrl Z</title>
+<style>
+/* The claim link page (spec p3 7.5, D82). One file, no external resource: system fonts, an inline script and this style, both admitted by their hashes in the
+   Caddyfile's Content-Security-Policy. Logical properties only, so one sheet serves Persian and English. */
+:root {
+  --bg: #f6f8fa;
+  --surface: #ffffff;
+  --text: #11181c;
+  --muted: #566672;
+  --border: #d5dde3;
+  --accent: #04b5fb;
+  --on-accent: #06222f;
+  --on-accent: oklch(15% 0.03 235.48);
+  --danger: #b3261e;
+  --ok: #1b7a3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1317;
+    --surface: #151d23;
+    --text: #e8eef2;
+    --muted: #9aabb6;
+    --border: #2a363f;
+    --danger: #ff8a80;
+    --ok: #6fd491;
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--text); }
+body {
+  margin: 0;
+  min-block-size: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  font: 16px/1.7 system-ui, -apple-system, "Segoe UI", Tahoma, "Noto Sans Arabic", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+main {
+  inline-size: 100%;
+  max-inline-size: 28rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.brand { font-weight: 700; font-size: 1.125rem; letter-spacing: 0; }
+p { margin: 0; }
+.muted { color: var(--muted); font-size: 0.875rem; }
+section { display: flex; flex-direction: column; gap: 16px; }
+[hidden] { display: none !important; }
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.account .label { color: var(--muted); font-size: 0.875rem; }
+.code {
+  font: 700 2rem/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.12em;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+.addr, .legacy code {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+.legacy { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+button {
+  font: inherit;
+  font-weight: 600;
+  min-block-size: 48px;
+  padding-inline: 20px;
+  border: 0;
+  border-radius: 19px;
+  background: var(--accent);
+  color: var(--on-accent);
+  cursor: pointer;
+}
+button:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+.error { color: var(--danger); }
+.ok { color: var(--ok); font-weight: 600; }
+@media (prefers-reduced-motion: no-preference) {
+  main { animation: rise 160ms ease-out both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="brand" id="brand">Ctrl Z</div>
+
+  <section id="s-start" hidden>
+    <p id="t-intro"></p>
+    <button type="button" id="b-continue"></button>
+  </section>
+
+  <section id="s-confirm" hidden>
+    <div class="account" role="group" aria-labelledby="t-account-label">
+      <span class="label" id="t-account-label"></span>
+      <span class="code" id="code"></span>
+    </div>
+    <p id="t-question"></p>
+    <p class="muted" id="t-code-hint"></p>
+    <button type="button" id="b-connect"></button>
+  </section>
+
+  <section id="s-done" hidden>
+    <p class="ok" id="t-done"></p>
+    <p id="t-set" hidden></p>
+    <ul class="legacy" id="legacy"></ul>
+    <p class="muted" id="t-minute"></p>
+    <p class="muted" id="t-shared"></p>
+  </section>
+
+  <p class="error" id="t-error" role="alert" hidden></p>
+</main>
+<script>
+(function () {
+  "use strict";
+
+  var TEXT = {
+    fa: {
+      intro: "این صفحه را روی دستگاه یا شبکه‌ای باز کنید که قرار است با این اندپوینت از Plain DNS استفاده کند. اول VPN و پروکسی را خاموش کنید.",
+      cont: "ادامه",
+      account: "حساب",
+      question: "این شبکه (%a) به Plain DNS این حساب وصل شود؟",
+      codeHint: "کد حساب شما بالای پنل شماست. اگر این کد، کد شما نیست، این صفحه را ببندید.",
+      connect: "اتصال",
+      linked: "این شبکه (%a) وصل شد.",
+      already: "این شبکه (%a) از قبل وصل بود.",
+      setDns: "این نشانی‌های DNS را روی دستگاه یا روتر بگذارید:",
+      minute: "تا یک دقیقه بعد اثر می‌کند.",
+      shared: "اگر حساب‌های دیگر Ctrl Z هم از همین اتصال اینترنت استفاده می‌کنند، آخرینی که لینکش را باز کند این نشانی را می‌گیرد. برای اطمینان از DoH یا DoT استفاده کنید.",
+      errors: {
+        not_found: "این لینک کار نمی‌کند. ممکن است صاحبش لینک جدید ساخته باشد.",
+        legacy_dns_off: "Plain DNS این اندپوینت خاموش است، پس چیزی وصل نشد.",
+        endpoint_disabled: "این اندپوینت غیرفعال یا نگه‌داشته شده است، پس چیزی وصل نشد.",
+        ip_suspended: "این نشانی معلق است و فقط پشتیبانی می‌تواند آن را باز کند.",
+        ip_locked: "این نشانی به اندپوینتی با پروفایل قفل‌شده وصل است. صاحبش می‌تواند آن را در پنل بردارد.",
+        ip_unavailable: "الان نمی‌شود این نشانی را وصل کرد. روی این دستگاه از DoH یا DoT استفاده کنید، یا از پشتیبانی بپرسید.",
+        unsupported_family: "فقط شبکه‌های IPv4 وصل می‌شوند. روی این شبکه از DoH یا DoT استفاده کنید.",
+        reserved_range: "این نشانی نشانی اینترنتی عمومی نیست و وصل نمی‌شود. اگر VPN یا پروکسی روشن است خاموشش کنید.",
+        exceeded: "این حساب به سقف نشانی‌های وصل‌شده رسیده است. یکی را در پنل حذف کنید.",
+        rate_limited: "درخواست‌ها زیاد بود. کمی بعد دوباره امتحان کنید.",
+        forbidden: "این درخواست پذیرفته نشد. صفحه را از لینک خودش دوباره باز کنید.",
+        bad_link: "این نشانی لینک درست نیست.",
+        network: "اتصال به سرویس برقرار نشد. کمی بعد دوباره امتحان کنید.",
+        generic: "کار انجام نشد. کمی بعد دوباره امتحان کنید."
+      }
+    },
+    en: {
+      intro: "Open this page on the device or network that will use Plain DNS with this Endpoint. Turn VPN and proxy off first.",
+      cont: "Continue",
+      account: "Account",
+      question: "Connect this network (%a) to Plain DNS of this account?",
+      codeHint: "Your account code is at the top of your panel. If this is not your code, close this page.",
+      connect: "Connect",
+      linked: "This network (%a) is linked.",
+      already: "This network (%a) was already linked.",
+      setDns: "Set these DNS addresses on the device or router:",
+      minute: "It takes effect within a minute.",
+      shared: "If other Ctrl Z accounts use this same internet connection, the last one to open its link gets this address; use DoH or DoT to be sure.",
+      errors: {
+        not_found: "This link does not work. Its owner may have made a new one.",
+        legacy_dns_off: "Plain DNS is off on this Endpoint, so nothing was linked.",
+        endpoint_disabled: "This Endpoint is disabled or held, so nothing was linked.",
+        ip_suspended: "This address is suspended, and only support can release it.",
+        ip_locked: "This address is linked to an Endpoint with a locked profile. Its owner can remove it in the panel.",
+        ip_unavailable: "This address cannot be linked now. Use DoH or DoT on this device, or ask support.",
+        unsupported_family: "Only IPv4 networks can be linked. Use DoH or DoT on this network.",
+        reserved_range: "This is not a public internet address, so it cannot be linked. If a VPN or proxy is on, turn it off.",
+        exceeded: "This account has reached its limit of linked addresses. Delete one in the panel.",
+        rate_limited: "Too many requests. Try again in a little while.",
+        forbidden: "This request was refused. Open the page from its link again.",
+        bad_link: "This is not a valid link.",
+        network: "The service could not be reached. Try again in a little while.",
+        generic: "It did not work. Try again in a little while."
+      }
+    }
+  };
+
+  // Persian unless the browser's first language is another one (spec p3 7.5).
+  var first = String((navigator.languages && navigator.languages[0]) || navigator.language || "fa").toLowerCase();
+  var lang = first.indexOf("fa") === 0 || first === "" ? "fa" : "en";
+  var T = TEXT[lang];
+  document.documentElement.lang = lang;
+  document.documentElement.dir = lang === "fa" ? "rtl" : "ltr";
+
+  function $(id) { return document.getElementById(id); }
+  function show(id) {
+    ["s-start", "s-confirm", "s-done"].forEach(function (s) { $(s).hidden = s !== id; });
+  }
+  function fail(code) {
+    var e = $("t-error");
+    e.textContent = T.errors[code] || T.errors.generic;
+    e.hidden = false;
+  }
+  function clear() { $("t-error").hidden = true; }
+
+  // The value is read from this page's own path. Nothing is requested before a person presses a button, so a preview, a crawler or a prefetch
+  // claims nothing and learns nothing about the value.
+  var match = /^\/c\/([A-Za-z2-7]{26})$/.exec(location.pathname);
+  var link = match ? match[1].toLowerCase() : null;
+
+  $("t-intro").textContent = T.intro;
+  $("b-continue").textContent = T.cont;
+  $("t-account-label").textContent = T.account;
+  $("t-code-hint").textContent = T.codeHint;
+  $("b-connect").textContent = T.connect;
+  $("t-minute").textContent = T.minute;
+  $("t-shared").textContent = T.shared;
+
+  function post(body) {
+    return fetch("/api/v1/public/claim-link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      credentials: "omit",
+      cache: "no-store",
+      referrerPolicy: "no-referrer"
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        return { ok: res.ok, status: res.status, data: data };
+      });
+    });
+  }
+
+  // The code of an error answer: a 422 carries the reason in its first field, every other answer in `code`.
+  function codeOf(answer) {
+    var d = answer.data || {};
+    if (d.code === "validation_failed" && d.fields && d.fields[0] && d.fields[0].code) return d.fields[0].code;
+    if (answer.status === 429) return "rate_limited";
+    if (answer.status === 404 && !d.code) return "not_found";
+    return d.code || "generic";
+  }
+
+  var ticket = null;
+  var address = "";
+
+  function withAddress(text) { return text.replace("%a", address); }
+
+  if (!link) {
+    show("none");
+    fail("bad_link");
+  } else {
+    show("s-start");
+  }
+
+  // The answer of a first press: the account code, the address the press came from and the ticket. A confirm that the server takes for a first
+  // press (the ticket is older than 15 minutes, or the network changed) is answered the same way, so both buttons end here: the person sees the
+  // code and the address again, and the new ticket replaces the old one.
+  function showConfirm(data) {
+    address = String(data.address || "");
+    ticket = data.ticket || null;
+    $("code").textContent = data.account_code;
+    var q = $("t-question");
+    q.textContent = "";
+    var parts = T.question.split("%a");
+    q.appendChild(document.createTextNode(parts[0]));
+    var addr = document.createElement("span");
+    addr.className = "addr";
+    addr.textContent = address;
+    q.appendChild(addr);
+    q.appendChild(document.createTextNode(parts[1] || ""));
+    show("s-confirm");
+    // The server answers a confirm sent sooner than 1.5 seconds after the ticket as a first press, so the button waits a little longer.
+    var c = $("b-connect");
+    c.disabled = true;
+    window.setTimeout(function () { c.disabled = false; }, 2000);
+  }
+
+  $("b-continue").addEventListener("click", function () {
+    var b = $("b-continue");
+    if (b.disabled || !link) return;
+    b.disabled = true;
+    clear();
+    post({ link: link }).then(function (a) {
+      if (!a.ok || !a.data || !a.data.account_code) {
+        fail(codeOf(a));
+        b.disabled = false;
+        return;
+      }
+      showConfirm(a.data);
+    }, function () {
+      fail("network");
+      b.disabled = false;
+    });
+  });
+
+  $("b-connect").addEventListener("click", function () {
+    var b = $("b-connect");
+    if (b.disabled || !link) return;
+    b.disabled = true;
+    clear();
+    var body = { link: link, confirm: true };
+    if (ticket) body.ticket = ticket;
+    post(body).then(function (a) {
+      if (a.ok && a.data && !a.data.outcome && a.data.account_code && a.data.ticket) {
+        showConfirm(a.data);
+        return;
+      }
+      if (!a.ok || !a.data || !a.data.outcome) {
+        fail(codeOf(a));
+        b.disabled = false;
+        return;
+      }
+      var d = a.data;
+      address = String(d.address || address);
+      $("t-done").textContent = withAddress(d.outcome === "already_linked" ? T.already : T.linked);
+      var list = $("legacy");
+      list.textContent = "";
+      var any = false;
+      (d.legacy || []).forEach(function (ip) {
+        if (!ip) return;
+        any = true;
+        var li = document.createElement("li");
+        var code = document.createElement("code");
+        code.textContent = String(ip);
+        li.appendChild(code);
+        list.appendChild(li);
+      });
+      var set = $("t-set");
+      set.textContent = T.setDns;
+      set.hidden = !any;
+      show("s-done");
+    }, function () {
+      fail("network");
+      b.disabled = false;
+    });
+  });
+}());
+</script>
+</body>
+</html>
