@@ -153,17 +153,25 @@ func TestLockFileThatIsALinkIsNotFollowed(t *testing.T) {
 }
 
 // A holder that lets go after the last poll and before the deadline must not make the waiter fail: the wait ends with
-// one more try.
+// one more try. The poll is an hour, so the only try after the first is the deadline's own, and the holder lets go from
+// the hook that runs right after the first try found the lock held: no clock decides the order, so a slow runner cannot
+// reorder it.
 func TestAcquireTriesOnceMoreWhenTheWaitEnds(t *testing.T) {
 	p := lockPath(t)
 	first, err := Acquire(context.Background(), p, "a", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	time.AfterFunc(120*time.Millisecond, func() { _ = first.Release() })
-	l, err := Acquire(context.Background(), p, "b", 150*time.Millisecond)
+	busy := 0
+	l, err := acquire(context.Background(), p, "b", 200*time.Millisecond, time.Hour, func() {
+		busy++
+		_ = first.Release()
+	})
 	if err != nil {
 		t.Fatalf("the lock was free before the deadline: %v", err)
 	}
 	_ = l.Release()
+	if busy != 1 {
+		t.Errorf("the hook ran %d times, want once: the lock was not found held before the deadline's try", busy)
+	}
 }

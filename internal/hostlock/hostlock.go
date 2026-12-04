@@ -62,13 +62,21 @@ type Lock struct{ f *os.File }
 // Acquire takes the lock for command, waiting at most wait (0 tries once). It ends with a *HeldError when the time is
 // up, and with the context's error when the context ends first.
 func Acquire(ctx context.Context, path, command string, wait time.Duration) (*Lock, error) {
+	return acquire(ctx, path, command, wait, pollEvery, nil)
+}
+
+// acquire is Acquire with its two test seams: poll is the spacing of the tries, and afterBusy, when set, runs after each
+// try that found the lock held, before the wait for the next one. A test sets poll long and releases the holder from
+// afterBusy, which puts the release after the last poll and before the deadline without a clock: the one place only the
+// deadline's own last try can see it.
+func acquire(ctx context.Context, path, command string, wait, poll time.Duration, afterBusy func()) (*Lock, error) {
 	f, err := openLockFile(path)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	tick := time.NewTicker(pollEvery)
+	tick := time.NewTicker(poll)
 	defer tick.Stop()
 	for {
 		l, err := take(f, command)
@@ -77,6 +85,9 @@ func Acquire(ctx context.Context, path, command string, wait time.Duration) (*Lo
 				_ = f.Close()
 			}
 			return l, err
+		}
+		if afterBusy != nil {
+			afterBusy()
 		}
 		select {
 		case <-ctx.Done():
@@ -189,7 +200,7 @@ func RestoreOpen(path string) (bool, error) {
 	case nil:
 		return true, nil
 	case string:
-		// Only a time closes a restore. "pending", "false" or "TBD" is a placeholder in a string, as false or 0 is one
+		// Only an RFC 3339 time closes a restore (P7 writes one, p6-ops 9.7). "pending", "false" or "TBD" is a placeholder in a string, as false or 0 is one
 		// in another type, and fails closed the same way.
 		_, perr := time.Parse(time.RFC3339, strings.TrimSpace(v))
 		return perr != nil, nil
