@@ -350,6 +350,15 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("log-maintenance")).toBeVisible();
     });
 
+    test("D1-r2-1: a hub that has reported no time keeps the log rows under the delayed banner, with no maintenance", async ({page, context, baseURL}) => {
+      const silent = statusFixture({state: "delayed", newest_ts: undefined});
+      await openActivity(context, baseURL, {scenario: {status: silent}});
+      await page.goto(activityPath(lang));
+      await expect(page.getByTestId("log-delayed")).toBeVisible();
+      await expect(page.getByTestId("log-row").first()).toBeVisible();
+      await expect(page.getByTestId("log-maintenance-banner")).toHaveCount(0);
+    });
+
     test("the empty log has its words and the level note names the Endpoints that are not recorded", async ({page, context, baseURL}) => {
       await openActivity(context, baseURL, {scenario: {pages: [[]], status: statusFixture({levels: {none: 0, some: 2, full: 0}})}});
       await page.goto(activityPath(lang));

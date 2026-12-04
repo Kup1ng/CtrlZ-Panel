@@ -398,7 +398,9 @@ func TestAnalyticsErrorsAreTheDocumentsCodes(t *testing.T) {
 		} `json:"realtime"`
 	}
 	a.get("/analytics/status").want(200, "").json(&st)
-	if st.State != "ok" || st.Retention.RawDays < 1 || st.Realtime.Used != 0 {
+	// The frig has no ingest state row (no hub ever ran): nobody measured the ingest, so it is delayed, never ok and never unavailable,
+	// which would put the tenant's pages into maintenance (D1-r2-1).
+	if st.State != "delayed" || st.Retention.RawDays < 1 || st.Realtime.Used != 0 {
 		t.Errorf("status %+v", st)
 	}
 }
@@ -693,15 +695,16 @@ func TestAnalyticsStatusIsNeverOkWhenTheHubIsSilent(t *testing.T) {
 		State string `json:"state"`
 	}
 	r.a.get("/analytics/status").want(200, "").json(&st)
-	if st.State != "unavailable" {
-		t.Errorf("a silent hub with a last row of ok shows %q, want unavailable", st.State)
+	if st.State != "delayed" {
+		t.Errorf("a silent hub with a last row of ok shows %q, want delayed", st.State)
 	}
 	// Silence outranks a delayed row too: a delay that nobody has refreshed is as unmeasured as an ok.
 	r.an.access[A.Tenant] = analytics.Access{RawDays: 7, AggMonths: 12, MaxRealtime: 1, IngestState: "delayed", IngestSilent: true}
 	r.a.get("/analytics/status").want(200, "").json(&st)
-	if st.State != "unavailable" {
-		t.Errorf("a silent hub with a last row of delayed shows %q, want unavailable", st.State)
+	if st.State != "delayed" {
+		t.Errorf("a silent hub with a last row of delayed shows %q, want delayed", st.State)
 	}
+	// A silent hub is never "unavailable": that state puts the Statistics and Activity Log pages into maintenance (D1-r2-1).
 	r.an.access[A.Tenant] = analytics.Access{RawDays: 7, AggMonths: 12, MaxRealtime: 1, IngestState: "ok", IngestSilent: true}
 	r.b.get("/analytics/status").want(200, "").json(&st)
 	if st.State != "ok" {

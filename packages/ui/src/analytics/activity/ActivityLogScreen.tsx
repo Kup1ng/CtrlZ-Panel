@@ -316,7 +316,7 @@ export function ActivityLogScreen() {
           <Alert status="warning" data-testid="log-delayed">
             <Alert.Indicator />
             <Alert.Content>
-              <Alert.Description>{t("delayed", {time: format.dateTime(status.data?.newest_ts ? status.data.newest_ts * 1000 : Number.NaN)})}</Alert.Description>
+              <Alert.Description>{status.data?.newest_ts ? t("delayed", {time: format.dateTime(status.data.newest_ts * 1000)}) : t("delayed_no_time")}</Alert.Description>
             </Alert.Content>
           </Alert>
         ) : null}

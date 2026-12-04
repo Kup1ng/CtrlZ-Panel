@@ -281,6 +281,16 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("stats-delayed")).toBeVisible();
     });
 
+    test("D1-r2-1: a hub that has reported no time is a delayed banner over the data, never maintenance", async ({page, context, baseURL}) => {
+      // The route says delayed, with no newest_ts, for a hub that never wrote a state row or went quiet.
+      const silent = statusFixture({state: "delayed", newest_ts: undefined});
+      await openStatistics(context, baseURL, {scenario: {status: silent}});
+      await page.goto(statisticsPath(lang));
+      await expect(page.getByTestId("stats-delayed")).toContainText(text("delayed_no_time"));
+      await expect(page.getByTestId("stats-kpis")).toBeVisible();
+      await expect(page.getByTestId("stats-maintenance")).toHaveCount(0);
+    });
+
     test("T-286: the levels are said: all off, and Some only", async ({page, context, baseURL}) => {
       await openStatistics(context, baseURL, {scenario: {status: statusFixture({levels: {none: 2, some: 0, full: 0}})}});
       await page.goto(statisticsPath(lang));
