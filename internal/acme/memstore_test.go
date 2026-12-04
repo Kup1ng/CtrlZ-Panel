@@ -1,0 +1,356 @@
+package acme
+
+import (
+	"context"
+	"errors"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
+)
+
+// memStore is the Store of the tests: the rules of 3.2 that the issuer leans on (the partial unique index of open orders, the
+// lowest free issue_slot, one transaction for the row and the end of the order) written out in memory, so a test fails when
+// the issuer breaks a rule the real store would have enforced.
+type memStore struct {
+	mu        sync.Mutex
+	settings  Settings
+	accounts  map[CA]*Account
+	domains   Domains
+	orders    []*Order
+	challenge map[uuid.UUID]*Challenge
+	certs     []*CertRow
+	sealed    map[uuid.UUID][]byte
+	revs      map[uuid.UUID]*Revocation
+	alerts    map[string]map[string]string
+	caaSeen   map[certcheck.Kind]*time.Time
+	now       func() time.Time
+	// failFinish makes FinishOrder return the error, to test a lost race.
+	failFinish error
+}
+
+func newMemStore(now func() time.Time) *memStore {
+	s := &memStore{
+		accounts: map[CA]*Account{}, challenge: map[uuid.UUID]*Challenge{}, sealed: map[uuid.UUID][]byte{},
+		revs: map[uuid.UUID]*Revocation{}, alerts: map[string]map[string]string{}, caaSeen: map[certcheck.Kind]*time.Time{}, now: now,
+	}
+	for _, ca := range AllCAs() {
+		s.accounts[ca] = &Account{CA: ca, State: AccountNew}
+	}
+	s.settings = Settings{CA: LetsEncrypt}
+	return s
+}
+
+func (s *memStore) Settings(context.Context) (Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := s.settings
+	st.CAAPanelSeen, st.CAAAdminSeen = s.caaSeen[certcheck.Panel], s.caaSeen[certcheck.Admin]
+	return st, nil
+}
+
+func (s *memStore) SetCAASeen(_ context.Context, k certcheck.Kind, at *time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.caaSeen[k] = at
+	return nil
+}
+
+func (s *memStore) ListAccounts(context.Context) ([]Account, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Account
+	for _, ca := range AllCAs() {
+		out = append(out, *s.accounts[ca])
+	}
+	return out, nil
+}
+
+func (s *memStore) SaveAccount(_ context.Context, a Account) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.accounts[a.CA]; !ok {
+		return errors.New("no such account row")
+	}
+	c := a
+	s.accounts[a.CA] = &c
+	return nil
+}
+
+func (s *memStore) ResetStuck(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, o := range s.orders {
+		if o.State == OrderPresenting || o.State == OrderValidating {
+			o.State = OrderQueued
+		}
+	}
+	return nil
+}
+
+func (s *memStore) NextOrder(_ context.Context, now time.Time) (Order, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best *Order
+	for _, o := range s.orders {
+		ok := o.State == OrderQueued || (o.State == OrderWaitingNode && !o.NextTryAt.After(now))
+		if ok && (best == nil || o.CreatedAt.Before(best.CreatedAt)) {
+			best = o
+		}
+	}
+	if best == nil {
+		return Order{}, false, nil
+	}
+	return *best, true, nil
+}
+
+func (s *memStore) RecentOrders(_ context.Context, since time.Time) ([]Order, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Order
+	for _, o := range s.orders {
+		if !o.CreatedAt.Before(since) {
+			out = append(out, *o)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (s *memStore) CreateOrder(_ context.Context, n NewOrder) (uuid.UUID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, o := range s.orders {
+		// The partial unique index: one open row per (kind, names, purpose = 'test').
+		if o.State.Open() && o.Kind == n.Kind && sameNames(o.Names, n.Names) && (o.Purpose == PurposeTest) == (n.Purpose == PurposeTest) {
+			return uuid.Nil, ErrOrderOpen
+		}
+	}
+	id := uuid.Must(uuid.NewV7())
+	s.orders = append(s.orders, &Order{ID: id, Kind: n.Kind, Purpose: n.Purpose, Names: n.Names, State: OrderQueued, RequestedBy: n.RequestedBy, CreatedAt: s.now(), NextTryAt: s.now()})
+	return id, nil
+}
+
+func (s *memStore) order(id uuid.UUID) *Order {
+	for _, o := range s.orders {
+		if o.ID == id {
+			return o
+		}
+	}
+	return nil
+}
+
+func (s *memStore) UpdateOrder(_ context.Context, id uuid.UUID, u OrderUpdate) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	o := s.order(id)
+	if o == nil {
+		return errors.New("no such order")
+	}
+	if u.State != nil {
+		o.State = *u.State
+	}
+	if u.CA != nil {
+		o.CA = *u.CA
+	}
+	if u.ErrorCode != nil {
+		o.ErrorCode = *u.ErrorCode
+	}
+	if u.ErrorDetail != nil {
+		o.ErrorDetail = *u.ErrorDetail
+	}
+	if u.MissingNodes != nil {
+		o.MissingNodes = *u.MissingNodes
+	}
+	if u.NextTryAt != nil {
+		o.NextTryAt = *u.NextTryAt
+	}
+	if u.Finished != nil {
+		t := *u.Finished
+		o.FinishedAt = &t
+	}
+	return nil
+}
+
+func (s *memStore) activeIssued(kind certcheck.Kind) int {
+	n := 0
+	for _, c := range s.certs {
+		if c.Kind == kind && c.Source == SourceIssued && c.State == "active" {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *memStore) ActiveIssuedCount(_ context.Context, kind certcheck.Kind) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeIssued(kind), nil
+}
+
+func (s *memStore) FinishOrder(_ context.Context, orderID uuid.UUID, c NewCert) (uuid.UUID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failFinish != nil {
+		return uuid.Nil, s.failFinish
+	}
+	o := s.order(orderID)
+	if o == nil || !o.State.Open() {
+		return uuid.Nil, errors.New("the order is not open")
+	}
+	used := map[int]bool{}
+	for _, r := range s.certs {
+		if r.Kind == c.Kind && r.Source == SourceIssued && r.State == "active" {
+			used[r.IssueSlot] = true
+		}
+	}
+	slot := 0
+	for n := 1; n <= MaxActiveIssued; n++ {
+		if !used[n] {
+			slot = n
+			break
+		}
+	}
+	if slot == 0 {
+		return uuid.Nil, ErrSlotsFull
+	}
+	id := uuid.Must(uuid.NewV7())
+	s.certs = append(s.certs, &CertRow{ID: id, Kind: c.Kind, Source: SourceIssued, State: "active", ChainPEM: c.ChainPEM, ACMECA: c.CA, IssueSlot: slot, CreatedAt: s.now()})
+	s.sealed[id] = c.SealedKey
+	fin := s.now()
+	o.State, o.CertID, o.FinishedAt = OrderDone, &id, &fin
+	return id, nil
+}
+
+func (s *memStore) AddChallenge(_ context.Context, c NewChallenge) (uuid.UUID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := uuid.Must(uuid.NewV7())
+	s.challenge[id] = &Challenge{ID: id, OrderID: c.OrderID, FQDN: c.FQDN, Value: c.Value, CreatedAt: s.now(), ExpiresAt: c.ExpiresAt}
+	return id, nil
+}
+
+func (s *memStore) Challenge(_ context.Context, id uuid.UUID) (Challenge, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.challenge[id]
+	if !ok {
+		return Challenge{}, errors.New("no such challenge")
+	}
+	return *c, nil
+}
+
+func (s *memStore) NodesNotSeen(_ context.Context, id uuid.UUID) ([]uuid.UUID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]uuid.UUID(nil), s.challenge[id].Needed...), nil
+}
+
+// ready plays the hub: it marks every challenge of the order ready.
+func (s *memStore) ready(orderID uuid.UUID) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t := s.now()
+	for _, c := range s.challenge {
+		if c.OrderID == orderID && c.ReadyAt == nil {
+			c.ReadyAt = &t
+		}
+	}
+}
+
+func (s *memStore) Domains(context.Context) (Domains, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.domains, nil
+}
+
+func (s *memStore) CertRows(context.Context) ([]CertRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []CertRow
+	for _, c := range s.certs {
+		out = append(out, *c)
+	}
+	return out, nil
+}
+
+func (s *memStore) SetCertState(_ context.Context, id uuid.UUID, state string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.certs {
+		if c.ID == id {
+			c.State = state
+			return nil
+		}
+	}
+	return errors.New("no such certificate")
+}
+
+func (s *memStore) SetARIStart(_ context.Context, id uuid.UUID, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.certs {
+		if c.ID == id {
+			c.ARIStart = &at
+		}
+	}
+	return nil
+}
+
+func (s *memStore) Revocations(_ context.Context, doneSince time.Time) ([]Revocation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Revocation
+	for _, r := range s.revs {
+		if r.DoneAt == nil || r.DoneAt.After(doneSince) {
+			out = append(out, *r)
+		}
+	}
+	return out, nil
+}
+
+func (s *memStore) UpdateRevocation(_ context.Context, r Revocation) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := r
+	s.revs[r.CertID] = &c
+	return nil
+}
+
+func (s *memStore) Raise(_ context.Context, _, kind, key string, params map[string]string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.alerts[kind+"/"+key] = params
+	return nil
+}
+
+func (s *memStore) Close(_ context.Context, kind, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.alerts, kind+"/"+key)
+	return nil
+}
+
+func (s *memStore) hasAlert(kind, key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.alerts[kind+"/"+key]
+	return ok
+}
+
+func (s *memStore) orderBy(purpose Purpose) *Order {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := len(s.orders) - 1; i >= 0; i-- {
+		if s.orders[i].Purpose == purpose {
+			c := *s.orders[i]
+			return &c
+		}
+	}
+	return nil
+}
+
+var _ Store = (*memStore)(nil)

@@ -1,0 +1,311 @@
+package acme
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
+)
+
+// orderTimeout bounds one order from the first call to the last. The waits inside it are Present's 120 s for the nodes and
+// the CA's own validation time; the client's 2 minutes bound each call.
+const orderTimeout = 20 * time.Minute
+
+// processOrder takes the next order and runs it (5.3). One order at a time: the lease holds one worker, and Tick calls this
+// once.
+func (i *Issuer) processOrder(ctx context.Context, st Settings) error {
+	now := i.now()
+	o, ok, err := i.cfg.Store.NextOrder(ctx, now)
+	if err != nil || !ok {
+		return err
+	}
+	accounts, err := i.cfg.Store.ListAccounts(ctx)
+	if err != nil {
+		return err
+	}
+	d, err := i.cfg.Store.Domains(ctx)
+	if err != nil {
+		return err
+	}
+	test := o.Purpose == PurposeTest
+	ca := st.CA
+	if test {
+		ca = LetsEncryptStaging // ZeroSSL has no staging, so a test never depends on the chosen CA (5.2)
+	}
+	if test {
+		if !accountReady(accounts, ca) {
+			return i.fail(ctx, o, CodeNotReady, "")
+		}
+	} else if !gateOpen(st, accounts, ca) {
+		return nil // behind a closed gate nothing is a failure: the order waits (5.4)
+	}
+	if !i.namesWanted(o, d, st) {
+		return i.fail(ctx, o, CodeNamesUnwanted, "")
+	}
+	if !test {
+		n, err := i.cfg.Store.ActiveIssuedCount(ctx, o.Kind)
+		if err != nil {
+			return err
+		}
+		if n >= MaxActiveIssued {
+			return i.fail(ctx, o, CodeSlotsFull, "") // seen before the CA is asked
+		}
+	}
+	if o.Kind != certcheck.Wildcard {
+		switch i.lookupCAA(ctx, d.Host(o.Kind), accounts) {
+		case caaNoAnswer:
+			return nil // holds the order (5.6)
+		case caaMissing:
+			return i.fail(ctx, o, CodeCAAMissing, "")
+		}
+	}
+	acct, _ := accountOf(accounts, ca)
+	return i.run(ctx, o, acct, st, d)
+}
+
+func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d Domains) error {
+	empty := Code("")
+	detail := ""
+	presenting := OrderPresenting
+	if err := i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{State: &presenting, CA: &acct.CA, ErrorCode: &empty, ErrorDetail: &detail}); err != nil {
+		return err
+	}
+	acctKey, err := i.openAccountKey(acct)
+	if err != nil {
+		// An account whose key does not open is lost (5.2). The order goes back to the queue behind the closed gate.
+		queued := OrderQueued
+		return errors.Join(i.markLost(ctx, acct), i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{State: &queued}))
+	}
+	// The key of the certificate lives in this function and nowhere else until it is sealed (5.1).
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+	rl := newRelay(i.cfg.Store, o, i.now, i.cfg.Poll)
+	rl.onReady = func(ctx context.Context) {
+		validating := OrderValidating
+		_ = i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{State: &validating})
+	}
+	sess, err := i.cfg.Connector.Session(ctx, acct.CA, acctKey, acct.KidURL, rl)
+	if err != nil {
+		return i.orderFailed(ctx, o, acct, err)
+	}
+	octx, cancel := context.WithTimeout(ctx, orderTimeout)
+	defer cancel()
+	chain, err := sess.Obtain(octx, ObtainRequest{
+		Names:       o.Names,
+		Key:         key,
+		Profile:     profileOf(acct.CA),
+		ReplacesPEM: i.replacesOf(ctx, o, acct.CA),
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err() // a shutdown: the order is queued again at the next start
+		}
+		return i.orderFailed(ctx, o, acct, err)
+	}
+	return i.finish(ctx, o, acct, st, d, key, chain)
+}
+
+// replacesOf is the chain of the active issued row of the same CA and names that this order renews, for ARI's `replaces`
+// (5.3 step 1). Empty for none, and always for a test.
+func (i *Issuer) replacesOf(ctx context.Context, o Order, ca CA) string {
+	if o.Purpose != PurposeRenew {
+		return ""
+	}
+	rows, err := i.cfg.Store.CertRows(ctx)
+	if err != nil {
+		return ""
+	}
+	var best CertRow
+	var bestEnd time.Time
+	for _, r := range rows {
+		if r.State != "active" || r.Source != SourceIssued || r.Kind != o.Kind || r.ACMECA != ca {
+			continue
+		}
+		ch, err := certcheck.ParseChain([]byte(r.ChainPEM))
+		if err != nil || !sameNames(leafNames(ch[0]), o.Names) {
+			continue
+		}
+		if ch[0].NotAfter.After(bestEnd) {
+			best, bestEnd = r, ch[0].NotAfter
+		}
+	}
+	return best.ChainPEM
+}
+
+// orderFailed ends an order for the CA's answer (5.3 errors). The waiting_node outcome is the one that is not a failure.
+func (i *Issuer) orderFailed(ctx context.Context, o Order, acct Account, err error) error {
+	var nn *NodesNotReadyError
+	if errors.As(err, &nn) {
+		code := CodeNodesNotReady
+		if o.Purpose == PurposeTest {
+			return i.failWith(ctx, o, code, "", nn.Missing)
+		}
+		st, next := OrderWaitingNode, i.now().Add(WaitingRetry)
+		if err := i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{State: &st, ErrorCode: &code, MissingNodes: &nn.Missing, NextTryAt: &next}); err != nil {
+			return err
+		}
+		d, derr := i.cfg.Store.Domains(ctx)
+		if derr != nil {
+			return derr
+		}
+		return i.cfg.Store.Raise(ctx, "warning", AlertWaitingNode, alertKey(o.Kind, zoneOf(o), d), map[string]string{"key": alertKey(o.Kind, zoneOf(o), d), "code": string(code)})
+	}
+	if errors.Is(err, errUnwantedName) {
+		return i.fail(ctx, o, CodeNamesUnwanted, "")
+	}
+	var ce *CAError
+	if errors.As(err, &ce) {
+		switch ce.Kind {
+		case FailTermsNeeded:
+			// The terms moved: read them again and wait for a new acceptance (5.3).
+			if info, derr := i.cfg.Connector.Directory(ctx, acct.CA); derr == nil && info.TermsURL != "" {
+				acct.TermsURL, acct.AcceptedTermsURL, acct.State = info.TermsURL, "", AccountTerms
+				if serr := i.cfg.Store.SaveAccount(ctx, acct); serr != nil {
+					return serr
+				}
+			}
+		case FailAccountMismatch:
+			if lerr := i.markLost(ctx, acct); lerr != nil {
+				return lerr
+			}
+		}
+	}
+	return i.fail(ctx, o, codeOf(err), detailOf(err))
+}
+
+func (i *Issuer) fail(ctx context.Context, o Order, code Code, detail string) error {
+	return i.failWith(ctx, o, code, detail, nil)
+}
+
+func (i *Issuer) failWith(ctx context.Context, o Order, code Code, detail string, missing []uuid.UUID) error {
+	st, fin := OrderFailed, i.now()
+	u := OrderUpdate{State: &st, ErrorCode: &code, ErrorDetail: &detail, Finished: &fin}
+	if missing != nil {
+		u.MissingNodes = &missing
+	}
+	return i.cfg.Store.UpdateOrder(ctx, o.ID, u)
+}
+
+// finish is 5.3 step 8: the result passes certcheck and its names equal the order's, then the key is sealed and the row is
+// inserted with the order's end in one transaction. A test order stops before the insert and throws its key away.
+func (i *Issuer) finish(ctx context.Context, o Order, acct Account, st Settings, d Domains, key *ecdsa.PrivateKey, chain string) error {
+	now := i.now()
+	test := o.Purpose == PurposeTest
+	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		return err
+	}
+	opts := certcheck.Options{KeyPublic: pubDER, Roots: i.cfg.Roots}
+	if test {
+		// Staging's root is not a public one. A test checks the shape, the names and the key against the chain's own top,
+		// which is everything "skips the root check" leaves of Check (5.3 step 8).
+		certs, perr := certcheck.ParseChain([]byte(chain))
+		if perr != nil {
+			return i.fail(ctx, o, CodeResultInvalid, "")
+		}
+		pool := x509.NewCertPool()
+		pool.AddCert(certs[len(certs)-1])
+		opts.Roots = pool
+	}
+	res, err := certcheck.Check([]byte(chain), o.Kind, scopeOf(o, d), now, opts)
+	if err != nil || !sameNames(res.Names, o.Names) {
+		return i.fail(ctx, o, CodeResultInvalid, "")
+	}
+	if test {
+		fin, stDone := now, OrderDone
+		return i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{State: &stDone, Finished: &fin})
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return err
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+	clear(der)
+	pub, purpose := i.cfg.WildcardIntake, intakeseal.Wildcard
+	if o.Kind != certcheck.Wildcard {
+		pub, purpose = i.cfg.WebIntake, intakeseal.Web
+	}
+	sealed, err := intakeseal.Seal(pub, purpose, keyPEM)
+	clear(keyPEM)
+	if err != nil {
+		return err
+	}
+	id, err := i.cfg.Store.FinishOrder(ctx, o.ID, NewCert{
+		Kind: o.Kind, ChainPEM: res.ChainPEM, SealedKey: sealed, Names: res.Names,
+		NotBefore: res.NotBefore, NotAfter: res.NotAfter, CA: acct.CA,
+	})
+	if errors.Is(err, ErrSlotsFull) {
+		return i.fail(ctx, o, CodeSlotsFull, "")
+	}
+	if err != nil {
+		return err
+	}
+	_ = id
+	k := alertKey(o.Kind, zoneOf(o), d)
+	return i.cfg.Store.Close(ctx, AlertWaitingNode, k)
+}
+
+// scopeOf is what Check judges an order's result against: the one zone, or the one host.
+func scopeOf(o Order, d Domains) certcheck.Scope {
+	if o.Kind == certcheck.Wildcard {
+		return certcheck.Scope{Zones: []string{zoneOf(o)}}
+	}
+	return certcheck.Scope{Host: d.Host(o.Kind)}
+}
+
+// zoneOf is the zone of a wildcard order: its first name, the bare zone (ZoneNames puts it first).
+func zoneOf(o Order) string {
+	if o.Kind != certcheck.Wildcard || len(o.Names) == 0 {
+		return ""
+	}
+	return strings.ToLower(o.Names[0])
+}
+
+// namesWanted is the rule of 5.1: an order's names are the three of a live zone (not the placeholder), or the one host of an
+// automatic panel or admin certificate whose switch is on. Anything else, such as a zone that has ended or a host whose switch
+// is off, is names_unwanted.
+func (i *Issuer) namesWanted(o Order, d Domains, st Settings) bool {
+	switch o.Kind {
+	case certcheck.Wildcard:
+		for _, z := range d.LiveZones {
+			if sameNames(o.Names, certcheck.ZoneNames(z)) {
+				return true
+			}
+		}
+		return false
+	case certcheck.Panel:
+		return st.AutoPanel && d.PanelHost != "" && sameNames(o.Names, []string{d.PanelHost})
+	case certcheck.Admin:
+		return st.AutoAdmin && d.AdminHost != "" && sameNames(o.Names, []string{d.AdminHost})
+	}
+	return false
+}
+
+// sameNames compares two name sets without case or order.
+func sameNames(a, b []string) bool {
+	norm := func(in []string) []string {
+		out := make([]string, len(in))
+		for i, n := range in {
+			out[i] = strings.ToLower(n)
+		}
+		sort.Strings(out)
+		return slices.Compact(out)
+	}
+	return slices.Equal(norm(a), norm(b))
+}
+
+func leafNames(c *x509.Certificate) []string { return c.DNSNames }
