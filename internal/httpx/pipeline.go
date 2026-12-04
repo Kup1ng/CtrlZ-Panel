@@ -574,19 +574,26 @@ func (a *API) perOp(next http.Handler) http.Handler {
 					return
 				}
 			}
-			// The proof of an ask-every-time route (p1-auth 3.5a), after the gate and the charge above, before the handler. The gate has
-			// already judged the session one class below the route's own, so what this step adds is the token made for exactly this
-			// request: spent in one UPDATE of the session's own row. A changePassword spends in its handler (session-setup: the handler
-			// knows who may skip the proof and must spend after its strength check), so it is left alone here.
+			// The proof of an ask-every-time route (p1-auth 3.5a). The gate has already judged the session one class below the route's
+			// own, so what is added is the token made for exactly this request: spent in one UPDATE of the session's own row. A
+			// changePassword spends in its handler (session-setup: the handler knows who may skip the proof and must spend after its
+			// strength check), so it is left alone here.
+			//
+			// A request with no token is refused now, for nothing. The spend itself is the last step before the handler (serveResolved
+			// calls it), after the second class, the day budgets and the admission turn, so a request the pipeline itself turns away
+			// (429, 503 server_busy) has not used its token and its proof (a password and a code) does not have to be made again.
+			in := heavyIn{cookie: cookie, lookupKey: lookupKey}
 			if op.StepUp && op.Auth != apispec.SessionSetup {
-				if !a.spendStepUp(w, r, op, res) {
+				if stepUpCredential(r) == "" {
+					a.refuse(w, r, New(http.StatusForbidden, CodeStepUpRequired))
 					return
 				}
+				in.spend = func(w http.ResponseWriter, r *http.Request, res Resolved) bool { return a.spendStepUp(w, r, op, res) }
 			}
-			base := ctx
+			in.base = ctx
 			ctx = res.Ctx
 			r = r.WithContext(ctx)
-			a.serveResolved(w, r, next, op, res, isHeavy, heavyIn{cookie: cookie, lookupKey: lookupKey, base: base})
+			a.serveResolved(w, r, next, op, res, isHeavy, in)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -746,9 +753,16 @@ func (a *API) serveResolved(w http.ResponseWriter, r *http.Request, next http.Ha
 		}
 		func() {
 			defer turn()
+			// The spend comes last, inside the turn, and a refusal goes through aw like a handler's own answer.
+			if in.spend != nil && !in.spend(aw, r, res) {
+				return
+			}
 			next.ServeHTTP(aw, r)
 		}()
 		aw.finish(a, r, setWrite)
+		return
+	}
+	if in.spend != nil && !in.spend(w, r, res) {
 		return
 	}
 	next.ServeHTTP(w, r)
@@ -916,6 +930,10 @@ type heavyIn struct {
 	// base is the context of the request before the principal of the first resolve was put on it: the work resolves again
 	// from it, so the principal it ends with is the fresh one and no stale one is under it.
 	base context.Context
+	// spend, when set, is the step-up spend of an ask-every-time route (p1-auth 3.5a). It is the last step before the handler, after every
+	// refusal the pipeline can still make (the second class, the day budgets, the place, the queue, a cut body), so a request the pipeline turns
+	// away has not used its token (AU2-r2-1). It takes the principal the caller ends with: the heavy path resolves again.
+	spend func(w http.ResponseWriter, r *http.Request, res Resolved) bool
 }
 
 // weightOf is the weight of the work of a heavy operation, the most live memory its worst legal and its worst hostile
@@ -1123,6 +1141,9 @@ func (a *API) work(w http.ResponseWriter, r *http.Request, next http.Handler, op
 	if raw != nil {
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		r.ContentLength = size
+	}
+	if in.spend != nil && !in.spend(sw, r, res) {
+		return finish()
 	}
 	next.ServeHTTP(sw, r)
 	if wctx.Err() != nil && sw.status == 0 {

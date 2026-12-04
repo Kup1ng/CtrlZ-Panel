@@ -45,5 +45,10 @@ func (s *Server) stepUpTarget(f *gen.StepUpTarget) (target string, opID audit.St
 	if !ok {
 		return "", "", errValidation("for", "invalid")
 	}
-	return string(f.Method) + " " + f.Path, audit.StepUpFor(op.ID), nil
+	// A marked operation of the document is a member of the closed list (TestStepUpForListsTheMarkedOperations); a miss is our fault, not the client's.
+	id, ok := audit.ParseStepUpFor(op.ID)
+	if !ok {
+		return "", "", errors.New("step-up operation is not a member of audit.StepUpFor")
+	}
+	return string(f.Method) + " " + f.Path, id, nil
 }

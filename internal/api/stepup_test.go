@@ -438,6 +438,11 @@ func TestAWeakPasswordKeepsTheProof(t *testing.T) {
 	tok := c.mustStepUp("POST", "/account/password", map[string]any{"password": pwA})
 	c.withToken("POST", "/account/password", tok, map[string]any{"new_password": "short"}).want(422, "password_weak")
 	c.withToken("POST", "/account/password", tok, map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(204, "")
+	// The rotation of the change is what spends the token (it clears the slot in the statement that moves token_hash); a slot left behind
+	// would be a second change on the same proof.
+	if f.count(`SELECT count(*) FROM ctrlz.sessions WHERE tenant_id = $1 AND step_up_hash IS NOT NULL`, A.Tenant) != 0 {
+		t.Error("a password change left the step-up token in the slot")
+	}
 	c.withToken("POST", "/account/password", tok, map[string]any{"new_password": "Cobalt-meadow-Falcon-4418"}).want(403, "step_up_required")
 }
 
@@ -527,4 +532,34 @@ func TestMeCarriesTheEndOfTheWindow(t *testing.T) {
 	if got := sms.me().Security.ReauthUntil; got != "" {
 		t.Fatalf("an SMS login of a password account shows a window: %s", got)
 	}
+}
+
+// TestARequestThePipelineTurnsAwayKeepsItsToken (AU2-r2-1): the spend is the last step before the handler, so a refusal of the pipeline
+// itself (here the day budget of token-create, the x-ctrlz-rate-also class of createApiToken) leaves the token in the slot. Spent before
+// it, the client would have to make the proof again, and for an account with TOTP that is a new code.
+func TestARequestThePipelineTurnsAwayKeepsItsToken(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A := f.env.A
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_api_tokens = 1000 WHERE tenant_id = $1`, A.Tenant)
+	c := f.client()
+	c.mustLogin(A.Phone, pwA)
+	for i := 0; i < 40; i++ {
+		f.ck.add(10 * time.Second) // sensitive is 10 a minute for a session
+		resp := c.post("/api-tokens", map[string]any{"name": fmt.Sprintf("loop %d", i), "kind": "read"})
+		switch resp.Code {
+		case 201:
+			var out tokenCreated
+			resp.json(&out)
+			c.do("DELETE", "/api-tokens/"+out.Token.ID, nil).want(204, "")
+		case 429:
+			// The client made a token for this request (autoStepUp) and the budget refused the request: the token is still there.
+			if f.count(`SELECT count(*) FROM ctrlz.sessions WHERE tenant_id = $1 AND step_up_hash IS NOT NULL`, A.Tenant) != 1 {
+				t.Fatal("a create refused by the token-create budget used up its step-up token")
+			}
+			return
+		default:
+			t.Fatalf("create %d: %d %s", i, resp.Code, resp.Body)
+		}
+	}
+	t.Fatal("a create-then-delete loop of 40 was never stopped by token-create")
 }

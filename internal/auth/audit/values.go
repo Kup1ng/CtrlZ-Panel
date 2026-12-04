@@ -46,15 +46,24 @@ func StepUpForIDs() []StepUpFor {
 		StepUpUploadCertificate, StepUpRevealXrayConfig}
 }
 
-// Valid reports membership. The empty value is a member: a call that opened a window names no request (the field is then left out).
+// StepUpNone is the empty member: a call that opened a window names no request (the field is then left out of the row).
+const StepUpNone StepUpFor = ""
+
+// ParseStepUpFor is the one way a text becomes a StepUpFor; ok is false for anything that is not a member. The empty text is the
+// member StepUpNone, so a caller that has no `for` gets it without a branch.
+func ParseStepUpFor(s string) (StepUpFor, bool) {
+	f := StepUpFor(s)
+	return f, f.Valid()
+}
+
+// Valid reports membership. It is a switch on the receiver, not a loop over StepUpForIDs, so that the closed-valid lint can see the
+// list; TestStepUpForListsTheMarkedOperations checks that every id of StepUpForIDs is a member.
 func (f StepUpFor) Valid() bool {
-	if f == "" {
+	switch f {
+	case StepUpNone, StepUpChangePassword, StepUpTotpDisable, StepUpRegenerateRecoveryCodes, StepUpPasskeyFinish, StepUpDeletePasskey,
+		StepUpCreateAPIToken, StepUpReissueOneTimePassword, StepUpPutWebauthn, StepUpApproveNode, StepUpRevokeNode, StepUpPutDomainSettings,
+		StepUpUploadCertificate, StepUpRevealXrayConfig:
 		return true
-	}
-	for _, m := range StepUpForIDs() {
-		if f == m {
-			return true
-		}
 	}
 	return false
 }

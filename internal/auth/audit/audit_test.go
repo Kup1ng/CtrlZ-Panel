@@ -501,3 +501,21 @@ func TestNoHostCanSpellANumber(t *testing.T) {
 		t.Fatalf("only %d names were accepted; the sample does not reach the grammar", accepted)
 	}
 }
+
+// TestParseStepUpFor: the one way a text becomes the operation id of a step-up row. Every listed id is a member, the empty text is the
+// member of a call that made no token, and anything else is refused (red-3, red-4 of the AU2 run).
+func TestParseStepUpFor(t *testing.T) {
+	for _, id := range audit.StepUpForIDs() {
+		if got, ok := audit.ParseStepUpFor(string(id)); !ok || got != id {
+			t.Errorf("%q: got %q, %v", id, got, ok)
+		}
+	}
+	if got, ok := audit.ParseStepUpFor(""); !ok || got != audit.StepUpNone {
+		t.Errorf("empty: got %q, %v", got, ok)
+	}
+	for _, bad := range []string{"deleteEverything", "ChangePassword", " changePassword", "changePassword\n"} {
+		if _, ok := audit.ParseStepUpFor(bad); ok {
+			t.Errorf("%q is a member", bad)
+		}
+	}
+}

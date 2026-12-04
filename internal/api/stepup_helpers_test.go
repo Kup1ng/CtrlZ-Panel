@@ -43,7 +43,10 @@ func (c *client) autoStepUp(method, path string) string {
 		return err
 	})
 	if err != nil {
-		c.f.t.Fatalf("the test client could not make a step-up token: %v", err)
+		// Errorf and not Fatalf: a request made from a goroutine (a race test) reaches here, and FailNow off the test goroutine ends the
+		// goroutine without a word and leaves the test waiting for it until the package times out.
+		c.f.t.Errorf("the test client could not make a step-up token: %v", err)
+		return ""
 	}
 	return tok
 }

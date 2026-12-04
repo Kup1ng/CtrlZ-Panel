@@ -392,11 +392,16 @@ func (s *Server) reauthPasskeyFinish(ctx context.Context, p session.Principal, t
 			return err
 		}
 		if pl.For != "" {
+			// The id was written by our own begin from the document; a text off the list means a corrupt ticket and no token is made.
+			forID, ok := audit.ParseStepUpFor(pl.ForID)
+			if !ok {
+				return errors.New("api: passkey reauth ticket carries an unknown step-up operation")
+			}
 			out.token, out.until, err = s.stepUp(tx, p, pl.For)
 			if err != nil {
 				return err
 			}
-			return audit.Tenant(tx, p.UserID, ip, audit.ReauthOK{Method: audit.MethodPasskey, For: audit.StepUpFor(pl.ForID)})
+			return audit.Tenant(tx, p.UserID, ip, audit.ReauthOK{Method: audit.MethodPasskey, For: forID})
 		}
 		applied, err := s.d.Sessions.Apply(tx, session.EventReauth, session.Actor{User: p.UserID, Session: p.SessionID})
 		if err != nil {
@@ -554,13 +559,19 @@ func (s *Server) ChangePassword(ctx context.Context, req gen.ChangePasswordReque
 		}
 		// The token is spent here and not by the pipeline (session-setup): after the strength check and the hash above, so a weak
 		// password keeps it, and inside this transaction, so any refusal below (and a rollback) gives it back.
+		//
+		// It is spent by the rotation below, not by an UPDATE of its own: the rotation clears the slot in the statement that moves
+		// token_hash. A write of the session row here would come before Apply asks for the tickets, and tickets rank below sessions
+		// (internal/lockrank), so the store refuses it as a lock order violation (it answered 500 on every change). The read is made
+		// under the user's row lock, taken first above, so two changes of one account meet one after the other: the second finds the slot
+		// already cleared by the first's commit, and a token serves one change.
 		proved := false
 		if hasToken {
-			spent, err := s.d.Sessions.SpendStepUp(tx, p.SessionID, stepUp, "POST /account/password")
+			live, err := s.d.Sessions.PeekStepUp(tx, p.SessionID, stepUp, "POST /account/password")
 			if err != nil {
 				return err
 			}
-			if !spent {
+			if !live {
 				return errStepUpRequired()
 			}
 			proved = true

@@ -162,13 +162,20 @@ func TestCreateTokenResolvedBeforeACredentialChangeOfTheSameSessionMintsNothing(
 	// new token (same id, revoked_at still NULL), and the user's API tokens are revoked. Only the acting session (the newest one,
 	// the one r.a holds) is rotated: the seed gives the user a session of its own, and a hash is unique, so rotating every session
 	// of the user to one value is refused by sessions_token_hash_key.
+	// The proof is made before the hold: the test client would make it when the request is built, inside the goroutine, and its write of the
+	// session row would wait behind the hold and then find the cookie gone. The request then parks at the pipeline's spend of the token (the
+	// same row), which is as far as the race goes before the handler; the hold does not clear the slot, so the spend passes after the release and
+	// the handler's own check of the cookie is what answers 401.
+	tok := r.a.autoStepUp("POST", "/api-tokens")
 	release := f.holdUpdate(`WITH rot AS (UPDATE ctrlz.sessions SET token_hash = '\x0102030405'::bytea
 			WHERE tenant_id = $1::uuid AND id = (SELECT id FROM ctrlz.sessions WHERE user_id = $2::uuid ORDER BY created_at DESC, id DESC LIMIT 1) RETURNING 1),
 		rev AS (UPDATE ctrlz.api_tokens SET revoked_at = now() WHERE tenant_id = $1::uuid AND user_id = $2::uuid AND revoked_at IS NULL RETURNING 1)
 		UPDATE ctrlz.users SET password_changed_at = now() WHERE tenant_id = $1::uuid AND id = $2::uuid`, A.Tenant, A.User)
 	done := make(chan *resp, 1)
-	go func() { done <- r.a.post("/api-tokens", map[string]any{"name": "raced", "kind": "write"}) }()
-	f.waitBlocked() // the create is parked on the user's row, holding the cookie it was resolved with
+	go func() {
+		done <- r.a.withToken("POST", "/api-tokens", tok, map[string]any{"name": "raced", "kind": "write"})
+	}()
+	f.waitBlocked() // the create is parked on the session row, holding the cookie it was resolved with
 	release()
 	(<-done).want(401, "session_expired")
 	if after := f.count(`SELECT count(*) FROM ctrlz.api_tokens WHERE tenant_id = $1`, A.Tenant); after != before {
