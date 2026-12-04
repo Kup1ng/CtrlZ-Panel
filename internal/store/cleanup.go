@@ -13,8 +13,9 @@ import (
 // them, the coverage of the hub's activity stream, and the rows it may remove. Every removal repeats its whole predicate in the
 // statement that deletes, so a row the tenant edited or a device that was seen after the read is left alone.
 
-// CleanupDays are the values a cleanup setting may hold, the CHECK of migration 0108.
-var CleanupDays = [...]int{30, 60, 90, 180, 365}
+// CleanupDayValues are the values a cleanup setting may hold, the CHECK of migration 0108. A function and not a package variable,
+// so that nothing can change the list a route validates against.
+func CleanupDayValues() []int { return []int{30, 60, 90, 180, 365} }
 
 // CleanupSettings is the pair of settings of an account. A nil value is off, the default.
 type CleanupSettings struct {
@@ -65,8 +66,9 @@ type CleanupTenant struct {
 	IPDays     *int
 }
 
-// The tenants the job visits are the active ones that turned a setting on. An account that is suspended, held or being deleted
-// is left as it is: a hold is the admin's, and a deleting account is about to lose every row.
+// The tenants the job visits are the active ones that turned a setting on. An account that is suspended or being deleted is left
+// as it is: a deleting account is about to lose every row. A hold (admin_hold, which the worker cannot read) does not stop the
+// job, because spec 7.5 does not say it should.
 const qCleanupTenants = `SELECT id, client_cleanup_days, ip_cleanup_days FROM ctrlz.tenants
 WHERE id > $1::uuid AND status = 'active' AND (client_cleanup_days IS NOT NULL OR ip_cleanup_days IS NOT NULL)
 ORDER BY id LIMIT $2`
@@ -181,21 +183,22 @@ type CleanupAddress struct {
 // session stores an address), nor one that overlaps the prefix of an active or grace claim of the tenant (the stricter of "covers"
 // and "is covered", so a /32 inside a claimed /24 stays too), nor a ddns row whose host still answers with it. The caller holds the
 // Endpoint's row, which every writer of the Endpoint's authorized rows takes first, so what the statement reads cannot move under it.
+// The 90 days are measured on the database clock, the one tenant_audit_log.at is stamped from (rule clock-source), not from a Go time.
 const qCleanupAddresses = `SELECT a.id, COALESCE(a.last_seen_at, a.created_at) FROM ctrlz.authorized_ips a
-WHERE a.tenant_id = $1 AND a.endpoint_id = $2 AND a.id > $5::uuid
+WHERE a.tenant_id = $1 AND a.endpoint_id = $2 AND a.id > $4::uuid
   AND (a.source IN ('secure_dns', 'ddns') OR (a.source = 'manual' AND a.cleanup_opt_in))
   AND COALESCE(a.last_seen_at, a.created_at) < $3::timestamptz
-  AND NOT EXISTS (SELECT 1 FROM ctrlz.tenant_audit_log l WHERE l.tenant_id = $1 AND l.at >= $4::timestamptz AND l.ip IS NOT NULL AND a.cidr >>= l.ip)
+  AND NOT EXISTS (SELECT 1 FROM ctrlz.tenant_audit_log l WHERE l.tenant_id = $1 AND l.at >= now() - interval '90 days' AND l.ip IS NOT NULL AND a.cidr >>= l.ip)
   AND NOT EXISTS (SELECT 1 FROM ctrlz.ip_claims c WHERE c.tenant_id = $1 AND c.state IN ('active', 'grace') AND a.cidr && c.cidr)
   AND NOT (a.source = 'ddns' AND EXISTS (SELECT 1 FROM ctrlz.endpoint_ddns_hosts h
     WHERE h.tenant_id = $1 AND h.endpoint_id = $2 AND h.id = a.ddns_host_id AND a.cidr::inet = ANY (h.last_ips)))
-ORDER BY a.id LIMIT $6`
+ORDER BY a.id LIMIT $5`
 
 // CleanupAddresses reads, in id order, up to limit addresses of the Endpoint that the cleanup may remove: seen last before the
-// point, with an id above after (the nil id starts at the first), and not named by an audit row at or after auditSince. The caller
+// point, with an id above after (the nil id starts at the first), and not named by an audit row of the last 90 days. The caller
 // has the Endpoint's row locked and deletes with AuthorizedDelete.
-func (t Tx) CleanupAddresses(endpoint uuid.UUID, before, auditSince time.Time, after uuid.UUID, limit int) ([]CleanupAddress, error) {
-	rows, err := t.tx.Query(t.ctx, qCleanupAddresses, t.tenant, endpoint, before, auditSince, after, int32(limit))
+func (t Tx) CleanupAddresses(endpoint uuid.UUID, before time.Time, after uuid.UUID, limit int) ([]CleanupAddress, error) {
+	rows, err := t.tx.Query(t.ctx, qCleanupAddresses, t.tenant, endpoint, before, after, int32(limit))
 	if err != nil {
 		return nil, sanitize(err)
 	}

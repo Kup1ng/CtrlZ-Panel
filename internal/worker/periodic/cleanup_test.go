@@ -3,6 +3,8 @@ package periodic
 import (
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // A table of hours: covered(h) says whether the hub vouched for hour h, counted back from the last full hour (0 is that hour).
@@ -92,5 +94,28 @@ func TestCleanupBudgetHoldsTheTighterOfTheTwoCaps(t *testing.T) {
 	b = cleanupBudget{}
 	if got := b.left(cleanupPerEndpoint - 3); got != 3 {
 		t.Errorf("left with the endpoint nearly full = %d, want 3", got)
+	}
+}
+
+// C4-r1-4: the memory of the day keeps what a tenant has had removed and finished across the runs of one UTC day, and starts over
+// on the next one, so the caps of D31 are a day's and not an attempt's.
+func TestCleanupDayMemoryHoldsForTheUTCDay(t *testing.T) {
+	r := &Runner{}
+	noon := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	tenant := uuid.New()
+	d := r.today(noon)
+	d.tally(tenant).clients = 2000
+	d.endpoints[uuid.New()] = 500
+	d.done[tenant] = true
+	again := r.today(noon.Add(11 * time.Hour))
+	if again != d || !again.done[tenant] || again.tally(tenant).clients != 2000 {
+		t.Fatal("a later run of the same UTC day lost what the first one did")
+	}
+	if b := (cleanupBudget{tenant: again.tally(tenant).clients}); b.left(0) != 0 {
+		t.Fatalf("the tenant cap left %d after 2,000 removals", b.left(0))
+	}
+	next := r.today(noon.Add(13 * time.Hour))
+	if next == d || next.done[tenant] || next.tally(tenant).clients != 0 {
+		t.Fatal("the next UTC day did not start afresh")
 	}
 }

@@ -250,6 +250,8 @@ func TestAccountSettings(t *testing.T) {
 			t.Fatalf("me = %+v", m.Tenant.Cleanup)
 		}
 		a.do("PUT", "/account/cleanup", map[string]any{"client_days": 45, "ip_days": 30}).want(422, "validation_failed")
+		// A number outside 30 to 365 is refused by the schema before the handler sees it: 400, not 422 (spec 7.5).
+		a.do("PUT", "/account/cleanup", map[string]any{"client_days": 20, "ip_days": nil}).want(400, "bad_request")
 		a.do("PUT", "/account/cleanup", map[string]any{"client_days": 30}).want(400, "bad_request") // both members are required
 		a.do("PUT", "/account/cleanup", map[string]any{"client_days": 30, "ip_days": 365, "extra": 1}).want(400, "bad_request")
 		if m := a.me(); *m.Tenant.Cleanup.ClientDays != 90 {

@@ -175,6 +175,12 @@ func TestCleanupCapsRowsPerEndpointAndPerTenant(t *testing.T) {
 	if got := r.count(`SELECT count(*) FROM ctrlz.clients WHERE tenant_id = $1`, a.Tenant); got != 150 {
 		t.Errorf("%d clients left of 650, want 150 (500 removed in a run)", got)
 	}
+	// C4-r1-4: a repeat of the run the same UTC day (the runner retries a day that did not end clean every tick) is the same
+	// day, so the cap of 500 holds for the day and not for the attempt.
+	r.run(periodic.JobCleanup)
+	if got := r.count(`SELECT count(*) FROM ctrlz.clients WHERE tenant_id = $1`, a.Tenant); got != 150 {
+		t.Errorf("%d clients left after a second run the same day, want 150", got)
+	}
 }
 
 func (r *rig) addAddress(tenant, endpoint any, cidr, source string, opt bool, daysAgo int) {

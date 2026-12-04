@@ -143,6 +143,9 @@ type Runner struct {
 	heldSince map[uuid.UUID]time.Time // the first pass that found an active node holding blob collection back
 	doneDay   map[Job]string          // the UTC day a daily job last ran here
 
+	// cleanupToday is the memory of today's cleanup runs (cleanup.go); only Cleanup touches it.
+	cleanupToday *cleanupDay
+
 	// afterTenant is a hook of tests, called after each tenant a walk finished.
 	afterTenant func(done int)
 

@@ -32,8 +32,6 @@ const (
 	cleanupPerTenant   = 2000
 	// cleanupPage is how many rows one transaction removes, so a tenant with a backlog meets no statement timeout.
 	cleanupPage = 100
-	// cleanupAuditWindow is how far back a login address protects an authorized row.
-	cleanupAuditWindow = 90 * 24 * time.Hour
 	// cleanupNotice is the kind of the notification a run that removed something writes.
 	cleanupNotice = "cleanup_done"
 )
@@ -71,9 +69,45 @@ func (p cleanupPoints) of(days *int) (time.Time, bool) {
 	return t, ok
 }
 
+// cleanupDay is what the runner remembers of today's runs. The job is retried every tick of the runner until a run returns clean,
+// and each retry is a new Cleanup call: without a memory the caps of D31 (500 per Endpoint, 2,000 per tenant) would hold per
+// attempt and not per day, a tenant with a backlog would be emptied by the retries a failing neighbour causes, and the notice
+// would tell only the first attempt's count. The memory is the process's own and lasts the UTC day; a restart forgets it, which
+// costs one more cap for the tenants it forgets and nothing else, because every removal repeats its whole predicate.
+type cleanupDay struct {
+	day string
+	// done are the tenants a run went through without an error: a repeat of the day skips them.
+	done map[uuid.UUID]bool
+	// tenants and endpoints count what today's runs removed, so a tenant that failed half way goes on from its count.
+	tenants   map[uuid.UUID]*cleanupTally
+	endpoints map[uuid.UUID]int
+}
+
+type cleanupTally struct{ clients, addresses int }
+
+func (d *cleanupDay) tally(tenant uuid.UUID) *cleanupTally {
+	t := d.tenants[tenant]
+	if t == nil {
+		t = &cleanupTally{}
+		d.tenants[tenant] = t
+	}
+	return t
+}
+
+// today is the memory of the UTC day of now, started afresh when the day has changed. Cleanup is the only caller, and the runner
+// never runs a job twice at once, so it needs no lock.
+func (r *Runner) today(now time.Time) *cleanupDay {
+	day := now.Format("2006-01-02")
+	if r.cleanupToday == nil || r.cleanupToday.day != day {
+		r.cleanupToday = &cleanupDay{day: day, done: map[uuid.UUID]bool{}, tenants: map[uuid.UUID]*cleanupTally{}, endpoints: map[uuid.UUID]int{}}
+	}
+	return r.cleanupToday
+}
+
 // Cleanup is the daily job. It runs per tenant, one transaction per page, and a tenant that fails does not stop the others.
 func (r *Runner) Cleanup(ctx context.Context) error {
 	now := r.now().UTC()
+	today := r.today(now)
 	lastFull := now.Truncate(time.Hour).Add(-time.Hour)
 	oldest := lastFull.Add(-cleanupHistory)
 	var hours map[time.Time]int
@@ -89,7 +123,7 @@ func (r *Runner) Cleanup(ctx context.Context) error {
 		byUnix[h.Unix()] = n
 	}
 	points := cleanupPoints{}
-	for _, n := range store.CleanupDays {
+	for _, n := range store.CleanupDayValues() {
 		if t, ok := cleanupPoint(func(h time.Time) int { return byUnix[h.Unix()] }, lastFull, oldest, n); ok {
 			points[n] = t
 		}
@@ -112,8 +146,16 @@ func (r *Runner) Cleanup(ctx context.Context) error {
 			if ctx.Err() != nil {
 				break
 			}
-			if err := r.cleanupTenant(ctx, t, points, now); err != nil && ctx.Err() == nil {
-				errs = append(errs, err)
+			if today.done[t.ID] {
+				after = t.ID
+				continue
+			}
+			if err := r.cleanupTenant(ctx, t, points, today); err != nil {
+				if ctx.Err() == nil {
+					errs = append(errs, err)
+				}
+			} else {
+				today.done[t.ID] = true
 			}
 			after = t.ID
 		}
@@ -136,7 +178,7 @@ func (b *cleanupBudget) left(endpoint int) int {
 	return min(cleanupPerEndpoint-endpoint, cleanupPerTenant-b.tenant)
 }
 
-func (r *Runner) cleanupTenant(ctx context.Context, t store.CleanupTenant, points cleanupPoints, now time.Time) error {
+func (r *Runner) cleanupTenant(ctx context.Context, t store.CleanupTenant, points cleanupPoints, today *cleanupDay) error {
 	clientAt, clientOK := points.of(t.ClientDays)
 	ipAt, ipOK := points.of(t.IPDays)
 	if !clientOK && !ipOK {
@@ -149,49 +191,50 @@ func (r *Runner) cleanupTenant(ctx context.Context, t store.CleanupTenant, point
 	}); err != nil {
 		return err
 	}
-	var budget cleanupBudget
-	var clients, addresses int
+	tally := today.tally(t.ID)
+	budget := cleanupBudget{tenant: tally.clients + tally.addresses}
 	var errs []error
 	for _, ep := range endpoints {
 		if budget.left(0) <= 0 {
 			break
 		}
-		used := 0
 		// An Endpoint whose activity entries the hub dropped after the point cannot say what was seen, so it is left out of
 		// that job (spec 5.5, 7.5); the others go on.
 		if clientOK && !lossyAfter(ep, clientAt) {
-			n, err := r.cleanupClients(ctx, t.ID, ep, clientAt, budget.left(used))
-			used += n
+			n, err := r.cleanupClients(ctx, t.ID, ep, clientAt, budget.left(today.endpoints[ep.ID]))
+			today.endpoints[ep.ID] += n
 			budget.tenant += n
-			clients += n
+			tally.clients += n
 			if err != nil {
 				errs = append(errs, err)
 			}
 		}
-		if ipOK && !lossyAfter(ep, ipAt) && budget.left(used) > 0 {
-			n, err := r.cleanupAddresses(ctx, t.ID, ep, ipAt, now, budget.left(used))
-			used += n
+		if ipOK && !lossyAfter(ep, ipAt) && budget.left(today.endpoints[ep.ID]) > 0 {
+			n, err := r.cleanupAddresses(ctx, t.ID, ep, ipAt, budget.left(today.endpoints[ep.ID]))
+			today.endpoints[ep.ID] += n
 			budget.tenant += n
-			addresses += n
+			tally.addresses += n
 			if err != nil {
 				errs = append(errs, err)
 			}
 		}
 	}
-	if clients+addresses > 0 {
+	if len(errs) > 0 {
+		// Not finished: the notice waits for the run that is, so it tells the whole day's count and not the first attempt's.
+		return errors.Join(errs...)
+	}
+	if tally.clients+tally.addresses > 0 {
 		// One notice a day, so a second worker or a repeat of the run tells nobody twice.
-		params, err := json.Marshal(map[string]int{"clients": clients, "addresses": addresses})
+		params, err := json.Marshal(map[string]int{"clients": tally.clients, "addresses": tally.addresses})
 		if err != nil {
 			return err
 		}
-		if err := r.db.WithTenant(ctx, t.ID, store.TxOpts{}, func(tx store.Tx) error {
-			_, err := tx.NoticeOnce(cleanupNotice, "info", "cleanup:"+now.Format("2006-01-02"), params)
+		return r.db.WithTenant(ctx, t.ID, store.TxOpts{}, func(tx store.Tx) error {
+			_, err := tx.NoticeOnce(cleanupNotice, "info", "cleanup:"+today.day, params)
 			return err
-		}); err != nil {
-			errs = append(errs, err)
-		}
+		})
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 func lossyAfter(ep store.CleanupEndpoint, at time.Time) bool {
@@ -229,10 +272,9 @@ func (r *Runner) cleanupClients(ctx context.Context, tenant uuid.UUID, ep store.
 // cleanupAddresses removes the Endpoint's idle addresses, a page a transaction, and returns how many it removed. The Endpoint's
 // row is taken first, as every writer of its authorized rows does (P3 3.7 step 5), and the one delete method of the module
 // does the rest of rule 2 of P3 5: it never takes the last row of an Endpoint that requires authorized addresses.
-func (r *Runner) cleanupAddresses(ctx context.Context, tenant uuid.UUID, ep store.CleanupEndpoint, before, now time.Time, room int) (int, error) {
+func (r *Runner) cleanupAddresses(ctx context.Context, tenant uuid.UUID, ep store.CleanupEndpoint, before time.Time, room int) (int, error) {
 	total := 0
 	after := uuid.Nil
-	auditSince := now.Add(-cleanupAuditWindow)
 	for room-total > 0 {
 		limit := min(cleanupPage, room-total)
 		var removed, read int
@@ -243,7 +285,7 @@ func (r *Runner) cleanupAddresses(ctx context.Context, tenant uuid.UUID, ep stor
 			if err != nil || len(found) != 1 {
 				return err // the Endpoint is gone, and its rows with it
 			}
-			cands, err := tx.CleanupAddresses(ep.ID, before, auditSince, after, limit)
+			cands, err := tx.CleanupAddresses(ep.ID, before, after, limit)
 			if err != nil || len(cands) == 0 {
 				return err
 			}

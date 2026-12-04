@@ -46,6 +46,7 @@ func tenantEvents() []audit.TenantEvent {
 		audit.ProfileLockPasswordUsed{ProfileID: id, EndpointID: id}, audit.ProfileLockPasswordFailed{ProfileID: id, EndpointID: id},
 		audit.ShareLinkCreate{LinkID: id, EndpointID: id}, audit.ShareLinkRevoke{LinkID: id, EndpointID: id}, audit.ClaimLinkRotate{EndpointID: id}, audit.IPClaimRelease{EndpointID: id, ClaimID: id},
 		audit.APITokenCreate{TokenID: id}, audit.APITokenUpdate{TokenID: id}, audit.APITokenDelete{TokenID: id},
+		audit.CleanupSettings{ClientDays: 90, IPDays: 0},
 	}
 }
 
