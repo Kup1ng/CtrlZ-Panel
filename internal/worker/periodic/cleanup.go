@@ -248,7 +248,8 @@ func (r *Runner) noticeCleanup(ctx context.Context, tenant uuid.UUID, day string
 // notice of a tenant waits for its clean run so that it carries the whole day's count; a tenant that never had one (an
 // Endpoint that fails on every attempt, the run budget that cuts it short) would otherwise lose its notice when the memory
 // starts the next day, and its users would see rows gone with no word. A failure here is logged and not retried: the notice is
-// a courtesy and the next day's run must not wait for it.
+// a courtesy and the next day's run must not wait for it. The memory of the ended day is dropped, so that the next attempt does
+// not tell it again.
 func (r *Runner) flushUnfinished(ctx context.Context, now time.Time) {
 	prev := r.cleanupToday
 	if prev == nil || prev.day == now.Format("2006-01-02") {
@@ -259,9 +260,21 @@ func (r *Runner) flushUnfinished(ctx context.Context, now time.Time) {
 			continue
 		}
 		if err := r.noticeCleanup(ctx, tenant, prev.day, *tally); err != nil {
+			if ctx.Err() != nil {
+				return // shutting down: the memory stays for the next attempt of a worker that goes on
+			}
 			r.log.Warn("cleanup notice of an unfinished day failed", logattr.Enum("error_class", errClass(err)))
 		}
 	}
+	r.cleanupToday = nil
+}
+
+// FlushCleanupDay is what the schedule runs at the start of every attempt of the cleanup job, before the lease is asked for
+// (C4-r3-2). Every worker races for the lease at midnight, and the one that holds yesterday's counts may lose the race and not
+// run the job again for days, or be restarted first. Telling the tenants needs no lease: the notice key makes it one a tenant a
+// day, so two workers that tell the same day write one row.
+func (r *Runner) FlushCleanupDay(ctx context.Context) {
+	r.flushUnfinished(ctx, r.now().UTC())
 }
 
 func lossyAfter(ep store.CleanupEndpoint, at time.Time) bool {

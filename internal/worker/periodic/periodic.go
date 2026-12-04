@@ -188,6 +188,8 @@ type spec struct {
 	run    func(context.Context) error
 	// lease is the lease name when it is not "p4_" plus the job.
 	lease string
+	// before runs at the start of every attempt, whether or not the lease is won.
+	before func(ctx context.Context)
 }
 
 func (r *Runner) specs() []spec {
@@ -199,7 +201,7 @@ func (r *Runner) specs() []spec {
 		{job: JobHorizon, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.Horizon},
 		{job: JobBlockSweep, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.BlockSweep},
 		// Spec 7.5 names the lease `cleanup`, with no phase prefix: the lease table is shared with the analytics worker.
-		{job: JobCleanup, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.Cleanup, lease: "cleanup"},
+		{job: JobCleanup, every: 10 * time.Minute, budget: 6 * time.Hour, daily: true, run: r.Cleanup, lease: "cleanup", before: r.FlushCleanupDay},
 	}
 	if r.resolver != nil {
 		out = append(out, spec{job: JobDDNS, every: 5 * time.Minute, budget: 4*time.Minute + 30*time.Second, run: r.DDNS})
@@ -239,6 +241,9 @@ func (r *Runner) loop(ctx context.Context, s spec) {
 // attempt takes the lease and, when it wins, runs the job once. A panic of the job ends that run and nothing else.
 func (r *Runner) attempt(ctx context.Context, s spec) {
 	defer safego.Keep(r.log, s.job)
+	if s.before != nil {
+		s.before(ctx)
+	}
 	now := appclock.Now().UTC()
 	day := now.Format("2006-01-02")
 	if s.daily {

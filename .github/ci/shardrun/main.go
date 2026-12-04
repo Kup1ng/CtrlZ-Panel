@@ -146,6 +146,9 @@ func labBuild(dir string) bool {
 //     is named with the reason it prints and the build it holds in.
 //   - TestInstallInContainer of internal/installtest needs Docker and the image, and runs in the job
 //     "install" with CTRLZ_INSTALL_TEST=1, where this rule is off, so that a skip there fails the job.
+//   - TestAcceptedCorpusPassesXrayRunTest of internal/xraycorpus needs a real Xray binary (CTRLZ_XRAY_BIN), which a
+//     shard does not fetch. It runs in the job "xray corpus" with the pinned release, which does not go through this
+//     runner and fails on its skip. Only that test, with the reason it prints when the variable is empty.
 //
 // What is NOT on the list, on purpose: the "host is too slow to measure" skip of
 // TestRotatingTheCookieDoesNotResetTheSessionClass in internal/api, which fails a shard on a loaded runner so
@@ -159,6 +162,7 @@ func expectedSkips() []skipRule {
 		{pkgs: []string{"CtrlZ-Shared/blob", "CtrlZ-Shared/gtable", "CtrlZ-Shared/wire"}, tests: []string{"TestWriteCorpus"}},
 		{pkgs: []string{"CtrlZ-Shared/vectors"}, tests: []string{"TestGenerate"}},
 		{pkgs: []string{"internal/installtest"}, tests: []string{"TestInstallInContainer"}, unless: "CTRLZ_INSTALL_TEST=1"},
+		{pkgs: []string{"internal/xraycorpus"}, reason: "CTRLZ_XRAY_BIN names no Xray binary", cases: []string{"TestAcceptedCorpusPassesXrayRunTest"}},
 		{pkgs: []string{"internal/policy"}, build: "release", reason: "a lab case, and this is not a lab build", cases: pairLabCases("TestGoldenVectors")},
 		{pkgs: []string{"internal/dns"}, build: "release", reason: "a lab case, and this is not a lab build", cases: pairLabCases("TestGoldenVectorsThroughTheGlue")},
 		{pkgs: []string{"CtrlZ-Shared/vectors"}, build: "release", reason: "a lab case, and this is not a lab build", cases: pairLabCases("TestReferenceHarness")},

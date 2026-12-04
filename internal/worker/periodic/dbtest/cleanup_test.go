@@ -1,8 +1,13 @@
 package dbtest
 
 import (
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Shared/identity"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/worker/periodic"
 )
@@ -186,6 +191,92 @@ func TestCleanupCapsRowsPerEndpointAndPerTenant(t *testing.T) {
 	}
 }
 
+// blockAddressDeletes makes every delete of an authorized address fail, so that a tenant's run ends with an error after its
+// clients went: the day of that tenant is then not finished and the runner retries it.
+func (r *rig) blockAddressDeletes() {
+	r.t.Helper()
+	r.env.Exec(r.t, `CREATE FUNCTION ctrlz.test_block_address_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'blocked by the test'; END $$`)
+	r.env.Exec(r.t, `CREATE TRIGGER test_block_address_delete BEFORE DELETE ON ctrlz.authorized_ips FOR EACH ROW EXECUTE FUNCTION ctrlz.test_block_address_delete()`)
+}
+
+// addEndpoint gives tenant A one more Endpoint with the id it is told, so that a test can fix the order the job walks them in
+// (it lists them by id).
+func (r *rig) addEndpoint(tenant, profile, id any, name string) {
+	r.t.Helper()
+	rid, err := identity.NewResolverID()
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.env.Exec(r.t, `INSERT INTO ctrlz.endpoints (tenant_id, id, name, type, resolver_id, profile_id)
+		VALUES ($1, $2, $3, (SELECT key FROM ctrlz.endpoint_types ORDER BY position LIMIT 1), $4, $5)`, tenant, id, name, rid, profile)
+}
+
+// C4-r3-1: a tenant whose run failed after the caps were partly spent goes on from the day's counts on the retry. The same Runner
+// runs twice, so the memory is the one under test. The first Endpoint in id order is A's seeded one with an old address that
+// cannot be deleted, so every run of the tenant fails; the second holds 650 idle clients. Without the day's per-Endpoint count the
+// retry would remove the other 150.
+func TestCleanupEndpointCapHoldsOnTheRetryOfATenantThatFailed(t *testing.T) {
+	r := newRig(t)
+	a := r.env.A
+	r.coverEvery()
+	r.clean(30, 30)
+	r.blockAddressDeletes()
+	heavy := uuid.MustParse("ffffffff-ffff-4fff-bfff-ffffffffffff") // after every UUIDv7 of the seed
+	r.addEndpoint(a.Tenant, a.Profile, heavy, "heavy")
+	r.addAddress(a.Tenant, a.Endpoint, "203.0.113.1/32", "secure_dns", false, 40)
+	r.env.Exec(t, `INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, last_seen_at)
+		SELECT $1, $2, 'c' || g, now() - interval '40 days' FROM generate_series(1, 650) g`, a.Tenant, heavy)
+	clients := func() int { return r.count(`SELECT count(*) FROM ctrlz.clients WHERE tenant_id = $1`, a.Tenant) }
+
+	if err := r.runner.RunJob(r.env.Ctx, periodic.JobCleanup); err == nil {
+		t.Fatal("the run did not fail with the address delete blocked")
+	}
+	if got := clients(); got != 150 {
+		t.Fatalf("%d clients left of 650 after the first run, want 150", got)
+	}
+	if err := r.runner.RunJob(r.env.Ctx, periodic.JobCleanup); err == nil {
+		t.Fatal("the retry did not fail with the address delete blocked")
+	}
+	if got := clients(); got != 150 {
+		t.Errorf("%d clients left after the retry, want 150: the Endpoint's cap of 500 holds for the day", got)
+	}
+}
+
+// The tenant's own cap is seeded from the day's counts the same way. Five Endpoints hold 450 idle clients each, under the cap of
+// 500 apiece and over the tenant's 2,000 together, and each has an old address that cannot be deleted. The first run removes
+// 2,000 and fails; without the seed the retry, whose budget would start at zero, would remove the 250 that remain on the last.
+func TestCleanupTenantCapHoldsOnTheRetryOfATenantThatFailed(t *testing.T) {
+	r := newRig(t)
+	a := r.env.A
+	r.coverEvery()
+	r.clean(30, 30)
+	r.blockAddressDeletes()
+	eps := []any{a.Endpoint}
+	for i := 1; i < 5; i++ {
+		id := uuid.New()
+		r.addEndpoint(a.Tenant, a.Profile, id, fmt.Sprintf("extra%d", i))
+		eps = append(eps, id)
+	}
+	for i, ep := range eps {
+		r.env.Exec(t, `INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, last_seen_at)
+			SELECT $1, $2, 'c' || $3::int || '_' || g, now() - interval '40 days' FROM generate_series(1, 450) g`, a.Tenant, ep, i)
+		r.addAddress(a.Tenant, ep, fmt.Sprintf("203.0.113.%d/32", i+1), "secure_dns", false, 40)
+	}
+	clients := func() int { return r.count(`SELECT count(*) FROM ctrlz.clients WHERE tenant_id = $1`, a.Tenant) }
+
+	if err := r.runner.RunJob(r.env.Ctx, periodic.JobCleanup); err == nil {
+		t.Fatal("the run did not fail with the address delete blocked")
+	}
+	if got := clients(); got != 250 {
+		t.Fatalf("%d clients left of 2250 after the first run, want 250 (2000 removed)", got)
+	}
+	// The retry has nothing left to spend, so it may end clean; what it must not do is remove more.
+	_ = r.runner.RunJob(r.env.Ctx, periodic.JobCleanup)
+	if got := clients(); got != 250 {
+		t.Errorf("%d clients left after the retry, want 250: the tenant's cap of 2,000 holds for the day", got)
+	}
+}
+
 func (r *rig) addAddress(tenant, endpoint any, cidr, source string, opt bool, daysAgo int) {
 	r.t.Helper()
 	r.env.Exec(r.t, `INSERT INTO ctrlz.authorized_ips (tenant_id, endpoint_id, cidr, source, cleanup_opt_in, last_seen_at)
@@ -274,8 +365,7 @@ func TestCleanupTellsATenantWhoseDayNeverEndedClean(t *testing.T) {
 	r.addClient(a.Tenant, a.Endpoint, "idle", "", 40)
 	r.addClient(b.Tenant, b.Endpoint, "idle", "", 40)
 	r.addAddress(a.Tenant, a.Endpoint, "203.0.113.1/32", "secure_dns", false, 40)
-	r.env.Exec(t, `CREATE FUNCTION ctrlz.test_block_address_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'blocked by the test'; END $$`)
-	r.env.Exec(t, `CREATE TRIGGER test_block_address_delete BEFORE DELETE ON ctrlz.authorized_ips FOR EACH ROW EXECUTE FUNCTION ctrlz.test_block_address_delete()`)
+	r.blockAddressDeletes()
 
 	// Coverage reaches a day and more into the future, so that the run on the clock moved ahead still finds the hub vouching.
 	r.env.Exec(t, `DELETE FROM ctrlz.activity_coverage`)
@@ -307,5 +397,42 @@ func TestCleanupTellsATenantWhoseDayNeverEndedClean(t *testing.T) {
 	}
 	if !r.hasClient(b.Tenant, "idle") {
 		t.Error("B's client went with its setting off")
+	}
+}
+
+// C4-r3-2: the notice of a day that never ended clean does not wait for this worker to win the next day's lease. The schedule
+// runs FlushCleanupDay at the start of every attempt, won or lost, so a worker that lost the midnight race still tells. Here
+// only that call is made on the second day, and Cleanup is not.
+func TestCleanupDayNoticeIsToldWithoutTheLease(t *testing.T) {
+	r := newRig(t)
+	a := r.env.A
+	r.clean(30, 30)
+	r.addClient(a.Tenant, a.Endpoint, "idle", "", 40)
+	r.addAddress(a.Tenant, a.Endpoint, "203.0.113.1/32", "secure_dns", false, 40)
+	r.blockAddressDeletes()
+	r.env.Exec(t, `DELETE FROM ctrlz.activity_coverage`)
+	r.env.Exec(t, `INSERT INTO ctrlz.activity_coverage (hour, checks)
+		SELECT h, 12 FROM generate_series(date_trunc('hour', now()) - interval '42 days', date_trunc('hour', now()) + interval '30 hours', interval '1 hour') AS h`)
+	var ahead time.Duration
+	runner := r.newRunner(func() time.Time { return time.Now().Add(ahead) })
+	notices := func() int {
+		return r.count(`SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'cleanup_done' AND (params->>'clients')::int = 1`, a.Tenant)
+	}
+
+	if err := runner.Cleanup(r.env.Ctx); err == nil {
+		t.Fatal("the run did not fail with the address delete blocked")
+	}
+	runner.FlushCleanupDay(r.env.Ctx)
+	if notices() != 0 {
+		t.Fatal("the notice was written on the day itself")
+	}
+	ahead = 25 * time.Hour
+	runner.FlushCleanupDay(r.env.Ctx)
+	if notices() != 1 {
+		t.Error("the unfinished day was not told at the next day's first attempt")
+	}
+	runner.FlushCleanupDay(r.env.Ctx)
+	if notices() != 1 {
+		t.Error("the day was told twice")
 	}
 }
