@@ -226,20 +226,24 @@ func (l *stage2) ownRows(t *testing.T, fx *catalogtest.Fixtures) map[string]map[
 
 // waitReplay waits until the standby has replayed everything the primary had written when this was called. The seed is
 // one autocommit statement per row, so seeing the first row of the second tenant proves nothing about its last.
-func (l *stage2) waitReplay(t *testing.T, replica *store.Store) {
+//
+// The position is read from the primary (pg_stat_replication.replay_lsn, which the standby reports back), not asked of
+// the standby: pg_last_wal_replay_lsn() is not open to PUBLIC in pg_catalog (bootstrap/20-database.sql revokes it,
+// pg_catalog_open.golden does not list it), so the tenant role the store logs in as is refused it with 42501, and the
+// test holds no superuser login on the standby. A service role must not be given that function to make a test pass.
+func (l *stage2) waitReplay(t *testing.T) {
 	t.Helper()
 	var lsn string
 	if err := l.s.db.Scan(l.s.ctx, "SELECT pg_current_wal_lsn()::text", nil, &lsn); err != nil {
 		t.Fatal(err)
 	}
-	// The last error is kept: a standby that answers slowly and one whose query fails every time (a missing grant, a
-	// dropped connection) would otherwise time out with the same words.
+	// The last error is kept: a wait that never sees the standby and one whose query fails every time would otherwise
+	// time out with the same words.
 	var last error
 	if !testwait.Holds(2*time.Minute, 500*time.Millisecond, func() bool {
 		var done bool
-		last = replica.WithTenant(l.s.ctx, l.s.A.Tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
-			return tx.DB().QueryRow(tx.Context(), "SELECT pg_last_wal_replay_lsn() >= $1::text::pg_lsn", lsn).Scan(&done)
-		})
+		last = l.s.db.Scan(l.s.ctx, `SELECT coalesce(bool_and(r.replay_lsn >= $1::text::pg_lsn), false)
+			FROM pg_stat_replication r WHERE r.usename = $2 AND r.state = 'streaming'`, []any{lsn, replUser}, &done)
 		return last == nil && done
 	}) {
 		t.Fatalf("timed out waiting for the standby to replay up to %s of the primary; the last query error: %v", lsn, last)
@@ -392,7 +396,7 @@ func TestStage2ReplicaOverTLSKeepsTheTenantsApart(t *testing.T) {
 	replica := l.mustOpen(t, "replica", l.replicaHost, l.replicaPort)
 
 	// Wait for the replay of everything the seed wrote, then run the two-tenant reads on both servers.
-	l.waitReplay(t, replica)
+	l.waitReplay(t)
 	want := l.ownRows(t, fx)
 	for _, tb := range readable {
 		// Each tenant has rows in the table, so a tenant that sees the same count has not been shown the other's, and one
