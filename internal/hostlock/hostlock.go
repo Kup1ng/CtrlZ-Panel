@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -158,9 +159,10 @@ func RestoreOpen(path string) (bool, error) {
 	case nil:
 		return true, nil
 	case string:
-		return v == "", nil
+		return strings.TrimSpace(v) == "", nil
 	default:
-		return false, nil
+		// false, 0 or an object is a placeholder a restore left, not a time: fail closed like every other doubt.
+		return true, nil
 	}
 }
 

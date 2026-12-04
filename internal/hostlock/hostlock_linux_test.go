@@ -34,19 +34,41 @@ func TestSecondCommandEndsNamingTheHolder(t *testing.T) {
 	}
 }
 
+// acquireResult is what a goroutine's Acquire returned.
+type acquireResult struct {
+	l   *Lock
+	err error
+}
+
+// startAcquire runs Acquire in a goroutine and hands back its result channel, so a test can watch the wait itself.
+func startAcquire(ctx context.Context, p, who string, wait time.Duration) <-chan acquireResult {
+	ch := make(chan acquireResult, 1)
+	go func() {
+		l, err := Acquire(ctx, p, who, wait)
+		ch <- acquireResult{l, err}
+	}()
+	return ch
+}
+
 func TestAcquireWaitsAndTakesTheLockWhenItIsReleased(t *testing.T) {
 	p := lockPath(t)
 	first, err := Acquire(context.Background(), p, "a", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		time.Sleep(300 * time.Millisecond)
-		first.Release()
-	}()
-	second, err := Acquire(context.Background(), p, "b", 5*time.Second)
-	if err != nil {
-		t.Fatalf("the wait did not end when the lock was released: %v", err)
+	ch := startAcquire(context.Background(), p, "b", 5*time.Second)
+	// Released at once: the waiter takes it on its first try or on a later one, and either is the wait ending. That the wait
+	// lasts as long as the lock is held is TestSecondCommandEndsNamingTheHolder.
+	first.Release()
+	var second *Lock
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			t.Fatalf("the wait did not end when the lock was released: %v", r.err)
+		}
+		second = r.l
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wait did not end after the release")
 	}
 	defer second.Release()
 	b, _ := os.ReadFile(p)
@@ -85,13 +107,16 @@ func TestACancelledContextEndsTheWaitWithItsError(t *testing.T) {
 	}
 	defer first.Release()
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(150 * time.Millisecond)
-		cancel()
-	}()
-	_, err = Acquire(ctx, p, "b", time.Minute)
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("got %v", err)
+	ch := startAcquire(ctx, p, "b", time.Minute)
+	// The lock is held, so the first try fails and the wait is on; a context that ends it must give its own error.
+	cancel()
+	select {
+	case r := <-ch:
+		if !errors.Is(r.err, context.Canceled) {
+			t.Errorf("got %v", r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wait did not end when the context was cancelled")
 	}
 }
 

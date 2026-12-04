@@ -53,13 +53,15 @@ func installRoot(ctx context.Context, env Env, file string, yes bool) (int, erro
 	if err != nil {
 		return ExitFailed, fmt.Errorf("the rotation file: %w", err)
 	}
-	policyPub, err := readPublic(filepath.Join(env.SecretsDir, policyKey+"_pub"))
+	// The keys that sign are the private ones, so the grant is judged against the halves derived from them: a *_pub file left
+	// stale by a stop between two renames (keys --new catalog) must not decide what a root has to name.
+	policyPub, err := hostPublic(env, policyKey)
 	if err != nil {
-		return ExitFailed, fmt.Errorf("this host's %s: %w (run `ctrlz-host keys` first)", policyKey, err)
+		return ExitFailed, err
 	}
-	catalogPub, err := readPublic(filepath.Join(env.SecretsDir, catalogKey+"_pub"))
+	catalogPub, err := hostPublic(env, catalogKey)
 	if err != nil {
-		return ExitFailed, fmt.Errorf("this host's %s: %w (run `ctrlz-host keys` first)", catalogKey, err)
+		return ExitFailed, err
 	}
 	plan, err := trust.PlanInstall(trust.InstallInput{
 		Dir: env.TrustDir, File: b, Now: env.Now(), AllowLab: env.AllowLab, PolicyPub: policyPub, CatalogPub: catalogPub,
@@ -98,12 +100,18 @@ func installRoot(ctx context.Context, env Env, file string, yes bool) (int, erro
 	return ExitOK, nil
 }
 
-func readPublic(path string) (ed25519.PublicKey, error) {
-	b, err := trust.ReadKeyFile(path)
+// hostPublic is the public half of the host's online key `name`, derived from the private key file and never read from the
+// *_pub file beside it, which a stop between two renames can leave stale.
+func hostPublic(env Env, name string) (ed25519.PublicKey, error) {
+	raw, err := trust.ReadKeyFile(filepath.Join(env.SecretsDir, name))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("this host's %s: %w (run `ctrlz-host keys` first)", name, err)
 	}
-	return trust.ParsePublic(b)
+	priv, err := trust.ParsePrivate(raw)
+	if err != nil {
+		return nil, fmt.Errorf("this host's %s is not an Ed25519 key in PEM form", name)
+	}
+	return trust.PublicOf(priv), nil
 }
 
 // confirm asks a yes or no question on the terminal and takes only an explicit yes: an empty line, end of input and any other

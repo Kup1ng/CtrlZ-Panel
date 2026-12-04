@@ -860,3 +860,77 @@ func TestLoadChainIgnoresAnEnvelopeOfAnInstallThatStoppedBeforeRootJSON(t *testi
 		t.Errorf("chain %v: want versions 2 and 3", vs)
 	}
 }
+
+// stripSignatures is the same payload with no signature on it: what a hand-edited or stale rotation file looks like.
+func stripSignatures(t *testing.T, file []byte) []byte {
+	t.Helper()
+	ev, err := DecodeEnvelope(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev.Signatures = nil
+	b, err := EncodeEnvelope(ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestInstallRepairNeverWritesAFileItCannotProve(t *testing.T) {
+	h := newHost(t)
+	file := h.rotation(RotateInput{})
+	p, err := h.plan(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, h.dir)
+	// The installed root's own payload with no signatures: the repair path must not take it on equality alone.
+	if _, err := h.plan(stripSignatures(t, file)); err == nil {
+		t.Fatalf("an unsigned envelope of the installed root was planned")
+	}
+	after := snapshot(t, h.dir)
+	if len(before) != len(after) {
+		t.Fatalf("the directory changed: %d files before, %d after", len(before), len(after))
+	}
+	for k, v := range before {
+		if after[k] != v {
+			t.Errorf("%s changed", k)
+		}
+	}
+}
+
+func TestInstallRepairProvesTheFileAgainstThePreviousRoot(t *testing.T) {
+	h := newHost(t)
+	h.rotateN(2)
+	three := filepath.Join(h.dir, RootsDir, "3.json")
+	good, err := os.ReadFile(three)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A damaged envelope of the installed version is replaced only by a file that verifies against roots/2.json.
+	if err := os.WriteFile(three, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.plan(stripSignatures(t, good)); err == nil {
+		t.Fatalf("an unsigned file repaired roots/3.json")
+	}
+	if got, _ := os.ReadFile(three); string(got) != "{}" {
+		t.Errorf("a refused file changed roots/3.json")
+	}
+	p, err := h.plan(good)
+	if err != nil {
+		t.Fatalf("the proven file: %v", err)
+	}
+	if !p.Installed {
+		t.Errorf("not seen as installed")
+	}
+	if err := p.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(three); string(got) != string(good) {
+		t.Errorf("roots/3.json is not the proven file")
+	}
+}

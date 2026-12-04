@@ -131,7 +131,7 @@ func TestKeysKeepsAnExistingKeyAndRefusesAMismatch(t *testing.T) {
 	if err := os.Remove(filepath.Join(b.secrets, "policy_key_pub")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(b.secrets, "policy_key_pub"), otherPub, 0o444); err != nil {
+	if err := replaceFile(filepath.Join(b.secrets, "policy_key_pub"), otherPub, 0o444); err != nil {
 		t.Fatal(err)
 	}
 	if c := b.run(false, "keys", "--out", b.out); c != ExitFailed || !strings.Contains(b.stderr.String(), "does not belong") {
@@ -141,10 +141,10 @@ func TestKeysKeepsAnExistingKeyAndRefusesAMismatch(t *testing.T) {
 		t.Errorf("the private key changed")
 	}
 	// A key file that is not a key is not replaced either.
-	if err := os.WriteFile(filepath.Join(b.secrets, "catalog_key"), []byte("junk"), 0o444); err != nil {
+	if err := replaceFile(filepath.Join(b.secrets, "catalog_key"), []byte("junk"), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(b.secrets, "policy_key_pub"), beforePub, 0o444); err != nil {
+	if err := replaceFile(filepath.Join(b.secrets, "policy_key_pub"), beforePub, 0o444); err != nil {
 		t.Fatal(err)
 	}
 	if c := b.run(false, "keys", "--out", b.out); c != ExitFailed {
@@ -487,5 +487,69 @@ func TestOfflineCommandsAreNotThisTool(t *testing.T) {
 	}
 	if got := b.run(false); got != ExitUsage {
 		t.Errorf("no command: %d", got)
+	}
+}
+
+// replaceFile writes a file the way a person replaces a read-only key file: remove, then create. WriteFile on a 0444 file
+// fails for any user but root, so a test that used it would pass as root and fail on a runner.
+func replaceFile(path string, data []byte, mode os.FileMode) error {
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return os.WriteFile(path, data, mode)
+}
+
+func TestKeysTightensAnExistingSecretsDirectory(t *testing.T) {
+	b := newBox(t)
+	if err := os.MkdirAll(b.secrets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// MkdirAll leaves a directory that is there as it is, and under a umask the mode above may not even be kept.
+	if err := os.Chmod(b.secrets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if c := b.run(false, "keys", "--out", b.out); c != 0 {
+		t.Fatal(b.stderr.String())
+	}
+	if st, _ := os.Stat(b.secrets); st.Mode().Perm() != 0o700 {
+		t.Errorf("an existing secrets directory kept mode %v beside 0444 keys", st.Mode().Perm())
+	}
+}
+
+func TestKeysEndsWhileARestoreIsOpen(t *testing.T) {
+	for _, args := range [][]string{{"keys", "--out", "OUT"}, {"keys", "--new", "catalog"}} {
+		b := newBox(t)
+		if err := os.WriteFile(b.restore, []byte(`{"started_at":"x"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for i, a := range args {
+			if a == "OUT" {
+				args[i] = b.out
+			}
+		}
+		if c := b.run(false, args...); c != ExitRestore {
+			t.Errorf("%v: exit %d, want %d (%s)", args, c, ExitRestore, b.stderr.String())
+		}
+		if exists(b.secrets) || exists(b.out) {
+			t.Errorf("%v: a key or a directory was made during a restore", args)
+		}
+	}
+}
+
+func TestRootInstallJudgesTheGrantByThePrivateKeyNotAStalePublicFile(t *testing.T) {
+	rb := newRootBox(t)
+	// A stop between the two renames of `keys --new catalog` leaves the new private key beside the old public half. The root
+	// names the key that signs, so it must still install.
+	_, stale, _ := ed25519.GenerateKey(rand.Reader)
+	stalePub, _ := trust.MarshalPublic(trust.PublicOf(stale))
+	if err := replaceFile(filepath.Join(rb.secrets, "catalog_key_pub"), stalePub, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	file := rb.rotation(trust.RotateInput{})
+	if c := rb.run(true, "root", "install", "--yes", file); c != 0 {
+		t.Fatalf("exit %d: %s", c, rb.stderr.String())
+	}
+	if rb.installedVersion() != 2 {
+		t.Errorf("root.json is not version 2")
 	}
 }

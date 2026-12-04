@@ -30,6 +30,10 @@ func TestRestoreOpenStates(t *testing.T) {
 		{"half-written file", write("e.json", `{"finished_at":"2026`), true},
 		{"empty file", write("f.json", ``), true},
 		{"not an object", write("g.json", `[]`), true},
+		{"finished_at false", write("i.json", `{"finished_at":false}`), true},
+		{"finished_at zero", write("j.json", `{"finished_at":0}`), true},
+		{"finished_at object", write("k.json", `{"finished_at":{}}`), true},
+		{"finished_at blank", write("l.json", `{"finished_at":"  "}`), true},
 	}
 	for _, c := range cases {
 		got, err := RestoreOpen(c.path)

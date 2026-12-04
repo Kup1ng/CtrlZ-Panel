@@ -37,6 +37,9 @@ type InstallPlan struct {
 	// missing, so the command can be run again.
 	Installed bool
 
+	// keepEnvelope says roots/<n>.json holds this very file already, so Commit does not write it again.
+	keepEnvelope bool
+
 	dir      string
 	file     []byte
 	catalog  CatalogKeys
@@ -66,9 +69,14 @@ func PlanInstall(in InstallInput) (*InstallPlan, error) {
 	}
 	p := &InstallPlan{Old: old, dir: in.Dir, file: in.File}
 	if peek.Version == old.Version && proto.Equal(peek, old) {
-		// Same content as what is installed: the envelope's signatures cannot be judged any more (the root that signed it is
-		// gone), so only equality is accepted, and nothing new is trusted.
+		// Same content as what is installed. The signatures on this file are still not taken on trust: Commit would write it
+		// as roots/<n>.json and the hub sends that file to every node, which refuses an envelope it cannot verify and stays
+		// on its old root for good. So the file is either the one roots/<n>.json holds already (nothing is written), or it
+		// is proven against the root before this one, the way a node would prove it.
 		p.Next, p.Installed = old, true
+		if err := p.proveRepair(rot, old); err != nil {
+			return nil, err
+		}
 	} else {
 		next, err := manifest.VerifyRoot(rot, old)
 		if err != nil {
@@ -109,6 +117,35 @@ func PlanInstall(in InstallInput) (*InstallPlan, error) {
 	return p, nil
 }
 
+// proveRepair judges a file whose root is the installed one. A file byte-equal to roots/<n>.json is what the chain sends
+// already; any other must verify against roots/<n-1>.json, and with no such file nothing can be proven, so it is refused
+// and roots/<n>.json is left as it is.
+func (p *InstallPlan) proveRepair(rot *signv1.Envelope, installed *signv1.Root) error {
+	roots := filepath.Join(p.dir, RootsDir)
+	name := strconv.FormatUint(installed.Version, 10) + ".json"
+	if have, err := readCapped(filepath.Join(roots, name), maxEnvelopeFile); err == nil && bytes.Equal(have, p.file) {
+		p.keepEnvelope = true
+		return nil
+	}
+	prevName := strconv.FormatUint(installed.Version-1, 10) + ".json"
+	prevEnv, err := ReadEnvelopeFile(filepath.Join(roots, prevName))
+	if err != nil {
+		return fmt.Errorf("trust: this file carries the installed root and its signatures cannot be proven here (roots/%s cannot be read); it is not written: %w", prevName, err)
+	}
+	prev, err := rootOf(prevEnv)
+	if err != nil {
+		return fmt.Errorf("trust: roots/%s: %w", prevName, err)
+	}
+	next, err := manifest.VerifyRoot(rot, prev)
+	if err != nil {
+		return fmt.Errorf("trust: the signatures of this file do not verify against the previous root, so it is not written: %w", err)
+	}
+	if !proto.Equal(next, installed) {
+		return errors.New("trust: this file does not carry the installed root")
+	}
+	return nil
+}
+
 func grantHas(r *signv1.Root, role signv1.Role, pub ed25519.PublicKey) bool {
 	id := manifest.KeyID(pub)
 	for _, g := range r.Roles {
@@ -131,8 +168,10 @@ func (p *InstallPlan) Commit() error {
 	if err := os.MkdirAll(filepath.Join(p.dir, RootsDir), 0o755); err != nil {
 		return err
 	}
-	if err := writeAtomic(filepath.Join(p.dir, RootsDir), strconv.FormatUint(p.Next.Version, 10)+".json", p.file, 0o644); err != nil {
-		return err
+	if !p.keepEnvelope {
+		if err := writeAtomic(filepath.Join(p.dir, RootsDir), strconv.FormatUint(p.Next.Version, 10)+".json", p.file, 0o644); err != nil {
+			return err
+		}
 	}
 	if err := WriteCatalogKeys(p.dir, p.catalog); err != nil {
 		return err

@@ -46,7 +46,8 @@ func runKeys(ctx context.Context, env Env, args []string) int {
 	default:
 		return usage(env)
 	}
-	return guarded(ctx, env, "keys", false, func() int {
+	// A restore in progress brings the old keys (P7 9.6); a fresh policy_key or catalog_key made now would be one no root names.
+	return guarded(ctx, env, "keys", true, func() int {
 		var err error
 		if fresh == "" {
 			err = makeKeys(env, out)
@@ -61,8 +62,30 @@ func runKeys(ctx context.Context, env Env, args []string) int {
 	})
 }
 
+// secureSecretsDir makes sure the secrets directory is a real directory of mode 0700. The keys in it are 0444 so the
+// containers can read them, which makes the directory's mode the only thing keeping them private: MkdirAll sets a mode only on
+// a directory it creates, so one made earlier by hand (umask 022) or by a restore is tightened here, before any key is written.
+func secureSecretsDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	st, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !st.IsDir() {
+		return fmt.Errorf("%s is not a directory (a link is not followed)", dir)
+	}
+	if st.Mode().Perm() != 0o700 {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return fmt.Errorf("making %s private: %w", dir, err)
+		}
+	}
+	return nil
+}
+
 func makeKeys(env Env, outDir string) error {
-	if err := os.MkdirAll(env.SecretsDir, 0o700); err != nil {
+	if err := secureSecretsDir(env.SecretsDir); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
@@ -151,6 +174,10 @@ func newCatalogKey(env Env, outDir string) error {
 	raw, err := trust.ReadKeyFile(keyPath)
 	if err != nil {
 		return fmt.Errorf("there is no catalog_key to replace (%w): run `ctrlz-host keys --out DIR` first", err)
+	}
+	// The directory exists now; its mode is what keeps the new 0444 key private.
+	if err := secureSecretsDir(env.SecretsDir); err != nil {
+		return err
 	}
 	oldPriv, err := trust.ParsePrivate(raw)
 	if err != nil {
