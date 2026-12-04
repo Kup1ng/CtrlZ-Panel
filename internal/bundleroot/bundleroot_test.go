@@ -104,3 +104,39 @@ func TestReadDirStopsAtTheEntryLimit(t *testing.T) {
 		t.Fatalf("a directory over the limit: %v", err)
 	}
 }
+
+// O2b-r4-2: the buffer is sized from fstat, and a file that grows after it (the worker writes the tree) is still held to the limit.
+//
+// Fails if: ReadOpen drops the bytes past the size fstat gave, reads past the limit, or fails on an empty file.
+func TestReadOpenSizesTheBufferAndHoldsTheLimitWhenTheFileGrows(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "empty", "")
+	write(t, dir, "f", "12345")
+	tr := New(dir)
+	if b, err := tr.ReadFile("empty", 8); err != nil || len(b) != 0 {
+		t.Fatalf("empty file: %q, %v", b, err)
+	}
+	f, st, err := tr.OpenFile("f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	// The file grows after fstat, to a size that is still under the limit and then to one that is not.
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("1234567"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := ReadOpen(f, st, 8); err != nil || string(b) != "1234567" {
+		t.Fatalf("grown under the limit: %q, %v", b, err)
+	}
+	g, st2, err := tr.OpenFile("f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer g.Close()
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("123456789012"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadOpen(g, st2, 8); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("grown over the limit: %v", err)
+	}
+}

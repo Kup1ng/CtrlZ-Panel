@@ -109,7 +109,9 @@ func TestNTSKeyInASetgidDirectoryKeepsTheDirectorysGroup(t *testing.T) {
 	if _, err := n.Ensure(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(n.Dir, 0o2750); err != nil {
+	// os.ModeSetgid, not the octal 0o2000: Go reads only the permission bits of a plain number, so 0o2750 asked for 0750 and the
+	// bit was never set (red-2 of run 47435380011 skipped here as "the file system drops it").
+	if err := os.Chmod(n.Dir, 0o750|os.ModeSetgid); err != nil {
 		t.Skipf("cannot set the setgid bit here: %v", err)
 	}
 	if fi, err := os.Stat(n.Dir); err != nil || fi.Mode()&os.ModeSetgid == 0 {

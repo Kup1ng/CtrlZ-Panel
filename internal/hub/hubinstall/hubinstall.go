@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -65,8 +66,12 @@ const (
 	// The worker writes the directory, so neither the list nor the number of failing manifests is the operator's (O2b-r2-1).
 	maxCandidates = 8
 	maxBad        = 64
-	maxRoot       = 1 << 20
-	maxEnvelope   = manifest.MaxEnvelope
+	// maxChecks is how many manifests the hub reads and verifies at once. A manifest that is not remembered (new, or rewritten) costs up to
+	// maxEnvelope of reading plus a decode and two signature checks, and the worker may rewrite files as fast as it likes, so the cost is
+	// capped in parallel as well as in number (O2b-r4-2). A request that finds no free place is answered as if the manifest did not verify.
+	maxChecks   = 4
+	maxRoot     = 1 << 20
+	maxEnvelope = manifest.MaxEnvelope
 )
 
 // The files of a node bundle the static routes serve (they are listed in the manifest like any other).
@@ -115,7 +120,9 @@ type Handler struct {
 	bundles    map[uint64]*cachedBundle
 	// bad remembers for cacheTTL a version whose manifest was read and failed a check, so a directory the worker filled with garbage costs one
 	// verification in that time and not one for each request.
-	bad     map[uint64]stamp // keyed on the failing bytes as well as the version (O2b-r3-2)
+	bad     map[uint64]stamp // keyed on the state of the failing file as well as the version (O2b-r3-2, O2b-r4-2)
+	checks  *hublimit.Slots  // concurrent manifest reads and verifications, maxChecks
+	reads   atomic.Uint64    // manifests read from the tree, so a test can pin what a remembered failure costs
 	recheck time.Duration
 }
 
@@ -123,8 +130,17 @@ type Handler struct {
 // as a hand-written cache, and the handler's copies of root.json and the bundles are read-through ones.
 type stamp struct {
 	t time.Time
-	// sum is set on a failed-manifest memory only: the hash of the root and manifest bytes that failed.
-	sum [sha256.Size]byte
+	// key is set on a failed-manifest memory only: what was failing.
+	key failKey
+}
+
+// failKey is what a failed manifest is remembered by: the state of the file as fstat shows it (identity, size, modification and change
+// time, which the worker that writes the file cannot set back) and a hash of the root it failed against, since a root that was replaced may
+// accept the same bytes. It is known after one open and one fstat, before a byte of the manifest is read, which is what keeps a directory of
+// garbage from costing a read for each request (O2b-r4-2).
+type failKey struct {
+	file bundleroot.Stamp
+	root [sha256.Size]byte
 }
 
 type cachedBundle struct {
@@ -151,6 +167,7 @@ func New(cfg Config) *Handler {
 		bytes:      hublimit.NewKeyed(BundleBytesPerSec, 2*BundleBytesPerSec, cfg.Now),
 		bundles:    make(map[uint64]*cachedBundle),
 		bad:        make(map[uint64]stamp),
+		checks:     hublimit.NewSlots(maxChecks),
 		recheck:    TokenRecheck,
 	}
 }
@@ -267,10 +284,12 @@ func nodeFile(version uint64, rel string) string {
 
 // bundle loads and verifies the manifest of node bundle version: its signature against the root's
 // bundle grant before it is parsed (manifest.VerifyManifest), and the version it says against the
-// directory it is in. A manifest that was read and failed a check is remembered for cacheTTL as the hash of those bytes (the worker
-// writes the directory, so a flood of garbage manifests would otherwise be verified again on every request, O2b-r2-1); the file is still
-// read each time, which is cheap, so a manifest that has been replaced is verified at once and nodeadmin, which checks every time, never
-// names a bundle the hub would skip (O2b-r3-2). A file that is missing or unreadable is not remembered, since that costs one failed open.
+// directory it is in. A manifest that was read and failed a check is remembered for cacheTTL, keyed on the state of the file (fstat: identity,
+// size, modification and change time) and on the root; the worker writes the directory, so a flood of garbage manifests would otherwise
+// be read and verified again on every request (O2b-r2-1). The key is known after one open and one fstat, so an unchanged failing file
+// costs no read at all, while a manifest that has been replaced misses the memory and is verified at once, which keeps nodeadmin, which
+// checks every time, from naming a bundle the hub would skip (O2b-r3-2). A file that is missing or unreadable is not remembered, since
+// that costs one failed open. The reads that do happen share maxChecks places.
 func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 	h.mu.Lock()
 	if c := h.bundles[version]; c != nil && h.cfg.Now().Sub(c.at) < cacheTTL {
@@ -282,23 +301,29 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := h.bundleTree.ReadFile(nodeFile(version, "manifest.json"), maxEnvelope)
+	f, st, err := h.bundleTree.OpenFile(nodeFile(version, "manifest.json"))
 	if err != nil {
 		return nil, err
 	}
-	// The root is part of the key: a root that was replaced since the failure may now accept the same bytes.
-	hh := sha256.New()
-	hh.Write(rootJSON)
-	hh.Write(raw)
-	var sum [sha256.Size]byte
-	hh.Sum(sum[:0])
+	defer f.Close()
+	key := failKey{file: bundleroot.StampOf(st), root: sha256.Sum256(rootJSON)}
 	h.mu.Lock()
 	now := h.cfg.Now()
-	if b, ok := h.bad[version]; ok && b.sum == sum && now.Sub(b.t) < cacheTTL {
+	if b, ok := h.bad[version]; ok && b.key == key && now.Sub(b.t) < cacheTTL {
 		h.mu.Unlock()
 		return nil, errors.New("hubinstall: the manifest failed a check a moment ago")
 	}
 	h.mu.Unlock()
+	release, ok := h.checks.Try()
+	if !ok {
+		return nil, errors.New("hubinstall: too many manifests are being checked")
+	}
+	defer release()
+	raw, err := bundleroot.ReadOpen(f, st, maxEnvelope)
+	h.reads.Add(1)
+	if err != nil {
+		return nil, err
+	}
 	c, remember, err := h.checkBundle(raw, root, version)
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -307,7 +332,7 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 			if len(h.bad) >= maxBad {
 				clear(h.bad)
 			}
-			h.bad[version] = stamp{t: now, sum: sum}
+			h.bad[version] = stamp{t: now, key: key}
 		} else {
 			delete(h.bad, version)
 		}

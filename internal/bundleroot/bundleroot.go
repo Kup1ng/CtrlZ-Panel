@@ -78,11 +78,29 @@ func (t *Tree) ReadFile(name string, limit int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return ReadOpen(f, st, limit)
+}
+
+// ReadOpen reads the file OpenFile returned, with the same limit as ReadFile. The buffer is sized from fstat, so a file of 4 MiB is one
+// 4 MiB allocation and not the doubling io.ReadAll makes (about twice that, in total, for each read of a file the worker chose the size of).
+func ReadOpen(f *os.File, st os.FileInfo, limit int64) ([]byte, error) {
 	if st.Size() > limit {
 		return nil, ErrTooLarge
 	}
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
+	// One byte more than fstat says, to notice a file that grew since.
+	b := make([]byte, st.Size()+1)
+	n, err := io.ReadFull(f, b)
+	switch {
+	case err == nil:
+		// It grew: take what is left under the limit, which costs the doubling only for a file that is changing as it is read.
+		rest, err := io.ReadAll(io.LimitReader(f, limit+1-int64(n)))
+		if err != nil {
+			return nil, err
+		}
+		b = append(b[:n], rest...)
+	case errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF):
+		b = b[:n]
+	default:
 		return nil, err
 	}
 	if int64(len(b)) > limit {

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Shared/manifest"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
 )
 
@@ -123,5 +125,143 @@ func TestTooManyVersionDirectoriesAreRefused(t *testing.T) {
 	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
 	if _, _, err := h.newest(); !errors.Is(err, bundleroot.ErrTooManyEntries) {
 		t.Fatalf("a directory over the entry limit was listed: %v", err)
+	}
+}
+
+// O2b-r4-2: a manifest that failed is remembered by the state of its file, so an unchanged one costs one open and one fstat and no read,
+// however many requests come. The first version of this memory read and hashed every candidate on every request, which gave an
+// outsider up to eight reads of maxEnvelope for each GET /install/node.sh.
+//
+// Fails if: bundle() reads the manifest before it asks the memory (the read count grows with the requests).
+func TestAnUnchangedFailingManifestIsNotReadAgain(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	writeBundle(t, dir, now)
+	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
+	for v := uint64(2); v < 2+maxCandidates-1; v++ {
+		plantGarbage(t, dir, v)
+	}
+	if v, _, err := h.newest(); err != nil || v != 1 {
+		t.Fatalf("newest = %d, %v", v, err)
+	}
+	// The valid version is cached; the garbage ones were read once each.
+	first := h.reads.Load()
+	if first != uint64(maxCandidates) {
+		t.Fatalf("%d manifests read for the first request, want %d", first, maxCandidates)
+	}
+	now = now.Add(cacheTTL + time.Second) // the good cache expires, the failures are remembered for cacheTTL from when they failed
+	h.mu.Lock()
+	for v, b := range h.bad {
+		b.t = now // as if they had just failed again
+		h.bad[v] = b
+	}
+	h.mu.Unlock()
+	for i := 0; i < 20; i++ {
+		if _, _, err := h.newest(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only the valid version was read again (once: it is cached after that).
+	if got := h.reads.Load(); got != first+1 {
+		t.Fatalf("%d manifests read after 20 more requests, want %d: the remembered failures were read again", got, first+1)
+	}
+}
+
+// O2b-r4-2: manifests are read and verified at most maxChecks at a time, so a worker that rewrites files in a loop costs a bounded
+// amount in parallel too. A request that finds every place taken is answered as unavailable and reads nothing.
+//
+// Fails if: bundle() reads without taking a place.
+func TestManifestChecksShareAFewPlaces(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	writeBundle(t, dir, now)
+	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
+	var rels []func()
+	for i := 0; i < maxChecks; i++ {
+		rel, ok := h.checks.Try()
+		if !ok {
+			t.Fatalf("place %d is not free", i)
+		}
+		rels = append(rels, rel)
+	}
+	if _, err := h.bundle(1); err == nil {
+		t.Fatal("a manifest was checked with every place taken")
+	}
+	if h.reads.Load() != 0 {
+		t.Fatalf("%d manifests read with every place taken", h.reads.Load())
+	}
+	for _, r := range rels {
+		r()
+	}
+	if _, err := h.bundle(1); err != nil {
+		t.Fatalf("the manifest is not checked once the places are free: %v", err)
+	}
+}
+
+// O2b-r3-2 and O2b-r4-1: a manifest dated ahead of the hub's clock by more than the slack (a signer's clock that is ahead) passes once the
+// clock gets there, so it is never remembered as failed: it is checked again at once, and served when the time comes, and the
+// install does not fall back to an older version for cacheTTL after that.
+//
+// Fails if: checkBundle returns remember = true for manifest.ErrFuture.
+func TestAFutureDatedManifestIsNotRemembered(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	writeBundleDated(t, dir, now, now.Unix()+manifest.FutureSlack+60)
+	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
+	for i := 1; i <= 2; i++ {
+		if _, err := h.bundle(1); err == nil || strings.Contains(err.Error(), "a moment ago") {
+			t.Fatalf("request %d: a manifest dated ahead was served or answered from the memory: %v", i, err)
+		}
+		if len(h.bad) != 0 {
+			t.Fatalf("a manifest dated ahead is remembered as failed")
+		}
+		if got := h.reads.Load(); got != uint64(i) {
+			t.Fatalf("%d reads after %d requests: a manifest dated ahead is checked again each time", got, i)
+		}
+	}
+	now = now.Add(2 * time.Minute) // the hub's clock is now within the slack of created_at
+	if _, err := h.bundle(1); err != nil {
+		t.Fatalf("the manifest is not served once its date is within the slack: %v", err)
+	}
+}
+
+// O2b-r3-2: the root is part of the memory. A root that was replaced since a failure may accept the same bytes, and the failure must not
+// outlive it. The root cache and the memory both last cacheTTL, but the memory can start later, so there is a window in which the
+// cache has the new root and the memory the old failure.
+//
+// Fails if: the key leaves out the root.
+func TestAFailureIsForgottenWhenTheRootChanges(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now()
+	writeBundle(t, dir, now)
+	rootA, err := os.ReadFile(filepath.Join(dir, "root.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	writeBundle(t, other, now) // another set of keys: its root does not accept the manifest of dir
+	rootB, err := os.ReadFile(filepath.Join(other, "root.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rp := filepath.Join(dir, "root.json")
+	if err := os.WriteFile(rp, rootB, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t0 := now
+	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
+	if _, _, err := h.loadRoot(); err != nil {
+		t.Fatal(err)
+	}
+	now = t0.Add(20 * time.Second)
+	if _, err := h.bundle(1); err == nil {
+		t.Fatal("a manifest signed by another root verified")
+	}
+	if err := os.WriteFile(rp, rootA, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now = t0.Add(cacheTTL + time.Second) // the root cache has expired, the failure (from t0+20s) has not
+	if _, err := h.bundle(1); err != nil {
+		t.Fatalf("a failure outlived the root it failed against: %v", err)
 	}
 }

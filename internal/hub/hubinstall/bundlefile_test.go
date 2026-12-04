@@ -22,6 +22,12 @@ import (
 // writeBundle writes root.json and the signed node bundle 1 (one file, bin/x) under dir and returns the manifest's bytes.
 func writeBundle(t *testing.T, dir string, now time.Time) []byte {
 	t.Helper()
+	return writeBundleDated(t, dir, now, now.Unix())
+}
+
+// writeBundleDated is writeBundle with the manifest's created_at chosen, signed validly either way.
+func writeBundleDated(t *testing.T, dir string, now time.Time, createdAt int64) []byte {
+	t.Helper()
 	var keys []*signv1.PublicKey
 	var priv []ed25519.PrivateKey
 	var ids [][]byte
@@ -42,7 +48,7 @@ func writeBundle(t *testing.T, dir string, now time.Time) []byte {
 	}
 	body := []byte("binary")
 	sum := sha256.Sum256(body)
-	m := &signv1.Manifest{Kind: signv1.Kind_KIND_NODE, Version: 1, CreatedAt: now.Unix(), ExpiresAt: exp, MinVersion: 1,
+	m := &signv1.Manifest{Kind: signv1.Kind_KIND_NODE, Version: 1, CreatedAt: createdAt, ExpiresAt: exp, MinVersion: 1,
 		Files: []*signv1.FileEntry{{Path: "bin/x", Sha256: sum[:], Size: uint64(len(body))}}}
 	payload, err := proto.Marshal(m)
 	if err != nil {
