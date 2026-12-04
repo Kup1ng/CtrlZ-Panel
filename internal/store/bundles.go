@@ -20,6 +20,11 @@ import (
 // `version_conflict`; the caller reads the row to tell which).
 var ErrBundleVersionConflict = errors.New("store: bundle version exists")
 
+// ErrBundleNotActivatable is returned by BundleActivate for a version whose row is not staged or previous. A failed row (files_missing, a
+// refused import) was never verified in place, and 6.2 keeps it out of use until a new import replaces it: putting it into use would list it in
+// every node's wanted_bundles and move the good version to previous.
+var ErrBundleNotActivatable = errors.New("store: bundle version is not staged or previous")
+
 // ErrUploadOpen is returned when the admin has an open upload already (one per admin, 10.2).
 var ErrUploadOpen = errors.New("store: an upload is open")
 
@@ -142,7 +147,7 @@ func (g GlobalTx) BundleSetState(id uuid.UUID, state string, activatedAt *time.T
 
 // BundleActivate makes a version of a kind the active one and the old active the previous one, in one transaction (worker, 6.2 item 5). The old
 // previous goes back to staged, so the retention judges it like any other version. ErrNotFound when the kind has no such version. Activating
-// the active version changes nothing.
+// the active version changes nothing. ErrBundleNotActivatable when the row is failed: only a staged or a previous version goes into use.
 func (g GlobalTx) BundleActivate(kind string, version int64, at time.Time) error {
 	all, err := collectBundles(g.tx.Query(g.ctx, qBundlesOfKindLock, kind))
 	if err != nil {
@@ -166,6 +171,10 @@ func (g GlobalTx) BundleActivate(kind string, version int64, at time.Time) error
 	}
 	if target.State == "active" {
 		return nil
+	}
+	// Before any row moves: a refused version leaves the old active and previous exactly as they were.
+	if target.State != "staged" && target.State != "previous" {
+		return ErrBundleNotActivatable
 	}
 	// Order matters: the partial unique indexes see each statement as it ends.
 	// The old previous is staged even when it is the target (a rollback): the target must leave the previous slot before the old active takes it.

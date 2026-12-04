@@ -400,7 +400,7 @@ tables:
     worker: "S"
   bundle_uploads:
     worker: "S U(state,error_code) D"
-    admin: "S I(admin_id,size_bytes,sha256) U(next_chunk,state,error_code) D"
+    admin: "S I(admin_id,size_bytes,sha256) U(next_chunk,state) D"
   geoip_versions:
     hub: "S"
     compiler: "S"

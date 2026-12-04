@@ -157,6 +157,39 @@ func TestP6AcmeOrderLifeAndChallenges(t *testing.T) {
 		}
 		return nil
 	})
+
+	// The end of an order (O2-r2-1): a done order gets its finish time from the statement when the caller names none, and a failed one whose
+	// given time is an hour before the row's own is held to created_at, so neither write meets acme_orders_finished_check (23514).
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		if ok, err := g.AcmeOrderSet(first, store.AcmeOrderUpdate{State: "done", CA: "letsencrypt"}); err != nil || !ok {
+			return fmt.Errorf("done with no finish time: %v %v", ok, err)
+		}
+		o, err := g.AcmeOrderGet(first)
+		if err != nil || o.State != "done" || o.FinishedAt == nil || o.FinishedAt.Before(o.CreatedAt) {
+			return fmt.Errorf("a done order reads %+v: %v", o, err)
+		}
+		return nil
+	})
+	var second uuid.UUID
+	global(t, ctx, admin, func(g store.GlobalTx) error {
+		var err error
+		second, err = g.AcmeOrderQueue("wildcard", "renew", names, op) // the first one is closed, so the name set is free again
+		return err
+	})
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		o, err := g.AcmeOrderGet(second)
+		if err != nil {
+			return err
+		}
+		early := o.CreatedAt.Add(-time.Hour)
+		if ok, err := g.AcmeOrderSet(second, store.AcmeOrderUpdate{State: "failed", CA: "letsencrypt", ErrorCode: "x", FinishedAt: &early}); err != nil || !ok {
+			return fmt.Errorf("failed with a finish time before creation: %v %v", ok, err)
+		}
+		if o, err = g.AcmeOrderGet(second); err != nil || o.FinishedAt == nil || o.FinishedAt.Before(o.CreatedAt) {
+			return fmt.Errorf("a failed order reads %+v: %v", o, err)
+		}
+		return nil
+	})
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
@@ -365,6 +398,30 @@ func TestP6BundleLifeAndUpdateStatus(t *testing.T) {
 		return nil
 	})
 
+	// A failed row is never put into use (O2-r2-2): the refusal leaves the live pair as the rollback made it.
+	var id4 uuid.UUID
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		var err error
+		if id4, err = stage(g, 4); err != nil {
+			return err
+		}
+		ok, err := g.BundleSetState(id4, "failed", nil, "files_missing")
+		if err != nil || !ok {
+			return fmt.Errorf("failing version 4: %v %v", ok, err)
+		}
+		return nil
+	})
+	if err := worker.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.BundleActivate("geoip", 4, at) }); !errors.Is(err, store.ErrBundleNotActivatable) {
+		t.Fatalf("activating a failed version: %v, want ErrBundleNotActivatable", err)
+	}
+	global(t, ctx, hub, func(g store.GlobalTx) error {
+		live, err := g.BundlesLive()
+		if err != nil || len(live) != 2 || live[0].Version != 3 || live[0].State != "previous" || live[1].Version != 2 || live[1].State != "active" {
+			return fmt.Errorf("live rows after the refusal %+v: %v", live, err)
+		}
+		return nil
+	})
+
 	// Requests and uploads.
 	var req uuid.UUID
 	global(t, ctx, admin, func(g store.GlobalTx) error {
@@ -412,6 +469,13 @@ func TestP6BundleLifeAndUpdateStatus(t *testing.T) {
 		}
 		return nil
 	})
+	// The state of an upload after that is the worker's alone (O2-r2-3): the admin's grant holds no error_code. Its own transaction, because a refused statement aborts one.
+	if err := admin.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := g.BundleUploadSetState(up.ID, "failed", "forged")
+		return err
+	}); !errors.Is(err, store.ErrPermission) {
+		t.Fatalf("the admin sets the state of an upload: %v, want ErrPermission", err)
+	}
 	global(t, ctx, worker, func(g store.GlobalTx) error {
 		r, ok, err := g.BundleRequestNext()
 		if err != nil || !ok || r.ID != req || r.Version != 2 {

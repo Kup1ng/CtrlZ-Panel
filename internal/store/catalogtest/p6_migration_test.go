@@ -374,7 +374,25 @@ func TestP6UploadsAndStatus(t *testing.T) {
 	want(t, "the admin changes the size", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET size_bytes = 2`), "42501")
 	want(t, "the admin counts a chunk", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET next_chunk = next_chunk + 1`), "")
 	want(t, "a second open upload of one admin", h.seq("admin", nil, up("1"), up("2")), "23505")
-	want(t, "an upload after the first was taken", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET state = 'taken'`, up("2")), "")
+	// The admin counts a chunk and closes its own open upload, and does nothing else to the state (O2-r2-3, 0118): the worker alone takes, fails
+	// or reopens one, and the code of a failure is the worker's to write.
+	want(t, "the admin closes its upload", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET state = 'received'`), "")
+	want(t, "the admin fails its upload", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET state = 'failed'`), "42501")
+	want(t, "the admin takes its upload", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET state = 'taken'`), "42501")
+	want(t, "the admin writes a code", h.seq("admin", nil, up("1"), `UPDATE ctrlz.bundle_uploads SET error_code = 'forged'`), "42501")
+	want(t, "the admin starts an upload that is not open", h.seq("admin", nil, fmt.Sprintf(`INSERT INTO ctrlz.bundle_uploads (admin_id, size_bytes, state) VALUES ('%s', 1, 'received')`, p6Admin)), "42501")
+	// An upload that is no longer open is out of the admin's reach: no reopening, no more chunks, no change once the worker may have it.
+	h.exec(up("1"))
+	h.exec(`UPDATE ctrlz.bundle_uploads SET state = 'received'`)
+	for _, set := range []string{"state = 'open'", "state = 'failed'", "next_chunk = next_chunk + 1"} {
+		if n, code := h.affected("admin", nil, `UPDATE ctrlz.bundle_uploads SET `+set); code != "" || n != 0 {
+			t.Errorf("the admin sets %s on a received upload: %d rows, %q, want none", set, n, code)
+		}
+	}
+	// The next upload starts after the first was taken (by the worker, so the row is moved here as the superuser).
+	h.exec(`UPDATE ctrlz.bundle_uploads SET state = 'taken'`)
+	want(t, "an upload after the first was taken", h.seq("admin", nil, up("2")), "")
+	h.exec("DELETE FROM ctrlz.bundle_uploads")
 	want(t, "an upload of 256 MiB", h.seq("admin", nil, up("268435456")), "")
 	want(t, "an upload of 256 MiB and a byte", h.seq("admin", nil, up("268435457")), "23514")
 	want(t, "an empty upload", h.seq("admin", nil, up("0")), "23514")

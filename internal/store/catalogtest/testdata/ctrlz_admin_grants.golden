@@ -33,7 +33,10 @@ policy block_pages tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.curr
 policy block_roots tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy bundle_requests admin_read SELECT PERMISSIVE using=true check=-
 policy bundle_requests admin_request INSERT PERMISSIVE using=- check=true
-policy bundle_uploads admin_all ALL PERMISSIVE using=true check=true
+policy bundle_uploads admin_delete DELETE PERMISSIVE using=true check=-
+policy bundle_uploads admin_insert INSERT PERMISSIVE using=- check=(state = 'open'::text)
+policy bundle_uploads admin_select SELECT PERMISSIVE using=true check=-
+policy bundle_uploads admin_update UPDATE PERMISSIVE using=(state = 'open'::text) check=(state = ANY (ARRAY['open'::text, 'received'::text]))
 policy certificate_revocations admin_read SELECT PERMISSIVE using=true check=-
 policy certificate_revocations admin_request INSERT PERMISSIVE using=- check=(EXISTS ( SELECT 1
    FROM ctrlz.certificates c
@@ -119,7 +122,7 @@ table bundle_requests SELECT
 table bundle_uploads DELETE
 table bundle_uploads INSERT (admin_id, sha256, size_bytes)
 table bundle_uploads SELECT
-table bundle_uploads UPDATE (error_code, next_chunk, state)
+table bundle_uploads UPDATE (next_chunk, state)
 table bundles SELECT
 table catalog_common_domains INSERT
 table catalog_common_domains SELECT

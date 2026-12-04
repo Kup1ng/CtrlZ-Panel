@@ -117,6 +117,9 @@ named:
   - {table: bundle_requests, name: worker_old, cmd: DELETE, role: ctrlz_worker, restrictive: true, qual: "(created_at < (now() - '30 days'::interval))", with_check: null}
   - {table: bundle_requests, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: bundle_requests, name: admin_request, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "true"}
-  - {table: bundle_uploads, name: admin_all, cmd: ALL, role: ctrlz_admin, qual: "true", with_check: "true"}
+  - {table: bundle_uploads, name: admin_select, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: bundle_uploads, name: admin_delete, cmd: DELETE, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: bundle_uploads, name: admin_insert, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "(state = 'open'::text)"}
+  - {table: bundle_uploads, name: admin_update, cmd: UPDATE, role: ctrlz_admin, qual: "(state = 'open'::text)", with_check: "(state = ANY (ARRAY['open'::text, 'received'::text]))"}
   - {table: bundle_uploads, name: worker_all, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
   - {table: bundle_uploads, name: worker_old, cmd: DELETE, role: ctrlz_worker, restrictive: true, qual: "(created_at < (now() - '1 day'::interval))", with_check: null}
