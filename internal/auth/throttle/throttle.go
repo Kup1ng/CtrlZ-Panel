@@ -42,25 +42,26 @@ type Scope string
 
 // The scopes of spec 4.5.
 const (
-	LoginPhoneNet    Scope = "login_phone_net"        // phone + source network
-	LoginPhone       Scope = "login_phone"            // phone
-	LoginNet         Scope = "login_net"              // source network
-	LoginNet48       Scope = "login_net48"            // IPv6 /48
-	LoginMarker      Scope = "login_marker"           // device marker id, for a marker that holds for the account
-	TOTPUser         Scope = "totp_user"              // user id; the second factor of a login whose first step was a PASSWORD
-	TOTPSMS          Scope = "totp_sms"               // user id; the second factor of a login or a reset whose first step was an SMS code
-	TOTPMarker       Scope = "totp_marker"            // device marker id; the second factor asked of a browser whose marker holds for the account
-	RecoveryUser     Scope = "recovery_user"          // user id; a recovery code on a PASSWORD ticket, which cannot be walked and has no ceiling
-	RecoverySMS      Scope = "recovery_sms"           // user id; a recovery code on a ticket an SMS code opened
-	RecoveryMarker   Scope = "recovery_marker"        // device marker id; a recovery code from a browser whose marker holds for the account
-	ReauthPasskey    Scope = "reauth_passkey_session" // tenant session id; the passkey assertion asked of a bare session cookie
-	ReauthSession    Scope = "reauth_session"         // tenant session id; the proof asked of a bare session cookie
-	TOTPSession      Scope = "totp_session"           // tenant session id; the second factor asked of a bare session cookie
-	ResetPasskeyUser Scope = "reset_passkey_user"     // user id of a reset ticket; the passkey step of a reset
-	OTPVerifyNet     Scope = "otp_verify_net"         // source network
-	InviteNet        Scope = "invite_net"             // source network, bad invite tokens only
-	InviteNet48      Scope = "invite_net48"           // IPv6 /48, bad invite tokens only
-	InviteUse        Scope = "invite_use"             // invite id, live invite tokens
+	LoginPhoneNet      Scope = "login_phone_net"        // phone + source network
+	LoginPhone         Scope = "login_phone"            // phone
+	LoginNet           Scope = "login_net"              // source network
+	LoginNet48         Scope = "login_net48"            // IPv6 /48
+	LoginMarker        Scope = "login_marker"           // device marker id, for a marker that holds for the account
+	TOTPUser           Scope = "totp_user"              // user id; the second factor of a login whose first step was a PASSWORD
+	TOTPSMS            Scope = "totp_sms"               // user id; the second factor of a login or a reset whose first step was an SMS code
+	TOTPMarker         Scope = "totp_marker"            // device marker id; the second factor asked of a browser whose marker holds for the account
+	RecoveryUser       Scope = "recovery_user"          // user id; a recovery code on a PASSWORD ticket, which cannot be walked and has no ceiling
+	RecoverySMS        Scope = "recovery_sms"           // user id; a recovery code on a ticket an SMS code opened
+	RecoveryMarker     Scope = "recovery_marker"        // device marker id; a recovery code from a browser whose marker holds for the account
+	ReauthPasskey      Scope = "reauth_passkey_session" // tenant session id; the passkey assertion asked of a bare session cookie
+	ReauthSession      Scope = "reauth_session"         // tenant session id; the proof asked of a bare session cookie
+	TOTPSession        Scope = "totp_session"           // tenant session id; the second factor asked of a bare session cookie
+	ResetPasskeyUser   Scope = "reset_passkey_user"     // user id of a reset ticket; the passkey step of a reset
+	OTPVerifyNet       Scope = "otp_verify_net"         // source network
+	InviteUse          Scope = "invite_use"             // invite id inside a link whose signature checked (stored under the database scope invite_net)
+	ProfileUnlock      Scope = "profile_unlock"         // tenant and profile; the password of a locked profile
+	ProfileLockTenant  Scope = "profile_lock_tenant"    // tenant; every lock and unlock attempt of the tenant, no success clears it
+	OTPVerifyChallenge Scope = "otp_verify_challenge"   // OTP challenge id whose tag checked
 
 	AdminLogin       Scope = "admin_login"        // username + source network
 	AdminLoginUser   Scope = "admin_login_user"   // username
@@ -112,14 +113,17 @@ func (*TooManyError) Is(target error) bool { return target == ErrTooMany }
 // Who is everything a key can be made of. A scope reads the parts its registry
 // entry names and nothing else; the caller fills what it has.
 type Who struct {
-	IP       netip.Addr
-	Phone    string    // normalised E.164
-	Username string    // an admin username; trimmed and lower-cased here
-	User     uuid.UUID // a tenant user
-	Admin    uuid.UUID
-	Session  uuid.UUID // a session of the service that is live (principal.SessionID, tenant or admin)
-	Marker   string    // the id inside a device marker whose seal and subject checked
-	Invite   uuid.UUID // an invite that exists and is live
+	IP        netip.Addr
+	Phone     string    // normalised E.164
+	Username  string    // an admin username; trimmed and lower-cased here
+	User      uuid.UUID // a tenant user
+	Admin     uuid.UUID
+	Session   uuid.UUID // a session of the service that is live (principal.SessionID, tenant or admin)
+	Marker    string    // the id inside a device marker whose seal and subject checked
+	Invite    uuid.UUID // the id inside an invite link whose signature checked
+	Tenant    uuid.UUID // the tenant of a live session
+	Profile   uuid.UUID // a profile of that tenant: its key holds the tenant id too, so no other tenant meets it
+	Challenge uuid.UUID // an OTP challenge whose tag checked (the row id)
 }
 
 // part returns the value of one key part. skip says the part does not apply to
@@ -160,6 +164,18 @@ func (w Who) part(p budget.Part) (v string, skip bool, err error) {
 		if w.Invite != uuid.Nil {
 			v = w.Invite.String()
 		}
+	case budget.PartTenant:
+		if w.Tenant != uuid.Nil {
+			v = w.Tenant.String()
+		}
+	case budget.PartProfile:
+		if w.Tenant != uuid.Nil && w.Profile != uuid.Nil {
+			v = w.Tenant.String() + "/" + w.Profile.String()
+		}
+	case budget.PartChallenge:
+		if w.Challenge != uuid.Nil {
+			v = w.Challenge.String()
+		}
 	default:
 		return "", false, errEmptyKeyPart
 	}
@@ -179,6 +195,9 @@ type Service struct {
 	refund func(ctx context.Context, scope string, key []byte, window time.Duration, epoch int64) error
 	// onCeiling is told when the long ceiling of a scope refuses (WithCeilingHook).
 	onCeiling func(Scope)
+	// onRefuse is told, with the bucket and nothing else, each time a window refuses a hit (WithRefusalHook): the
+	// data the network bucket numbers are set from (tenant-r18-6, D64 net-bucket-numbers).
+	onRefuse func(budget.Bucket)
 }
 
 // NewUser is the api's throttle: user scopes, keys under auth_mac.
@@ -298,6 +317,9 @@ func (s *Service) hitKey(ctx context.Context, b budget.Bucket, key []byte) error
 		return err
 	}
 	if !r.Allowed {
+		if s.onRefuse != nil {
+			s.onRefuse(b)
+		}
 		return &TooManyError{RetryAfter: r.RetryAfter}
 	}
 	// The window the attempt was counted in goes into the book of the request, so that a refund made
@@ -569,10 +591,16 @@ func (s *Service) LoginSuccess(ctx context.Context, phone string, ip netip.Addr,
 	return errors.Join(errs...)
 }
 
-// OTPVerifyHit counts one OTP check on the network. Only the public routes call
-// it (login, register without an invite, reset): a signed-in route has a subject to count on
-// (reauth_session) and is never charged to the network.
-func (s *Service) OTPVerifyHit(ctx context.Context, ip netip.Addr) error {
+// OTPVerifyHit counts one OTP check. challenge is the id of the challenge the request carries when its tag checked
+// (otp.Service.OpenChallenge), and uuid.Nil for a request that proved nothing: a tagged one counts on the challenge, so
+// strangers on a shared carrier /24 cannot spend what an honest user's check needs, and anything else counts on the
+// network (D64 nat-proof-tag; rule budget-keying). Only the public routes call it (login, register without an invite,
+// reset): a signed-in route has a subject to count on (reauth_session) and is never charged to the network.
+func (s *Service) OTPVerifyHit(ctx context.Context, ip netip.Addr, challenge uuid.UUID) error {
+	if challenge != uuid.Nil {
+		// The key holds no address (the pipeline has already refused a request without one), so none is needed here.
+		return s.Charge(ctx, OTPVerifyChallenge, Who{IP: ip, Challenge: challenge})
+	}
 	return s.Charge(ctx, OTPVerifyNet, Who{IP: ip})
 }
 
@@ -581,35 +609,30 @@ func (s *Service) OTPVerifyHit(ctx context.Context, ip netip.Addr) error {
 // busy and looked at nothing (tenant-r5-1). A wrong code keeps its count. Whoever can send a
 // right code has paid an SMS for it, and the five tries a challenge holds and the per-phone caps
 // of 5.1 bound that; what the network scope bounds is wrong guesses.
-func (s *Service) OTPVerifyRefund(ctx context.Context, ip netip.Addr) error {
+func (s *Service) OTPVerifyRefund(ctx context.Context, ip netip.Addr, challenge uuid.UUID) error {
+	if challenge != uuid.Nil {
+		return s.Refund(ctx, OTPVerifyChallenge, Who{IP: ip, Challenge: challenge})
+	}
 	return s.Refund(ctx, OTPVerifyNet, Who{IP: ip})
 }
 
-// InviteHit counts one use of an invite token (lookup, code request, register). live is
-// the id of the invite when the token turned out to be live, and uuid.Nil when it was
-// unknown, used, revoked or expired.
+// InviteHit counts one use of an invite link (lookup, code request, register) on the invite id inside it. The
+// caller has opened the link (internal/auth/invite, signature checked, no I/O), so the id is a claim of the admin
+// process and not a guess of a stranger: every use of it counts here BEFORE the row is read, whether the row is
+// live, used, revoked or gone, and whatever network it comes from. A holder of a dead link therefore buys at most
+// invite_use's limit of reads in a window and spends nobody else's budget (D67, rule budget-keying).
 //
-// A live invite is a proof, and its uses count on the invite itself whatever network they
-// come from: an honest invitee behind a carrier NAT shares nothing with strangers, and
-// whoever holds the token and moves networks gets no fresh budget. Anything else is a
-// request that proved nothing and counts on the network. The network scope is never
-// charged by a live token and so never refuses one (rule budget-keying; rounds 1 to 3
-// chose this charge point per route and each choice let somebody spend what an honest
-// invitee needed). One entry point decides, so a route cannot choose the other.
-func (s *Service) InviteHit(ctx context.Context, ip netip.Addr, live uuid.UUID) error {
+// A link that does not open never reaches this function: it is refused in process, with no throttle row and no
+// database read (D67), so there is no scope for a bad token and no network count of one. A nil id is a caller
+// that did not open anything and is refused.
+func (s *Service) InviteHit(ctx context.Context, ip netip.Addr, id uuid.UUID) error {
 	if netkey.Net(ip) == "" {
 		return errNoClientAddress
 	}
-	if live != uuid.Nil {
-		return s.Charge(ctx, InviteUse, Who{IP: ip, Invite: live})
+	if id == uuid.Nil {
+		return errEmptyKeyPart
 	}
-	// The /48 first, and its refusal ends the charge: a rotator through the /64s of one allocation spends the /48 and
-	// then writes no row per /64 (round 11, tenant-r11-4). An IPv4 address has no /48 and Charge skips the scope.
-	w := Who{IP: ip}
-	if err := s.Charge(ctx, InviteNet48, w); err != nil {
-		return err
-	}
-	return s.Charge(ctx, InviteNet, w)
+	return s.Charge(ctx, InviteUse, Who{IP: ip, Invite: id})
 }
 
 // AdminLoginHits counts an admin login attempt (4.5, 10.2). markerID is the id of
@@ -778,10 +801,34 @@ func (s *Service) WithCeilingHook(f func(Scope)) *Service {
 func (s Scope) Valid() bool {
 	switch s {
 	case LoginPhoneNet, LoginPhone, LoginNet, LoginNet48, LoginMarker, TOTPUser, TOTPSMS, TOTPMarker, RecoveryUser, RecoverySMS, RecoveryMarker, ReauthPasskey, ReauthSession, TOTPSession, ResetPasskeyUser,
-		OTPVerifyNet, InviteNet, InviteNet48, InviteUse, AdminLogin, AdminLoginUser, AdminLoginNet, AdminLoginMarker, AdminReauth, AdminTOTP, AdminTOTPSession:
+		OTPVerifyNet, OTPVerifyChallenge, InviteUse, ProfileUnlock, ProfileLockTenant, AdminLogin, AdminLoginUser, AdminLoginNet, AdminLoginMarker, AdminReauth, AdminTOTP, AdminTOTPSession:
 		return true
 	}
 	return false
+}
+
+// WithRefusalHook returns the service with a function that is told, with the bucket and nothing else, each time a
+// window (the short one, or the long ceiling of a scope) refuses an attempt. It is what lets the operator count the
+// refusals of every network and subject bucket, so that the numbers of the network buckets can be set from data at
+// the P4b gate (tenant-r18-6). The hook gets no key, no phone number and no address.
+func (s *Service) WithRefusalHook(f func(budget.Bucket)) *Service {
+	c := *s
+	c.onRefuse = f
+	return &c
+}
+
+// RefusalLog is the hook both servers pass to WithRefusalHook: it counts the refusal (budget.Refusals) and writes
+// one closed line when the count of the bucket reaches a power of two, with the bucket, the kind of key it counts
+// on and the count, and nothing else. A nil logger or counter logs nothing and counts nothing.
+func RefusalLog(log *slog.Logger, r *budget.Refusals) func(budget.Bucket) {
+	return func(b budget.Bucket) {
+		if log == nil {
+			return
+		}
+		if n, due := r.Note(b); due {
+			log.Warn("a bucket refused an attempt", logattr.Enum("bucket", b.LogName()), logattr.Enum("key_kind", b.KeyKind()), logattr.Int("refusals", int(n)))
+		}
+	}
 }
 
 // WithRefund returns the service with a refund function, for tests that build one from parts.
@@ -797,6 +844,20 @@ func CeilingLog(log *slog.Logger) func(Scope) {
 	return func(sc Scope) {
 		if log != nil {
 			log.Warn("the long attempt ceiling of a second-factor scope refused", logattr.Enum("scope", sc))
+		}
+	}
+}
+
+// CapRefusalLog is the hook of the OTP caps, which are not a bucket of the registry (the OTP caps of spec 5.1, which
+// auth_otp_issue checks): it counts the refusal and writes one closed line at each power of two, with the cap and
+// the count and nothing else, the same data RefusalLog gives for the buckets (tenant-r18-19).
+func CapRefusalLog(log *slog.Logger, r *budget.Refusals) func(budget.CapName) {
+	return func(c budget.CapName) {
+		if log == nil {
+			return
+		}
+		if n, due := r.NoteCap(c); due {
+			log.Warn("the OTP caps refused a code request", logattr.Enum("cap", c), logattr.Int("refusals", int(n)))
 		}
 	}
 }

@@ -22,8 +22,9 @@ type Snapshot struct {
 	Throttle map[string]Tally `json:"throttle"`
 	// Gateways has five entries: "failures" (the sum of consecutive_failures), "open" (how many
 	// breakers are open now), "held" (how many gateways carry the hold of a refused login), "blocked"
-	// (how many cannot send for the credentials they have: held, judged unusable or with none, which is
-	// what auth_public_config reads, sms-r15-5) and "public_sms_available" (1 when auth_public_config says the login
+	// (how many cannot send for the credentials they have: held, judged unusable or with none; the router's
+	// own view, which the public flag no longer reads since sms-r18-2, only its unusable part) and
+	// "public_sms_available" (1 when auth_public_config says the login
 	// page offers an SMS code). Each is the Sum of its Tally.
 	Gateways map[string]Tally `json:"gateways"`
 }
@@ -36,14 +37,16 @@ type Snapshot struct {
 // before-rows: the request that sent a code on one side of the boundary showed as a movement of
 // minus one row and minus one in the sum, which the oracle read as a difference between a known
 // and an unknown phone (round 13, CI run, TestOracleGateHeld/register/open). A key that is counted
-// on two days is still one key, and the sum does not care which day a count is on.
+// on two days is still one key, and the sum does not care which day a count is on. The global count is
+// sixteen shard rows ('all', 'all:1' to 'all:15', db-r18-2) and a request picks one at random, so the
+// shards are ONE key here: which row a count landed on is chance, not something an account selects.
 func Take(t *testing.T, env *authtest.Env) Snapshot {
 	t.Helper()
 	// One query, one connection: a snapshot is taken twice per run.
 	var raw string
 	env.Scan(t, `SELECT jsonb_build_object(
 	  'sms', (SELECT COALESCE(jsonb_object_agg(scope, jsonb_build_object('rows', n, 'sum', s, 'cost', c)), '{}')
-	          FROM (SELECT scope, count(DISTINCT key) AS n, sum(count) AS s, (sum(cost) * 10000)::bigint AS c
+	          FROM (SELECT scope, count(DISTINCT CASE WHEN scope = 'global' AND key LIKE 'all:%' THEN 'all' ELSE key END) AS n, sum(count) AS s, (sum(cost) * 10000)::bigint AS c
 	                FROM ctrlz.sms_counters WHERE (count > 0 OR cost > 0) GROUP BY scope) q),
 	  'throttle', (SELECT COALESCE(jsonb_object_agg(scope, jsonb_build_object('rows', n, 'sum', s, 'cost', 0)), '{}')
 	          FROM (SELECT scope, count(*) AS n, sum(count) AS s FROM ctrlz.auth_throttle GROUP BY scope) q),

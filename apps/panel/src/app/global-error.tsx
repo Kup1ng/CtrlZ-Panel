@@ -29,6 +29,10 @@ const quiet = "light-dark(#52525b, #a1a1aa)";
 export default function GlobalError({error, reset}: {error: Error & {digest?: string}; reset: () => void}) {
   return (
     <html lang="fa" dir="rtl" style={{colorScheme: "light dark"}}>
+      {/* A document needs a title (WCAG 2.4.2, axe document-title): this one replaces the layout that would have given it, so it names itself in both languages. */}
+      <head>
+        <title>{`${COPY.fa.title} / ${COPY.en.title}`}</title>
+      </head>
       <body
         style={{
           margin: 0,

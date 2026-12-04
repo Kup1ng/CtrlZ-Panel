@@ -1,6 +1,8 @@
 package lint_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"go/ast"
 	"go/constant"
@@ -13,6 +15,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/lockrank"
 )
 
 // The bounded-sweeps rule (P1 auth review, round 5, topic 16; spec 9.5, 10.4, 18.3).
@@ -26,11 +30,12 @@ import (
 //  1. Every DELETE or UPDATE that can retire many rows is a batch bounded by primary key:
 //     `WHERE <pk> IN (SELECT <pk> FROM <same table> ... LIMIT <parameter>)`. A statement
 //     may instead be keyed (`id = $n`, one row), or be named in sweepNotASweep with the
-//     reason it is neither. The scope is every statement of internal/store/worker_*.go,
-//     every DELETE of the module's SQL constants, and the bodies of the definer functions
-//     the worker runs (a name that says sweep, purge, expire, cleanup, retention, prune or
-//     starts with worker_). A new statement that is none of the three fails, and so does a
-//     registry entry that no longer matches one.
+//     reason it is neither. The scope is EVERY DELETE and EVERY UPDATE of every SQL
+//     constant of the module and of every live definer function, whatever its file and its
+//     name (sms-r16-15: until round 16 it was the files worker_*.go and the functions whose
+//     name said sweep, purge, expire, cleanup, retention or prune, so a retention statement
+//     written under another name was never read). A new statement that is none of the
+//     three fails, and so does a registry entry that no longer matches one.
 //  2. Every call of a store batch method (a GlobalTx or Tx method named ...Batch) from
 //     outside the store sits inside a transaction callback (WithGlobal or WithTenant), and
 //     that sits inside a sweepbatch.Drain callback. Drain is the one loop: it bounds the
@@ -40,26 +45,112 @@ import (
 //     statements, each reaching exactly one of Fast and Slow, and nothing else calls them
 //     outside tests.
 
+// The reasons of the statements that are neither keyed nor a bounded batch (sms-r16-15). The rule reads
+// EVERY DELETE and UPDATE of every SQL constant and every live function, whatever its file or its name,
+// so a retention statement written under a name with none of the old keywords fails like any other; each
+// entry below is addressed to a set its own parameters name, which no timer drives.
+const (
+	sweepSubject      = "addressed to the rows of one subject (a user, a session, a token family, a ticket, a phone change, an IP claim, a throttle scope) named by the statement's own parameters, and bounded by what that subject holds; nothing drives it by a timer, so there is no backlog to batch"
+	sweepEndpointRows = "addressed to the rows of one Endpoint, or of the ids one request names, picked once by the ordered locking subselect and bounded by what the request may hold (500 ids, 64 windows, the clients of one Endpoint, 10 share links); a request of a tenant drives it, nothing drives it by a timer, so there is no backlog to batch"
+	sweepSingle       = "writes the one row of a singleton settings table, or the few rows of a table that holds one per provider or template; there is nothing to batch"
+)
+
 // sweepNotASweep names the statements that are in scope and are neither bounded nor keyed,
 // with the reason each is not a retention sweep. The key is the Go constant or the SQL
 // function.
 var sweepNotASweep = map[string]string{
-	"qCountersRefund": "gives one message's count back to one counter row named by its whole primary key (day, scope, key)",
-	"qRecoveryDelete": "replaces the recovery codes of one user on regeneration: at most the ten of a set, not a retention sweep",
+	"qOutboxFirstGate": "the day's outbox counter: an upsert from a one-row CTE whose conflict update touches the one counter row (day, 'global', 'outbox'), compared and written in the one statement (9.5, 9.6)",
+	"qCountersRefund":  "gives one message's count back to one shard of the day's global counter, picked by an ordered locking subselect that skips locked rows (LIMIT 1, never waits)",
+	"qRecoveryDelete":  "replaces the recovery codes of one user on regeneration: at most the ten of a set, not a retention sweep",
 	"worker_passkeys_mark_stale": "the RP ID change job: one tenant's credentials of another RP ID, in the one transaction that makes the change and its notices atomic (7.4); " +
 		"run by an admin action, not by a timer",
 	"worker_enforce_clear_without_live": "the second half of the RP ID change job, atomic with the first so nobody is locked out (7.4); run by an admin action, not by a timer",
+	"qAdminSessionsRevokeOthers":        sweepSubject,
+	"qPreviewResultsDelete":             "the stored preview results of one tenant, all at once: a Clear, a decrease of retention or the end of the account names the tenant, and a result lives an hour, so what the statement holds is bounded by the jobs of that hour; no timer drives it",
+	"qShareLinksRevokeAll":              "revokes every live share link of one tenant when its account ends: at most 10 links of each Endpoint, picked once by the ordered locking subselect; the end of the account drives it, no timer does",
+	"qDownloadLinksDeleteAll":           "deletes every download link of one tenant when its account ends: a link lives minutes and the tenant holds a few, picked once by the ordered locking subselect; the end of the account drives it, no timer does",
+	"qAdminJobsSupersede":               sweepSubject,
+	"qRecoveryUse":                      sweepSubject,
+	"qSessionRotateRefresh":             sweepSubject,
+	"qSessionRevokeRefresh":             sweepSubject,
+	"qSessionsRevokeOthers":             sweepSubject,
+	"qSessionsTrim":                     sweepSubject,
+	"qSessionsTrimRefresh":              sweepSubject,
+	"qRefreshRevokeOthers":              sweepSubject,
+	"qAPITokensRevoke":                  sweepSubject,
+	"qRefreshRevokeFamily":              sweepSubject,
+	"qRefreshRevokeFamilySession":       sweepSubject,
+	"promote_profile2":                  sweepSubject,
+	"auth_tickets_revoke":               sweepSubject,
+	"admin_revoke_user_sessions":        sweepSubject,
+	"auth_ticket_peek":                  sweepSubject,
+	"auth_ticket_take":                  sweepSubject,
+	"admin_throttle_refund":             sweepSubject,
+	"admin_throttle_reset":              sweepSubject,
+	"auth_throttle_refund":              sweepSubject,
+	"auth_throttle_reset":               sweepSubject,
+	"keytool_totp_declare_lost":         sweepSubject,
+	"qDomainApplyCommit":                sweepSingle,
+	"qDomainSet":                        sweepSingle,
+	"qFreeDNSSet":                       sweepSingle,
+	"qProxySettingsSet":                 sweepSingle,
+	"qGlobalPairSet":                    sweepSingle,
+	"qAdminJobsSupersedeParams":         sweepSubject,
+	"qUnblockSweep":                     "deletes only the requests older than 90 days (11), which no other statement touches; the worker can read only created_at (a system column such as ctid needs the table-level SELECT it lacks), so a keyed subselect is not possible and the batch is bounded by the age of the limit-th oldest row",
+	"qFreeCountersSweep":                "deletes only the counters older than 30 days (PS 5): one day's rows leave each day, a few hundred at most (a node writes a bucket a minute), which the hub never touches again; the worker can read only bucket_start, so a keyed subselect is not possible",
+	"qFreeBatchesSweep":                 "deletes only the dedupe rows of batches older than 30 days (PS 5): one day's rows leave each day, as many as the batches the nodes sent (one per 30 s per node); the worker can read only received_at, so a keyed subselect is not possible",
+	"qRegistrationSet":                  sweepSingle,
+	"qRegistrationGraceSet":             sweepSingle,
+	"qWebauthnConfigSet":                sweepSingle,
+	"qSMSRoutingAssign":                 sweepSingle,
+	"qSMSRoutingClear":                  sweepSingle,
+	"qSMSTemplateSet":                   sweepSingle,
+	"qSMSLimitsSet":                     sweepSingle,
+	"qServiceDelete":                    "keyed by its whole primary key (tenant, profile, service_slug): one row, named by the statement's own parameters",
+	"qBlockPageSet":                     "keyed by its whole primary key (tenant, profile): one row, named by the statement's own parameters; the table has no id column",
+	"qClientsDelete":                    sweepEndpointRows,
+	"qEndpointsBumpPair":                "steps pair_version of the Endpoints of one tenant, picked once by the ordered locking subselect and bounded by the Endpoint cap of the plan; an admin change of the global pair drives it through one job, nothing drives it by a timer",
+	"qLocFlagRules":                     "the location flags of one profile of one tenant (6.3): flips the column of the rows whose flag differs from their target, picked once by the ordered locking subselect; the profile bounds it",
+	"qLocFlagFolders":                   "the location flags of one profile of one tenant (6.3): flips the column of the folders whose flag differs from their target, picked once by the ordered locking subselect; the profile bounds it",
+	"qLocFlagDefault":                   "the location flag of the one options row of one profile of one tenant (6.3), keyed by its whole primary key",
+	"qLocFlagService":                   "the location flag of one service of one profile of one tenant (6.3), keyed by its whole primary key",
+	"qLocFlagOutboxDelete":              "deletes the location_flags rows the pass just worked, named by the ids it read (at most 100), in one DELETE by id (the worker holds no UPDATE, so no locking subselect), sorted by the caller of the statement",
+	"qAlertsCloseForNode":               "closes the open alerts of one node that the admin route revokes or removes, picked once by the ordered locking subselect; the node bounds it (at most one row of each of eight kinds)",
+	"qProfilesBumpVersion":              "steps the version of the (at most 50) profiles one batch of the expired-rule purge names, picked once by the ordered locking subselect; the batch bounds it",
+	"qConfigLogDelete":                  "keyed by its primary key seq, which this table has in place of id: one row, named by the statement's own parameter, in a batch the caller bounds",
+	"qArtifactDelete":                   "keyed by its primary key hash, which this table has in place of id: one row, named by the statement's own parameter, in a batch the caller bounds",
+	"qShareLinkDownloadsDelete":         sweepEndpointRows,
+	"qWindowsDelete":                    sweepEndpointRows,
+	"qEndpointsSetGroup":                sweepEndpointRows,
+	"qEndpointsDelete":                  sweepEndpointRows,
+	"qAuthorizedDelete":                 sweepEndpointRows,
+	"qShareLinksRevoke":                 sweepEndpointRows,
+	"qDownloadLinksDelete":              sweepEndpointRows,
+	"qHubEnroll":                        "keyed by token_hash, a unique column (ctrlz.node_enrollments, migration 0002): the one enrolment the token names, written once by the call that presents the token; nothing drives it by a timer",
+	"qFixtureDemote":                    "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table has no id column",
+	"qCompilerSnapshotDelete":           "keyed by its whole primary key (seq): one row, named by the statement's own parameter; the table has no id column",
+	"qCompilerArtifactGC":               "keyed by its whole primary key (hash): one row, named by the statement's own parameter; the table has no id column",
+	"qCompilerOutboxDelete":             "the rows an entry stands for, named by the ids of the marks the compiler read: its own statement, bounded by the 5,000 marks of a pass, deleted in the same transaction as the entry",
+	"qHubFailWrite":                     "the singleton row of pair_event_state (WHERE singleton, its primary key): one row, moved by the compare-and-set on its version that every signing event of the hub commits; nothing drives it by a timer",
+	"qIdempotencyFinish":                "keyed by its whole primary key (tenant, key): the one row the request inserted, named by the statement's own parameters",
+	"qHubConfigStates":                  "the upsert of what one node reported of its own configs (at most 64 entries of one Heartbeat, joined to the node's configs so another node's id writes nothing), keyed by config_id, the table's primary key; the hub sends it at most every 30 s or on a change",
+	"qHubBlockRootSet":                  "keyed by its whole primary key tenant_id, which this table has in place of id: the one root of the one account the statement names, given its certificate by the hub's pass of every 5 s",
+	"location_availability_sync":        "keeps the one row of (node, location) in step with the enabled configs of that pair, keyed by the whole primary key; the trigger of a write of one config, never a timer",
+	"node_alert_close":                  "closes the one open alert of one kind and one node (alerts_open_key_uq allows no second), for the eight kinds of P4b 11, when the condition is gone; named by its own parameters, not by a timer",
+	"hub_alert_close":                   "closes the one open alert of one kind and one key (alerts_open_key_uq allows no second), for the twelve kinds the hub raises about nodes and about itself, when the condition is gone; named by its own parameters, not by a timer",
+	"ip_claim_admin_add":                "releases the claims of one Endpoint of one tenant that lie inside the range an admin adds, locked in id order (id = ANY (ARRAY (SELECT id ... ORDER BY id FOR NO KEY UPDATE))); at most the 256 addresses of the widest range (a /24) and never more than the tenant's own quota, run by an admin action and not by a timer",
 }
 
 // sweepPrimaryKeys are the primary keys that are not just id. A bounded batch names the
 // whole key.
 var sweepPrimaryKeys = map[string]string{
-	"sms_counters":  "day,scope,key",
-	"auth_throttle": "scope,key",
+	"sms_counters":     "day,scope,key",
+	"auth_throttle":    "scope,key",
+	"idempotency_keys": "tenant_id,key",
+	// P5 7.6: the global bookkeeping tables and the stored preview results have no id column.
+	"analytics_gaps":         "node_id,bucket",
+	"filter_preview_results": "tenant_id,job_id",
 }
-
-// sweepFunctionName is the name of a definer function the rule reads.
-var sweepFunctionName = regexp.MustCompile(`(?i)^worker_|sweep|purge|expire|expiry|cleanup|retention|prune`)
 
 // ---------------------------------------------------------------------------
 // SQL reading
@@ -68,46 +159,113 @@ type dmlStatement struct {
 	kind  string // DELETE or UPDATE
 	table string
 	text  string // from the keyword to the end of the statement
+	// canon is the same text with the target spelled ctrlz.<table> (ONLY, quotes and a missing schema dropped),
+	// which is the form lockrank reads (db-r17-14: one grammar of the WHERE clause, not a second one here).
+	canon string
 }
 
-var dmlStart = regexp.MustCompile(`(?i)\b(DELETE\s+FROM|UPDATE)\s+ctrlz\.(\w+)`)
+// dmlWord finds every word that starts a statement that writes rows other than an INSERT. The rule
+// asks about every occurrence of one of these words and not about one spelling of a statement
+// (sms-r16-23): `UPDATE ONLY ctrlz.t`, `DELETE FROM ONLY ctrlz.t`, a quoted `"ctrlz"."t"`, an
+// unqualified table, MERGE and TRUNCATE were never read by the regular expression this replaced, so
+// a bulk statement written in any of them passed. Now an occurrence is either READ (dmlShape: the
+// optional ONLY, an optional schema, an optional quoted table, which are then judged like any other
+// statement), or a context that is not a statement (dmlNotAStatement), or it is reported as a form
+// the rule cannot read, which fails with no registry exemption.
+var (
+	dmlWord  = regexp.MustCompile(`(?i)\b(UPDATE|DELETE|MERGE|TRUNCATE)\b`)
+	dmlShape = regexp.MustCompile(`(?is)^(DELETE\s+FROM|UPDATE)\s+(?:ONLY\s+)?(?:"?ctrlz"?\s*\.\s*)?"?(\w+)"?`)
+	prevWord = regexp.MustCompile(`(\w+)\s*$`)
+)
 
-// dmlStatements finds the DELETE and UPDATE statements of a SQL text, a CTE or a function
-// body included. A statement ends at a semicolon, or at the parenthesis that closes the
-// one it is inside (a WITH ... AS (UPDATE ...)).
-func dmlStatements(sql string) []dmlStatement {
-	s := stripSQLComments(sql)
-	var out []dmlStatement
-	for _, m := range dmlStart.FindAllStringSubmatchIndex(s, -1) {
-		end := len(s)
-		depth := 0
-		inQuote := false
-	scan:
-		for i := m[0]; i < len(s); i++ {
-			switch c := s[i]; {
-			case c == '\'':
-				inQuote = !inQuote
-			case inQuote:
-			case c == '(':
-				depth++
-			case c == ')':
-				depth--
-				if depth < 0 {
-					end = i
-					break scan
-				}
-			case c == ';' && depth == 0:
-				end = i
-				break scan
-			}
+// dmlNotAStatement are the words that, standing before UPDATE or DELETE, make it part of something
+// else: a row lock (FOR UPDATE, FOR NO KEY UPDATE), an upsert (DO UPDATE, whose rows are the INSERT's
+// own), a foreign key action or trigger event (ON/AFTER/BEFORE/OR UPDATE).
+var dmlNotAStatement = map[string]bool{"FOR": true, "KEY": true, "DO": true, "ON": true, "AFTER": true, "BEFORE": true, "OR": true, "OF": true}
+
+// blankStrings replaces the inside of every string literal with spaces, keeping the length, so a
+// keyword in a message is not read and a position in the result is a position in the input.
+func blankStrings(s string) string {
+	b := []byte(s)
+	in := false
+	for i := 0; i < len(b); i++ {
+		switch {
+		case b[i] == '\'':
+			in = !in
+		case in && b[i] != '\n':
+			b[i] = ' '
 		}
+	}
+	return string(b)
+}
+
+// stmtEnd is where the statement that starts at from ends: a semicolon at its own depth, or the
+// parenthesis that closes the one it is inside.
+func stmtEnd(s string, from int) int {
+	depth := 0
+	inQuote := false
+	for i := from; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'':
+			inQuote = !inQuote
+		case inQuote:
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+			if depth < 0 {
+				return i
+			}
+		case c == ';' && depth == 0:
+			return i
+		}
+	}
+	return len(s)
+}
+
+var insertInto = regexp.MustCompile(`(?is)^INSERT\s+INTO\s+(?:"?ctrlz"?\s*\.\s*)?"?(\w+)"?`)
+
+// dmlStatements finds the statements of a SQL text that write rows other than an INSERT, a CTE or a
+// function body included, and the occurrences it cannot read. A statement ends at a semicolon, or
+// at the parenthesis that closes the one it is inside (a WITH ... AS (UPDATE ...)).
+func dmlStatements(sql string) (stmts []dmlStatement, unread []string) {
+	s := blankStrings(stripSQLComments(sql))
+	for _, m := range dmlWord.FindAllStringIndex(s, -1) {
+		word := strings.ToUpper(s[m[0]:m[1]])
+		if pw := prevWord.FindStringSubmatch(s[:m[0]]); pw != nil && dmlNotAStatement[strings.ToUpper(pw[1])] && (word == "UPDATE" || word == "DELETE") {
+			if strings.ToUpper(pw[1]) == "DO" {
+				// An upsert writes the rows its INSERT names, which is bounded unless the INSERT
+				// reads them from a SELECT (a bulk update by another name).
+				// It is read as an UPDATE of the INSERT's table, judged like any other: keyed, bounded,
+				// or listed with the reason and pinned to its text.
+				head := s[:m[0]]
+				if i := strings.LastIndex(strings.ToUpper(head), "INSERT"); i >= 0 && len(atDepth0(head[i:], "SELECT")) > 0 {
+					if im := insertInto.FindStringSubmatch(s[i:]); im != nil {
+						stmts = append(stmts, dmlStatement{kind: "UPDATE", table: im[1], text: s[i:stmtEnd(s, i)]})
+					} else {
+						unread = append(unread, "an INSERT ... SELECT ... ON CONFLICT DO UPDATE whose table the rule cannot read")
+					}
+				}
+			}
+			continue
+		}
+		sm := dmlShape.FindStringSubmatchIndex(s[m[0]:])
+		if sm == nil {
+			if strings.TrimSpace(s) == strings.TrimSpace(s[m[0]:m[1]]) {
+				continue // the whole text is the word: a name or a verb, not a statement
+			}
+			unread = append(unread, fmt.Sprintf("%s is a write the rule cannot read (%.40q); write it as DELETE FROM ctrlz.<table> or UPDATE ctrlz.<table>", word, strings.Join(strings.Fields(s[m[0]:]), " ")))
+			continue
+		}
+		end := stmtEnd(s, m[0])
 		kind := "UPDATE"
-		if strings.HasPrefix(strings.ToUpper(s[m[2]:m[3]]), "DELETE") {
+		if strings.HasPrefix(strings.ToUpper(s[m[0]+sm[2]:m[0]+sm[3]]), "DELETE") {
 			kind = "DELETE"
 		}
-		out = append(out, dmlStatement{kind: kind, table: s[m[4]:m[5]], text: s[m[0]:end]})
+		table := s[m[0]+sm[4] : m[0]+sm[5]]
+		stmts = append(stmts, dmlStatement{kind: kind, table: table, text: s[m[0]:end], canon: strings.Replace(kind, "DELETE", "DELETE FROM", 1) + " ctrlz." + table + s[m[0]+sm[1]:end]})
 	}
-	return out
+	return stmts, unread
 }
 
 func wordByte(c byte) bool {
@@ -149,7 +307,6 @@ func splitAt(s string, pos []int, w string) []string {
 }
 
 var (
-	keyedConjunct  = regexp.MustCompile(`(?i)^(?:\w+\.)?id\s*=\s*\$\d+(?:::\w+)?$`)
 	inConjunct     = regexp.MustCompile(`(?is)^(.+?)\s+IN\s*\(`)
 	dollarParam    = regexp.MustCompile(`\$\d+`)
 	aliasPrefix    = regexp.MustCompile(`\b\w+\.`)
@@ -159,6 +316,14 @@ var (
 // judge says why a statement is neither keyed nor a batch bounded by its primary key, or
 // "" when it is one of the two. params are the names a limit may be drawn from: nothing for
 // a Go constant (its parameters are $n), the function's own parameters for a function body.
+//
+// Contract (db-r17-14). Which conjunct names one row, which conjunct is a batch, and whether the columns of
+// either belong to the written table are read by lockrank.Writes, the one grammar of the WHERE clause that
+// the lock-order rules share: an `id` of a joined table, or of an alias that is not the target's, is neither
+// keyed nor a bound. What this function adds is what that grammar does not judge: that the key is the table's
+// primary key (sweepPrimaryKeys), that the LIMIT is a parameter, and that the outer statement repeats the
+// subselect's predicate (recheck). A statement lockrank cannot read as a write of the table is neither keyed
+// nor bounded, so it fails closed.
 func judge(st dmlStatement, params []string) string {
 	where := atDepth0(st.text, "WHERE")
 	if len(where) == 0 {
@@ -175,16 +340,41 @@ func judge(st dmlStatement, params []string) string {
 	if pk == "" {
 		pk = "id"
 	}
+	var w lockrank.RowWrite
+	if ws, err := lockrank.Writes(st.canon); err == nil && len(ws) > 0 && ws[0].Table == st.table {
+		w = ws[0]
+	}
+	if w.Keyed && pk == "id" {
+		return ""
+	}
 	for _, c := range splitAt(cond, atDepth0(cond, "AND"), "AND") {
-		if keyedConjunct.MatchString(c) && pk == "id" {
-			return ""
-		}
+		c = anyArrayAsIn(c)
 		m := inConjunct.FindStringSubmatchIndex(c)
 		if m == nil {
 			continue
 		}
 		left := strings.ToLower(spaceAndParens.Replace(aliasPrefix.ReplaceAllString(c[m[2]:m[3]], "")))
-		if left != pk {
+		// The physical address of a row the subselect locks names one row of any table as well as its
+		// key does (db-r17-1: a row comparison of a composite key cannot use an index, ctid can).
+		if left != pk && left != "ctid" {
+			continue
+		}
+		var limit string
+		for _, b := range w.Batches {
+			if strings.Join(b.Key, ",") == left {
+				limit = strings.Join(b.Limit, " ")
+			}
+		}
+		if limit == "" {
+			continue // not a batch of the written table's own rows with a LIMIT
+		}
+		bounded := dollarParam.MatchString(limit)
+		for _, p := range params {
+			if regexp.MustCompile(`\b` + regexp.QuoteMeta(p) + `\b`).MatchString(limit) {
+				bounded = true
+			}
+		}
+		if !bounded {
 			continue
 		}
 		open := m[1] - 1 // the "(" after IN
@@ -202,34 +392,13 @@ func judge(st dmlStatement, params []string) string {
 			}
 		}
 		if closeAt != len(c)-1 {
-			continue // something follows the subselect: it is not the whole condition
+			continue
 		}
 		inner := strings.TrimSpace(c[open+1 : closeAt])
 		if !strings.HasPrefix(strings.ToUpper(inner), "SELECT") {
 			continue
 		}
-		if !regexp.MustCompile(`(?i)\bFROM\s+ctrlz\.` + st.table + `\b`).MatchString(inner) {
-			continue // the bound must come from the table being swept
-		}
-		lim := atDepth0(inner, "LIMIT")
-		if len(lim) == 0 {
-			continue
-		}
-		expr := inner[lim[0]+len("LIMIT"):]
-		for _, w := range []string{"FOR", "OFFSET"} {
-			if p := atDepth0(expr, w); len(p) > 0 {
-				expr = expr[:p[0]]
-			}
-		}
-		bounded := dollarParam.MatchString(expr)
-		for _, p := range params {
-			if regexp.MustCompile(`\b` + regexp.QuoteMeta(p) + `\b`).MatchString(expr) {
-				bounded = true
-			}
-		}
-		if bounded {
-			return recheck(splitAt(cond, atDepth0(cond, "AND"), "AND"), c, inner)
-		}
+		return recheck(splitAt(cond, atDepth0(cond, "AND"), "AND"), c, inner)
 	}
 	return fmt.Sprintf("%s ctrlz.%s is neither keyed (id = $n) nor bounded (%s IN (SELECT %s FROM ctrlz.%s ... LIMIT <parameter>))",
 		st.kind, st.table, pk, pk, st.table)
@@ -238,33 +407,26 @@ func judge(st dmlStatement, params []string) string {
 // ---------------------------------------------------------------------------
 // Go constants
 
-// sweepScope says whether a statement of this file is read by the rule.
-func sweepScope(path string, st dmlStatement) bool {
-	if strings.HasPrefix(path, "internal/store/worker_") {
-		return true
-	}
-	return st.kind == "DELETE"
-}
-
 // goSweepProblems judges the SQL constants of the module and the SQL literals that reach a
 // database call. It returns the problems and the registry names it used.
-func goSweepProblems(fset *token.FileSet, files []file) (problems []string, used map[string]bool) {
-	used = map[string]bool{}
+func goSweepProblems(fset *token.FileSet, files []file) (problems []string, used map[string][]string) {
+	used = map[string][]string{}
 	info, ok := typeInfo(fset, files)
 	if !ok {
 		return []string{"type information unavailable"}, used
 	}
 	judgeText := func(path, name string, pos token.Pos, sql string) {
-		for _, st := range dmlStatements(sql) {
-			if !sweepScope(path, st) {
-				continue
-			}
+		stmts, unread := dmlStatements(sql)
+		for _, u := range unread {
+			problems = append(problems, fmt.Sprintf("%s:%d: %s: %s", path, fset.Position(pos).Line, name, u))
+		}
+		for _, st := range stmts {
 			why := judge(st, nil)
 			if why == "" {
 				continue
 			}
 			if _, ok := sweepNotASweep[name]; ok && name != "" {
-				used[name] = true
+				used[name] = append(used[name], strings.Join(strings.Fields(st.text), " "))
 				continue
 			}
 			problems = append(problems, fmt.Sprintf("%s:%d: %s: %s", path, fset.Position(pos).Line, name, why))
@@ -384,19 +546,20 @@ func liveFunctions(files map[string]string) []sqlFunction {
 	return out
 }
 
-func functionSweepProblems(fns []sqlFunction) (problems []string, used map[string]bool) {
-	used = map[string]bool{}
+func functionSweepProblems(fns []sqlFunction) (problems []string, used map[string][]string) {
+	used = map[string][]string{}
 	for _, f := range fns {
-		if !sweepFunctionName.MatchString(f.name) {
-			continue
+		stmts, unread := dmlStatements(f.body)
+		for _, u := range unread {
+			problems = append(problems, fmt.Sprintf("%s: function %s: %s", f.file, f.name, u))
 		}
-		for _, st := range dmlStatements(f.body) {
+		for _, st := range stmts {
 			why := judge(st, f.params)
 			if why == "" {
 				continue
 			}
 			if _, ok := sweepNotASweep[f.name]; ok {
-				used[f.name] = true
+				used[f.name] = append(used[f.name], strings.Join(strings.Fields(st.text), " "))
 				continue
 			}
 			problems = append(problems, fmt.Sprintf("%s: function %s: %s", f.file, f.name, why))
@@ -542,8 +705,21 @@ func goroutineProblems(fset *token.FileSet, files []file) []string {
 				seen := map[string]int{}
 				gos := 0
 				ast.Inspect(fd.Body, func(n ast.Node) bool {
-					g, ok := n.(*ast.GoStmt)
-					if !ok {
+					// A goroutine is a go statement or, since round 18 (rule goroutine-recover), a call of safego.Go,
+					// the one place that starts one; its function literal is the goroutine.
+					var g ast.Node
+					switch x := n.(type) {
+					case *ast.GoStmt:
+						g = x
+					case *ast.CallExpr:
+						if sel, ok := x.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Go" {
+							if id, ok := sel.X.(*ast.Ident); !ok || id.Name != "safego" {
+								return true
+							}
+							g = x
+						}
+					}
+					if g == nil {
 						return true
 					}
 					gos++
@@ -592,11 +768,13 @@ func TestBoundedSweeps(t *testing.T) {
 	for _, p := range fp {
 		t.Error(p)
 	}
-	// A registry entry that nothing needs any more is a hole in the rule: delete it.
-	for name := range sweepNotASweep {
-		if !usedGo[name] && !usedFn[name] {
-			t.Errorf("sweepNotASweep[%q] matches no statement that needs it; remove it", name)
-		}
+	// A registry entry that nothing needs any more is a hole in the rule: delete it. One that still
+	// needs it is pinned to the TEXT it was reviewed for (sms-r16-23): the entry used to be found by
+	// the name of a constant or a function alone, so a listed statement rewritten into a bulk one
+	// stayed listed. The golden holds the digest of the exempted statements of each name; a change
+	// fails until somebody reads the new text and records the new digest.
+	for _, p := range sweepPinProblems(sweepNotASweep, usedGo, usedFn, readSweepPins(t)) {
+		t.Error(p)
 	}
 	for _, p := range batchCallProblems(fset, files, batchMethods(files)) {
 		t.Error(p)
@@ -618,8 +796,16 @@ func TestBoundedSweepsCanFail(t *testing.T) {
 			"const qBad = `DELETE FROM ctrlz.invites WHERE expires_at < now()`", 1},
 		{"a bulk update in the worker file", "internal/store/worker_x.go",
 			"const qBad = `UPDATE ctrlz.sms_outbox SET state = 'failed' WHERE created_at < now() - interval '1 hour'`", 1},
-		{"a bulk update elsewhere is not read", "internal/store/other.go",
-			"const qFine = `UPDATE ctrlz.sms_outbox SET state = 'failed' WHERE created_at < now()`", 0},
+		// sms-r16-15: no file and no name decides what is read. A retention UPDATE outside worker_*.go, and one in
+		// a function whose name has no keyword, are judged like any other; a listed name is the one way out.
+		{"a bulk update outside the worker files", "internal/store/other.go",
+			"const qBad = `UPDATE ctrlz.sms_outbox SET state = 'failed' WHERE created_at < now()`", 1},
+		{"a bulk update in a store file nobody listed", "internal/store/admin_sms.go",
+			"const qFinalise = `UPDATE ctrlz.otp_challenges SET delivery_ct = NULL WHERE created_at < now() - interval '1 day'`", 1},
+		{"a keyed update outside the worker files", "internal/store/other.go",
+			"const qFine = `UPDATE ctrlz.sms_outbox SET state = 'failed' WHERE id = $1`", 0},
+		{"a bulk update that is listed", "internal/store/other.go",
+			"const qRecoveryUse = `UPDATE ctrlz.recovery_codes SET used_at = now() WHERE user_id = $1`", 0},
 		{"a delete of every row", "internal/store/other.go",
 			"const qBad = `DELETE FROM ctrlz.sessions`", 1},
 		{"a limit on the wrong side of an OR", "internal/store/other.go",
@@ -644,6 +830,11 @@ func TestBoundedSweepsCanFail(t *testing.T) {
 			"const lock = \" FOR UPDATE SKIP LOCKED\"\nconst qOK = `WITH e AS (UPDATE ctrlz.otp_challenges SET delivery_ct = NULL WHERE id IN (SELECT id FROM ctrlz.otp_challenges ORDER BY created_at LIMIT $1` + lock + `) RETURNING id) SELECT id FROM e`", 0},
 		{"a composite key batch", "internal/store/other.go",
 			"const qOK = `DELETE FROM ctrlz.sms_counters WHERE (day, scope, key) IN (SELECT day, scope, key FROM ctrlz.sms_counters WHERE day < $1 LIMIT $2) AND day < $1`", 0},
+		// db-r16-21: the composite key in the ARRAY form that locks and skips (worker_sweep_throttle).
+		{"a composite key batch taken as an array of rows", "internal/store/other.go",
+			"const qOK = `DELETE FROM ctrlz.sms_counters WHERE (day, scope, key) = ANY (ARRAY(SELECT (day, scope, key) FROM ctrlz.sms_counters WHERE day < $1 LIMIT $2 FOR UPDATE SKIP LOCKED)) AND day < $1`", 0},
+		{"the same with no limit", "internal/store/other.go",
+			"const qBad = `DELETE FROM ctrlz.sms_counters WHERE (day, scope, key) = ANY (ARRAY(SELECT (day, scope, key) FROM ctrlz.sms_counters WHERE day < $1 FOR UPDATE SKIP LOCKED)) AND day < $1`", 1},
 		// db-r5-7: the predicate that only the subselect carries is not asked again on a row
 		// another transaction updated after the snapshot.
 		{"a batch whose outer statement forgets the predicate", "internal/store/other.go",
@@ -662,8 +853,47 @@ func TestBoundedSweepsCanFail(t *testing.T) {
 			"const qBad = `DELETE FROM ctrlz.sessions WHERE id = $1 OR expires_at < now()`", 1},
 		{"an id compared with something other than a parameter", "internal/store/other.go",
 			"const qBad = `DELETE FROM ctrlz.sessions WHERE id = id`", 1},
+		// db-r17-14: the key is read by the one grammar of lockrank.Writes, so the id of a joined table is not it.
+		{"the id of a joined table pins nothing of the written one", "internal/store/other.go",
+			"const qBad = `UPDATE ctrlz.refresh_tokens r SET revoked_at = now() FROM ctrlz.sessions s WHERE s.id = $2 AND r.session_id = s.id`", 1},
+		{"a bare id beside a joined table", "internal/store/other.go",
+			"const qBad = `UPDATE ctrlz.refresh_tokens r SET revoked_at = now() FROM ctrlz.sessions s WHERE id = $2 AND r.session_id = s.id`", 1},
+		{"the target's own id beside a join", "internal/store/other.go",
+			"const qOK = `UPDATE ctrlz.refresh_tokens r SET revoked_at = now() FROM ctrlz.sessions s WHERE r.id = $2 AND r.session_id = s.id`", 0},
+		{"a batch keyed by the id of a joined table", "internal/store/other.go",
+			"const qBad = `UPDATE ctrlz.refresh_tokens r SET revoked_at = now() FROM ctrlz.sessions s WHERE s.id IN (SELECT id FROM ctrlz.refresh_tokens LIMIT $1) AND r.session_id = s.id AND r.revoked_at IS NULL`", 1},
+		{"a cast of the parameter is one row", "internal/store/other.go",
+			"const qOK = `UPDATE ctrlz.sessions SET revoked_at = now() WHERE id = $2::uuid`", 0},
 		{"the registry names a constant that is unbounded", "internal/store/worker_sms.go",
 			"const qCountersRefund = `UPDATE ctrlz.sms_counters SET count = count - 1 WHERE scope = $1`", 0},
+		// sms-r16-23: every occurrence of a write word is read, whatever the spelling around it.
+		{"UPDATE ONLY", "internal/store/other.go",
+			"const qBad = `UPDATE ONLY ctrlz.otp_challenges SET delivery_ct = NULL WHERE created_at < now()`", 1},
+		{"UPDATE ONLY as a bounded batch is read and passes", "internal/store/other.go",
+			"const qOK = `UPDATE ONLY ctrlz.otp_challenges SET delivery_ct = NULL WHERE id IN (SELECT id FROM ctrlz.otp_challenges WHERE created_at < now() LIMIT $1) AND created_at < now()`", 0},
+		{"a quoted schema and table as a bounded batch is read and passes", "internal/store/other.go",
+			"const qOK = `UPDATE \"ctrlz\".\"otp_challenges\" SET delivery_ct = NULL WHERE id IN (SELECT id FROM ctrlz.otp_challenges WHERE created_at < now() LIMIT $1) AND created_at < now()`", 0},
+		{"DELETE FROM ONLY", "internal/store/other.go",
+			"const qBad = `DELETE FROM ONLY ctrlz.sessions WHERE expires_at < now()`", 1},
+		{"a quoted schema and table", "internal/store/other.go",
+			"const qBad = `DELETE FROM \"ctrlz\".\"sessions\" WHERE expires_at < now()`", 1},
+		{"an unqualified table", "internal/store/other.go",
+			"const qBad = `UPDATE sessions SET revoked_at = now() WHERE expires_at < now()`", 1},
+		{"an unqualified keyed update", "internal/store/other.go",
+			"const qOK = `UPDATE sessions SET revoked_at = now() WHERE id = $1`", 0},
+		{"MERGE", "internal/store/other.go",
+			"const qBad = `MERGE INTO ctrlz.sessions s USING ctrlz.invites i ON s.id = i.id WHEN MATCHED THEN DELETE`", 2},
+		{"TRUNCATE", "internal/store/other.go",
+			"const qBad = `TRUNCATE ctrlz.sessions`", 1},
+		{"an insert from a select that updates on conflict", "internal/store/other.go",
+			"const qBad = `INSERT INTO ctrlz.sms_counters AS c (day, scope, key, count) SELECT day, scope, key, 1 FROM ctrlz.sessions ON CONFLICT (day, scope, key) DO UPDATE SET count = c.count + 1`", 1},
+		{"an insert of values that updates on conflict is one row per tuple", "internal/store/other.go",
+			"const qOK = `INSERT INTO ctrlz.sms_counters AS c (day, scope, key, count) VALUES ($1, $2, $3, 1) ON CONFLICT (day, scope, key) DO UPDATE SET count = c.count + 1`", 0},
+		{"a row lock is not an update", "internal/store/other.go",
+			"const qOK = `SELECT id FROM ctrlz.sessions WHERE id = $1 FOR NO KEY UPDATE`", 0},
+		{"the word in a string literal", "internal/store/other.go",
+			"const qOK = `SELECT 'delete from ctrlz.sessions; truncate x' FROM ctrlz.sessions WHERE id = $1`", 0},
+		{"a bare word that is a name, not SQL", "internal/store/other.go", "const verbUpdate = `update`", 0},
 		{"a test file may delete as it likes", "internal/store/other_test.go",
 			"const qFine = `DELETE FROM ctrlz.sessions`", 0},
 		{"the fixtures may delete as they like", "internal/authtest/x.go",
@@ -705,8 +935,18 @@ func TestBoundedSweepsCanFail(t *testing.T) {
 			"UPDATE ctrlz.users u SET totp_secret_ct = NULL, totp_pending_at = NULL WHERE u.id IN (SELECT s.id FROM ctrlz.users s WHERE s.tenant_id = v_tenant AND s.totp_enabled_at IS NULL AND s.totp_pending_at < pg_catalog.now() - interval '15 minutes' LIMIT LEAST(p_limit, 10000)) AND u.tenant_id = v_tenant AND u.totp_enabled_at IS NULL AND u.totp_pending_at < pg_catalog.now() - interval '15 minutes';"), 0},
 		{"a composite key", fnSrc("worker_sweep_x", "p_limit integer",
 			"DELETE FROM ctrlz.auth_throttle t WHERE (t.scope, t.key) IN (SELECT s.scope, s.key FROM ctrlz.auth_throttle s WHERE s.window_start < now() LIMIT p_limit) AND t.window_start < now();"), 0},
-		{"a function that is not a worker or sweep function is not read", fnSrc("auth_x", "",
-			"DELETE FROM ctrlz.auth_tickets WHERE expires_at < now();"), 0},
+		{"a batch by ctid", fnSrc("worker_sweep_x", "p_limit integer",
+			"DELETE FROM ctrlz.auth_throttle t WHERE t.ctid = ANY (ARRAY(SELECT s.ctid FROM ctrlz.auth_throttle s WHERE s.window_start < now() LIMIT LEAST(p_limit, 10000) FOR UPDATE SKIP LOCKED)) AND t.window_start < now();"), 0},
+		{"a batch by ctid with no limit", fnSrc("worker_sweep_x", "p_limit integer",
+			"DELETE FROM ctrlz.auth_throttle t WHERE t.ctid = ANY (ARRAY(SELECT s.ctid FROM ctrlz.auth_throttle s WHERE s.window_start < now() FOR UPDATE SKIP LOCKED)) AND t.window_start < now();"), 1},
+		{"a batch by ctid that selects another column", fnSrc("worker_sweep_x", "p_limit integer",
+			"DELETE FROM ctrlz.auth_throttle t WHERE t.ctid = ANY (ARRAY(SELECT s.scope FROM ctrlz.auth_throttle s WHERE s.window_start < now() LIMIT p_limit)) AND t.window_start < now();"), 1},
+		{"a function whose name has no sweep keyword is read too", fnSrc("auth_x", "",
+			"DELETE FROM ctrlz.auth_tickets WHERE expires_at < now();"), 1},
+		{"an update in a function named finalise", fnSrc("otp_finalize", "",
+			"UPDATE ctrlz.otp_challenges SET delivery_ct = NULL WHERE created_at < now() - interval '1 day';"), 1},
+		{"a listed function", fnSrc("auth_ticket_take", "",
+			"UPDATE ctrlz.auth_tickets SET taken_at = now() WHERE hash = $1;"), 0},
 		{"for update is not an update", fnSrc("worker_x", "",
 			"PERFORM 1 FROM ctrlz.users WHERE id = $1 FOR UPDATE; INSERT INTO ctrlz.t VALUES (1) ON CONFLICT DO UPDATE SET a = 1;"), 0},
 		{"a later migration replaces the function", map[string]string{
@@ -785,6 +1025,16 @@ func (s *S) Slow() {}`, 1},
 		{"the slow sweep calls the fast one", `func (s *S) Run() { go func() { s.Fast() }(); go func() { s.Slow() }() }
 func (s *S) Fast() {}
 func (s *S) Slow() { s.Fast() }`, 1},
+		// The same cases through safego.Go, which is how Run starts them since round 18.
+		{"safego: two goroutines, one each", `func (s *S) Run() { safego.Go(nil, 0, func() { s.Fast() }); safego.Go(nil, 0, func() { s.Slow() }) }
+func (s *S) Fast() {}
+func (s *S) Slow() {}`, 0},
+		{"safego: one goroutine runs both", `func (s *S) Run() { safego.Go(nil, 0, func() { s.Fast(); s.Slow() }) }
+func (s *S) Fast() {}
+func (s *S) Slow() {}`, 2},
+		{"safego: slow runs in the callers goroutine", `func (s *S) Run() { safego.Go(nil, 0, func() { s.Fast() }); s.Slow() }
+func (s *S) Fast() {}
+func (s *S) Slow() {}`, 1},
 	}
 	for _, c := range goroutineCases {
 		fset := token.NewFileSet()
@@ -862,4 +1112,100 @@ func recheck(outer []string, inConjunct, inner string) string {
 		}
 	}
 	return ""
+}
+
+// sweepDigest is the digest of the exempted statements of one name, in a normal form (white space
+// collapsed, sorted), so a re-indented statement is the same and an edited one is not.
+func sweepDigest(stmts []string) string {
+	s := append([]string(nil), stmts...)
+	sort.Strings(s)
+	sum := sha256.Sum256([]byte(strings.Join(s, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+func readSweepPins(t *testing.T) map[string]string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "internal", "lint", "testdata", "sweep_pins.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) == 2 && !strings.HasPrefix(l, "#") {
+			out[f[0]] = f[1]
+		}
+	}
+	return out
+}
+
+// TestSweepPinsCanFail shows what the pin is: the same statement written with other white space has
+// the same digest, and a listed statement edited into something else does not, so it can no longer
+// hide behind its name.
+func TestSweepPinsCanFail(t *testing.T) {
+	norm := func(sql string) []string {
+		st, _ := dmlStatements(sql)
+		var out []string
+		for _, s := range st {
+			out = append(out, strings.Join(strings.Fields(s.text), " "))
+		}
+		return out
+	}
+	listed := "UPDATE ctrlz.recovery_codes SET used_at = now() WHERE user_id = $1"
+	if sweepDigest(norm(listed)) != sweepDigest(norm("UPDATE  ctrlz.recovery_codes\n  SET used_at = now()\n  WHERE user_id = $1")) {
+		t.Error("re-indenting a pinned statement changed its digest")
+	}
+	if sweepDigest(norm(listed)) == sweepDigest(norm("UPDATE ctrlz.recovery_codes SET used_at = now() WHERE created_at < now()")) {
+		t.Error("a pinned statement rewritten into a bulk one kept its digest")
+	}
+}
+
+// sweepPinProblems judges the registry against the statements that needed it and the pinned digests:
+// an entry nothing needs, an entry whose statement is not the reviewed one, a pin of a name that is no
+// entry, and an entry with no pin (sms-r16-23).
+func sweepPinProblems(registry map[string]string, usedGo, usedFn map[string][]string, pins map[string]string) []string {
+	var out []string
+	for name := range registry {
+		stmts := append(append([]string(nil), usedGo[name]...), usedFn[name]...)
+		if len(stmts) == 0 {
+			out = append(out, fmt.Sprintf("sweepNotASweep[%q] matches no statement that needs it; remove it", name))
+			continue
+		}
+		if got := sweepDigest(stmts); pins[name] != got {
+			out = append(out, fmt.Sprintf("the statement of sweepNotASweep[%q] is not the one that was reviewed (pinned %q); read it again, and if it is still not a sweep set the line in testdata/sweep_pins.golden to: %s %s", name, pins[name], name, got))
+		}
+	}
+	for name := range pins {
+		if _, ok := registry[name]; !ok {
+			out = append(out, fmt.Sprintf("testdata/sweep_pins.golden pins %q, which is not in sweepNotASweep; remove the line", name))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestSweepPinProblemsCanFail(t *testing.T) {
+	stmt := []string{"UPDATE ctrlz.recovery_codes SET used_at = now() WHERE user_id = $1"}
+	good := sweepDigest(stmt)
+	reg := map[string]string{"qRecoveryUse": "r"}
+	cases := []struct {
+		name string
+		used map[string][]string
+		pins map[string]string
+		want int
+	}{
+		{"the reviewed statement", map[string][]string{"qRecoveryUse": stmt}, map[string]string{"qRecoveryUse": good}, 0},
+		{"an edited statement", map[string][]string{"qRecoveryUse": {"UPDATE ctrlz.recovery_codes SET used_at = now()"}}, map[string]string{"qRecoveryUse": good}, 1},
+		{"an entry nothing needs", map[string][]string{}, map[string]string{"qRecoveryUse": sweepDigest(nil)}, 1},
+		{"an entry with no pin", map[string][]string{"qRecoveryUse": stmt}, map[string]string{}, 1},
+		{"a pin of nothing", map[string][]string{"qRecoveryUse": stmt}, map[string]string{"qRecoveryUse": good, "qGone": "x"}, 1},
+	}
+	for _, c := range cases {
+		if got := sweepPinProblems(reg, c.used, nil, c.pins); len(got) != c.want {
+			t.Errorf("%s: %d problems %v, want %d", c.name, len(got), got, c.want)
+		}
+	}
+	if got := sweepPinProblems(reg, nil, map[string][]string{"qRecoveryUse": stmt}, map[string]string{"qRecoveryUse": good}); len(got) != 0 {
+		t.Errorf("a function statement is read like a constant: %v", got)
+	}
 }

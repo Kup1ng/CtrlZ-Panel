@@ -13,17 +13,17 @@ fail() { echo "image-smoke: $*" >&2; exit 1; }
 docker image inspect "$image" >/dev/null 2>&1 || fail "image $image not found; build it first (docker build -f deploy/docker/Dockerfile -t $image .)"
 
 # 1. `docker run ... ctrlz-admin --help` goes through the entrypoint (ctrlz).
-out=$(docker run --rm --network none "$image" ctrlz-admin --help 2>&1) || fail "ctrlz-admin --help failed"
+out=$(docker run --pull never --rm --network none "$image" ctrlz-admin --help 2>&1) || fail "ctrlz-admin --help failed"
 echo "$out" | grep -q 'usage: ctrlz-admin' || fail "ctrlz-admin --help printed no usage"
 
 # 2. The link itself: started under the name ctrlz-admin the binary is the admin
 # command line, so the symbolic link must still be a link to ctrlz.
-out=$(docker run --rm --network none --entrypoint /usr/local/bin/ctrlz-admin "$image" --help 2>&1) || fail "the ctrlz-admin link does not run (COPY lost it; use a hard link)"
+out=$(docker run --pull never --rm --network none --entrypoint /usr/local/bin/ctrlz-admin "$image" --help 2>&1) || fail "the ctrlz-admin link does not run (COPY lost it; use a hard link)"
 echo "$out" | grep -q 'usage: ctrlz-admin' || fail "the ctrlz-admin link prints no usage"
 
 # 3. The CA bundle: present and a real root store (the SMS drivers verify the
 # gateways' certificates with it).
-cid=$(docker create "$image")
+cid=$(docker create --pull never "$image")
 trap 'docker rm -f "$cid" >/dev/null 2>&1 || true' EXIT
 # "-" streams the file as a tar archive to stdout, so no host path is involved
 # (a Windows host path would not survive the shell).
@@ -33,7 +33,7 @@ n=$(docker cp "$cid:/etc/ssl/certs/ca-certificates.crt" - 2>/dev/null | grep -c 
 # 4. The image runs as a numeric user and has no shell.
 user=$(docker image inspect --format '{{.Config.User}}' "$image")
 [ "$user" = "65532:65532" ] || fail "image user is $user"
-if docker run --rm --network none --entrypoint /bin/sh "$image" -c true >/dev/null 2>&1; then fail "the image has a shell"; fi
+if docker run --pull never --rm --network none --entrypoint /bin/sh "$image" -c true >/dev/null 2>&1; then fail "the image has a shell"; fi
 
 # 5. The compiler that built the shipped binary is the one go.mod pins. The CI
 # gates (vet, govulncheck) judge source with the host compiler; only the bytes in

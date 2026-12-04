@@ -57,6 +57,13 @@ const (
 	// three, so it is registered on its own (sms-r15-5): a change that, for example, refunded per-phone
 	// keys on a held ending, or moved the hold into a counter, would otherwise pass unseen.
 	StateProviderRefusedLogin = "provider_refused_login" // the gateway answers that its login (key or password) is refused
+
+	// A real OTP request takes the row lock of one shard of the global counter (sixteen since 0055, db-r18-2: the state holds all of them) and, before the shards, queued behind every other real
+	// send; a decoy that skipped the row waited for nobody (tenant-r16-11). The state holds that row in a
+	// second session, so a request that touches it waits for the lock timeout and answers 503: a phone with
+	// an account and one without must wait for the same thing. A difference of TIME is not a declared
+	// exception: the exception list names things, and this state has none.
+	StateGlobalCounterHeld = "global_counter_held" // another session holds the row lock of the global SMS counter
 )
 
 // AllStates is the registry, in the order the tests run them.
@@ -65,15 +72,17 @@ func AllStates() []string {
 		StateNone, StateGateHeld, StateScopeSpent, StateTemplateUnmapped,
 		StateProvider404, StateProviderFlapping, StateWorkerFailing,
 		StateRecipientRefused, StateBlacklisted, StateProviderRefusedLogin, StateBreakerOpensMidRow, StateWorkerDown,
-		StateDatabaseDown,
+		StateGlobalCounterHeld, StateDatabaseDown,
 	}
 }
 
 // Request is one HTTP request to a service under test.
 type Request struct {
-	Method  string
-	Path    string // relative to /api/v1
-	Body    any    // nil, string, []byte or a value to marshal as JSON
+	Method string
+	Path   string // relative to /api/v1
+	// Host replaces the host Fire is given, for the one route that is served on another name (the claim host, P3 7.5).
+	Host    string
+	Body    any // nil, string, []byte or a value to marshal as JSON
 	Header  map[string]string
 	Cookies map[string]string
 }
@@ -104,6 +113,9 @@ func Fire(h http.Handler, host, ip string, r Request) (Raw, error) {
 	}
 	req := httptest.NewRequest(r.Method, "/api/v1"+r.Path, rd)
 	req.Host = host
+	if r.Host != "" {
+		req.Host = r.Host
+	}
 	req.Header.Set("X-Forwarded-For", ip)
 	req.Header.Set("User-Agent", "oracle-test")
 	if rd != nil {

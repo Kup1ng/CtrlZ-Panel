@@ -143,7 +143,7 @@ func TestProductionNeedsATrustedProxy(t *testing.T) {
 	d := c.NewDB(ctx, t)
 	vars := dbEnv(t, d, "ctrlz_tenant")
 	vars["CTRLZ_ENV"] = "production"
-	vars["CTRLZ_KEK_DIR"] = keyDir(t, "user_totp", "otp_delivery", "auth_mac")
+	vars["CTRLZ_KEK_DIR"] = keyDir(t, app.RoleAPI.KeyDomains()...) // every key the api holds, so the start reaches the trusted proxy check
 	vars["CTRLZ_LISTEN"] = "127.0.0.1:0"
 	err := app.Run(ctx, app.RoleAPI, app.Options{Getenv: env(vars), Stdout: &syncBuffer{}, Ready: make(chan string, 1)})
 	if err == nil || !strings.Contains(err.Error(), "CTRLZ_TRUSTED_PROXY") {
@@ -215,4 +215,31 @@ func skipUnlessCI(t *testing.T, why string) {
 		t.Fatalf("%s, and the CI run may not skip this check", why)
 	}
 	t.Skip(why)
+}
+
+// CTRLZ_SPOOL_DIR is required for the api outside the test environment (spec 6.5 property 11) and for no other role.
+func TestTheApiNeedsASpoolDirectoryOutsideTest(t *testing.T) {
+	load := func(role app.Role, m map[string]string) app.Config {
+		cfg, err := app.LoadConfig(role, func(k string) string { return m[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	if err := load(app.RoleAPI, map[string]string{"CTRLZ_ENV": "production"}).SpoolDirProblem(); err == nil || !strings.Contains(err.Error(), "CTRLZ_SPOOL_DIR") {
+		t.Fatalf("the api in production with no spool directory: %v", err)
+	}
+	if err := load(app.RoleAPI, map[string]string{"CTRLZ_ENV": "dev"}).SpoolDirProblem(); err == nil {
+		t.Fatal("the api in dev with no spool directory started")
+	}
+	cfg := load(app.RoleAPI, map[string]string{"CTRLZ_ENV": "production", "CTRLZ_SPOOL_DIR": "/spool"})
+	if err := cfg.SpoolDirProblem(); err != nil || cfg.SpoolDir != "/spool" {
+		t.Fatalf("the api with a spool directory: %+v %v", cfg, err)
+	}
+	if err := load(app.RoleAPI, map[string]string{"CTRLZ_ENV": "test"}).SpoolDirProblem(); err != nil {
+		t.Fatalf("the test environment needs none: %v", err)
+	}
+	if err := load(app.RoleAdmin, map[string]string{"CTRLZ_ENV": "dev"}).SpoolDirProblem(); err != nil {
+		t.Fatalf("the admin has no spool: %v", err)
+	}
 }

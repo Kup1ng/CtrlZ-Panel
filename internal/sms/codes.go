@@ -2,7 +2,7 @@ package sms
 
 import "strconv"
 
-// Code is the "what happened" part of a failed send: the word in "sms: sms_ir auth
+// Code is the "what happened" part of a failed send: the word in "sms: sms_ir
 // 104", the provider_status column of sms_deliveries, the last_error_code of the
 // gateway row, the code in an alert's params and in a log line.
 //

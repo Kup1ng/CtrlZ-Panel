@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/invite"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/otp"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms"
@@ -125,8 +124,8 @@ func TestStatusTableOfSection92(t *testing.T) {
 			_, err := newDriver(t, srv.URL, 0, nil).Send(context.Background(), message("+989121234567"), tpl)
 			srv.Close()
 			e := asError(t, err)
-			if e.Class != class {
-				t.Errorf("status %d: class %v, want %v", code, e.Class, class)
+			if e.Class() != class {
+				t.Errorf("status %d: class %v, want %v", code, e.Class(), class)
 			}
 			// Every status of the table is a member of the code table, not the unknown
 			// word: the table of 9.2 and codes.go cannot drift apart unseen.
@@ -165,8 +164,8 @@ func TestHTTPStatuses(t *testing.T) {
 		_, err := newDriver(t, srv.URL, 0, nil).Send(context.Background(), message("+989121234567"), tpl)
 		srv.Close()
 		e := asError(t, err)
-		if e.Class != c.class || e.Code != c.code {
-			t.Errorf("HTTP %d %q: %v %s, want %v %s", c.status, c.body, e.Class, e.Code, c.class, c.code)
+		if e.Class() != c.class || e.Code != c.code {
+			t.Errorf("HTTP %d %q: %v %s, want %v %s", c.status, c.body, e.Class(), e.Code, c.class, c.code)
 		}
 	}
 }
@@ -196,8 +195,8 @@ func TestRefusesBeforeTheNetwork(t *testing.T) {
 	} {
 		_, err := d.Send(context.Background(), c.msg, c.tpl)
 		e := asError(t, err)
-		if e.Class != c.class || e.Code != c.code {
-			t.Errorf("%s: %v %s", name, e.Class, e.Code)
+		if e.Class() != c.class || e.Code != c.code {
+			t.Errorf("%s: %v %s", name, e.Class(), e.Code)
 		}
 	}
 	if hits.Load() != 0 {
@@ -224,7 +223,7 @@ func TestDeadHostErrorHoldsNoSecret(t *testing.T) {
 	d := newDriver(t, "https://"+addr+"/v1", 2*time.Second, nil)
 	_, err = d.Send(context.Background(), message("+989121234567"), tpl)
 	e := asError(t, err)
-	if e.Class != sms.Transient || e.Code != "network" {
+	if e.Class() != sms.Transient || e.Code != "network" {
 		t.Errorf("dead host: %v", e)
 	}
 	for _, leak := range []string{apiKey, addr, "127.0.0.1", "http", "/v1", "09121234567", "012345", "send/verify"} {
@@ -247,7 +246,7 @@ func TestHangTimesOut(t *testing.T) {
 	_, err := d.Send(context.Background(), message("+989121234567"), tpl)
 	took := time.Since(start)
 	e := asError(t, err)
-	if e.Class != sms.Transient || e.Code != "timeout" {
+	if e.Class() != sms.Transient || e.Code != "timeout" {
 		t.Errorf("hang: %v", e)
 	}
 	if took > 2*time.Second {
@@ -314,7 +313,7 @@ func TestTLSIsVerified(t *testing.T) {
 	// Without the server's certificate in the roots, the call fails and nothing is
 	// served: there is no switch that turns verification off.
 	_, err := newDriver(t, srv.URL, 2*time.Second, x509.NewCertPool()).Send(context.Background(), message("+989121234567"), tpl)
-	if e := asError(t, err); e.Class != sms.Transient {
+	if e := asError(t, err); e.Class() != sms.Transient {
 		t.Errorf("untrusted certificate: %v", e)
 	}
 	if served.Load() != 0 {
@@ -376,12 +375,12 @@ func TestBalance(t *testing.T) {
 	}
 	bad := httptest.NewTLSServer(reply(200, `{"status":10}`))
 	defer bad.Close()
-	if _, err := newDriver(t, bad.URL, 0, nil).Balance(context.Background()); asError(t, err).Class != sms.Auth {
+	if _, err := newDriver(t, bad.URL, 0, nil).Balance(context.Background()); asError(t, err).Class() != sms.Auth {
 		t.Errorf("balance with a refused key: %v", err)
 	}
 	unauth := httptest.NewTLSServer(reply(401, ``))
 	defer unauth.Close()
-	if _, err := newDriver(t, unauth.URL, 0, nil).Balance(context.Background()); asError(t, err).Class != sms.Auth {
+	if _, err := newDriver(t, unauth.URL, 0, nil).Balance(context.Background()); asError(t, err).Class() != sms.Auth {
 		t.Errorf("balance 401: %v", err)
 	}
 }
@@ -430,8 +429,8 @@ func TestUnknownStatusNeverBecomesTheErrorCode(t *testing.T) {
 		_, err := newDriver(t, srv.URL, 0, nil).Send(context.Background(), message("+989121234567"), tpl)
 		srv.Close()
 		e := asError(t, err)
-		if e.Class != sms.Config || e.Code != sms.CodeUnknown {
-			t.Errorf("status %s: %v %q, want config unknown", v, e.Class, e.Code)
+		if e.Class() != sms.Config || e.Code != sms.CodeUnknown {
+			t.Errorf("status %s: %v %q, want config unknown", v, e.Class(), e.Code)
 		}
 		if strings.Contains(e.Error(), strings.TrimPrefix(v, "-")) {
 			t.Errorf("status %s leaked into %q", v, e.Error())
@@ -486,8 +485,8 @@ func TestAcceptedReplyWithUnexpectedDataStillCounts(t *testing.T) {
 	srv := httptest.NewTLSServer(reply(200, `{"status":102,"data":"no credit"}`))
 	defer srv.Close()
 	_, err := newDriver(t, srv.URL, 0, nil).Send(context.Background(), message("+989121234567"), tpl)
-	if e := asError(t, err); e.Class != sms.Credit {
-		t.Errorf("status 102 with string data: %v", e.Class)
+	if e := asError(t, err); e.Class() != sms.Credit {
+		t.Errorf("status 102 with string data: %v", e.Class())
 	}
 }
 
@@ -510,7 +509,10 @@ func TestEveryAcceptedKeyCanBeSent(t *testing.T) {
 				continue
 			}
 			accepted++
-			d, err := smsir.New(smsir.Config{Credentials: c, BaseURL: srv.URL, RootCAs: testtls.Roots()})
+			// A long Timeout (the field exists for tests): the production 6 s over a real TLS
+			// handshake fires on a host loaded by other containers, and a handshake the CPU
+			// starved would be read as ErrTimeout and fail the assertion about the key (sms-r19-1).
+			d, err := smsir.New(smsir.Config{Credentials: c, BaseURL: srv.URL, RootCAs: testtls.Roots(), Timeout: 30 * time.Second})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -553,7 +555,7 @@ func TestEveryConfigStatusHasAStatedScope(t *testing.T) {
 		_, err := newDriver(t, srv.URL, 0, nil).Send(context.Background(), message("+989121234567"), tpl)
 		srv.Close()
 		e := asError(t, err)
-		if e.Class != sms.Config || e.Code == sms.CodeUnknown {
+		if e.Class() != sms.Config || e.Code == sms.CodeUnknown {
 			continue
 		}
 		seen[status] = true
@@ -599,18 +601,13 @@ func TestParseTemplateIDIsTheInt32OfTheProvider(t *testing.T) {
 }
 
 // TestEveryValueTheServiceSendsFitsTheProviderLimit ties the values the service really
-// makes to sms.ir's 25 character parameter limit (sms-r9-4). The formatted invite code is
-// 23 characters, two under the limit, and a longer code (more characters, bigger groups)
-// would make every invite fail locally as value_too_long, a message-scope failure with a
+// makes to sms.ir's 25 character parameter limit (sms-r9-4). An OTP code is
+// six digits, far under the limit, and a longer code (D67 removed the invite code, the one long value)
+// would make every message fail locally as value_too_long, a message-scope failure with a
 // warning and no breaker, so nothing but this test would say so.
 func TestEveryValueTheServiceSendsFitsTheProviderLimit(t *testing.T) {
 	var values []secret.String
 	for range 200 {
-		code, _, err := invite.New()
-		if err != nil {
-			t.Fatal(err)
-		}
-		values = append(values, code)
 		otpCode, err := otp.NewCode()
 		if err != nil {
 			t.Fatal(err)
@@ -656,8 +653,8 @@ func TestAReplyWithNoStatusKeyIsReadByItsHTTPStatus(t *testing.T) {
 		_, err := newDriver(t, srv.URL, 0, nil).Send(context.Background(), message("+989121234567"), tpl)
 		srv.Close()
 		e := asError(t, err)
-		if e.Class != c.class || e.Code != c.code {
-			t.Errorf("Send, %s: %v %s, want %v %s", c.name, e.Class, e.Code, c.class, c.code)
+		if e.Class() != c.class || e.Code != c.code {
+			t.Errorf("Send, %s: %v %s, want %v %s", c.name, e.Class(), e.Code, c.class, c.code)
 		}
 	}
 	// Balance has the same reading: only a 200 with a status key says anything about the account.
@@ -675,8 +672,8 @@ func TestAReplyWithNoStatusKeyIsReadByItsHTTPStatus(t *testing.T) {
 		_, err := newDriver(t, srv.URL, 0, nil).Balance(context.Background())
 		srv.Close()
 		e := asError(t, err)
-		if e.Class != sms.Transient || e.Code != c.code {
-			t.Errorf("Balance, %s: %v %s, want transient %s", c.name, e.Class, e.Code, c.code)
+		if e.Class() != sms.Transient || e.Code != c.code {
+			t.Errorf("Balance, %s: %v %s, want transient %s", c.name, e.Class(), e.Code, c.code)
 		}
 	}
 }
@@ -691,8 +688,8 @@ func TestStatusesVerifyCannotProduceReadAsUnknown(t *testing.T) {
 		_, err := newDriver(t, srv.URL, 0, nil).Send(context.Background(), message("+989121234567"), tpl)
 		srv.Close()
 		e := asError(t, err)
-		if e.Class != sms.Config || e.Code != sms.CodeUnknown {
-			t.Errorf("status %d: %v %s, want config unknown", status, e.Class, e.Code)
+		if e.Class() != sms.Config || e.Code != sms.CodeUnknown {
+			t.Errorf("status %d: %v %s, want config unknown", status, e.Class(), e.Code)
 		}
 		if classify.ScopeOf(e) != classify.Ambiguous {
 			t.Errorf("status %d: scope %v, want ambiguous", status, classify.ScopeOf(e))

@@ -1,7 +1,9 @@
 execute ctrlz.cap_reached(spent numeric, cap numeric)
+execute ctrlz.client_label_hash(p_label text)
 execute ctrlz.credential_state(p_one_time boolean, p_expires_at timestamp with time zone, p_needs_second_factor boolean)
 execute ctrlz.current_tenant_id()
 execute ctrlz_fn.announcements_for_tenant()
+execute ctrlz_fn.auth_claim_link_by_hash(p_hash bytea)
 execute ctrlz_fn.auth_download_by_hash(p_hash bytea)
 execute ctrlz_fn.auth_invite_by_hash(p_hash bytea)
 execute ctrlz_fn.auth_otp_check(p_id uuid, p_phone text, p_purpose text, p_code_hash bytea)
@@ -27,19 +29,25 @@ execute ctrlz_fn.auth_totp_seed(p_user_id uuid, p_tenant_id uuid)
 execute ctrlz_fn.auth_user_by_phone(p_phone text)
 execute ctrlz_fn.auth_user_flags(p_user_id uuid)
 execute ctrlz_fn.endpoint_pair_ips()
-execute ctrlz_fn.ip_claim_check(p_cidr cidr)
-execute ctrlz_fn.ip_claim_open_challenge(p_claim_id uuid)
+execute ctrlz_fn.free_dns_public()
+execute ctrlz_fn.ip_claim_link(p_endpoint_id uuid, p_addr inet, p_batch_id uuid)
 execute ctrlz_fn.ip_claim_release(p_claim_id uuid)
-execute ctrlz_fn.ip_claim_request(p_endpoint_id uuid, p_cidr cidr, p_source text)
-execute ctrlz_fn.ip_claim_take(p_claim_id uuid, p_code text, p_batch_id uuid)
+execute ctrlz_fn.profile_tenant_lock()
+execute ctrlz_fn.tenant_begin_delete(p_delete_analytics boolean)
+execute ctrlz_fn.tenant_notice_sms(p_user_id uuid, p_notice_id uuid, p_cap integer)
+execute ctrlz_fn.tenant_plan()
 execute ctrlz_fn.tenant_set_password(p_user_id uuid, p_password_hash text)
+policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_read_floors tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy announcement_reads tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy api_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy authorized_ips tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy batch_jobs tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy block_pages tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy block_roots tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy certificates tenant_zone_ca SELECT PERMISSIVE using=(kind = 'zone_ca'::text) check=-
 policy clients tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy domain_tests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoint_ddns_hosts tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoint_groups tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoints hold_blocks_delete DELETE RESTRICTIVE using=((NOT admin_hold) AND (NOT (EXISTS ( SELECT 1
@@ -48,9 +56,9 @@ policy endpoints hold_blocks_delete DELETE RESTRICTIVE using=((NOT admin_hold) A
 policy endpoints tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy feedback_items tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy filter_preview_jobs tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy filter_preview_results tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy idempotency_keys tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy ip_claims tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
-policy ip_proof_challenges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy job_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy notifications tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -76,6 +84,11 @@ policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_te
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 schema ctrlz USAGE
 schema ctrlz_fn USAGE
+table analytics_gaps SELECT
+table analytics_ingest_state SELECT
+table analytics_purges INSERT (before_ts, endpoint_id, id, raised_at, reason, redo_until, scope, tenant_id)
+table analytics_purges SELECT
+table analytics_purges UPDATE (before_ts, raised_at, redo_until)
 table analytics_read_floors INSERT
 table analytics_read_floors SELECT
 table analytics_read_floors UPDATE
@@ -86,8 +99,8 @@ table api_tokens INSERT
 table api_tokens SELECT
 table api_tokens UPDATE (allowed_ips, last_used_at, name, revoked_at)
 table authorized_ips DELETE
-table authorized_ips INSERT
-table authorized_ips SELECT
+table authorized_ips INSERT (cidr, city, cleanup_opt_in, created_at, ddns_host_id, endpoint_id, id, isp, last_seen_at, source, tenant_id, updated_at)
+table authorized_ips SELECT (cidr, city, cleanup_opt_in, created_at, ddns_host_id, endpoint_id, id, isp, last_seen_at, source, tenant_id, updated_at)
 table authorized_ips UPDATE (cleanup_opt_in)
 table batch_jobs INSERT
 table batch_jobs SELECT
@@ -95,17 +108,24 @@ table block_pages DELETE
 table block_pages INSERT
 table block_pages SELECT
 table block_pages UPDATE
+table block_roots INSERT (tenant_id)
+table block_roots SELECT
+table catalog_common_domains SELECT
 table catalog_filter SELECT
 table catalog_filter_mode SELECT
+table catalog_no_redirect_domain SELECT
 table catalog_service SELECT
 table catalog_service_category SELECT
 table catalog_service_domain SELECT
-table catalog_versions SELECT (version)
+table catalog_versions SELECT (state, version)
+table certificates SELECT (kind, not_before, state)
 table clients DELETE
-table clients INSERT
-table clients SELECT
+table clients INSERT (alias, analytics_level, created_at, endpoint_id, first_seen_at, group_name, hostname, id, ip, is_custom, label, last_seen_at, mac, profile2_id, profile_id, source, tenant_id, updated_at)
+table clients SELECT (alias, analytics_level, created_at, endpoint_id, first_seen_at, group_name, hostname, id, ip, is_custom, label, label_hash, last_seen_at, mac, profile2_id, profile_id, source, tenant_id, updated_at)
 table clients UPDATE (alias, analytics_level, group_name, is_custom, profile2_id, profile_id)
 table domain_settings SELECT
+table domain_tests INSERT (client_label, endpoint_id, id, qname, qtype, source_ip, tenant_id)
+table domain_tests SELECT
 table endpoint_ddns_hosts DELETE
 table endpoint_ddns_hosts INSERT
 table endpoint_ddns_hosts SELECT
@@ -116,19 +136,20 @@ table endpoint_groups SELECT
 table endpoint_groups UPDATE
 table endpoint_types SELECT
 table endpoints DELETE
-table endpoints INSERT (admin_state, analytics_level, apple_profile_generated_at, authorize_ddns, authorize_secure_dns, comment, doh_token_ct, doh_token_hash, expose_ip, group_id, id, legacy_dns, name, prevent_deactivation, profile2_id, profile_id, require_authorized_ips, resolver_id, schedule_timezone, tenant_id, type)
-table endpoints SELECT (admin_hold, admin_state, analytics_level, apple_profile_generated_at, authorize_ddns, authorize_secure_dns, comment, created_at, doh_token_ct, expose_ip, first_query_at, group_id, id, last_query_at, legacy_dns, name, pair_override_node_a, pair_override_node_b, pair_version, prevent_deactivation, profile2_id, profile_id, require_authorized_ips, resolver_id, schedule_timezone, tenant_id, type, updated_at)
-table endpoints UPDATE (admin_state, analytics_level, apple_profile_generated_at, authorize_ddns, authorize_secure_dns, comment, doh_token_ct, doh_token_hash, expose_ip, group_id, legacy_dns, name, prevent_deactivation, profile2_id, profile_id, require_authorized_ips, resolver_id, schedule_timezone, type)
-table entitlement_defaults SELECT
+table endpoints INSERT (admin_state, analytics_level, apple_profile_generated_at, apple_profile_pair_version, apple_profile_resolver_id, authorize_ddns, authorize_secure_dns, comment, doh_token_ct, doh_token_hash, expose_ip, group_id, id, legacy_dns, name, prevent_deactivation, profile2_id, profile_id, require_authorized_ips, resolver_id, schedule_timezone, tenant_id, type)
+table endpoints SELECT (admin_hold, admin_state, analytics_level, apple_profile_generated_at, apple_profile_pair_version, apple_profile_resolver_id, authorize_ddns, authorize_secure_dns, claim_link_at, claim_link_ct, claim_link_hash, claim_link_key, comment, created_at, doh_token_ct, expose_ip, first_query_at, group_id, id, last_query_at, legacy_dns, name, pair_override_node_a, pair_override_node_b, pair_version, prevent_deactivation, profile2_id, profile_id, require_authorized_ips, resolver_id, schedule_timezone, tenant_id, type, updated_at)
+table endpoints UPDATE (admin_state, analytics_level, apple_profile_generated_at, apple_profile_pair_version, apple_profile_resolver_id, authorize_ddns, authorize_secure_dns, claim_link_at, claim_link_ct, claim_link_hash, claim_link_key, comment, doh_token_ct, doh_token_hash, expose_ip, group_id, legacy_dns, name, prevent_deactivation, profile2_id, profile_id, require_authorized_ips, resolver_id, schedule_timezone, type)
 table feedback_items INSERT
 table feedback_items SELECT
 table filter_preview_jobs INSERT
 table filter_preview_jobs SELECT
+table filter_preview_results DELETE
+table filter_preview_results SELECT
 table idempotency_keys INSERT
 table idempotency_keys SELECT
 table idempotency_keys UPDATE
 table ip_claims SELECT
-table ip_proof_challenges SELECT (attempts, claim_id, consumed_at, created_at, expires_at, id, label, observed_at, observed_protocol, tenant_id)
+table ip_claims UPDATE (auto_delete)
 table job_outbox INSERT
 table location_availability SELECT
 table locations SELECT
@@ -197,8 +218,8 @@ table tenant_audit_log SELECT
 table tenant_endpoint_status SELECT
 table tenant_entitlements SELECT
 table tenant_profile_counts SELECT
-table tenants SELECT (aggregate_retention_months, created_at, deleted_at, home_countries, id, raw_retention_days, status, updated_at)
-table tenants UPDATE (aggregate_retention_months, home_countries, raw_retention_days)
+table tenants SELECT (account_code, aggregate_retention_months, client_cleanup_days, created_at, deleted_at, home_countries, id, ip_cleanup_days, raw_retention_days, status, updated_at)
+table tenants UPDATE (aggregate_retention_months, client_cleanup_days, home_countries, ip_cleanup_days, raw_retention_days)
 table unblock_requests SELECT
 table unblock_requests UPDATE (status)
 table users SELECT (created_at, credential_gen, enforce_lift_at, enforce_passkey, id, last_login_at, locale, must_reset, onboarding_hints, onboarding_state, passkey_review_at, password_changed_at, password_expires_at, phone_e164, phone_verified_at, role, tenant_id, theme, totp_enabled_at, totp_last_step, totp_pending_at, updated_at)

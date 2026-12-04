@@ -23,6 +23,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/marker"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/proofmac"
 	"math/big"
 	"net/netip"
 	"strings"
@@ -122,6 +123,9 @@ type Service struct {
 	config ConfigFunc
 	code   CodeFunc
 	now    func() time.Time
+	onCap  func() // told when a daily cap refuses a request (WithCapRefusalHook)
+	// tags tags the challenge id the client holds (OpenChallenge), so a request that carries one is charged to it and not to its network.
+	tags *proofmac.Signer
 }
 
 // Option changes a Service.
@@ -129,6 +133,11 @@ type Option func(*Service)
 
 // WithCodeSource replaces the code generator (tests).
 func WithCodeSource(f CodeFunc) Option { return func(s *Service) { s.code = f } }
+
+// WithCapRefusalHook is told, with nothing, each time auth_otp_issue turns a code request away (cooldown or cap) (tenant-r18-19). The
+// service does not know which cap it was (auth_otp_issue says only "not allowed"), and the hook gets no phone, no
+// address and no challenge. It runs after the answer is decided and cannot change it.
+func WithCapRefusalHook(f func()) Option { return func(s *Service) { s.onCap = f } }
 
 // WithClock replaces the wall clock (device cookie age).
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
@@ -143,6 +152,12 @@ func New(auth store.AuthLookups, ring *keyring.Ring, config ConfigFunc, opts ...
 	for _, o := range opts {
 		o(s)
 	}
+	// After the options: the tag clock is the service's, and a test that moves it moves the expiry of the ids too.
+	tags, err := proofmac.New(ring, func() time.Time { return s.now() })
+	if err != nil {
+		return nil, err
+	}
+	s.tags = tags
 	return s, nil
 }
 
@@ -168,7 +183,12 @@ func (s *Service) hash(phone string, p Purpose, code string) []byte {
 
 // Challenge is the answer to an accepted request. The fields are the 202 body.
 type Challenge struct {
-	ID          uuid.UUID
+	ID uuid.UUID
+	// Token is what the client holds and sends back as challenge_id: the id under a tag that names the challenge's own row
+	// id and the expiry (proofmac, D64 nat-proof-tag; never the phone, which would be an equality oracle). A decoy
+	// carries one like a real one, so the tag says nothing about the account. Every public route takes the Token; ID is
+	// the row the database knows.
+	Token       string
 	ExpiresIn   time.Duration
 	ResendAfter time.Duration
 }
@@ -176,10 +196,20 @@ type Challenge struct {
 // issue is the one place that talks to auth_otp_issue. template is the message
 // to deliver; decoy means nothing is delivered at all.
 func (s *Service) issue(ctx context.Context, cooldown time.Duration, phone string, p Purpose, template, locale string, decoy, trusted bool, ip netip.Addr) (Challenge, error) {
+	return s.issueFor(ctx, uuid.Nil, cooldown, phone, p, template, locale, decoy, trusted, ip)
+}
+
+// issueFor is issue with the tenant whose transaction the challenge is issued in, or the nil uuid for none. Only the
+// new-number code of a phone change has a tenant before it has an account (question 15): auth_otp_issue stamps the
+// challenge with the tenant of the setting, and the function that completes the change finds it by that stamp.
+func (s *Service) issueFor(ctx context.Context, tenant uuid.UUID, cooldown time.Duration, phone string, p Purpose, template, locale string, decoy, trusted bool, ip netip.Addr) (Challenge, error) {
 	code, err := s.code()
 	if err != nil {
 		return Challenge{}, err
 	}
+	// The hash the row will hold is also what the delivery text is bound to (sms.SealOTP), so it is
+	// made once and handed to both.
+	codeHash := s.hash(phone, p, code.Reveal())
 	var ct []byte
 	if !decoy {
 		// account_exists carries no code, but the row still needs a code hash: the
@@ -189,19 +219,69 @@ func (s *Service) issue(ctx context.Context, cooldown time.Duration, phone strin
 		if n, _ := sms.PlaceholderCount(template); n == 0 {
 			send = secret.String{}
 		}
-		ct, err = sms.SealOTP(s.ring, phone, string(p), sms.OTPDelivery{Template: template, Locale: locale, Code: send})
+		ct, err = sms.SealOTP(s.ring, phone, string(p), codeHash, sms.OTPDelivery{Template: template, Locale: locale, Code: send})
 		if err != nil {
 			return Challenge{}, err
 		}
 	}
-	res, err := s.auth.OTPIssue(ctx, phone, string(p), s.hash(phone, p, code.Reveal()), ct, ip, trusted && !decoy)
+	var res store.OTPIssued
+	if tenant != uuid.Nil {
+		res, err = s.auth.OTPIssueForTenant(ctx, tenant, phone, string(p), codeHash, ct, ip, trusted && !decoy)
+	} else {
+		res, err = s.auth.OTPIssue(ctx, phone, string(p), codeHash, ct, ip, trusted && !decoy)
+	}
 	if err != nil {
 		return Challenge{}, err
 	}
 	if !res.Allowed {
+		if s.onCap != nil {
+			s.onCap()
+		}
 		return Challenge{}, &LimitedError{RetryAfter: resendAfter(cooldown)}
 	}
-	return Challenge{ID: res.ID, ExpiresIn: Life, ResendAfter: resendAfter(cooldown)}, nil
+	tok, err := s.tags.Mint(proofmac.Challenge, res.ID, challengeRef(res.ID), s.now().Add(Life))
+	if err != nil {
+		return Challenge{}, err
+	}
+	return Challenge{ID: res.ID, Token: tok.Reveal(), ExpiresIn: Life, ResendAfter: resendAfter(cooldown)}, nil
+}
+
+// challengeRef is the reference part of a challenge token: the row id and four zero bytes, so one challenge has one
+// spelling.
+func challengeRef(id uuid.UUID) []byte {
+	ref := make([]byte, proofmac.RefLen)
+	copy(ref, id[:])
+	return ref
+}
+
+// ChallengeRef is a challenge id the client sent back, once its tag and expiry check.
+type ChallengeRef struct {
+	// ID is the row to ask the database about.
+	ID uuid.UUID
+	// ProofID and Subject are what a rate class and a throttle scope charge the request to (proofmac.Body).
+	ProofID, Subject string
+}
+
+// OpenChallenge reads the challenge_id of a request with no I/O. ok is false for a text this service did not issue or one
+// past its life; the route charges the network, as for any request that proved nothing, and answers with
+// ChallengeLapsed's verdict: otp_expired for a genuine id past its life, otp_invalid for anything else.
+func (s *Service) OpenChallenge(text string) (ChallengeRef, bool) {
+	b, ok := s.tags.Open(proofmac.Challenge, text)
+	if !ok {
+		return ChallengeRef{}, false
+	}
+	id, err := uuid.FromBytes(b.Ref[:16])
+	if err != nil || id == uuid.Nil {
+		return ChallengeRef{}, false
+	}
+	return ChallengeRef{ID: id, ProofID: b.ProofID(proofmac.Challenge), Subject: b.SubjectKey(proofmac.Challenge)}, true
+}
+
+// ChallengeLapsed reports whether text is a challenge_id this service issued whose life has run out. The tag expiry is
+// taken after the row is written, so it is never earlier than the row's own, and a lapsed id is what the database would
+// answer otp_expired for (5.4; P1 auth review round 20, tenant-r20-1).
+func (s *Service) ChallengeLapsed(text string) bool {
+	return s.tags.Lapsed(proofmac.Challenge, text)
 }
 
 // available is the check that runs before any lookup or cap (5.4).
@@ -330,8 +410,13 @@ func (s *Service) RequestForSession(ctx context.Context, kind SessionPurpose, ph
 // RequestNewPhone issues the new-number half of a phone change. A number that
 // belongs to someone else gets a decoy, so no message reaches a third party and
 // the answer is the same (5.3). The caller has checked that the number differs
-// from the current one.
-func (s *Service) RequestNewPhone(ctx context.Context, newPhone, locale string, ip netip.Addr) (Challenge, error) {
+// from the current one. tenant is the tenant of the account asking: the challenge is issued inside that tenant's
+// transaction so that it carries the tenant (question 15, 0061), and a nil tenant is a caller's bug.
+func (s *Service) RequestNewPhone(ctx context.Context, tenant uuid.UUID, newPhone, locale string, ip netip.Addr) (Challenge, error) {
+	if tenant == uuid.Nil {
+		// A new-number code with no tenant would carry none, and the change could never be completed with it.
+		return Challenge{}, ErrBadPurpose
+	}
 	if !sms.ValidLocale(locale) {
 		locale = "fa"
 	}
@@ -343,7 +428,7 @@ func (s *Service) RequestNewPhone(ctx context.Context, newPhone, locale string, 
 	if err != nil {
 		return Challenge{}, err
 	}
-	return s.issue(ctx, cfg.OTPCooldown, newPhone, PhoneNew, sms.TemplateOTPPhone, locale, taken, false, ip)
+	return s.issueFor(ctx, tenant, cfg.OTPCooldown, newPhone, PhoneNew, sms.TemplateOTPPhone, locale, taken, false, ip)
 }
 
 // Outcome is what auth_otp_consume said.

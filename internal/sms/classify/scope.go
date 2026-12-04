@@ -33,12 +33,12 @@ type Scope int
 const (
 	// Gateway: the whole gateway cannot send (a refused key, no credit, credentials that
 	// do not open, none stored, a noop row in production, an unknown provider). It counts
-	// toward the breaker, so that with every routed gateway so, sms_available turns off
-	// (9.7). A critical alert names the gateway.
+	// toward the breaker, so that with every routed gateway so, the router stops asking (the
+	// public sms_available does not follow the breaker since round 18, 9.7). A critical alert names the gateway.
 	Gateway Scope = iota + 1
 	// Template: a mapping is missing or wrong, or the provider rejected the template (no
 	// mapping, a parameter count that differs, a documented provider status about the template; an answer the driver tags Config but no status documents is Ambiguous, and a documented status about the account's line or plan is Gateway, see Of). It is about
-	// one template, so it does not count toward the breaker and sms_available stays true:
+	// one template, so it does not count toward the breaker and the router keeps asking:
 	// counting it would switch off every other purpose (9.7). A warning names the
 	// template, a critical one when no routed gateway can send it.
 	Template
@@ -130,8 +130,8 @@ func Of(c sms.Code, class sms.Class) (s Scope, ok bool) {
 	// HTTP status the driver has no row for such as a 404 after a path change or a 403 from
 	// a firewall, a status number nobody listed, a reply that could not be read) is about
 	// the gateway as a whole until proven otherwise: it counts toward the breaker, so
-	// that a gateway answering such a thing to every send turns sms_available off instead
-	// of leaving OTP offered while nothing arrives (sms-r5-4, rule
+	// that a gateway answering such a thing to every send opens the breaker instead
+	// of leaving the router asking while nothing arrives (sms-r5-4, rule
 	// sms-failure-classification). The drivers still tag these Config; the decision is
 	// here, once, for every driver.
 	case sms.CodeUnknown, sms.CodeRedirect, sms.CodeBadReply:
@@ -152,7 +152,7 @@ func Of(c sms.Code, class sms.Class) (s Scope, ok bool) {
 // itself can exceed it; sms-r11-8, to be confirmed by the first live reply, T-411), 119 (the plan
 // must be upgraded) and 123 (the sending line is not active), Melipayamak -3 (line not defined) and -7
 // (sender number error). Every template on that gateway fails the same way, so the scope
-// is Gateway: it counts toward the breaker and sms_available turns false, where a Template
+// is Gateway: it counts toward the breaker, where a Template
 // scope would leave OTP offered while no code arrives (sms-r9-1, the class rule
 // sms-failure-classification exists to close). The decision is here, once, for every
 // driver, which keep tagging these Config; the drivers' tests fail for a Config status
@@ -214,7 +214,7 @@ func ScopeOf(e *sms.Error) Scope {
 	if e == nil {
 		return Ambiguous
 	}
-	s, _ := Of(e.Code, e.Class)
+	s, _ := Of(e.Code, e.Class())
 	return s
 }
 
@@ -224,7 +224,7 @@ type Routing struct{}
 // Final reports that no other gateway would change the answer: the provider says the
 // number itself was refused as a recipient (spec 9.1). Blacklisted is a refusal by one
 // route, and the next may carry it, so it is not final.
-func (Routing) Final(e *sms.Error) bool { return e != nil && e.Class == sms.Recipient }
+func (Routing) Final(e *sms.Error) bool { return e != nil && e.Class() == sms.Recipient }
 
 // Refused reports a refused login: an Auth answer that the provider's own page documents as one,
 // which a retry with the same credentials only repeats. The router holds the gateway on it instead
@@ -240,7 +240,7 @@ func (Routing) Final(e *sms.Error) bool { return e != nil && e.Class == sms.Reci
 // operator to look, and count toward the breaker, which probes again after its pause and so
 // recovers by itself; they do not hold the gateway out of service until a restart.
 func (Routing) Refused(e *sms.Error) bool {
-	if e == nil || e.Class != sms.Auth {
+	if e == nil || e.Class() != sms.Auth {
 		return false
 	}
 	if documentedStatus(e.Code) {

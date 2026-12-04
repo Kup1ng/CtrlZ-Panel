@@ -9,21 +9,24 @@
 tenant_key_exceptions: [tenants]
 tenant:
   - tenants
+  - analytics_purges
   - analytics_read_floors
   - announcement_reads
   - api_tokens
   - authorized_ips
   - batch_jobs
   - block_pages
+  - block_roots
   - clients
   - endpoint_ddns_hosts
   - endpoint_groups
   - endpoints
   - feedback_items
+  - domain_tests
   - filter_preview_jobs
+  - filter_preview_results
   - idempotency_keys
   - ip_claims
-  - ip_proof_challenges
   - job_outbox
   - notifications
   - phone_change_requests
@@ -49,10 +52,13 @@ tenant:
 
 # Global tables: no tenant_id column and no RLS. Reach is by explicit grant.
 global:
+  - activity_coverage
   - admin_jobs
   - admin_sessions
   - admin_users
   - alerts
+  - analytics_gaps
+  - analytics_ingest_state
   - announcements
   - audit_log
   - auth_throttle
@@ -63,6 +69,7 @@ global:
   - catalog_filter_mode
   - catalog_filter_table
   - catalog_infra_denylist
+  - catalog_no_redirect_domain
   - catalog_protected_domains
   - catalog_rewrites
   - catalog_service
@@ -75,23 +82,33 @@ global:
   - config_snapshot
   - domain_settings
   - endpoint_types
-  - entitlement_defaults
+  - free_dns_counter_batches
+  - free_dns_counters
+  - free_dns_settings
   - geoip_versions
   - invites
   - leases
   - location_availability
   - locations
   - node_certs
+  - node_dns_requests
+  - node_dns_state
   - node_enrollments
+  - node_location_config_state
   - node_location_configs
   - node_pairs
   - node_quarantine
   - node_resolver_rules
+  - node_addresses_retired
+  - node_spki_retired
   - node_upstreams
   - nodes
+  - pair_event_state
   - otp_challenges
+  - plans
   - policy_artifacts
   - profile_presets
+  - proxy_settings
   - public_settings
   - schema_migrations
   - sms_counters
@@ -109,10 +126,17 @@ global:
 value_columns:
   - announcements.tenant_id
   - invites.accepted_tenant_id
+  # Stamped by auth_otp_issue for the challenges of an account (question 15, 0061); a plain value, no foreign key.
+  - otp_challenges.tenant_id
 
 # Global tables that have row-level security ON, each with its named policies in policies.yaml.
 # Check 04 refuses RLS on any other global table, and refuses a listed table that has it off.
 global_rls:
+  - announcements
+  - auth_tickets
+  # certificates: the hub, the admin, the worker, the tenant and ctrlz_domain_apply each see the rows of their
+  # own kinds (P4 3.2 item 5), so the sealed keys of one party's certificates are not the others' to read.
+  - certificates
   - otp_challenges
   - sms_counters
 
@@ -127,11 +151,13 @@ non_leading_indexes:
   - webauthn_credentials(credential_id)
   - endpoints(id)
   - endpoints(resolver_id)
+  - endpoints(claim_link_hash)
   - ip_claims(cidr)
-  - ip_proof_challenges(label)
   - setup_share_tokens(token_hash)
   - profile_download_tokens(token_hash)
   - policy_outbox(created_at)
+  # P5 (migration 0108): the hub finds the queued tests of every tenant.
+  - domain_tests(state)
 
 # Constraints the spec names (test 17). contains must appear in the stored
 # definition.
@@ -141,18 +167,30 @@ named_constraints:
   - {table: nodes, name: nodes_slot_range, contains: "CHECK (((slot >= 1) AND (slot <= 4)))"}
   - {table: node_pairs, name: node_pairs_distinct, contains: "CHECK ((primary_node_id <> fallback_node_id))"}
   - {table: users, name: users_phone_e164_key, contains: "UNIQUE (phone_e164)"}
-  - {table: ip_proof_challenges, name: ip_proof_challenges_udp_has_code, contains: "CHECK (((observed_protocol IS DISTINCT FROM 'udp'::text) OR (txt_code_hash IS NOT NULL)))"}
-  - {table: ip_proof_challenges, name: ip_proof_challenges_lifetime, contains: "CHECK ((expires_at <= (created_at + '00:15:00'::interval)))"}
   - {table: nodes, name: nodes_resolve_mode_check, contains: "hybrid"}
+  # P4 (migration 0100).
+  - {table: nodes, name: nodes_status_check, contains: "ARRAY['pending'::text, 'active'::text, 'revoked'::text]"}
+  - {table: nodes, name: nodes_dns_advertised_ip_form, contains: "'2002::/16'::inet"}
+  - {table: nodes, name: nodes_dns_bind_ip_form, contains: "'2002::/16'::inet"}
+  - {table: nodes, name: nodes_free_advertised_ip_form, contains: "'2002::/16'::inet"}
+  - {table: nodes, name: nodes_free_bind_ip_form, contains: "'2002::/16'::inet"}
+  - {table: nodes, name: nodes_free_pair, contains: "(free_bind_ip IS NULL) = (free_advertised_ip IS NULL)"}
+  - {table: node_upstreams, name: node_upstreams_udp_address, contains: "upstream_udp_ip(address) IS NOT NULL"}
+  - {table: node_upstreams, name: node_upstreams_embedded_ip, contains: "'2002::/16'::inet"}
+  - {table: free_dns_settings, name: free_dns_settings_qps_range, contains: "CHECK (((qps >= 1) AND (qps <= 50000)))"}
+  - {table: node_enrollments, name: node_enrollments_fingerprint_matches, contains: "encode(spki_sha256, 'hex'::text)"}
+  - {table: certificates, name: certificates_kind_check, contains: "'zone_ca'::text"}
+  - {table: domain_settings, name: domain_settings_dns_zone_form, contains: "'dns.%'::text"}
   - {table: clients, name: clients_profiles_differ, contains: "profile2_id <> profile_id"}
   - {table: schedule_windows, name: schedule_windows_profiles_differ, contains: "profile2_id <> profile_id"}
-  - {table: ip_claims, name: ip_claims_proof_method_check, contains: "ARRAY['verify_tcp'::text, 'verify_udp_txt'::text, 'secure_dns'::text]"}
+  - {table: ip_claims, name: ip_claims_proof_method_check, contains: "ARRAY['verify_tcp'::text, 'verify_udp_txt'::text, 'secure_dns'::text, 'link'::text, 'admin'::text]"}
   - {table: block_pages, name: block_pages_unblock_mode_url, contains: "(unblock_mode = 'custom'::text) = (unblock_url IS NOT NULL)"}
   - {table: block_pages, name: block_pages_text_controls, contains: "(title !~ '["}
   - {table: catalog_filter, name: catalog_filter_wire_by_kind, contains: "wire_id >= 1000"}
   - {table: catalog_service, name: catalog_service_wire_id_range, contains: "4294967295"}
   - {table: users, name: users_one_time_password, contains: "password_expires_at IS NULL"}
   - {table: webauthn_credentials, name: webauthn_credentials_name_len, contains: "char_length(name) <= 64"}
+  - {table: sms_outbox, name: sms_outbox_notice_bare, contains: "(params_ct IS NULL) AND (gateway_id IS NULL)"}
   - {table: phone_change_requests, name: phone_change_requests_lifetime, contains: "00:15:00"}
   # A counter a cap compares with never starts below zero (db-r10-1, rule caps-and-endings).
   - {table: sms_counters, name: sms_counters_count_not_negative, contains: "CHECK ((count >= 0))"}

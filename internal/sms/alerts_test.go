@@ -33,7 +33,9 @@ func TestAlertParamsAreClosed(t *testing.T) {
 		}
 	}
 	// The error itself, which is what the log lines and the status columns are built from.
-	if err := closed.CheckType(reflect.TypeOf(sms.Error{})); err != nil {
+	// The class is unexported since sms-r17-8 (no encoder may print it), which CheckType refuses by design, so
+	// the Error is judged by CheckFields: every field, the private class included, is a closed kind (sms-r17-23).
+	if err := closed.CheckFields(reflect.TypeOf(sms.Error{})); err != nil {
 		t.Errorf("Error: %v", err)
 	}
 	fset := token.NewFileSet()
@@ -79,7 +81,7 @@ func TestAlertParamsCarryOnlyClosedValues(t *testing.T) {
 	}
 	// A struct literal that bypasses NewError still cannot put text in the params: the
 	// marshal refuses it and the alert is raised with the fixed unknown reason.
-	bad := &sms.Error{Provider: "https://x", Class: sms.Auth, Code: "value_09121234567"}
+	bad := sms.UncheckedError("https://x", sms.Auth, "value_09121234567")
 	if got := string(classify.GatewayParams(bad).JSON()); strings.Contains(got, "912") || strings.Contains(got, "https") || got != `{"reason":"unknown"}` {
 		t.Errorf("bypassed error: %s", got)
 	}

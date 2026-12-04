@@ -3,6 +3,8 @@
 
 package pwstrength
 
+import "strings"
+
 // isiriKey reads a character of the isiri9147 layout as the US key it sits on.
 // A key of 0 is a combining mark that is dropped. ok is false for a character the
 // layout does not type.
@@ -160,6 +162,340 @@ func isiriKey(r rune) (key rune, ok bool) {
 	return 0, false
 }
 
+// isiriFromLatin reads a key of a US keyboard, shifted or not, as the Persian text the isiri9147 layout types on
+// it: a Persian word typed blind on a Latin layout (round 18, primitives-r18-1). ok is false for a
+// character that is not a key with a Persian reading, which stays as it was typed.
+func isiriFromLatin(r rune) (text string, ok bool) {
+	switch r {
+	case '"': // key 28 "\""
+		return "؛", true
+	case '#': // key 04 "#"
+		return "٫", true
+	case '$': // key 05 "$"
+		return "ریال", true
+	case '%': // key 06 "%"
+		return "٪", true
+	case '&': // key 08 "&"
+		return "،", true
+	case '\'': // key 28 "'"
+		return "گ", true
+	case '(': // key 0A "("
+		return ")", true
+	case ')': // key 0B ")"
+		return "(", true
+	case ',': // key 33 ","
+		return "و", true
+	case ';': // key 27 ";"
+		return "ک", true
+	case '<': // key 33 "<"
+		return ">", true
+	case '>': // key 34 ">"
+		return "<", true
+	case '?': // key 35 "?"
+		return "؟", true
+	case '@': // key 03 "@"
+		return "٬", true
+	case 'A': // key 1E "A"
+		return "ؤ", true
+	case 'B': // key 30 "B"
+		return "\u200c", true
+	case 'C': // key 2E "C"
+		return "ژ", true
+	case 'D': // key 20 "D"
+		return "ي", true
+	case 'E': // key 12 "E"
+		return "ٍ", true
+	case 'F': // key 21 "F"
+		return "إ", true
+	case 'G': // key 22 "G"
+		return "أ", true
+	case 'H': // key 23 "H"
+		return "آ", true
+	case 'I': // key 17 "I"
+		return "ّ", true
+	case 'J': // key 24 "J"
+		return "ة", true
+	case 'K': // key 25 "K"
+		return "»", true
+	case 'L': // key 26 "L"
+		return "«", true
+	case 'M': // key 32 "M"
+		return "ء", true
+	case 'N': // key 31 "N"
+		return "ٔ", true
+	case 'O': // key 18 "O"
+		return "]", true
+	case 'P': // key 19 "P"
+		return "[", true
+	case 'Q': // key 10 "Q"
+		return "ْ", true
+	case 'R': // key 13 "R"
+		return "ً", true
+	case 'S': // key 1F "S"
+		return "ئ", true
+	case 'T': // key 14 "T"
+		return "ُ", true
+	case 'U': // key 16 "U"
+		return "َ", true
+	case 'V': // key 2F "V"
+		return "ٰ", true
+	case 'W': // key 11 "W"
+		return "ٌ", true
+	case 'X': // key 2D "X"
+		return "ٓ", true
+	case 'Y': // key 15 "Y"
+		return "ِ", true
+	case 'Z': // key 2C "Z"
+		return "ك", true
+	case '[': // key 1A "["
+		return "ج", true
+	case ']': // key 1B "]"
+		return "چ", true
+	case '^': // key 07 "^"
+		return "×", true
+	case '_': // key 0C "_"
+		return "ـ", true
+	case '`': // key 29 "`"
+		return "\u200d", true
+	case 'a': // key 1E "a"
+		return "ش", true
+	case 'b': // key 30 "b"
+		return "ذ", true
+	case 'c': // key 2E "c"
+		return "ز", true
+	case 'd': // key 20 "d"
+		return "ی", true
+	case 'e': // key 12 "e"
+		return "ث", true
+	case 'f': // key 21 "f"
+		return "ب", true
+	case 'g': // key 22 "g"
+		return "ل", true
+	case 'h': // key 23 "h"
+		return "ا", true
+	case 'i': // key 17 "i"
+		return "ه", true
+	case 'j': // key 24 "j"
+		return "ت", true
+	case 'k': // key 25 "k"
+		return "ن", true
+	case 'l': // key 26 "l"
+		return "م", true
+	case 'm': // key 32 "m"
+		return "پ", true
+	case 'n': // key 31 "n"
+		return "د", true
+	case 'o': // key 18 "o"
+		return "خ", true
+	case 'p': // key 19 "p"
+		return "ح", true
+	case 'q': // key 10 "q"
+		return "ض", true
+	case 'r': // key 13 "r"
+		return "ق", true
+	case 's': // key 1F "s"
+		return "س", true
+	case 't': // key 14 "t"
+		return "ف", true
+	case 'u': // key 16 "u"
+		return "ع", true
+	case 'v': // key 2F "v"
+		return "ر", true
+	case 'w': // key 11 "w"
+		return "ص", true
+	case 'x': // key 2D "x"
+		return "ط", true
+	case 'y': // key 15 "y"
+		return "غ", true
+	case 'z': // key 2C "z"
+		return "ظ", true
+	case '{': // key 1A "{"
+		return "}", true
+	case '}': // key 1B "}"
+		return "{", true
+	case '~': // key 29 "~"
+		return "÷", true
+	}
+	return "", false
+}
+
+// isiriPress reads the start of s as one key press of the isiri9147 layout, as the US character of that key in that shift state:
+// "[" typed on the shifted P of ISIRI 9147 is "P", and a macro of several letters is one key (round 24, primitives-r24-2).
+// size is the number of bytes of s it used, 0 for none.
+func isiriPress(s string) (key rune, size int) {
+	switch {
+	case strings.HasPrefix(s, "\u200c"): // key 30 shift "B"
+		return 'B', 3
+	case strings.HasPrefix(s, "\u200d"): // key 29 "`"
+		return '`', 3
+	case strings.HasPrefix(s, "﷼"): // key 05 shift "$"
+		return '$', 3
+	case strings.HasPrefix(s, "«"): // key 26 shift "L"
+		return 'L', 2
+	case strings.HasPrefix(s, "»"): // key 25 shift "K"
+		return 'K', 2
+	case strings.HasPrefix(s, "×"): // key 07 shift "^"
+		return '^', 2
+	case strings.HasPrefix(s, "÷"): // key 29 shift "~"
+		return '~', 2
+	case strings.HasPrefix(s, "،"): // key 08 shift "&"
+		return '&', 2
+	case strings.HasPrefix(s, "؛"): // key 28 shift "\""
+		return '"', 2
+	case strings.HasPrefix(s, "؟"): // key 35 shift "?"
+		return '?', 2
+	case strings.HasPrefix(s, "ء"): // key 32 shift "M"
+		return 'M', 2
+	case strings.HasPrefix(s, "آ"): // key 23 shift "H"
+		return 'H', 2
+	case strings.HasPrefix(s, "أ"): // key 22 shift "G"
+		return 'G', 2
+	case strings.HasPrefix(s, "ؤ"): // key 1E shift "A"
+		return 'A', 2
+	case strings.HasPrefix(s, "إ"): // key 21 shift "F"
+		return 'F', 2
+	case strings.HasPrefix(s, "ئ"): // key 1F shift "S"
+		return 'S', 2
+	case strings.HasPrefix(s, "ا"): // key 23 "h"
+		return 'h', 2
+	case strings.HasPrefix(s, "ب"): // key 21 "f"
+		return 'f', 2
+	case strings.HasPrefix(s, "ة"): // key 24 shift "J"
+		return 'J', 2
+	case strings.HasPrefix(s, "ت"): // key 24 "j"
+		return 'j', 2
+	case strings.HasPrefix(s, "ث"): // key 12 "e"
+		return 'e', 2
+	case strings.HasPrefix(s, "ج"): // key 1A "["
+		return '[', 2
+	case strings.HasPrefix(s, "ح"): // key 19 "p"
+		return 'p', 2
+	case strings.HasPrefix(s, "خ"): // key 18 "o"
+		return 'o', 2
+	case strings.HasPrefix(s, "د"): // key 31 "n"
+		return 'n', 2
+	case strings.HasPrefix(s, "ذ"): // key 30 "b"
+		return 'b', 2
+	case strings.HasPrefix(s, "ر"): // key 2F "v"
+		return 'v', 2
+	case strings.HasPrefix(s, "ز"): // key 2E "c"
+		return 'c', 2
+	case strings.HasPrefix(s, "س"): // key 1F "s"
+		return 's', 2
+	case strings.HasPrefix(s, "ش"): // key 1E "a"
+		return 'a', 2
+	case strings.HasPrefix(s, "ص"): // key 11 "w"
+		return 'w', 2
+	case strings.HasPrefix(s, "ض"): // key 10 "q"
+		return 'q', 2
+	case strings.HasPrefix(s, "ط"): // key 2D "x"
+		return 'x', 2
+	case strings.HasPrefix(s, "ظ"): // key 2C "z"
+		return 'z', 2
+	case strings.HasPrefix(s, "ع"): // key 16 "u"
+		return 'u', 2
+	case strings.HasPrefix(s, "غ"): // key 15 "y"
+		return 'y', 2
+	case strings.HasPrefix(s, "ـ"): // key 0C shift "_"
+		return '_', 2
+	case strings.HasPrefix(s, "ف"): // key 14 "t"
+		return 't', 2
+	case strings.HasPrefix(s, "ق"): // key 13 "r"
+		return 'r', 2
+	case strings.HasPrefix(s, "ك"): // key 2C shift "Z"
+		return 'Z', 2
+	case strings.HasPrefix(s, "ل"): // key 22 "g"
+		return 'g', 2
+	case strings.HasPrefix(s, "م"): // key 26 "l"
+		return 'l', 2
+	case strings.HasPrefix(s, "ن"): // key 25 "k"
+		return 'k', 2
+	case strings.HasPrefix(s, "ه"): // key 17 "i"
+		return 'i', 2
+	case strings.HasPrefix(s, "و"): // key 33 ","
+		return ',', 2
+	case strings.HasPrefix(s, "ي"): // key 20 shift "D"
+		return 'D', 2
+	case strings.HasPrefix(s, "ً"): // key 13 shift "R"
+		return 'R', 2
+	case strings.HasPrefix(s, "ٌ"): // key 11 shift "W"
+		return 'W', 2
+	case strings.HasPrefix(s, "ٍ"): // key 12 shift "E"
+		return 'E', 2
+	case strings.HasPrefix(s, "َ"): // key 16 shift "U"
+		return 'U', 2
+	case strings.HasPrefix(s, "ُ"): // key 14 shift "T"
+		return 'T', 2
+	case strings.HasPrefix(s, "ِ"): // key 15 shift "Y"
+		return 'Y', 2
+	case strings.HasPrefix(s, "ّ"): // key 17 shift "I"
+		return 'I', 2
+	case strings.HasPrefix(s, "ْ"): // key 10 shift "Q"
+		return 'Q', 2
+	case strings.HasPrefix(s, "ٓ"): // key 2D shift "X"
+		return 'X', 2
+	case strings.HasPrefix(s, "ٔ"): // key 31 shift "N"
+		return 'N', 2
+	case strings.HasPrefix(s, "٪"): // key 06 shift "%"
+		return '%', 2
+	case strings.HasPrefix(s, "٫"): // key 04 shift "#"
+		return '#', 2
+	case strings.HasPrefix(s, "٬"): // key 03 shift "@"
+		return '@', 2
+	case strings.HasPrefix(s, "ٰ"): // key 2F shift "V"
+		return 'V', 2
+	case strings.HasPrefix(s, "پ"): // key 32 "m"
+		return 'm', 2
+	case strings.HasPrefix(s, "چ"): // key 1B "]"
+		return ']', 2
+	case strings.HasPrefix(s, "ژ"): // key 2E shift "C"
+		return 'C', 2
+	case strings.HasPrefix(s, "ک"): // key 27 ";"
+		return ';', 2
+	case strings.HasPrefix(s, "گ"): // key 28 "'"
+		return '\'', 2
+	case strings.HasPrefix(s, "ی"): // key 20 "d"
+		return 'd', 2
+	case strings.HasPrefix(s, "۰"): // key 0B "0"
+		return '0', 2
+	case strings.HasPrefix(s, "۱"): // key 02 "1"
+		return '1', 2
+	case strings.HasPrefix(s, "۲"): // key 03 "2"
+		return '2', 2
+	case strings.HasPrefix(s, "۳"): // key 04 "3"
+		return '3', 2
+	case strings.HasPrefix(s, "۴"): // key 05 "4"
+		return '4', 2
+	case strings.HasPrefix(s, "۵"): // key 06 "5"
+		return '5', 2
+	case strings.HasPrefix(s, "۶"): // key 07 "6"
+		return '6', 2
+	case strings.HasPrefix(s, "۷"): // key 08 "7"
+		return '7', 2
+	case strings.HasPrefix(s, "۸"): // key 09 "8"
+		return '8', 2
+	case strings.HasPrefix(s, "۹"): // key 0A "9"
+		return '9', 2
+	case strings.HasPrefix(s, "("): // key 0B shift ")"
+		return ')', 1
+	case strings.HasPrefix(s, ")"): // key 0A shift "("
+		return '(', 1
+	case strings.HasPrefix(s, "<"): // key 34 shift ">"
+		return '>', 1
+	case strings.HasPrefix(s, ">"): // key 33 shift "<"
+		return '<', 1
+	case strings.HasPrefix(s, "["): // key 19 shift "P"
+		return 'P', 1
+	case strings.HasPrefix(s, "]"): // key 18 shift "O"
+		return 'O', 1
+	case strings.HasPrefix(s, "{"): // key 1B shift "}"
+		return '}', 1
+	case strings.HasPrefix(s, "}"): // key 1A shift "{"
+		return '{', 1
+	}
+	return 0, 0
+}
+
 // legacyKey reads a character of the kbdfa layout as the US key it sits on.
 // A key of 0 is a combining mark that is dropped. ok is false for a character the
 // layout does not type.
@@ -279,6 +615,284 @@ func legacyKey(r rune) (key rune, ok bool) {
 		return 'd', true
 	}
 	return 0, false
+}
+
+// legacyFromLatin reads a key of a US keyboard, shifted or not, as the Persian text the kbdfa layout types on
+// it: a Persian word typed blind on a Latin layout (round 18, primitives-r18-1). ok is false for a
+// character that is not a key with a Persian reading, which stays as it was typed.
+func legacyFromLatin(r rune) (text string, ok bool) {
+	switch r {
+	case '\'': // key 28 "'"
+		return "گ", true
+	case '(': // key 0A "("
+		return ")", true
+	case ')': // key 0B ")"
+		return "(", true
+	case ',': // key 33 ","
+		return "و", true
+	case ';': // key 27 ";"
+		return "ک", true
+	case '?': // key 35 "?"
+		return "؟", true
+	case 'A': // key 1E "A"
+		return "َ", true
+	case 'B': // key 30 "B"
+		return "إ", true
+	case 'C': // key 2E "C"
+		return "ژ", true
+	case 'D': // key 20 "D"
+		return "ِ", true
+	case 'E': // key 12 "E"
+		return "ٍ", true
+	case 'F': // key 21 "F"
+		return "ّ", true
+	case 'G': // key 22 "G"
+		return "ۀ", true
+	case 'H': // key 23 "H"
+		return "آ", true
+	case 'I': // key 17 "I"
+		return "]", true
+	case 'J': // key 24 "J"
+		return "ـ", true
+	case 'K': // key 25 "K"
+		return "«", true
+	case 'L': // key 26 "L"
+		return "»", true
+	case 'M': // key 32 "M"
+		return "ء", true
+	case 'N': // key 31 "N"
+		return "أ", true
+	case 'O': // key 18 "O"
+		return "[", true
+	case 'P': // key 19 "P"
+		return "\\", true
+	case 'Q': // key 10 "Q"
+		return "ً", true
+	case 'R': // key 13 "R"
+		return "ريال", true
+	case 'S': // key 1F "S"
+		return "ُ", true
+	case 'T': // key 14 "T"
+		return "،", true
+	case 'U': // key 16 "U"
+		return ",", true
+	case 'V': // key 2F "V"
+		return "ؤ", true
+	case 'W': // key 11 "W"
+		return "ٌ", true
+	case 'X': // key 2D "X"
+		return "ي", true
+	case 'Y': // key 15 "Y"
+		return "؛", true
+	case 'Z': // key 2C "Z"
+		return "ة", true
+	case '[': // key 1A "["
+		return "ج", true
+	case '\\': // key 2B "\\"
+		return "پ", true
+	case ']': // key 1B "]"
+		return "چ", true
+	case '`': // key 29 "`"
+		return "÷", true
+	case 'a': // key 1E "a"
+		return "ش", true
+	case 'b': // key 30 "b"
+		return "ذ", true
+	case 'c': // key 2E "c"
+		return "ز", true
+	case 'd': // key 20 "d"
+		return "ی", true
+	case 'e': // key 12 "e"
+		return "ث", true
+	case 'f': // key 21 "f"
+		return "ب", true
+	case 'g': // key 22 "g"
+		return "ل", true
+	case 'h': // key 23 "h"
+		return "ا", true
+	case 'i': // key 17 "i"
+		return "ه", true
+	case 'j': // key 24 "j"
+		return "ت", true
+	case 'k': // key 25 "k"
+		return "ن", true
+	case 'l': // key 26 "l"
+		return "م", true
+	case 'm': // key 32 "m"
+		return "ئ", true
+	case 'n': // key 31 "n"
+		return "د", true
+	case 'o': // key 18 "o"
+		return "خ", true
+	case 'p': // key 19 "p"
+		return "ح", true
+	case 'q': // key 10 "q"
+		return "ض", true
+	case 'r': // key 13 "r"
+		return "ق", true
+	case 's': // key 1F "s"
+		return "س", true
+	case 't': // key 14 "t"
+		return "ف", true
+	case 'u': // key 16 "u"
+		return "ع", true
+	case 'v': // key 2F "v"
+		return "ر", true
+	case 'w': // key 11 "w"
+		return "ص", true
+	case 'x': // key 2D "x"
+		return "ط", true
+	case 'y': // key 15 "y"
+		return "غ", true
+	case 'z': // key 2C "z"
+		return "ظ", true
+	case '{': // key 1A "{"
+		return "}", true
+	case '}': // key 1B "}"
+		return "{", true
+	case '~': // key 29 "~"
+		return "×", true
+	}
+	return "", false
+}
+
+// legacyPress reads the start of s as one key press of the kbdfa layout, as the US character of that key in that shift state:
+// "[" typed on the shifted P of ISIRI 9147 is "P", and a macro of several letters is one key (round 24, primitives-r24-2).
+// size is the number of bytes of s it used, 0 for none.
+func legacyPress(s string) (key rune, size int) {
+	switch {
+	case strings.HasPrefix(s, "ريال"): // key 13 shift "R"
+		return 'R', 8
+	case strings.HasPrefix(s, "«"): // key 25 shift "K"
+		return 'K', 2
+	case strings.HasPrefix(s, "»"): // key 26 shift "L"
+		return 'L', 2
+	case strings.HasPrefix(s, "×"): // key 29 shift "~"
+		return '~', 2
+	case strings.HasPrefix(s, "÷"): // key 29 "`"
+		return '`', 2
+	case strings.HasPrefix(s, "،"): // key 14 shift "T"
+		return 'T', 2
+	case strings.HasPrefix(s, "؛"): // key 15 shift "Y"
+		return 'Y', 2
+	case strings.HasPrefix(s, "؟"): // key 35 shift "?"
+		return '?', 2
+	case strings.HasPrefix(s, "ء"): // key 32 shift "M"
+		return 'M', 2
+	case strings.HasPrefix(s, "آ"): // key 23 shift "H"
+		return 'H', 2
+	case strings.HasPrefix(s, "أ"): // key 31 shift "N"
+		return 'N', 2
+	case strings.HasPrefix(s, "ؤ"): // key 2F shift "V"
+		return 'V', 2
+	case strings.HasPrefix(s, "إ"): // key 30 shift "B"
+		return 'B', 2
+	case strings.HasPrefix(s, "ئ"): // key 32 "m"
+		return 'm', 2
+	case strings.HasPrefix(s, "ا"): // key 23 "h"
+		return 'h', 2
+	case strings.HasPrefix(s, "ب"): // key 21 "f"
+		return 'f', 2
+	case strings.HasPrefix(s, "ة"): // key 2C shift "Z"
+		return 'Z', 2
+	case strings.HasPrefix(s, "ت"): // key 24 "j"
+		return 'j', 2
+	case strings.HasPrefix(s, "ث"): // key 12 "e"
+		return 'e', 2
+	case strings.HasPrefix(s, "ج"): // key 1A "["
+		return '[', 2
+	case strings.HasPrefix(s, "ح"): // key 19 "p"
+		return 'p', 2
+	case strings.HasPrefix(s, "خ"): // key 18 "o"
+		return 'o', 2
+	case strings.HasPrefix(s, "د"): // key 31 "n"
+		return 'n', 2
+	case strings.HasPrefix(s, "ذ"): // key 30 "b"
+		return 'b', 2
+	case strings.HasPrefix(s, "ر"): // key 2F "v"
+		return 'v', 2
+	case strings.HasPrefix(s, "ز"): // key 2E "c"
+		return 'c', 2
+	case strings.HasPrefix(s, "س"): // key 1F "s"
+		return 's', 2
+	case strings.HasPrefix(s, "ش"): // key 1E "a"
+		return 'a', 2
+	case strings.HasPrefix(s, "ص"): // key 11 "w"
+		return 'w', 2
+	case strings.HasPrefix(s, "ض"): // key 10 "q"
+		return 'q', 2
+	case strings.HasPrefix(s, "ط"): // key 2D "x"
+		return 'x', 2
+	case strings.HasPrefix(s, "ظ"): // key 2C "z"
+		return 'z', 2
+	case strings.HasPrefix(s, "ع"): // key 16 "u"
+		return 'u', 2
+	case strings.HasPrefix(s, "غ"): // key 15 "y"
+		return 'y', 2
+	case strings.HasPrefix(s, "ـ"): // key 24 shift "J"
+		return 'J', 2
+	case strings.HasPrefix(s, "ف"): // key 14 "t"
+		return 't', 2
+	case strings.HasPrefix(s, "ق"): // key 13 "r"
+		return 'r', 2
+	case strings.HasPrefix(s, "ل"): // key 22 "g"
+		return 'g', 2
+	case strings.HasPrefix(s, "م"): // key 26 "l"
+		return 'l', 2
+	case strings.HasPrefix(s, "ن"): // key 25 "k"
+		return 'k', 2
+	case strings.HasPrefix(s, "ه"): // key 17 "i"
+		return 'i', 2
+	case strings.HasPrefix(s, "و"): // key 33 ","
+		return ',', 2
+	case strings.HasPrefix(s, "ي"): // key 2D shift "X"
+		return 'X', 2
+	case strings.HasPrefix(s, "ً"): // key 10 shift "Q"
+		return 'Q', 2
+	case strings.HasPrefix(s, "ٌ"): // key 11 shift "W"
+		return 'W', 2
+	case strings.HasPrefix(s, "ٍ"): // key 12 shift "E"
+		return 'E', 2
+	case strings.HasPrefix(s, "َ"): // key 1E shift "A"
+		return 'A', 2
+	case strings.HasPrefix(s, "ُ"): // key 1F shift "S"
+		return 'S', 2
+	case strings.HasPrefix(s, "ِ"): // key 20 shift "D"
+		return 'D', 2
+	case strings.HasPrefix(s, "ّ"): // key 21 shift "F"
+		return 'F', 2
+	case strings.HasPrefix(s, "پ"): // key 2B "\\"
+		return '\\', 2
+	case strings.HasPrefix(s, "چ"): // key 1B "]"
+		return ']', 2
+	case strings.HasPrefix(s, "ژ"): // key 2E shift "C"
+		return 'C', 2
+	case strings.HasPrefix(s, "ک"): // key 27 ";"
+		return ';', 2
+	case strings.HasPrefix(s, "گ"): // key 28 "'"
+		return '\'', 2
+	case strings.HasPrefix(s, "ۀ"): // key 22 shift "G"
+		return 'G', 2
+	case strings.HasPrefix(s, "ی"): // key 20 "d"
+		return 'd', 2
+	case strings.HasPrefix(s, "("): // key 0B shift ")"
+		return ')', 1
+	case strings.HasPrefix(s, ")"): // key 0A shift "("
+		return '(', 1
+	case strings.HasPrefix(s, ","): // key 16 shift "U"
+		return 'U', 1
+	case strings.HasPrefix(s, "["): // key 18 shift "O"
+		return 'O', 1
+	case strings.HasPrefix(s, "\\"): // key 19 shift "P"
+		return 'P', 1
+	case strings.HasPrefix(s, "]"): // key 17 shift "I"
+		return 'I', 1
+	case strings.HasPrefix(s, "{"): // key 1B shift "}"
+		return '}', 1
+	case strings.HasPrefix(s, "}"): // key 1A shift "{"
+		return '{', 1
+	}
+	return 0, 0
 }
 
 // usGrid places a character of the US legend on the keyboard: the row (1 is the number

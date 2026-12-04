@@ -55,6 +55,14 @@ var (
 // state of our own, not one the server defines, so no other failure can have it.
 const sqlstateSuspendedClaim = "CZ001"
 
+// sqlstateAccountHeld and sqlstateNotPurgeable are raised by the two functions that end an account (migration 0108, P5 7.4). CZ002 is the hold an admin
+// put on the account, one of its Endpoints or one of its claims: a user does not end by leaving what only an admin may end. CZ003 is a tenant that is not
+// ready to be purged (not deleting, a day not yet passed, no purge sequence) or is gone; the job asks again at its next run. Both are a conflict of state.
+const (
+	sqlstateAccountHeld  = "CZ002"
+	sqlstateNotPurgeable = "CZ003"
+)
+
 // Error is a database error with the driver's detail removed. The driver's
 // message can carry column values and constraint details, so it never leaves
 // this package: only the SQLSTATE does.
@@ -114,7 +122,7 @@ func sanitize(err error) error {
 	}
 	e := &Error{code: pg.Code}
 	switch pg.Code {
-	case "23505", "23P01", sqlstateSuspendedClaim:
+	case "23505", "23P01", sqlstateSuspendedClaim, sqlstateAccountHeld, sqlstateNotPurgeable:
 		e.kind = ErrConflict
 	case "23503", "23514", "23502", "23000", "22P02", "22001", "22003":
 		e.kind = ErrConstraint

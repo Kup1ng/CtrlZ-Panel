@@ -39,3 +39,17 @@ func TestPoolConnectsWithJITOff(t *testing.T) {
 		}
 	}
 }
+
+// The pool resets a connection's session settings when it goes back (P6 9.8). Nothing here connects:
+// the behaviour is TestReleasedConnectionLosesItsSessionSettings, against Postgres.
+func TestPoolResetsEveryReleasedConnection(t *testing.T) {
+	for _, role := range []Role{RoleTenant, RoleAdmin, RoleWorker, RoleHub, RoleCompiler, RoleKeytool} {
+		pc, err := poolConfig("host=localhost port=1 dbname=x user="+string(role), Config{}, role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pc.AfterRelease == nil {
+			t.Errorf("%s: the pool has no AfterRelease, so a session setting outlives its request", role)
+		}
+	}
+}

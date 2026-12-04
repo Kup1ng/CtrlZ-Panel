@@ -38,12 +38,12 @@ func TestTheEndingStatementsWaitARecordBudgetPastTheLease(t *testing.T) {
 	}
 	var outbox uuid.UUID
 	if err := super.QueryRow(f.ctx, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale, params_ct, attempts)
-VALUES ('invite', '+989121110093', 'invite', 'fa', '\x01', $1) RETURNING id`, store.OutboxMaxAttempts).Scan(&outbox); err != nil {
+VALUES ('test', '+989121110093', 'otp', 'fa', '\x01', $1) RETURNING id`, store.OutboxMaxAttempts).Scan(&outbox); err != nil {
 		t.Fatal(err)
 	}
 	globalCount := func() int {
 		var n int
-		if err := super.QueryRow(f.ctx, "SELECT COALESCE((SELECT count FROM ctrlz.sms_counters WHERE scope = 'global' AND key = 'all' AND day = (now() AT TIME ZONE 'Asia/Tehran')::date), 0)").Scan(&n); err != nil {
+		if err := super.QueryRow(f.ctx, "SELECT COALESCE((SELECT sum(count) FROM ctrlz.sms_counters WHERE scope = 'global' AND (key = 'all' OR key LIKE 'all:%') AND day = (now() AT TIME ZONE 'Asia/Tehran')::date), 0)").Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n

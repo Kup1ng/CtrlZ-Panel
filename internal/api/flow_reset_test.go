@@ -61,7 +61,7 @@ func TestForgotPassword(t *testing.T) {
 		owner := f.client()
 		owner.mustLogin(A.Phone, pwA)
 		owner.loginPassword(A.Phone, pwA, true).want(200, "")
-		f.env.Exec(t, `INSERT INTO ctrlz.api_tokens (tenant_id, user_id, name, kind, token_hash, token_prefix) VALUES ($1, $2, 'x', 'read', '\x0c0d'::bytea, 'czt_y')`, A.Tenant, A.User)
+		f.env.Exec(t, `INSERT INTO ctrlz.api_tokens (tenant_id, user_id, name, kind, token_hash, token_prefix, expires_at) VALUES ($1, $2, 'x', 'read', '\x0c0d'::bytea, 'czt_y', now() + interval '1 day')`, A.Tenant, A.User)
 
 		c := f.client()
 		// A wrong code does not give a ticket.

@@ -173,8 +173,8 @@ func forOperation(path, method string, item *openapi3.PathItem, op *openapi3.Ope
 
 	// Parameters: one at a time.
 	for i, p := range b.params {
-		for _, m := range scalarMutations(p.schema, p.value) {
-			c, err := b.request(p.in+":"+p.name+"/"+m.name, &mutation{param: i, raw: m.raw})
+		for _, m := range paramMutations(p) {
+			c, err := b.request(p.in+":"+p.name+"/"+m.name, &mutation{param: i, raw: m.raw, repeat: m.repeat})
 			if err != nil {
 				return nil, err
 			}
@@ -212,6 +212,7 @@ func forOperation(path, method string, item *openapi3.PathItem, op *openapi3.Ope
 type mutation struct {
 	param   int    // index into params when raw is set
 	raw     string // the parameter's text, escaped by the caller
+	repeat  int    // an array parameter: how many times the value is sent (0: once)
 	node    *node
 	bodyRaw mut
 }
@@ -223,14 +224,28 @@ func (b built) request(name string, m *mutation) (Case, error) {
 	pathParams := map[string]string{}
 	for i, p := range b.params {
 		text := paramText(p.value)
+		texts := arrayTexts(p)
 		if m != nil && m.node == nil && m.param == i {
 			text = m.raw
+			texts = nil
+			if p.schema.Type.Is("array") {
+				// One mutated item, or the same item sent past maxItems: the query form of an array is the name repeated.
+				for n := max(m.repeat, 1); n > 0; n-- {
+					texts = append(texts, m.raw)
+				}
+			}
 		}
 		switch p.in {
 		case "path":
 			pathParams[p.name] = text
 			path = strings.ReplaceAll(path, "{"+p.name+"}", url.PathEscape(text))
 		case "query":
+			if p.schema.Type.Is("array") {
+				for _, t := range texts {
+					query = append(query, url.QueryEscape(p.name)+"="+url.QueryEscape(t))
+				}
+				continue
+			}
 			query = append(query, url.QueryEscape(p.name)+"="+url.QueryEscape(text))
 		case "header":
 			header[p.name] = text
@@ -462,6 +477,50 @@ type pmut struct {
 	raw  string
 }
 
+// paramMut is a pmut with the number of times an array parameter sends it (see mutation.repeat).
+type paramMut struct {
+	pmut
+	repeat int
+}
+
+// arrayTexts is the text of each item of an array parameter, in the form-exploded query style: the name repeated, one item
+// each (the filters of the Activity Log are the first array parameters of the document).
+func arrayTexts(p param) []string {
+	items, ok := p.value.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, paramText(it))
+	}
+	return out
+}
+
+// paramMutations are the ways to break a parameter. An array is broken through its item schema, one item at a time, and by
+// sending one item more than maxItems.
+func paramMutations(p param) []paramMut {
+	wrap := func(l []pmut) []paramMut {
+		out := make([]paramMut, 0, len(l)+1)
+		for _, m := range l {
+			out = append(out, paramMut{pmut: m})
+		}
+		return out
+	}
+	if !p.schema.Type.Is("array") {
+		return wrap(scalarMutations(p.schema, p.value))
+	}
+	items, ok := p.value.([]any)
+	if p.schema.Items == nil || p.schema.Items.Value == nil || !ok || len(items) == 0 {
+		return nil
+	}
+	out := wrap(scalarMutations(p.schema.Items.Value, items[0]))
+	if p.schema.MaxItems != nil {
+		out = append(out, paramMut{pmut{"maxItems+1", paramText(items[0])}, int(*p.schema.MaxItems) + 1})
+	}
+	return out
+}
+
 // badChars are the characters no client text may carry: NUL, a control, a zero width
 // space, a joiner, a right-to-left override, the byte order mark, a private-use
 // code point and an unpaired high byte (invalid UTF-8).
@@ -492,7 +551,10 @@ func scalarMutations(s *openapi3.Schema, base any) []pmut {
 			}
 			out = append(out, pmut{name, text + badChars()[name]})
 		}
-		out = append(out, pmut{"invalid UTF-8", text + "\xff\xfe"}, pmut{"64 KiB", strings.Repeat("a", 64<<10)})
+		out = append(out, pmut{"invalid UTF-8", text + "\xff\xfe"})
+		if s.MaxLength == nil || *s.MaxLength < 64<<10 {
+			out = append(out, pmut{"64 KiB", strings.Repeat("a", 64<<10)})
+		}
 		if s.MaxLength != nil {
 			out = append(out, pmut{"maxLength+1", strings.Repeat("a", int(*s.MaxLength)+1)})
 		}
@@ -590,12 +652,14 @@ func (n node) mutations() []mut {
 	_, _, isMap := mapValue(s)
 	isMap = isMap && contains(types, "object") && len(s.Properties) == 0
 
-	// A value of another type, and null where null is not allowed.
+	// A value of another type, and null where null is not allowed. The number is a float64 because kin-openapi compares an enum member
+	// with reflect.DeepEqual: a Go int 1 is refused by integer enum [1, 3] that a client sending 1 satisfies, so the case would have been
+	// a "mutation" the server rightly accepts (the retention fields, P5 C3).
 	for _, c := range []struct {
 		name string
 		v    any
 		null bool
-	}{{"null", nil, true}, {"true", true, false}, {"string", "x", false}, {"number", 1, false}, {"array", []any{}, false}, {"object", map[string]any{}, false}} {
+	}{{"null", nil, true}, {"true", true, false}, {"string", "x", false}, {"number", float64(1), false}, {"array", []any{}, false}, {"object", map[string]any{}, false}} {
 		if c.null && (contains(types, "null") || s.Default != nil) {
 			continue // null is how a client leaves out a member that has a default
 		}
@@ -634,9 +698,12 @@ func (n node) mutations() []mut {
 			}
 			out = append(out, mut{name: name, value: base + badChars()[name]})
 		}
-		out = append(out,
-			mut{name: "invalid UTF-8", raw: `"` + base + "\xff\xfe" + `"`},
-			mut{name: "64 KiB", value: strings.Repeat("a", 64<<10)})
+		out = append(out, mut{name: "invalid UTF-8", raw: `"` + base + "\xff\xfe" + `"`})
+		// A string whose bound is above 64 KiB (a document of the P2 routes, 4 MiB as base64) accepts the value, so it is
+		// no mutation.
+		if s.MaxLength == nil || *s.MaxLength < 64<<10 {
+			out = append(out, mut{name: "64 KiB", value: strings.Repeat("a", 64<<10)})
+		}
 		if s.MaxLength != nil && *s.MaxLength < 12000 {
 			out = append(out, mut{name: "maxLength+1", value: strings.Repeat("a", int(*s.MaxLength)+1)})
 		}
@@ -956,6 +1023,13 @@ func AdminCookie(ring *keyring.Ring, expires time.Time) *http.Cookie {
 func acceptedMark(s *openapi3.Schema, name string) bool {
 	if name == "ZWNJ" && strings.Contains(s.Pattern, "200C") {
 		return true
+	}
+	// The feedback body is a textarea message: the half-space, ZWJ and LRM of the bad characters are marks it accepts
+	// (httpx.MultilinePattern; the zero width space, the override and the rest stay refused there).
+	if s.Pattern == httpx.MultilinePattern {
+		for _, r := range badChars()[name] {
+			return httpx.MultilineMark(r)
+		}
 	}
 	if s.Pattern != digits.PastePattern && s.Pattern != digits.PasteContentPattern {
 		return false

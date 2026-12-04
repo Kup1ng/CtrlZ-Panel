@@ -22,10 +22,10 @@ func (g GlobalTx) CreateUser(phone string, oneTimeHash secret.String, locale str
 	return v, ok, err
 }
 
-const qPanelHost = `SELECT COALESCE(panel_host, '') FROM ctrlz.domain_settings`
+const qPanelHost = `SELECT COALESCE(applied_panel_host, '') FROM ctrlz.domain_settings`
 
-// PanelHost is domain_settings.panel_host, empty while nothing has set it (it is
-// NULL after install and P4 writes it). The effective panel host of 7.2 is this
+// PanelHost is domain_settings.applied_panel_host, the host that is served, empty while nothing has applied one (it is
+// NULL after install and ctrlz domain-apply writes it, P4 10.4). The effective panel host of 7.2 is this
 // value, else CTRLZ_PANEL_HOST.
 func (g GlobalTx) PanelHost() (string, error) {
 	var h string
@@ -113,12 +113,19 @@ type SealedGatewayCredentials struct {
 	ID       uuid.UUID
 	Provider string
 	CT       []byte
+	// Pending marks the credentials a PUT saved that the owner has not confirmed yet
+	// (credentials_pending_ct). They are sealed like the active ones, so a rekey re-seals them and a
+	// lost key strands them the same way.
+	Pending bool
 }
 
-const qSMSCredentialsSealed = `SELECT id, provider, credentials_ct FROM ctrlz.sms_gateways WHERE credentials_ct IS NOT NULL ORDER BY provider`
+const qSMSCredentialsSealed = `SELECT id, provider, credentials_ct, false FROM ctrlz.sms_gateways WHERE credentials_ct IS NOT NULL
+UNION ALL
+SELECT id, provider, credentials_pending_ct, true FROM ctrlz.sms_gateways WHERE credentials_pending_ct IS NOT NULL
+ORDER BY 2, 4`
 
 // SMSCredentialsSealed returns the sealed credentials of every gateway that has
-// some. Only the rekey command and `keys status` call it: no route does, so the
+// some, the active ones and the pending ones as rows of their own (Pending). Only the rekey command and `keys status` call it: no route does, so the
 // admin API never holds a credential, even sealed, though the role can read the column (guarded.yaml).
 func (g GlobalTx) SMSCredentialsSealed() ([]SealedGatewayCredentials, error) {
 	rows, err := g.tx.Query(g.ctx, qSMSCredentialsSealed)
@@ -129,7 +136,7 @@ func (g GlobalTx) SMSCredentialsSealed() ([]SealedGatewayCredentials, error) {
 	var out []SealedGatewayCredentials
 	for rows.Next() {
 		var s SealedGatewayCredentials
-		if err := rows.Scan(&s.ID, &s.Provider, &s.CT); err != nil {
+		if err := rows.Scan(&s.ID, &s.Provider, &s.CT, &s.Pending); err != nil {
 			return nil, sanitize(err)
 		}
 		out = append(out, s)
@@ -160,6 +167,20 @@ func (g GlobalTx) SMSCredentialsReplace(id uuid.UUID, old, replacement []byte) (
 	return tag.RowsAffected() == 1, nil
 }
 
+// qSMSPendingCredentialsReplace is the rekey of credentials_pending_ct: the same compare-first
+// rule, and nothing is keyed on the digest of a pending value (no hold, no judgement), so there is
+// nothing to carry over.
+const qSMSPendingCredentialsReplace = `UPDATE ctrlz.sms_gateways SET credentials_pending_ct = $3 WHERE id = $1 AND credentials_pending_ct = $2`
+
+// SMSPendingCredentialsReplace swaps pending sealed credentials for their re-encryption.
+func (g GlobalTx) SMSPendingCredentialsReplace(id uuid.UUID, old, replacement []byte) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qSMSPendingCredentialsReplace, id, old, replacement)
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 const qSMSGatewayByProvider = `SELECT id, credentials_ct IS NOT NULL FROM ctrlz.sms_gateways WHERE provider = $1`
 
 // SMSGatewayByProvider finds a gateway row; false when the provider has none.
@@ -172,4 +193,27 @@ func (g GlobalTx) SMSGatewayByProvider(provider string) (id uuid.UUID, configure
 		return uuid.Nil, false, false, sanitize(err)
 	}
 	return id, configured, true, nil
+}
+
+const qClaimLinkKeyCounts = `SELECT claim_link_key, count(*) FROM ctrlz.endpoints WHERE claim_link_key IS NOT NULL GROUP BY claim_link_key ORDER BY claim_link_key`
+
+// ClaimLinkKeyCounts counts, per auth_mac line number, the Endpoints whose claim link was tagged under that line (P3 7.5 Key line). The
+// admin role reads the number and nothing else of the link; `keys status auth_mac` prints it, so an operator sees what removing a line
+// ends before they do it.
+func (g GlobalTx) ClaimLinkKeyCounts() (map[uint16]int, error) {
+	rows, err := g.tx.Query(g.ctx, qClaimLinkKeyCounts)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	out := map[uint16]int{}
+	for rows.Next() {
+		var n int16
+		var c int
+		if err := rows.Scan(&n, &c); err != nil {
+			return nil, sanitize(err)
+		}
+		out[uint16(n)] = c
+	}
+	return out, sanitize(rows.Err())
 }

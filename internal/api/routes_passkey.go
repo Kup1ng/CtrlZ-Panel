@@ -217,7 +217,7 @@ func (s *Server) openPasskeySession(ctx context.Context, inst passkey.Instance, 
 			return err
 		}
 		pending := u.EnforceLiftAt != nil && u.EnforceLiftAt.After(s.now())
-		iss, restricted, err := s.login.OpenSession(tx, info.UserID, "passkey", remember, ip, httpx.UserAgentFrom(tx.Context()))
+		iss, restricted, err := s.login.OpenSession(tx, info.UserID, "passkey", false, remember, ip, httpx.UserAgentFrom(tx.Context()))
 		if err != nil {
 			return err
 		}
@@ -320,6 +320,7 @@ func (s *Server) PasskeyFinish(ctx context.Context, req gen.PasskeyFinishRequest
 	// The insert is the only statement here that can fail on a constraint (a
 	// credential id that already exists in any tenant), and a failed statement
 	// aborts the transaction, so a collision is the whole call's failure.
+	smsNotice := s.wantNoticeSMS(ctx)
 	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
 		// The user row lock first, the order of the other routes (internal/lockrank):
 		// Apply later locks the session row. The cap is not decided here: PasskeyAdd
@@ -356,7 +357,24 @@ func (s *Server) PasskeyFinish(ctx context.Context, req gen.PasskeyFinishRequest
 			return err
 		}
 		ended, cookies = out.Ended, issuedCookies(out)
-		return audit.Tenant(tx, p.UserID, httpx.ClientIPFrom(tx.Context()), audit.PasskeyAdd{CredentialRowID: row.ID})
+		// A passkey is a way back in that ending the other sessions does not remove, so the owner is told (tenant-r18-5,
+		// D64 passkey-add-notice). credential_gen is not moved: that would only sign the owner out, and the new passkey
+		// would stay. The audit row below is the trail and this is what the owner sees. It comes after the session event
+		// and before the audit row, which is the order of the lock ranks (notifications 440, audit 460).
+		noticeID, err := tx.SecurityNoticeAdd("passkey_added")
+		if err != nil {
+			return err
+		}
+		if err := audit.Tenant(tx, p.UserID, httpx.ClientIPFrom(tx.Context()), audit.PasskeyAdd{CredentialRowID: row.ID}); err != nil {
+			return err
+		}
+		// The SMS to the account phone is the sign a thief in the panel cannot hide (question 19, spec 12.3):
+		// after the audit row, whose count the daily cap reads, and in this transaction, so a rolled back
+		// change queues nothing.
+		if smsNotice {
+			return noticeSMS(tx, p.UserID, noticeID)
+		}
+		return nil
 	})
 	if errors.Is(err, store.ErrConflict) {
 		return nil, apiError(passkey.ErrInvalid)
@@ -406,7 +424,10 @@ func (s *Server) RenamePasskey(ctx context.Context, req gen.RenamePasskeyRequest
 	if err != nil {
 		return nil, apiError(err)
 	}
-	name := strings.TrimSpace(req.Body.Name)
+	// The half-space of the Persian keyboard is dropped from a name (round 18, primitives-r18-3, D64
+	// zwnj-fields): the schema lets it through so a person is not refused for a key they did not know
+	// they pressed, and the stored name never holds it.
+	name := strings.TrimSpace(strings.ReplaceAll(req.Body.Name, "\u200c", ""))
 	if n := utf8.RuneCountInString(name); n < 1 || n > 64 {
 		return nil, errValidation("name", "length")
 	}

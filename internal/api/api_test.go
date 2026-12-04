@@ -35,6 +35,9 @@ func TestMain(m *testing.M) {
 
 const host = "panel.example.test"
 
+// rigClaimHost is the claim host of the plain rig (CTRLZ_CLAIM_HOST); the frig of the flow tests has its own (claimHostName).
+const rigClaimHost = "verify.panel.example.test"
+
 type clock struct {
 	mu sync.Mutex
 	t  time.Time
@@ -55,6 +58,8 @@ type rig struct {
 	lim  *ratelimit.Limiter
 	h    http.Handler
 	logs *strings.Builder
+	// signer holds the invite_sign key whose public half the api of this rig holds: the admin service of a test.
+	signer *keyring.Ring
 }
 
 func newRig(t *testing.T, valkeyUp bool) *rig {
@@ -64,6 +69,7 @@ func newRig(t *testing.T, valkeyUp bool) *rig {
 	ck := &clock{t: time.Now().UTC()}
 	m := session.NewManager(st, session.DefaultPolicy(), ck.now)
 	keys := authtest.APIKeys(t)
+	signer, invites := authtest.InviteRings(t)
 	// Tagged like production, so a random cookie is refused before any charge.
 	if err := m.WithKeys(keys, keyring.DomainAuthMAC); err != nil {
 		t.Fatal(err)
@@ -78,11 +84,11 @@ func newRig(t *testing.T, valkeyUp bool) *rig {
 		}
 		http.NotFound(w, r)
 	})
-	h, err := New(Deps{Log: log, Store: st, Sessions: m, Limiter: lim, Keys: keys, Hasher: authtest.FastHasher(t), PanelHost: host, Strict: true, Now: ck.now}, httpx.NewHealth(health))
+	h, err := New(Deps{Log: log, Store: st, Sessions: m, Limiter: lim, Keys: keys, Invites: invites, Hasher: authtest.FastHasher(t), PanelHost: host, ClaimHost: rigClaimHost, Strict: true, Now: ck.now}, httpx.NewHealth(health))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &rig{env: env, st: st, ck: ck, m: m, lim: lim, h: h, logs: logs}
+	return &rig{env: env, st: st, ck: ck, m: m, lim: lim, h: h, logs: logs, signer: signer}
 }
 
 func (r *rig) login(t *testing.T, tenant, user uuid.UUID, remember, restricted bool) session.Issued {
@@ -425,3 +431,53 @@ func TestNoSecretReachesTheLogs(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // Synthetic routes for the gates the real document does not use yet.
+
+// TestRateClassRefusalsAreCountedInTheLog is tenant-r18-6 (D64 net-bucket-numbers): the refusals of a rate class are
+// counted per class and written at 1, 2, 4, 8, ... with the class, the kind of key it counts on and the count, so
+// the numbers of the network buckets can be set from data. The line holds no address, key or cookie.
+func TestRateClassRefusalsAreCountedInTheLog(t *testing.T) {
+	r := newRig(t, true)
+	const peer = "203.0.113.9"
+	for i := 0; i < 60+9; i++ {
+		r.do(t, r.h, call{method: "GET", path: "/api/v1/auth/config", xff: peer})
+	}
+	var counts []int
+	for _, line := range strings.Split(r.logs.String(), "\n") {
+		if !strings.Contains(line, "a rate class refused a request") {
+			continue
+		}
+		var rec struct {
+			Bucket   string `json:"bucket"`
+			KeyKind  string `json:"key_kind"`
+			Refusals int    `json:"refusals"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("not a JSON line: %q", line)
+		}
+		if rec.Bucket != "public-read" || rec.KeyKind != "network" {
+			t.Errorf("the line names %+v, want the class public-read keyed on the network", rec)
+		}
+		counts = append(counts, rec.Refusals)
+	}
+	if fmt.Sprint(counts) != "[1 2 4 8]" {
+		t.Errorf("lines for the counts %v after 9 refusals, want [1 2 4 8]", counts)
+	}
+	for _, leak := range []string{peer, "203.0.113", "X-Forwarded"} {
+		if strings.Contains(r.logs.String(), leak) {
+			t.Errorf("the log holds %q", leak)
+		}
+	}
+}
+
+// TestNewRefusesAKeyRingWithoutTheDOHTokenDomain: every Endpoint seals its DoH token under that domain, so a ring that lacks it
+// fails the build of the api and not the first POST /endpoints (P3 11.5, p3-D6-r1-6).
+func TestNewRefusesAKeyRingWithoutTheDOHTokenDomain(t *testing.T) {
+	ring, err := keyring.NewEphemeral(keyring.DomainUserTOTP, keyring.DomainOTPDelivery, keyring.DomainAuthMAC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = build(Deps{Keys: ring, Hasher: authtest.FastHasher(t), Log: slog.New(slog.NewJSONHandler(io.Discard, nil))}, httpx.NewHealth(http.NotFoundHandler()))
+	if err == nil || !strings.Contains(err.Error(), keyring.DomainDOHToken) {
+		t.Fatalf("build with no doh_token key = %v", err)
+	}
+}

@@ -72,8 +72,10 @@ func TestInertTablePremiseIsReadFromTheGrants(t *testing.T) {
 		// the grants never judged the role that writes most.
 		{"a rename granted to the NOLOGIN definer owner", "ctrlz_auth can UPDATE admin_users.username",
 			[]string{"GRANT UPDATE (username) ON ctrlz.admin_users TO ctrlz_auth"}},
-		{"a tenant delete granted to the NOLOGIN definer owner", "ctrlz_auth can DELETE from tenants",
-			[]string{"GRANT DELETE ON ctrlz.tenants TO ctrlz_auth"}},
+		// ctrlz_auth holds DELETE on tenants by design (the purge, auth_purge), so that pair is exempt and the other NOLOGIN definer owner is the case here;
+		// the exemption is per table, so ctrlz_auth on admin_users below is still reported (review P5C-r1-1).
+		{"a tenant delete granted to the other NOLOGIN definer owner", "ctrlz_scoped can DELETE from tenants",
+			[]string{"GRANT DELETE ON ctrlz.tenants TO ctrlz_scoped"}},
 		{"an admin delete granted to the NOLOGIN definer owner", "ctrlz_auth can DELETE from admin_users",
 			[]string{"GRANT DELETE ON ctrlz.admin_users TO ctrlz_auth"}},
 		{"the backfill role", "ctrlz_backfill can UPDATE tenants.id",
@@ -204,8 +206,8 @@ func TestPersonalDataIsDecidedByTypeAndNotOnlyByName(t *testing.T) {
 			[]string{"GRANT SELECT (hostname, mac) ON ctrlz.clients TO ctrlz_compiler"}},
 		{"the hub reads the claimed prefix", "ctrlz_hub can SELECT ip_claims.cidr",
 			[]string{"GRANT SELECT (cidr) ON ctrlz.ip_claims TO ctrlz_hub"}},
-		{"the hub reads the domains visitors asked to unblock", "ctrlz_hub can SELECT unblock_requests.qname",
-			[]string{"GRANT SELECT (qname) ON ctrlz.unblock_requests TO ctrlz_hub"}},
+		{"the worker reads the domains visitors asked to unblock", "ctrlz_worker can SELECT unblock_requests.qname",
+			[]string{"GRANT SELECT (qname) ON ctrlz.unblock_requests TO ctrlz_worker"}},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			v := breakIn(t, h, h.fx, m.sql...)

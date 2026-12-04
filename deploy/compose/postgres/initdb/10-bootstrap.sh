@@ -11,27 +11,21 @@ set -eu
 
 db="${CTRLZ_DB_NAME:-ctrlz}"
 files=/ctrlz-bootstrap
+# The \set lines of the bootstrap files are in vars.sh, which repair.sh (an installed database) uses too.
+. "$files/vars.sh"
 
 {
-  echo "\\set db_name '$db'"
-  for r in migrator tenant hub compiler worker admin keytool; do
+  ctrlz_bootstrap_vars
+  for r in migrator tenant hub compiler worker admin keytool domain_apply; do
     echo "\\set pw_$r \`cat /run/secrets/pg_${r}_password\`"
   done
-  echo "\\set conn_migrator ${CTRLZ_PG_CONN_MIGRATOR:-5}"
-  echo "\\set conn_tenant ${CTRLZ_PG_CONN_TENANT:-40}"
-  echo "\\set conn_hub ${CTRLZ_PG_CONN_HUB:-20}"
-  echo "\\set conn_compiler ${CTRLZ_PG_CONN_COMPILER:-5}"
-  echo "\\set conn_worker ${CTRLZ_PG_CONN_WORKER:-20}"
-  echo "\\set conn_admin ${CTRLZ_PG_CONN_ADMIN:-10}"
-  echo "\\set conn_keytool ${CTRLZ_PG_CONN_TOOLS:-4}"
-  echo "\\set statement_timeout '${CTRLZ_PG_STATEMENT_TIMEOUT:-30s}'"
-  echo "\\set lock_timeout '${CTRLZ_PG_LOCK_TIMEOUT:-5s}'"
-  echo "\\set idle_tx_timeout '${CTRLZ_PG_IDLE_TX_TIMEOUT:-60s}'"
-  echo "\\set tx_timeout '${CTRLZ_PG_TX_TIMEOUT:-120s}'"
   echo "\\i $files/10-cluster.sql"
+  echo "\\i $files/15-role-bounds.sql"
 } | psql -v ON_ERROR_STOP=1 --username postgres --dbname postgres --no-psqlrc --quiet
 
-echo "\\set db_name '$db'
-\\i $files/20-database.sql" | psql -v ON_ERROR_STOP=1 --username postgres --dbname "$db" --no-psqlrc --quiet
+{
+  ctrlz_bootstrap_vars
+  echo "\\i $files/20-database.sql"
+} | psql -v ON_ERROR_STOP=1 --username postgres --dbname "$db" --no-psqlrc --quiet
 
 echo "ctrlz bootstrap: roles and database '$db' created"

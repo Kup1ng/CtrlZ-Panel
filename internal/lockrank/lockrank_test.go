@@ -33,6 +33,11 @@ func TestAnalyze(t *testing.T) {
 		{"a plain read takes nothing", `SELECT id FROM ctrlz.sessions WHERE id = $1`, ""},
 		{"an update", `UPDATE ctrlz.sessions SET revoked_at = now() WHERE id = $1`, "sessions"},
 		{"an insert takes key shares on its parents first", `INSERT INTO ctrlz.refresh_tokens (tenant_id, session_id, user_id) VALUES ($1, $2, $3)`, "users:ks sessions:ks refresh_tokens:ins"},
+		// The hub inserts an auto client with no profile: the omitted ON DELETE SET NULL columns are NULL and take no key
+		// share, so the insert can follow the Endpoint's lock (p4-nodes 5.4). Naming the column brings the parent back.
+		{"an insert that omits a nullable key takes no key share on its parent", `INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, source) VALUES ($1, $2, $3, 'auto')`, "endpoints:ks clients:ins"},
+		{"an insert that names the nullable key takes the key share", `INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, profile_id) VALUES ($1, $2, $3, $4)`, "profiles:ks endpoints:ks clients:ins"},
+		{"an insert with no column list keeps every parent", `INSERT INTO ctrlz.clients VALUES ($1, $2, $3)`, "profiles:ks endpoints:ks clients:ins"},
 		{"FOR NO KEY UPDATE", `SELECT 1 FROM ctrlz.users WHERE id = $1 FOR NO KEY UPDATE`, "users"},
 		{"FOR KEY SHARE", `SELECT 1 FROM ctrlz.users WHERE id = $1 FOR KEY SHARE`, "users:ks"},
 		{"OF names the table that is locked", `SELECT 1 FROM ctrlz.users u JOIN ctrlz.tenants t ON t.id = u.tenant_id WHERE u.id = $1 FOR NO KEY UPDATE OF u`, "users"},
@@ -42,6 +47,7 @@ func TestAnalyze(t *testing.T) {
 		{"an upsert is a write on the conflicting row", `INSERT INTO ctrlz.sms_counters AS c (day, scope, key, count) VALUES ($1, $2, $3, 1) ON CONFLICT (day, scope, key) DO UPDATE SET count = c.count + 1`, "sms_counters"},
 		{"DO NOTHING is an insert", `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, "alerts:ins"},
 		{"the audit advisory lock", `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ctrlz.audit_log', 0))`, "audit_log"},
+		{"the config log advisory lock", `SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ctrlz.config_log', 0))`, "config_log"},
 		{"a comment hides nothing and shows nothing", "-- FOR UPDATE ctrlz.users\nSELECT 1 /* UPDATE ctrlz.sessions */", ""},
 		{"a string hides its words", `SELECT 'FOR UPDATE' FROM ctrlz.sessions`, ""},
 		{"a function call applies the declared ranks", `SELECT * FROM ctrlz_fn.admin_reissue_one_time_password($1, $2)`, "users"},
@@ -269,6 +275,19 @@ func TestTheOrderOfSpec44(t *testing.T) {
 	}
 }
 
+// The asset sweep deletes a logo, and the foreign key from block_pages.logo_asset_id (ON DELETE SET NULL until 0109, NO ACTION since) is checked against block_pages in the same
+// statement. The asset therefore may not rank above the page, or the guard refuses the daily sweep (B7 red run).
+func TestAssetDeleteDoesNotRankAbovePages(t *testing.T) {
+	var st lockrank.State
+	const sweep = `DELETE FROM ctrlz.tenant_assets a WHERE a.created_at < $1::timestamptz AND a.id = ANY (ARRAY(SELECT a.id FROM ctrlz.tenant_assets a ORDER BY a.id LIMIT $2))`
+	if err := apply(t, &st, sweep); err != nil {
+		t.Fatalf("the asset sweep is refused: %v", err)
+	}
+	if mustRank(t, "tenant_assets") > mustRank(t, "block_pages") {
+		t.Error("tenant_assets ranks above block_pages, its child through logo_asset_id")
+	}
+}
+
 func targetList(ts []lockrank.Target) string {
 	var out []string
 	for _, t := range ts {
@@ -362,5 +381,65 @@ func TestSetColumns(t *testing.T) {
 		if got, err := lockrank.SetColumns(c.sql); err == nil {
 			t.Errorf("%s: read as %v instead of refused", c.name, got)
 		}
+	}
+}
+
+// TestP5TablesJoinTheConfigBand holds spec P5 3.3 (lock order): the six tables of migration 0108 are ranked, all of them in the band, and the one
+// of them that is about a tenant and must outlive it (analytics_purges) has no tenant foreign key and is not a child of a tenant, while the two
+// that have one are, so the purge of an account reads them in rank order with everything else.
+func TestP5TablesJoinTheConfigBand(t *testing.T) {
+	for _, tbl := range []string{"activity_coverage", "analytics_gaps", "analytics_ingest_state", "analytics_purges", "domain_tests", "filter_preview_results"} {
+		r, ok := lockrank.Of(tbl)
+		if !ok || r != lockrank.RankConfig {
+			t.Errorf("%s: rank %d, ranked %v; want the config band %d", tbl, r, ok, lockrank.RankConfig)
+		}
+	}
+	cascade := map[string]bool{}
+	for _, c := range lockrank.Children("tenants") {
+		if c.OnDelete == "cascade" {
+			cascade[c.Table] = true
+		}
+	}
+	for tbl, want := range map[string]bool{"domain_tests": true, "filter_preview_results": true, "analytics_purges": false, "analytics_ingest_state": false, "analytics_gaps": false, "activity_coverage": false} {
+		if cascade[tbl] != want {
+			t.Errorf("%s in the cascade of a tenant delete: %v, want %v", tbl, cascade[tbl], want)
+		}
+	}
+}
+
+// TestABlockPageWriteWithALogoIsInRankOrder pins the page write that names a logo (P4b B9). B9 found that an upsert naming
+// logo_asset_id read as a key share on tenant_assets (then in the config band) before a write of block_pages (profile rank),
+// a lock below the highest held, so every page write answered 500 until the statement was split into an insert of the bare row
+// and an UPDATE (red run 47061248645). B7 then moved tenant_assets to the profile rank (the logo sweep needs it, see
+// TestAssetDeleteDoesNotRankAbovePages), which makes both shapes acceptable to the analyzer. The statement stays split, because at
+// run time the page row is locked first in both shapes (see qBlockPageSet) and the split is what keeps that order explicit; the test
+// pins what the analyzer accepts, so a move of tenant_assets back above the page fails here and not in production.
+func TestABlockPageWriteWithALogoIsInRankOrder(t *testing.T) {
+	const guard = `UPDATE ctrlz.profiles SET version = version + 1 WHERE tenant_id = $1 AND id = $2 AND lock_state = 'unlocked' RETURNING id`
+	const upsert = `INSERT INTO ctrlz.block_pages (tenant_id, profile_id, logo_asset_id, title, message, unblock_mode, unblock_url)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (tenant_id, profile_id) DO UPDATE SET logo_asset_id = EXCLUDED.logo_asset_id, title = EXCLUDED.title`
+	const ensure = `INSERT INTO ctrlz.block_pages (tenant_id, profile_id) VALUES ($1, $2) ON CONFLICT (tenant_id, profile_id) DO NOTHING`
+	const set = `UPDATE ctrlz.block_pages SET logo_asset_id = $3, title = $4, message = $5, unblock_mode = $6, unblock_url = $7 WHERE tenant_id = $1 AND profile_id = $2`
+	const root = `INSERT INTO ctrlz.block_roots (tenant_id) VALUES ($1) ON CONFLICT DO NOTHING`
+	const mark = `INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`
+	run := func(seq ...string) error {
+		var st lockrank.State
+		for _, q := range seq {
+			ts, err := lockrank.Analyze(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Acquire(ts); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := run(guard, upsert); err != nil {
+		t.Errorf("the upsert that names a logo: %v (tenant_assets ranks above the page again)", err)
+	}
+	if err := run(guard, ensure, set, root, mark); err != nil {
+		t.Errorf("the write of a page with a logo: %v", err)
 	}
 }

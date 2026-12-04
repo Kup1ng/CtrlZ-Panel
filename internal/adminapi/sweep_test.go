@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // RunSweep is the admin service's own delete of old admin sessions (spec 10.4):
@@ -38,11 +39,7 @@ func TestRunSweepRunsAtStartRepeatsAndStops(t *testing.T) {
 
 	// On cancel the loop returns.
 	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("RunSweep did not stop when its context ended")
-	}
+	testwait.Receive(t, done, 5*time.Second, "RunSweep to stop when its context ended")
 	if strings.Contains(logs.String(), "failed") {
 		t.Errorf("a healthy sweep logged a failure: %s", logs.String())
 	}
@@ -69,11 +66,7 @@ func TestRunSweepSurvivesAStoreThatCannotConnect(t *testing.T) {
 	go func() { defer close(done); RunSweep(ctx, lazy, log, 50*time.Millisecond) }()
 	waitFor(t, 10*time.Second, "the failure to be logged", func() bool { return strings.Contains(logs.String(), "admin session sweep failed") })
 	cancel()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("RunSweep did not stop")
-	}
+	testwait.Receive(t, done, 10*time.Second, "RunSweep to stop")
 	// The log says the class only.
 	if strings.Contains(logs.String(), "password") {
 		t.Errorf("the sweep failure logged more than a class: %s", logs.String())

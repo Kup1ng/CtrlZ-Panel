@@ -150,19 +150,23 @@ func TestAFewAccountsCannotKeepEveryStrangerOut(t *testing.T) {
 			}()
 		}
 	}
-	time.Sleep(50 * time.Millisecond)
+	var once sync.Once
+	stopAll := func() { once.Do(func() { close(stop); wg.Wait() }) }
+	defer stopAll()
 	served, refused := 0, 0
 	for i := 0; i < 30; i++ {
+		// The pressure is asserted, not slept for (round 16, tenant-r16-19): a stranger is asked for only while
+		// a proved request waits in the lane, so a run that could not build the pressure fails here instead of
+		// passing against an idle gate.
+		waitFor(t, "a proved request to wait in the lane", func() bool { v, _ := queued(g); return v >= 1 })
 		if rel, err := g.Acquire(context.Background()); err == nil {
 			served++
 			rel()
 		} else {
 			refused++
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	close(stop)
-	wg.Wait()
+	stopAll()
 	if served < 20 {
 		t.Errorf("strangers were served %d of 30 times (refused %d) with four accounts holding the lane: it starves them", served, refused)
 	}
@@ -281,8 +285,13 @@ func TestGateAProofIsServedWhileStrangersHammerIt(t *testing.T) {
 			}
 		}()
 	}
-	time.Sleep(20 * time.Millisecond)
+	var once sync.Once
+	stopAll := func() { once.Do(func() { close(stop); wg.Wait() }) }
+	defer stopAll()
 	for i := 0; i < 20; i++ {
+		// Sixteen strangers on one slot leave fifteen in the queue; ask for the proof only while at least half
+		// of them wait, so the pressure is asserted and not slept for (round 16, tenant-r16-19).
+		waitFor(t, "strangers to queue for the slot", func() bool { _, p := queued(g); return p >= 8 })
 		before := strangers.Load()
 		rel, err := g.Acquire(Proved(context.Background()))
 		if err != nil {
@@ -294,9 +303,7 @@ func TestGateAProofIsServedWhileStrangersHammerIt(t *testing.T) {
 		if over := strangers.Load() - before; over > 3 {
 			t.Errorf("proved request %d was served after %d strangers: it queued behind them", i, over)
 		}
-		time.Sleep(5 * time.Millisecond)
 		rel()
 	}
-	close(stop)
-	wg.Wait()
+	stopAll()
 }

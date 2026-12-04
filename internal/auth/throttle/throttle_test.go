@@ -67,7 +67,6 @@ func TestPoliciesMatchTable45(t *testing.T) {
 		throttle.TOTPSession:      {Max: 5, Window: 15 * time.Minute, ResetOnSuccess: true},
 		throttle.ResetPasskeyUser: {Max: 5, Window: 15 * time.Minute, ResetOnSuccess: true},
 		throttle.OTPVerifyNet:     {Max: 30, Window: 15 * time.Minute},
-		throttle.InviteNet:        {Max: 10, Window: 15 * time.Minute},
 		throttle.AdminLogin:       {Max: 5, Window: 15 * time.Minute, ResetOnSuccess: true},
 		throttle.AdminLoginUser:   {Max: 30, Window: 15 * time.Minute, ResetOnSuccess: true},
 		throttle.AdminLoginNet:    {Max: 20, Window: 15 * time.Minute},
@@ -458,8 +457,8 @@ func TestEveryNetworkKeyedEntryPointRefusesTheZeroAddress(t *testing.T) {
 		"LoginHits":            func(s *throttle.Service) error { return s.LoginHits(ctx, "+989121234567", none) },
 		"LoginHitsMalformed":   func(s *throttle.Service) error { return s.LoginHitsMalformed(ctx, none) },
 		"LoginSuccess":         func(s *throttle.Service) error { return s.LoginSuccess(ctx, "+989121234567", none, "") },
-		"OTPVerifyHit":         func(s *throttle.Service) error { return s.OTPVerifyHit(ctx, none) },
-		"OTPVerifyRefund":      func(s *throttle.Service) error { return s.OTPVerifyRefund(ctx, none) },
+		"OTPVerifyHit":         func(s *throttle.Service) error { return s.OTPVerifyHit(ctx, none, uuid.Nil) },
+		"OTPVerifyRefund":      func(s *throttle.Service) error { return s.OTPVerifyRefund(ctx, none, uuid.Nil) },
 		"LoginRefund":          func(s *throttle.Service) error { return s.LoginRefund(ctx, "+989121234567", none, "") },
 		"LoginRefundMalformed": func(s *throttle.Service) error { return s.LoginRefundMalformed(ctx, none) },
 		"InviteHit":            func(s *throttle.Service) error { return s.InviteHit(ctx, none, uuid.Nil) },
@@ -483,7 +482,7 @@ func TestEveryNetworkKeyedEntryPointRefusesTheZeroAddress(t *testing.T) {
 	// An address does count, so the test cannot pass by every call failing.
 	r := newRecorder()
 	s := throttle.New(r.hit, r.reset, fakeMAC)
-	if err := s.OTPVerifyHit(ctx, netip.MustParseAddr("203.0.113.9")); err != nil || len(r.hits) != 1 {
+	if err := s.OTPVerifyHit(ctx, netip.MustParseAddr("203.0.113.9"), uuid.Nil); err != nil || len(r.hits) != 1 {
 		t.Fatalf("a real address: err %v hits %v", err, r.hits)
 	}
 }
@@ -579,11 +578,11 @@ func TestOTPVerifyRefundGivesOneBack(t *testing.T) {
 	s := withRefund(r)
 	ip := netip.MustParseAddr("203.0.113.9")
 	ctx := reqledger.With(context.Background())
-	_ = s.OTPVerifyHit(ctx, ip)
-	if err := s.OTPVerifyRefund(ctx, ip); err != nil || strings.Join(r.refunds, ",") != "otp_verify_net" {
+	_ = s.OTPVerifyHit(ctx, ip, uuid.Nil)
+	if err := s.OTPVerifyRefund(ctx, ip, uuid.Nil); err != nil || strings.Join(r.refunds, ",") != "otp_verify_net" {
 		t.Fatalf("refund: %v %v", err, r.refunds)
 	}
-	if err := throttle.New(r.hit, r.reset, fakeMAC).OTPVerifyRefund(ctx, ip); err == nil {
+	if err := throttle.New(r.hit, r.reset, fakeMAC).OTPVerifyRefund(ctx, ip, uuid.Nil); err == nil {
 		t.Fatal("a service with no refund must say so, not skip it")
 	}
 }
@@ -659,10 +658,10 @@ func TestRefundNeedsTheBookOfTheRequest(t *testing.T) {
 	r := newRecorder()
 	s := withRefund(r)
 	ip := netip.MustParseAddr("203.0.113.9")
-	if err := s.OTPVerifyHit(reqledger.With(context.Background()), ip); err != nil {
+	if err := s.OTPVerifyHit(reqledger.With(context.Background()), ip, uuid.Nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.OTPVerifyRefund(context.Background(), ip); err == nil {
+	if err := s.OTPVerifyRefund(context.Background(), ip, uuid.Nil); err == nil {
 		t.Fatal("a refund with no request book was made")
 	}
 	if len(r.refunds) != 0 {
@@ -670,7 +669,7 @@ func TestRefundNeedsTheBookOfTheRequest(t *testing.T) {
 	}
 	// Another request's book does not hold this request's charge: nothing is given back.
 	other := reqledger.With(context.Background())
-	if err := s.OTPVerifyRefund(other, ip); err != nil || len(r.refunds) != 0 {
+	if err := s.OTPVerifyRefund(other, ip, uuid.Nil); err != nil || len(r.refunds) != 0 {
 		t.Fatalf("a refund of a charge this request never made: err %v, refunds %v", err, r.refunds)
 	}
 }

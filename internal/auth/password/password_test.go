@@ -12,7 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/digits"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
@@ -236,6 +239,13 @@ func TestNormalizeAndLimits(t *testing.T) {
 	}
 	if b, _ := password.Normalize(pw(strings.Repeat("e"+string(rune(0x301)), 10))); b.Reveal() != strings.Repeat("é", 10) {
 		t.Errorf("composition: %q", b.Reveal())
+	}
+	// The half-space is dropped, and what is left is in NFKC: "e", half-space, acute accent and the
+	// same word typed without the half-space are one password (primitives-r19-5).
+	withZWNJ, _ := password.Normalize(pw("e‌́tudiant99"))
+	without, _ := password.Normalize(pw("étudiant99"))
+	if withZWNJ.Reveal() != without.Reveal() || without.Reveal() != "étudiant99" {
+		t.Errorf("half-space before a combining mark: %q and %q", withZWNJ.Reveal(), without.Reveal())
 	}
 	// Arabic ي and ك stay what they are: no folding to Persian ی and ک.
 	if got, _ := password.Normalize(pw("يك")); got.Reveal() != "يك" {
@@ -730,5 +740,86 @@ func TestNoOrdinaryHasherWritesTheOneTimeParameters(t *testing.T) {
 	}
 	if hash, err := oh.HashOneTime(otp); err != nil || !strings.Contains(hash.Reveal(), "m=8,t=1,p=1") {
 		t.Errorf("one-time hasher: %v", err)
+	}
+}
+
+// TestThePaddingOfInvisibleCodePointsDoesNotReachTheFloor is primitives-r16-1 and -10. The strength
+// gate scores the text with the invisible code points removed, so a minimum that counted them let
+// eight visible characters (which score 3 or 4 as random text) pass the 14 of an admin password
+// and seven pass the 10 of a user's. The class is digits.Invisible and nothing else: the test walks
+// every code point of it, so a class that is narrowed later fails here, not only the three the
+// finding named.
+func TestThePaddingOfInvisibleCodePointsDoesNotReachTheFloor(t *testing.T) {
+	var invisible []rune
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if digits.Invisible(r) && utf8.ValidRune(r) {
+			invisible = append(invisible, r)
+		}
+	}
+	if len(invisible) < 300 {
+		t.Fatalf("the invisible class has %d code points; the walk is not reading it", len(invisible))
+	}
+	for _, r := range invisible {
+		pad := func(visible string, n int) secret.String { return secret.New(visible + strings.Repeat(string(r), n)) }
+		if _, err := password.Prepare(pad("x7Qz!kPm", 6), password.Admin); !errors.Is(err, password.ErrTooShort) {
+			t.Fatalf("U+%04X: 8 visible plus 6 padding was accepted as an admin password: %v", r, err)
+		}
+		if _, err := password.Prepare(pad("x7Qz!kP", 3), password.User); !errors.Is(err, password.ErrTooShort) {
+			t.Fatalf("U+%04X: 7 visible plus 3 padding was accepted as a user password: %v", r, err)
+		}
+	}
+	// The same characters between visible ones, the way a Persian keyboard types the ZWNJ.
+	for _, pw := range []string{"x7Qz\u200c!kPm\u200c\u200c", "\u200bx7Qz!kP\u200b\u200b\u200b"} {
+		if _, err := password.Prepare(secret.New(pw), password.User); !errors.Is(err, password.ErrTooShort) {
+			t.Errorf("%q: %v, want ErrTooShort", pw, err)
+		}
+	}
+	// Ten visible code points still pass with and without a separator inside.
+	for _, pw := range []string{"x7Qz!kPm9a", "x7Qz!\u200ckPm9a"} {
+		if _, err := password.Prepare(secret.New(pw), password.User); err != nil {
+			t.Errorf("%q: %v", pw, err)
+		}
+	}
+	if got := password.CountedLength(secret.New("ab\u200c\u2060cd")); got != 4 {
+		t.Errorf("CountedLength counted %d, want 4", got)
+	}
+}
+
+// TestAPasswordIsTheSameWithOrWithoutTheHalfSpace is primitives-r18-3 (D64 zwnj-fields). The Persian
+// keyboard types U+200C inside words and a person does not remember whether it was typed, so the hashed
+// form drops it: a password set with it verifies without it and the other way round, at set (Hash,
+// Prepare) and at verify (Verify, which normalises the same way), for the user and the admin kind. Only
+// U+200C is dropped: another invisible code point stays in the text.
+func TestAPasswordIsTheSameWithOrWithoutTheHalfSpace(t *testing.T) {
+	ctx := context.Background()
+	h := newHasher(t, fast, 1)
+	with, without := "می\u200cخواهم-خانه-بزرگ", "میخواهم-خانه-بزرگ"
+	for _, c := range []struct{ set, try string }{{with, without}, {without, with}, {with, with}} {
+		hash, err := h.Hash(ctx, pw(c.set))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := h.Verify(ctx, pw(c.try), hash); err != nil || !ok {
+			t.Errorf("set %q, verify %q: %v %v", c.set, c.try, ok, err)
+		}
+	}
+	if n, _ := password.Normalize(pw(with)); n.Reveal() != without {
+		t.Errorf("Normalize kept the half-space: %q", n.Reveal())
+	}
+	// Prepare counts and keeps the same text, for both kinds.
+	for _, k := range []password.Kind{password.User, password.Admin} {
+		a, errA := password.Prepare(pw(with+"-1234567"), k)
+		b, errB := password.Prepare(pw(without+"-1234567"), k)
+		if errA != nil || errB != nil || a.Normalized().Reveal() != b.Normalized().Reveal() || a.Counted() != b.Counted() {
+			t.Errorf("kind %v: %v %v", k, errA, errB)
+		}
+	}
+	// A zero-width space is another character: it stays in the hashed text.
+	if n, _ := password.Normalize(pw("a\u200bb")); n.Reveal() != "a\u200bb" {
+		t.Errorf("another invisible character was dropped: %q", n.Reveal())
+	}
+	// The half-space alone is nothing: a password of half-spaces does not pass the minimum.
+	if _, err := password.Prepare(pw(strings.Repeat("\u200c", 14)), password.Admin); err == nil {
+		t.Error("a password of half-spaces was accepted")
 	}
 }

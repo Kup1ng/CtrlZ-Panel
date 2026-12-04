@@ -29,9 +29,8 @@ import (
 //     module, transitively;
 //   - a scoped package reaches the network only through smshttp: no import of net, crypto/tls or
 //     any other net/ or crypto/tls/ package except the ones that only describe a request, no
-//     os/exec, syscall, unsafe, plugin or cgo, no third-party package in a driver except the ones
-//     listed with a reason (an allow list: a new one is a diff a reviewer reads), and no
-//     go:linkname;
+//     os/exec or syscall, no third-party package in a driver except the ones listed with a reason
+//     (an allow list: a new one is a diff a reviewer reads);
 //   - the client is *smshttp.Client, which is opaque (it has no field or method to set, and a
 //     test in smshttp keeps it so), so the net/http types behind it are not named at all: no
 //     http.Client, http.Transport or http.RoundTripper in any form, with no exception for a
@@ -63,14 +62,62 @@ var smsThirdParty = map[string]string{
 	"github.com/google/uuid": "identifiers of a gateway and of a message; no I/O",
 }
 
-// smsAlwaysForbidden are the packages no scoped package imports at all.
-var smsAlwaysForbidden = map[string]string{
-	"os/exec":     "starts a process that could carry a request",
-	"syscall":     "opens a socket without the dial guard",
-	"unsafe":      "reaches the unexported client behind smshttp.Client",
-	"plugin":      "loads code the lint has not read",
-	"C":           "cgo links code the lint has not read",
-	"runtime/cgo": "cgo",
+// smsStdAllowed is the closed list of standard packages a package a gateway call can reach may
+// import (sms-r16-10). It replaces a deny list of the packages somebody thought of (os/exec,
+// syscall, unsafe, plugin, cgo), which let os.StartProcess, an os.OpenFile of /proc/self/mem and
+// every package nobody listed through. A package outside this list fails, whatever it does; the
+// net family is judged by smsNetAllowed and os by smsOSMembers. The escape hatches (reflect, unsafe,
+// plugin, cgo, go:linkname and every other directive, a function with no body, assembly and C source)
+// are not judged here: the one escape-hatch ban of capabilities_test.go judges them for every package,
+// and a bypass that needs one is a finding against that ban, once (owner decision D63).
+// The list is what the scoped packages import today and nothing more, and an entry that none of
+// them imports fails (TestSMSDriversReadRepliesOnlyThroughSmshttp), so it cannot grow quietly.
+var smsStdAllowed = map[string]string{
+	"bytes":           "buffers and comparison",
+	"context":         "the deadline of a call",
+	"crypto/aes":      "the key ring seals with AES-GCM",
+	"crypto/cipher":   "the key ring seals with AES-GCM",
+	"crypto/ed25519":  "the key ring signs invite links and checks them (D67); no process, no memory, no connection",
+	"crypto/hkdf":     "per-label subkeys of the key ring",
+	"crypto/hmac":     "the MAC of the key ring subkeys",
+	"crypto/rand":     "nonces of the key ring",
+	"crypto/sha256":   "digests of sealed credentials",
+	"crypto/subtle":   "constant time comparison",
+	"crypto/x509":     "the type of the root pool a test gives a driver",
+	"encoding/base64": "the key ring's text forms",
+	"encoding/binary": "the key ring's framing",
+	"encoding/hex":    "the text form of a digest part of a sealed value context (keyring.DigestContext)",
+	"encoding/json":   "provider requests and replies",
+	"encoding/xml":    "the Melipayamak reply",
+	"errors":          "errors",
+	"fmt":             "formatting of fixed words",
+	"io":              "reader types; a reply body is read by smshttp only",
+	"log/slog":        "the logger types of closed attributes",
+	"math":            "a price",
+	"path/filepath":   "the key ring names its file",
+	"runtime":         "logattr.Stack reads frame names, files and lines (runtime.Callers), never a value a frame holds",
+	"sort":            "ordering",
+	"strconv":         "numbers in fixed words",
+	"strings":         "strings",
+	"sync":            "locks",
+	"sync/atomic":     "counters",
+	"time":            "durations and instants",
+	"unicode":         "character classes",
+	"unicode/utf8":    "lengths of fields",
+}
+
+// smsOSMembers are the members of os a package may use, per directory (sms-r16-10). os is the one
+// package that opens a file or starts a process with no import of anything else (os.StartProcess,
+// os.OpenFile on /proc/self/mem), so it is judged by the object a selector names, whatever the
+// import is called, and a directory that is not listed here may not import it at all.
+var smsOSMembers = map[string][]string{
+	"internal/sms/noop": {"OpenFile", "O_APPEND", "O_CREATE", "O_WRONLY"}, // the development driver appends to one configured file
+	"internal/secret":   {"ReadFile", "PathError"},                        // a secret read from a file, an error type
+	"internal/keyring":  {"ErrNotExist"},                                  // a missing key file is not an error of the ring
+}
+
+func isStdPath(p string) bool {
+	return !strings.HasPrefix(p, module+"/") && !strings.Contains(strings.SplitN(p, "/", 2)[0], ".")
 }
 
 // smsNetFamily says whether an import path is one that can open a connection or wrap one.
@@ -125,74 +172,6 @@ func holdsHTTPResponse(t types.Type) bool {
 // by types.Implements, so a signature that did not resolve (a fake third-party package under the
 // loose type checker) cannot hide an implementer.
 var smsSenderMethods = []string{"Provider", "Send", "Balance"}
-
-// reflectPkg is the one standard package that can reach the unexported client behind
-// smshttp.Client without unsafe, syscall or linkname (sms-r15-2): reflect.Value.UnsafePointer works
-// on an unexported pointer field, and reflect.NewAt turns that pointer into a writable value, from
-// which Transport, TLSClientConfig.InsecureSkipVerify, DialContext, Proxy and CheckRedirect can all
-// be set. The opaque type of round 14 is only as closed as every way around it, and this was the
-// way nobody had judged.
-const reflectPkg = "reflect"
-
-// reflectEscapes are the members of reflect that give a value its memory back after the type system
-// took it away: a function that builds a writable value over a raw pointer, and the methods that
-// hand out a raw pointer or address of a value, whatever its visibility. A scoped package uses none
-// of them, with no exception for a reviewed package (internal/closed reads kinds and elements and
-// needs none).
-func reflectEscape(o types.Object) (string, bool) {
-	if o == nil || o.Pkg() == nil || o.Pkg().Path() != reflectPkg {
-		return "", false
-	}
-	fn, ok := o.(*types.Func)
-	if !ok {
-		return "", false
-	}
-	sig, _ := fn.Type().(*types.Signature)
-	if sig == nil {
-		return "", false
-	}
-	switch {
-	case sig.Recv() == nil && fn.Name() == "NewAt":
-		return "reflect.NewAt", true
-	case sig.Recv() != nil && (fn.Name() == "UnsafePointer" || fn.Name() == "UnsafeAddr" || fn.Name() == "Pointer"):
-		return "reflect.Value." + fn.Name(), true
-	}
-	return "", false
-}
-
-// holdsSMSClient reports whether a value of type t is, points to or contains (in any field, element
-// or key, to a bounded depth) a smshttp.Client. A reflect call over such a value is a way to walk
-// into the client, and no scoped package has a reason to hand one to reflect.
-func holdsSMSClient(t types.Type, seen map[types.Type]bool, depth int) bool {
-	if t == nil || depth > 6 || seen[t] {
-		return false
-	}
-	seen[t] = true
-	switch x := types.Unalias(t).(type) {
-	case *types.Pointer:
-		return holdsSMSClient(x.Elem(), seen, depth+1)
-	case *types.Slice:
-		return holdsSMSClient(x.Elem(), seen, depth+1)
-	case *types.Array:
-		return holdsSMSClient(x.Elem(), seen, depth+1)
-	case *types.Map:
-		return holdsSMSClient(x.Key(), seen, depth+1) || holdsSMSClient(x.Elem(), seen, depth+1)
-	case *types.Chan:
-		return holdsSMSClient(x.Elem(), seen, depth+1)
-	case *types.Named:
-		if x.Obj().Name() == "Client" && x.Obj().Pkg() != nil && strings.HasSuffix(x.Obj().Pkg().Path(), "/"+smsHTTPLayer) {
-			return true
-		}
-		return holdsSMSClient(x.Underlying(), seen, depth+1)
-	case *types.Struct:
-		for i := 0; i < x.NumFields(); i++ {
-			if holdsSMSClient(x.Field(i).Type(), seen, depth+1) {
-				return true
-			}
-		}
-	}
-	return false
-}
 
 // callee returns the function a call expression names, through a selector, or nil.
 func callee(info *types.Info, call *ast.CallExpr) *types.Func {
@@ -285,18 +264,27 @@ func smsBodyProblems(fset *token.FileSet, files []file, info *types.Info) (probl
 		// to the net rules, and its other libraries are judged by imports.yaml.
 		strictThird := strings.HasPrefix(why, "under internal/sms") || strings.HasPrefix(why, "declares ")
 		add := func(pos token.Pos, msg string) {
-			problems = append(problems, fmt.Sprintf("%s: %s (rule sms-failure-classification, sms-r13-1, sms-r14-1, sms-r14-3, sms-r15-2)", fset.Position(pos), msg))
+			problems = append(problems, fmt.Sprintf("%s: %s (rule sms-failure-classification, sms-r13-1, sms-r14-1, sms-r14-3, sms-r15-2, sms-r16-10)", fset.Position(pos), msg))
 		}
 		for _, im := range f.ast.Imports {
 			p := strings.Trim(im.Path.Value, `"`)
 			switch {
-			case p == reflectPkg && strictThird:
-				add(im.Pos(), "a gateway package imports reflect, which reaches the unexported client behind smshttp.Client (UnsafePointer and NewAt give a writable *http.Client) and can switch off TLS verification, the dial guard or the redirect refusal; a gateway has no use for it")
-			case smsAlwaysForbidden[p] != "":
-				add(im.Pos(), "a package a gateway call can reach imports "+p+" ("+smsAlwaysForbidden[p]+"); the network is smshttp's")
+			case escapeImports[p] != "":
+				// reflect, unsafe, plugin and cgo are judged once, by the escape-hatch ban.
+			case p == "os":
+				if _, ok := smsOSMembers[dir]; !ok {
+					add(im.Pos(), "a package a gateway call can reach imports os, which starts a process (os.StartProcess) or opens any file (/proc/self/mem) with no other import; only the directories of smsOSMembers may, and each only for the members listed")
+				}
+				if im.Name != nil && im.Name.Name == "." {
+					add(im.Pos(), "a dot import of os hides which member is used")
+				}
 			case smsNetFamily(p):
 				if _, ok := smsNetAllowed[p]; !ok {
 					add(im.Pos(), "a package a gateway call can reach imports "+p+", which can open a connection of its own and skip the fixed-host dial guard, TLS verification, no redirect, no proxy and smshttp.Normalize; use smshttp")
+				}
+			case isStdPath(p):
+				if _, ok := smsStdAllowed[p]; !ok {
+					add(im.Pos(), "a package a gateway call can reach imports "+p+", which is not in smsStdAllowed; the list is closed so that a package that starts a process, links code or reaches memory fails by default (sms-r16-10)")
 				}
 			case !strings.HasPrefix(p, module+"/") && strings.Contains(strings.SplitN(p, "/", 2)[0], "."):
 				if _, ok := smsThirdParty[p]; !ok && strictThird {
@@ -304,24 +292,17 @@ func smsBodyProblems(fset *token.FileSet, files []file, info *types.Info) (probl
 				}
 			}
 		}
-		for _, cg := range f.ast.Comments {
-			for _, c := range cg.List {
-				if strings.HasPrefix(c.Text, "//go:linkname") {
-					add(c.Pos(), "a package a gateway call can reach uses go:linkname, which reaches what the type system hides")
-				}
-			}
-		}
 		ast.Inspect(f.ast, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				if what, bad := reflectEscape(info.Uses[id]); bad {
-					add(id.Pos(), "a package a gateway call can reach uses "+what+", which gives back the memory of a value the type system hid (the opaque smshttp.Client included); no scoped package needs it")
-				}
-			}
-			if call, ok := n.(*ast.CallExpr); ok {
-				if fn := callee(info, call); fn != nil && fn.Pkg() != nil && fn.Pkg().Path() == reflectPkg {
-					for _, a := range call.Args {
-						if tv, ok := info.Types[a]; ok && holdsSMSClient(tv.Type, map[types.Type]bool{}, 0) {
-							add(a.Pos(), "a value that holds an smshttp.Client is handed to reflect; the client is opaque so that nothing can set what is behind it")
+			// A member of os is judged by the object the selector names, so an alias hides nothing.
+			if sx, ok := n.(*ast.SelectorExpr); ok {
+				if xid, ok := sx.X.(*ast.Ident); ok {
+					if pn, ok := info.Uses[xid].(*types.PkgName); ok && pn.Imported().Path() == "os" {
+						okMember := false
+						for _, m := range smsOSMembers[dir] {
+							okMember = okMember || m == sx.Sel.Name
+						}
+						if !okMember {
+							add(sx.Pos(), "a package a gateway call can reach uses os."+sx.Sel.Name+", which is not a member of smsOSMembers for "+dir)
 						}
 					}
 				}
@@ -395,7 +376,7 @@ func importsPath(f *ast.File, path string) bool {
 
 func TestSMSDriversReadRepliesOnlyThroughSmshttp(t *testing.T) {
 	fset, files := parseRepo(t)
-	info, ok := typeInfoReal(fset, files, httpPkg, reflectPkg)
+	info, ok := typeInfoReal(fset, files, httpPkg)
 	if !ok {
 		t.Fatal("type information unavailable")
 	}
@@ -431,15 +412,72 @@ func TestSMSDriversReadRepliesOnlyThroughSmshttp(t *testing.T) {
 			used[strings.Trim(im.Path.Value, `"`)] = true
 		}
 	}
+	for _, p := range smsStaleEntries(used, scanned) {
+		t.Error(p)
+	}
+}
+
+// smsStaleEntries names the entries of the four allow lists of the gateway scope that nothing uses: a
+// list that keeps what no package imports is a free pass kept for later (sms-r16-24).
+func smsStaleEntries(used, scanned map[string]bool) []string {
+	var out []string
 	for p := range smsThirdParty {
 		if !used[p] {
-			t.Errorf("smsThirdParty lists %s, which no gateway package imports; remove it", p)
+			out = append(out, "smsThirdParty lists "+p+", which no gateway package imports; remove it")
+		}
+	}
+	for p := range smsStdAllowed {
+		if !used[p] {
+			out = append(out, "smsStdAllowed lists "+p+", which no gateway package imports; remove it")
+		}
+	}
+	for dir := range smsOSMembers {
+		if !scanned[dir] {
+			out = append(out, "smsOSMembers lists "+dir+", which is not a scanned package; remove it")
 		}
 	}
 	for p := range smsNetAllowed {
 		if !used[p] {
-			t.Errorf("smsNetAllowed lists %s, which no gateway package imports; remove it", p)
+			out = append(out, "smsNetAllowed lists "+p+", which no gateway package imports; remove it")
 		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestSMSStaleEntriesCanFail(t *testing.T) {
+	used := map[string]bool{}
+	scanned := map[string]bool{}
+	for p := range smsThirdParty {
+		used[p] = true
+	}
+	for p := range smsStdAllowed {
+		used[p] = true
+	}
+	for p := range smsNetAllowed {
+		used[p] = true
+	}
+	for d := range smsOSMembers {
+		scanned[d] = true
+	}
+	if got := smsStaleEntries(used, scanned); len(got) != 0 {
+		t.Fatalf("a fully used set has stale entries: %v", got)
+	}
+	for _, c := range []struct {
+		name string
+		drop func()
+		undo func()
+	}{
+		{"a third party library", func() { delete(used, "github.com/google/uuid") }, func() { used["github.com/google/uuid"] = true }},
+		{"a standard package", func() { delete(used, "sort") }, func() { used["sort"] = true }},
+		{"a net package", func() { delete(used, "net/url") }, func() { used["net/url"] = true }},
+		{"an os directory", func() { delete(scanned, "internal/secret") }, func() { scanned["internal/secret"] = true }},
+	} {
+		c.drop()
+		if got := smsStaleEntries(used, scanned); len(got) != 1 {
+			t.Errorf("%s: %d stale entries reported %v, want 1", c.name, len(got), got)
+		}
+		c.undo()
 	}
 }
 
@@ -523,11 +561,8 @@ func f(d doer, r *http.Request) { d.Do(r) }`, nil, 1},
 		{"net/smtp", d, `import _ "net/smtp"`, nil, 1},
 		{"os/exec", d, `import _ "os/exec"`, nil, 1},
 		{"syscall", d, `import _ "syscall"`, nil, 1},
-		{"unsafe", d, `import _ "unsafe"`, nil, 1},
-		{"plugin", d, `import _ "plugin"`, nil, 1},
 		{"x/net", d, `import _ "golang.org/x/net/proxy"`, nil, 1},
 		{"a library nobody listed", d, `import _ "github.com/go-resty/resty/v2"`, nil, 1},
-		{"go:linkname", d, "//go:linkname x y\nvar x int", nil, 1},
 
 		// Where the gateway is: directories the lint used to exempt, one outside internal/sms,
 		// what a gateway imports, and a type that only has the Sender methods.
@@ -555,39 +590,9 @@ func (base) Send() {}
 func (base) Balance() {}
 type G struct{ base }`, nil, 1},
 
-		// sms-r15-2: reflect reaches the unexported client without unsafe. A gateway package has no
-		// use for reflect at all; a package a gateway only imports may read kinds and elements (as
-		// internal/closed does) but may not take a raw pointer or build a writable value over one,
-		// or hand a client to reflect.
-		{"reflect imported by a gateway", d, `import "reflect"
-func f(v any) bool { return reflect.TypeOf(v).Kind() == reflect.String }`, nil, 1},
-		{"the NewAt sequence of the finding, in a gateway", d, `import "reflect"
-type D struct{ client *smshttp.Client }
-func f(d *D) {
-	f0 := reflect.ValueOf(d.client).Elem().Field(0)
-	w := reflect.NewAt(f0.Type().Elem(), f0.UnsafePointer())
-	w.Elem().FieldByName("Transport").Elem().Elem().FieldByName("TLSClientConfig").Elem().FieldByName("InsecureSkipVerify").SetBool(true)
-}`, nil, 3},
-		{"NewAt in a package a gateway imports", "internal/sms/senders/s.go", `import _ "` + module + `/internal/elsewhere"`,
-			[]planted{{"internal/elsewhere/e.go", `import "reflect"
-func f(t reflect.Type) { _ = reflect.NewAt(t, nil) }`}}, 1},
-		{"UnsafePointer in a package a gateway imports", "internal/sms/senders/s.go", `import _ "` + module + `/internal/elsewhere"`,
-			[]planted{{"internal/elsewhere/e.go", `import "reflect"
-func f(v reflect.Value) { _ = v.UnsafePointer() }`}}, 1},
-		{"UnsafeAddr in a package a gateway imports", "internal/sms/senders/s.go", `import _ "` + module + `/internal/elsewhere"`,
-			[]planted{{"internal/elsewhere/e.go", `import "reflect"
-func f(v reflect.Value) { _ = v.UnsafeAddr() }`}}, 1},
-		{"Pointer in a package a gateway imports", "internal/sms/senders/s.go", `import _ "` + module + `/internal/elsewhere"`,
-			[]planted{{"internal/elsewhere/e.go", `import "reflect"
-func f(v reflect.Value) { _ = v.Pointer() }`}}, 1},
-		{"reflect.ValueOf on a client in a package a gateway imports", "internal/sms/senders/s.go", `import _ "` + module + `/internal/elsewhere"`,
-			[]planted{{"internal/elsewhere/e.go", `import "reflect"
-var c *smshttp.Client
-func f() { _ = reflect.ValueOf(c) }`}}, 1},
-		{"reflect.ValueOf on a driver that holds a client in a package a gateway imports", "internal/sms/senders/s.go", `import _ "` + module + `/internal/elsewhere"`,
-			[]planted{{"internal/elsewhere/e.go", `import "reflect"
-type holder struct{ inner struct{ c []*smshttp.Client } }
-func f(h holder) { _ = reflect.ValueOf(h) }`}}, 1},
+		// sms-r15-2 (reflect reaching the unexported client) and the other escape hatches (unsafe, plugin,
+		// cgo, go:linkname, a function with no body) are cases of the escape-hatch ban now, planted in
+		// TestCapabilityLintCanFail (every escape hatch, in a gateway among others), TestReflectMethodLintCanFail (the methods of a reflect value).
 
 		// The clean uses.
 		{"through smshttp", d, `type D struct{ client *smshttp.Client }
@@ -615,11 +620,31 @@ var x = 1`}}, 0},
 type G struct{}
 func (G) Provider() string { return "" }
 func (G) Send() {}`, nil, 0},
-		{"reading kinds and elements by reflect in a package a gateway imports", "internal/sms/senders/s.go", `import _ "` + module + `/internal/elsewhere"`,
-			[]planted{{"internal/elsewhere/e.go", `import "reflect"
-func f(v any) bool { rv := reflect.ValueOf(v); return rv.Kind() == reflect.String && reflect.TypeOf(v).Kind() == reflect.String }`}}, 0},
-		{"NewAt in a package no gateway reaches", "internal/elsewhere/e.go", `import "reflect"
-func f(t reflect.Type, p reflect.Value) { _ = reflect.NewAt(t, p.UnsafePointer()) }`, nil, 0},
+
+		// sms-r16-10: the standard library is judged by a closed allow list, os by the member a
+		// selector names, and a file the lint never reads is refused. Each of these passed the deny
+		// list of round 15.
+		{"os.StartProcess in a driver", d, `import "os"
+func f() { os.StartProcess("/usr/bin/curl", nil, nil) }`, nil, 2},
+		{"os.OpenFile of the process memory in a driver", d, `import "os"
+func f() { os.OpenFile("/proc/self/mem", os.O_RDWR, 0) }`, nil, 3},
+		{"os imported under an alias", d, `import o "os"
+func f() { o.StartProcess("x", nil, nil) }`, nil, 2},
+		{"os imported with a dot", d, `import . "os"
+func f() { StartProcess("x", nil, nil) }`, nil, 2},
+		{"os imported with a dot in a listed directory", "internal/sms/noop/d.go", `import . "os"
+var _ = O_APPEND`, nil, 1},
+		{"os in noop with a listed member", "internal/sms/noop/d.go", `import "os"
+func f() { os.OpenFile("f", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0) }`, nil, 0},
+		{"os in noop with another member", "internal/sms/noop/d.go", `import "os"
+func f() { os.StartProcess("x", nil, nil) }`, nil, 1},
+		{"os in noop through an alias with another member", "internal/sms/noop/d.go", `import o "os"
+func f() { o.RemoveAll("x") }`, nil, 1},
+		{"os/signal", d, `import _ "os/signal"`, nil, 1},
+		{"io/ioutil", d, `import _ "io/ioutil"`, nil, 1},
+		{"runtime/debug", d, `import _ "runtime/debug"`, nil, 1},
+		{"a package nobody listed", d, `import _ "archive/zip"`, nil, 1},
+		{"a function with a body", d, `func f(x int) int { return x }`, nil, 0},
 	}
 	for _, c := range cases {
 		fset := token.NewFileSet()
@@ -652,7 +677,7 @@ func f(t reflect.Type, p reflect.Value) { _ = reflect.NewAt(t, p.UnsafePointer()
 		for _, e := range c.extra {
 			fs = append(fs, parse(e.path, e.src))
 		}
-		info, ok := typeInfoReal(fset, fs, httpPkg, reflectPkg)
+		info, ok := typeInfoReal(fset, fs, httpPkg)
 		if !ok {
 			t.Fatalf("%s: no type information", c.name)
 		}

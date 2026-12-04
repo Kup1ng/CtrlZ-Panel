@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"math/rand/v2"
 	"net/netip"
 	"os"
 	"reflect"
@@ -41,6 +42,12 @@ func tenantEvents() []audit.TenantEvent {
 		audit.PasskeyAdd{CredentialRowID: id}, audit.PasskeyRename{CredentialRowID: id}, audit.PasskeyDelete{CredentialRowID: id},
 		audit.PasskeyEnforce{Enabled: true}, audit.PasskeyReview{}, audit.PasskeyCloneSuspect{CredentialRowID: id},
 		audit.Register{Via: "invite"}, audit.TOTPLost{KeyNumber: 1, Users: 2},
+		audit.ProfileLock{ProfileID: id}, audit.ProfileUnlock{ProfileID: id}, audit.ProfileUnlockFailed{ProfileID: id},
+		audit.ProfileLockPasswordUsed{ProfileID: id, EndpointID: id}, audit.ProfileLockPasswordFailed{ProfileID: id, EndpointID: id},
+		audit.ShareLinkCreate{LinkID: id, EndpointID: id}, audit.ShareLinkRevoke{LinkID: id, EndpointID: id}, audit.ClaimLinkRotate{EndpointID: id}, audit.IPClaimRelease{EndpointID: id, ClaimID: id},
+		audit.APITokenCreate{TokenID: id}, audit.APITokenUpdate{TokenID: id}, audit.APITokenDelete{TokenID: id},
+		audit.AnalyticsRetention{RawDays: 30, AggregateMonths: 6, Decreased: true}, audit.AnalyticsClear{EndpointID: id}, audit.AccountDelete{KeepAnalytics: true},
+		audit.CleanupSettings{ClientDays: 90, IPDays: 0},
 	}
 }
 
@@ -52,7 +59,7 @@ func adminEvents() []audit.AdminEvent {
 		audit.AdminLogin{Admin: id}, audit.AdminLogout{Admin: id}, audit.AdminLoginFailed{}, audit.AdminPasswordChange{Admin: id},
 		audit.AdminTOTPEnroll{Admin: id}, audit.AdminTOTPFresh{Admin: id}, audit.AdminNoticesAck{Admin: id, Cleared: 1, Kept: 2}, audit.UserCreate{Tenant: id},
 		audit.UserPasswordReissue{Tenant: id, UserID: id, WasExpired: true, RevokedSessions: 2},
-		audit.InviteCreate{Invite: id, SendSMS: true, TTLHours: 72}, audit.InviteRevoke{Invite: id},
+		audit.InviteCreate{Invite: id, TTLHours: 72}, audit.InviteRevoke{Invite: id},
 		audit.RegistrationModeChange{From: "closed", To: "open", Graced: 3, SuspendedAtOnce: 1, GraceDays: 14},
 		audit.WebauthnConfigChange{FromRP: "a.test", ToRP: "b.test", Credentials: 2, Users: 1},
 		audit.SMSGatewayChange{Gateway: id, Fields: []audit.Field{audit.FieldCredentials}}, audit.SMSRoutingChange{Gateway: id, Fields: []audit.Field{audit.FieldPrimary}},
@@ -60,6 +67,22 @@ func adminEvents() []audit.AdminEvent {
 		audit.SMSTestSend{Gateway: id}, audit.KeyRotated{Domain: "sms_cred", KeyNumber: 2}, audit.KeyDeclaredLost{Domain: "user_totp", KeyNumber: 1},
 		audit.KeyRekeyed{Domain: "admin_totp", KeyNumber: 2, Rewritten: 1, Changed: 0, Failed: 1},
 		audit.AlertAck{Alert: id, Kind: audit.AlertSMSGateway},
+		audit.NodeEnrollmentCreate{Enrollment: id, Bound: true}, audit.NodeEnrollmentConfirm{Enrollment: id, Node: id, Slot: 1}, audit.NodeEnrollmentReject{Enrollment: id},
+		audit.NodeApprove{Node: id}, audit.NodeRevoke{Node: id},
+		audit.NodeRemove{Node: id, OldDNSIP: "192.0.2.1", OldProxyIP: "192.0.2.2", Name: audit.NodeNameOf("node-1")},
+		audit.NodeAddressesChange{Node: id, OldDNSIP: "192.0.2.1", OldProxyIP: "192.0.2.2", Name: audit.NodeNameOf("node-1")},
+		audit.NodeUpdate{Node: id, Renamed: true, ProxyBlocked: false}, audit.NodeDNSRequest{Node: id, Kind: audit.DNSRequestHold},
+		audit.PairCreate{Pair: id, MakeGlobal: true}, audit.PairUpdate{Pair: id}, audit.PairDelete{Pair: id}, audit.GlobalPairSet{Pair: id},
+		audit.FreeDNSChange{FromEnabled: false, ToEnabled: true, QPS: 5},
+		audit.DomainChange{FromZone: audit.DomainNameOf("a.example.test"), ToZone: audit.DomainNameOf("b.example.test"), HostsChanged: true, TransitionDays: 7},
+		audit.CertificateUpload{Certificate: id, Kind: audit.CertWildcard, Names: 2}, audit.CertificateRetire{Certificate: id},
+		audit.XrayConfigCreate{Config: id, Node: id, Tag: audit.XrayTagOf("de-one"), Priority: 1, Enabled: true, Unknown: []audit.XrayPath{audit.XrayPathOf("outbounds[0].streamSettings.extra")}},
+		audit.XrayConfigUpdate{Config: id, Node: id, Tag: audit.XrayTagOf("de-one"), Priority: 1, Enabled: true, FragmentChanged: true},
+		audit.XrayConfigDelete{Config: id, Node: id, Tag: audit.XrayTagOf("de-one")}, audit.XrayConfigReveal{Config: id, Node: id},
+		audit.XrayConfigCopy{Config: id, From: id, Node: id, Tag: audit.XrayTagOf("de-one-2")},
+		audit.XrayFetch{Node: id, Version: audit.XrayReleaseOf("v26.11.9")},
+		audit.ProxySettingsChange{FromWidth: audit.GrantWidthExact, ToWidth: audit.GrantWidthPrefix, ProbeURLs: 2},
+		audit.NodeResolverUpdate{Node: id, Mode: audit.ResolveHybrid, Groups: 2, Upstreams: 3, Rules: 4}, audit.NodeBindChange{Node: id, DNSChanged: true},
 	}
 }
 
@@ -82,10 +105,11 @@ func TestEveryEventFieldIsClosed(t *testing.T) {
 	}
 	// The closed set of a type is real: it has members, and a value that is not one
 	// of them is refused. A Valid that returns true for everything would pass the
-	// shape check and defeat the rule.
-	probe := "x_not_a_member_9"
+	// shape check and defeat the rule. The probe holds a "!", which no grammar type (Host, NodeName, NodeAddr, DomainName) admits;
+	// a probe of plain letters and an underscore is inside the NodeName grammar and would be a member.
+	probe := "x_not_a_member_9!"
 	for _, ty := range []reflect.Type{reflect.TypeOf(audit.Method("")), reflect.TypeOf(audit.Via("")), reflect.TypeOf(audit.RegMode("")),
-		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")),
+		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.XrayRelease("")), reflect.TypeOf(audit.GrantWidthName("")), reflect.TypeOf(audit.ResolveModeName("")),
 		reflect.TypeOf(sms.TemplateKey("")), reflect.TypeOf(sms.Locale(""))} {
 		v := reflect.New(ty).Elem()
 		v.SetString(probe)
@@ -443,9 +467,58 @@ func TestHostGrammar(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", ".", "a..b", "-a.ir", "a-.ir", "UPPER.ir", "a b.ir", "a_b.ir", "09121234567.ir", "a.09121234567", "a.ir.", "ctrlz.123",
+		// Round 16 (primitives-r16-13): a number split by the characters a name may hold.
+		"0912-123-4567.example", "0912.123.4567.ir", "0912a123b4567.ir", "09-12-12-34-56-7.ir", "a1b2c3d4e5f6g7h8i9j0.ir",
 		"9121234567.ir", "۰۹۱۲.ir", "a/b.ir", "a:80.ir", "a.i", strings.Repeat("a", 64) + ".ir", strings.Repeat("a.", 130) + "ir"} {
 		if audit.HostOf(bad) != audit.HostInvalid {
 			t.Errorf("%q should not be a host", bad)
+		}
+	}
+}
+
+// TestNoHostCanSpellANumber is the property of the grammar and not a list of cases (primitives-r16-13):
+// over a seeded sample of names made of the characters the grammar admits (and a few it does not),
+// whatever HostOf accepts holds at most nine digits, so no mobile number or ten-digit code is in an
+// audit row however it is split. The alphabet leans on digits, hyphens and dots, the characters a
+// number is split with.
+func TestNoHostCanSpellANumber(t *testing.T) {
+	alphabet := []byte("0123456789012345678901234567890123456789--..aab")
+	rnd := rand.New(rand.NewPCG(1, 2))
+	accepted := 0
+	for range 200000 {
+		b := make([]byte, 1+rnd.IntN(40))
+		for i := range b {
+			b[i] = alphabet[rnd.IntN(len(alphabet))]
+		}
+		s := string(b)
+		if audit.HostOf(s) == audit.HostInvalid {
+			continue
+		}
+		accepted++
+		if n := strings.Count(s, "0") + strings.Count(s, "1") + strings.Count(s, "2") + strings.Count(s, "3") + strings.Count(s, "4") +
+			strings.Count(s, "5") + strings.Count(s, "6") + strings.Count(s, "7") + strings.Count(s, "8") + strings.Count(s, "9"); n > 9 {
+			t.Fatalf("%q is a host with %d digits", s, n)
+		}
+	}
+	if accepted < 100 {
+		t.Fatalf("only %d names were accepted; the sample does not reach the grammar", accepted)
+	}
+}
+
+// TestParseStepUpFor: the one way a text becomes the operation id of a step-up row. Every listed id is a member, the empty text is the
+// member of a call that made no token, and anything else is refused (red-3, red-4 of the AU2 run).
+func TestParseStepUpFor(t *testing.T) {
+	for _, id := range audit.StepUpForIDs() {
+		if got, ok := audit.ParseStepUpFor(string(id)); !ok || got != id {
+			t.Errorf("%q: got %q, %v", id, got, ok)
+		}
+	}
+	if got, ok := audit.ParseStepUpFor(""); !ok || got != audit.StepUpNone {
+		t.Errorf("empty: got %q, %v", got, ok)
+	}
+	for _, bad := range []string{"deleteEverything", "ChangePassword", " changePassword", "changePassword\n"} {
+		if _, ok := audit.ParseStepUpFor(bad); ok {
+			t.Errorf("%q is a member", bad)
 		}
 	}
 }

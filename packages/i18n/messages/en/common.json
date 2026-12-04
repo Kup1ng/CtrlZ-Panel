@@ -1,6 +1,12 @@
 {
   "appName": "Ctrl Z",
   "close": "Close",
+  "discard": {
+    "title": "Discard your changes?",
+    "text": "What you entered here has not been saved.",
+    "keep": "Keep editing",
+    "discard": "Discard"
+  },
   "cancel": "Cancel",
   "save": "Save",
   "saving": "Saving",
@@ -48,5 +54,25 @@
   "count": {
     "items": "{count, plural, one {# item} other {# items}}",
     "selected": "{count, plural, one {# item selected} other {# items selected}}"
-  }
+  },
+  "copyNamed": "Copy {name}",
+  "selection": {
+    "barLabel": "Actions on the selected items",
+    "selectAll": "Select all",
+    "selectAllAria": "Select all {count, plural, one {# item} other {# items}}",
+    "clear": "Clear selection",
+    "allMatching": "Every item of this list is selected",
+    "everyMatching": "Every matching item"
+  },
+  "calendar": {
+    "date": "Date",
+    "time": "Time",
+    "apply": "Apply",
+    "clear": "Clear",
+    "today": "Today",
+    "previous": "Previous month",
+    "next": "Next month",
+    "dateTime": "Date and time"
+  },
+  "copyFailed": "Could not copy. Try again or select the value by hand."
 }

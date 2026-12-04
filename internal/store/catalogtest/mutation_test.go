@@ -3,6 +3,7 @@ package catalogtest_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -87,7 +88,7 @@ END $m$`, quoteLit(name), quoteLit("ctrlz."+pgx.Identifier{tbl}.Sanitize()), quo
 
 	// Composite foreign keys, read from the live catalog.
 	rows, err := conn.Query(ctx, `
-SELECT cl.relname, c.conname FROM pg_constraint c JOIN pg_class cl ON cl.oid = c.conrelid JOIN pg_class pl ON pl.oid = c.confrelid
+SELECT cl.relname, c.conname, c.condeferrable FROM pg_constraint c JOIN pg_class cl ON cl.oid = c.conrelid JOIN pg_class pl ON pl.oid = c.confrelid
 WHERE c.contype = 'f' AND c.connamespace = 'ctrlz'::regnamespace AND cl.relname <> 'tenants' AND pl.relname <> 'tenants'
 ORDER BY 1, 2`)
 	if err != nil {
@@ -95,7 +96,8 @@ ORDER BY 1, 2`)
 	}
 	for rows.Next() {
 		var tbl, name string
-		if err := rows.Scan(&tbl, &name); err != nil {
+		var deferrable bool
+		if err := rows.Scan(&tbl, &name, &deferrable); err != nil {
 			t.Fatal(err)
 		}
 		add("drop foreign key "+name, "07", "ALTER TABLE "+ident(tbl)+" DROP CONSTRAINT "+pgx.Identifier{name}.Sanitize())
@@ -103,6 +105,13 @@ ORDER BY 1, 2`)
 		// exist (db-r13-3). The first is one ALTER; the second re-adds the key with its own text.
 		add("foreign key "+name+" becomes NOT ENFORCED", "07", "ALTER TABLE "+ident(tbl)+" ALTER CONSTRAINT "+pgx.Identifier{name}.Sanitize()+" NOT ENFORCED")
 		add("foreign key "+name+" is re-added NOT VALID", "07", reAdd(tbl, name, "NOT VALID"))
+		// A key that is deferred checks at commit, so a statement that breaks it succeeds first (P3 2.2 item 7): the
+		// deferral is listed in foreign_keys.yaml, and one that appears or goes is noticed.
+		if deferrable {
+			add("foreign key "+name+" becomes immediate", "07", "ALTER TABLE "+ident(tbl)+" ALTER CONSTRAINT "+pgx.Identifier{name}.Sanitize()+" NOT DEFERRABLE")
+		} else {
+			add("foreign key "+name+" becomes deferred", "07", "ALTER TABLE "+ident(tbl)+" ALTER CONSTRAINT "+pgx.Identifier{name}.Sanitize()+" DEFERRABLE INITIALLY DEFERRED")
+		}
 	}
 	rows.Close()
 
@@ -136,7 +145,14 @@ ORDER BY 1, 2`)
 		sig := fmt.Sprintf("ctrlz_fn.%s(%s)", f.Name, f.Args)
 		add("function "+f.Name+" loses its search_path", "10", "ALTER FUNCTION "+sig+" RESET search_path")
 		add("function "+f.Name+" is executable by PUBLIC", "10", "GRANT EXECUTE ON FUNCTION "+sig+" TO PUBLIC")
-		add("function "+f.Name+" is executable by the hub", "10", "GRANT EXECUTE ON FUNCTION "+sig+" TO ctrlz_hub")
+		// A grant to a role that already holds EXECUTE changes nothing, and a mutation that changes nothing is
+		// "not caught" by every check. node_alert_close (0105) is the one function the hub is meant to run, so for
+		// it the mutation is the opposite one: the hub loses it, and check 10 must see the missing grant.
+		if slices.Contains(f.Execute, "hub") {
+			add("function "+f.Name+" is no longer executable by the hub", "10", "REVOKE EXECUTE ON FUNCTION "+sig+" FROM ctrlz_hub")
+		} else {
+			add("function "+f.Name+" is executable by the hub", "10", "GRANT EXECUTE ON FUNCTION "+sig+" TO ctrlz_hub")
+		}
 		add("function "+f.Name+" loses SECURITY DEFINER", "10", "ALTER FUNCTION "+sig+" SECURITY INVOKER")
 		add("function "+f.Name+" changes owner", "09", "ALTER FUNCTION "+sig+" OWNER TO ctrlz_migrator")
 	}
@@ -203,6 +219,14 @@ END $m$`, sig, from, from, to)
 	add("PUBLIC may list the directory of the server", "31", "GRANT EXECUTE ON FUNCTION pg_catalog.pg_ls_dir(text) TO PUBLIC")
 	add("PUBLIC may read the role passwords", "31", "GRANT SELECT ON pg_catalog.pg_shadow TO PUBLIC")
 	add("a function the reviewed list holds is closed to PUBLIC", "31", "REVOKE EXECUTE ON FUNCTION pg_catalog.pg_sleep(double precision) FROM PUBLIC")
+	// Round 16: the families added for db-r16-1, -15, -16 and -17.
+	add("PUBLIC may store large objects", "30", "GRANT EXECUTE ON FUNCTION pg_catalog.lo_from_bytea(oid, bytea) TO PUBLIC")
+	add("the worker may store large objects", "30", "GRANT EXECUTE ON FUNCTION pg_catalog.lo_create(oid) TO ctrlz_worker")
+	add("PUBLIC may call a pg_upgrade helper", "30", "GRANT EXECUTE ON FUNCTION pg_catalog.binary_upgrade_set_record_init_privs(boolean) TO PUBLIC")
+	add("PUBLIC may read the snapshot of running transactions", "30", "GRANT EXECUTE ON FUNCTION pg_catalog.pg_current_snapshot() TO PUBLIC")
+	add("PUBLIC may ask whether a transaction committed", "30", "GRANT EXECUTE ON FUNCTION pg_catalog.txid_status(bigint) TO PUBLIC")
+	add("PUBLIC may notify", "30", "GRANT EXECUTE ON FUNCTION pg_catalog.pg_notify(text, text) TO PUBLIC")
+	add("the hub may write a WAL message", "30", "GRANT EXECUTE ON FUNCTION pg_catalog.pg_logical_emit_message(boolean, text, text, boolean) TO ctrlz_hub")
 	add("a function that notifies for one kind of request", "32", "CREATE FUNCTION ctrlz_fn.zz_notify(p_known boolean) RETURNS void LANGUAGE plpgsql AS $$ BEGIN IF p_known THEN NOTIFY ctrlz_sms; END IF; END $$")
 	add("a column default that notifies", "32", "CREATE TABLE ctrlz.zz_notify (n text DEFAULT pg_catalog.pg_notify('ctrlz_sms', '')::text)")
 
@@ -232,10 +256,15 @@ END $m$`, sig, from, from, to)
 		}
 		q := ident(p.Table)
 		pn := pgx.Identifier{p.Name}.Sanitize()
-		add("restrictive policy "+p.Table+"."+p.Name+" is weakened", "05", "ALTER POLICY "+pn+" ON "+q+" USING (true)")
+		// An INSERT policy has a WITH CHECK and no USING (the two restrictive INSERT policies of the hub, P4 0100).
+		clause := "USING (true)"
+		if p.Cmd == "INSERT" {
+			clause = "WITH CHECK (true)"
+		}
+		add("restrictive policy "+p.Table+"."+p.Name+" is weakened", "05", "ALTER POLICY "+pn+" ON "+q+" "+clause)
 		add("restrictive policy "+p.Table+"."+p.Name+" becomes permissive", "05",
 			"DROP POLICY "+pn+" ON "+q,
-			"CREATE POLICY "+pn+" ON "+q+" FOR "+p.Cmd+" TO "+p.Role+" USING (true)")
+			"CREATE POLICY "+pn+" ON "+q+" FOR "+p.Cmd+" TO "+p.Role+" "+clause)
 	}
 	add("the tenant role bypasses RLS", "08", "ALTER ROLE ctrlz_tenant BYPASSRLS")
 	add("the hub becomes a superuser", "08", "ALTER ROLE ctrlz_hub SUPERUSER")

@@ -2,24 +2,22 @@ package pwstrength_test
 
 import (
 	"bytes"
-	"os"
-	"unicode"
-
-	"golang.org/x/text/unicode/norm"
-
 	"context"
 	"errors"
-	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength/layouts"
 	"math/rand/v2"
-	"os/exec"
+	"os"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength/layouts"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/toolcmd"
+	"golang.org/x/text/unicode/norm"
 )
 
 // judge is what the routes do, in the order they do it: password.Prepare (the length rules,
@@ -474,7 +472,7 @@ func TestNoNetworkInDependencies(t *testing.T) {
 	if testing.Short() {
 		t.Skip("shells out to the go tool")
 	}
-	out, err := exec.Command("go", "list", "-deps", "github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength").CombinedOutput()
+	out, err := toolcmd.Go(context.Background(), nil, "list", "-deps", "github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength").CombinedOutput()
 	if err != nil {
 		t.Skipf("go list unavailable: %v", err)
 	}

@@ -5,13 +5,18 @@
 # Rules this file keeps:
 #   - no pull_request or pull_request_target trigger: the repository is public and a fork
 #     must never get to run these jobs;
-#   - read-only token, no secrets anywhere (the HeroUI token does not exist here, so the
-#     web stack is not built here);
+#   - read-only token, and one repository credential: the HeroUI install token, handed to one step of
+#     the web job and to nothing else (D94; check-tree.mjs allows exactly that line, refuses the word
+#     that names such values anywhere else, comments included, and the comments here avoid it);
 #   - actions are pinned to a full commit SHA, the version in the comment, and only
 #     actions/checkout and actions/setup-go are used. A release is pinned only when it is at
 #     least 14 days old (setup-go v7.1.0 was two days old and is not used yet);
-#   - at most 17 jobs at once: three fixed jobs, 8 test shards and 6 mutant shards. The
-#     Node run adds 3, which makes the 20 of the free account; more shards than that queue.
+#   - at most 20 jobs at once: six fixed jobs besides the shards (static, tests (lab), compose
+#     smoke, scan, xray corpus, web), 8 test shards and 6 mutant shards (a lane branch has none, plan.sh, and runs
+#     the web job only when it changes what the web job reads). The Node run adds 5, which is 25 against the 20 of
+#     the free account, so the last jobs queue (a queued job waits, it does not fail);
+#   - xray corpus is the one job that fetches from outside the module proxy: the pinned Xray release from github.com,
+#     checked against its pinned SHA-256 (.github/ci/xray-corpus.sh).
 name: ci
 
 on:
@@ -42,6 +47,7 @@ jobs:
       test_shards: ${{ steps.plan.outputs.test_shards }}
       mutant_shards: ${{ steps.plan.outputs.mutant_shards }}
       local_mutants: ${{ steps.plan.outputs.local_mutants }}
+      web: ${{ steps.plan.outputs.web }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,6 +82,32 @@ jobs:
       - name: Static checks
         run: sh .github/ci/static.sh
 
+  # The lab build (tag ctrlz_lab) of shared/ and the files of the root module that only it builds. No
+  # release job builds shared/netclass/lab_test.go or the lab cases of the golden vectors, so this job
+  # is what runs them; the cases that only a release build runs skip here, by design (shardrun,
+  # gofiles.sh). It does not run the container tests of the root module again: lab.sh says which
+  # packages it runs, and a tree with no lab file in the root module runs none.
+  tests-lab:
+    name: tests (lab)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            shared/go.sum
+      - name: Note the images of the runner
+        run: sh .github/ci/images.sh before
+      - name: go test with the lab tag
+        run: sh .github/ci/lab.sh
+      - name: Judge the images the lab tests ran against
+        run: sh .github/ci/images.sh after
+
   tests:
     name: test ${{ matrix.id }}
     needs: plan
@@ -97,6 +129,9 @@ jobs:
             shared/go.sum
       - name: Check the compiler
         run: sh scripts/go-pin-check.sh
+      # The images the runner has before the job starts a container, so that images.sh can tell the ones the job added.
+      - name: Note the images of the runner
+        run: sh .github/ci/images.sh before
       # TestImageSmoke inspects ctrlz/panel:dev, so the image is built from this tree before
       # the tests, as scripts/ci.sh does, in the shard that holds the package.
       - name: Build the image
@@ -109,13 +144,24 @@ jobs:
           SHARD_JSON: ${{ toJSON(matrix.shard) }}
           # A test that needs something of the host (a second address) fails instead of skipping.
           CTRLZ_CI: "1"
+          # The snapshot has no git history, so the migration-manifest guard of internal/migrategen (db-r16-28)
+          # is given the earlier copy of applied.sum as a file: the publisher writes it into .github/ci
+          # from the snapshot GitHub held on the branch, or from the local history (scripts/publish.mjs).
+          CTRLZ_EARLIER_MANIFEST: ${{ github.workspace }}/.github/ci/earlier-applied.sum
+          # The runner is thrown away with the job, so the reaper container of testcontainers (a floating tag, started
+          # beside every container test with the Docker socket) is not run: see images.sh, which proves nothing else
+          # took its place.
+          TESTCONTAINERS_RYUK_DISABLED: "true"
         run: go run ./.github/ci/shardrun tests
+      - name: Judge the images the tests ran against
+        run: sh .github/ci/images.sh after
 
   mutants:
     name: mutants ${{ matrix.id }}
     needs: plan
     # A tree with no mutant for GitHub to run (all are workspace ones) has one placeholder in
-    # the matrix, because an empty matrix is an error; the job is skipped by the count.
+    # the matrix, because an empty matrix is an error; the job is skipped by the count. A lane
+    # branch (ci/<label>) has the real matrix and a count of 0 (plan.sh): main and ci/full-* run it.
     if: ${{ needs.plan.outputs.mutant_shards != '0' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
@@ -135,11 +181,16 @@ jobs:
             shared/go.sum
       - name: Check the compiler
         run: sh scripts/go-pin-check.sh
+      - name: Note the images of the runner
+        run: sh .github/ci/images.sh before
       - name: Run the shard
         env:
           SHARD_JSON: ${{ toJSON(matrix.shard) }}
           CTRLZ_CI: "1"
+          TESTCONTAINERS_RYUK_DISABLED: "true"
         run: go run ./.github/ci/shardrun mutants
+      - name: Judge the images the mutants ran against
+        run: sh .github/ci/images.sh after
 
   # The image build and the Compose smoke, as the end of ci.sh runs them.
   compose:
@@ -150,6 +201,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Note the images of the runner
+        run: sh .github/ci/images.sh before
       - name: Build the image
         run: docker build -q -f deploy/docker/Dockerfile -t ctrlz/panel:dev . >/dev/null
       # compose.sh gives the runner an IPv6 client address of its own and fails when the
@@ -158,11 +211,44 @@ jobs:
         env:
           CTRLZ_IMAGE: ctrlz/panel:dev
         run: sh .github/ci/compose.sh
+      - name: Judge the images the stack ran
+        run: sh .github/ci/images.sh after
 
   # The published history is only snapshots, so gitleaks reads the files of the checkout
-  # with the repository's own .gitleaks.toml. The history is scanned by the local run.
+  # with the repository's own .gitleaks.toml (publish.mjs only pushes a tree whose file is a reviewed
+  # one) and with gitleaks:allow comments ignored. The history is scanned by the local run.
   scan:
     name: gitleaks and govulncheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No build or module cache here: the cache that setup-go restores is saved by whichever job
+      # finishes first, which can be one that has just run the tree's tests and so its dependencies,
+      # and the scanners must not be compiled from anything such a job could have written (CI review
+      # round 7, ci-r7-8). They are built from the module proxy with the checksum database instead.
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install the scanners
+        run: sh .github/ci/install-tools.sh gitleaks govulncheck
+      - name: gitleaks
+        run: gitleaks dir --no-banner --redact --log-level=warn --ignore-gitleaks-allow .
+      - name: govulncheck
+        run: |
+          govulncheck -C . ./...
+          govulncheck -C shared ./...
+
+  # The Go half of the Xray corpus test (docs/specs/p4b-proxy.md 15.5, T-067): every config the builder accepts must pass
+  # `xray run -test` of the pinned release. It fetches the release archive from github.com over https against a pinned hash
+  # (.github/ci/xray-corpus.sh, the same pin as the Node overlay's xray-check.sh) and runs that one test with CTRLZ_XRAY_BIN
+  # set. The test shards accept its skip by reason (shardrun), so this job is where it must pass. No cache, as in the scan
+  # job: nothing it runs is compiled from what another job saved.
+  xray-corpus:
+    name: xray corpus
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -172,17 +258,41 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: |
-            go.sum
-            shared/go.sum
-      - name: Install the scanners
-        run: sh .github/ci/install-tools.sh gitleaks govulncheck
-      - name: gitleaks
-        run: gitleaks dir --no-banner --redact --log-level=warn .
-      - name: govulncheck
-        run: |
-          govulncheck -C . ./...
-          govulncheck -C shared ./...
+          cache: false
+      - name: The accepted corpus through the pinned Xray
+        run: sh .github/ci/xray-corpus.sh
+
+  # The web tier (D94): steps 1 to 9 of scripts/ci-web.sh, both Next.js apps and the packages they share. One job,
+  # so one HeroUI download per run (no cache action is allowed, and HeroUI counts every install that reuses nothing);
+  # plan.sh says whether this run carries it (main, ci/full-*, a run by hand, and a lane that changes what it reads).
+  # The step order is a rule of check-tree.mjs: the checkout, then three steps that run only overlay code (lock is the
+  # last use of root and makes a second user for the tree's code, toolchain fetches pinned Node and pnpm, deps installs
+  # with every script off as that user), then the one step that holds the install token and runs the HeroUI postinstall
+  # alone from a closure that web.sh pins, then the tree's own code, as that user and never as the runner's.
+  # It needs only the plan, so it runs beside the Go jobs; it is the longest job of the run (two to three hours were
+  # measured for these steps on the owner's machine, never on a runner), hence the bound below the 360 of GitHub.
+  web:
+    name: web
+    needs: plan
+    if: ${{ needs.plan.outputs.web != '0' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: No root for the rest of the job
+        run: sh .github/ci/web.sh lock
+      - name: Node and pnpm at the pinned versions
+        run: sh .github/ci/web.sh toolchain
+      - name: Install with every script off
+        run: sh .github/ci/web.sh deps
+      - name: HeroUI Pro download, the one step with the install token
+        env:
+          HEROUI_AUTH_TOKEN: ${{ secrets.HEROUI_AUTH_TOKEN }}
+        run: sh .github/ci/web.sh heroui
+      - name: Steps 1 to 9 of scripts/ci-web.sh
+        run: sh .github/ci/web.sh run
 
   # One place to read the run: every job's duration, and a failure if any job failed. Not
   # run when the run was cancelled: a newer push cancels an older run through the concurrency
@@ -190,7 +300,7 @@ jobs:
   summary:
     name: summary
     if: ${{ !cancelled() }}
-    needs: [plan, static, tests, mutants, compose, scan]
+    needs: [plan, static, tests, tests-lab, mutants, compose, scan, xray-corpus, web]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -203,6 +313,18 @@ jobs:
       - name: Durations and result
         env:
           GH_TOKEN: ${{ github.token }}
-          NEEDS_JSON: ${{ toJSON(needs) }}
+          # One variable per job and only its result. The whole needs object carries both matrices
+          # (about 40 KB now) and one environment string may not pass 128 KiB, so the verdict job
+          # would fail to start on a green run once the matrices grew.
+          PLAN_RESULT: ${{ needs.plan.result }}
+          STATIC_RESULT: ${{ needs.static.result }}
+          TESTS_RESULT: ${{ needs.tests.result }}
+          TESTS_LAB_RESULT: ${{ needs.tests-lab.result }}
+          MUTANTS_RESULT: ${{ needs.mutants.result }}
+          COMPOSE_RESULT: ${{ needs.compose.result }}
+          SCAN_RESULT: ${{ needs.scan.result }}
+          XRAY_CORPUS_RESULT: ${{ needs.xray-corpus.result }}
+          WEB_RESULT: ${{ needs.web.result }}
           MUTANT_SHARDS: ${{ needs.plan.outputs.mutant_shards }}
+          WEB_PLAN: ${{ needs.plan.outputs.web }}
         run: sh .github/ci/summary.sh

@@ -157,15 +157,26 @@ func runKeysStatus(ctx context.Context, env Env, args []string) error {
 				return err
 			}
 			fmt.Fprintf(env.Stdout, "  sms_gateways.credentials_ct: %s\n", c.String())
+			fmt.Fprintln(env.Stdout, "  (the count includes sms_gateways.credentials_pending_ct, credentials a PUT saved and the console has not confirmed)")
 			fmt.Fprintln(env.Stdout, "  sms_outbox.params_ct: not readable by the admin role; a pending row ends within 1 hour")
 		case keyring.DomainUserTOTP:
 			fmt.Fprintln(env.Stdout, "  users.totp_secret_ct: not readable by the admin role; the rekey tool prints its own counts")
-		case keyring.DomainDOHToken, keyring.DomainCertWrap:
+		case keyring.DomainDOHToken:
+			// The token of every Endpoint is sealed under this domain since P3. The admin role cannot read the column, so no count
+			// can be printed, and "reserved" here once led an operator to remove a line that still opened tokens (p3-D6-r2-9).
+			fmt.Fprintln(env.Stdout, "  endpoints.doh_token_ct: sealed under this domain for every Endpoint; not readable by the admin role")
+			fmt.Fprintln(env.Stdout, "  there is no re-encrypt tool for it: keep every older key line, or the resolver address and the DoH token of an Endpoint made under it stop opening (the Resolvers page, generators, share links and Apple profiles answer 500) until each such Endpoint is rotated")
+		case keyring.DomainCertWrap:
 			fmt.Fprintln(env.Stdout, "  reserved for a later phase")
-		case keyring.DomainAdminMAC, keyring.DomainAuthMAC, keyring.DomainOTPDelivery:
+		case keyring.DomainAdminMAC, keyring.DomainAuthMAC, keyring.DomainOTPDelivery, keyring.DomainInviteSign:
 			fmt.Fprintln(env.Stdout, "  no stored ciphertext column to re-encrypt")
 			for _, l := range removalLines(domain) {
 				fmt.Fprintln(env.Stdout, "  "+l)
+			}
+			if domain == keyring.DomainAuthMAC {
+				if err := printClaimLinkKeys(ctx, env, t); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -175,7 +186,7 @@ func runKeysStatus(ctx context.Context, env Env, args []string) error {
 // runDeclareLost is `keys declare-lost <domain>` (8.5): the key for a domain is
 // gone with its root, so what it protected cannot be opened. It records the
 // operator's declaration, after proving what it can: for sms_cred it opens the
-// credentials that name the number and refuses while one opens. The admin does not
+// credentials that name the number and refuses only when every one of them opens. The admin does not
 // hold user_totp, so for that domain the record is all it can do.
 //
 // Clearing the sealed user_totp seeds is not done here (review round 3, db-r3-1,
@@ -199,7 +210,9 @@ func runDeclareLost(ctx context.Context, env Env, args []string) error {
 		return usageErr("--key-number is required (1 to 65535)")
 	}
 	switch domain {
-	case keyring.DomainDOHToken, keyring.DomainCertWrap:
+	case keyring.DomainDOHToken:
+		return errors.New("endpoints.doh_token_ct is sealed under this domain, which the admin role cannot read and no tool re-encrypts: a lost key is recovered by rotating each Endpoint (the owner does it from the Endpoint page), which seals a new token under the newest key")
+	case keyring.DomainCertWrap:
 		return errors.New("this domain is defined in a later phase")
 	case keyring.DomainAdminTOTP:
 		return errors.New("an admin's authenticator is reset with: ctrlz-admin reset-totp --user X")
@@ -220,40 +233,81 @@ func runDeclareLost(ctx context.Context, env Env, args []string) error {
 		// role (the tools container makes the same check there), and the other domains store
 		// nothing to open.
 		var named, opened int
-		if domain == keyring.DomainSMSCred {
-			if err := t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) error {
+		// stranded are the PENDING pairs that name the lost key and do not open (admin-r20-4), with the
+		// ciphertext that was judged. A PUT is refused while a pair waits, so the recovery below could not
+		// start until the pair is discarded, and confirming it would activate ciphertext nothing can open.
+		type strandedPair struct {
+			provider string
+			ct       []byte
+		}
+		var stranded []strandedPair
+		// The transaction is READ COMMITTED, and the discard names the ciphertext that was judged
+		// (db-r21-2): a `sms discard` and a new PUT between the read and the discard must not have this
+		// command drop a valid pair it never looked at. A snapshot transaction (REPEATABLE READ) is not
+		// the answer, because the audit rows below are written in it and the chain head they read would
+		// be the snapshot's, so a row committed meanwhile forks the chain (admin-r22-1).
+		opts := store.TxOpts{}
+		// The declaration is audited before the tools container changes anything: that run clears one
+		// tenant at a time, so a row written after it would be missing if it failed part way (13.1). The
+		// row records the operator's act, which is true whether or not the clearing finishes. The stranded
+		// pending pairs are dropped in the same transaction: the gateway rows come before the audit chain
+		// in the lock order, so every pair is discarded first and the rows are written after, each drop
+		// with its own row like `sms discard` (admin-r22-2).
+		if err := t.Store.WithGlobal(ctx, opts, func(g store.GlobalTx) error {
+			if domain == keyring.DomainSMSCred {
 				rows, err := g.SMSCredentialsSealed()
+				if err != nil {
+					return err
+				}
 				for _, r := range rows {
 					if n, ok := keyring.KeyNumber(r.CT); ok && int(n) == *keyNo {
 						named++
 						if opensWith(sms.OpenCredentials(t.Keys, r.ID, r.Provider, r.CT)) {
 							opened++
+						} else if r.Pending {
+							stranded = append(stranded, strandedPair{r.Provider, r.CT})
 						}
 					}
 				}
-				return err
-			}); err != nil {
-				return err
+				if named > 0 && opened == named {
+					return fmt.Errorf("key %d of sms_cred is loaded and all %d gateway credentials under it open, so they are not lost; run `rekey sms_cred` instead", *keyNo, named)
+				}
 			}
-			if named > 0 && opened == named {
-				return fmt.Errorf("key %d of sms_cred is loaded and all %d gateway credentials under it open, so they are not lost; run `rekey sms_cred` instead", *keyNo, named)
+			var discarded []uuid.UUID
+			for _, p := range stranded {
+				id, ok, err := g.SMSGatewayDiscardPending(p.provider, p.ct)
+				if err != nil {
+					return err
+				}
+				if !ok {
+					// The pair is gone or was replaced since it was judged: nothing is written, and a rerun
+					// judges what is there now.
+					return errDeclareLostChanged
+				}
+				discarded = append(discarded, id)
 			}
-		}
-		// The declaration is audited first, before the tools container changes anything:
-		// that run clears one tenant at a time, so a row written after it would be missing
-		// if it failed part way (13.1). The row records the operator's act, which is
-		// true whether or not the clearing finishes.
-		if err := t.Store.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+			for _, id := range discarded {
+				if _, err := audit.Admin(g, env.Now(), uuid.Nil, netip.Addr{},
+					audit.SMSGatewayChange{Gateway: id, Fields: []audit.Field{audit.FieldCredentialsDiscarded}}); err != nil {
+					return err
+				}
+			}
 			_, err := audit.Admin(g, env.Now(), uuid.Nil, netip.Addr{}, audit.KeyDeclaredLost{Domain: audit.KeyDomainOf(domain), KeyNumber: *keyNo})
 			return err
 		}); err != nil {
+			if errors.Is(err, store.ErrRetry) || errors.Is(err, errDeclareLostChanged) {
+				return errors.New("a gateway changed while the declaration ran, so nothing was written: run the command again")
+			}
 			return err
 		}
 		switch domain {
 		case keyring.DomainUserTOTP:
 			fmt.Fprintf(env.Stdout, "declared lost: recorded. Now clear the seeds from the tools container, which holds the user_totp keys:\n  docker compose --profile tools run --rm rekey declare-lost user_totp --key-number %d --yes\n", *keyNo)
 		case keyring.DomainSMSCred:
-			fmt.Fprintln(env.Stdout, "declared lost: make a new key, then enter the gateway credentials again on the SMS page")
+			fmt.Fprintln(env.Stdout, "declared lost: make a new key, then enter the gateway credentials again on the SMS page (the PUT returns a fingerprint; keep it), then run `ctrlz-admin sms pending` and `ctrlz-admin sms confirm <provider> --hint H --fingerprint F` on the server: credentials entered on the page carry no code until they are confirmed. A PUT is refused while a pending pair waits: if `sms pending` lists a pair you did not just stage, run `ctrlz-admin sms discard <provider>` first")
+			for _, p := range stranded {
+				fmt.Fprintf(env.Stdout, "%s: the credentials that were waiting for a confirmation were sealed under key %d and cannot be opened; they were discarded (`ctrlz-admin sms discard` is the same step)\n", p.provider, *keyNo)
+			}
 			if opened > 0 {
 				fmt.Fprintf(env.Stdout, "%d of the %d gateway credentials under key %d still open and need nothing; `rekey sms_cred` moves them to the newest key\n", opened, named, *keyNo)
 			}
@@ -321,7 +375,12 @@ func runRekeyAdmin(ctx context.Context, env Env, args []string) error {
 					res.visit(newest, r.CT,
 						func() (secret.Bytes, error) { return sms.OpenCredentials(t.Keys, r.ID, r.Provider, r.CT) },
 						func(plain secret.Bytes) ([]byte, error) { return sms.SealCredentials(t.Keys, r.ID, r.Provider, plain) },
-						func(next []byte) (bool, error) { return g.SMSCredentialsReplace(r.ID, r.CT, next) })
+						func(next []byte) (bool, error) {
+							if r.Pending {
+								return g.SMSPendingCredentialsReplace(r.ID, r.CT, next)
+							}
+							return g.SMSCredentialsReplace(r.ID, r.CT, next)
+						})
 				}
 			}
 			if res.err != nil {
@@ -458,6 +517,7 @@ func runRekeyUser(ctx context.Context, env Env, args []string) error {
 				if err != nil {
 					return err
 				}
+				before := res
 				for _, r := range rows {
 					aad := totp.UserAAD(id, r.User)
 					res.visit(newest, r.CT,
@@ -465,7 +525,17 @@ func runRekeyUser(ctx context.Context, env Env, args []string) error {
 						func(plain secret.Bytes) ([]byte, error) { return t.Keys.Seal(domain, aad, plain.Reveal()) },
 						func(next []byte) (bool, error) { return tx.TOTPSecretReplace(r.User, r.CT, next) })
 				}
-				return res.err
+				if res.err != nil {
+					return res.err
+				}
+				// The row of the admin chain is in the transaction of the rewrite, the same rule as the admin
+				// side (round 9, admin-r9-5): it exists exactly when the rewritten seeds were committed, and
+				// it is written whatever the other seeds of the tenant did. Counts only; a tenant that
+				// rewrote nothing changed nothing and writes nothing (admin-r18-6).
+				if n := res.rewritten - before.rewritten; n > 0 {
+					return tx.KeytoolAuditRekeyed(int(newest), n, res.changed-before.changed, res.failed-before.failed)
+				}
+				return nil
 			})
 			if err != nil {
 				return err
@@ -566,7 +636,6 @@ func runAudit(ctx context.Context, env Env, args []string) error {
 // left the old seeds with no command that could clear them. The database function clears a row only
 // while it still holds the ciphertext the tool read, and writes the tenant's notice and audit row
 // itself.
-// tenant's notice and audit row itself.
 func RunDeclareLost(ctx context.Context, args []string, env Env) int {
 	env = env.withDefaults()
 	return finish(env, runDeclareLostUser(ctx, env, args))
@@ -599,6 +668,51 @@ func runDeclareLostUser(ctx context.Context, env Env, args []string) error {
 	}
 	if t.Close != nil {
 		defer t.Close()
+	}
+	// The proof first (admin-r18-7, D64 keys-declare-lost-proof). Declaring a key lost switches off the
+	// second factor of every user whose seed it sealed, so before anything is written the tool asks the
+	// key ring it holds: when every seed that names this number opens, nothing is lost and the command
+	// refuses (the same rule as sms_cred, round 14); when none names it there is nothing to clear. The
+	// per-seed decision below is the proof for each row, and stays: after a total loss the regenerated
+	// key reuses the number, so a seed that opens beside one that does not is the normal case (round 13,
+	// admin-r13-3), and "refuse while one row opens" would leave the old seeds with no command.
+	named, opened := 0, 0
+	var scanned uuid.UUID
+	for {
+		var ids []uuid.UUID
+		if err := t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+			ids, err = g.TenantIDs(scanned, pageSize)
+			return err
+		}); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := t.Store.WithTenant(ctx, id, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
+				rows, err := tx.TOTPSecrets()
+				for _, r := range rows {
+					if n, ok := keyring.KeyNumber(r.CT); ok && int(n) == *keyNo {
+						named++
+						if opensWith(t.Keys.Open(keyring.DomainUserTOTP, totp.UserAAD(id, r.User), r.CT)) {
+							opened++
+						}
+					}
+				}
+				return err
+			}); err != nil {
+				return err
+			}
+		}
+		if len(ids) < pageSize {
+			break
+		}
+		scanned = ids[len(ids)-1]
+	}
+	if named == 0 {
+		fmt.Fprintf(env.Stdout, "no stored seed names key %d: nothing to clear and nothing recorded\n", *keyNo)
+		return nil
+	}
+	if opened == named {
+		return fmt.Errorf("key %d of user_totp is loaded and all %d seeds under it open, so they are not lost; run the rekey tool instead", *keyNo, named)
 	}
 	cleared, kept := 0, 0
 	var after uuid.UUID
@@ -635,7 +749,12 @@ func runDeclareLostUser(ctx context.Context, env Env, args []string) error {
 				}
 				n, err := tx.TOTPDeclareLost(*keyNo, lost)
 				cleared += n
-				return err
+				if err != nil || n == 0 {
+					return err
+				}
+				// The row of the admin chain, in the transaction of the clear (admin-r18-7): one per tenant
+				// whose seeds were cleared, like the tenant's own notice and audit row.
+				return tx.KeytoolAuditDeclaredLost(*keyNo)
 			}); err != nil {
 				return err
 			}
@@ -679,4 +798,45 @@ func opensWith(plain secret.Bytes, err error) bool {
 	}
 	plain.Wipe()
 	return true
+}
+
+// errDeclareLostChanged is the discard that found its pair gone or replaced (admin-r22-1). It rolls the
+// transaction back and is reported like a serialization failure: nothing was written, run it again.
+var errDeclareLostChanged = errors.New("admincli: a pending pair changed after it was judged")
+
+// printClaimLinkKeys says how many Endpoints hold a claim link under each auth_mac line (P3 7.5 Key line). A link has no expiry, so a
+// removed line ends links that are still pinned in routers' scheduler lines, and the router's `curl -fsS` hides the 404; a line that
+// is no longer loaded and still has Endpoints is void already, and its owners must press New link.
+func printClaimLinkKeys(ctx context.Context, env Env, t *Tools) error {
+	var counts map[uint16]int
+	if err := t.Store.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		counts, err = g.ClaimLinkKeyCounts()
+		return err
+	}); err != nil {
+		return err
+	}
+	loaded := map[uint16]bool{}
+	if t.Keys != nil {
+		for _, n := range t.Keys.Numbers(keyring.DomainAuthMAC) {
+			loaded[n] = true
+		}
+	}
+	nums := make([]int, 0, len(counts))
+	for n := range counts {
+		nums = append(nums, int(n))
+	}
+	sort.Ints(nums)
+	if len(nums) == 0 {
+		fmt.Fprintln(env.Stdout, "  endpoints.claim_link_key: no claim links")
+		return nil
+	}
+	for _, n := range nums {
+		c := counts[uint16(n)]
+		if loaded[uint16(n)] {
+			fmt.Fprintf(env.Stdout, "  endpoints.claim_link_key: line %d tags the claim links of %d Endpoints; removing the line ends them (the one 404) until their owners press New link\n", n, c)
+		} else {
+			fmt.Fprintf(env.Stdout, "  endpoints.claim_link_key: line %d is not loaded and %d Endpoints hold a claim link under it: those links answer 404 now, and their owners must press New link\n", n, c)
+		}
+	}
+	return nil
 }

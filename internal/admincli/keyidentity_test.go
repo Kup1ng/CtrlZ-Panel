@@ -72,6 +72,10 @@ func notKeyCommands() map[string]string {
 		"ctrlz-admin reset-totp":     "clears an admin's authenticator column; it opens nothing and judges no key",
 		"ctrlz-admin unlock":         "clears throttle rows",
 		"ctrlz-admin audit":          "walks the audit hash chain",
+		"ctrlz catalog":              "the lab command that loads a catalog fixture: it reads no key file and judges no sealed value (the catalog key is data of the fixture)",
+		"ctrlz domain-apply":         "opens the sealed key of an uploaded panel or admin certificate with the web intake key (an X25519 key of its own, not a keyring key); it derives no keyring key and decides no keyring identity",
+		"ctrlz-admin sms":            "copies pending sealed SMS credentials over the active ones without opening them; a rekey re-seals both",
+		"ctrlz migrate-analytics":    "applies the ClickHouse migrations with the ClickHouse migrator's own password file; no sealed value, no key file of the key domains and nothing derived",
 	}
 }
 
@@ -289,14 +293,26 @@ func rowDerive(t *testing.T, run keysRunner) {
 						t.Errorf("kek_%s is not key 1 derived from the root on disk", d)
 					}
 				}
-				if len(after) != len(before)+len(plan.created) {
-					t.Errorf("derive left %d files, want %d", len(after), len(before)+len(plan.created))
+				// A public file is made whenever it is missing, from the key file the host has by then (spec 8.3, D67).
+				madePublic := 0
+				for _, d := range keyring.PublicDomains() {
+					name := keyring.PublicFileName(d)
+					if _, had := before[name]; !had {
+						madePublic++
+					}
+					want, err := keyring.PublicText(d, secret.NewBytes([]byte(after["kek_"+d])))
+					if err != nil || after[name] != string(want) {
+						t.Errorf("%s is not the public text of kek_%s", name, d)
+					}
+				}
+				if len(after) != len(before)+len(plan.created)+madePublic {
+					t.Errorf("derive left %d files, want %d", len(after), len(before)+len(plan.created)+madePublic)
 				}
 			})
 		}
 		// Rotation does not depend on the domain beyond its name; two of them, one that is
 		// missing in the "one key file missing" history and one that never is, keep the run short.
-		for _, d := range []string{keyring.DomainUserTOTP, keyring.DomainAdminMAC} {
+		for _, d := range []string{keyring.DomainUserTOTP, keyring.DomainAdminMAC, keyring.DomainInviteSign} {
 			for _, newRoot := range []bool{false, true} {
 				t.Run(fmt.Sprintf("rotate/%s/%s/new-root=%v", h.name, d, newRoot), func(t *testing.T) {
 					dir := t.TempDir()
@@ -330,8 +346,15 @@ func rowDerive(t *testing.T, run keysRunner) {
 						t.Errorf("kek_%s did not get key %d derived from the root on disk", d, next)
 					}
 					for name, b := range before {
-						if name != "kek_"+d && after[name] != b {
+						if name != "kek_"+d && name != keyring.PublicFileName(d) && after[name] != b {
 							t.Errorf("rotating %s rewrote %s", d, name)
+						}
+					}
+					// A domain with a public half has it follow the new key at once, so the api can be recreated first.
+					if slices.Contains(keyring.PublicDomains(), d) {
+						want, err := keyring.PublicText(d, secret.NewBytes(expect.fileText(d)))
+						if err != nil || after[keyring.PublicFileName(d)] != string(want) {
+							t.Errorf("rotating %s did not bring %s up to date", d, keyring.PublicFileName(d))
 						}
 					}
 				})
@@ -399,7 +422,7 @@ func rowGenSecrets(t *testing.T) {
 				// The passwords are not what this matrix is about, and making them costs a
 				// process per secret; they are in place already and the script keeps them.
 				for _, name := range []string{"pg_superuser_password", "pg_migrator_password", "pg_tenant_password", "pg_hub_password",
-					"pg_compiler_password", "pg_worker_password", "pg_keytool_password", "pg_admin_password", "clickhouse_password", "valkey_password_api", "valkey_password_admin", "proof_key"} {
+					"pg_compiler_password", "pg_worker_password", "pg_keytool_password", "pg_domain_apply_password", "pg_admin_password", "clickhouse_migrator_password", "clickhouse_ingest_password", "clickhouse_api_password", "clickhouse_preview_password", "clickhouse_janitor_password", "valkey_password_api", "valkey_password_admin", "spool_key_prev"} {
 					if err := os.WriteFile(filepath.Join(dir, name), []byte("Zq3vNn7hQw1xKs9dZq3vNn7hQw1xKs9d\n"), 0o444); err != nil {
 						t.Fatal(err)
 					}
@@ -407,6 +430,9 @@ func rowGenSecrets(t *testing.T) {
 				before := snapshot(t, dir)
 				cmd := exec.Command(sh, filepath.ToSlash(script), filepath.ToSlash(dir))
 				cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+				// Git Bash rewrites the "/CN=..." subject of the node CA certificate into a Windows path unless told not to;
+				// the production host is Linux and never sees it.
+				cmd.Env = append(cmd.Env, "MSYS_NO_PATHCONV=1")
 				if flag {
 					cmd.Env = append(cmd.Env, "CTRLZ_NEW_KEK_ROOT=1")
 				}
@@ -457,8 +483,18 @@ func rowGenSecrets(t *testing.T) {
 						if !strings.Contains(out, "kek_root is not on this host") {
 							t.Errorf("the run skips the key check and does not say so\n%s", out)
 						}
-						if !maps.Equal(before, after) {
-							t.Errorf("a run that skipped the key check changed: %v", changedNames(before, after))
+						// The run still makes the plain secrets it finds missing (the message above says so), among
+						// them the node trust keys of P4 3.3, which are generated by openssl and owe nothing to
+						// kek_root. What it must not do is touch anything that was there, the key files above all.
+						for name, was := range before {
+							if now, ok := after[name]; !ok || now != was {
+								t.Errorf("a run that skipped the key check changed %s", name)
+							}
+						}
+						for name := range after {
+							if _, was := before[name]; !was && !slices.Contains(trustSecretNames, name) {
+								t.Errorf("a run that skipped the key check made %s, which is neither a plain secret nor a node trust file", name)
+							}
 						}
 						return
 					}
@@ -508,6 +544,12 @@ func rowGenSecrets(t *testing.T) {
 		}
 	}
 }
+
+// trustSecretNames are the files gen-secrets makes with openssl for the panel-node trust (P4 3.3), beside the
+// passwords: no key of the kek_ family, so a host without kek_root still gets them. block_root_key (p4b-proxy 10.3) is 32 bytes
+// of openssl rand and belongs here for the same reason.
+var trustSecretNames = []string{"policy_key", "policy_key_pub", "node_ca_key", "node_ca_pem", "hub_tls_key", "zone_ca_key",
+	"wildcard_intake_key", "wildcard_intake_pub", "web_intake_key", "web_intake_pub", "spool_key", "block_root_key"}
 
 func changedNames(a, b map[string]string) []string {
 	var out []string
@@ -809,9 +851,24 @@ func rowDeclareLostUser(t *testing.T) {
 				for _, s := range h.dataOf(keyring.DomainUserTOTP) {
 					before[s.slot] = r.column(p, keyring.DomainUserTOTP, s.slot)
 				}
+				// Since round 18 (admin-r18-7) the tool refuses, before it writes anything, when every seed that
+				// names the key opens (nothing is lost); it clears per seed otherwise, as before.
+				named, cleared := 0, 0
+				for _, s := range h.dataOf(keyring.DomainUserTOTP) {
+					if s.n == n {
+						named++
+					}
+					if h.declareLostClears(s, n) {
+						cleared++
+					}
+				}
+				wantCode := 0
+				if named > 0 && cleared == 0 {
+					wantCode = 1
+				}
 				code := admincli.RunDeclareLost(r.env.Ctx, []string{keyring.DomainUserTOTP, "--key-number", fmt.Sprint(n), "--yes"}, env)
-				if code != 0 {
-					t.Errorf("declare-lost for key %d: exit %d %q", n, code, r.errb.String())
+				if code != wantCode {
+					t.Errorf("declare-lost for key %d: exit %d, want %d: %q", n, code, wantCode, r.errb.String())
 				}
 				for _, s := range h.dataOf(keyring.DomainUserTOTP) {
 					after := r.column(p, keyring.DomainUserTOTP, s.slot)

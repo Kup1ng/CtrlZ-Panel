@@ -50,9 +50,9 @@ var scopeWrappers = map[string][]string{
 	"LoginSuccess":         {"login_phone_net", "login_phone", "login_marker"},
 	"LoginHitsMalformed":   {"login_net", "login_net48"},
 	"LoginRefundMalformed": {"login_net", "login_net48"},
-	"OTPVerifyHit":         {"otp_verify_net"},
-	"OTPVerifyRefund":      {"otp_verify_net"},
-	"InviteHit":            {"invite_net", "invite_net48", "invite_use"},
+	"OTPVerifyHit":         {"otp_verify_net", "otp_verify_challenge"},
+	"OTPVerifyRefund":      {"otp_verify_net", "otp_verify_challenge"},
+	"InviteHit":            {"invite_use"},
 	"AdminLoginHits":       {"admin_login", "admin_login_user", "admin_login_net", "admin_login_marker"},
 	"AdminLoginRefund":     {"admin_login", "admin_login_user", "admin_login_net", "admin_login_marker"},
 	"AdminLoginSuccess":    {"admin_login", "admin_login_user", "admin_login_marker"},
@@ -62,12 +62,13 @@ var scopeWrappers = map[string][]string{
 var genericEntryPoints = map[string]bool{
 	"Charge": true, "ChargeProof": true, "Clear": true, "Refund": true, "Counted": true,
 	// Not request paths: the console command and the wiring.
-	"Unlock": true, "WithRefund": true, "WithCeilingHook": true,
+	"Unlock": true, "WithRefund": true, "WithCeilingHook": true, "WithRefusalHook": true,
 }
 
 // alsoSpent lists a subject-keyed scope that a route spends and does not declare in Verifies. Each is a
 // charge that FOLLOWS a proof the route has checked, so a bare cookie or a stranger cannot reach it.
 var alsoSpent = map[string]string{
+	"unlockProfile/profile_lock_tenant":  "the tenant-wide budget of every lock and unlock attempt, counted before the per-profile scope that the route declares (P2 spec 7.2); no success clears it",
 	"adminLogin/admin_totp":              "after a right password, as the second factor of the login",
 	"changeAdminPassword/admin_totp":     "after the password check of the route, the second factor of a password change",
 	"reauthPasskeyFinish/reauth_session": "cleared and never charged: an assertion of the owner's authenticator ends the run of guesses at the password and the code of the session",

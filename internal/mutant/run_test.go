@@ -287,3 +287,51 @@ func TestATestThatDidNotRunSaysWhy(t *testing.T) {
 		t.Errorf("the detail does not say why: %q", got.Detail)
 	}
 }
+
+// TestABaselineThatDidNotRunSaysWhy is primitives-r17-16: a package that dies before the edit
+// (here an init that panics, standing for a container that did not start or a process cut off under
+// load) leaves its test with no result on the unchanged tree. The mutant is Invalid, as before, and
+// now the detail carries what the package printed, so the next INVALID of this kind can be told from
+// a defect.
+func TestABaselineThatDidNotRunSaysWhy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go test in a scratch module")
+	}
+	dir := fixture(t)
+	src := "package p\n\nfunc init() { panic(\"cluster did not start\") }\n\n" + strings.TrimPrefix(fxSrc, "package p\n\n")
+	if err := os.WriteFile(filepath.Join(dir, "p", "p.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := run(t, dir, mut("dies-before-the-edit", "a + b", "a - b", "TestAdd"))["dies-before-the-edit"]
+	if got.Status != mutant.Invalid || !strings.Contains(got.Detail, "before the edit") || !strings.Contains(got.Detail, "not run") {
+		t.Fatalf("got %q %q, want Invalid before the edit with a test that did not run", got.Status, got.Detail)
+	}
+	if !strings.Contains(got.Detail, "cluster did not start") {
+		t.Errorf("the detail does not say why: %q", got.Detail)
+	}
+}
+
+// TestARunTimeoutIsNamedAsOne shows that a package go test kills at its limit reads "timed out" and
+// says what to do, and not "not run" with no cause, which read as a defect of the mutant when a loaded
+// host missed the limit (q9-6).
+func TestARunTimeoutIsNamedAsOne(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go test in a scratch module")
+	}
+	dir := fixture(t)
+	slow := "package p\n\nimport (\n\t\"testing\"\n\t\"time\"\n)\n\nfunc TestSlow(t *testing.T) { time.Sleep(time.Minute) }\n\nfunc TestSlowWhenBroken(t *testing.T) {\n\tif Add(1, 2) != 3 {\n\t\ttime.Sleep(time.Minute)\n\t}\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "p", "slow_test.go"), []byte(slow), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := &mutant.Registry{Mutants: []mutant.Mutant{mut("slow", "a + b", "a - b", "TestSlow")}}
+	res, _ := mutant.Run(context.Background(), reg, mutant.Options{Root: dir, Timeout: 3 * time.Second, Jobs: 1})
+	if len(res) != 1 || res[0].Status != mutant.Invalid || !strings.Contains(res[0].Detail, "timed out") || !strings.Contains(res[0].Detail, "-timeout") {
+		t.Fatalf("a timeout of the unchanged tree is reported as %+v", res)
+	}
+	// A test that passes on the unchanged tree and runs past the limit only with the edit.
+	reg = &mutant.Registry{Mutants: []mutant.Mutant{mut("slow-with-the-edit", "a + b", "a - b", "TestSlowWhenBroken")}}
+	res, _ = mutant.Run(context.Background(), reg, mutant.Options{Root: dir, Timeout: 3 * time.Second, Jobs: 1})
+	if len(res) != 1 || res[0].Status != mutant.Invalid || !strings.Contains(res[0].Detail, "timed out after") || !strings.Contains(res[0].Detail, "with the edit") {
+		t.Fatalf("a timeout with the edit is reported as %+v", res)
+	}
+}

@@ -1,6 +1,6 @@
 // Package smssend is the worker that sends SMS (spec 9.5). The queue is the
 // database: it drains otp_challenges (the codes that auth_otp_issue stored for
-// delivery) and sms_outbox (invites and the SMS page's test send), through the
+// delivery) and sms_outbox (the SMS of security notices and the SMS page's test send), through the
 // sms.Router, and writes the outcome back.
 //
 // What makes it safe to run, restart and crash:
@@ -39,6 +39,8 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/closed"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms/classify"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -56,6 +58,18 @@ const (
 // Valid reports membership.
 func (s logSource) Valid() bool { return s == srcOTP || s == srcOutbox }
 
+// logPass names the passes of the SMS loop that keep their own panic (sms-r17-17). It is a closed type so
+// a log line can carry it.
+type logPass string
+
+const (
+	passStart logPass = "start" // the check of the gateways at start
+	passDrain logPass = "drain" // one poll: the snapshot refresh and the drain
+)
+
+// Valid reports membership.
+func (p logPass) Valid() bool { return p == passStart || p == passDrain }
+
 const (
 	// DefaultSendBudget is the longest one send may take, snapshot wait included: two provider
 	// calls of the router's call timeout (6.5 seconds each). A call is started only with CallNeed
@@ -67,7 +81,7 @@ const (
 
 	// recordBudget bounds the transaction that records an accepted send while the worker is
 	// running. It is above lock_timeout (5 s in production, 10 s on the roles) so a wait on the
-	// global counter row that every issue holds cannot take the accept with it: a record that
+	// global counter shard that every issue holds cannot take the accept with it: a record that
 	// times out leaves the code sealed, the claim lapses and the code is sent again and billed
 	// again without its price reaching the money counter (sms-r6-6).
 	recordBudget = store.RecordBudget
@@ -215,6 +229,10 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) drainLogged(ctx context.Context) {
+	// One poll keeps its own panic, so a panic outside the row goroutines (the claim, a gate, an alert)
+	// costs this poll and not the process, which the other units of the role still depend on (sms-r17-17).
+	defer safego.Keep(w.log, passDrain)
+	w.keepSnapshotFresh(ctx)
 	n, err := w.Drain(ctx)
 	if err != nil && ctx.Err() == nil {
 		w.log.Warn("sms drain failed", logattr.Enum("error_class", errClass(err)))
@@ -260,17 +278,25 @@ func (w *Worker) Drain(ctx context.Context) (int, error) {
 		var wg sync.WaitGroup
 		for _, d := range otps {
 			wg.Add(1)
-			go func() {
+			safego.Go(w.log, srcOTP, func() {
 				defer wg.Done()
-				w.otp(ctx, d, leaseEnd)
-			}()
+				var held heldAccept
+				w.row(ctx, srcOTP, func() { w.otp(ctx, d, leaseEnd, &held) }, func(rctx context.Context) {
+					out, template := held.take(sms.TemplateUnknown.String())
+					w.finishOTP(rctx, d, template, out, nil)
+				})
+			})
 		}
 		for _, o := range outs {
 			wg.Add(1)
-			go func() {
+			safego.Go(w.log, srcOutbox, func() {
 				defer wg.Done()
-				w.outbox(ctx, o, leaseEnd)
-			}()
+				var held heldAccept
+				w.row(ctx, srcOutbox, func() { w.outbox(ctx, o, leaseEnd, &held) }, func(rctx context.Context) {
+					out, _ := held.take("")
+					w.finishOutbox(rctx, o, out, nil)
+				})
+			})
 		}
 		wg.Wait()
 		total += len(otps) + len(outs)
@@ -278,8 +304,76 @@ func (w *Worker) Drain(ctx context.Context) (int, error) {
 	return total, nil
 }
 
+// row runs the work of one claimed row and keeps its panic with the row (sms-r18-1, sms-r18-5; D64
+// goroutine-panic). A panic in it is a reply the parser did not expect or a sealed payload of a shape
+// nobody wrote, and it must not end the process under the other rows that a provider has accepted and
+// that are not yet recorded.
+//
+// What happens to the row. safego.Run returns after the work has unwound, so a record transaction
+// that was open has rolled back (Store.run rolls back on a panic) and nothing of the row is held.
+// The row is then ended as a failed attempt that sent nothing, the same one the worker records when
+// the gateways never loaded: an outbox message is held back by its backoff and an OTP row is
+// counted by its claim and ended and refunded on its last one. Without it the row stayed claimed
+// until the lease lapsed and an outbox message was sent again every 20 seconds, up to its
+// OutboxMaxAttempts, to a phone that may already hold the first. The attempt names no gateway: a
+// panic is this code's fault, and a breaker step for a gateway that answered would be a verdict nobody
+// gave. It is a record of no send, and the record is Won-gated like every ending: a row the panicked
+// work had already ended (a panic after the commit, in the log lines) is not ended or revived a
+// second time, and a message the provider had accepted before the panic is sent again after the
+// backoff, which is the documented duplicate (18.3) and no longer a loop.
+//
+// The exception is a panic after a gateway accepted the message: the accepted outcome is carried out
+// of the unit (heldAccept) and recorded as it was, the price included and no refund (sms-r19-2).
+//
+// A panic of the record itself is kept the same way and the row is left to its claim, as a crash
+// would leave it.
+func (w *Worker) row(ctx context.Context, src logSource, work func(), unsent func(context.Context)) {
+	if !safego.Run(w.log, src, work) {
+		return
+	}
+	rctx, cancel := detached(ctx, w.log)
+	defer cancel()
+	safego.Run(w.log, src, func() { unsent(rctx) })
+}
+
+// heldAccept carries the outcome of an accepted send out of the unit that panicked (sms-r19-2,
+// sms-r19-4). row() cannot see what the work obtained, so a panic after a gateway took the message
+// and before the record committed used to be ended as a send that never happened: an OTP on its last
+// claim was cleared and refunded to the global count and its price never added, and an outbox
+// message was sent and billed again after every backoff. The work sets it the moment it holds an
+// accepted outcome, before the hook and the record, and finishOTP and finishOutbox clear it as soon
+// as the record returns (committed, or failed and logged): a panic after that has nothing left to
+// record, and the Won-gated empty record of row() stays a no-op as before. One row, one goroutine,
+// the work and then the record after it: no lock.
+type heldAccept struct {
+	out      sms.Outcome
+	template string
+	has      bool
+}
+
+func (h *heldAccept) set(out sms.Outcome, template string) {
+	if h != nil {
+		h.out, h.template, h.has = out, template, true
+	}
+}
+
+func (h *heldAccept) clear() {
+	if h != nil {
+		*h = heldAccept{}
+	}
+}
+
+// take returns what the panicked work had accepted, or the empty outcome of a send that never
+// happened, with the template the record names.
+func (h *heldAccept) take(unknownTemplate string) (sms.Outcome, string) {
+	if h == nil || !h.has {
+		return sms.Outcome{}, unknownTemplate
+	}
+	return h.out, h.template
+}
+
 // claim takes up to Concurrency rows in one transaction, leaving at least one
-// slot for the outbox so invites are not starved by a stream of codes. ended
+// slot for the outbox so notices are not starved by a stream of codes. ended
 // counts the rows the transaction itself finished.
 //
 // Three things happen here and not later, because each must commit together
@@ -389,8 +483,8 @@ func (w *Worker) gate(g store.GlobalTx, it store.OutboxItem) (store.Won, error) 
 // OTP
 
 // otp sends one code.
-func (w *Worker) otp(ctx context.Context, d store.OTPDelivery, leaseEnd time.Time) {
-	del, err := sms.OpenOTP(w.keys, d.Phone, d.Purpose, d.DeliveryCT)
+func (w *Worker) otp(ctx context.Context, d store.OTPDelivery, leaseEnd time.Time, held *heldAccept) {
+	del, err := sms.OpenOTP(w.keys, d.Phone, d.Purpose, d.CodeHash, d.DeliveryCT)
 	if err != nil {
 		// A key that no longer opens the row, or a payload of the wrong shape. No
 		// gateway can do anything about it, so the row ends here and gives its
@@ -401,6 +495,7 @@ func (w *Worker) otp(ctx context.Context, d store.OTPDelivery, leaseEnd time.Tim
 	}
 	out, spent, err := w.send(ctx, leaseEnd, sms.Request{To: d.Phone, Template: del.Template, Locale: del.Locale, Value: del.Code})
 	if _, ok := out.Accepted(); ok {
+		held.set(out, del.Template) // before anything that can panic: row() records it if one does (sms-r19-2)
 		// A gateway accepted the code, so it is recorded whatever ctx says, now or a
 		// millisecond from now: the provider has billed it, and a record lost to a
 		// shutdown that arrives after any check of ctx makes the next worker send the
@@ -409,9 +504,9 @@ func (w *Worker) otp(ctx context.Context, d store.OTPDelivery, leaseEnd time.Tim
 		if w.beforeRecord != nil {
 			w.beforeRecord()
 		}
-		rctx, cancel := detached(ctx)
+		rctx, cancel := detached(ctx, w.log)
 		defer cancel()
-		w.finishOTP(rctx, d, del.Template, out)
+		w.finishOTP(rctx, d, del.Template, out, held)
 		return
 	}
 	switch {
@@ -435,7 +530,7 @@ func (w *Worker) otp(ctx context.Context, d store.OTPDelivery, leaseEnd time.Tim
 		// that sent nothing: counted by the claim, retried until the third.
 		out = sms.Outcome{}
 	}
-	w.finishOTP(ctx, d, del.Template, out)
+	w.finishOTP(ctx, d, del.Template, out, nil)
 }
 
 // finishOTP records the attempts and, when the row is finished, clears the code.
@@ -445,7 +540,7 @@ func (w *Worker) otp(ctx context.Context, d store.OTPDelivery, leaseEnd time.Tim
 // every gateway asked), or on the third attempt (9.5).
 // An unfinished row is simply left: its claim lapses in 20 seconds and the next
 // pass tries again.
-func (w *Worker) finishOTP(ctx context.Context, d store.OTPDelivery, template string, out sms.Outcome) {
+func (w *Worker) finishOTP(ctx context.Context, d store.OTPDelivery, template string, out sms.Outcome, held *heldAccept) {
 	accepted, ok := out.Accepted()
 	refused := classify.NumberRefused(out)
 	terminal := ok || refused || d.Attempts >= w.maxTry
@@ -482,6 +577,7 @@ func (w *Worker) finishOTP(ctx context.Context, d store.OTPDelivery, template st
 		}
 		return nil
 	})
+	held.clear() // the record returned: a panic after this point has nothing left to record
 	w.afterRecord(ctx, srcOTP, d.ID, out, err)
 }
 
@@ -547,27 +643,41 @@ func (w *Worker) endOTPUnsent(ctx context.Context, d store.OTPDelivery, reason s
 // ---------------------------------------------------------------------------
 // Outbox
 
-// outbox sends one queued message (an invite, or a test).
-func (w *Worker) outbox(ctx context.Context, it store.OutboxItem, leaseEnd time.Time) {
+// outbox sends one queued message (the SMS of a security notice, or a test).
+func (w *Worker) outbox(ctx context.Context, it store.OutboxItem, leaseEnd time.Time, held *heldAccept) {
 	// The daily count and the money cap were applied by the gate in the claim (claim): a
 	// retry is the same message, and counting it again would let an hour of outage use
 	// up the day's allowance, while its money cap is compared again on every claim,
 	// since the day's spending moves. Nothing is checked here: a message that reaches
 	// this point holds the gate's leave.
-	value, err := sms.OpenOutbox(w.keys, it.ID, it.Phone, it.ParamsCT)
-	if err != nil {
-		w.log.Error("sms outbox params unreadable", logattr.ID("outbox", it.ID))
+	var value secret.String
+	switch {
+	case it.Kind == "notice" && len(it.ParamsCT) == 0:
+		// A notice has no value: its template takes none, and the table refuses one (sms_outbox_notice_bare), so
+		// there is nothing to open and no key is needed to send it.
+	case it.Kind == "notice":
+		// A value on a notice cannot be written by the application; if a row has one, something else wrote it.
+		w.log.Error("sms outbox notice carries a value", logattr.ID("outbox", it.ID))
 		w.endOutbox(ctx, it, sms.CodeUnreadable)
 		return
+	default:
+		v, err := sms.OpenOutbox(w.keys, it.ID, it.Phone, it.ParamsCT)
+		if err != nil {
+			w.log.Error("sms outbox params unreadable", logattr.ID("outbox", it.ID))
+			w.endOutbox(ctx, it, sms.CodeUnreadable)
+			return
+		}
+		value = v
 	}
 	out, spent, err := w.send(ctx, leaseEnd, sms.Request{To: it.Phone, Template: it.TemplateKey, Locale: it.Locale, Value: value, Gateway: it.GatewayID})
 	if _, ok := out.Accepted(); ok { // see otp()
+		held.set(out, "")
 		if w.beforeRecord != nil {
 			w.beforeRecord()
 		}
-		rctx, cancel := detached(ctx)
+		rctx, cancel := detached(ctx, w.log)
 		defer cancel()
-		w.finishOutbox(rctx, it, out)
+		w.finishOutbox(rctx, it, out, held)
 		return
 	}
 	switch {
@@ -583,7 +693,7 @@ func (w *Worker) outbox(ctx context.Context, it store.OutboxItem, leaseEnd time.
 	case err != nil:
 		out = sms.Outcome{}
 	}
-	w.finishOutbox(ctx, it, out)
+	w.finishOutbox(ctx, it, out, nil)
 }
 
 // send runs one send inside the worker's budget. The budget covers everything the router
@@ -621,10 +731,10 @@ func (w *Worker) send(ctx context.Context, leaseEnd time.Time, req sms.Request) 
 	return out, false, err
 }
 
-func (w *Worker) finishOutbox(ctx context.Context, it store.OutboxItem, out sms.Outcome) {
+func (w *Worker) finishOutbox(ctx context.Context, it store.OutboxItem, out sms.Outcome, held *heldAccept) {
 	accepted, ok := out.Accepted()
 	// A test send answers once: the operator is waiting for it, and a retry for
-	// an hour would only hide the result. An invite is retried until the sweep
+	// an hour would only hide the result. A notice is retried until the sweep
 	// ends it at the hour (9.5).
 	pinned := it.GatewayID != uuid.Nil
 	terminal := ok || classify.NumberRefused(out) || pinned
@@ -635,12 +745,15 @@ func (w *Worker) finishOutbox(ctx context.Context, it store.OutboxItem, out sms.
 		// not.
 		switch {
 		case ok || terminal:
-			state := "sent"
-			var lastError closed.Text // nil for a sent message
-			if !ok {
-				state, lastError = "failed", out.Last().Status()
+			// The status goes straight into the store call, the one sink of a status the lint allows
+			// (smsClassSinks): held in a variable of an interface type it could be read as text.
+			var ending store.Won
+			var err error
+			if ok {
+				ending, err = g.OutboxFinish(it.ID, "sent", nil)
+			} else {
+				ending, err = g.OutboxFinish(it.ID, "failed", out.Last().Status())
 			}
-			ending, err := g.OutboxFinish(it.ID, state, lastError)
 			if err != nil {
 				return err
 			}
@@ -665,6 +778,7 @@ func (w *Worker) finishOutbox(ctx context.Context, it store.OutboxItem, out sms.
 		}
 		return w.recordLog(g, srcOutbox, it.ID, it.TemplateKey, out)
 	})
+	held.clear()
 	w.afterRecord(ctx, srcOutbox, it.ID, out, err)
 }
 
@@ -820,8 +934,8 @@ func (w *Worker) afterRecord(ctx context.Context, source logSource, id uuid.UUID
 	}
 	// A pinned send ignores the breaker, so even an accepted one can have closed
 	// the breaker of a gateway whose snapshot still says "open" (GatewayOK). Routed
-	// traffic would keep skipping it until the next reload, while sms_available
-	// already reads true (sms-r4-1).
+	// traffic would keep skipping it until the next reload (sms-r4-1). The public
+	// sms_available does not follow the breaker (sms-r18-2), so this is about routing only.
 	if out.Pinned {
 		w.router.Invalidate()
 	}
@@ -862,7 +976,7 @@ func (w *Worker) refundOTP(g store.GlobalTx, d store.OTPDelivery) error {
 // something shorter than the lock_timeout of the database, which is what made a busy counter
 // row turn an accepted send into a second send (sms-r6-6). A stop that arrives during the record
 // shortens it too (sms-r7-9).
-func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+func detached(ctx context.Context, log *slog.Logger) (context.Context, context.CancelFunc) {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
 	// The stop can arrive while the record is already waiting, and a budget chosen once at the
 	// start would hold the process for the whole of recordBudget: the container is killed after
@@ -874,11 +988,11 @@ func detached(ctx context.Context) (context.Context, context.CancelFunc) {
 		timer *time.Timer
 		done  bool
 	)
-	stop := context.AfterFunc(ctx, func() {
+	stop := safego.OnDone(ctx, log, passDrain, func() {
 		mu.Lock()
 		defer mu.Unlock()
 		if !done {
-			timer = time.AfterFunc(shutdownRecordBudget, cancel)
+			timer = safego.After(log, passDrain, shutdownRecordBudget, cancel)
 		}
 	})
 	return rctx, func() {
@@ -899,6 +1013,7 @@ func detached(ctx context.Context) (context.Context, context.CancelFunc) {
 // a failed attempt raises, so the two never double. A snapshot that cannot be
 // loaded is not an error here: the first send tries again.
 func (w *Worker) checkGateways(ctx context.Context) {
+	defer safego.Keep(w.log, passStart)
 	gws, err := w.router.Gateways(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -949,4 +1064,31 @@ func (w *Worker) checkGateways(ctx context.Context) {
 			w.log.Warn("sms alert failed", logattr.Enum("error_class", errClass(err)))
 		}
 	}
+}
+
+// snapshotPollWait is the longest one pass of the poll waits for the snapshot. A COLD router (the
+// first load, or the first after a failed one) makes its caller wait for the whole load, which
+// may take the loader's LoadTimeout (10 s) when the database hangs, and the drain behind it would
+// start that late (sms-r16-25). The load keeps running in the loader and the next pass joins it,
+// so a short wait here costs nothing but the wait.
+const snapshotPollWait = time.Second
+
+// keepSnapshotFresh asks the router for its snapshot on every pass of the poll, so the snapshot, and
+// the judgement of each routed gateway that Source.Load writes into the row, reload on their own
+// 30 second period whether or not a row waits (sms-r16-8). The router loads lazily: before this the
+// only callers were a send and the start of the worker, so the unusable judgement was written only
+// after a real OTP row made the worker load, and a login page that reads sms_available told a
+// phone with an account (whose request leaves a real row) from one without (a decoy, which never
+// reaches a worker) for as long as the credentials stayed unreadable. It adds no goroutine or timer:
+// it is the existing poll, and the call is a read of the cache except once per period, when the
+// router's own bounded wait applies (cachex StaleWait, then the previous snapshot).
+//
+// It says nothing about a failure: the router returns only its caller's own context error or
+// ErrNoSnapshot (a cold router), and a failed reload with a snapshot in hand is not an error at
+// all, so a line here could never be written (sms-r16-25). The failed reload is said by the
+// loader itself, through sms.WithLog, as fixed words at most once a minute.
+func (w *Worker) keepSnapshotFresh(ctx context.Context) {
+	wait, cancel := context.WithTimeout(ctx, snapshotPollWait)
+	defer cancel()
+	_, _ = w.router.Gateways(wait)
 }

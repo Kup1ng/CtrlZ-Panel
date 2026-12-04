@@ -299,3 +299,55 @@ func UpdateManifest(dir, manifest string, bump []string, initialise bool) (added
 	}
 	return added, bumped, nil
 }
+
+// VerifyAppendOnly compares the manifest with the one of an EARLIER version of the repository (the last
+// snapshot that was published) and fails for a line that was there and is changed or gone, and for a
+// "# newest:" floor that moved back (db-r16-9, db-r16-18). Rule applied-migrations-are-frozen stops the
+// routine command from re-listing an edited migration, but the manifest is a text file in the same
+// commit: editing a hash by hand, deleting the manifest and the line of the newest migration, or lowering
+// the newest line together with the lines leaves every check of one tree green, and the edit reaches fresh
+// databases only while the deployed ones keep the old grant or function body (it fails open, in the
+// security direction). The earlier manifest is the one fact the edit cannot also rewrite, so this is
+// the check that makes it visible without a reviewer reading a diff: a line that was published is never
+// changed or removed, and a line may be added. allow names the files whose change was decided on purpose
+// (the owner's decision, passed by hand on the command line, never by the publisher).
+//
+// It judges two manifests; where the earlier one comes from is the caller's: scripts/publish.mjs hands it
+// the applied.sum of the snapshot it is about to replace.
+func VerifyAppendOnly(current, earlier string, allow []string) error {
+	now, newestNow, err := readManifest(current)
+	if err != nil {
+		return err
+	}
+	was, newestWas, err := readManifest(earlier)
+	if err != nil {
+		return err
+	}
+	allowed := map[string]bool{}
+	for _, a := range allow {
+		allowed[strings.TrimSpace(a)] = true
+	}
+	var problems []string
+	names := make([]string, 0, len(was))
+	for name := range was {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		h, ok := now[name]
+		switch {
+		case allowed[name]:
+		case !ok:
+			problems = append(problems, fmt.Sprintf("%s was listed in the earlier manifest and its line is gone", name))
+		case h != was[name]:
+			problems = append(problems, fmt.Sprintf("%s was listed with another hash in the earlier manifest: a migration that was published is never edited", name))
+		}
+	}
+	if newestWas != "" && newestNow < newestWas {
+		problems = append(problems, fmt.Sprintf("the newest line moved back from %s to %s", newestWas, newestNow))
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("migrategen: the manifest is not an extension of the earlier one: %s", strings.Join(problems, "; "))
+	}
+	return nil
+}

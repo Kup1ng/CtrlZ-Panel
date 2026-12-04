@@ -2,10 +2,7 @@ package api
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,10 +29,10 @@ func TestJunkRegistersCannotSpendTheCodeCheckOfALiveInvitee(t *testing.T) {
 	c := f.client()
 	phone := "+989125553002"
 	code := f.plantInvite(phone, time.Hour, false)
-	const bad = "AAAAA-AAAAA-AAAAA-AAAAA"
+	bad := f.forgedInvite()
 
 	for i := 0; i < 40; i++ {
-		r := c.post("/auth/register", map[string]any{"invite_token": bad, "challenge_id": uuid.NewString(), "code": "000000"})
+		r := c.post("/auth/register", map[string]any{"invite_token": bad, "challenge_id": junkValue(t), "code": "000000"})
 		if r.Code != 404 && r.Code != 429 {
 			t.Fatalf("junk register %d: %d %s", i, r.Code, r.Body)
 		}
@@ -68,6 +65,15 @@ func TestACopyOfTheCookieCannotSpendTheOwnersFrontDoor(t *testing.T) {
 		// cookie can do with this route; it has no long ceiling, so it spends no more than its window.
 		"reauth_passkey_session": func(thief *client) {
 			thief.postT("/auth/reauth/passkey/finish", "junk-ticket", []byte("{}"))
+		},
+		// The lock password of a profile: a copy of the cookie with a live reauth can spend the tenant-wide lock budget and the unlock
+		// budget of a profile id, which no front door of the owner shares (profile ids are the tenant's own, and the scopes are
+		// stored under names of their own). The attempt is counted before the profile is looked up.
+		"profile_lock_tenant": func(thief *client) {
+			thief.post("/profiles/"+uuid.NewString()+"/lock", map[string]any{"password": "thief-password"})
+		},
+		"profile_unlock": func(thief *client) {
+			thief.post("/profiles/"+uuid.NewString()+"/unlock", map[string]any{"password": "thief-password"})
 		},
 		"totp_session": func(thief *client) {
 			// The code is counted before the route looks at the state, so a user who already has the
@@ -142,7 +148,7 @@ func TestASessionThatCannotChangeThePasswordIsRefusedBeforeTheHeavyWork(t *testi
 
 	runs, scored := f.hasher.Runs(), strong.Scorings()
 	for i := 0; i < 3; i++ {
-		bySMS.post("/account/password", map[string]any{"new_password": newPw, "totp_code": "000000"}).want(403, "reauth_required")
+		bySMS.post("/account/password", map[string]any{"new_password": newPw, "totp_code": "000000"}).want(403, "step_up_required")
 	}
 	if got := f.hasher.Runs() - runs; got != 0 {
 		t.Errorf("a session opened by an SMS code cost %d Argon2 runs before it was refused", got)
@@ -162,88 +168,57 @@ func TestASessionThatCannotChangeThePasswordIsRefusedBeforeTheHeavyWork(t *testi
 // proved queue full and every request without a proof, the login of another phone from a new browser
 // among them, was refused with 503 at once. The lane now takes one hash per account at a time, so the
 // flood holds one slot of the two and a stranger is served by the other.
+//
+// Round 16 (tenant-r16-4): this was a flood with sleeps, and on a host that could not build the pressure
+// it failed with "must have done both", so it was a flake and not a guard. It now holds the account's one
+// slot BY CONSTRUCTION, as a running reauth of the account would (Gate.Acquire under ProvedAs), and asks
+// the two things the rule promises with no timing in them: every further session of the account is turned
+// away at once (the bound; with a plain Proved in the resolver the second slot is free and they are served,
+// which is mutant budget-keying-tenant-session-lane-is-not-bounded-per-account), and a stranger from a new browser is served
+// by the slot the account does not hold.
 func TestOneAccountWithManySessionsCannotStarveStrangers(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A, B := f.env.A, f.env.B
-	heavy, err := password.NewHasher(password.Params{MemoryKiB: 32 * 1024, Time: 3, Threads: 1}, password.NewGate(2, 800*time.Millisecond))
+	h, err := password.NewHasher(password.Params{MemoryKiB: 64, Time: 1, Threads: 1}, password.NewGate(2, 30*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.hasher, f.deps.Hasher = heavy, heavy
+	f.hasher, f.deps.Hasher = h, h
 	f.setLimiter(f.deps.Limiter)
 	f.setPassword(A.Tenant, A.User, pwA)
 	f.setPassword(B.Tenant, B.User, pwB)
 	f.clearThrottle()
 
-	const sessions = 80
+	const sessions = 12
 	flooders := make([]*client, sessions)
 	for i := range flooders {
 		flooders[i] = f.makeSession(A.Tenant, A.User)
 	}
-	var wg sync.WaitGroup
-	var hashed, turnedAway, live atomic.Int64
-	live.Store(int64(len(flooders)))
-	for _, c := range flooders {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer live.Add(-1)
-			for i := 0; i < 10; i++ { // the sensitive class allows ten a minute to a session
-				switch c.reauthPassword(pwA).Code {
-				case http.StatusNoContent:
-					hashed.Add(1)
-				case http.StatusServiceUnavailable:
-					turnedAway.Add(1)
-				}
-			}
-		}()
-	}
-	time.Sleep(100 * time.Millisecond) // the flood is running and the lane is busy
+	strangers := []*client{f.client(), f.client(), f.client()}
 
-	// Strangers come ONE AT A TIME, each with a few tries. The earlier form sent six at once and asked that a
-	// whole burst be served, and it failed on a loaded machine (rounds 8 and 13: a flake is a finding): the
-	// unproved queue holds one waiter per slot and turns the rest away at once (spec 14.1), so of six
-	// simultaneous strangers behind a flood that holds one slot, 503 for the rest is the design and not a
-	// starved lane, and how many are served depends on how the arrivals bunch up, which is the machine's
-	// load. What the lane promises a stranger is that a request which queues gets a grant (the floor of
-	// plainEvery) within a few hashes, and that a 503 is an answer to retry (Retry-After), not a verdict.
-	// So each stranger is allowed tries, and one that is never served in all of them is starved. This is not
-	// what kills the mutant of this finding either (mutants.yaml: its killers hold the account slot and need
-	// no timing); it is the end-to-end check that the flood does not lock a stranger out.
-	const strangers, tries = 6, 8
-	var served, servedUnderFlood int
-	var refusals []string
-	for i := 0; i < strangers; i++ {
-		floodLive := live.Load() > 0
-		done := false
-		for try := 0; try < tries && !done; try++ {
-			// A new browser: no marker, no session. A stranger to the gate.
-			r := f.client().loginPassword(B.Phone, pwB, false)
-			if r.Code == http.StatusOK {
-				done = true
-				continue
-			}
-			refusals = append(refusals, fmt.Sprintf("%d %s", r.Code, r.Body))
-			time.Sleep(100 * time.Millisecond)
+	slot, err := h.Gate().Acquire(password.ProvedAs(context.Background(), A.User.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if slot != nil {
+			slot()
 		}
-		if done {
-			served++
-			if floodLive {
-				servedUnderFlood++
-			}
+	}()
+	for i, c := range flooders {
+		if r := c.reauthPassword(pwA); r.Code != http.StatusServiceUnavailable || r.code() != "server_busy" {
+			t.Fatalf("session %d of the account that holds a hash: %d %s, want 503 server_busy at once", i, r.Code, r.Body)
 		}
 	}
-	if served != strangers {
-		t.Errorf("a login of another phone, with one account flooding reauths: %d of %d served in %d tries each, the refusals were %v", served, strangers, tries, refusals)
+	for i, c := range strangers {
+		if r := c.loginPassword(B.Phone, pwB, false); r.Code != http.StatusOK {
+			t.Errorf("stranger %d, with one account holding one slot of two: %d %s", i, r.Code, r.Body)
+		}
 	}
-	if servedUnderFlood == 0 {
-		t.Errorf("the flood was over before the first stranger was tried, so the test proved nothing")
-	}
-	wg.Wait()
-	if hashed.Load() == 0 || turnedAway.Load() == 0 {
-		t.Fatalf("the flood hashed %d times and was turned away %d times; it must have done both or the test proves nothing", hashed.Load(), turnedAway.Load())
-	}
-	t.Logf("flood: %d reauths hashed, %d turned away; %d strangers served, %d of them tried while the flood ran", hashed.Load(), turnedAway.Load(), served, servedUnderFlood)
+	slot()
+	slot = nil
+	// The account is not shut out afterwards: the mark went with the slot.
+	flooders[0].reauthPassword(pwA).want(204, "")
 }
 
 // TestReauthTreatsAStoredHashItCannotReadAsAWrongPassword is primitives-r7-2. Hasher.Verify answers

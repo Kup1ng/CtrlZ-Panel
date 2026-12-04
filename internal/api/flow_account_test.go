@@ -93,17 +93,30 @@ func TestPhoneChange(t *testing.T) {
 
 	t.Run("a number that belongs to someone else", func(t *testing.T) {
 		b, oldCode, newCode := owner.startChange(B.Phone)
-		// The request is accepted like any other; the code for the taken number is
-		// a decoy that was never sent anywhere. Without it the confirm is a plain
-		// wrong code. Only someone who held that SIM and the code would meet
-		// phone_unavailable (5.6): the test plays that person by reading the code.
+		// The request is accepted like any other; the code for the taken number is a decoy that was never sent
+		// anywhere, and since question 15 it carries no tenant (a decoy is written with none), so even the code the
+		// test reads out of it cannot complete the change: the answer is the same wrong-code error as for any
+		// other code, where it used to be phone_unavailable for a person who held that SIM and the code.
 		confirm(owner, b.RequestID, oldCode, "000000").want(401, "otp_invalid")
-		confirm(owner, b.RequestID, oldCode, newCode).want(409, "phone_unavailable")
+		confirm(owner, b.RequestID, oldCode, newCode).want(401, "otp_invalid")
 		if f.count(`SELECT count(*) FROM ctrlz.users WHERE id = $1 AND phone_e164 = $2`, A.User, newPhone) != 1 {
 			t.Fatal("the number changed")
 		}
 		if f.count(`SELECT count(*) FROM ctrlz.users WHERE phone_e164 = $1`, B.Phone) != 1 {
 			t.Fatal("B lost its number")
+		}
+	})
+
+	t.Run("a number that someone takes after its code was sent", func(t *testing.T) {
+		const late = "+989128880006"
+		b, oldCode, newCode := owner.startChange(late)
+		// The code is real (nobody had the number when it was issued) and carries the tenant, so the confirm gets as
+		// far as the database, which finds the number taken by now: the one case of phone_unavailable (5.6).
+		f.env.Exec(t, `UPDATE ctrlz.users SET phone_e164 = $1 WHERE id = $2`, late, B.User)
+		defer f.env.Exec(t, `UPDATE ctrlz.users SET phone_e164 = $1 WHERE id = $2`, B.Phone, B.User)
+		confirm(owner, b.RequestID, oldCode, newCode).want(409, "phone_unavailable")
+		if f.count(`SELECT count(*) FROM ctrlz.users WHERE id = $1 AND phone_e164 = $2`, A.User, newPhone) != 1 {
+			t.Fatal("the number changed")
 		}
 	})
 
@@ -184,6 +197,14 @@ func TestAccountSettings(t *testing.T) {
 		if raw.User.Locale != "en" || raw.User.Theme != "dark" || raw.User.Hints["enabled"] != false || raw.User.State["step"] != float64(2) {
 			t.Fatalf("user = %+v", raw.User)
 		}
+		// T-308: all three themes are saved and read back, and each one replaces the last. The order ends on dark,
+		// which the check on B below expects of A.
+		for _, theme := range []string{"light", "system", "dark"} {
+			a.do("PATCH", "/account/preferences", map[string]any{"theme": theme}).want(200, "")
+			if m := a.me(); m.User.Theme != theme {
+				t.Fatalf("theme %q was saved as %q", theme, m.User.Theme)
+			}
+		}
 		a.do("PATCH", "/account/preferences", map[string]any{"locale": "de"}).want(400, "bad_request") // an enum of the schema, refused before the handler (rule boundary-input)
 		a.do("PATCH", "/account/preferences", map[string]any{"theme": "neon"}).want(400, "bad_request")
 		a.do("PATCH", "/account/preferences", map[string]any{}).want(200, "")
@@ -208,6 +229,46 @@ func TestAccountSettings(t *testing.T) {
 		f.env.Scan(t, `SELECT home_countries::text[] FROM ctrlz.tenants WHERE id = $1`, []any{B.Tenant}, &home)
 		if len(home) != 0 {
 			t.Fatalf("B's home countries = %v", home)
+		}
+	})
+
+	// P5 7.5: the automatic cleanup is off by default, takes only 30, 60, 90, 180 or 365 days (or null for off) and is a setting of the
+	// account that signs the request: B's row stays as it was, and the change leaves one audit row with closed numbers.
+	t.Run("cleanup", func(t *testing.T) {
+		if m := a.me(); m.Tenant.Cleanup.ClientDays != nil || m.Tenant.Cleanup.IpDays != nil {
+			t.Fatalf("the default is not off: %+v", m.Tenant.Cleanup)
+		}
+		var out struct {
+			ClientDays *int `json:"client_days"`
+			IPDays     *int `json:"ip_days"`
+		}
+		a.do("PUT", "/account/cleanup", map[string]any{"client_days": 90, "ip_days": nil}).want(200, "").json(&out)
+		if out.ClientDays == nil || *out.ClientDays != 90 || out.IPDays != nil {
+			t.Fatalf("answer = %+v", out)
+		}
+		if m := a.me(); m.Tenant.Cleanup.ClientDays == nil || *m.Tenant.Cleanup.ClientDays != 90 || m.Tenant.Cleanup.IpDays != nil {
+			t.Fatalf("me = %+v", m.Tenant.Cleanup)
+		}
+		a.do("PUT", "/account/cleanup", map[string]any{"client_days": 45, "ip_days": 30}).want(422, "validation_failed")
+		// A number outside 30 to 365 is refused by the schema before the handler sees it: 400, not 422 (spec 7.5).
+		a.do("PUT", "/account/cleanup", map[string]any{"client_days": 20, "ip_days": nil}).want(400, "bad_request")
+		a.do("PUT", "/account/cleanup", map[string]any{"client_days": 30}).want(400, "bad_request") // both members are required
+		a.do("PUT", "/account/cleanup", map[string]any{"client_days": 30, "ip_days": 365, "extra": 1}).want(400, "bad_request")
+		if m := a.me(); *m.Tenant.Cleanup.ClientDays != 90 {
+			t.Fatalf("a refused request changed the setting: %+v", m.Tenant.Cleanup)
+		}
+		var bDays, bRows int
+		f.env.Scan(t, `SELECT count(*) FROM ctrlz.tenants WHERE id = $1 AND client_cleanup_days IS NULL AND ip_cleanup_days IS NULL`, []any{B.Tenant}, &bDays)
+		if bDays != 1 {
+			t.Fatal("B's setting moved")
+		}
+		f.env.Scan(t, `SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = 'cleanup.settings' AND params = '{"client_days":90,"ip_days":0}'::jsonb`, []any{A.Tenant}, &bRows)
+		if bRows != 1 {
+			t.Fatalf("%d audit rows for the change, want 1", bRows)
+		}
+		f.env.Scan(t, `SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = 'cleanup.settings'`, []any{B.Tenant}, &bRows)
+		if bRows != 0 {
+			t.Fatal("B has an audit row of A's change")
 		}
 	})
 

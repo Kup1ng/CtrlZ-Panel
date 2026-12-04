@@ -22,7 +22,7 @@ The README of the icon package says the icons and the source code are MIT and ma
 
 1. **Keep the notice.** Add the Hugeicons MIT notice to whatever third-party notices file or page the product ships (P8 release work). Until that file exists, this note is the reminder. The text is in `node_modules/@hugeicons/core-free-icons/LICENSE.md` and is unchanged between the two packages.
 2. **Free set only.** `@hugeicons-pro/*` needs a paid, per-seat licence that forbids redistributing the source files. `pnpm-lock.yaml` has no `hugeicons-pro` entry (0 matches on 2026-11-07), and none may be added without the owner's decision.
-3. **Allowlist.** `packages/icons/src/hugeicons.ts` is the only file that imports the icon package, so the set of icons we ship is the 41 lines in that file.
+3. **Allowlist.** `packages/icons/src/hugeicons.ts` is the only file that imports the icon package, so the set of icons we ship is the 49 lines in that file (41 of P1 and eight added with the P2 and P3 screens: lock, unlock, upload, calendar, globe, link, qr and move).
 
 ## Not checked
 

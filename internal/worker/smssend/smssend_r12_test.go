@@ -90,7 +90,7 @@ func TestAHoldForReplacedCredentialsIsIgnoredAndAStaleReleaseLiftsNothing(t *tes
 	g3 := gatewayOf(t, ctx, r.src, r.priID)
 	hold(g3.Revision)
 	g := gatewayOf(t, ctx, r.src, r.priID)
-	if g.Held == nil || g.Held.Class != sms.Auth || g.Held.Code != sms.StatusCode("10") || g.Held.Provider != sms.ProviderSMSIR {
+	if g.Held == nil || g.Held.Class() != sms.Auth || g.Held.Code != sms.StatusCode("10") || g.Held.Provider != sms.ProviderSMSIR {
 		t.Fatalf("the current credentials were not held with their refusal: %+v", g.Held)
 	}
 

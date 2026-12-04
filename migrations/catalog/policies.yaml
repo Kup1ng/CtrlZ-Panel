@@ -10,6 +10,19 @@ named:
   - {table: tenants, name: compiler_list, cmd: SELECT, role: ctrlz_compiler, qual: "true", with_check: null}
   - {table: tenants, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: tenants, name: keytool_list, cmd: SELECT, role: ctrlz_keytool, qual: "true", with_check: null}
+  # P5 (migration 0108, spec 3.3). The hub reads the retention of every tenant and the floors of every tenant to judge a row it takes (5.4). The worker
+  # sets purge_seq on a tenant that is deleting, and the one DELETE on tenants in the system (worker_purge_tenant, owned by ctrlz_auth) is under
+  # auth_purge. The janitor works on the open purges of every tenant. The hub dispatches every tenant's domain test, and the worker removes a test ten
+  # minutes after it was asked and no earlier.
+  - {table: tenants, name: hub_ingest, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
+  - {table: tenants, name: worker_purge_seq, cmd: UPDATE, role: ctrlz_worker, qual: "(status = 'deleting'::text)", with_check: "(status = 'deleting'::text)"}
+  - {table: tenants, name: worker_purge_seq_bound, cmd: UPDATE, role: ctrlz_worker, restrictive: true, qual: "(status = 'deleting'::text)", with_check: "(status = 'deleting'::text)"}
+  - {table: tenants, name: auth_purge, cmd: DELETE, role: ctrlz_auth, qual: "(status = 'deleting'::text)", with_check: null}
+  - {table: analytics_read_floors, name: hub_ingest, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
+  - {table: analytics_purges, name: worker_purges, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
+  - {table: domain_tests, name: hub_domain_tests_read, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
+  - {table: domain_tests, name: hub_domain_tests_answer, cmd: UPDATE, role: ctrlz_hub, qual: "true", with_check: "true"}
+  - {table: domain_tests, name: worker_expired, cmd: DELETE, role: ctrlz_worker, restrictive: true, qual: "(created_at < (now() - '00:10:00'::interval))", with_check: null}
   - {table: tenant_entitlements, name: auth_create, cmd: INSERT, role: ctrlz_auth, qual: null, with_check: "true"}
   - {table: tenant_entitlements, name: auth_limits, cmd: SELECT, role: ctrlz_auth, qual: "(tenant_id = ctrlz.current_tenant_id())", with_check: null}
   - {table: users, name: auth_lookup, cmd: SELECT, role: ctrlz_auth, qual: "true", with_check: null}
@@ -27,7 +40,10 @@ named:
   - {table: endpoints, name: hold_blocks_delete, cmd: DELETE, role: ctrlz_tenant, restrictive: true, qual: "((NOT admin_hold) AND (NOT (EXISTS ( SELECT 1\n   FROM ctrlz.ip_claims c\n  WHERE ((c.tenant_id = endpoints.tenant_id) AND (c.endpoint_id = endpoints.id) AND (c.state = 'suspended'::text))))))", with_check: null}
   - {table: webauthn_credentials, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: profiles, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
-  - {table: ip_proof_challenges, name: hub_label, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
+  - {table: rules, name: admin_location_use, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: rule_folders, name: admin_location_use, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: profile_services, name: admin_location_use, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: profile_options, name: admin_location_use, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: ip_claims, name: auth_claims, cmd: ALL, role: ctrlz_auth, qual: "true", with_check: null}
   - {table: ip_claims, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: feedback_items, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
@@ -49,3 +65,38 @@ named:
   # functions) sees all rows; ctrlz_worker sees the rows that were sealed for sending, marked at insert.
   - {table: otp_challenges, name: auth_challenges, cmd: ALL, role: ctrlz_auth, qual: "true", with_check: "true"}
   - {table: otp_challenges, name: worker_deliverable_rows, cmd: ALL, role: ctrlz_worker, qual: "deliverable", with_check: "deliverable"}
+  # P4 (migration 0100). certificates is a global table with row-level security on (tables.yaml global_rls):
+  # every role that holds a grant on it has a policy, and a role sees and writes the rows of its own kinds.
+  # The hub issues and retires the rows of the private CAs only; the admin uploads an active wildcard, panel
+  # or admin certificate and retires an uploaded one; the tenant reads the zone CA (the Apple profile's root
+  # time); ctrlz_domain_apply reads the two web certificates it installs and the uploaded wildcards (chain and names, to know which zones run on a public certificate; 0104).
+  - {table: certificates, name: hub_read, cmd: SELECT, role: ctrlz_hub, qual: "(kind = ANY (ARRAY['wildcard'::text, 'node_ca'::text, 'zone_ca'::text]))", with_check: null}
+  - {table: certificates, name: hub_issue, cmd: INSERT, role: ctrlz_hub, qual: null, with_check: "((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))"}
+  - {table: certificates, name: hub_retire, cmd: UPDATE, role: ctrlz_hub, qual: "((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))", with_check: "((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))"}
+  - {table: certificates, name: worker_all, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
+  - {table: certificates, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: certificates, name: admin_upload, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'uploaded'::text) AND (state = 'active'::text))"}
+  - {table: certificates, name: admin_retire, cmd: UPDATE, role: ctrlz_admin, qual: "(source = 'uploaded'::text)", with_check: "(source = 'uploaded'::text)"}
+  - {table: certificates, name: tenant_zone_ca, cmd: SELECT, role: ctrlz_tenant, qual: "(kind = 'zone_ca'::text)", with_check: null}
+  - {table: certificates, name: domain_apply_read, cmd: SELECT, role: ctrlz_domain_apply, qual: "(kind = ANY (ARRAY['panel'::text, 'admin'::text, 'wildcard'::text]))", with_check: null}
+  # P4b (migration 0105). The hub serves every account, so it reads every block_roots row and gives an empty one its
+  # certificate (10.3); the tenant sees and inserts its own row through tenant_isolation.
+  - {table: block_roots, name: hub_read, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
+  - {table: block_roots, name: hub_issue, cmd: UPDATE, role: ctrlz_hub, qual: "true", with_check: "true"}
+  # The hub learns secure_dns rows and marks the endpoint_set of its tenant, and nothing else. RESTRICTIVE, so
+  # the check is ANDed with tenant_isolation instead of ORed (a permissive one would admit every source).
+  - {table: authorized_ips, name: hub_secure_dns_only, cmd: INSERT, role: ctrlz_hub, restrictive: true, qual: null, with_check: "(source = 'secure_dns'::text)"}
+  - {table: policy_outbox, name: hub_endpoint_set_only, cmd: INSERT, role: ctrlz_hub, restrictive: true, qual: null, with_check: "((aggregate_type = 'endpoint_set'::text) AND (aggregate_id = tenant_id))"}
+  # Question 15 (0061, db-r18-17). auth_tickets and announcements have row-level security on so that a function
+  # owned by ctrlz_scoped meets a policy of its own and not the table-level reach of the role. Every role that
+  # already worked on them keeps what it did: ctrlz_auth (the ticket functions) sees all tickets, the admin
+  # manages announcements and the worker reads them. ctrlz_scoped has scoped_tenant on these two tables and on
+  # otp_challenges, and nowhere else (catalog check 10, ScopedPolicyFindings). One policy per table is enough
+  # (FOR ALL where the role may write, FOR SELECT where it only reads), so the name scoped_tenant_write that
+  # check 10 also accepts is not used.
+  - {table: auth_tickets, name: auth_tickets_all, cmd: ALL, role: ctrlz_auth, qual: "true", with_check: "true"}
+  - {table: announcements, name: announcements_admin, cmd: ALL, role: ctrlz_admin, qual: "true", with_check: "true"}
+  - {table: announcements, name: announcements_worker, cmd: SELECT, role: ctrlz_worker, qual: "true", with_check: null}
+  - {table: auth_tickets, name: scoped_tenant, cmd: ALL, role: ctrlz_scoped, qual: "(subject_tenant = ctrlz.current_tenant_id())", with_check: "(subject_tenant = ctrlz.current_tenant_id())"}
+  - {table: announcements, name: scoped_tenant, cmd: SELECT, role: ctrlz_scoped, qual: "((ctrlz.current_tenant_id() IS NOT NULL) AND ((audience = 'all'::text) OR (tenant_id = ctrlz.current_tenant_id())))", with_check: null}
+  - {table: otp_challenges, name: scoped_tenant, cmd: SELECT, role: ctrlz_scoped, qual: "(tenant_id = ctrlz.current_tenant_id())", with_check: null}

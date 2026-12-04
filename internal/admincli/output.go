@@ -37,8 +37,11 @@ func prepareOutput(env Env, outFile string) (*output, error) {
 	}
 	open := env.OpenOut
 	if open == nil {
-		open = func(name string, flag int, perm os.FileMode) (io.WriteCloser, error) {
-			return os.OpenFile(name, flag, perm)
+		// The flags are spelled here and not taken from the argument: the escape-hatch ban reads the
+		// flag of every os.OpenFile call, and a variable is a flag it cannot limit (q9-17). The caller
+		// passes exactly these flags (below), so the behaviour is the same.
+		open = func(name string, _ int, perm os.FileMode) (io.WriteCloser, error) {
+			return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 		}
 	}
 	f, err := open(outFile, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

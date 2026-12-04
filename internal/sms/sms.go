@@ -15,6 +15,7 @@ package sms
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
@@ -25,7 +26,7 @@ import (
 // Message per gateway.
 type Message struct {
 	To       string // E.164
-	Template string // otp, otp_reset, otp_phone, invite, account_exists
+	Template string // otp, otp_reset, otp_phone, account_exists, notice_passkey, notice_recovery
 	Locale   string // fa or en
 	Values   map[string]secret.String
 }
@@ -83,15 +84,30 @@ func (c Class) String() string {
 	return "unknown"
 }
 
-// Error is a failed send. It formats as "sms: <provider> <class> <code>" and
-// nothing else: no URL, no number, no provider text. Every part is a member of a
-// closed set (ProviderName, Class, Code), so there is nothing to scan: a driver can
-// say only what the table of codes.go says, and a reply it did not expect is
-// CodeUnknown (review round 5, rule closed-values-in-logs).
+// Error is a failed send. It formats as "sms: <provider> <code>" and nothing else: no URL, no
+// number, no provider text, and NOT the class. Every part is a member of a closed set
+// (ProviderName, Code), so there is nothing to scan: a driver can say only what the table of
+// codes.go says, and a reply it did not expect is CodeUnknown (review round 5, rule
+// closed-values-in-logs).
+//
+// The class is left out on purpose (sms-r16-19). The class of a failure is read only in
+// internal/sms/classify, and a lint cannot follow a string: text taken from err.Error() can be put
+// in a variable, switched on, or formatted through an interface and compared with a literal. With
+// no class in the text there is nothing in it to read, so the whole class of such decisions is
+// closed by construction and the lint no longer matches the call shapes. TestAnErrorTextCarriesNoClass
+// keeps it so.
+//
+// Error and Status are not comparable, on purpose (sms-r18-12). Both hold the class, so `==`, a switch
+// case, a map key or a dereferenced comparison of two of them would decide on the class outside
+// classify, in a spelling the lint of rule sms-failure-classification (which judges operands of type
+// Class) cannot see. The zero-size func field makes the compiler refuse every one of those forms for
+// every caller, and the tests keep it so; no stored or sent byte changes (Status.String and
+// Error.Error are the same text, and an *Error is still compared by pointer, as errors.Is does).
 type Error struct {
+	_        [0]func() // makes the type incomparable
 	Provider ProviderName
-	Class    Class
 	Code     Code
+	class    Class
 }
 
 // NewError builds an Error. A provider or a code off its list becomes the fixed
@@ -103,21 +119,34 @@ func NewError(provider ProviderName, class Class, code Code) *Error {
 	if !code.Valid() {
 		code = CodeUnknown
 	}
-	return &Error{Provider: provider, Class: class, Code: code}
+	return &Error{Provider: provider, class: class, Code: code}
 }
 
+// Class is the class of the failure. It is a METHOD over an unexported field on purpose (sms-r17-8):
+// with an exported field, encoding/json and encoding/xml printed it and a template read it by reflection,
+// and the lint of rule sms-failure-classification judges the selectors and the flows of Go code, which
+// none of those are. Outside internal/sms/classify the lint refuses a call of this method (it is not in
+// smsClassMethods), and no encoder sees an unexported field.
+func (e *Error) Class() Class { return e.class }
+
 func (e *Error) Error() string {
-	return "sms: " + string(e.Provider) + " " + e.Class.String() + " " + string(e.Code)
+	return "sms: " + string(e.Provider) + " " + string(e.Code)
 }
+
+// Format prints the Error as its text for every verb, so no verb (%+v, %#v, %d) prints the struct
+// and with it the class (sms-r16-19). Without it, fmt would print the fields of an *Error for the
+// verbs that are not valid for a string.
+func (e *Error) Format(s fmt.State, _ rune) { _, _ = s.Write([]byte(e.Error())) }
 
 // Status is the text kept in the status columns that name a failure
 // (sms_gateways.last_error_code, sms_outbox.last_error): the class and the code,
 // both from closed sets.
-func (e *Error) Status() Status { return Status{class: e.Class, code: e.Code} }
+func (e *Error) Status() Status { return Status{class: e.class, code: e.Code} }
 
 // Status is a closed value for a status column: "class:code", or a bare Code (a
 // reason an outbox row ended without a send). It implements closed.Text.
 type Status struct {
+	_     [0]func() // makes the type incomparable (see Error)
 	class Class
 	code  Code
 }

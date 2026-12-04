@@ -22,6 +22,7 @@ import (
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/digits"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
@@ -68,7 +69,14 @@ var (
 	errMalformed = errors.New("password: stored hash is malformed")
 )
 
-// Normalize applies NFKC, so the same text typed on two keyboards matches (4.2).
+// Normalize applies NFKC, so the same text typed on two keyboards matches (4.2), and removes the
+// zero-width non-joiner U+200C (round 18, primitives-r18-3, D64 zwnj-fields). The Persian keyboard
+// types the half-space on Shift+B inside words such as "می<U+200C>خواهم", and a person does not remember
+// whether it was typed; refusing it sent Persian users into a loop of refusals. Removed here, where the
+// text becomes the hashed form, a password is the same with or without it, at set and at verify (every
+// hash and every check goes through this function), and nothing is deployed, so no stored hash changes
+// meaning. Only U+200C: the other invisible characters stay refused by the request schemas, and the
+// strength gate still scores the text with every one of them removed.
 // It does not fold Arabic ي and ك to Persian ی and ک: they are distinct code
 // points, and folding would surprise users who chose them on purpose. It checks
 // the upper bound and not the lower one: an existing password was set under the
@@ -81,7 +89,10 @@ func Normalize(pw secret.String) (secret.String, error) {
 	if !utf8.ValidString(raw) {
 		return secret.String{}, ErrInvalid
 	}
-	n := norm.NFKC.String(raw)
+	// The half-space is removed after NFKC, and NFKC runs again: removing it can put a letter next to
+	// a combining mark that it kept apart ("e", half-space, acute), and the text must be in NFKC
+	// whichever way it was typed (primitives-r19-5). The second pass finds no half-space to remove.
+	n := norm.NFKC.String(strings.ReplaceAll(norm.NFKC.String(raw), "\u200c", ""))
 	if len(n) > MaxBytes || utf8.RuneCountInString(n) > MaxLength {
 		return secret.String{}, ErrTooLong
 	}
@@ -142,23 +153,42 @@ func Prepare(pw secret.String, kind Kind) (Prepared, error) {
 	return p, nil
 }
 
-// CountedLength is the length the minimum is measured by: the smaller of the
-// code points the person typed and those of the NFKC form (review round 6,
-// primitives-r6-1). The minimum exists to count what a guesser has to guess.
+// CountedLength is the length the minimum is measured by: the smaller of the visible code points
+// the person typed and those of the NFKC form (review round 6, primitives-r6-1; round 16,
+// primitives-r16-1 and -10). The minimum exists to count what a guesser has to guess.
 // NFKC expands some single characters into many (U+FDFA becomes eighteen code
 // points), so counting only the normalised text let one typed character stand
 // for a 14-code-point admin password; it also composes (a letter and its mark
-// become one), so the typed count alone would count marks that vanish. The
-// maximum stays a limit of the stored form (Normalize). Strength checks and
+// become one), so the typed count alone would count marks that vanish.
+//
+// A code point that is typed and not shown (digits.Invisible: the zero-width non-joiner the
+// Persian keyboard types on Shift+B, the zero-width space, the word joiner and the rest of the
+// class) is not counted either. The strength gate scores the text with exactly those removed, so
+// counting them let eight visible characters, which zxcvbn rates as random text and scores 3 or 4,
+// be padded with six word joiners past the 14 of 4.2: the score guards strength and this count
+// guards the floor, and the floor has to read the same text the score does. It asks the one
+// predicate (digits.Invisible), so the class cannot drift from the scorer's.
+//
+// The maximum stays a limit of the stored form (Normalize). Strength checks and
 // Prepare both call this, so the two cannot disagree. Invalid UTF-8 is counted
 // as typed (it is refused by Normalize before the count matters).
 func CountedLength(pw secret.String) int {
 	raw := pw.Reveal()
-	typed := utf8.RuneCountInString(raw)
 	if !utf8.ValidString(raw) {
-		return typed
+		return utf8.RuneCountInString(raw)
 	}
-	return min(typed, utf8.RuneCountInString(norm.NFKC.String(raw)))
+	return min(visibleRunes(raw), visibleRunes(norm.NFKC.String(raw)))
+}
+
+// visibleRunes counts the code points of s that digits.Invisible does not name.
+func visibleRunes(s string) int {
+	n := 0
+	for _, r := range s {
+		if !digits.Invisible(r) {
+			n++
+		}
+	}
+	return n
 }
 
 // Params are the Argon2id cost parameters. Threads is 1 by design (4.1): memory

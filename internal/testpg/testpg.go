@@ -34,18 +34,20 @@ import (
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	pgmigrations "github.com/Kup1ng/CtrlZ-Panel/migrations/postgres"
 )
 
-// DefaultImage is the Postgres under test. The spec's probes ran on 18.6.
-const DefaultImage = "postgres:18"
+// DefaultImage is the Postgres under test: the reference docker-compose.yml pins, read through deploy.Image so
+// this package keeps no tag of its own (round 16, admin-r16-1; the database area pins the same digest).
+func DefaultImage() string { return deploy.Image("POSTGRES_IMAGE") }
 
 // RoleNames are the six roles that log in, plus the migrator.
 func loginRoles() []string {
-	return []string{"ctrlz_migrator", "ctrlz_tenant", "ctrlz_hub", "ctrlz_compiler", "ctrlz_worker", "ctrlz_admin", "ctrlz_keytool"}
+	return []string{"ctrlz_migrator", "ctrlz_tenant", "ctrlz_hub", "ctrlz_compiler", "ctrlz_worker", "ctrlz_admin", "ctrlz_keytool", "ctrlz_domain_apply"}
 }
 
 const (
@@ -82,7 +84,9 @@ func RunMain(m *testing.M, use func(*Cluster)) int {
 	}
 	use(c)
 	code := m.Run()
-	_ = c.Terminate(context.Background())
+	tctx, tcancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer tcancel()
+	_ = c.Terminate(tctx)
 	return code
 }
 
@@ -136,20 +140,73 @@ func Start(ctx context.Context) (*Cluster, error) { return StartWithArgs(ctx) }
 // turned on in the shared cluster the other tests of the package are using.
 func StartWithArgs(ctx context.Context, extra ...string) (*Cluster, error) {
 	var err error
-	for attempt := 0; attempt < startAttempts; attempt++ {
+	ports, pulls := 0, 0
+	for {
 		var c *Cluster
-		if c, err = start(ctx, extra); err == nil || !PortTaken(err) {
-			return c, err
+		if c, err = start(ctx, extra); err == nil {
+			return c, nil
+		}
+		switch {
+		case PortTaken(err) && ports < startAttempts-1:
+			ports++
+		case RegistryTransient(err) && pulls < pullAttempts-1:
+			pulls++
+			// A registry that answered badly a moment ago usually answers now; waiting a little longer each
+			// time rides out a short outage without making a real one slow to report.
+			select {
+			case <-ctx.Done():
+				return nil, err
+			case <-time.After(time.Duration(pulls) * pullBackoff):
+			}
+		default:
+			return nil, err
 		}
 	}
-	return nil, err
+}
+
+// pullAttempts is how many times Start tries again when the Docker daemon could not reach the image registry,
+// and pullBackoff the wait that grows with each try. A hosted runner pulling the Postgres image from Docker Hub
+// failed one shard of a full run this way (D84 run 47030179393): the test never ran, and the run said nothing
+// about the code under test.
+const (
+	pullAttempts = 4
+	pullBackoff  = 5 * time.Second
+)
+
+// RegistryTransient reports whether err is the daemon failing to reach the registry (a timeout, a reset
+// connection, a 5xx answer), which a new try can clear. The daemon words these as `Get "https://...": <network
+// error>` after "Error response from daemon:". A missing or forbidden image ("pull access denied", "manifest
+// unknown", "unauthorized", a rate limit) does not match: repeating those would hide a real failure behind
+// minutes of waiting.
+func RegistryTransient(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := err.Error()
+	if strings.Contains(m, "pull access denied") || strings.Contains(m, "manifest unknown") ||
+		strings.Contains(m, "unauthorized") || strings.Contains(m, "toomanyrequests") {
+		return false
+	}
+	i := strings.Index(m, "Error response from daemon: ")
+	if i < 0 {
+		return false
+	}
+	rest := m[i+len("Error response from daemon: "):]
+	return strings.HasPrefix(rest, `Get "https://`) || strings.HasPrefix(rest, `Head "https://`) ||
+		strings.Contains(rest, "received unexpected HTTP status: 5")
 }
 
 func start(ctx context.Context, extra []string) (*Cluster, error) {
-	image := os.Getenv("CTRLZ_TEST_PG_IMAGE")
-	if image == "" {
-		image = DefaultImage
+	// The reaper testcontainers starts beside this container holds the Docker socket and is named by tag alone:
+	// make the local copy of that tag the reviewed bytes first (admin-r17-2, -8).
+	deploy.RemoveStaleTestContainers()
+	if err := deploy.PinReaper(ctx); err != nil {
+		return nil, err
 	}
+	// There is no override here: CTRLZ_TEST_PG_IMAGE took any reference (admin-r16-19), so a run could judge
+	// bytes nobody reviewed. A developer who wants another build sets POSTGRES_IMAGE, which deploy.Image
+	// accepts only pinned by digest.
+	image := DefaultImage()
 	c := &Cluster{superPW: randHex(16), passwords: map[string]string{}}
 	for _, r := range loginRoles() {
 		c.passwords[r] = randHex(16)
@@ -171,6 +228,9 @@ func start(ctx context.Context, extra []string) (*Cluster, error) {
 		testcontainers.WithCmdArgs(append([]string{"-c", "fsync=off", "-c", "max_connections=200",
 			"-c", "log_statement=none", "-c", "log_min_error_statement=panic", "-c", "log_error_verbosity=terse",
 			"-c", "log_min_duration_statement=-1"}, extra...)...),
+		// initdb syncs the new data directory to disk, which is the slow step on a busy Docker host (minutes, and the
+		// start-up wait of the harness gave up first); the data is thrown away, as fsync=off above says.
+		testcontainers.WithEnv(map[string]string{"POSTGRES_INITDB_ARGS": "--no-sync"}),
 		testcontainers.WithHostConfigModifier(func(hc *container.HostConfig) {
 			hc.PortBindings = network.PortMap{network.MustParsePort("5432/tcp"): {{HostPort: strconv.Itoa(hostPort)}}}
 		}),
@@ -182,14 +242,14 @@ func start(ctx context.Context, extra []string) (*Cluster, error) {
 		if ctr != nil {
 			// Docker creates the container before it binds the port; a retry
 			// would otherwise leave one behind per attempt.
-			_ = ctr.Terminate(ctx)
+			terminateFresh(ctx, ctr)
 		}
 		return nil, fmt.Errorf("start container: %w", err)
 	}
 	c.container = ctr
 	host, err := ctr.Host(ctx)
 	if err != nil {
-		_ = ctr.Terminate(ctx)
+		terminateFresh(ctx, ctr)
 		return nil, err
 	}
 	// "localhost" is resolved on every new connection, and the Windows resolver
@@ -200,13 +260,13 @@ func start(ctx context.Context, extra []string) (*Cluster, error) {
 	}
 	port, err := ctr.MappedPort(ctx, "5432/tcp")
 	if err != nil {
-		_ = ctr.Terminate(ctx)
+		terminateFresh(ctx, ctr)
 		return nil, err
 	}
 	c.host, c.port = host, port.Num()
 
 	if err := c.bootstrap(ctx); err != nil {
-		_ = ctr.Terminate(ctx)
+		terminateFresh(ctx, ctr)
 		return nil, fmt.Errorf("bootstrap: %w", err)
 	}
 	return c, nil
@@ -304,6 +364,7 @@ func (c *Cluster) psqlVars(db string) map[string]string {
 		"pw_worker":         c.passwords["ctrlz_worker"],
 		"pw_admin":          c.passwords["ctrlz_admin"],
 		"pw_keytool":        c.passwords["ctrlz_keytool"],
+		"pw_domain_apply":   c.passwords["ctrlz_domain_apply"],
 		"conn_migrator":     "20",
 		"conn_tenant":       "60",
 		"conn_hub":          "20",
@@ -311,6 +372,7 @@ func (c *Cluster) psqlVars(db string) map[string]string {
 		"conn_worker":       "20",
 		"conn_admin":        "20",
 		"conn_keytool":      "20",
+		"conn_domain_apply": "20",
 		"statement_timeout": "60s",
 		"lock_timeout":      "10s",
 		"idle_tx_timeout":   "120s",
@@ -393,6 +455,12 @@ func (c *Cluster) bootstrap(ctx context.Context) error {
 	}
 	// 10-cluster.sql creates the roles and the first database.
 	if err := c.runBootstrapFile(ctx, conn, "10-cluster.sql", templateDB); err != nil {
+		conn.Close(ctx)
+		return err
+	}
+	// 15-role-bounds.sql sets the connection limits and the role defaults. It is a file of its own so
+	// that an installed database can run it again (db-r16-5).
+	if err := c.runBootstrapFile(ctx, conn, "15-role-bounds.sql", templateDB); err != nil {
 		conn.Close(ctx)
 		return err
 	}
@@ -551,6 +619,23 @@ func (d *DB) Store(ctx context.Context, t testing.TB, role store.Role) *store.St
 	return s
 }
 
+// RunBootstrapFile runs one superuser bootstrap file again for this database, the way the installer
+// does: 10-cluster.sql and 15-role-bounds.sql connected to the postgres database, 20-database.sql to
+// this one. For the tests of the standing questions (migrate.CheckReach), which break a bootstrapped
+// database and then repair it with the file the error names.
+func (d *DB) RunBootstrapFile(ctx context.Context, file string) error {
+	db := d.Name
+	if file != "20-database.sql" {
+		db = "postgres"
+	}
+	conn, err := d.c.superConn(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	return d.c.runBootstrapFile(ctx, conn, file, d.Name)
+}
+
 // MigratorDB opens the migrator's *sql.DB for this database.
 func (d *DB) MigratorDB() (*sql.DB, error) { return d.c.MigratorDB(d.Name) }
 
@@ -656,4 +741,16 @@ const OTPExpiredUnsentSet = `created_at = GREATEST(now() - interval '6 minutes',
 func PlantCounters(sql string) string {
 	return "SET LOCAL session_replication_role = replica; " + strings.TrimRight(strings.TrimSpace(sql), "; ") +
 		"; SET LOCAL session_replication_role = origin"
+}
+
+// terminateFresh removes a container on an error path, or at the end of a run, with a deadline of its own. The
+// context the caller holds is the start-up context (five minutes for RunMain), and it is the one that has
+// expired when the start gave up on a wait: Terminate on it fails at once and leaves the container, and
+// the reaper of the run, behind. WithoutCancel keeps its values and drops its end.
+func terminateFresh(ctx context.Context, c interface {
+	Terminate(context.Context, ...testcontainers.TerminateOption) error
+}) {
+	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	_ = c.Terminate(tctx)
 }

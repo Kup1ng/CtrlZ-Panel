@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"time"
 
@@ -52,6 +53,10 @@ func (s *Server) buildMe(tx store.Tx, user uuid.UUID) (gen.Me, error) {
 	if err != nil {
 		return m, err
 	}
+	code, err := tx.AccountCode()
+	if err != nil {
+		return m, err
+	}
 
 	m.User.Id, m.User.PhoneMasked, m.User.PhoneVerified = u.ID, phone.Mask(u.Phone), u.PhoneVerifiedAt != nil
 	m.User.Locale, m.User.Theme = gen.MeUserLocale(u.Locale), gen.MeUserTheme(u.Theme)
@@ -74,10 +79,16 @@ func (s *Server) buildMe(tx store.Tx, user uuid.UUID) (gen.Me, error) {
 	m.Security.PasskeyReviewRequired = u.PasskeyReviewAt != nil
 
 	m.Tenant.Id, m.Tenant.Status = tx.TenantID(), gen.MeTenantStatus(status)
+	m.Tenant.AccountCode = code
 	m.Tenant.HomeCountries = home
 	if m.Tenant.HomeCountries == nil {
 		m.Tenant.HomeCountries = []string{}
 	}
+	cleanup, err := tx.CleanupSettings()
+	if err != nil {
+		return m, err
+	}
+	m.Tenant.Cleanup = cleanupOut(cleanup)
 	return m, nil
 }
 
@@ -94,6 +105,12 @@ func (s *Server) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMe
 	})
 	if err != nil {
 		return nil, err
+	}
+	// The end of the reauth window comes from the session lookup the request already made, so it costs no query. A step-up token
+	// (p1-auth 3.5a) never moves it.
+	if until := s.d.Sessions.ReauthUntil(p.ReauthAt); until != nil {
+		u := until.UTC()
+		m.Security.ReauthUntil = &u
 	}
 	return gen.GetMe200JSONResponse{MeJSONResponse: gen.MeJSONResponse(m)}, nil
 }
@@ -281,45 +298,65 @@ func (s *Server) ListNotifications(ctx context.Context, req gen.ListNotification
 	if err != nil {
 		return nil, err
 	}
-	cur, err := decodeCursor(req.Params.Cursor)
+	cur, err := decodeCursor(req.Params.Cursor, p.TenantID)
 	if err != nil {
 		return nil, err
 	}
 	limit := pageLimit(req.Params.Limit)
-	out := gen.NotificationPage{Items: []gen.Notification{}}
-	err = s.readTenant(ctx, p.TenantID, func(tx store.Tx) error {
-		rows, err := tx.NotificationsPage(cur, limit+1) // one more, to know whether there is a next page
+	out := gen.NotificationPage{Items: []gen.Notification{}, SecurityItems: []gen.Notification{}}
+	// One snapshot for the four statements: the page and the count leave out the notices shown apart, and the
+	// notices shown apart are asked for later, so they must agree about which these are.
+	err = s.readTenantSnapshot(ctx, p.TenantID, func(tx store.Tx) error {
+		rows, err := tx.NotificationsPage(cur, limit+1, p.SessionID) // one more, to know whether there is a next page
 		if err != nil {
 			return err
 		}
 		if len(rows) > limit {
 			rows = rows[:limit]
 			last := rows[len(rows)-1]
-			c := encodeCursor(last.CreatedAt, last.ID)
+			c := encodeCursor(p.TenantID, last.CreatedAt, last.ID)
 			out.NextCursor = &c
 		}
 		for _, n := range rows {
-			item := gen.Notification{
-				Id: n.ID, Kind: n.Kind, Severity: gen.NotificationSeverity(n.Severity), CreatedAt: n.CreatedAt, ReadAt: n.ReadAt,
-				Params: map[string]interface{}{},
-			}
-			_ = json.Unmarshal(n.Params, &item.Params)
-			if item.Params == nil {
-				item.Params = map[string]interface{}{}
-			}
-			if n.Link != "" {
-				l := n.Link
-				item.Link = &l
-			}
-			out.Items = append(out.Items, item)
+			out.Items = append(out.Items, notificationItem(n))
 		}
 		out.UnreadCount, err = tx.NotificationsUnread()
+		if err != nil {
+			return err
+		}
+		// The unread security notices are apart from the list and the badge (question 19, spec 12.3), the same
+		// on every page, each with whether this session may mark it.
+		sec, err := tx.SecurityNotices(p.SessionID)
+		if err != nil {
+			return err
+		}
+		for _, n := range sec {
+			out.SecurityItems = append(out.SecurityItems, notificationItem(n))
+		}
+		out.SecurityUnreadCount, err = tx.SecurityNoticesUnread()
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
 	return gen.ListNotifications200JSONResponse(out), nil
+}
+
+// notificationItem is the wire form of one notice.
+func notificationItem(n store.Notification) gen.Notification {
+	item := gen.Notification{
+		Id: n.ID, Kind: n.Kind, Severity: gen.NotificationSeverity(n.Severity), CreatedAt: n.CreatedAt, ReadAt: n.ReadAt,
+		Params: map[string]interface{}{}, Security: n.Security, Markable: n.Markable,
+	}
+	_ = json.Unmarshal(n.Params, &item.Params)
+	if item.Params == nil {
+		item.Params = map[string]interface{}{}
+	}
+	if n.Link != "" {
+		l := n.Link
+		item.Link = &l
+	}
+	return item
 }
 
 // ReadNotification is POST /notifications/{id}/read.
@@ -329,12 +366,19 @@ func (s *Server) ReadNotification(ctx context.Context, req gen.ReadNotificationR
 		return nil, err
 	}
 	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
-		if ok, err := tx.NotificationRead(req.Id); err != nil {
+		res, err := tx.NotificationRead(req.Id, p.SessionID)
+		if err != nil {
 			return err
-		} else if !ok {
-			return httpx.NotFound()
 		}
-		return nil
+		switch res {
+		case store.NoticeMarked:
+			return nil
+		case store.NoticeLocked:
+			// A security notice that this session existed before: the one that caused it could hide the
+			// sign the owner would see, so only a newer session may read it (question 19, spec 12.3).
+			return httpx.New(http.StatusConflict, httpx.CodeConflict)
+		}
+		return httpx.NotFound()
 	})
 	if err != nil {
 		return nil, err
@@ -361,7 +405,7 @@ func (s *Server) ListAnnouncements(ctx context.Context, req gen.ListAnnouncement
 	if err != nil {
 		return nil, err
 	}
-	cur, err := decodeCursor(req.Params.Cursor)
+	cur, err := decodeCursor(req.Params.Cursor, p.TenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +432,7 @@ func (s *Server) ListAnnouncements(ctx context.Context, req gen.ListAnnouncement
 		if len(page) > limit {
 			page = page[:limit]
 			last := page[len(page)-1]
-			c := encodeCursor(last.StartsAt, last.ID)
+			c := encodeCursor(p.TenantID, last.StartsAt, last.ID)
 			out.NextCursor = &c
 		}
 		for _, a := range page {

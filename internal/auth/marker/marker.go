@@ -3,7 +3,11 @@
 // round 5, rule credential-generation).
 //
 // A marker is a cookie, set at a successful login, holding {tenant, subject, marker
-// id, credential generation, issued at} sealed under the auth_mac or admin_mac key. It
+// id, credential generation, issued at} sealed under the auth_mac or admin_mac key. The seal is
+// bound to the subject it speaks for (round 18, primitives-r18-4): the cookie is the subject id
+// in the clear followed by the sealed payload, and the context of the seal is that id and the
+// version tag of the kind (markerAAD), so a marker sealed for one account does not open when it is
+// presented under another account's id, whatever its payload says. It
 // needs no table: only this installation can make one, and the stamp inside is
 // compared with the account found, so a cookie issued to one account is worth nothing
 // on another and a stranger who copies it gains nothing they did not already have.
@@ -57,17 +61,25 @@ const (
 type params struct {
 	domain string
 	label  string
-	aad    []byte
+	tag    string // the version tag of the kind, the part of the seal context that separates the two kinds
 	maxAge time.Duration
 	cookie func(sealed string) *http.Cookie
+}
+
+// markerAAD is the context a marker is sealed under: the subject's id and the kind's version tag.
+// The subject is the row the marker speaks for (the account id it holds), so the seal is bound to
+// it by the one construction every sealed value uses (keyring.RowContext), and a marker is not a
+// value with "no row to bind to".
+func markerAAD(subject uuid.UUID, tag string) keyring.Context {
+	return keyring.RowContext([]uuid.UUID{subject}, tag)
 }
 
 func (k Kind) params() (params, bool) {
 	switch k {
 	case User:
-		return params{keyring.DomainAuthMAC, keyring.LabelDevice, []byte("ctrlz-device-v3"), session.DeviceMaxAge, session.DeviceCookie}, true
+		return params{keyring.DomainAuthMAC, keyring.LabelDevice, "ctrlz-device-v3", session.DeviceMaxAge, session.DeviceCookie}, true
 	case Admin:
-		return params{keyring.DomainAdminMAC, keyring.LabelAdminDevice, []byte("ctrlz-admin-device-v3"), session.AdminDeviceMaxAge, session.AdminDeviceCookie}, true
+		return params{keyring.DomainAdminMAC, keyring.LabelAdminDevice, "ctrlz-admin-device-v3", session.AdminDeviceMaxAge, session.AdminDeviceCookie}, true
 	}
 	return params{}, false
 }
@@ -114,11 +126,13 @@ func (s *Service) Issue(k Kind, st credgen.Stamp) (*http.Cookie, error) {
 	if err != nil {
 		return nil, err
 	}
-	ct, err := s.ring.SealLabeled(p.domain, p.label, p.aad, plain)
+	ct, err := s.ring.SealLabeled(p.domain, p.label, markerAAD(st.Subject, p.tag), plain)
 	if err != nil {
 		return nil, err
 	}
-	return p.cookie(base64.RawURLEncoding.EncodeToString(ct)), nil
+	// The subject goes first and in the clear, because Open needs it to rebuild the context of the
+	// seal; it is not trusted, the seal fails to open under any other id.
+	return p.cookie(base64.RawURLEncoding.EncodeToString(append(st.Subject[:], ct...))), nil
 }
 
 // Marker is a marker whose seal and age were checked. It still has to be matched with
@@ -154,17 +168,18 @@ func (s *Service) Open(k Kind, value string) Marker {
 	if value == "" || len(value) > 512 {
 		return Marker{}
 	}
-	ct, err := base64.RawURLEncoding.Strict().DecodeString(value)
-	if err != nil {
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(value)
+	if err != nil || len(raw) <= len(uuid.UUID{}) {
 		return Marker{}
 	}
-	plain, err := s.ring.OpenLabeled(kp.domain, kp.label, kp.aad, ct)
+	subject := uuid.UUID(raw[:len(uuid.UUID{})])
+	plain, err := s.ring.OpenLabeled(kp.domain, kp.label, markerAAD(subject, kp.tag), raw[len(uuid.UUID{}):])
 	if err != nil {
 		return Marker{}
 	}
 	defer plain.Wipe()
 	var p payload
-	if err := json.Unmarshal(plain.Reveal(), &p); err != nil || p.M == "" {
+	if err := json.Unmarshal(plain.Reveal(), &p); err != nil || p.M == "" || p.U != subject {
 		return Marker{}
 	}
 	st := credgen.Stamp{Tenant: p.T, Subject: p.U, Gen: p.G}

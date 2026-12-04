@@ -93,8 +93,8 @@ var (
 
 // AdminCheck applies the admin gates (spec 10.3, 10.5). A disabled account is
 // expired at once. An account that has not set its password or enrolled TOTP may
-// use only the admin-setup routes. admin-fresh needs a TOTP check within five
-// minutes on top of a ready account.
+// use only the admin-setup routes. admin-fresh needs a TOTP check within the fresh window (D88: 2 h,
+// fixed from the check, and never past the idle and absolute limits) on top of a ready account.
 func (m *Manager) AdminCheck(info store.AdminSessionInfo, auth apispec.Auth) error {
 	now := m.now()
 	if info.RevokedAt != nil || info.DisabledAt != nil || !info.IdleExpiresAt.After(now) || !info.AbsoluteExpiresAt.After(now) {
@@ -144,6 +144,8 @@ type AdminPrincipal struct {
 	TOTPVerifiedAt *time.Time
 	// AbsoluteExpiresAt caps the idle limit when the session is rotated.
 	AbsoluteExpiresAt time.Time
+	// CookieHash is the hash of the admin cookie the request was resolved with. A step-up token is written only while the session still has it.
+	CookieHash []byte
 }
 
 type adminKey struct{}

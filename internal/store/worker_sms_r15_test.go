@@ -80,7 +80,7 @@ func TestTheWorkersJudgementOfAGatewayIsKeyedOnItsCredentials(t *testing.T) {
 	}
 	// New credentials end the judgement of that gateway with no write of the column.
 	f.global(t, admin, func(g store.GlobalTx) {
-		if ok, _ := g.SMSGatewaySetCredentials(pri, []byte("sealed-pri-2"), "1234"); !ok {
+		if ok, _ := activate(g, pri, "sms_ir", []byte("sealed-pri-2"), "1234"); !ok {
 			t.Fatal("credentials")
 		}
 	})
@@ -106,10 +106,13 @@ func TestTheWorkersJudgementOfAGatewayIsKeyedOnItsCredentials(t *testing.T) {
 	}
 	// Taking it back.
 	f.global(t, worker, func(g store.GlobalTx) {
-		if w, err := g.GatewayUsable(fb); err != nil || !w.Yes() {
+		if w, err := g.GatewayUsable(fb, sum("sealed-fb")); err != nil || w.Yes() {
+			t.Fatalf("a stale build took back the judgement of the credentials the row holds now: %v %v", w, err)
+		}
+		if w, err := g.GatewayUsable(fb, sum("resealed-fb")); err != nil || !w.Yes() {
 			t.Fatalf("usable: %v %v", w, err)
 		}
-		if w, err := g.GatewayUsable(fb); err != nil || w.Yes() {
+		if w, err := g.GatewayUsable(fb, sum("resealed-fb")); err != nil || w.Yes() {
 			t.Fatalf("usable twice: %v %v", w, err)
 		}
 	})

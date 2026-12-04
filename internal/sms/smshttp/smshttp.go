@@ -5,6 +5,8 @@
 //   - the client dials the driver's one fixed host and nothing else, and uses no
 //     proxy from the environment, so no value from the database or the process
 //     environment can aim a request somewhere else;
+//   - the roots are the bundle at one absolute path (BundlePath), never the system pool, which
+//     reads SSL_CERT_FILE and SSL_CERT_DIR (sms-r17-12);
 //   - TLS verification is on, always (the sample code of one provider turns it
 //     off, and ours never does), and a request that is not https, or that names a
 //     host and port other than the client's, is refused by Do before any dial
@@ -28,6 +30,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -74,7 +77,7 @@ var (
 type Options struct {
 	// Total replaces the 6 second limit. Tests shorten it; nothing else does.
 	Total time.Duration
-	// RootCAs replaces the system roots. Tests use it to trust a throw-away
+	// RootCAs replaces the bundled roots (BundlePath). Tests use it to trust a throw-away
 	// certificate; verification itself stays on.
 	RootCAs *x509.CertPool
 }
@@ -99,6 +102,10 @@ func NewClient(hostPort string, o Options) *Client {
 	if total <= 0 {
 		total = TotalTimeout
 	}
+	roots := o.RootCAs
+	if roots == nil {
+		roots = productionRoots(BundlePath)
+	}
 	dialer := &net.Dialer{Timeout: ConnectTimeout}
 	tr := &http.Transport{
 		// No proxy: the environment's HTTP_PROXY must not redirect a gateway call.
@@ -109,7 +116,7 @@ func NewClient(hostPort string, o Options) *Client {
 			}
 			return dialer.DialContext(ctx, network, addr)
 		},
-		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs},
+		TLSClientConfig:       &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
 		TLSHandshakeTimeout:   ConnectTimeout,
 		ResponseHeaderTimeout: total,
 		MaxIdleConns:          2,
@@ -235,4 +242,26 @@ func decodeUTF16(b []byte) []byte {
 		}
 	}
 	return []byte(string(utf16.Decode(u)))
+}
+
+// BundlePath is the one file of trusted roots the production drivers use: the bundle the image ships
+// (spec 17.2, deploy/docker/Dockerfile). The path is absolute and written here.
+const BundlePath = "/etc/ssl/certs/ca-certificates.crt"
+
+// productionRoots reads the roots from the file at path into a pool of its own (sms-r17-12).
+//
+// With no pool set, crypto/x509 builds the system pool, and on Linux that pool honours the
+// SSL_CERT_FILE and SSL_CERT_DIR environment variables, so a Compose override (an inspection proxy's CA,
+// a mounted directory others can write to) would make the drivers trust that CA for the provider's host
+// and hand it the key, every code and every phone number, while every other check of this package stayed
+// green. The pool is built from a path nobody can change, and it is never nil: a file that cannot be
+// read or holds no certificate gives an EMPTY pool, which trusts nothing, so every handshake fails as a
+// network error (the gateway is then judged down, which is what a gateway the panel cannot verify is)
+// and the client fails closed.
+func productionRoots(path string) *x509.CertPool {
+	pool := x509.NewCertPool()
+	if pem, err := os.ReadFile(path); err == nil {
+		pool.AppendCertsFromPEM(pem)
+	}
+	return pool
 }

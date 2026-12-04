@@ -126,6 +126,36 @@ func TestNoLoginRoleHoldsTheAuditChainOrWatchesOthers(t *testing.T) {
 		`SELECT pg_catalog.pg_relation_size('ctrlz.sms_counters'::regclass)`,
 		`SELECT pg_catalog.pg_total_relation_size('ctrlz.sms_deliveries'::regclass)`,
 		`SELECT pg_catalog.pg_current_wal_lsn()`,
+		// Round 16: the rest of what PUBLIC could use with no grant on anything of ours.
+		`SELECT pg_catalog.lo_from_bytea(0, 'x'::bytea)`, // db-r16-15: unbounded storage outside every table
+		`SELECT pg_catalog.lo_create(0)`,
+		`SELECT pg_catalog.lo_open(1, 131072)`,
+		`SELECT pg_catalog.pg_notify('ctrlz_sms', '')`, // db-r16-17: nothing notifies, in any spelling
+		`SELECT pg_catalog.pg_logical_emit_message(true, 'x', 'y')`,
+		`SELECT pg_catalog.pg_current_snapshot()`, // db-r16-16: what other transactions are doing
+		`SELECT pg_catalog.txid_current_snapshot()`,
+		`SELECT pg_catalog.pg_xact_status('1'::pg_catalog.xid8)`,
+		`SELECT pg_catalog.txid_status(1)`,
+		`SELECT pg_catalog.binary_upgrade_set_record_init_privs(false)`, // db-r16-1: pg_upgrade's helpers
+		// T-535 (P6 9.8): the functions that run a string as SQL or read a relation named by their argument.
+		`SELECT pg_catalog.query_to_xml('SELECT 1', false, false, '')`,
+		`SELECT pg_catalog.query_to_xml_and_xmlschema('SELECT 1', false, false, '')`,
+		`SELECT pg_catalog.query_to_xmlschema('SELECT 1', false, false, '')`,
+		`SELECT pg_catalog.cursor_to_xml('c'::refcursor, 1, false, false, '')`,
+		`SELECT pg_catalog.cursor_to_xmlschema('c'::refcursor, false, false, '')`,
+		`SELECT pg_catalog.table_to_xml('pg_catalog.pg_class'::regclass, false, false, '')`,
+		`SELECT pg_catalog.table_to_xml_and_xmlschema('pg_catalog.pg_class'::regclass, false, false, '')`,
+		`SELECT pg_catalog.table_to_xmlschema('pg_catalog.pg_class'::regclass, false, false, '')`,
+		`SELECT pg_catalog.schema_to_xml('public', false, false, '')`,
+		`SELECT pg_catalog.schema_to_xml_and_xmlschema('public', false, false, '')`,
+		`SELECT pg_catalog.schema_to_xmlschema('public', false, false, '')`,
+		`SELECT pg_catalog.database_to_xml(false, false, '')`,
+		`SELECT pg_catalog.database_to_xml_and_xmlschema(false, false, '')`,
+		`SELECT pg_catalog.database_to_xmlschema(false, false, '')`,
+		`SELECT * FROM pg_catalog.ts_stat('SELECT NULL::tsvector')`,
+		`SELECT * FROM pg_catalog.ts_stat('SELECT NULL::tsvector', 'a')`,
+		`SELECT pg_catalog.ts_rewrite('a'::tsquery, 'SELECT NULL::tsquery, NULL::tsquery')`,
+		`SELECT pg_catalog.currtid2('pg_catalog.pg_class', '(0,1)'::tid)`, // O16-r1-3: names a relation by text, reads its size
 	}
 	for _, role := range loginRoleNames(h) {
 		if role == "ctrlz_migrator" {

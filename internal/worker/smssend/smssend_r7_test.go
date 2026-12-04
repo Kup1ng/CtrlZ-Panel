@@ -33,7 +33,7 @@ func TestASendIsBoundedByWhatTheClaimHasLeftAfterAWaitInTheClaimTransaction(t *t
 		t.Fatal(err)
 	}
 	ch := r.request(r.env.A.Phone)
-	id := r.queue("invite", "invite", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
+	id := r.queue("test", "otp", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
 
 	// Another worker's claim transaction holds the outbox counter row for a while: the gate of
 	// this claim waits on it after both leases were stamped.
@@ -46,7 +46,7 @@ func TestASendIsBoundedByWhatTheClaimHasLeftAfterAWaitInTheClaimTransaction(t *t
 		  VALUES ((now() AT TIME ZONE 'Asia/Tehran')::date, 'global', 'outbox', 0)
 		  ON CONFLICT (day, scope, key) DO UPDATE SET count = c.count RETURNING 1) SELECT pg_sleep($1) FROM l`, hold.Seconds())
 	}()
-	time.Sleep(500 * time.Millisecond)
+	r.env.WaitForSleepers(t, 1) // the holder has the counter row: its statement is inside pg_sleep
 	start := time.Now()
 	if _, err := w.Drain(r.env.Ctx); err != nil {
 		t.Fatal(err)
@@ -157,6 +157,7 @@ func TestAStopShortensARecordThatIsAlreadyWaiting(t *testing.T) {
 	hctx, release := context.WithCancel(r.env.Ctx)
 	defer release()
 	held := make(chan error, 1)
+	r.ensureGlobalRow() // the row the holder locks (a shard of the count is not necessarily this one)
 	// After the accept and before the record: lock the global row for much longer than the
 	// shutdown budget, and tell the worker to stop a second into the record's wait.
 	hook := func() {
@@ -164,8 +165,17 @@ func TestAStopShortensARecordThatIsAlreadyWaiting(t *testing.T) {
 			held <- r.env.DB.Exec(hctx, `WITH l AS (SELECT 1 FROM ctrlz.sms_counters WHERE scope = 'global' AND key = 'all'
 			  AND day = (now() AT TIME ZONE 'Asia/Tehran')::date FOR UPDATE) SELECT pg_sleep(30) FROM l`)
 		}()
-		time.Sleep(400 * time.Millisecond)
-		go func() { time.Sleep(time.Second); stop() }()
+		if err := r.env.AwaitSleepers(1); err != nil {
+			t.Error(err)
+		}
+		// The stop arrives once the record is PARKED on the row, which is what the test means by "already
+		// waiting"; it no longer guesses a second.
+		go func() {
+			if err := r.env.AwaitLockWaiters(1); err != nil {
+				t.Error(err)
+			}
+			stop()
+		}()
 	}
 	w, err := smssend.New(smssend.Config{Store: r.worker, Router: r.router, Keys: r.ring, Log: log, BeforeRecord: hook})
 	if err != nil {

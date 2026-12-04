@@ -63,3 +63,22 @@ func (s *State) Acquire(ts []Touch) error {
 	}
 	return nil
 }
+
+// RankRiver is where River's own statements sit: after everything, the audit log included. River's tables are in schema
+// river, which nothing else of the module touches, and its statements run on the transaction directly and are not read by
+// Analyze, so the one call that lets them run (store.GlobalTx.RiverInsert) declares them last: any statement that follows
+// in the transaction would take a lock below them and is refused with an OrderError.
+const RankRiver Rank = 950
+
+// AcquireRiver declares that River's statements ran in this transaction.
+func (s *State) AcquireRiver() error {
+	if s.held == nil {
+		s.held = map[string]Mode{}
+	}
+	if s.highest > RankRiver {
+		return &OrderError{Table: "river", Rank: RankRiver, Held: s.highestTable, HeldRnk: s.highest}
+	}
+	s.held["river"] = Write
+	s.highest, s.highestTable = RankRiver, "river"
+	return nil
+}

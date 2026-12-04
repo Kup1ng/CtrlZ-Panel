@@ -8,6 +8,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/app"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // TestPostgresDownAtStart is the "Postgres down at start" row of 18.3: the HTTP
@@ -52,16 +53,12 @@ func TestPostgresDownAtStart(t *testing.T) {
 				t.Errorf("the log says the database is connected while it is down: %s", out)
 			}
 			restart()
-			deadline := time.Now().Add(90 * time.Second)
-			for {
-				code, _ := get(t, "http://"+addr+"/readyz")
-				if code == 200 {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("/readyz is still %d after Postgres came back", code)
-				}
-				time.Sleep(time.Second)
+			code := 0
+			if !testwait.Holds(90*time.Second, time.Second, func() bool {
+				code, _ = get(t, "http://"+addr+"/readyz")
+				return code == 200
+			}) {
+				t.Fatalf("/readyz is still %d after Postgres came back", code)
 			}
 			// The next role starts with the database down again.
 			if role == app.RoleAPI {

@@ -37,6 +37,11 @@ describe("createAppFormat fa", () => {
     expect(s).toContain("دقیقه");
   });
   it("names countries in Persian", () => expect(f.regionName("ir")).toBe("ایران"));
+  it("lists names with the language's own conjunction", () => {
+    const out = f.list(["a", "b", "c"]);
+    expect(out).toContain("و");
+    expect(out).not.toContain(" and ");
+  });
 });
 
 describe("createAppFormat en", () => {
@@ -51,6 +56,7 @@ describe("createAppFormat en", () => {
     expect(f.percent(0.5)).toBe("50%");
   });
   it("names countries in English", () => expect(f.regionName("IR")).toBe("Iran"));
+  it("lists names with the language's own conjunction", () => expect(f.list(["a", "b", "c"])).toBe("a, b, and c"));
 });
 
 describe("relative", () => {
@@ -102,5 +108,22 @@ describe("countries", () => {
     expect(isCountryCode("IR")).toBe(true);
     expect(isCountryCode("ir")).toBe(false);
     expect(isCountryCode("XX")).toBe(false);
+  });
+});
+
+describe("utcOffset (the Schedule's time zone search, T-254)", () => {
+  const f = createAppFormat("fa");
+  it("reads the offset of a zone in minutes, half hours and a 45-minute zone included", () => {
+    expect(f.utcOffset("Asia/Tehran", NOON_UTC)).toBe(210);
+    expect(f.utcOffset("Asia/Kathmandu", NOON_UTC)).toBe(345);
+    expect(f.utcOffset("UTC", NOON_UTC)).toBe(0);
+    expect(f.utcOffset("America/New_York", NOON_UTC)).toBe(-300);
+  });
+  it("follows the date: Berlin is an hour ahead in winter and two in summer", () => {
+    expect(f.utcOffset("Europe/Berlin", NOON_UTC)).toBe(60);
+    expect(f.utcOffset("Europe/Berlin", new Date("2026-07-07T12:00:00Z"))).toBe(120);
+  });
+  it("says null for a name the browser does not know", () => {
+    expect(f.utcOffset("Not/AZone", NOON_UTC)).toBeNull();
   });
 });

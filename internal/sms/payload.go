@@ -33,14 +33,24 @@ type otpJSON struct {
 	L string `json:"l"`
 }
 
-// otpAAD is phone \0 purpose (5.2). Binding the row's own phone and purpose to
-// the ciphertext means a ciphertext copied onto another challenge does not open.
-func otpAAD(phone, purpose string) []byte { return []byte(phone + "\x00" + purpose) }
+// otpAAD is phone \0 purpose \0 hex(code hash) (5.2). The challenge row has no id of its own
+// when the code is sealed (the database assigns it at the insert), so the row is named by the
+// keyed hash of its own code, which the issuer computed before the insert and the sender reads
+// back with the row (round 18, primitives-r18-2). A ciphertext copied onto another challenge,
+// of the same phone and purpose or not, meets a different hash and does not open: the copy that
+// used to make the sender deliver an old code while the row checked a new one, and so locked the
+// victim out of SMS sign-in, is refused. An attacker who copies the hash with it delivers a code
+// that still verifies, so nothing is denied.
+func otpAAD(phone, purpose string, codeHash []byte) keyring.Context {
+	return keyring.DigestContext(codeHash, phone, purpose)
+}
 
 // SealOTP seals the delivery payload under otp_delivery: {"t": template,
 // "c": code, "l": locale}. The locale rides in the payload so otp_challenges
-// needs no column for it.
-func SealOTP(ring *keyring.Ring, phone, purpose string, d OTPDelivery) ([]byte, error) {
+// needs no column for it. codeHash is the code_hash the challenge row will hold. An empty phone,
+// an empty purpose or a hash that is not a real digest gives the zero Context, which the ring
+// refuses with ErrSeal (keyring.DigestContext, rounds 17 and 18).
+func SealOTP(ring *keyring.Ring, phone, purpose string, codeHash []byte, d OTPDelivery) ([]byte, error) {
 	if !ValidTemplate(d.Template) || !ValidLocale(d.Locale) {
 		return nil, ErrPayload
 	}
@@ -49,13 +59,13 @@ func SealOTP(ring *keyring.Ring, phone, purpose string, d OTPDelivery) ([]byte, 
 		return nil, ErrPayload
 	}
 	defer wipe(plain)
-	return ring.Seal(keyring.DomainOTPDelivery, otpAAD(phone, purpose), plain)
+	return ring.Seal(keyring.DomainOTPDelivery, otpAAD(phone, purpose, codeHash), plain)
 }
 
 // OpenOTP opens delivery_ct. A wrong key, a damaged row and a payload of the
 // wrong shape all return an error with no detail.
-func OpenOTP(ring *keyring.Ring, phone, purpose string, ct []byte) (OTPDelivery, error) {
-	plain, err := ring.Open(keyring.DomainOTPDelivery, otpAAD(phone, purpose), ct)
+func OpenOTP(ring *keyring.Ring, phone, purpose string, codeHash, ct []byte) (OTPDelivery, error) {
+	plain, err := ring.Open(keyring.DomainOTPDelivery, otpAAD(phone, purpose, codeHash), ct)
 	if err != nil {
 		return OTPDelivery{}, err
 	}
@@ -76,10 +86,12 @@ type outboxJSON struct {
 
 // outboxAAD is id \0 phone (8.2). The id is generated in Go before the insert,
 // because the database default is unknown until the row exists.
-func outboxAAD(id uuid.UUID, phone string) []byte { return []byte(id.String() + "\x00" + phone) }
+func outboxAAD(id uuid.UUID, phone string) keyring.Context {
+	return keyring.RowContext([]uuid.UUID{id}, phone)
+}
 
-// SealOutbox seals the value of an sms_outbox row (an invite code, or the
-// number of a test send) under sms_cred. The admin service calls it with the id
+// SealOutbox seals the value of an sms_outbox row (the value of a test send; a
+// security notice has none, D67 and question 19) under sms_cred. The admin service calls it with the id
 // it will insert.
 func SealOutbox(ring *keyring.Ring, id uuid.UUID, phone string, value secret.String) ([]byte, error) {
 	plain, err := json.Marshal(outboxJSON{V: value.Reveal()})
@@ -105,8 +117,8 @@ func OpenOutbox(ring *keyring.Ring, id uuid.UUID, phone string, ct []byte) (secr
 }
 
 // credentialsAAD is id \0 provider (8.2).
-func credentialsAAD(id uuid.UUID, provider string) []byte {
-	return []byte(id.String() + "\x00" + provider)
+func credentialsAAD(id uuid.UUID, provider string) keyring.Context {
+	return keyring.RowContext([]uuid.UUID{id}, provider)
 }
 
 // SealCredentials seals a gateway's credentials JSON under sms_cred. plain is

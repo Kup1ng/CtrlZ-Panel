@@ -102,7 +102,7 @@ func loadCompose(t *testing.T) compose {
 
 func TestComposeServices(t *testing.T) {
 	c := loadCompose(t)
-	want := []string{"caddy", "caddy-init", "api", "admin", "worker", "hub", "web-panel", "web-admin", "postgres", "clickhouse", "valkey", "migrate", "rekey"}
+	want := []string{"caddy", "caddy-init", "api", "admin", "worker", "hub", "web-panel", "web-admin", "postgres", "clickhouse", "valkey-api", "valkey-admin", "migrate", "migrate-analytics", "rekey", "domain-apply"}
 	var got []string
 	for n := range c.Services {
 		got = append(got, n)
@@ -114,8 +114,8 @@ func TestComposeServices(t *testing.T) {
 	}
 }
 
-// Only the front door is published in P1, and nothing else, no database port, ever. Rule 28: the
-// host publishes the ports of caddy, exactly 80 and 443 (admin-r11-3: the count of two was checked,
+// Only the front door and the hub's node port are published, and nothing else, no database port, ever.
+// Rule 28: the host publishes the ports of caddy, exactly 80 and 443, and the hub's 9443 (admin-r11-3: the count of two was checked,
 // so a second mapping of 443 to another port, or a bind of the admin port through caddy, passed).
 func TestComposePublishesNoDatabasePort(t *testing.T) {
 	c := loadCompose(t)
@@ -129,19 +129,31 @@ func TestComposePublishesNoDatabasePort(t *testing.T) {
 			if len(s.Ports) != 2 || seen["80"] != 1 || seen["443"] != 1 {
 				t.Errorf("caddy publishes %v, want container ports 80 and 443, once each, and nothing else", s.Ports)
 			}
+		case "hub":
+			// The node port of P4 (p4-nodes 5.1): the hub publishes TCP 9443 and nothing else. Its health mux
+			// stays on loopback inside the container (CTRLZ_LISTEN, requireLoopbackIfHealthOnly), so what
+			// the port serves is the gRPC and the install files behind the hub's own limits, never /readyz
+			// (admin-r10-4: a published /readyz took a pooled database connection for anyone).
+			if len(s.Ports) != 1 || containerPort(s.Ports[0]) != "9443" {
+				t.Errorf("hub publishes %v, want container port 9443 once and nothing else", s.Ports)
+			}
 		default:
-			// The hub is in this list since round 10 (admin-r10-4): in P1 it serves the health mux
-			// and nothing else, and a published port gave the internet an unauthenticated /readyz that
-			// takes a pooled database connection. It joins caddy here when P4 gives it an mTLS listener.
 			if len(s.Ports) != 0 {
-				t.Errorf("%s publishes %v; only caddy may publish a port", name, s.Ports)
+				t.Errorf("%s publishes %v; only caddy and the hub may publish a port", name, s.Ports)
 			}
 		}
 	}
-	for _, db := range []string{"postgres", "clickhouse", "valkey"} {
+	for _, db := range []string{"postgres", "clickhouse"} {
 		s := c.Services[db]
 		if len(s.Networks.names) != 1 || s.Networks.names[0] != "backend" {
 			t.Errorf("%s is on networks %v, want only backend", db, s.Networks.names)
+		}
+	}
+	// A Valkey server is on the internal network of its own zone and on no other (round 16, admin-r16-6).
+	for _, zone := range []string{"api", "admin"} {
+		s := c.Services["valkey-"+zone]
+		if len(s.Networks.names) != 1 || s.Networks.names[0] != "vk_"+zone {
+			t.Errorf("valkey-%s is on networks %v, want only vk_%s", zone, s.Networks.names, zone)
 		}
 	}
 	if !c.Networks["backend"].Internal {
@@ -157,29 +169,13 @@ func containerPort(entry string) string {
 	return strings.TrimSuffix(entry[i+1:], "/tcp")
 }
 
-var secretName = regexp.MustCompile(`(?i)(PASSWORD|SECRET|TOKEN|KEY)`)
-
-// Passwords are Docker secrets: a file path in an environment variable ending
-// in _FILE, never a value.
+// Passwords are Docker secrets, files under /run/secrets. What a service has as its environment is a closed
+// table (TestComposeEnvironmentIsAClosedTable, composeenv_test.go), not a list of names that look like secrets,
+// and every host variable the file expands is on a list too: a credential that a word list did not name had a
+// way in until round 17 (admin-r17-5). This test keeps the secrets themselves: declared, used, one owner.
 func TestComposeSecretsAreFiles(t *testing.T) {
 	c := loadCompose(t)
 	for name, s := range c.Services {
-		for k, v := range s.Environment {
-			// CTRLZ_VALKEY_ADDR contains "KEY" by accident (VAL-KEY). A host:port
-			// names no secret; its password is CTRLZ_VALKEY_PASSWORD_FILE, which this
-			// test still checks. The same holds for the ACL user name CTRLZ_VALKEY_USER.
-			if !secretName.MatchString(k) || strings.HasSuffix(k, "_ADDR") || strings.HasSuffix(k, "_USER") {
-				continue
-			}
-			if !strings.HasSuffix(k, "_FILE") || !strings.HasPrefix(v, "/run/secrets/") {
-				t.Errorf("%s: environment %s=%q looks like a secret value; use a *_FILE variable pointing into /run/secrets", name, k, v)
-			}
-		}
-		for _, cmd := range s.Command {
-			if secretName.MatchString(cmd) && !strings.Contains(cmd, "/run/secrets/") && strings.Contains(cmd, "=") && !strings.Contains(cmd, "PASSWORD_FILE") {
-				t.Errorf("%s: command argument %q may carry a secret", name, cmd)
-			}
-		}
 		for _, sec := range s.Secrets {
 			def, ok := c.Secrets[sec]
 			if !ok {
@@ -206,18 +202,31 @@ func TestComposeSecretsAreFiles(t *testing.T) {
 	// leaked worker password cannot reach the second factor.
 	owner := map[string][]string{
 		"pg_tenant_password": {"api"}, "pg_admin_password": {"admin"}, "pg_hub_password": {"hub"},
-		"pg_worker_password": {"worker"}, "pg_keytool_password": {"rekey"}, "pg_compiler_password": {"worker"}, "pg_migrator_password": {"migrate"},
+		"pg_worker_password": {"worker"}, "pg_keytool_password": {"rekey"}, "pg_domain_apply_password": {"domain-apply"}, "pg_compiler_password": {"worker"}, "pg_migrator_password": {"migrate"},
+		// The five ClickHouse users, one secret and one holder each (P5 3.4); clickhouse, which writes their
+		// hashes, holds all five and is excused below like postgres. spool_key_prev is the hub's alone.
+		"clickhouse_migrator_password": {"migrate-analytics"}, "clickhouse_ingest_password": {"hub"}, "clickhouse_api_password": {"api"},
+		"clickhouse_preview_password": {"worker"}, "clickhouse_janitor_password": {"worker"}, "spool_key_prev": {"hub"},
 	}
 	for sec, holders := range owner {
+		// The database that makes the role from the secret holds it too: postgres for pg_*, clickhouse for
+		// clickhouse_* (its wrapper writes the hash of each).
+		creator := ""
+		switch {
+		case strings.HasPrefix(sec, "pg_"):
+			creator = "postgres"
+		case strings.HasPrefix(sec, "clickhouse_"):
+			creator = "clickhouse"
+		}
 		for name, s := range c.Services {
 			has := contains(s.Secrets, sec)
 			holder := contains(holders, name)
 			switch {
 			case holder && !has:
 				t.Errorf("%s lacks its secret %s", name, sec)
-			case name == "postgres" && !has:
-				t.Errorf("postgres needs %s to create the role", sec)
-			case !holder && name != "postgres" && has:
+			case creator != "" && name == creator && !has:
+				t.Errorf("%s needs %s to create the role", name, sec)
+			case !holder && name != creator && has:
 				t.Errorf("%s holds %s, which belongs to %v", name, sec, holders)
 			}
 		}
@@ -226,10 +235,10 @@ func TestComposeSecretsAreFiles(t *testing.T) {
 
 func TestComposeContainersAreLimitedAndRotated(t *testing.T) {
 	c := loadCompose(t)
-	// The official Postgres and ClickHouse images start as root to fix
-	// ownership of their data directory and then drop to their own user, so
-	// they cannot run with every capability dropped or a read-only root.
-	needsRoot := map[string]bool{"postgres": true, "clickhouse": true}
+	// The official Postgres and ClickHouse images start as root to fix ownership of their data directory and then drop to their own
+	// user, so their root filesystem cannot be read-only. They do drop every capability and add five back (composekeys holds which
+	// five), so cap_drop ALL is required of every service here and only read_only is exempt for these two.
+	writableRoot := map[string]bool{"postgres": true, "clickhouse": true}
 	for name, s := range c.Services {
 		if s.Logging.Driver != "json-file" || s.Logging.Options["max-size"] == "" || s.Logging.Options["max-file"] == "" {
 			t.Errorf("%s has no log rotation: %+v", name, s.Logging)
@@ -240,13 +249,11 @@ func TestComposeContainersAreLimitedAndRotated(t *testing.T) {
 		if !contains(s.SecurityOpt, "no-new-privileges:true") {
 			t.Errorf("%s may gain privileges", name)
 		}
-		if !needsRoot[name] {
-			if !contains(s.CapDrop, "ALL") {
-				t.Errorf("%s keeps capabilities", name)
-			}
-			if !s.ReadOnly {
-				t.Errorf("%s has a writable root filesystem", name)
-			}
+		if !contains(s.CapDrop, "ALL") {
+			t.Errorf("%s keeps capabilities", name)
+		}
+		if !writableRoot[name] && !s.ReadOnly {
+			t.Errorf("%s has a writable root filesystem", name)
 		}
 	}
 }
@@ -391,21 +398,23 @@ func TestComposeProfiles(t *testing.T) {
 			t.Errorf("standard.env lacks %s", k)
 		}
 	}
-	total := func(env map[string]string) int {
-		sum := 0
-		for k, v := range env {
-			if !strings.HasPrefix(k, "MEM_") {
-				continue
-			}
-			n := mib(t, v)
-			switch k {
-			case "MEM_WEB":
-				n *= 2 // web-panel and web-admin
-			}
-			sum += n
+	// A profile variable is taken by every service that names it in its mem_limit, so the total counts it once
+	// for each of them (admin-r16-25: MEM_VALKEY was counted once while two Valkey servers take it, and the
+	// sum was 128 or 256 MiB short). The multiplier is read from the Compose file, not typed here, so a service
+	// added tomorrow that takes a variable is counted by itself; a MEM_ variable no service takes is a stale
+	// line of the profile and fails.
+	takers := map[string]int{}
+	for _, svc := range loadCompose(t).Services {
+		if m := regexp.MustCompile(`\$\{(MEM_[A-Z0-9_]+):-`).FindStringSubmatch(svc.MemLimit); m != nil {
+			takers[m[1]]++
 		}
-		return sum
 	}
+	for k := range small {
+		if strings.HasPrefix(k, "MEM_") && takers[k] == 0 {
+			t.Errorf("%s is in the profile and no service takes it in its mem_limit", k)
+		}
+	}
+	total := func(env map[string]string) int { return memTotal(t, env, takers) }
 	if s := total(small); s > 6*1024 {
 		t.Errorf("the small profile limits add up to %d MiB; an 8 GB host needs them under 6 GiB", s)
 	}
@@ -448,78 +457,6 @@ func TestComposeProfiles(t *testing.T) {
 	}
 }
 
-// TestProofKeyIsMountedIntoTheHubOnly: proof_key derives the TXT code of a UDP
-// proof (contract 3.5). Whoever has it can compute the code that went to
-// somebody else's address, so it lives with the hub and the nodes and nowhere
-// else: not in Postgres, and not in api, admin, worker, migrate or the database
-// containers (review NEW-1).
-func TestProofKeyIsMountedIntoTheHubOnly(t *testing.T) {
-	c := loadCompose(t)
-	hub, ok := c.Services["hub"]
-	if !ok {
-		t.Fatal("no hub service")
-	}
-	if !contains(hub.Secrets, "proof_key") {
-		t.Error("the hub does not mount proof_key")
-	}
-	if got := hub.Environment["CTRLZ_PROOF_KEY_FILE"]; got != "/run/secrets/proof_key" {
-		t.Errorf("the hub reads the key from %q", got)
-	}
-	for name, s := range c.Services {
-		if name == "hub" {
-			continue
-		}
-		if contains(s.Secrets, "proof_key") {
-			t.Errorf("%s mounts proof_key", name)
-		}
-		for k, v := range s.Environment {
-			if strings.Contains(strings.ToLower(k+v), "proof_key") {
-				t.Errorf("%s names the proof key in its environment: %s", name, k)
-			}
-		}
-	}
-	if def, ok := c.Secrets["proof_key"]; !ok || !strings.HasSuffix(def.File, "/proof_key") {
-		t.Errorf("the secret definition: %+v", def)
-	}
-	gen, err := os.ReadFile(filepath.Join(repoRoot(t), "scripts", "gen-secrets.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(gen), "proof_key") {
-		t.Error("scripts/gen-secrets.sh does not create proof_key")
-	}
-
-	// Not in the database: no migration statement and no bootstrap file names it
-	// (comments may explain why).
-	root := repoRoot(t)
-	var files []string
-	for _, pattern := range []string{"migrations/postgres/*.sql", "migrations/postgres/bootstrap/*.sql", "deploy/compose/postgres/initdb/*"} {
-		m, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, m...)
-	}
-	if len(files) < 10 {
-		t.Fatalf("found only %d database files; the glob is wrong", len(files))
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for i, ln := range strings.Split(string(b), "\n") {
-			code := ln
-			if j := strings.Index(code, "--"); j >= 0 {
-				code = code[:j]
-			}
-			if strings.Contains(strings.ToLower(code), "proof_key") {
-				t.Errorf("%s:%d names proof_key in code", f, i+1)
-			}
-		}
-	}
-}
-
 // allowedSecretLines are the only lines of a compose command, entrypoint or
 // healthcheck that may mention a Docker secret. A secret read out of a file can
 // become part of a process's arguments, or of the environment of a process that
@@ -547,13 +484,44 @@ func TestProofKeyIsMountedIntoTheHubOnly(t *testing.T) {
 //   - the ClickHouse lines read the file into a pipe or a test, never into a
 //     variable, an argument or an environment;
 //   - printf is a shell builtin, so no process is started that /proc could show;
-//   - the two Valkey ACL lines pass one secret each to the printf builtin, which starts no process
-//     whose arguments /proc could show, and the file they write is a private file in a tmpfs.
+//   - the Valkey start file (deploy/compose/valkey/start.sh, judged by the same list below) reads its own
+//     zone's secret inside the argument of a printf, a shell builtin that starts no process whose arguments
+//     /proc could show, and in the shape test of the secret (admin-r17-7). It keeps the secret in no variable (admin-r16-21): a
+//     variable is a second place the lint cannot follow, so no line on this list may bind the raw secret to
+//     one (TestAllowedSecretLinesBindNoRawSecretToAVariable); the file the printf writes is a private file in
+//     a tmpfs.
 var allowedSecretLines = []string{
-	`if [ -z "$(tr -d '\r\n' < /run/secrets/clickhouse_password)" ]; then`,
-	`hash=$(tr -d '\r\n' < /run/secrets/clickhouse_password | sha256sum | cut -d' ' -f1)`,
-	`printf 'user api on >%s ~ctrlz:rl:api:* -@all +hello +auth +reset +client|setinfo +client|setname +evalsha +time +hmget +hset +pexpire\n' "$(tr -d '\r\n' < /run/secrets/valkey_password_api)"`,
-	`printf 'user admin on >%s ~ctrlz:rl:admin:* -@all +hello +auth +reset +client|setinfo +client|setname +evalsha +time +hmget +hset +pexpire +zadd +zremrangebyscore +zrange +zrem +unlink\n' "$(tr -d '\r\n' < /run/secrets/valkey_password_admin)"`,
+	`if [ -z "$(tr -d '\r\n' < /run/secrets/clickhouse_migrator_password)" ]; then`,
+	`if [ -z "$(tr -d '\r\n' < /run/secrets/clickhouse_ingest_password)" ]; then`,
+	`if [ -z "$(tr -d '\r\n' < /run/secrets/clickhouse_api_password)" ]; then`,
+	`if [ -z "$(tr -d '\r\n' < /run/secrets/clickhouse_preview_password)" ]; then`,
+	`if [ -z "$(tr -d '\r\n' < /run/secrets/clickhouse_janitor_password)" ]; then`,
+	`hash_migrator=$(tr -d '\r\n' < /run/secrets/clickhouse_migrator_password | sha256sum | cut -d' ' -f1)`,
+	`hash_ingest=$(tr -d '\r\n' < /run/secrets/clickhouse_ingest_password | sha256sum | cut -d' ' -f1)`,
+	`hash_api=$(tr -d '\r\n' < /run/secrets/clickhouse_api_password | sha256sum | cut -d' ' -f1)`,
+	`hash_preview=$(tr -d '\r\n' < /run/secrets/clickhouse_preview_password | sha256sum | cut -d' ' -f1)`,
+	`hash_janitor=$(tr -d '\r\n' < /run/secrets/clickhouse_janitor_password | sha256sum | cut -d' ' -f1)`,
+	`if [ "$(grep -c '' "/run/secrets/valkey_password_$zone")" != 1 ] || ! grep -Eqx "[A-Za-z0-9]{32,}$cr?" "/run/secrets/valkey_password_$zone"; then`,
+}
+
+// allowedSecretShapes are the lines that read a secret in a shape and not character for character: the ACL
+// line of one zone's user, whose text (the commands) is judged by valkeyACLProblems and not here. The
+// secret is the argument of a printf and nothing else on the line holds it.
+var allowedSecretShapes = []*regexp.Regexp{
+	regexp.MustCompile(`^(api|admin)\) printf 'user (api|admin) on >%s [^']*' "\$\(tr -d '\\r\\n' < "/run/secrets/valkey_password_\$zone"\)" ;;$`),
+}
+
+// secretLineAllowed says whether a line that mentions a secret is one the file may have.
+func secretLineAllowed(ln string) bool {
+	if contains(allowedSecretLines, ln) {
+		return true
+	}
+	for _, re := range allowedSecretShapes {
+		if re.MatchString(ln) {
+			return true
+		}
+	}
+	return false
 }
 
 // secretMention finds a line that has anything to do with the secret store. It
@@ -629,7 +597,7 @@ func secretLines(script string) []string {
 func secretUseProblems(script string) []string {
 	var out []string
 	for _, ln := range secretLines(script) {
-		if !contains(allowedSecretLines, ln) {
+		if !secretLineAllowed(ln) {
 			out = append(out, "a line that reads a secret in a shape that is not on the list: "+ln)
 		}
 	}
@@ -648,9 +616,15 @@ func TestSecretUseProblems(t *testing.T) {
 		{"the former env prefix of the Valkey healthcheck, no longer on the list", `REDISCLI_AUTH="$$(tr -d '\r\n' < /run/secrets/valkey_password)" valkey-cli --no-auth-warning ping | grep -q PONG`, true},
 		{"the former Valkey healthcheck, which keeps a CR", `REDISCLI_AUTH="$$(cat /run/secrets/valkey_password)" valkey-cli --no-auth-warning ping | grep -q PONG`, true},
 		{"the former requirepass line, no longer on the list", "umask 077\nprintf 'requirepass %s\n' \"$$(cat /run/secrets/valkey_password)\" > /tmp/auth.conf", true},
-		{"builtin printf of one ACL user", "umask 077\n{\n" + strings.ReplaceAll(allowedSecretLines[2], "$", "$$") + "\n} > /tmp/users.acl", false},
-		{"hash in a subshell", `hash=$$(tr -d '\r\n' < /run/secrets/clickhouse_password | sha256sum | cut -d' ' -f1)`, false},
-		{"empty check without a variable", `if [ -z "$$(tr -d '\r\n' < /run/secrets/clickhouse_password)" ]; then`, false},
+		{"builtin printf of one ACL user", "umask 077\n{\n" + `api) printf 'user api on >%s ~ctrlz:rl:api:* -@all +ping\n' "$(tr -d '\r\n' < "/run/secrets/valkey_password_$zone")" ;;` + "\n} > /tmp/users.acl", false},
+		{"the shape test of the Valkey start file", `if [ "$(grep -c '' "/run/secrets/valkey_password_$zone")" != 1 ] || ! grep -Eqx "[A-Za-z0-9]{32,}$cr?" "/run/secrets/valkey_password_$zone"; then`, false},
+		// admin-r16-21: the secret held in a variable made every later use of the variable invisible.
+		{"the secret in a shell variable", `svc_pw=$(tr -d '\r\n' < "/run/secrets/valkey_password_$zone")`, true},
+		{"a printf arm that also writes the secret elsewhere", `api) printf 'user api on >%s ~x\n' "$(tr -d '\r\n' < "/run/secrets/valkey_password_$zone")" > /tmp/leak ;;`, true},
+		{"a printf arm that gives the secret to a command", `api) valkey-cli -a "$(tr -d '\r\n' < "/run/secrets/valkey_password_$zone")" ping ;;`, true},
+		{"a printf arm of a user that is no zone", `x) printf 'user x on >%s ~x\n' "$(tr -d '\r\n' < "/run/secrets/valkey_password_$zone")" ;;`, true},
+		{"hash in a subshell", `hash_api=$$(tr -d '\r\n' < /run/secrets/clickhouse_api_password | sha256sum | cut -d' ' -f1)`, false},
+		{"empty check without a variable", `if [ -z "$$(tr -d '\r\n' < /run/secrets/clickhouse_api_password)" ]; then`, false},
 		{"no secret", `pg_isready -h 127.0.0.1`, false},
 
 		// The spellings the second review found that the first lint let through.
@@ -668,7 +642,7 @@ func TestSecretUseProblems(t *testing.T) {
 		// Ways to hide the path, and a line that is only close to a listed one.
 		{"path split by a line continuation", "valkey-cli -a \"$(cat /ru\\\nn/sec\\\nrets/x)\" ping", true},
 		{"changing directory first", "cd /run\nvalkey-cli -a \"$(cat secrets/x)\" ping", true},
-		{"a listed line with something after it", `hash=$$(tr -d '\r\n' < /run/secrets/clickhouse_password | sha256sum | cut -d' ' -f1); echo $$hash`, true},
+		{"a listed line with something after it", `hash_api=$$(tr -d '\r\n' < /run/secrets/clickhouse_api_password | sha256sum | cut -d' ' -f1); echo $$hash_api`, true},
 		{"a listed line with another secret", `hash=$$(tr -d '\r\n' < /run/secrets/valkey_password | sha256sum | cut -d' ' -f1)`, true},
 		{"the previous ClickHouse hash line", `hash=$$(printf %s "$$(cat /run/secrets/clickhouse_password)" | sha256sum | cut -d' ' -f1)`, true},
 
@@ -784,11 +758,38 @@ func TestComposeSecretsStayOutOfArgumentsAndEnvironments(t *testing.T) {
 			}
 		}
 	}
+	// The Valkey start file is a script the Compose file mounts and runs, and the one place the two zones'
+	// secrets are read, so the same list judges it (comments are not code).
+	start, err := os.ReadFile(filepath.Join(repoRoot(t), "deploy", "compose", "valkey", "start.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var code []string
+	for _, ln := range strings.Split(string(start), "\n") {
+		if !strings.HasPrefix(strings.TrimSpace(ln), "#") {
+			code = append(code, ln)
+		}
+	}
+	for _, ln := range secretLines(strings.Join(code, "\n")) {
+		seen[ln] = true
+	}
+	for _, problem := range secretUseProblems(strings.Join(code, "\n")) {
+		t.Errorf("valkey/start.sh: %s", problem)
+	}
 	// Every listed shape is one the file really uses. A line that is listed and
 	// unused is a shape someone may bring back later without the lint noticing.
 	for _, want := range allowedSecretLines {
 		if !seen[want] {
 			t.Errorf("allowed line %q is not used by any command, entrypoint or healthcheck; remove it from the list", want)
+		}
+	}
+	for _, re := range allowedSecretShapes {
+		used := false
+		for ln := range seen {
+			used = used || re.MatchString(ln)
+		}
+		if !used {
+			t.Errorf("allowed shape %v matches no line of the stack; remove it from the list", re)
 		}
 	}
 	// The ClickHouse server must not get the password from its environment, and
@@ -848,6 +849,41 @@ func TestClickHouseWrapperFailsClosed(t *testing.T) {
 	if exit1 > 0 && !strings.Contains(lines[exit1-1], ">&2") {
 		t.Error("the refusal does not say why on stderr")
 	}
+	// The two files that carry the grants, profiles, constraints and row-policy settings must be regular,
+	// non-empty files before anything is written: a config user with no <grants> has every right, and Docker
+	// turns a missing bind source into a directory. The checks do not start with "if [ -z", which counts the
+	// five secret files below.
+	for _, f := range []string{"/etc/clickhouse-server/users.d/ctrlz-users.xml", "/etc/clickhouse-server/config.d/ctrlz.xml"} {
+		i := strings.Index(script, f)
+		if i < 0 {
+			t.Errorf("the wrapper does not check %s", f)
+			continue
+		}
+		if j := strings.Index(script, "cat > /etc/clickhouse-server/users.d/"); j >= 0 && i > j {
+			t.Errorf("the check of %s comes after the users.d write", f)
+		}
+	}
+	if !strings.Contains(script, `[ ! -f "$f" ] || [ ! -s "$f" ]`) {
+		t.Error("the wrapper does not test that the two config files are regular and non-empty")
+	}
+	// Five users, five files: every one is checked before the first byte is written, so a single empty
+	// file stops the container with no user file at all (P5 3.4). A sixth user without a check would be a
+	// user with no password.
+	checks := 0
+	for i, ln := range lines {
+		if strings.HasPrefix(strings.TrimSpace(ln), "if [ -z") {
+			checks++
+			if write >= 0 && i > write {
+				t.Errorf("the empty check on line %d comes after the users.d write", i)
+			}
+		}
+	}
+	if checks != 5 {
+		t.Errorf("the wrapper checks %d secret files, want 5 (one for each ClickHouse user)", checks)
+	}
+	if got := strings.Count(script, "<password_sha256_hex>"); got != 5 {
+		t.Errorf("the user file gives %d users a password hash, want 5", got)
+	}
 	// set -e does not apply to a command that is part of ||, && or an if, so
 	// the commands that make the file must stand alone.
 	for _, i := range []int{write, chown} {
@@ -904,7 +940,7 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 	})
 	t.Run("an existing empty file is reported", func(t *testing.T) {
 		dir := t.TempDir()
-		empty := filepath.Join(dir, "clickhouse_password")
+		empty := filepath.Join(dir, "clickhouse_api_password")
 		if err := os.WriteFile(empty, nil, 0o444); err != nil {
 			t.Fatal(err)
 		}
@@ -913,7 +949,7 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 		if code == 0 {
 			t.Errorf("exit code 0 with an empty secret in place\n%s", out)
 		}
-		if !strings.Contains(out, "clickhouse_password") {
+		if !strings.Contains(out, "clickhouse_api_password") {
 			t.Errorf("the message does not name the file:\n%s", out)
 		}
 	})
@@ -924,10 +960,11 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 			t.Fatalf("exit code %d\n%s", code, out)
 		}
 		entries, _ := os.ReadDir(dir)
-		// 12 passwords (two for Valkey, one per service) and the proof key, kek_root, and 8 key files derived by
-		// the (stubbed) throwaway container.
-		if len(entries) != 21 {
-			t.Errorf("%d secret files, want 21", len(entries))
+		// 13 passwords (two for Valkey, one per service) with the five ClickHouse users in place of one (P5 3.4), the empty spool_key_prev, the 11 files of the node trust (P4 3.3), kek_root, 9 key
+		// files derived by the (stubbed) throwaway container, the public half of the invite signing key beside them (D67), and
+		// block_root_key, the 32 random bytes of the block page roots (p4b-proxy 10.3).
+		if len(entries) != 40 {
+			t.Errorf("%d secret files, want 40", len(entries))
 		}
 		for _, e := range entries {
 			b, err := os.ReadFile(filepath.Join(dir, e.Name()))
@@ -940,6 +977,11 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 				if len(b) != 32 {
 					t.Errorf("kek_root is %d bytes, want 32", len(b))
 				}
+			case e.Name() == "spool_key_prev":
+				// Empty on purpose: no rotation is going on (P5 3.4).
+				if len(b) != 0 {
+					t.Errorf("spool_key_prev is %d bytes, want an empty file", len(b))
+				}
 			case !strings.HasPrefix(e.Name(), "kek_") && len(b) < 32:
 				t.Errorf("%s: %d bytes", e.Name(), len(b))
 			}
@@ -948,7 +990,7 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 		// no network, a read-only root, no capabilities, the host user and the
 		// secrets directory as the only mount.
 		args, _ := os.ReadFile(log)
-		for _, want := range []string{"run --rm --network none --read-only --cap-drop ALL --user ", ":/secrets ctrlz/panel:dev keys derive"} {
+		for _, want := range []string{"run --pull never --rm --network none --read-only --cap-drop ALL --user ", ":/secrets ctrlz/panel:dev keys derive"} {
 			if !strings.Contains(string(args), want) {
 				t.Errorf("docker was called as %q, want it to contain %q", strings.TrimSpace(string(args)), want)
 			}
@@ -1077,7 +1119,7 @@ func stubDocker(t *testing.T, haveImage bool) (binDir, logFile string) {
 		"run) echo \"$@\" >> '" + filepath.ToSlash(logFile) + "'\n" +
 		"  prev=''; dir=''\n" +
 		"  for a in \"$@\"; do if [ \"$prev\" = '-v' ]; then dir=${a%:/secrets}; fi; prev=$a; done\n" +
-		"  for d in user_totp admin_totp sms_cred otp_delivery auth_mac admin_mac doh_token cert_wrap; do echo '# keyring' > \"$dir/kek_$d\"; done ;;\n" +
+		"  for d in user_totp admin_totp sms_cred otp_delivery auth_mac admin_mac invite_sign doh_token cert_wrap; do echo '# keyring' > \"$dir/kek_$d\"; done; echo '# ctrlz public keys domain=invite_sign' > \"$dir/pub_invite_sign\" ;;\n" +
 		"esac\n"
 	if err := os.WriteFile(filepath.Join(binDir, "docker"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -1296,5 +1338,96 @@ func TestComposeGraceCheckCanFail(t *testing.T) {
 	}
 	if p := graceProblems(map[string]string{"api": "45s", "worker": "46s"}, b); len(p) != 0 {
 		t.Errorf("a grace that is long enough was refused: %v", p)
+	}
+}
+
+// bindsRawSecret reports a line that assigns what a secret file holds to a shell variable. A variable is a
+// place the secret lint cannot follow: it finds a secret by the lines that name its path, so every later use of
+// the variable is a line it does not see (round 16, admin-r16-21; the Valkey start file had done exactly that,
+// with `svc_pw=$(tr ... < /run/secrets/...)` on the list). The one binding the stack makes is of a digest, the
+// ClickHouse hash, which is derived and not the secret; a binding is let through only when the substitution
+// ends in the digest tool.
+func bindsRawSecret(ln string) bool {
+	assign := regexp.MustCompile(`^(?:[a-z]+ )?[A-Za-z_][A-Za-z0-9_]*=`)
+	return assign.MatchString(ln) && !strings.Contains(ln, "| sha256sum |")
+}
+
+// TestAllowedSecretLinesBindNoRawSecretToAVariable holds the list itself to the rule, so that a line added to
+// it later cannot be the one that makes a secret invisible.
+func TestAllowedSecretLinesBindNoRawSecretToAVariable(t *testing.T) {
+	for _, ln := range allowedSecretLines {
+		if bindsRawSecret(ln) {
+			t.Errorf("the allowed line %q binds a secret to a variable", ln)
+		}
+	}
+	for ln, want := range map[string]bool{
+		`svc_pw=$(tr -d '\r\n' < "/run/secrets/valkey_password_$zone")`:                               true,
+		`local pw=$(cat /run/secrets/x)`:                                                              true,
+		`pw="$(cat /run/secrets/x)"`:                                                                  true,
+		`hash_api=$(tr -d '\r\n' < /run/secrets/clickhouse_api_password | sha256sum | cut -d' ' -f1)`: false,
+		`if [ -z "$(tr -d '\r\n' < /run/secrets/clickhouse_api_password)" ]; then`:                    false,
+		`api) printf 'user api on >%s' "$(tr -d '\r\n' < "/run/secrets/valkey_password_$zone")" ;;`:   false,
+	} {
+		if bindsRawSecret(ln) != want {
+			t.Errorf("bindsRawSecret(%q) = %v, want %v", ln, !want, want)
+		}
+	}
+}
+
+// memTotal adds the memory limits of a profile, each counted once for every service that takes the variable.
+func memTotal(t *testing.T, env map[string]string, takers map[string]int) int {
+	t.Helper()
+	sum := 0
+	for k, v := range env {
+		if strings.HasPrefix(k, "MEM_") {
+			sum += mib(t, v) * takers[k]
+		}
+	}
+	return sum
+}
+
+// TestProfileTotalCountsAVariableOnceForEveryServiceThatTakesIt (admin-r16-25): the real profiles fit with room
+// to spare, so the test of their total cannot tell a sum that counts a shared variable once from one that does
+// not; this one can.
+func TestProfileTotalCountsAVariableOnceForEveryServiceThatTakesIt(t *testing.T) {
+	env := map[string]string{"MEM_A": "100m", "MEM_B": "1g", "NOT_MEM": "9g"}
+	if got := memTotal(t, env, map[string]int{"MEM_A": 2, "MEM_B": 1}); got != 1224 {
+		t.Errorf("total %d MiB, want 1224 (100 twice and 1024 once)", got)
+	}
+	if got := memTotal(t, env, map[string]int{"MEM_A": 1, "MEM_B": 1}); got != 1124 {
+		t.Errorf("total %d MiB, want 1124", got)
+	}
+}
+
+// TestGenSecretsRefusesAPublicHalfOfAnotherKey: a private key deleted and made again must not leave the old
+// public half (or the node CA certificate made from the old key) in place with a success report: the intake
+// keys would keep sealing to the old identity and the hub's leaves would not chain to the CA the nodes pin.
+func TestGenSecretsRefusesAPublicHalfOfAnotherKey(t *testing.T) {
+	if _, err := exec.LookPath("openssl"); err != nil {
+		t.Skip("no openssl on PATH")
+	}
+	for _, c := range []struct{ key, stale string }{
+		{"wildcard_intake_key", "wildcard_intake_pub"},
+		{"web_intake_key", "web_intake_pub"},
+		{"policy_key", "policy_key_pub"},
+		{"node_ca_key", "node_ca_pem"},
+	} {
+		t.Run(c.key, func(t *testing.T) {
+			dir := t.TempDir()
+			bin, _ := stubDocker(t, true)
+			if code, out := runGenSecrets(t, dir, bin); code != 0 {
+				t.Fatalf("first run: exit code %d\n%s", code, out)
+			}
+			if err := os.Remove(filepath.Join(dir, c.key)); err != nil {
+				t.Fatal(err)
+			}
+			code, out := runGenSecrets(t, dir, bin)
+			if code == 0 {
+				t.Fatalf("exit code 0 with %s left from the old %s\n%s", c.stale, c.key, out)
+			}
+			if !strings.Contains(out, c.stale) {
+				t.Errorf("the message does not name %s:\n%s", c.stale, out)
+			}
+		})
 	}
 }

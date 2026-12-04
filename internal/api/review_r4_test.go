@@ -5,8 +5,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-
-	"github.com/google/uuid"
 )
 
 // Tests of the P1 auth review, round 4, area "crypto primitives, secrets and
@@ -44,7 +42,7 @@ func TestRegisterFloodWithMadeUpChallengesCostsNoHash(t *testing.T) {
 				pw = long
 			}
 			r := f.client().post("/auth/register", map[string]any{
-				"phone": "09125550777", "challenge_id": uuid.NewString(), "code": "000000", "password": pw,
+				"phone": "09125550777", "challenge_id": junkValue(t), "code": "000000", "password": pw,
 			})
 			// Not 422: scoring never ran. Not 503: no gate was queued on.
 			if r.Code == 401 {

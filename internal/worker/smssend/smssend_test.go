@@ -270,11 +270,22 @@ func (r *rig) lapse() {
 	r.env.Exec(r.t, `UPDATE ctrlz.sms_outbox SET claimed_until = now() - interval '2 minutes' WHERE claimed_until IS NOT NULL`)
 }
 
+// ensureGlobalRow makes the 'all' row of today exist. The global count is sixteen shard rows since 0055
+// (db-r18-2) and an issue picks one at random, so the row a test locks, adds a price to or reads is there only
+// when the test makes it: the spend lives on it and the worker upserts it, but a test that holds it first has
+// to find it.
+func (r *rig) ensureGlobalRow() {
+	r.t.Helper()
+	r.env.Exec(r.t, `INSERT INTO ctrlz.sms_counters (day, scope, key, count) VALUES ((now() AT TIME ZONE 'Asia/Tehran')::date, 'global', 'all', 0)
+ON CONFLICT (day, scope, key) DO NOTHING`)
+}
+
 func (r *rig) counter(scope, key string) int {
 	r.t.Helper()
 	var n int
-	err := r.env.DB.Scan(r.env.Ctx, `SELECT COALESCE((SELECT count FROM ctrlz.sms_counters
-	  WHERE day = (now() AT TIME ZONE 'Asia/Tehran')::date AND scope = $1 AND key = $2), 0)`, []any{scope, key}, &n)
+	// The global count is sixteen shard rows since 0055 (db-r18-2): the counter of the world is their sum.
+	err := r.env.DB.Scan(r.env.Ctx, `SELECT COALESCE((SELECT sum(count) FROM ctrlz.sms_counters
+	  WHERE day = (now() AT TIME ZONE 'Asia/Tehran')::date AND scope = $1 AND (key = $2 OR ($1 = 'global' AND $2 = 'all' AND key LIKE 'all:%'))), 0)`, []any{scope, key}, &n)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -457,21 +468,22 @@ func TestBothDownRefundsAndOpensTheBreakers(t *testing.T) {
 	if r.count(`SELECT count(*) FROM ctrlz.alerts WHERE kind = 'sms_down' AND resolved_at IS NULL`) != 1 {
 		t.Error("no open sms_down alert")
 	}
-	// Three transient failures opened both breakers, so the login page hides OTP:
-	// sms_available is false and the next request is refused for a known and an
-	// unknown phone alike, before any cap is spent.
+	// Three transient failures opened both breakers, and the login page still offers a code: the public
+	// flag is configuration alone (sms-r18-2), so a request is accepted for a known and an unknown
+	// phone alike and spends its slots like any other (the owner-visible cost of 9.5).
 	cfg, err := r.tenant.Auth().PublicConfig(r.env.Ctx)
-	if err != nil || cfg.SMSAvailable {
-		t.Fatalf("sms_available = %v (%v) with both breakers open", cfg.SMSAvailable, err)
+	if err != nil || !cfg.SMSAvailable {
+		t.Fatalf("sms_available = %v (%v) with both breakers open: the flag does not follow the breaker", cfg.SMSAvailable, err)
 	}
-	for _, p := range []string{phone, "+989129990001"} {
+	unknown := "+989129990001"
+	for _, p := range []string{phone, unknown} {
 		_, err := r.otp.Request(r.env.Ctx, otp.Request{Phone: p, Purpose: otp.Login, Locale: "fa", IP: ip})
-		if !errors.Is(err, otp.ErrSMSUnavailable) {
-			t.Errorf("request for %s with both gateways down: %v", p, err)
+		if errors.Is(err, otp.ErrSMSUnavailable) {
+			t.Errorf("request for %s with both gateways down was refused as unavailable: %v", p, err)
 		}
 	}
-	if r.counter("phone", phone) != 1 { // the one the row spent before it ended
-		t.Error("a refused request moved the phone counter")
+	if r.counter("phone", unknown) != 1 {
+		t.Error("a request during the outage spent no slot of the phone")
 	}
 
 	// Recovery: the gateways come back, the breakers are cleared (here by hand; in
@@ -812,7 +824,7 @@ func (r *rig) outbox(id uuid.UUID) (state, lastErr string, params bool) {
 
 func TestInviteIsSentAndItsParamsAreDropped(t *testing.T) {
 	r := newRig(t)
-	id := r.queue("invite", "invite", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
+	id := r.queue("test", "otp", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
 	r.drain()
 	if state, _, params := r.outbox(id); state != "sent" || params {
 		t.Fatalf("state %s, params kept %v", state, params)
@@ -844,7 +856,7 @@ func TestInviteParamsOpenOnlyWithTheSMSCredKey(t *testing.T) {
 	r.env.Exec(t, `DELETE FROM ctrlz.sms_gateways`)
 	r.env.AddGateway(t, other, authtest.Gateway{Provider: "noop", Role: "primary"})
 	r.router.Invalidate()
-	id := r.queue("invite", "invite", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX") // sealed under r.ring
+	id := r.queue("test", "otp", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX") // sealed under r.ring
 	r.drain()
 	state, last, params := r.outbox(id)
 	if state != "failed" || last != "unreadable" || params {
@@ -859,7 +871,7 @@ func TestBothDownRetriesThenTheSweepEndsItAtAnHour(t *testing.T) {
 	r := newRig(t)
 	r.pri.reply = func(_ int, w http.ResponseWriter) { http500(w) }
 	r.fb.reply = func(_ int, w http.ResponseWriter) { http500(w) }
-	id := r.queue("invite", "invite", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
+	id := r.queue("test", "otp", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
 	r.drain()
 	if state, _, params := r.outbox(id); state != "pending" || !params {
 		t.Fatalf("after one failed pass: %s, params kept %v", state, params)
@@ -908,10 +920,10 @@ func TestBothDownRetriesThenTheSweepEndsItAtAnHour(t *testing.T) {
 func TestOutboxCountCapStopsTheSecondMessage(t *testing.T) {
 	r := newRig(t)
 	r.env.Exec(t, `UPDATE ctrlz.system_settings SET sms_outbox_cap_daily = 1`)
-	a := r.queue("invite", "invite", "+989121112233", uuid.Nil, "AAAAAAAAAAAAAAAAAAAA")
+	a := r.queue("test", "otp", "+989121112233", uuid.Nil, "AAAAAAAAAAAAAAAAAAAA")
 	r.drain()
-	b := r.queue("invite", "invite", "+989121112244", uuid.Nil, "BBBBBBBBBBBBBBBBBBBB")
-	c := r.queue("invite", "invite", "+989121112255", uuid.Nil, "CCCCCCCCCCCCCCCCCCCC")
+	b := r.queue("test", "otp", "+989121112244", uuid.Nil, "BBBBBBBBBBBBBBBBBBBB")
+	c := r.queue("test", "otp", "+989121112255", uuid.Nil, "CCCCCCCCCCCCCCCCCCCC")
 	r.drain()
 	if state, _, _ := r.outbox(a); state != "sent" {
 		t.Errorf("first: %s", state)
@@ -933,9 +945,9 @@ func TestOutboxCountCapStopsTheSecondMessage(t *testing.T) {
 func TestOutboxCostCapStopsMessages(t *testing.T) {
 	r := newRig(t)
 	r.env.Exec(t, `UPDATE ctrlz.system_settings SET sms_cost_cap_daily = 10`) // one message at the primary's price
-	a := r.queue("invite", "invite", "+989121112233", uuid.Nil, "AAAAAAAAAAAAAAAAAAAA")
+	a := r.queue("test", "otp", "+989121112233", uuid.Nil, "AAAAAAAAAAAAAAAAAAAA")
 	r.drain()
-	b := r.queue("invite", "invite", "+989121112244", uuid.Nil, "BBBBBBBBBBBBBBBBBBBB")
+	b := r.queue("test", "otp", "+989121112244", uuid.Nil, "BBBBBBBBBBBBBBBBBBBB")
 	r.drain()
 	if state, _, _ := r.outbox(a); state != "sent" {
 		t.Errorf("first: %s", state)
@@ -953,7 +965,7 @@ func TestRetryDoesNotCountTwiceAgainstTheOutboxCap(t *testing.T) {
 	r.env.Exec(t, `UPDATE ctrlz.system_settings SET sms_outbox_cap_daily = 1`)
 	r.pri.reply = func(_ int, w http.ResponseWriter) { http500(w) }
 	r.fb.reply = func(_ int, w http.ResponseWriter) { http500(w) }
-	id := r.queue("invite", "invite", "+989121112233", uuid.Nil, "AAAAAAAAAAAAAAAAAAAA")
+	id := r.queue("test", "otp", "+989121112233", uuid.Nil, "AAAAAAAAAAAAAAAAAAAA")
 	r.drain()
 	r.pri.reply = func(_ int, w http.ResponseWriter) { irOK(w) }
 	r.env.Exec(t, `UPDATE ctrlz.sms_gateways SET breaker_open_until = NULL`)
@@ -1004,11 +1016,9 @@ func TestTestSendIsPinnedToOneGatewayAndAnswersOnce(t *testing.T) {
 func TestRunSendsOnNotificationAndStopsOnCancel(t *testing.T) {
 	r := newRig(t)
 	ctx, cancel := context.WithCancel(r.env.Ctx)
-	done := make(chan error, 1)
-	go func() { done <- r.w.Run(ctx) }()
-
-	// Let Run finish its first drain and open LISTEN, then issue.
-	time.Sleep(500 * time.Millisecond)
+	// Run has finished its first drain (there is no LISTEN to open, see the poll), so what is issued next can
+	// only be sent by a poll.
+	done := r.startAndAwaitFirstDrain(ctx, r.w.Run)
 	ch := r.request(r.env.A.Phone)
 	deadline := time.Now().Add(6 * time.Second)
 	for r.deliveryCT(ch.ID) && time.Now().Before(deadline) {
@@ -1069,6 +1079,7 @@ func TestSweepAndWorkerNeverRefundTheSameOTPTwice(t *testing.T) {
 	ch := r.request(phone)
 	// Another user's message on the shared global counter, so that a second
 	// refund shows as 0 where the right answer is 1.
+	r.ensureGlobalRow()
 	r.env.Exec(t, `UPDATE ctrlz.sms_counters SET count = count + 1 WHERE scope = 'global' AND key = 'all' AND day = (now() AT TIME ZONE 'Asia/Tehran')::date`)
 	r.env.Exec(t, `UPDATE ctrlz.otp_challenges SET delivery_attempts = 2 WHERE id = $1`, ch.ID) // the next claim is the third
 
@@ -1145,7 +1156,7 @@ func TestARecordThatKeepsFailingDoesNotSendTheSameCodeForEver(t *testing.T) {
 // find it with Attempts > 1 and skip the count.
 func TestOutboxCountAndClaimCommitTogether(t *testing.T) {
 	r := newRig(t)
-	id := r.queue("invite", "invite", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
+	id := r.queue("test", "otp", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
 	r.env.Exec(t, `REVOKE INSERT, UPDATE ON ctrlz.sms_counters FROM ctrlz_worker`)
 	if _, err := r.w.Drain(r.env.Ctx); err == nil {
 		t.Fatal("a claim that could not count succeeded")
@@ -1197,7 +1208,7 @@ func TestAcceptedJustBeforeShutdownIsRecordedAndNotSentAgain(t *testing.T) {
 	ctx2, cancel2 := context.WithCancel(r.env.Ctx)
 	defer cancel2()
 	r.afterSend = cancel2
-	id := r.queue("invite", "invite", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
+	id := r.queue("test", "otp", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
 	if _, err := r.w.Drain(ctx2); err != nil {
 		t.Fatal(err)
 	}
@@ -1221,7 +1232,7 @@ func TestTwoWorkersShareOneBacklogWithoutDuplicates(t *testing.T) {
 	ids := make([]uuid.UUID, n)
 	for i := range values {
 		values[i] = fmt.Sprintf("INVITE%014d", i)
-		ids[i] = r.queue("invite", "invite", fmt.Sprintf("+98912111%04d", i), uuid.Nil, values[i])
+		ids[i] = r.queue("test", "otp", fmt.Sprintf("+98912111%04d", i), uuid.Nil, values[i])
 	}
 	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	src2 := smssend.NewSource(r.worker, r.ring, senderEnv(r.noopFile), log)
@@ -1368,12 +1379,17 @@ func TestBothGatewaysRefusingOpenTheBreakersAndSMSIsReportedDown(t *testing.T) {
 	if r.deliveryCT(ch.ID) {
 		t.Error("the row was not ended")
 	}
+	// The breakers are open, and the public flag stays true (configuration alone, sms-r18-2): the outage
+	// is shown by the alerts below, and a request is not refused as unavailable.
 	cfg, err := r.tenant.Auth().PublicConfig(r.env.Ctx)
-	if err != nil || cfg.SMSAvailable {
-		t.Fatalf("sms_available = %v (%v) with both gateways refusing", cfg.SMSAvailable, err)
+	if err != nil || !cfg.SMSAvailable {
+		t.Fatalf("sms_available = %v (%v) with both gateways refusing: the flag does not follow the breaker", cfg.SMSAvailable, err)
 	}
-	if _, err := r.otp.Request(r.env.Ctx, otp.Request{Phone: phone, Purpose: otp.Login, Locale: "fa", IP: ip}); !errors.Is(err, otp.ErrSMSUnavailable) {
-		t.Errorf("a request with both gateways refusing: %v", err)
+	if _, err := r.otp.Request(r.env.Ctx, otp.Request{Phone: phone, Purpose: otp.Login, Locale: "fa", IP: ip}); errors.Is(err, otp.ErrSMSUnavailable) {
+		t.Errorf("a request with both gateways refusing was refused as unavailable: %v", err)
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.sms_gateways WHERE breaker_open_until > now()`) != 2 {
+		t.Error("the breakers of both gateways are not open")
 	}
 	for _, key := range []string{r.priID.String() + ":auth", r.fbID.String() + ":credit"} {
 		if r.count(`SELECT count(*) FROM ctrlz.alerts WHERE kind = 'sms_gateway' AND severity = 'critical' AND params ->> 'key' = $1`, key) != 1 {

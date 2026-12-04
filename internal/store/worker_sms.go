@@ -25,8 +25,12 @@ type OTPDelivery struct {
 	ID         uuid.UUID
 	Phone      string
 	Purpose    string
-	DeliveryCT []byte // sealed under otp_delivery; aad = phone \0 purpose
-	Attempts   int    // including this one
+	DeliveryCT []byte // sealed under otp_delivery; aad = phone \0 purpose \0 hex(CodeHash)
+	// CodeHash is the keyed hash of the code that the row holds (otp_challenges.code_hash). It is the
+	// part of the seal's context that names the row, since the row has no id when the text is sealed
+	// (round 18, primitives-r18-2). It is read to open DeliveryCT and used for nothing else.
+	CodeHash []byte
+	Attempts int // including this one
 	// CreatedAt is the instant the code was counted, which names the Tehran day of the
 	// counter an unsent ending gives back. The worker no longer reads the address or the
 	// known-device flag the challenge was issued with: the refund is the global key alone,
@@ -40,7 +44,7 @@ type OTPDelivery struct {
 // row on the ground that its claim lapsed wait this long past the lapse (sms-r10-5): a record
 // that meets a lock timeout rolls back and pauses, and for the pause nothing locks the row, so a
 // lapsed lease alone would let the exhausted pass or the expiry refund the global slot of a code
-// the provider had accepted, or the stale-outbox sweep fail an invite it had delivered. A lease
+// the provider had accepted, or the stale-outbox sweep fail a message it had delivered. A lease
 // that lapsed more than RecordBudget ago has no record still running (the record starts before
 // the lease ends, and a stop only shortens it).
 const RecordBudget = 40 * time.Second
@@ -56,13 +60,14 @@ const OTPClaimLease = 20 * time.Second
 // time (sms-r6-7). The window it opens is $3 seconds.
 const qOTPClaim = `UPDATE ctrlz.otp_challenges o
 SET delivery_claimed_until = clock_timestamp() + make_interval(secs => $3), delivery_attempts = o.delivery_attempts + 1
-WHERE o.id IN (
+WHERE o.id = ANY (ARRAY(
   SELECT c.id FROM ctrlz.otp_challenges c
   WHERE c.delivery_ct IS NOT NULL AND c.expires_at > now() AND c.consumed_at IS NULL
     AND c.delivery_attempts < $2
     AND (c.delivery_claimed_until IS NULL OR c.delivery_claimed_until < now())
-  ORDER BY c.created_at LIMIT $1` + lockUpdateSkipLocked + `)
-RETURNING o.id, o.phone_e164, o.purpose, o.delivery_ct, o.delivery_attempts, o.created_at`
+    AND NOT ctrlz.cap_reached(` + qSpentToday + `, (SELECT s.sms_cost_cap_daily FROM ctrlz.system_settings s))
+  ORDER BY c.created_at LIMIT $1` + lockUpdateSkipLocked + `))
+RETURNING o.id, o.phone_e164, o.purpose, o.code_hash, o.delivery_ct, o.delivery_attempts, o.created_at`
 
 // OTPClaim takes up to limit undelivered OTPs for 20 seconds. SKIP LOCKED and
 // the claim column make several workers safe. A consumed code is never taken: the
@@ -72,6 +77,14 @@ RETURNING o.id, o.phone_e164, o.purpose, o.delivery_ct, o.delivery_attempts, o.c
 // never selected, so nothing is sent for an unknown phone. A worker that
 // crashes mid-send leaves a claim that lapses, and another pass sends again: a
 // provider may get two, which is accepted over a lost OTP.
+//
+// The money cap is compared here too (sms-r16-9), with the same ctrlz.cap_reached the outbox
+// gates and the issue use. The issue compares the cap with what the day has SPENT, and a price
+// is added only when a provider accepts, so a burst of real requests that all passed the issue
+// before the first price landed would otherwise be sent in full, however long the queue: the
+// excess was the whole queue, not the messages in flight. With the gate a row claimed after the
+// cap is reached is left to its own expiry (which refunds its
+// slot), and the overshoot is at most the rows of one claim and the sends in flight.
 //
 // maxAttempts is the ceiling on claims: a row that reached it is never taken
 // again, however its claim lapsed. Without it, a record transaction that fails
@@ -87,7 +100,7 @@ func (g GlobalTx) OTPClaim(limit, maxAttempts int) ([]OTPDelivery, error) {
 	var out []OTPDelivery
 	for rows.Next() {
 		var d OTPDelivery
-		if err := rows.Scan(&d.ID, &d.Phone, &d.Purpose, &d.DeliveryCT, &d.Attempts, &d.CreatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.Phone, &d.Purpose, &d.CodeHash, &d.DeliveryCT, &d.Attempts, &d.CreatedAt); err != nil {
 			return nil, sanitize(err)
 		}
 		out = append(out, d)
@@ -124,12 +137,13 @@ func (g GlobalTx) OTPDeliveryClear(id uuid.UUID) (Won, error) {
 
 // What an OTP row that ends without a message reaching the user gives back is the
 // world-wide counter and nothing else, and the statement says so in its text: scope and key
-// are literals, and the store has no type, argument or method that names another row
+// pattern are literals, and the store has no type, argument or method that names another row
 // (rule known-unknown-oracle, review round 6, sms-r6-1 and sms-r6-5).
 //
 // Why a literal and not a rule about who builds the key list. auth_otp_issue bumps ip,
-// phone_net and phone for every request, a decoy included, and global for a real code only;
-// a decoy is never ended. Any refund of the other keys leaves a real row's counters below a
+// phone_net and phone for every request, a decoy included, and global for a real code only
+// (a decoy probes and locks a global shard and adds zero, 0052, 0055); a decoy is never ended. Any refund
+// of the other keys leaves a real row's counters below a
 // decoy's, and the 429 of the next request tells a phone with an account from one without
 // (spec 5.3). Rounds 3 to 6 each found a new way to build the wrong list (a condition, a
 // second ending, an elided literal the lint did not read), so the list is gone: a refund
@@ -137,10 +151,19 @@ func (g GlobalTx) OTPDeliveryClear(id uuid.UUID) (Won, error) {
 // TestRefundIsTheGlobalKeyOnly fails for any other statement that writes sms_counters, and
 // for a store that takes a key again.
 //
-// One primary-key UPDATE per message, in day order, so two refunds that meet on a day
-// boundary lock the two rows in the same order.
-const qCountersRefund = `UPDATE ctrlz.sms_counters SET count = GREATEST(count - 1, 0)
-WHERE day = ($1::timestamptz AT TIME ZONE 'Asia/Tehran')::date AND scope = 'global' AND key = 'all'`
+// The global count is sixteen shard rows since 0055 (db-r18-2), so the refund takes one back from the first
+// shard, in key order, that has something to give and that nobody is writing at this instant: the
+// ordered locking subselect with SKIP LOCKED, the one shape of rule lock-order that never waits, so two
+// refunds, and a refund and the issue function, cannot deadlock on the shards. The cost of never waiting is
+// that a refund is skipped when every shard with a count is being written right now; the sum then stays one
+// higher than the truth, which only makes the caps stricter and never looser (the safe side), and the day
+// ends the rows anyway. One statement per message, in day order, so two refunds that meet on a day
+// boundary take the rows in the same order.
+const qCountersRefund = `UPDATE ctrlz.sms_counters SET count = count - 1
+WHERE ctid = ANY (ARRAY(SELECT k.ctid FROM ctrlz.sms_counters k
+  WHERE k.day = ($1::timestamptz AT TIME ZONE 'Asia/Tehran')::date AND k.scope = 'global'
+    AND (k.key = 'all' OR k.key LIKE 'all:%') AND k.count > 0
+  ORDER BY k.key LIMIT 1` + lockUpdateSkipLocked + `))`
 
 // CountersRefundAll gives back the world-wide slot of each message counted at the given
 // instants, in one transaction. A batch of expired OTPs is refunded here as a whole because
@@ -217,11 +240,11 @@ func (g GlobalTx) CountersAddCost(price string) error {
 // in its own transaction.
 const qOTPExpireUndelivered = `WITH ended AS (
   UPDATE ctrlz.otp_challenges SET delivery_ct = NULL
-  WHERE id IN (
+  WHERE id = ANY (ARRAY(
     SELECT id FROM ctrlz.otp_challenges
     WHERE delivery_ct IS NOT NULL AND expires_at <= now()
       AND (delivery_claimed_until IS NULL OR delivery_claimed_until < now() - make_interval(secs => $2))
-    ORDER BY created_at LIMIT $1` + lockUpdateSkipLocked + `)
+    ORDER BY created_at LIMIT $1` + lockUpdateSkipLocked + `))
   RETURNING created_at, consumed_at)
 SELECT created_at, consumed_at IS NOT NULL FROM ended`
 
@@ -246,11 +269,11 @@ func (g GlobalTx) OTPExpireUndeliveredBatch() (refunded int, more bool, err erro
 
 const qOTPEndExhausted = `WITH ended AS (
   UPDATE ctrlz.otp_challenges SET delivery_ct = NULL
-  WHERE id IN (
+  WHERE id = ANY (ARRAY(
     SELECT id FROM ctrlz.otp_challenges
     WHERE delivery_ct IS NOT NULL AND delivery_attempts >= $1
       AND (delivery_claimed_until IS NULL OR delivery_claimed_until < now() - make_interval(secs => $3))
-    ORDER BY created_at LIMIT $2` + lockUpdateSkipLocked + `)
+    ORDER BY created_at LIMIT $2` + lockUpdateSkipLocked + `))
   RETURNING created_at, consumed_at)
 SELECT created_at, consumed_at IS NOT NULL FROM ended`
 
@@ -345,12 +368,12 @@ type OutboxItem struct {
 // has already ended exhausted OTP rows and may have waited on counter rows.
 const qOutboxClaim = `UPDATE ctrlz.sms_outbox o
 SET claimed_until = clock_timestamp() + interval '20 seconds', attempts = o.attempts + 1
-WHERE o.id IN (
+WHERE o.id = ANY (ARRAY(
   SELECT c.id FROM ctrlz.sms_outbox c
   WHERE c.state = 'pending' AND (c.claimed_until IS NULL OR c.claimed_until < now())
     AND c.attempts < $2
     AND c.created_at >= now() - interval '1 hour'
-  ORDER BY c.created_at LIMIT $1` + lockUpdateSkipLocked + `)
+  ORDER BY c.created_at LIMIT $1` + lockUpdateSkipLocked + `))
 RETURNING o.id, o.kind, o.gateway_id, o.phone_e164, o.template_key, o.locale, o.params_ct, o.attempts, o.created_at`
 
 // OutboxMaxAttempts is the ceiling on claims of one outbox message. With the
@@ -422,7 +445,7 @@ WHERE id = $1 AND state = 'pending'`
 
 // OutboxFinish ends a message as sent or failed. Either way params_ct goes to
 // NULL: a compromised worker holds the sms_cred key and must not be able to open
-// past invite codes (9.5). lastError is a short code, never provider text.
+// what a past message held (9.5). lastError is a short code, never provider text.
 func (g GlobalTx) OutboxFinish(id uuid.UUID, state string, lastError closed.Text) (Won, error) {
 	arg, err := textArg(lastError)
 	if err != nil {
@@ -442,12 +465,12 @@ func (g GlobalTx) OutboxFinish(id uuid.UUID, state string, lastError closed.Text
 const qOutboxFailStale = `UPDATE ctrlz.sms_outbox
 SET state = 'failed', params_ct = NULL, claimed_until = NULL,
     last_error = CASE WHEN created_at < now() - interval '1 hour' THEN 'timeout' ELSE 'attempts' END
-WHERE id IN (
+WHERE id = ANY (ARRAY(
     SELECT id FROM ctrlz.sms_outbox
     WHERE state = 'pending'
       AND (claimed_until IS NULL OR claimed_until < now() - make_interval(secs => $3))
       AND (created_at < now() - interval '1 hour' OR attempts >= $1)
-    LIMIT $2)
+    ` + keyOrder + ` LIMIT $2` + lockNoKeyUpdate + ` SKIP LOCKED))
   AND state = 'pending'
   AND (claimed_until IS NULL OR claimed_until < now() - make_interval(secs => $3))
   AND (created_at < now() - interval '1 hour' OR attempts >= $1)`
@@ -532,7 +555,7 @@ type WorkerGateway struct {
 	// UnusableCTSum is the worker's own judgement that no sender can be built for the credentials
 	// with this sum (sms-r15-1, sms-r15-4): the SHA-256 of credentials_ct, of the empty string when
 	// there is none. The database reads it, with the hold and the missing credentials, as
-	// blocked_now, so sms_available does not turn true again for a gateway nothing can send through.
+	// blocked_now (the router's view; the public sms_available reads only the part no send writes, unusable_now, since round 18).
 	UnusableCTSum []byte
 }
 
@@ -635,15 +658,27 @@ func (g GlobalTx) GatewayUnusable(id uuid.UUID, ctSum []byte) (Won, error) {
 	return wonRow(g.tx.QueryRow(g.ctx, qGatewayUnusable, id, ctSum).Scan(&ok))
 }
 
+// The statement that takes the judgement back is conditional on the SAME sum the judgement was
+// written for, exactly as the one that writes it is (sms-r16-2). It used to say only WHERE the column
+// was not null, and its caller built it from a snapshot read in an earlier transaction, so a build
+// made for credentials B could erase the valid judgement another worker wrote a moment later for
+// credentials C (the admin saved C between the read and this write). Now a judgement is written and
+// taken back only against the credentials it is about, so a stale build changes nothing, in either
+// direction.
 const qGatewayUsable = `UPDATE ctrlz.sms_gateways SET unusable_ct_sum = NULL
-WHERE id = $1 AND unusable_ct_sum IS NOT NULL
+WHERE id = $1 AND unusable_ct_sum = $2
 RETURNING true`
 
-// GatewayUsable takes the judgement back: a sender was built for the gateway (a key that opens
-// again, a noop row outside production). A loss means it said nothing.
-func (g GlobalTx) GatewayUsable(id uuid.UUID) (Won, error) {
+// GatewayUsable takes back the judgement for the credentials with the given sum: a sender was built
+// from them (a key that opens again, a noop row outside production). A loss means the row says
+// nothing about these credentials (it is clear, or it names others), which is not this build's to
+// take back.
+func (g GlobalTx) GatewayUsable(id uuid.UUID, ctSum []byte) (Won, error) {
+	if len(ctSum) != 32 {
+		return Won{}, ErrConstraint
+	}
 	var ok bool
-	return wonRow(g.tx.QueryRow(g.ctx, qGatewayUsable, id).Scan(&ok))
+	return wonRow(g.tx.QueryRow(g.ctx, qGatewayUsable, id, ctSum).Scan(&ok))
 }
 
 const qGatewayOK = `UPDATE ctrlz.sms_gateways SET last_ok_at = now(), consecutive_failures = 0, breaker_open_until = NULL WHERE id = $1`
@@ -670,7 +705,7 @@ RETURNING $3 AND NOT COALESCE(old.breaker_open_until > now(), false)`
 // sms-failure-classification). It is true for a failure that says the gateway
 // as a whole cannot send: a transient one, a refused key or an empty account.
 // Three of them in a row open the breaker for 60 seconds, doubling up to 15
-// minutes (9.1), which is what turns sms_available off when both gateways are
+// minutes (9.1), which is what makes the router stop asking when both gateways are
 // out of credit. A failure that belongs to one message or one template (a
 // refused number, a missing mapping) does not count.
 //
@@ -765,8 +800,7 @@ const (
 	// sms_deliveries is the record of what was sent and what it cost; the worker
 	// appends to it and holds no DELETE, so the 90 day sweep is a function.
 	qSweepBatchDeliveries = `SELECT ctrlz_fn.worker_sweep_sms_deliveries($1)`
-	qSweepBatchOutbox     = `DELETE FROM ctrlz.sms_outbox WHERE id IN
-  (SELECT id FROM ctrlz.sms_outbox WHERE created_at < now() - interval '30 days' LIMIT $1)
+	qSweepBatchOutbox     = `DELETE FROM ctrlz.sms_outbox WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.sms_outbox WHERE created_at < now() - interval '30 days'` + keyOrder + ` LIMIT $1` + lockUpdateSkipLocked + `))
   AND created_at < now() - interval '30 days'`
 	// The per-phone, per-network and per-address keys hold raw numbers and
 	// networks, decoys included, so they must not build up into a history of who
@@ -774,9 +808,11 @@ const (
 	// those rows (row-level security shows it the global ones, migration 0035), so
 	// the sweep is a function (sms-r8-3, sms-r8-7).
 	qSweepBatchCounters = `SELECT ctrlz_fn.worker_sweep_sms_counters($1)`
-	qSweepBatchInvites  = `DELETE FROM ctrlz.invites WHERE id IN
-  (SELECT id FROM ctrlz.invites WHERE expires_at < now() - interval '90 days' LIMIT $1)
-  AND expires_at < now() - interval '90 days'`
+	// The invites sweep and the four tenant sweeps below take their rows one keyed DELETE at a time, in key
+	// order (sweepKeyed): the worker holds no UPDATE on those tables, and SELECT ... FOR UPDATE needs it, so
+	// the locking subselect of the other multi-row writers (locks.go orderedUpdate) is not open to it.
+	qSweepBatchInviteIDs = `SELECT id FROM ctrlz.invites WHERE expires_at < now() - interval '90 days' ORDER BY id LIMIT $1`
+	qSweepBatchInvite    = `DELETE FROM ctrlz.invites WHERE id = $1 AND expires_at < now() - interval '90 days'`
 )
 
 // String is the step's short name, for a log line.
@@ -824,7 +860,9 @@ func (g GlobalTx) SweepGlobalBatch(step SweepStep, limit int) (int, error) {
 	case SweepCounters:
 		n, err = g.sweepCounters(limit)
 	case SweepInvites:
-		n, err = g.rows(g.tx.Exec(g.ctx, qSweepBatchInvites, int32(limit)))
+		n, err = sweepKeyed(
+			func() (pgx.Rows, error) { return g.tx.Query(g.ctx, qSweepBatchInviteIDs, int32(limit)) },
+			func(id uuid.UUID) (pgconn.CommandTag, error) { return g.tx.Exec(g.ctx, qSweepBatchInvite, id) })
 	default:
 		return 0, errors.New("store: unknown sweep step")
 	}
@@ -925,6 +963,10 @@ func (g GlobalTx) AdminJobFinish(id uuid.UUID, state string, progress []byte) (W
 // TenantSweepCounts says what a tenant sweep did.
 type TenantSweepCounts struct {
 	Sessions, Refresh, PhoneChanges, Audit, PendingTOTP int
+	// ShareLinks and DownloadLinks are the link rows past their expiry or revoked (P3 7.1).
+	ShareLinks, DownloadLinks int
+	// DomainTests and PreviewResults are the rows of P5 7.6 past their short lives (10 minutes, 1 hour).
+	DomainTests, PreviewResults int
 }
 
 // TenantSweepStep names one statement of the per-tenant sweep. Like the global
@@ -941,12 +983,16 @@ const (
 	TenantSweepPhone
 	TenantSweepAudit
 	TenantSweepPendingTOTP
+	TenantSweepShareLinks
+	TenantSweepDownloadLinks
+	TenantSweepDomainTests
+	TenantSweepPreviewResults
 )
 
 // TenantSweepSteps lists every tenant step. The pending TOTP secret goes first:
 // it is the one that holds key material, however small.
 func TenantSweepSteps() []TenantSweepStep {
-	return []TenantSweepStep{TenantSweepPendingTOTP, TenantSweepSessions, TenantSweepRefresh, TenantSweepPhone, TenantSweepAudit}
+	return []TenantSweepStep{TenantSweepPendingTOTP, TenantSweepSessions, TenantSweepRefresh, TenantSweepPhone, TenantSweepAudit, TenantSweepShareLinks, TenantSweepDownloadLinks, TenantSweepDomainTests, TenantSweepPreviewResults}
 }
 
 // String is the step's short name, for a log line.
@@ -962,6 +1008,14 @@ func (s TenantSweepStep) String() string {
 		return "audit"
 	case TenantSweepPendingTOTP:
 		return "pending_totp"
+	case TenantSweepShareLinks:
+		return "share_links"
+	case TenantSweepDownloadLinks:
+		return "download_links"
+	case TenantSweepDomainTests:
+		return "domain_tests"
+	case TenantSweepPreviewResults:
+		return "preview_results"
 	}
 	return "unknown"
 }
@@ -970,18 +1024,14 @@ func (s TenantSweepStep) String() string {
 // the global batches do. The worker has SELECT on tenant_id, id and the
 // predicate column of each table (0011) and nothing wider.
 const (
-	qSweepSessions = `DELETE FROM ctrlz.sessions WHERE tenant_id = $1 AND id IN
-  (SELECT id FROM ctrlz.sessions WHERE tenant_id = $1 AND absolute_expires_at < $3::timestamptz - interval '1 day' LIMIT $2)
-  AND absolute_expires_at < $3::timestamptz - interval '1 day'`
-	qSweepRefresh = `DELETE FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND id IN
-  (SELECT id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND expires_at < $3::timestamptz - interval '1 day' LIMIT $2)
-  AND expires_at < $3::timestamptz - interval '1 day'`
-	qSweepPhone = `DELETE FROM ctrlz.phone_change_requests WHERE tenant_id = $1 AND id IN
-  (SELECT id FROM ctrlz.phone_change_requests WHERE tenant_id = $1 AND expires_at < now() - interval '1 day' LIMIT $2)
-  AND expires_at < now() - interval '1 day'`
-	qSweepAudit = `DELETE FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND id IN
-  (SELECT id FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND at < now() - interval '365 days' LIMIT $2)
-  AND at < now() - interval '365 days'`
+	qSweepSessionIDs = `SELECT id FROM ctrlz.sessions WHERE tenant_id = $1 AND absolute_expires_at < $3::timestamptz - interval '1 day' ORDER BY id LIMIT $2`
+	qSweepSession    = `DELETE FROM ctrlz.sessions WHERE tenant_id = $1 AND id = $2 AND absolute_expires_at < $3::timestamptz - interval '1 day'`
+	qSweepRefreshIDs = `SELECT id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND expires_at < $3::timestamptz - interval '1 day' ORDER BY id LIMIT $2`
+	qSweepRefresh    = `DELETE FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND id = $2 AND expires_at < $3::timestamptz - interval '1 day'`
+	qSweepPhoneIDs   = `SELECT id FROM ctrlz.phone_change_requests WHERE tenant_id = $1 AND expires_at < now() - interval '1 day' ORDER BY id LIMIT $2`
+	qSweepPhone      = `DELETE FROM ctrlz.phone_change_requests WHERE tenant_id = $1 AND id = $2 AND expires_at < now() - interval '1 day'`
+	qSweepAuditIDs   = `SELECT id FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND at < now() - interval '365 days' ORDER BY id LIMIT $2`
+	qSweepAudit      = `DELETE FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND id = $2 AND at < now() - interval '365 days'`
 	// A pending secret lives 15 minutes (6.4). Clearing it here keeps a secret
 	// the user never confirmed from sitting in the table. The worker holds no
 	// grant on users.totp_secret_ct: with one it could clear the seed of an enabled
@@ -990,6 +1040,14 @@ const (
 	// at most the limit it is given: no sweep is exempt from the bound for being
 	// small (rule bounded-sweeps).
 	qSweepPendingTOTP = `SELECT ctrlz_fn.worker_sweep_pending_totp($1)`
+	// P5 7.6: a Domain Test lives 10 minutes and a stored preview result 1 hour. The worker may delete a test only once it is 10
+	// minutes old (the policy worker_expired), so the predicate here is the policy's own.
+	qSweepDomainTestIDs = `SELECT id FROM ctrlz.domain_tests WHERE tenant_id = $1 AND created_at < now() - interval '10 minutes' ORDER BY id LIMIT $2`
+	qSweepDomainTest    = `DELETE FROM ctrlz.domain_tests WHERE tenant_id = $1 AND id = $2 AND created_at < now() - interval '10 minutes'`
+	// The results have no id column: the batch is bounded by the whole primary key (tenant_id, job_id), the age is repeated outside the
+	// subselect, and the worker holds S, I and D only, so no row lock can come first (sweepPrimaryKeys, rowOrderExempt).
+	qSweepPreviewResult = `DELETE FROM ctrlz.filter_preview_results WHERE tenant_id = $1 AND created_at < now() - interval '1 hour'
+  AND (tenant_id, job_id) IN (SELECT tenant_id, job_id FROM ctrlz.filter_preview_results WHERE tenant_id = $1 AND created_at < now() - interval '1 hour' LIMIT $2)`
 )
 
 // SweepTenantBatch runs one step of the tenant sweep for at most limit rows and
@@ -1008,17 +1066,39 @@ func (t Tx) SweepTenantBatch(step TenantSweepStep, limit int, now time.Time) (in
 	var err error
 	switch step {
 	case TenantSweepSessions:
-		n, err = t.rows(t.tx.Exec(t.ctx, qSweepSessions, t.tenant, int32(limit), now))
+		n, err = sweepKeyed(
+			func() (pgx.Rows, error) { return t.tx.Query(t.ctx, qSweepSessionIDs, t.tenant, int32(limit), now) },
+			func(id uuid.UUID) (pgconn.CommandTag, error) {
+				return t.tx.Exec(t.ctx, qSweepSession, t.tenant, id, now)
+			})
 	case TenantSweepRefresh:
-		n, err = t.rows(t.tx.Exec(t.ctx, qSweepRefresh, t.tenant, int32(limit), now))
+		n, err = sweepKeyed(
+			func() (pgx.Rows, error) { return t.tx.Query(t.ctx, qSweepRefreshIDs, t.tenant, int32(limit), now) },
+			func(id uuid.UUID) (pgconn.CommandTag, error) {
+				return t.tx.Exec(t.ctx, qSweepRefresh, t.tenant, id, now)
+			})
 	case TenantSweepPhone:
-		n, err = t.rows(t.tx.Exec(t.ctx, qSweepPhone, t.tenant, int32(limit)))
+		n, err = sweepKeyed(
+			func() (pgx.Rows, error) { return t.tx.Query(t.ctx, qSweepPhoneIDs, t.tenant, int32(limit)) },
+			func(id uuid.UUID) (pgconn.CommandTag, error) { return t.tx.Exec(t.ctx, qSweepPhone, t.tenant, id) })
 	case TenantSweepAudit:
-		n, err = t.rows(t.tx.Exec(t.ctx, qSweepAudit, t.tenant, int32(limit)))
+		n, err = sweepKeyed(
+			func() (pgx.Rows, error) { return t.tx.Query(t.ctx, qSweepAuditIDs, t.tenant, int32(limit)) },
+			func(id uuid.UUID) (pgconn.CommandTag, error) { return t.tx.Exec(t.ctx, qSweepAudit, t.tenant, id) })
 	case TenantSweepPendingTOTP:
 		var cleared int32
 		err = sanitize(t.tx.QueryRow(t.ctx, qSweepPendingTOTP, int32(limit)).Scan(&cleared))
 		n = int64(cleared)
+	case TenantSweepShareLinks:
+		n, err = t.sweepLinks(true, limit, now)
+	case TenantSweepDownloadLinks:
+		n, err = t.sweepLinks(false, limit, now)
+	case TenantSweepDomainTests:
+		n, err = sweepKeyed(
+			func() (pgx.Rows, error) { return t.tx.Query(t.ctx, qSweepDomainTestIDs, t.tenant, int32(limit)) },
+			func(id uuid.UUID) (pgconn.CommandTag, error) { return t.tx.Exec(t.ctx, qSweepDomainTest, t.tenant, id) })
+	case TenantSweepPreviewResults:
+		n, err = t.rows(t.tx.Exec(t.ctx, qSweepPreviewResult, t.tenant, int32(limit)))
 	default:
 		return 0, errors.New("store: unknown tenant sweep step")
 	}
@@ -1223,19 +1303,6 @@ func (g GlobalTx) OutboxRetryLater(id uuid.UUID, wait time.Duration) error {
 	return sanitize(err)
 }
 
-const qUnprovenClaims = `SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND state = 'active' AND proven_at IS NULL`
-
-// UnprovenClaims counts the tenant's active claims that were never proven. It is
-// the impact of moving registration to open (11.4), which the P1 job reports and
-// P3's sweep acts on.
-func (t Tx) UnprovenClaims() (int, error) {
-	var n int
-	if err := t.tx.QueryRow(t.ctx, qUnprovenClaims, t.tenant).Scan(&n); err != nil {
-		return 0, sanitize(err)
-	}
-	return n, nil
-}
-
 // sweepTickets and sweepThrottle run the sweep functions of migration 0017 and
 // return how many rows they deleted. Two methods and not one that takes the
 // statement, because the SQL lint allows constants only.
@@ -1297,4 +1364,45 @@ func (g GlobalTx) sweepOTP(limit int) (int64, error) {
 		return 0, sanitize(err)
 	}
 	return int64(n), nil
+}
+
+// sweepKeyed deletes expired rows of a table the worker cannot lock (it holds SELECT on a few columns and
+// DELETE, and no UPDATE, which SELECT ... FOR UPDATE needs), one keyed DELETE at a time in ascending key
+// order (db-r16-19; rule lock-order, "inside a rank"). Two statements that can touch several rows of one
+// table must meet them in one order, and a batch DELETE locks in the order of its plan: the sweep of expired
+// sessions (a subselect) and a user's "log out all" (its own predicate) took the same two rows in opposite
+// orders and one of them died of a deadlock. The ids come from a plain SELECT ... ORDER BY id LIMIT n (a
+// read, which locks nothing), and each DELETE names its row and repeats the predicate, so a row that changed
+// after the read is left for the next pass and a held row is waited for in key order, which cannot close a
+// cycle with a writer that locks in key order too (locks.go orderedUpdate).
+//
+// fetch and del are closures over the two constant statements, so every SQL text still reaches the database
+// call as a constant at its own call site (the sql-const rule has no exception for a helper).
+func sweepKeyed(fetch func() (pgx.Rows, error), del func(id uuid.UUID) (pgconn.CommandTag, error)) (int64, error) {
+	rows, err := fetch()
+	if err != nil {
+		return 0, sanitize(err)
+	}
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return 0, sanitize(err)
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, sanitize(err)
+	}
+	var n int64
+	for _, id := range ids {
+		tag, err := del(id)
+		if err != nil {
+			return n, sanitize(err)
+		}
+		n += tag.RowsAffected()
+	}
+	return n, nil
 }

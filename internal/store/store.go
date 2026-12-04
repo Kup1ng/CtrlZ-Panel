@@ -24,10 +24,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -37,7 +39,7 @@ import (
 // Role is the database role a service logs in as.
 type Role string
 
-// The six roles a service may log in as. ctrlz_migrator belongs to
+// The seven roles a service may log in as. ctrlz_migrator belongs to
 // internal/migrate, and ctrlz_auth and ctrlz_backfill cannot log in.
 const (
 	RoleTenant   Role = "ctrlz_tenant"
@@ -49,11 +51,14 @@ const (
 	// It has a login of its own so that the long-running worker, which reads login
 	// codes, holds nothing that can rewrite or switch off a second factor.
 	RoleKeytool Role = "ctrlz_keytool"
+	// RoleDomainApply is the one-shot `ctrlz domain-apply` (p4-nodes 10.4): it reads the domain settings and the two
+	// web certificates and writes the applied_* columns, so the hub and the admin never hold a web key.
+	RoleDomainApply Role = "ctrlz_domain_apply"
 )
 
 func (r Role) valid() bool {
 	switch r {
-	case RoleTenant, RoleHub, RoleCompiler, RoleWorker, RoleAdmin, RoleKeytool:
+	case RoleTenant, RoleHub, RoleCompiler, RoleWorker, RoleAdmin, RoleKeytool, RoleDomainApply:
 		return true
 	}
 	return false
@@ -80,6 +85,10 @@ type Config struct {
 	AcquireTimeout  time.Duration
 	MaxConnLifetime time.Duration
 	ApplicationName string
+	// StatementTimeout, when positive, is the statement_timeout of every connection of the pool. The
+	// hub sets it on its enrolment pool (2 s, p4-nodes 5.7), whose one connection an unauthenticated
+	// caller can reach; the roles keep their own 60 s default otherwise.
+	StatementTimeout time.Duration
 }
 
 // Store owns the connection pool. Create it with Open and share it.
@@ -210,10 +219,34 @@ func poolConfig(dsn string, cfg Config, want Role) (*pgxpool.Config, error) {
 	// service of short statements; JIT can only add latency, and under CPU load it
 	// pushed the first public-config load past its 3 s bound (503).
 	pc.ConnConfig.RuntimeParams["jit"] = "off"
+	if cfg.StatementTimeout > 0 {
+		pc.ConnConfig.RuntimeParams["statement_timeout"] = strconv.FormatInt(cfg.StatementTimeout.Milliseconds(), 10)
+	}
 	pc.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
 		return assertRole(ctx, c, want)
 	}
+	pc.AfterRelease = resetSession
 	return pc, nil
+}
+
+// resetTimeout bounds the RESET ALL of a released connection (spec P6 9.8).
+const resetTimeout = 2 * time.Second
+
+// resetSession is the pool's AfterRelease. Every transaction sets what it needs with a
+// transaction-local set_config, but a session-level SET that slipped past the SQL lint (or a
+// string-running function, closed in bootstrap/20-database.sql) would outlive its request and
+// scope the next one on this connection, possibly another tenant's. RESET ALL returns every
+// setting to its reset value, which is what the role, the database and the startup packet
+// say: jit = off and the role's timeouts stay, because they are not session SETs. DISCARD ALL
+// is not used, because it would drop the prepared statements pgx caches per connection. A
+// connection that cannot be reset in time is closed (false), never handed on unreset.
+func resetSession(c *pgx.Conn) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), resetTimeout)
+	defer cancel()
+	if _, err := c.Exec(ctx, "RESET ALL"); err != nil {
+		return false
+	}
+	return true
 }
 
 const roleCheckSQL = `SELECT rolsuper, rolbypassrls, current_user::text FROM pg_catalog.pg_roles WHERE rolname = current_user`
@@ -271,6 +304,13 @@ const (
 type TxOpts struct {
 	Isolation Isolation
 	ReadOnly  bool
+	// LockWait, when positive, bounds every lock wait of a tenant transaction (lock_timeout, local to it).
+	// A lock that is not granted in time is 55P03, which the store reports as ErrRetry (a 503). WithGlobal
+	// ignores it: the global roles keep their own default.
+	LockWait time.Duration
+	// Batch, when set, is the batch id of the transaction instead of a fresh one (WithTenant only): one run of a job that
+	// walks the tenants shares one batch across them (P3 spec 4.4).
+	Batch uuid.UUID
 }
 
 func (o TxOpts) pgx() pgx.TxOptions {

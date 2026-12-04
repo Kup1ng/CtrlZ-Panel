@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/bearer"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
@@ -59,26 +60,26 @@ var oracleExceptions = func() oracle.Exceptions {
 		{Op: "*", State: oracle.StateNone, Subject: "*", Dim: "sms.global", Spec: "5.3 the global counter and the cost follow a message that was sent"},
 		{Op: "*", State: oracle.StateGateHeld, Subject: "*", Dim: "sms.global", Spec: "5.3 same; the gate holds Argon2, and the worker still delivers"},
 		// Only a real row reaches a gateway, so only a real row can fail one. Three failures open a
-		// breaker and a lapsed pause reopens on one, and sms_available (public) is true while a routed
-		// breaker is not open: the flag moves for a phone with an account and does not for one
-		// without, at most once per pause. The owner-visible cost is written in 18.5 and the way to
-		// remove it (a probe the worker sends by itself) in 9.1; sms-r6-4. The other states that
-		// end a real row (a refused number, a template problem, a worker that cannot open the
-		// payload) do not touch a breaker, so only the state that fails every send is listed.
-		{Op: "*", State: oracle.StateProvider404, Subject: "*", Dim: "gateways.failures", Spec: "18.5 the breaker: three failed sends of a real row open it (sms-r6-4)"},
+		// breaker, which is the router's own state (sms-r6-4). Since round 18 (sms-r18-2) no public
+		// output reads it: sms_available is computed from configuration alone, so the dimension
+		// "gateways.public_sms_available" is held to equality in every state, and these two rows are
+		// internal state that no stranger can read. The other states that end a real row (a refused
+		// number, a template problem, a worker that cannot open the payload) do not touch a breaker,
+		// so only the state that fails every send is listed.
+		{Op: "*", State: oracle.StateProvider404, Subject: "*", Dim: "gateways.failures", Spec: "18.5 the breaker: three failed sends of a real row open it; internal state (sms-r6-4, sms-r18-2)"},
 		{Op: "*", State: oracle.StateProvider404, Subject: "*", Dim: "gateways.open", Spec: "18.5 the breaker (sms-r6-4)"},
-		{Op: "*", State: oracle.StateProvider404, Subject: "*", Dim: "gateways.public_sms_available", Spec: "18.5 the breaker: the public flag follows it (sms-r6-4)"},
 	}
 	// The hold of a refused login (sms-r15-5). Only a real delivery reaches a gateway, so only a real
-	// row can be refused its login, and one refused send is enough to hold the gateway and, with the
-	// one routed gateway of this world, to turn the public flag false: the same bit as the breaker's
-	// (sms-r6-4) reached in one request instead of three, and per credential outage, not per pause
-	// (a hold ends only with new credentials). The dimensions the hold moves are listed one by one,
-	// so every other dimension of this state is held to equality, and a change that moved a counter, a
-	// refund or the answer with the hold would fail here.
-	for _, dim := range []string{"gateways.failures", "gateways.open", "gateways.held", "gateways.blocked", "gateways.public_sms_available"} {
+	// row can be refused its login, and one refused send holds the gateway. That is internal state:
+	// before round 18 it also turned the public flag false, a bit of the user list for anyone who could
+	// ask for a code and read GET /auth/config (sms-r18-2), and the public flag is now held to equality
+	// like every other dimension, so a change that couples it to the hold again fails here. The
+	// dimensions the hold moves are listed one by one, so every other dimension of this state is held
+	// to equality, and a change that moved a counter, a refund or the answer with the hold would fail
+	// here.
+	for _, dim := range []string{"gateways.failures", "gateways.open", "gateways.held", "gateways.blocked"} {
 		ex = append(ex, &oracle.Exception{Op: "*", State: oracle.StateProviderRefusedLogin, Subject: "*", Dim: dim,
-			Spec: "18.5 the hold of a refused login and the breaker behind it, and the public flag that follows them (sms-r15-5, sms-r6-4, 9.7)"})
+			Spec: "18.5 the hold of a refused login and the breaker behind it; internal state (sms-r15-5, sms-r6-4, sms-r18-2)"})
 	}
 	// The failed-login trail row: a wrong password for a phone with an account is recorded, and an
 	// unknown phone has no account to record it for. The row is written AFTER the answer, off the
@@ -90,7 +91,7 @@ var oracleExceptions = func() oracle.Exceptions {
 		oracle.StateNone, oracle.StateTemplateUnmapped, oracle.StateProvider404, oracle.StateProviderFlapping,
 		oracle.StateWorkerFailing, oracle.StateRecipientRefused, oracle.StateBlacklisted,
 		oracle.StateProviderRefusedLogin,
-		oracle.StateBreakerOpensMidRow, oracle.StateWorkerDown,
+		oracle.StateBreakerOpensMidRow, oracle.StateWorkerDown, oracle.StateGlobalCounterHeld,
 	} {
 		for _, op := range []string{"loginPassword", "loginPassword/marker"} {
 			ex = append(ex, &oracle.Exception{Op: op, State: state, Subject: "*", Dim: "pool.after_floor",
@@ -162,6 +163,9 @@ func oracleVariants() []oracleVariant {
 	return []oracleVariant{
 		{name: "getAuthConfig", op: "getAuthConfig", noSubject: true, prepare: func(*oracleWorld, oracleWho) oracle.Request {
 			return oracle.Request{Method: "GET", Path: "/auth/config"}
+		}},
+		{name: "getPublicFreeDns", op: "getPublicFreeDns", noSubject: true, prepare: func(*oracleWorld, oracleWho) oracle.Request {
+			return oracle.Request{Method: "GET", Path: "/public/free-dns"}
 		}},
 		{name: "loginPassword", op: "loginPassword", floor: floorLogin, prepare: func(w *oracleWorld, who oracleWho) oracle.Request {
 			return post("/auth/login/password", map[string]any{"phone": who.phone, "password": oracleWrongPW})
@@ -261,6 +265,30 @@ func oracleVariants() []oracleVariant {
 		{name: "resetComplete", op: "resetComplete", noSubject: true, prepare: func(w *oracleWorld, who oracleWho) oracle.Request {
 			return post("/auth/password/reset/complete", map[string]any{"ticket": oracleTicket(w.seq()), "new_password": pwB})
 		}},
+		// The three public routes of P3 7.1. They take no phone, so the two runs ask with made-up values; each value is one this
+		// service could have issued (its tag checks) for a row that does not exist, so the request goes through the pipeline's
+		// screen, the lookup and the 404 that every refusal of these routes shares.
+		{name: "openShare", op: "openShare", noSubject: true, prepare: func(w *oracleWorld, who oracleWho) oracle.Request {
+			return post("/public/share", map[string]any{"link": w.ghostLink(bearer.ShareLink)})
+		}},
+		{name: "createShareAppleProfile", op: "createShareAppleProfile", noSubject: true, prepare: func(w *oracleWorld, who oracleWho) oracle.Request {
+			return post("/public/share/apple-profile", map[string]any{"link": w.ghostLink(bearer.ShareLink), "params": map[string]any{"protocol": "doh"}})
+		}},
+		{name: "downloadAppleProfile", op: "downloadAppleProfile", noSubject: true, prepare: func(w *oracleWorld, who oracleWho) oracle.Request {
+			return oracle.Request{Method: "GET", Path: "/public/apple-profile/" + w.ghostLink(bearer.DownloadLink)}
+		}},
+		// The claim link press (D82, P3 7.5). It takes no phone; the two runs press made-up values whose tag checks, for no Endpoint, on the
+		// claim host with the transport header Caddy sets, so the request reaches the lookup and the 404 that every refusal shares.
+		{name: "pressClaimLink", op: "pressClaimLink", noSubject: true, prepare: func(w *oracleWorld, who oracleWho) oracle.Request {
+			v, _, err := w.f.srv.claimLinks.Mint()
+			if err != nil {
+				w.t.Fatal(err)
+			}
+			r := post("/public/claim-link", map[string]any{"link": v.Reveal(), "confirm": true})
+			r.Host = claimHostName
+			r.Header = map[string]string{"X-Ctrlz-Proto": "HTTP/2.0"}
+			return r
+		}},
 	}
 }
 
@@ -278,6 +306,8 @@ type oracleWorld struct {
 	good   *smssend.Worker
 	bad    *smssend.Worker // cannot open the sealed payload
 	sweep  *sweep.Sweeper  // the fast sweep, for the worker_down state
+	src    *smssend.Source // the gateways the worker reads; a test may replace its Build
+	gwURL  string          // the fake gateway, for a test that adds a second provider pointing at it
 	gwID   uuid.UUID
 	work   *heldWork // what the handlers owe after their floor, held until the meters of the request are read
 
@@ -288,6 +318,15 @@ type oracleWorld struct {
 }
 
 func (w *oracleWorld) seq() int { w.mu.Lock(); defer w.mu.Unlock(); w.n++; return w.n }
+
+// ghostLink is a link value of the kind that checks (this service made it) and names no row.
+func (w *oracleWorld) ghostLink(k bearer.Kind) string {
+	v, err := w.f.srv.bearer.Mint(k, uuid.New(), w.f.ck.now().Add(time.Hour))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return v.Reveal()
+}
 
 func (w *oracleWorld) mustJSON(b []byte, v any) {
 	w.t.Helper()
@@ -303,7 +342,7 @@ func newOracleWorld(t *testing.T) *oracleWorld {
 	var err error
 	// One ring for the API (which seals the payload) and the worker (which opens
 	// it), with every domain either needs.
-	w.ring, err = keyring.NewEphemeral(keyring.DomainUserTOTP, keyring.DomainOTPDelivery, keyring.DomainAuthMAC, keyring.DomainSMSCred)
+	w.ring, err = keyring.NewEphemeral(keyring.DomainUserTOTP, keyring.DomainOTPDelivery, keyring.DomainAuthMAC, keyring.DomainSMSCred, keyring.DomainDOHToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,6 +390,7 @@ func newOracleWorld(t *testing.T) *oracleWorld {
 	wlog := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	wst := f.env.Worker(t)
 	src := smssend.NewSource(wst, w.ring, senders.Env{Name: "test"}, wlog)
+	w.src, w.gwURL = src, srv.URL
 	src.Build = func(provider string, creds secret.Bytes) (sms.Sender, error) {
 		c, err := smsir.ParseCredentials(creds.Reveal())
 		if err != nil {
@@ -555,6 +595,13 @@ func oracleStates() map[string]stateAction {
 		oracle.StateBreakerOpensMidRow: func(w *oracleWorld, _ oracle.Request, _ string) (*smssend.Worker, bool) {
 			return w.good, false
 		},
+		// Another session holds the row locks of the global counter (all sixteen shards since 0055, db-r18-2), and keeps them until the request has been
+		// answered (oracleAfterFire). A request that takes the row waits for the lock timeout and answers 503, and
+		// the phone with an account and the phone without must do the same (tenant-r16-11).
+		oracle.StateGlobalCounterHeld: func(w *oracleWorld, _ oracle.Request, _ string) (*smssend.Worker, bool) {
+			w.holdGlobalCounter()
+			return w.good, false
+		},
 		oracle.StateWorkerDown: func(w *oracleWorld, _ oracle.Request, _ string) (*smssend.Worker, bool) {
 			return w.good, false
 		},
@@ -578,6 +625,10 @@ func oracleAfterFire() map[string]func(w *oracleWorld) {
 			w.drain(w.good, false)
 		},
 		// No worker ran: the row expired unsent, and the sweep ends it (sms-r5-7).
+		oracle.StateGlobalCounterHeld: func(w *oracleWorld) {
+			w.releaseHeld()
+			w.drain(w.good, false)
+		},
 		oracle.StateWorkerDown: func(w *oracleWorld) {
 			w.f.env.Exec(w.t, `UPDATE ctrlz.otp_challenges SET `+testpg.OTPExpiredUnsentSet)
 			if _, err := w.sweep.Fast(w.f.env.Ctx); err != nil {
@@ -740,6 +791,10 @@ func TestOracleDatabaseDown(t *testing.T) {
 	w.f.env.Exec(t, `UPDATE ctrlz.system_settings SET registration_mode = 'open'`)
 	w.f.ck.add(31 * time.Second)
 	w.f.client().get("/auth/config").want(200, "")
+	// The free DNS answer is cached too (5 s, T-556): the first request of an outage would try the pool and fail, and the second
+	// would find the failure remembered, so the pair would differ by the cache and not by the phone. One good load before the
+	// outage, with the clock where it stays, serves both from memory.
+	w.f.client().get("/public/free-dns").want(200, "")
 
 	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -863,3 +918,45 @@ func (h *heldWork) Release() {
 		fn()
 	}
 }
+
+// holdGlobalCounter locks the row of today's global SMS counter in a second session, as a real send that
+// has counted and not yet committed does, and keeps the lock until releaseHeld. The row exists first (it
+// does from the first send of a day), so the lock is a row lock and not an uncommitted insert. The worker
+// does not touch this row (its own gates are the 'outbox' keys), so draining while it is held is safe.
+func (w *oracleWorld) holdGlobalCounter() {
+	w.t.Helper()
+	ctx := w.f.env.Ctx
+	// Sixteen shard rows since 0055 (db-r18-2): a request locks one of them at random, so the world holds them all.
+	w.f.env.Exec(w.t, `INSERT INTO ctrlz.sms_counters (day, scope, key, count)
+SELECT (now() AT TIME ZONE 'Asia/Tehran')::date, 'global', k, 0 FROM unnest(ARRAY['all'] || ARRAY(SELECT 'all:' || n FROM generate_series(1, 15) n)) AS k
+ON CONFLICT (day, scope, key) DO NOTHING`)
+	conn, err := w.f.env.DB.Super(ctx)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := conn.Exec(ctx, `BEGIN`); err != nil {
+		w.t.Fatal(err)
+	}
+	tag, err := conn.Exec(ctx, `UPDATE ctrlz.sms_counters SET count = count WHERE scope = 'global' AND (key = 'all' OR key LIKE 'all:%')`)
+	if err != nil || tag.RowsAffected() != 16 {
+		w.t.Fatalf("the global counter rows were not locked: %v %v", tag, err)
+	}
+	released := false
+	w.held = append(w.held, func() {
+		if !released {
+			released = true
+			_, _ = conn.Exec(ctx, `ROLLBACK`)
+			_ = conn.Close(ctx)
+		}
+	})
+}
+
+// releaseHeld gives back whatever the world holds (the gates, the counter row).
+func (w *oracleWorld) releaseHeld() {
+	for _, r := range w.held {
+		r()
+	}
+	w.held = nil
+}
+
+func TestOracleGlobalCounterHeld(t *testing.T) { runOracleState(t, oracle.StateGlobalCounterHeld) }

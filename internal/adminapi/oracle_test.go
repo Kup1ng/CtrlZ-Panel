@@ -168,7 +168,9 @@ func adminStates() map[string]adminState {
 		oracle.StateProviderRefusedLogin: noSMS,
 		oracle.StateBreakerOpensMidRow:   noSMS,
 		oracle.StateWorkerDown:           noSMS,
-		oracle.StateDatabaseDown:         {}, // TestAdminOracleDatabaseDown
+		// The admin login takes no row of the global SMS counter.
+		oracle.StateGlobalCounterHeld: noSMS,
+		oracle.StateDatabaseDown:      {}, // TestAdminOracleDatabaseDown
 	}
 }
 

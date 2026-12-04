@@ -30,6 +30,25 @@ const RELATIVE_STEPS: readonly (readonly [limit: number, unit: RelativeUnit, siz
   [Infinity, "year", 86_400 * 365.25],
 ];
 
+// One formatter for each zone, made when the zone is first asked for: a list of 400 zones makes 400 of them once, not on every render.
+const zoneFormatters = new Map<string, Intl.DateTimeFormat | null>();
+
+function zoneOffset(zone: string, at: Date): number | null {
+  let fmt = zoneFormatters.get(zone);
+  if (fmt === undefined) {
+    try {
+      fmt = new Intl.DateTimeFormat("en-US", {timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric"});
+    } catch {
+      fmt = null;
+    }
+    zoneFormatters.set(zone, fmt);
+  }
+  if (!fmt) return null;
+  const part = Object.fromEntries(fmt.formatToParts(at).map((p) => [p.type, Number(p.value)]));
+  const local = Date.UTC(part.year!, part.month! - 1, part.day!, part.hour!, part.minute!, part.second!);
+  return Math.round((local - Math.floor(at.getTime() / 1000) * 1000) / 60_000);
+}
+
 export function createAppFormat(locale: Locale) {
   const tag = reactAriaLocale[locale];
   const timeZone = TIME_ZONE;
@@ -41,6 +60,8 @@ export function createAppFormat(locale: Locale) {
   const percentFmt = new Intl.NumberFormat(tag, {style: "percent", maximumFractionDigits: 0});
   const relativeFmt = new Intl.RelativeTimeFormat(tag, {numeric: "auto"});
   const regionNames = new Intl.DisplayNames(tag, {type: "region"});
+  const collator = new Intl.Collator(tag);
+  const listFmt = new Intl.ListFormat(tag, {style: "long", type: "conjunction"});
 
   return {
     locale,
@@ -74,8 +95,14 @@ export function createAppFormat(locale: Locale) {
       if (abs < 10) return relativeFmt.format(0, "second");
       return relativeFmt.format(Math.round(seconds / size), unit);
     },
+    /** "a, b and c" (in Persian "a، b و c") in the active language. */
+    list: (items: readonly string[]) => listFmt.format(items),
     /** Country name in the active language, from an ISO 3166 alpha-2 code. */
     regionName: (code: string) => regionNames.of(code.toUpperCase()) ?? code,
+    /** Alphabetical order in the active language, for the sorts of the lists (profiles, countries, cities). */
+    compare: (a: string, b: string) => collator.compare(a, b),
+    /** The offset of an IANA zone from UTC right now, in minutes (Tehran is 210), or `null` for a name the browser does not know. The browser's own zone data answers: nothing is asked of the network. */
+    utcOffset: (zone: string, at: DateInput = Date.now()): number | null => zoneOffset(zone, toDate(at) ?? new Date()),
   };
 }
 

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -95,15 +96,15 @@ func TestOTPBruteForceMeetsTheNetworkLimitOnEveryRoute(t *testing.T) {
 
 	c := fresh()
 	burst("login/otp", 30, func() *resp {
-		return c.post("/auth/login/otp", map[string]any{"phone": f.env.A.Phone, "challenge_id": miss(), "code": "000000"})
+		return c.post("/auth/login/otp", map[string]any{"phone": f.env.A.Phone, "challenge_id": junkValue(t), "code": "000000"})
 	})
 	c = fresh()
 	burst("register", 30, func() *resp {
-		return c.post("/auth/register", map[string]any{"phone": "09125550777", "challenge_id": miss(), "code": "000000", "password": "Marble-Island-Copper-6620"})
+		return c.post("/auth/register", map[string]any{"phone": "09125550777", "challenge_id": junkValue(t), "code": "000000", "password": "Marble-Island-Copper-6620"})
 	})
 	c = fresh()
 	burst("reset/verify", 30, func() *resp {
-		return c.post("/auth/password/reset/verify", map[string]any{"phone": f.env.A.Phone, "challenge_id": miss(), "code": "000000"})
+		return c.post("/auth/password/reset/verify", map[string]any{"phone": f.env.A.Phone, "challenge_id": junkValue(t), "code": "000000"})
 	})
 
 	// The two session routes. A session is made directly, with a live reauth window.
@@ -185,12 +186,15 @@ func TestRecoveryCodeUsedInParallelPassesOnce(t *testing.T) {
 	}
 }
 
-// TestArgon2FloodIsAnsweredWithServerBusy is the "Argon2 flood" row of 18.5: 100
-// logins at once against a gate of two slots. The service answers every one,
-// the excess with 503 server_busy and Retry-After, and never runs more than the
-// gate allows, which is what keeps api under its memory limit. Memory itself is
-// the gate size times the cost of one hash (4.1), and the container limit is
-// checked by the Compose lint.
+// TestArgon2FloodIsAnsweredWithServerBusy is the "Argon2 flood" row of 18.5: 100 logins at once against a gate
+// of two slots. The service answers every one, the excess with 503 server_busy and Retry-After, and never runs
+// more than the gate allows, which is what keeps api under its memory limit. Memory itself is the gate size
+// times the cost of one hash (4.1), and the container limit is checked by the Compose lint.
+//
+// The pressure is built by construction and not by the speed of a hash (round 16, tenant-r16-20): the test
+// takes both slots with Gate.Acquire, so every one of the hundred has to wait out the gate's patience and is
+// turned away, on any host, and the count of hashes that ran while the slots were held is asserted to be zero.
+// The other half, that the gate serves when a slot is free, runs the real 32 MiB hash afterwards.
 func TestArgon2FloodIsAnsweredWithServerBusy(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A := f.env.A
@@ -202,6 +206,25 @@ func TestArgon2FloodIsAnsweredWithServerBusy(t *testing.T) {
 	f.deps.Hasher = heavy
 	f.setLimiter(f.deps.Limiter)
 	f.setPassword(A.Tenant, A.User, pwA) // stored with the heavy parameters
+
+	hold1, err := heavy.Gate().Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold2, err := heavy.Gate().Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			hold1()
+			hold2()
+		}
+	}
+	defer release()
+	computedBefore := heavy.Gate().Computed()
 
 	const n = 100
 	clients := make([]*client, n)
@@ -224,24 +247,30 @@ func TestArgon2FloodIsAnsweredWithServerBusy(t *testing.T) {
 	}
 	close(start)
 	wg.Wait()
-	var ok, busy int
 	for i, r := range res {
-		switch {
-		case r.Code == 401 && r.code() == "invalid_credentials":
-			ok++
-		case r.Code == 503 && r.code() == "server_busy":
-			busy++
-			if r.H.Get("Retry-After") == "" {
-				t.Errorf("request %d: 503 without Retry-After", i)
-			}
-		default:
-			t.Errorf("request %d: %d %s", i, r.Code, r.Body)
+		if r.Code != 503 || r.code() != "server_busy" {
+			t.Errorf("request %d with both slots held: %d %s, want 503 server_busy", i, r.Code, r.Body)
+			continue
+		}
+		if r.H.Get("Retry-After") == "" {
+			t.Errorf("request %d: 503 without Retry-After", i)
 		}
 	}
-	if ok == 0 || busy == 0 {
-		t.Fatalf("%d logins were answered and %d were turned away; a flood against a gate of two must do both", ok, busy)
+	if got := heavy.Gate().Computed(); got != computedBefore {
+		t.Fatalf("%d hashes ran while both slots were held, want none: the gate let more through than it has slots", got-computedBefore)
 	}
-	t.Logf("flood of %d: %d passed, %d server_busy", n, ok, busy)
+
+	// With the slots back the same gate serves, and the hash is the real one.
+	release()
+	for i := 0; i < 3; i++ {
+		r := f.client().loginPassword(fmt.Sprintf("0912667%04d", i), pwA, false)
+		if r.Code != 401 || r.code() != "invalid_credentials" {
+			t.Fatalf("a login with a free slot: %d %s, want 401 invalid_credentials", r.Code, r.Body)
+		}
+	}
+	if heavy.Gate().Computed() <= computedBefore {
+		t.Fatalf("no hash ran after the slots were given back")
+	}
 }
 
 // TestTOTPCodeUsedInParallelPassesOnce is the "TOTP replay" row of 18.5 against

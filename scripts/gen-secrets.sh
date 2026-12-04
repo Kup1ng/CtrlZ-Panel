@@ -81,7 +81,7 @@ if [ "${CTRLZ_NEW_KEK_ROOT:-}" = 1 ]; then derive_flags="--new-root"; fi
 entries_before=$(ls -A "$dir" 2>/dev/null | wc -l | tr -d ' ')
 rc=0
 # shellcheck disable=SC2086 # the flag list is empty or one fixed word
-MSYS_NO_PATHCONV=1 docker run --rm --network none --read-only --cap-drop ALL \
+MSYS_NO_PATHCONV=1 docker run --pull never --rm --network none --read-only --cap-drop ALL \
   --user "$(id -u):$(id -g)" -v "$mount:/secrets" "$image" keys derive $derive_flags >/dev/null || rc=$?
 if [ "$rc" -ne 0 ]; then
   # A root made in this run is kept only if the derive wrote files with it, since only then do
@@ -121,8 +121,9 @@ made=0
 # A root made in this run counts only while it is still there: a run that took it back made none.
 [ "$root_made" -eq 1 ] && [ -e "$root" ] && made=1
 for name in pg_superuser_password pg_migrator_password pg_tenant_password pg_hub_password \
-            pg_compiler_password pg_worker_password pg_keytool_password pg_admin_password clickhouse_password valkey_password_api valkey_password_admin \
-            proof_key; do
+            pg_compiler_password pg_worker_password pg_keytool_password pg_domain_apply_password pg_admin_password \
+            clickhouse_migrator_password clickhouse_ingest_password clickhouse_api_password clickhouse_preview_password clickhouse_janitor_password \
+            valkey_password_api valkey_password_admin; do
   f="$dir/$name"
   if [ -e "$f" ]; then
     # Never overwritten, but an empty one is a fault to report: the stack would
@@ -144,6 +145,113 @@ for name in pg_superuser_password pg_migrator_password pg_tenant_password pg_hub
   chmod 0444 "$f"
   made=$((made + 1))
 done
+
+# The panel-node trust (spec P4 3.3). Keys are PEM, made by openssl, never overwritten (a key replaced in a file
+# is a new identity: the nodes pin the hub's, the policy grant of root.json names the policy key's, and the
+# sealed keys in the database were sealed to the intake keys), and written 0444 like every secret here. A public
+# half is a file of its own (a PEM public key), made from the private one when it is missing.
+#   policy_key       Ed25519, signs SignedHead and PairTable pushes; its public half goes to "ctrlz root init"
+#   node_ca_key      ECDSA P-256, the node CA; node_ca_pem is its self-signed certificate, ten years
+#   hub_tls_key      ECDSA P-256, the hub's server leaf key on 9443
+#   zone_ca_key      ECDSA P-256, the private zone CA
+#   wildcard_intake_key, web_intake_key, spool_key   X25519; the public halves of the first two go to admin
+gen_key() {
+  name="$1"
+  f="$dir/$name"
+  shift
+  if [ -e "$f" ]; then
+    [ -s "$f" ] || { echo "secrets: $f exists and is empty; delete it and run this again" >&2; exit 1; }
+    return 0
+  fi
+  if ! command -v openssl >/dev/null 2>&1; then
+    echo "secrets: openssl is needed to make the node trust keys (spec P4 3.3)" >&2
+    exit 1
+  fi
+  if ! openssl genpkey "$@" > "$f" 2>/dev/null || ! grep -q "PRIVATE KEY" "$f"; then
+    rm -f "$f"
+    echo "secrets: could not generate $name" >&2
+    exit 1
+  fi
+  chmod 0444 "$f"
+  made=$((made + 1))
+}
+gen_pub() {
+  f="$dir/$1"
+  if [ -e "$f" ]; then
+    [ -s "$f" ] || { echo "secrets: $f exists and is empty; delete it and run this again" >&2; exit 1; }
+    # A public half left from an older private key would keep sealing to (or verifying against) the old
+    # identity after the private key was deleted and made again, and the run would still report success: the
+    # one that is there must be the one this private key gives.
+    if [ "$(openssl pkey -pubout -in "$dir/$2" 2>/dev/null)" != "$(cat "$f")" ]; then
+      echo "secrets: $f does not belong to $dir/$2; delete it (and whatever was made from it) and run this again" >&2
+      exit 1
+    fi
+    return 0
+  fi
+  if ! openssl pkey -pubout -in "$dir/$2" > "$f" 2>/dev/null || ! grep -q "PUBLIC KEY" "$f"; then
+    rm -f "$f"
+    echo "secrets: could not derive $1" >&2
+    exit 1
+  fi
+  chmod 0444 "$f"
+  made=$((made + 1))
+}
+if ! command -v openssl >/dev/null 2>&1; then
+  echo "secrets: openssl is needed to make and check the node trust keys (spec P4 3.3)" >&2
+  exit 1
+fi
+gen_key policy_key -algorithm ed25519
+gen_pub policy_key_pub policy_key
+gen_key node_ca_key -algorithm EC -pkeyopt ec_paramgen_curve:P-256
+gen_key hub_tls_key -algorithm EC -pkeyopt ec_paramgen_curve:P-256
+gen_key zone_ca_key -algorithm EC -pkeyopt ec_paramgen_curve:P-256
+gen_key wildcard_intake_key -algorithm X25519
+gen_pub wildcard_intake_pub wildcard_intake_key
+gen_key web_intake_key -algorithm X25519
+gen_pub web_intake_pub web_intake_key
+gen_key spool_key -algorithm X25519
+# block_root_key (p4b-proxy 3.3, 10.3): 32 random bytes, hub only. The key of each account's block page root is derived from it, so a
+# file replaced is a rotation: every root is issued again and the users install the new one. Never overwritten.
+if [ ! -e "$dir/block_root_key" ]; then
+  if ! openssl rand 32 > "$dir/block_root_key" 2>/dev/null || [ "$(wc -c < "$dir/block_root_key" | tr -d ' ')" != 32 ]; then
+    rm -f "$dir/block_root_key"
+    echo "secrets: could not generate block_root_key" >&2
+    exit 1
+  fi
+  chmod 0444 "$dir/block_root_key"
+  made=$((made + 1))
+fi
+# The node CA certificate: public, self-signed, a CA that signs leaves only (pathlen 0).
+ca_basic="basicConstraints=critical,CA:TRUE,pathlen:0"
+ca_usage="keyUsage=critical,keyCertSign,cRLSign"
+f="$dir/node_ca_pem"
+if [ -e "$f" ]; then
+  [ -s "$f" ] || { echo "secrets: $f exists and is empty; delete it and run this again" >&2; exit 1; }
+  # The certificate must carry the public key of node_ca_key, or the hub's leaves would not chain to it and no
+  # node could verify the hub.
+  if [ "$(openssl x509 -in "$f" -noout -pubkey 2>/dev/null)" != "$(openssl pkey -pubout -in "$dir/node_ca_key" 2>/dev/null)" ]; then
+    echo "secrets: $f does not belong to $dir/node_ca_key; delete it and run this again (the nodes pin the node CA, so enrol them again after)" >&2
+    exit 1
+  fi
+else
+  if ! openssl req -x509 -new -key "$dir/node_ca_key" -sha256 -days 3650 -subj "/CN=Ctrl Z node CA" -addext "$ca_basic" -addext "$ca_usage" > "$f" 2>/dev/null || ! grep -q "BEGIN CERTIFICATE" "$f"; then
+    rm -f "$f"
+    echo "secrets: could not make the node CA certificate" >&2
+    exit 1
+  fi
+  chmod 0444 "$f"
+  made=$((made + 1))
+fi
+
+# spool_key_prev (P5 3.4): the hub's previous log-sealing key during a rotation. It is EMPTY on purpose, an empty
+# file meaning "no rotation is going on", so it is the one secret file this script makes empty and the one
+# the loop above must not treat as a fault. scripts/rotate-spool-key.sh fills it. Never overwritten.
+f="$dir/spool_key_prev"
+if [ ! -e "$f" ]; then
+  : > "$f"
+  chmod 0444 "$f"
+  made=$((made + 1))
+fi
 
 chmod 0700 "$dir"
 echo "secrets: $made created in $dir"

@@ -23,7 +23,7 @@ import (
 //
 //	users and admin_users (FOR NO KEY UPDATE or FOR KEY SHARE, never FOR UPDATE),
 //	sessions, refresh_tokens, the other per-user rows, sms_counters (a refund
-//	locks only the global row of a day, days in order), the settings rows, sms_gateways, and the audit advisory
+//	locks at most one shard of the day's global count, never waiting, one statement a message, days in order), the settings rows, sms_gateways, and the audit advisory
 //	lock last.
 //
 // Why a rank and not a list of the pairs that deadlocked: five rounds each found
@@ -38,6 +38,30 @@ const (
 	lockKeyShare         = " FOR KEY SHARE"
 	lockShare            = " FOR SHARE"
 	lockUpdateSkipLocked = " FOR UPDATE SKIP LOCKED"
+)
+
+// The rows of one table (db-r16-19; spec 4.4). The rank orders the TABLES a transaction locks; inside a table
+// a statement that can touch several rows takes them through one shape, so two such statements meet in the
+// same order whatever plan each one scans by:
+//
+//	id = ANY (ARRAY(SELECT id FROM <table> WHERE <predicate> ORDER BY id [LIMIT n] FOR [NO KEY] UPDATE [SKIP LOCKED]))
+//
+// ARRAY(...) and not IN (SELECT ...): the array is an InitPlan, evaluated ONCE, so the rows are picked and locked
+// once and in key order. An IN over a subselect that locks and limits is a semi-join the planner may rescan for
+// each row the outer statement visits, and a rescan after the outer statement has changed rows picks the NEXT
+// rows: the stale-outbox sweep ended six rows for a batch of two (TestFastEndsStaleOutboxInBatchesAndSparesALiveClaim).
+//
+// The constants below are its tail (a sweep writes keyOrder + " LIMIT $n" + lockUpdateSkipLocked). An UPDATE of non-key columns takes FOR NO KEY UPDATE on each row
+// anyway, so that is the lock it asks for here (FOR UPDATE would conflict with the FOR KEY SHARE that every
+// insert of a child row takes through its foreign key, the db-r4-1 cycle); a DELETE takes FOR UPDATE; a
+// sweep skips rows somebody holds (it never waits, so it cannot be the waiting side of a cycle, and a row it
+// skipped is found by the next pass). internal/lint TestMultiRowWritesLockInKeyOrder fails for a write that
+// can touch several rows and does not carry one of them (or name its row by id), so a statement added
+// tomorrow is judged by itself.
+const (
+	keyOrder      = " ORDER BY id"
+	orderedUpdate = keyOrder + lockNoKeyUpdate
+	orderedDelete = keyOrder + lockUpdate
 )
 
 // ErrLockOrder is returned instead of running a statement that would take a
@@ -63,7 +87,7 @@ type analysis struct {
 	err     error
 }
 
-func (g *guardTx) admit(sql string) error {
+func (g *guardTx) admit(ctx context.Context, sql string) error {
 	var a analysis
 	if v, ok := g.own.Load(sql); ok {
 		a = v.(analysis)
@@ -81,21 +105,21 @@ func (g *guardTx) admit(sql string) error {
 }
 
 func (g *guardTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if err := g.admit(sql); err != nil {
+	if err := g.admit(ctx, sql); err != nil {
 		return pgconn.CommandTag{}, err
 	}
 	return g.tx.Exec(ctx, sql, args...) // lint:sql-const forwarded; every caller is checked
 }
 
 func (g *guardTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if err := g.admit(sql); err != nil {
+	if err := g.admit(ctx, sql); err != nil {
 		return nil, err
 	}
 	return g.tx.Query(ctx, sql, args...) // lint:sql-const forwarded; every caller is checked
 }
 
 func (g *guardTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if err := g.admit(sql); err != nil {
+	if err := g.admit(ctx, sql); err != nil {
 		return errRow{err}
 	}
 	return g.tx.QueryRow(ctx, sql, args...) // lint:sql-const forwarded; every caller is checked
@@ -301,4 +325,22 @@ const qAuditLock = `SELECT ctrlz_fn.audit_lock()`
 func lockAudit(ctx context.Context, tx *guardTx) error {
 	_, err := tx.Exec(ctx, qAuditLock)
 	return sanitize(err)
+}
+
+// attempt runs fn in a savepoint, so that a statement that fails inside it (a function that raises on purpose, such as the two that end
+// an account) leaves the transaction usable: without it Postgres keeps the transaction aborted, the caller's answer of "not ready" is a
+// no-error, and the COMMIT that follows fails and is read as a driver error (P5 C3, red-2). The statements inside still go through the
+// guard, so the lock order is judged as ever.
+func (g *guardTx) attempt(ctx context.Context, fn func() error) error {
+	sp, err := g.tx.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	if err := fn(); err != nil {
+		if rbErr := sp.Rollback(ctx); rbErr != nil {
+			return rbErr
+		}
+		return err
+	}
+	return sp.Commit(ctx)
 }

@@ -40,6 +40,12 @@ const (
 	// no key kind for "the whole service": a bucket every stranger can empty for
 	// every honest user is not in the closed set of internal/budget.
 	BySession
+	// ByLink counts per bearer row: the id a share link or a download link names, read from the value after its tag checked
+	// (internal/auth/bearer). It is for the public routes of P3 7.1, which carry no session and are charged to no network.
+	ByLink
+	// ByToken counts per API token: the id its bearer value names after the tag and the expiry checked, read with no I/O
+	// (internal/auth/bearer). The token-read, token-write and token-miss classes count on it and on nothing else (P3 6.3).
+	ByToken
 )
 
 // SessionLookup is the class charged for a request that carries a session
@@ -56,9 +62,85 @@ const (
 // that prove nothing can refuse one that does (primitives-r6-5).
 const SessionLookup = "session-lookup"
 
+// ClaimLinkEndpoint is the hourly budget of one Endpoint for confirmed presses of its claim link (D82, P3 7.5): 20 an hour. The id of the
+// Endpoint is the key. The press route spends it by hand through a LocalBudget, after the lookup; no operation names it as its rate class.
+const ClaimLinkEndpoint = "claim-link-endpoint"
+
+// ClaimLinkTenant is the hourly budget of one tenant for confirmed presses of any of its links: 60 an hour, charged by hand through a
+// LocalBudget with the tenant id as the key. It bounds the claim rows one tenant can write (P3 7.5 step 7).
+const ClaimLinkTenant = "claim-link-tenant"
+
+// Feedback is the day budget of a tenant for POST /feedback (P3 9.1): 20 a day, from any of its sessions, charged by the pipeline
+// after the operation's own class (x-ctrlz-rate-also). It is open when Valkey is down, because a message to us is not a bound on
+// stored rows the way a link id is: the table takes one row per request and the in-process bucket still bounds each instance.
+const Feedback = "feedback"
+
+// AnalyticsExport is the hourly budget of a tenant for the CSV export of the Activity Log (p5-analytics 8.1): 10 an hour, from any of
+// its sessions, charged by the pipeline after the operation's own class (x-ctrlz-rate-also). AnalyticsRead and RealtimeOpen are the
+// classes of the routes themselves.
+const (
+	AnalyticsRead   = "analytics-read"
+	RealtimeOpen    = "realtime-open"
+	AnalyticsExport = "analytics-export"
+)
+
+// AnalyticsClear is the day budget of a tenant for the two Clear Analytics routes (P5 8.1): 30 a day, charged by the pipeline after the
+// operation's own class (x-ctrlz-rate-also: sensitive, then this). Open when Valkey is down, as every analytics class is.
+const AnalyticsClear = "analytics-clear"
+
+// FilterPreview is the day budget of a tenant for starting a filter mode preview (P5 8.1): 20 a day, charged by the pipeline after the
+// operation's own class (x-ctrlz-rate-also).
+const FilterPreview = "filter-preview"
+
+// DomainTest is the per-minute budget of a tenant for POST /domain-tests (P5 8.1): 30 a minute, from any of its sessions, charged by the pipeline
+// after the operation's own class (x-ctrlz-rate-also). Open when Valkey is down.
+const DomainTest = "domain-test"
+
 // ChargedByThePipeline says the pipeline charges the class itself, around the session
 // lookup, and no operation names it as its rate class.
-func ChargedByThePipeline(name string) bool { return name == SessionLookup || name == SessionMiss }
+func ChargedByThePipeline(name string) bool {
+	switch name {
+	case SessionLookup, SessionMiss, BulkWriteTenant, ClaimLinkEndpoint, ClaimLinkTenant, Feedback, AnalyticsExport, AnalyticsClear, FilterPreview, DomainTest, LinkCreate, PageCreate, TokenMiss, TokenRead, TokenWrite, TokenTenant, TokenCreate:
+		return true
+	}
+	return false
+}
+
+// The classes of the API token path (P3 6.3, 9.1). The pipeline charges TokenRead or TokenWrite (by what the operation does) and
+// TokenMiss on the token id before the lookup, and TokenTenant on the tenant the lookup found; no operation names any of them.
+// TokenCreate is the day budget of a tenant for minting tokens: the pipeline charges it for the operation that creates one,
+// after the session resolved, as it charges LinkCreate for a link.
+const (
+	TokenMiss   = "token-miss"
+	TokenRead   = "token-read"
+	TokenWrite  = "token-write"
+	TokenTenant = "token-tenant"
+	TokenCreate = "token-create"
+)
+
+// BulkWriteTenant is the day budget of a tenant for the bulk routes (spec 8.1). The pipeline charges it for an operation
+// of the class BulkWrite once the session resolved, before the bulk gate takes any memory and before the body is read.
+const (
+	BulkWrite       = "bulk-write"
+	BulkWriteTenant = "bulk-write-tenant"
+)
+
+// LinkWrite is the class of the operations that make a share link or an Apple profile download link (P3 9.1): 60 a minute
+// per session, like user-write, and the tenant's day budget LinkCreate, 200 a day, which the pipeline charges once the session
+// resolved. PublicLink is the class of the three public routes that carry such a value (7.1).
+const (
+	LinkWrite  = "link-write"
+	LinkCreate = "link-create"
+	PublicLink = "public-link"
+)
+
+// PageWrite is the class of PUT /profiles/{id}/block-page (P4b 13.2), built as LinkWrite: 60 a minute per session, and the tenant's
+// day budget PageCreate, 200 a day, which the pipeline charges once the session resolved. PageCreate is closed (Valkey down is
+// 503 service_unavailable), as LinkCreate is.
+const (
+	PageWrite  = "page-write"
+	PageCreate = "page-create"
+)
 
 // SessionMiss is the class charged to the session a cookie opens, before the cookie is looked up
 // and given back unless the session turned out to be gone for good. It is what bounds the lookups that
@@ -108,7 +190,7 @@ type Class struct {
 	// it charges the plain network bucket, and httpx.HeldProofHolds charges the proof's keys, which are the
 	// ones ProofAlt classes use, so the limiter builds them for Held as well.
 	Held bool
-	// HeldInvite: a live invite stands in as well (budget.Bucket.HeldInvite); the pipeline hands every plain
+	// HeldInvite: an invite link stands in as well (budget.Bucket.HeldInvite); the pipeline hands every plain
 	// refusal of the class over, a request with no marker included.
 	HeldInvite bool
 }
@@ -121,6 +203,10 @@ func Classes(s Service) []Class {
 		c := Class{Name: b.Name, Limits: b.Limits, FailClosed: b.FailClosed, Deferred: b.Deferred != ""}
 		if b.Source == budget.Network {
 			c.Key, c.ProofAlt, c.Held, c.HeldInvite = ByNetwork, b.ProofPart != "", b.HeldProof != "", b.HeldInvite
+		} else if len(b.Parts) == 1 && b.Parts[0] == budget.PartLink {
+			c.Key = ByLink
+		} else if len(b.Parts) == 1 && b.Parts[0] == budget.PartToken {
+			c.Key = ByToken
 		} else {
 			c.Key = BySession
 		}

@@ -79,7 +79,7 @@ func TestShutdownBetweenTheAcceptAndTheRecordLosesNothing(t *testing.T) {
 		t.Error("the accepted code has no delivery row")
 	}
 
-	id := r.queue("invite", "invite", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
+	id := r.queue("test", "otp", "+989121112233", uuid.Nil, "ABCDEFGHJKMNPQRSTVWX")
 	w2, ctx2 := stopping()
 	if _, err := w2.Drain(ctx2); err != nil {
 		t.Fatal(err)
@@ -118,9 +118,14 @@ func TestAGatewayAnsweringNothingDocumentedTurnsSMSOff(t *testing.T) {
 			if r.deliveryCT(ch.ID) {
 				t.Fatal("the row was not ended")
 			}
+			// What an answer nobody documented does is open the breakers (the router stops asking, the
+			// operator is alerted); the public flag no longer follows them (sms-r18-2).
+			if n := r.count(`SELECT count(*) FROM ctrlz.sms_gateways WHERE breaker_open_until > now()`); n != 2 {
+				t.Errorf("%d breakers open after both gateways answered %s to every send, want 2", n, name)
+			}
 			cfg, err := r.tenant.Auth().PublicConfig(r.env.Ctx)
-			if err != nil || cfg.SMSAvailable {
-				t.Errorf("sms_available = %v (%v) with both gateways answering %s to every send", cfg.SMSAvailable, err, name)
+			if err != nil || !cfg.SMSAvailable {
+				t.Errorf("sms_available = %v (%v) with both gateways answering %s to every send: the flag is configuration alone (sms-r18-2)", cfg.SMSAvailable, err, name)
 			}
 		})
 	}

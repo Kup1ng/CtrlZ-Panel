@@ -6,16 +6,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/cachex"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -23,7 +28,7 @@ import (
 
 const host = "panel.example.test"
 
-func want(context.Context) string { return host }
+func want(context.Context) (string, error) { return host, nil }
 
 func ok() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
@@ -197,7 +202,7 @@ func TestHostCheck(t *testing.T) {
 		}
 	}
 	// A configured port must match.
-	withPort := httpx.HostCheck(func(context.Context) string { return "localhost:8080" })(ok())
+	withPort := httpx.HostCheck(httpx.StaticHost("localhost:8080"))(ok())
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Host = "localhost:9090"
 	w := httptest.NewRecorder()
@@ -206,14 +211,14 @@ func TestHostCheck(t *testing.T) {
 		t.Errorf("wrong port = %d", w.Code)
 	}
 	// An unknown own host refuses everything.
-	none := httpx.HostCheck(func(context.Context) string { return "" })(ok())
+	none := httpx.HostCheck(httpx.StaticHost(""))(ok())
 	if w := do(none, "GET", "/", nil, nil); w.Code != 400 {
 		t.Errorf("empty configured host = %d", w.Code)
 	}
 }
 
 func TestCSRF(t *testing.T) {
-	h := httpx.CSRF(want)(ok())
+	h := httpx.CSRF(want, true)(ok())
 	post := func(hdr map[string]string) int { return do(h, "POST", "/", hdr, strings.NewReader("{}")).Code }
 
 	if c := post(nil); c != 204 {
@@ -230,8 +235,9 @@ func TestCSRF(t *testing.T) {
 		"same-site subdomain": {"Sec-Fetch-Site": "same-site"},
 		"foreign origin":      {"Origin": "https://evil.test"},
 		"null origin":         {"Origin": "null"},
-		"foreign origin despite same-origin hint": {"Sec-Fetch-Site": "same-origin", "Origin": "https://evil.test"},
-		"origin on a subdomain":                   {"Origin": "https://x." + host},
+		"foreign origin despite same-origin hint":     {"Sec-Fetch-Site": "same-origin", "Origin": "https://evil.test"},
+		"origin on a subdomain":                       {"Origin": "https://x." + host},
+		"http origin on the own host (tenant-r18-13)": {"Origin": "http://" + host},
 	} {
 		w := do(h, "POST", "/", hdr, strings.NewReader("{}"))
 		if w.Code != 403 || code(t, w) != "csrf_rejected" {
@@ -479,5 +485,129 @@ func TestCanonicalHostIsOneSpelling(t *testing.T) {
 	}
 	if httpx.HostName("Panel.Localhost.:8443") != "panel.localhost" || httpx.HostName("a.example.ir.") != "a.example.ir" {
 		t.Error("HostName keeps a port or a dot")
+	}
+}
+
+// A host source that cannot tell is a dependency fault: 503 on the Host check and on the Origin check of
+// a state-changing request, never 400 (which says the caller is wrong) and never a guess (round 16,
+// tenant-r16-5).
+func TestAHostSourceThatCannotTellAnswers503(t *testing.T) {
+	broken := httpx.HostSource(func(context.Context) (string, error) { return "", cachex.ErrStale })
+	w := do(httpx.HostCheck(broken)(ok()), "GET", "/", nil, nil)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("Host check with a source that cannot tell = %d, want 503", w.Code)
+	}
+	post := do(httpx.CSRF(broken, true)(ok()), "POST", "/", map[string]string{"Origin": "https://" + host}, strings.NewReader("{}"))
+	if post.Code != http.StatusServiceUnavailable {
+		t.Errorf("Origin check with a source that cannot tell = %d, want 503", post.Code)
+	}
+}
+
+// TestEveryCacheFailureIsUnavailable: the errors the cache package exports are read from its source, so
+// an error added there later is a failure of this test until it is mapped, not a 500 that nobody
+// planned. Each maps to 503, directly and wrapped.
+func TestEveryCacheFailureIsUnavailable(t *testing.T) {
+	known := map[string]error{"ErrStale": cachex.ErrStale, "ErrReset": cachex.ErrReset, "ErrLoadPanicked": cachex.ErrLoadPanicked}
+	fset := gotoken.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, "../cachex", func(fi os.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, p := range pkgs {
+		for _, f := range p.Files {
+			for _, d := range f.Decls {
+				g, ok := d.(*ast.GenDecl)
+				if !ok || g.Tok != gotoken.VAR {
+					continue
+				}
+				for _, s := range g.Specs {
+					for _, n := range s.(*ast.ValueSpec).Names {
+						if !strings.HasPrefix(n.Name, "Err") {
+							continue
+						}
+						found++
+						e, ok := known[n.Name]
+						if !ok {
+							t.Errorf("cachex.%s is exported and this test does not map it: add it to FromError", n.Name)
+							continue
+						}
+						for _, got := range []error{e, fmt.Errorf("load: %w", e)} {
+							if fe := httpx.FromError(got); fe.Status != http.StatusServiceUnavailable {
+								t.Errorf("FromError(%v) = %d, want 503", got, fe.Status)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if found != len(known) {
+		t.Errorf("found %d exported errors in cachex, the table has %d", found, len(known))
+	}
+}
+
+// TestAHostSourceThatFindsTheCallerGoneAnswers499 is tenant-r17-8. The Host and Origin checks ask a source
+// that can fail, and a caller that left while it was asked is the caller's doing: the bare 499, as in the
+// handler path, not a 503 that reads as a server fault. The same source error with a live caller is still
+// a 503 (the cases of TestAHostSourceThatCannotTellAnswers503 keep that half).
+func TestAHostSourceThatFindsTheCallerGoneAnswers499(t *testing.T) {
+	// The source wraps whatever the cache returned together with Unavailable, as the tenant host source does.
+	gone := httpx.HostSource(func(ctx context.Context) (string, error) {
+		<-ctx.Done()
+		return "", fmt.Errorf("the panel host is not known: %w: %w", ctx.Err(), httpx.Unavailable())
+	})
+	for name, c := range map[string]struct {
+		mw     func(http.Handler) http.Handler
+		method string
+		hdr    map[string]string
+	}{
+		"host check":   {httpx.HostCheck(gone), "GET", nil},
+		"origin check": {httpx.CSRF(gone, true), "POST", map[string]string{"Origin": "https://" + host}},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		r := httptest.NewRequest(c.method, "/", strings.NewReader("{}")).WithContext(ctx)
+		r.Host = host
+		for k, v := range c.hdr {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		c.mw(ok()).ServeHTTP(w, r)
+		if w.Code != httpx.StatusClientClosedRequest || w.Body.Len() != 0 {
+			t.Errorf("%s with a caller that left = %d with a %d byte body, want a bare 499", name, w.Code, w.Body.Len())
+		}
+	}
+}
+
+// TestCSRFOriginSchemeIsJudgedOnlyInStrictMode is tenant-r18-13: in production the Origin of a
+// non-safe request must be https, so a plain-http page of the panel's own host (shown by an on-path
+// attacker to a browser with no HSTS entry) is not "same origin" by its host alone. A development run
+// over plain http is not strict and keeps working.
+func TestCSRFOriginSchemeIsJudgedOnlyInStrictMode(t *testing.T) {
+	hdr := map[string]string{"Origin": "http://" + host}
+	if w := do(httpx.CSRF(want, true)(ok()), "POST", "/", hdr, strings.NewReader("{}")); w.Code != 403 || code(t, w) != "csrf_rejected" {
+		t.Errorf("strict, http Origin on the own host = %d %s", w.Code, w.Body)
+	}
+	if w := do(httpx.CSRF(want, false)(ok()), "POST", "/", hdr, strings.NewReader("{}")); w.Code != 204 {
+		t.Errorf("not strict, http Origin on the own host = %d", w.Code)
+	}
+	if w := do(httpx.CSRF(want, true)(ok()), "POST", "/", map[string]string{"Origin": "https://" + host}, strings.NewReader("{}")); w.Code != 204 {
+		t.Errorf("strict, https Origin on the own host = %d", w.Code)
+	}
+}
+
+// TestOutboxPutsTheRequestScopeIntoTheContext is the pipeline half of tenant-r18-8: every request carries a store
+// request scope, so a call that asks the pool for a second connection while a transaction of the request holds one
+// is refused whatever context it was handed (internal/store scope.go).
+func TestOutboxPutsTheRequestScopeIntoTheContext(t *testing.T) {
+	var seen, twice bool
+	h := httpx.Outbox(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = store.InRequestScope(r.Context())
+		twice = store.WithRequestScope(r.Context()) == r.Context()
+	}))
+	do(h, "GET", "/", nil, nil)
+	if !seen || !twice {
+		t.Errorf("the request context has a scope: %v, and keeps it when asked again: %v", seen, twice)
 	}
 }

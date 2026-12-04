@@ -19,4 +19,7 @@ describe("normalizeFaSearch", () => {
   it("folds Arabic yeh and kaf", () => expect(normalizeFaSearch("كتاب علي")).toBe("کتاب علی"));
   it("leaves Persian text as is", () => expect(normalizeFaSearch("کتاب علی")).toBe("کتاب علی"));
   it("leaves Latin text as is", () => expect(normalizeFaSearch("Netflix.com")).toBe("Netflix.com"));
+  // A name drawn with Persian digits is found by typing Latin ones, and the other way round.
+  it("folds Persian and Arabic-Indic digits to ASCII", () => expect(normalizeFaSearch("پروفایل ۷ و ٨")).toBe("پروفایل 7 و 8"));
+  it("keeps ASCII digits", () => expect(normalizeFaSearch("Profile 7")).toBe("Profile 7"));
 });

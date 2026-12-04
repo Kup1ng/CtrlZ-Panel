@@ -19,7 +19,6 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -74,35 +73,11 @@ func parseRepo(t *testing.T) (*token.FileSet, []file) {
 	return fset, files
 }
 
-// parseRepoAt reads every Go file of the module under root.
+// parseRepoAt reads every Go file of the packages go list names in the module under root (gotree_test.go
+// says why the set comes from the toolchain and not from a walk of the directories).
 func parseRepoAt(root string) (*token.FileSet, []file, error) {
 	fset := token.NewFileSet()
-	var files []file
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, p)
-		rel = filepath.ToSlash(rel)
-		if d.IsDir() {
-			// .next is the frontend build output, which a running dev server rewrites
-			// under our feet. shared/ is a separate module with its own rules; .git and
-			// node_modules hold nobody's source.
-			if rel == "shared" || rel == ".git" || rel == "node_modules" || d.Name() == ".next" || strings.HasPrefix(rel, "apps/") && strings.Contains(rel, "node_modules") {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(p, ".go") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, p, nil, parser.ParseComments)
-		if err != nil {
-			return err
-		}
-		files = append(files, file{path: rel, test: strings.HasSuffix(p, "_test.go"), ast: f})
-		return nil
-	})
+	files, err := parseModuleFiles(fset, root, root, parser.ParseComments, true)
 	if err != nil {
 		return nil, nil, err
 	}

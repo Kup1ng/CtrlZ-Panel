@@ -22,6 +22,7 @@ package keyring
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/hmac"
 	"crypto/rand"
@@ -43,7 +44,8 @@ const (
 	DomainOTPDelivery = "otp_delivery" // otp_challenges.delivery_ct
 	DomainAuthMAC     = "auth_mac"     // OTP code hash, throttle keys, device cookie
 	DomainAdminMAC    = "admin_mac"    // admin throttle keys
-	DomainDOHToken    = "doh_token"    // reserved for P3
+	DomainInviteSign  = "invite_sign"  // the Ed25519 key that signs invite links (D67); only admin holds it
+	DomainDOHToken    = "doh_token"    // endpoints.doh_token_ct (P3); no rekey tool, see `ctrlz-admin keys status doh_token`
 	DomainCertWrap    = "cert_wrap"    // reserved for P6
 )
 
@@ -56,11 +58,19 @@ const (
 	LabelAdminDevice = "admin_device"     // admin_mac: the __Host-ctrlz_admin_device cookie
 	LabelSession     = "session"          // auth_mac and admin_mac: the tag inside a session token
 	LabelCeremony    = "passkey_ceremony" // auth_mac: the tag of a stateless passkey login ticket
+	LabelProof       = "proof"            // auth_mac: the tag inside a ticket, an OTP challenge id and a refresh token (internal/auth/proofmac)
+	// The three bearer values of P3 (spec 6.2, internal/auth/bearer): one format, one label each, so a tag made for a share
+	// link never verifies as a download link or an API token.
+	LabelAPIToken        = "api_token"        // auth_mac: the tag inside an API token
+	LabelSetupShare      = "setup_share"      // auth_mac: the tag inside a share link
+	LabelProfileDownload = "profile_download" // auth_mac: the tag inside an Apple profile download link
+	LabelClaimLink       = "claim_link_tag"   // auth_mac: the 50-bit tag inside a claim link (D82, internal/claimlink)
+	LabelInviteLink      = "invite_link"      // invite_sign: the Ed25519 seed that signs an invite link (internal/auth/invite)
 )
 
 // Domains lists every defined domain, reserved ones included.
 func Domains() []string {
-	return []string{DomainUserTOTP, DomainAdminTOTP, DomainSMSCred, DomainOTPDelivery, DomainAuthMAC, DomainAdminMAC, DomainDOHToken, DomainCertWrap}
+	return []string{DomainUserTOTP, DomainAdminTOTP, DomainSMSCred, DomainOTPDelivery, DomainAuthMAC, DomainAdminMAC, DomainInviteSign, DomainDOHToken, DomainCertWrap}
 }
 
 // ValidDomain reports whether name is a defined domain.
@@ -93,6 +103,7 @@ var (
 	ErrNotLoaded = errors.New("keyring: domain not loaded")
 	ErrOpen      = errors.New("keyring: cannot open ciphertext")
 	ErrSeal      = errors.New("keyring: cannot seal")
+	ErrSign      = errors.New("keyring: cannot sign")
 )
 
 // key is one numbered key of a domain.
@@ -206,8 +217,8 @@ func (r *Ring) Require(domains ...string) error {
 // aadFor builds the AAD of spec 8.2: "ctrlz" 0x00 domain 0x00 context. The label
 // of a labelled seal sits before the context, so a ciphertext made under one
 // label does not open under another or with none.
-func aadFor(domain, label string, context []byte) []byte {
-	b := make([]byte, 0, 8+len(domain)+len(label)+len(context))
+func aadFor(domain, label string, context Context) []byte {
+	b := make([]byte, 0, 8+len(domain)+len(label)+len(context.b))
 	b = append(b, "ctrlz\x00"...)
 	b = append(b, domain...)
 	b = append(b, 0)
@@ -215,7 +226,7 @@ func aadFor(domain, label string, context []byte) []byte {
 		b = append(b, label...)
 		b = append(b, 0)
 	}
-	return append(b, context...)
+	return append(b, context.b...)
 }
 
 // subkey is HKDF-Expand(key, info = label, L = 32). The caller wipes it.
@@ -225,29 +236,30 @@ func subkey(k secret.Bytes, label string) ([]byte, error) {
 
 // Seal encrypts plain under the newest key of the domain. context binds the
 // ciphertext to its row (6.2, 5.2, 8.2), so a ciphertext copied elsewhere fails
-// to open. An empty context is refused with ErrSeal, and Open refuses it with ErrOpen.
-func (r *Ring) Seal(domain string, context, plain []byte) ([]byte, error) {
+// to open. The zero Context is refused with ErrSeal, and Open refuses it with ErrOpen.
+func (r *Ring) Seal(domain string, context Context, plain []byte) ([]byte, error) {
 	return r.seal(domain, "", context, plain)
 }
 
 // SealLabeled is Seal under the labelled subkey of the newest key.
-func (r *Ring) SealLabeled(domain, label string, context, plain []byte) ([]byte, error) {
+func (r *Ring) SealLabeled(domain, label string, context Context, plain []byte) ([]byte, error) {
 	if !labelFor(label, SealOnly) {
 		return nil, ErrSeal
 	}
 	return r.seal(domain, label, context, plain)
 }
 
-func (r *Ring) seal(domain, label string, context, plain []byte) ([]byte, error) {
+func (r *Ring) seal(domain, label string, context Context, plain []byte) ([]byte, error) {
 	dk := r.domains[domain]
 	if dk == nil {
 		return nil, fmt.Errorf("%w: %s", ErrNotLoaded, domain)
 	}
-	// An empty context binds the ciphertext to nothing, so it would open under any row that holds a
-	// copy (round 12, primitives-r12-3). The refusal is here, for every domain, because a new sealed
-	// column is the one place a habit is all that held the binding; lint keyringcontext_test.go
-	// then asks that the context is built by a named AAD function and not just non-empty.
-	if len(context) == 0 {
+	// The zero Context binds the ciphertext to nothing, so it would open under any row that holds a
+	// copy (round 12, primitives-r12-3). It is what a refused RowContext or DigestContext returns and
+	// what a Context nobody filled is, and the type has no other way to say "nothing" (round 18,
+	// primitives-r18-13); lint keyringcontext_test.go asks in addition that the context is built by a
+	// named AAD function that takes the row's identity.
+	if context.zero() {
 		return nil, ErrSeal
 	}
 	if len(plain) > maxPlain {
@@ -278,24 +290,24 @@ func (r *Ring) seal(domain, label string, context, plain []byte) ([]byte, error)
 
 // Open decrypts a ciphertext made by Seal. Every failure returns ErrOpen, except
 // a domain that is not loaded, which is a start-up mistake and says so.
-func (r *Ring) Open(domain string, context, ct []byte) (secret.Bytes, error) {
+func (r *Ring) Open(domain string, context Context, ct []byte) (secret.Bytes, error) {
 	return r.open(domain, "", context, ct)
 }
 
 // OpenLabeled is Open for SealLabeled.
-func (r *Ring) OpenLabeled(domain, label string, context, ct []byte) (secret.Bytes, error) {
+func (r *Ring) OpenLabeled(domain, label string, context Context, ct []byte) (secret.Bytes, error) {
 	if !labelFor(label, SealOnly) {
 		return secret.Bytes{}, ErrOpen
 	}
 	return r.open(domain, label, context, ct)
 }
 
-func (r *Ring) open(domain, label string, context, ct []byte) (secret.Bytes, error) {
+func (r *Ring) open(domain, label string, context Context, ct []byte) (secret.Bytes, error) {
 	dk := r.domains[domain]
 	if dk == nil {
 		return secret.Bytes{}, fmt.Errorf("%w: %s", ErrNotLoaded, domain)
 	}
-	if len(context) == 0 {
+	if context.zero() {
 		return secret.Bytes{}, ErrOpen
 	}
 	if len(ct) < headerLen+nonceLen+tagLen || ct[0] != magic0 || ct[1] != magic1 || ct[2] != formatVersion {
@@ -396,6 +408,54 @@ func (r *Ring) VerifyMAC(domain, label string, tag []byte, parts ...[]byte) bool
 		}
 	}
 	return ok
+}
+
+// VerifyMACBits is VerifyMAC for a tag of fewer than 8 bytes: it compares the first bits bits of the MAC (a claim link carries 50, P3 7.5),
+// under every key the domain holds, newest first, and says which key number made it. The caller chooses the truncation and owes the
+// argument that so short a tag is enough: a claim link tag is a filter that keeps the database lookup off a stranger's guesses, and
+// the 80 random bits are the secret.
+func (r *Ring) VerifyMACBits(domain, label string, tag []byte, bits int, parts ...[]byte) (uint16, bool) {
+	dk := r.domains[domain]
+	if dk == nil || !labelFor(label, MACOnly) || !modeAllowsLabel(domain, label) || bits < 32 || bits > 8*sha256.Size || len(tag) != (bits+7)/8 {
+		return 0, false
+	}
+	var found uint16
+	ok := false
+	for _, n := range r.Numbers(domain) {
+		k := dk.byNum[n]
+		full := macWith(k.k, label, parts)
+		cand := append([]byte(nil), full[:len(tag)]...)
+		if rem := bits % 8; rem != 0 {
+			cand[len(cand)-1] &= byte(0xff << (8 - rem))
+		}
+		if hmac.Equal(cand, tag) && !ok {
+			found, ok = n, true
+		}
+	}
+	return found, ok
+}
+
+// Sign is Ed25519 over msg under the labelled subkey of the newest key of a signing domain (D67). The
+// subkey is the seed, so the private key exists only for the length of this call and is wiped; the
+// caller gets the key number the signature must be checked under and the signature, never a key. It
+// refuses a domain that is not a signing domain and any label but the one Uses lists for it, with
+// ErrSign and no detail: a MAC key or a seal key must never also be a signing seed.
+func (r *Ring) Sign(domain, label string, msg []byte) (n uint16, sig []byte, err error) {
+	dk := r.domains[domain]
+	if dk == nil {
+		return 0, nil, fmt.Errorf("%w: %s", ErrNotLoaded, domain)
+	}
+	if !labelFor(label, SignOnly) || !modeFor(domain, ModeSigning) || !pairListed(domain, label) {
+		return 0, nil, ErrSign
+	}
+	seed, err := subkey(dk.newest.k, label)
+	if err != nil {
+		return 0, nil, ErrSign
+	}
+	defer clear(seed)
+	priv := ed25519.NewKeyFromSeed(seed)
+	defer clear(priv)
+	return dk.newest.n, ed25519.Sign(priv, msg), nil
 }
 
 // KeyNumber reads the key number from bytes 3-4 of a ciphertext, for

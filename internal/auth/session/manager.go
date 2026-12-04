@@ -12,7 +12,9 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/apispec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/credstate"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/proofmac"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/token"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/caps"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -33,12 +35,20 @@ type Policy struct {
 	AdminFresh    time.Duration // how long a TOTP check makes admin-fresh routes available
 }
 
+// ProofWindow is how long a proof of the account's factors keeps the sensitive routes open, for a tenant
+// (the reauth window) and for the admin (the fresh TOTP window). Owner decision D88 (2026-12-03): five and ten
+// minutes asked for a code again in the middle of ordinary work. The window is FIXED from the proof, never
+// sliding: a copied cookie used inside the window must not keep it alive, and a fixed window costs no write
+// per request. It is not the session's own life: the idle and absolute limits (3.3) still end the session
+// whatever the window says, so an admin who walks away loses the whole session at 15 minutes.
+const ProofWindow = 2 * time.Hour
+
 // DefaultPolicy is the table of 3.3.
 func DefaultPolicy() Policy {
 	return Policy{
 		Idle: 2 * time.Hour, Absolute: 24 * time.Hour, RememberAbsolute: keyring.LifeUserSession,
-		Refresh: 30 * 24 * time.Hour, ReuseGrace: 10 * time.Second, Reauth: 10 * time.Minute, TouchMargin: time.Minute,
-		AdminIdle: 15 * time.Minute, AdminAbsolute: keyring.LifeAdminSession, AdminFresh: 5 * time.Minute,
+		Refresh: keyring.LifeRefresh, ReuseGrace: 10 * time.Second, Reauth: ProofWindow, TouchMargin: time.Minute,
+		AdminIdle: 15 * time.Minute, AdminAbsolute: keyring.LifeAdminSession, AdminFresh: ProofWindow,
 	}
 }
 
@@ -51,6 +61,9 @@ type Manager struct {
 	// ring and tagDomain tag the session tokens (tag.go). Nil ring: untagged.
 	ring      *keyring.Ring
 	tagDomain string
+	// proofs tags the refresh tokens of a tenant manager (proofmac). Nil for the admin manager, which issues none, and for
+	// a manager with no keys.
+	proofs *proofmac.Signer
 }
 
 // NewManager returns a Manager. A nil now means the wall clock.
@@ -110,6 +123,10 @@ type NewSession struct {
 	Method     string // password, otp or passkey
 	IP         netip.Addr
 	UserAgent  string
+	// OpenWindow opens the reauth window with the session, because the login itself proved what a reauth of this
+	// account would ask (LoginProof, Factors.Met). The caller decides it from the factors it read under the user
+	// lock; a restricted session never gets one.
+	OpenWindow bool
 }
 
 // Create opens a session in the caller's transaction (spec 5.7): a new row with
@@ -132,12 +149,22 @@ func (m *Manager) Create(tx store.Tx, p NewSession) (Issued, error) {
 	if err != nil {
 		return Issued{}, err
 	}
-	id, err := tx.SessionCreate(store.NewSession{
+	ns := store.NewSession{
 		ID: sid, UserID: p.User, TokenHash: token.Hash(tok), RememberMe: p.Remember,
 		IdleExpiresAt: capTime(now.Add(m.pol.Idle), abs), AbsoluteExpiresAt: abs,
 		Restricted: p.Restricted, AuthMethod: p.Method, IP: p.IP, UserAgent: p.UserAgent, At: now,
-	})
+	}
+	if p.OpenWindow && !p.Restricted {
+		ns.ReauthAt = &now
+	}
+	id, err := tx.SessionCreate(ns)
 	if err != nil {
+		return Issued{}, err
+	}
+	// The cap on live sessions per account (tenant-r18-2): the newest login ends the oldest, here in the
+	// login's own transaction and after the insert, so the new session is among the newest and the writes
+	// stay in rank order (sessions, then refresh tokens).
+	if _, err := tx.SessionsTrim(p.User, caps.MaxSessions, now); err != nil {
 		return Issued{}, err
 	}
 	iss := Issued{SessionID: id, Session: tok}
@@ -153,11 +180,11 @@ func (m *Manager) Create(tx store.Tx, p NewSession) (Issued, error) {
 // iss. Its life is 30 days, capped at the session's absolute limit, so a
 // refresh can never outlive its session.
 func (m *Manager) addRefresh(tx store.Tx, iss *Issued, user, family uuid.UUID, abs, now time.Time) error {
-	rt, err := token.New()
+	exp := capTime(now.Add(m.pol.Refresh), abs)
+	rt, err := m.newRefreshToken(user, exp)
 	if err != nil {
 		return err
 	}
-	exp := capTime(now.Add(m.pol.Refresh), abs)
 	if _, err := tx.RefreshCreate(store.NewRefresh{
 		SessionID: iss.SessionID, UserID: user, FamilyID: family, TokenHash: token.Hash(rt), ExpiresAt: exp,
 	}); err != nil {
@@ -526,7 +553,19 @@ type Principal struct {
 	SessionID    uuid.UUID
 	TenantStatus string
 	ReauthAt     *time.Time
+	// TokenID and TokenKind are set when the request came in with an API token (P3 6.3) and SessionID is then the nil id: the
+	// principal of a token has no session, no reauth window, and nothing that needs either. A handler that needs a session
+	// (every operation whose x-ctrlz-token is none) is never reached with one.
+	TokenID   uuid.UUID
+	TokenKind string
+	// CookieHash is the hash of the session cookie the request was resolved with (nil for a token request). A route that must
+	// not outlive a credential change compares it with the session row under the user lock (Tx.SessionHoldsCookie): a change
+	// rotates the session in place, so the id stays and only the hash moves.
+	CookieHash []byte
 }
+
+// ViaToken says the request was made with an API token.
+func (p Principal) ViaToken() bool { return p.TokenID != uuid.Nil }
 
 type principalKey struct{}
 
@@ -603,7 +642,7 @@ func (m *Manager) Check(info store.SessionInfo, g Gate) error {
 }
 
 // ReauthFresh reports whether a reauth_at is inside the window of 3.5. The
-// window is closed at its far end: a reauth exactly ten minutes old is stale.
+// window is closed at its far end: a reauth exactly one window old is stale.
 func (m *Manager) ReauthFresh(at *time.Time) bool {
 	return at != nil && m.inWindow(*at, m.pol.Reauth)
 }
@@ -662,4 +701,33 @@ func Events() []Event {
 		out = append(out, ev)
 	}
 	return out
+}
+
+// newRefreshToken makes a refresh token. With keys it carries a tag over the user and the expiry, so POST /auth/refresh is
+// charged to the account and not to the network of the browser (D64 nat-proof-tag; proofmac); without them it is a plain
+// token. The row in the database is still the authority.
+func (m *Manager) newRefreshToken(user uuid.UUID, exp time.Time) (secret.String, error) {
+	if m.proofs == nil {
+		return token.New()
+	}
+	ref, err := proofmac.RandomRef()
+	if err != nil {
+		return secret.String{}, err
+	}
+	return m.proofs.Mint(proofmac.Refresh, user, ref, exp)
+}
+
+// ScreenRefresh says, with no I/O, whether a refresh cookie can have been issued by this service and has not run out. id
+// is the bucket a rate class charges it to (the cookie itself) and subject the account, which only the proof-network
+// bucket is keyed on, so a holder of one cookie spends his own and no other cookie of the account (tenant-r19-6). A
+// manager with keys refuses everything else; one without (unit tests) accepts the plain shape and names no account.
+func (m *Manager) ScreenRefresh(cookie string) (id, subject string, ok bool) {
+	if m.proofs == nil {
+		return "", "", token.Valid(cookie)
+	}
+	b, ok := m.proofs.Open(proofmac.Refresh, cookie)
+	if !ok {
+		return "", "", false
+	}
+	return b.ProofID(proofmac.Refresh), b.SubjectKey(proofmac.Refresh), true
 }

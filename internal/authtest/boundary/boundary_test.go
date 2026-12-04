@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -195,7 +197,9 @@ func TestDeclaredKeysAreSentInAnotherLetterCase(t *testing.T) {
 func TestAPastedCodeReachesTheHandler(t *testing.T) {
 	fields := map[string]bool{"code": true, "totp_code": true, "recovery_code": true, "otp_code": true,
 		"old_code": true, "new_code": true, "phone": true, "new_phone": true, "invite_token": true, "token": true}
-	const marks = "\u200f\u061c\u2060\u00ad\t"
+	// The wrappers: the marks, and the separators a paste brings with it (a space, a no-break space), which the
+	// fold drops too (round 18, tenant-r18-20: the content pattern refused a leading space the pasted one let through).
+	var marks string
 	var rewrite func(v any) int
 	rewrite = func(v any) int {
 		n := 0
@@ -226,31 +230,64 @@ func TestAPastedCodeReachesTheHandler(t *testing.T) {
 			t.Fatal(err)
 		}
 		covered := 0
-		for _, c := range cases {
-			if !c.Baseline || c.Edge || len(c.Body) == 0 {
-				continue
+		for _, w := range []string{"‏؜⁠­\t", " ", "  ", " ‏ "} {
+			marks = w
+			n := 0
+			for _, c := range cases {
+				if !c.Baseline || c.Edge || len(c.Body) == 0 {
+					continue
+				}
+				var body any
+				if err := json.Unmarshal(c.Body, &body); err != nil {
+					continue
+				}
+				if rewrite(body) == 0 {
+					continue
+				}
+				raw, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				c.Body = raw
+				n++
+				if e := v.Check(request(c), c.Key); e != nil {
+					t.Errorf("%s %s: a value wrapped in %q is refused (%d %s)", name, c.Op, w, e.Status, e.Code)
+				}
 			}
-			var body any
-			if err := json.Unmarshal(c.Body, &body); err != nil {
-				continue
-			}
-			if rewrite(body) == 0 {
-				continue
-			}
-			raw, err := json.Marshal(body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			c.Body = raw
-			covered++
-			if e := v.Check(request(c), c.Key); e != nil {
-				t.Errorf("%s %s: a value wrapped in paste marks is refused (%d %s)", name, c.Op, e.Status, e.Code)
-			}
+			covered = max(covered, n)
 		}
 		if covered < 4 {
 			t.Errorf("%s: only %d requests with a typed code or phone: the test has stopped covering the document", name, covered)
 		}
 	}
+}
+
+// requiredQuery gives every other required query parameter of the operation a value the schema accepts, so that the
+// parameter under test is the only reason for a refusal. Without it an operation with a required range (the Activity Log
+// has from and to) answered 400 for the missing parameters whatever the pasted value was, and the NUL half of the test
+// passed for the same wrong reason.
+func requiredQuery(op *openapi3.Operation, except *openapi3.Parameter) url.Values {
+	q := url.Values{}
+	for _, pr := range op.Parameters {
+		o := pr.Value
+		if o == nil || o == except || o.In != "query" || !o.Required || o.Schema == nil || o.Schema.Value == nil {
+			continue
+		}
+		sc := o.Schema.Value
+		switch {
+		case len(sc.Enum) > 0:
+			q.Set(o.Name, fmt.Sprint(sc.Enum[0]))
+		case sc.Min != nil:
+			q.Set(o.Name, strconv.FormatInt(int64(*sc.Min), 10))
+		case sc.Type != nil && sc.Type.Is("integer"):
+			q.Set(o.Name, "1")
+		case sc.Example != nil:
+			q.Set(o.Name, fmt.Sprint(sc.Example))
+		default:
+			q.Set(o.Name, "x")
+		}
+	}
+	return q
 }
 
 // TestAPastedQueryReachesTheHandler is the query half of the paste rule (round 15, primitives-r15-1).
@@ -263,7 +300,7 @@ func TestAPastedCodeReachesTheHandler(t *testing.T) {
 // another pattern fails there and a parameter on a pasted pattern is proven here.
 func TestAPastedQueryReachesTheHandler(t *testing.T) {
 	const marks = "\u200f\u061c\u2060\u00ad\t"
-	covered := 0
+	coveredBy := map[string]int{}
 	for name, raw := range map[string][]byte{"tenant": api.Tenant(), "admin": api.Admin()} {
 		v, err := httpx.NewValidator(raw)
 		if err != nil {
@@ -286,8 +323,9 @@ func TestAPastedQueryReachesTheHandler(t *testing.T) {
 					if pat := p.Schema.Value.Pattern; pat != digits.PastePattern && pat != digits.PasteContentPattern {
 						continue
 					}
-					covered++
-					q := url.Values{p.Name: {marks + "0912" + marks + "345"}}
+					coveredBy[name]++
+					q := requiredQuery(op, p)
+					q.Set(p.Name, marks+"0912"+marks+"345")
 					r := httptest.NewRequest(method, "/api/v1"+path+"?"+q.Encode(), nil)
 					if e := v.Check(r, method+" "+path); e != nil {
 						t.Errorf("%s %s %s: the query value %q wrapped in paste marks is refused (%d %s)", name, method, path, p.Name, e.Status, e.Code)
@@ -301,7 +339,11 @@ func TestAPastedQueryReachesTheHandler(t *testing.T) {
 			}
 		}
 	}
-	if covered < 1 {
-		t.Error("no query parameter is on a pasted pattern: the Users filter has left the document or the test has stopped looking")
+	// Each document on its own: the tenant API took a search parameter of the same name (P3), and a total over both would hide the
+	// Users filter of the admin document going back to the text pattern.
+	for _, name := range []string{"tenant", "admin"} {
+		if coveredBy[name] < 1 {
+			t.Errorf("%s: no query parameter is on a pasted pattern: the search filter has left the document or the test has stopped looking", name)
+		}
 	}
 }

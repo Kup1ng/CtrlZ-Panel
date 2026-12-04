@@ -1,4 +1,5 @@
-import {StubPage} from "@ctrlz/ui/shell/StubPage.tsx";
+import {ActivityLogScreen} from "@ctrlz/ui/analytics/activity/ActivityLogScreen.tsx";
+import {ReauthProvider} from "@ctrlz/ui/auth/ReauthDialog.tsx";
 import {getTranslations} from "next-intl/server";
 
 export async function generateMetadata() {
@@ -6,15 +7,12 @@ export async function generateMetadata() {
   return {title: t("nav.activityLog")};
 }
 
-// Stub of a later phase (spec 8.9). Its owner phase replaces this file.
-export default async function Page() {
-  const t = await getTranslations("shell");
+// Spec p5-analytics 8.7. The page holds its own ReauthProvider because Create rule and Edit log entry open P2's rule dialog, whose write can
+// answer reauth_required for a locked profile, and this page sits under no profile frame.
+export default function Page() {
   return (
-    <StubPage
-      icon="activityLog"
-      title={t("nav.activityLog")}
-      subtitle={t("pages.activityLog.subtitle")}
-      helpKey="activityLog"
-    />
+    <ReauthProvider>
+      <ActivityLogScreen />
+    </ReauthProvider>
   );
 }

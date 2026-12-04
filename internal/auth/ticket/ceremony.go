@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/proofmac"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
@@ -55,6 +56,10 @@ type Ceremony struct {
 // expiry (the api's clock, so a test can move it).
 func (s *Service) WithSealing(ring *keyring.Ring, now func() time.Time) *Service {
 	s.ring, s.now = ring, now
+	// A ring that holds auth_mac also tags the DB tickets. One that does not (a test of the sealed tickets alone) leaves them plain.
+	if t, err := proofmac.New(ring, now); err == nil {
+		s.tags = t
+	}
 	return s
 }
 

@@ -16,6 +16,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/caps"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store/catalogtest"
 )
 
 // The race harness of rule caps-and-endings (P1 auth review, round 5; spec 18.2, 18.3;
@@ -184,8 +185,45 @@ func otpCapRace(column string, n int, spend func(e *raceEnv, i int) (store.OTPIs
 			t.Errorf("%s: %d challenge rows, want 3", column, rows)
 		}
 		// A refused request rolls its counters back: the largest counter is the cap.
-		if top := e.count(t, `SELECT COALESCE(max(count), 0) FROM ctrlz.sms_counters WHERE scope <> 'global' OR key = 'all'`); top > 3 {
+		if top := e.count(t, `SELECT COALESCE(max(count), 0) FROM ctrlz.sms_counters WHERE scope <> 'global'`); top > 3 {
 			t.Errorf("%s: a counter reached %d", column, top)
+		}
+	}
+}
+
+// otpGlobalCapRace is otpCapRace for the global cap, which is not exact since 0055 (db-r18-2, caps.Entry.Slack of
+// otp.global): the count is the sum of sixteen shard rows read without a lock, so spenders that all read it
+// below the cap before the first commits each add one. What it proves is what the slack declares: nobody is
+// is refused below the cap, every code issued is counted once, the excess never passes the spenders in flight,
+// and once the burst has committed the cap holds exactly, so a second wave as wide as the first is refused
+// whole. That second wave is what bounds the excess (db-r18-19): a count that is at most the number of
+// spenders is true by construction, and a cap that let each of the sixteen shards reach it alone would pass
+// a first wave and accept the second.
+func otpGlobalCapRace(n int, spend func(e *raceEnv, i int) (store.OTPIssued, error)) func(*testing.T, *raceEnv) {
+	return func(t *testing.T, e *raceEnv) {
+		e.warm(t)
+		e.exec(t, `DELETE FROM ctrlz.otp_challenges`)
+		e.exec(t, `UPDATE ctrlz.system_settings SET otp_cap_phone = 1000, otp_cap_phone_net = 1000, otp_cap_ip = 1000, otp_cap_net24 = 1000,
+  otp_cap_phone_trusted = 1000, otp_cap_net48 = 1000, otp_cap_global = 3, otp_soft_pct = 100, sms_cost_cap_daily = NULL`)
+		got := wins(t, n, func(i int, _ func()) (bool, error) {
+			r, err := spend(e, i)
+			return r.Allowed, err
+		})
+		if got < 3 {
+			t.Errorf("otp_cap_global: %d codes were issued by %d spenders, want at least the cap (3): nobody is refused below it", got, n)
+		}
+		if rows := e.count(t, `SELECT count(*) FROM ctrlz.otp_challenges`); rows != got {
+			t.Errorf("otp_cap_global: %d challenge rows for %d codes", rows, got)
+		}
+		if sum := e.count(t, `SELECT COALESCE(sum(count), 0) FROM ctrlz.sms_counters WHERE scope = 'global' AND (key = 'all' OR key LIKE 'all:%')`); sum != got {
+			t.Errorf("otp_cap_global: the shards add up to %d for %d codes", sum, got)
+		}
+		second := wins(t, n, func(i int, _ func()) (bool, error) {
+			r, err := spend(e, n+i)
+			return r.Allowed, err
+		})
+		if second != 0 {
+			t.Errorf("otp_cap_global: %d requests of a second wave were allowed after a first wave of %d committed: the cap must hold exactly once the sum is visible", second, got)
 		}
 	}
 }
@@ -220,33 +258,55 @@ func capDrivers() map[string]func(*testing.T, *raceEnv) {
 		"otp.net48": otpCapRace("otp_cap_net48", spenders, func(e *raceEnv, i int) (store.OTPIssued, error) {
 			return otpIssue(e, phoneN(30+i), "login", netip.MustParseAddr(fmt.Sprintf("2001:db8:1:%d::1", 10+i)), false)
 		}),
-		"otp.global": otpCapRace("otp_cap_global", spenders, func(e *raceEnv, i int) (store.OTPIssued, error) {
+		"otp.global": otpGlobalCapRace(spenders, func(e *raceEnv, i int) (store.OTPIssued, error) {
 			// Known devices pass the soft breaker, so the hard stop is what decides.
 			return otpIssue(e, phoneN(40+i), "login", netip.MustParseAddr(fmt.Sprintf("203.0.%d.1", 113+i)), true)
 		}),
-		"outbox.daily":      driveOutboxDaily,
-		"cost.daily":        driveCostDaily,
-		"cost.needs_price":  driveCostNeedsPrice,
-		"passkeys.per_user": drivePasskeys,
-		"totp.step.user":    driveTOTPUser,
-		"totp.step.admin":   driveTOTPAdmin,
-		"recovery.code":     driveRecovery,
-		"ticket.take":       driveTicket,
-		"ticket.spend":      driveTicketSpend,
-		"otp.consume":       driveOTPConsume,
-		"otp.claim":         driveOTPClaim,
-		"outbox.claim":      driveOutboxClaim,
-		"otp.ending":        driveOTPEnding,
-		"outbox.ending":     driveOutboxEnding,
-		"breaker.step":      driveBreaker,
-		"gateway.hold":      driveGatewayHold,
-		"gateway.unusable":  driveGatewayUnusable,
-		"admin_job.run":     driveAdminJob,
+		"otp.cooldown":         driveOTPCooldown,
+		"ip_claims.per_tenant": driveIPClaims,
+		"outbox.daily":         driveOutboxDaily,
+		"cost.daily":           driveCostDaily,
+		"cost.needs_price":     driveCostNeedsPrice,
+		"passkeys.per_user":    drivePasskeys,
+		"sessions.per_user":    driveSessions,
+		"notice.sms":           driveNoticeSMS,
+		"totp.step.user":       driveTOTPUser,
+		"totp.step.admin":      driveTOTPAdmin,
+		"recovery.code":        driveRecovery,
+		"ticket.take":          driveTicket,
+		"ticket.spend":         driveTicketSpend,
+		"otp.consume":          driveOTPConsume,
+		"otp.claim":            driveOTPClaim,
+		"outbox.claim":         driveOutboxClaim,
+		"otp.ending":           driveOTPEnding,
+		"outbox.ending":        driveOutboxEnding,
+		"breaker.step":         driveBreaker,
+		"gateway.hold":         driveGatewayHold,
+		"gateway.unusable":     driveGatewayUnusable,
+		"admin_job.run":        driveAdminJob,
 	}
 }
 
 func TestCapsRaceHarness(t *testing.T) {
 	drivers := capDrivers()
+	for name, d := range p3LinkDrivers() {
+		drivers[name] = d
+	}
+	for name, d := range p3Drivers() {
+		drivers[name] = d
+	}
+	for name, d := range p2Drivers() {
+		drivers[name] = d
+	}
+	for name, d := range p5Drivers() {
+		drivers[name] = d
+	}
+	for name, d := range p5c6Drivers() {
+		drivers[name] = d
+	}
+	for name, d := range p4bDrivers() {
+		drivers[name] = d
+	}
 	known := map[string]bool{}
 	for _, e := range caps.Entries() {
 		known[e.Name] = true
@@ -274,6 +334,54 @@ func TestCapsRaceHarness(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // The outbox gates.
+
+// driveIPClaims: of the presses of a claim link that race for addresses of one tenant that already holds its seeded claim, the tenant
+// never holds more than max_ip_claims. A press at the limit releases one quiet claim of the Endpoint and writes its own (D82), so every
+// press is granted and the count stays at the limit: the tenant's advisory lock of ip_claim_link is what orders the counts. The
+// registry lists the count as the limit the lint cannot compare for itself (sms-r16-28).
+func driveIPClaims(t *testing.T, e *raceEnv) {
+	e.exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 4`)
+	e.exec(t, `DELETE FROM ctrlz.tenant_entitlements WHERE tenant_id = $1`, e.A.Tenant)
+	e.exec(t, `UPDATE ctrlz.endpoints SET legacy_dns = true WHERE tenant_id = $1 AND id = $2`, e.A.Tenant, e.A.Endpoint)
+	got := wins(t, spenders, func(i int, _ func()) (bool, error) {
+		var granted bool
+		err := e.tenant.WithTenant(e.ctx, e.A.Tenant, store.TxOpts{}, func(tx store.Tx) error {
+			r, err := tx.IPClaimLink(e.A.Endpoint, netip.MustParseAddr(fmt.Sprintf("203.0.113.%d", 100+i)))
+			granted = r.Outcome == "active"
+			return err
+		})
+		return granted, err
+	})
+	if got != spenders {
+		t.Errorf("%d presses were granted of %d: a press at the limit releases a quiet claim and is never refused", got, spenders)
+	}
+	if n := e.count(t, `SELECT count(*) FROM ctrlz.ip_claims WHERE tenant_id = $1 AND state <> 'released'`, e.A.Tenant); n != 4 {
+		t.Errorf("the tenant holds %d claims, want exactly the limit of 4", n)
+	}
+}
+
+// driveOTPCooldown: of the issue calls that race for one phone and purpose inside one cooldown window,
+// exactly one sends. The window is compared with the timestamp of a challenge the winner inserts, so the
+// order comes from the advisory lock of the phone that the issue takes first (migration 0055; before it
+// the lock of the one global counter row did the same), and a regression that lost that order would let
+// a burst through (sms-r16-28).
+func driveOTPCooldown(t *testing.T, e *raceEnv) {
+	e.warm(t)
+	e.exec(t, `DELETE FROM ctrlz.otp_challenges`)
+	e.exec(t, `UPDATE ctrlz.system_settings SET otp_cap_phone = 1000, otp_cap_phone_net = 1000, otp_cap_ip = 1000, otp_cap_net24 = 1000,
+  otp_cap_phone_trusted = 1000, otp_cap_net48 = 1000, otp_cap_global = 1000, otp_soft_pct = 100, sms_cost_cap_daily = NULL, otp_cooldown_s = 60`)
+	ip := netip.MustParseAddr("198.51.100.61")
+	got := wins(t, spenders, func(int, func()) (bool, error) {
+		r, err := otpIssue(e, phoneN(61), "login", ip, false)
+		return r.Allowed, err
+	})
+	if got != 1 {
+		t.Errorf("%d codes were issued for one phone and purpose inside one cooldown, want exactly 1", got)
+	}
+	if rows := e.count(t, `SELECT count(*) FROM ctrlz.otp_challenges`); rows != 1 {
+		t.Errorf("%d challenge rows, want 1", rows)
+	}
+}
 
 func driveOutboxDaily(t *testing.T, e *raceEnv) {
 	e.exec(t, `UPDATE ctrlz.system_settings SET sms_outbox_cap_daily = 3, sms_cost_cap_daily = NULL`)
@@ -310,6 +418,12 @@ func driveCostDaily(t *testing.T, e *raceEnv) {
 	const price, rounds = 10, 5
 	e.exec(t, `UPDATE ctrlz.system_settings SET sms_cost_cap_daily = 30, sms_outbox_cap_daily = 1000`)
 	e.exec(t, `TRUNCATE ctrlz.sms_counters`)
+	// A real OTP waiting in the queue: it passed the issue before the day spent its cap, and the
+	// claim must not take it once the cap is reached (sms-r16-9).
+	e.exec(t, `DELETE FROM ctrlz.otp_challenges`)
+	if row, err := e.tenant.Auth().OTPIssue(e.ctx, phoneN(53), "login", []byte{1}, []byte("sealed"), netip.MustParseAddr("198.51.100.53"), false); err != nil || !row.Allowed {
+		t.Fatal(row, err)
+	}
 	var passed atomic.Int32
 	wins(t, spenders, func(_ int, hold func()) (bool, error) {
 		for r := 0; r < rounds; r++ {
@@ -355,6 +469,32 @@ func driveCostDaily(t *testing.T, e *raceEnv) {
 		if err != nil || w.Yes() {
 			t.Errorf("a gate (first=%v) passed after the day spent its cap: %v", first, err)
 		}
+	}
+	// The claim of an OTP is a gate of the same cap: the queued row is not taken, whatever number of
+	// workers ask, and is taken again once the day has room (the cap lifted).
+	var claimed atomic.Int32
+	race(spenders, func(_ int, hold func()) {
+		err := e.globalErr(e.worker, func(g store.GlobalTx) error {
+			hold()
+			rows, err := g.OTPClaim(5, 3)
+			claimed.Add(int32(len(rows)))
+			return err
+		})
+		if err != nil {
+			t.Errorf("OTPClaim: %v", err)
+		}
+	})
+	if claimed.Load() != 0 {
+		t.Errorf("%d claims took a queued OTP after the day spent its money cap", claimed.Load())
+	}
+	e.exec(t, `UPDATE ctrlz.system_settings SET sms_cost_cap_daily = NULL`)
+	var after int
+	if err := e.globalErr(e.worker, func(g store.GlobalTx) error {
+		rows, err := g.OTPClaim(5, 3)
+		after = len(rows)
+		return err
+	}); err != nil || after != 1 {
+		t.Errorf("with the cap lifted the queued OTP was claimed %d times (%v), want once", after, err)
 	}
 }
 
@@ -571,7 +711,7 @@ func driveOutboxClaim(t *testing.T, e *raceEnv) {
 	e.exec(t, `DELETE FROM ctrlz.sms_outbox`)
 	id := uuid.New()
 	if err := e.globalErr(e.admin, func(g store.GlobalTx) error {
-		return g.SMSOutboxInsert(store.NewOutbox{ID: id, Kind: "invite", Phone: phoneN(52), TemplateKey: "invite", Locale: "fa", ParamsCT: []byte("ct")})
+		return g.SMSOutboxInsert(store.NewOutbox{ID: id, Kind: "test", Phone: phoneN(52), TemplateKey: "otp", Locale: "fa", ParamsCT: []byte("ct")})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -660,7 +800,8 @@ func driveOTPEnding(t *testing.T, e *raceEnv) {
 		scope, key string
 		want       int
 	}{{"phone", phone, 2}, {"global", "all", 1}, {"ip", "198.51.100.0/24", 2}} {
-		if n := e.count(t, `SELECT count FROM ctrlz.sms_counters WHERE scope = $1 AND key = $2 AND day = (now() AT TIME ZONE 'Asia/Tehran')::date`, c.scope, c.key); n != c.want {
+		// The world-wide count is the sum of its sixteen shards (db-r18-2), any other key is its own row.
+		if n := e.count(t, `SELECT COALESCE(sum(count), 0) FROM ctrlz.sms_counters WHERE scope = $1 AND (key = $2 OR ($1 = 'global' AND $2 = 'all' AND key LIKE 'all:%')) AND day = (now() AT TIME ZONE 'Asia/Tehran')::date`, c.scope, c.key); n != c.want {
 			t.Errorf("%s %s reads %d after one row of two ended, want %d", c.scope, c.key, n, c.want)
 		}
 	}
@@ -676,7 +817,7 @@ func driveOutboxEnding(t *testing.T, e *raceEnv) {
 	e.exec(t, `DELETE FROM ctrlz.sms_outbox`)
 	id := uuid.New()
 	if err := e.globalErr(e.admin, func(g store.GlobalTx) error {
-		return g.SMSOutboxInsert(store.NewOutbox{ID: id, Kind: "invite", Phone: phoneN(70), TemplateKey: "invite", Locale: "fa", ParamsCT: []byte("ct")})
+		return g.SMSOutboxInsert(store.NewOutbox{ID: id, Kind: "test", Phone: phoneN(70), TemplateKey: "otp", Locale: "fa", ParamsCT: []byte("ct")})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -994,15 +1135,179 @@ func driveGatewayUnusable(t *testing.T, e *raceEnv) {
 	}); got != 1 {
 		t.Errorf("%d workers each wrote the judgement of one gateway", got)
 	}
+	if err := e.globalErr(e.worker, func(g store.GlobalTx) (err error) {
+		w, err = g.GatewayUsable(gw, stale[:])
+		return err
+	}); err != nil || w.Yes() {
+		t.Errorf("a stale build took back a judgement about other credentials (sms-r16-2): %v", err)
+	}
 	if got := wins(t, spenders, func(_ int, hold func()) (bool, error) {
 		var w store.Won
 		err := e.globalErr(e.worker, func(g store.GlobalTx) (err error) {
 			hold()
-			w, err = g.GatewayUsable(gw)
+			w, err = g.GatewayUsable(gw, sum[:])
 			return err
 		})
 		return w.Yes(), err
 	}); got != 1 {
 		t.Errorf("%d workers each took the judgement back", got)
+	}
+}
+
+// driveSessions races the cap on live sessions per account (tenant-r18-2): spenders that each insert a session
+// and then trim, all inside their transactions at the moment the first trims, so each trim is blind to the rows
+// the others have not committed. The user row lock the trim takes is what makes the last committer count them
+// all: the account ends at exactly the cap, the newest sessions survive, the refresh tokens of the ended ones
+// end with them, and another tenant's sessions are not counted against A.
+//
+// A second barrier sits between the trim and the commit. Without it the test measured the lock only by luck of
+// timing: after the first barrier the spenders trim and commit one after another, and a spender that trims after the
+// others have committed sees them all and repairs the count, so the mutant that drops the user lock survived a run
+// (the flake of the first GitHub run of question 15). With the second barrier every trim has read its snapshot before
+// any spender commits, so without the lock the account ends at the cap plus the spenders it could not see, every
+// time. With the lock the spenders queue behind one another and never meet at it, so the first to arrive waits out
+// the timeout once and the gate stays open for the rest.
+func driveSessions(t *testing.T, e *raceEnv) {
+	live := func(user uuid.UUID) int {
+		return e.count(t, `SELECT count(*) FROM ctrlz.sessions WHERE user_id = $1 AND revoked_at IS NULL`, user)
+	}
+	var released atomic.Bool
+	settle := newBarrier(spenders, 3*time.Second)
+	afterTrim := func() {
+		if released.Load() {
+			return
+		}
+		settle()
+		released.Store(true)
+	}
+	open := func(tenant, user uuid.UUID, label string, hold, after func()) error {
+		return e.tenant.WithTenant(e.ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+			now := time.Now()
+			id, err := tx.SessionCreate(store.NewSession{UserID: user, TokenHash: []byte(label), IdleExpiresAt: now.Add(time.Hour),
+				AbsoluteExpiresAt: now.Add(2 * time.Hour), AuthMethod: "password", At: now})
+			if err != nil {
+				return err
+			}
+			if _, err := tx.RefreshCreate(store.NewRefresh{SessionID: id, UserID: user, FamilyID: uuid.New(), TokenHash: []byte("r-" + label), ExpiresAt: now.Add(time.Hour)}); err != nil {
+				return err
+			}
+			hold()
+			if _, err = tx.SessionsTrim(user, caps.MaxSessions, now); err != nil {
+				return err
+			}
+			after()
+			return nil
+		})
+	}
+	for i := live(e.A.User); i < caps.MaxSessions-3; i++ {
+		if err := open(e.A.Tenant, e.A.User, fmt.Sprintf("fill-%d", i), func() {}, func() {}); err != nil {
+			t.Fatalf("filling: %v", err)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		if err := open(e.B.Tenant, e.B.User, fmt.Sprintf("b-%d", i), func() {}, func() {}); err != nil {
+			t.Fatalf("tenant B: %v", err)
+		}
+	}
+	bLive := live(e.B.User)
+	race(spenders, func(i int, hold func()) {
+		if err := open(e.A.Tenant, e.A.User, fmt.Sprintf("race-%d", i), hold, afterTrim); err != nil {
+			t.Errorf("spender %d: %v", i, err)
+		}
+	})
+	if n := live(e.A.User); n != caps.MaxSessions {
+		t.Errorf("the account holds %d live sessions after %d racing logins, want exactly the cap %d", n, spenders, caps.MaxSessions)
+	}
+	if n := e.count(t, `SELECT count(*) FROM ctrlz.refresh_tokens r JOIN ctrlz.sessions s ON s.id = r.session_id
+		WHERE s.user_id = $1 AND s.revoked_at IS NOT NULL AND r.revoked_at IS NULL`, e.A.User); n != 0 {
+		t.Errorf("%d refresh tokens of ended sessions are still live", n)
+	}
+	if n := live(e.B.User); n != bLive {
+		t.Errorf("tenant B holds %d live sessions, had %d: a trim of A touched B", n, bLive)
+	}
+	// Another tenant's user is not trimmed through A's tenant.
+	if err := e.tenant.WithTenant(e.ctx, e.A.Tenant, store.TxOpts{}, func(tx store.Tx) error {
+		ended, err := tx.SessionsTrim(e.B.User, 1, time.Now())
+		if len(ended) != 0 {
+			t.Errorf("tenant A trimmed %d sessions of a user of tenant B", len(ended))
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := live(e.B.User); n != bLive {
+		t.Errorf("tenant B lost sessions to a trim from tenant A: %d, had %d", n, bLive)
+	}
+}
+
+// driveNoticeSMS: of the security notices that two tenants make at once, each tenant is sent exactly caps.MaxNoticeSMS
+// messages, however many spenders race for them (question 19, spec 12.3). A spender is what the two routes are: the
+// user row lock, the notice, the audit row the cap counts, and then the SMS, in one transaction. The user row lock is
+// what makes the count exact (the audit rows of two uncommitted transactions are not visible to each other), so the
+// driver takes it the way the routes do; tenant B races at the same moment on its own account and neither tenant's
+// spenders are counted against the other.
+func driveNoticeSMS(t *testing.T, e *raceEnv) {
+	e.exec(t, `UPDATE ctrlz.users SET phone_verified_at = now() WHERE id = ANY ($1)`, []uuid.UUID{e.A.User, e.B.User})
+	e.exec(t, `DELETE FROM ctrlz.sms_outbox`)
+	var queued [2]atomic.Int32
+	race(2*spenders, func(i int, hold func()) {
+		who := e.A
+		if i >= spenders {
+			who = e.B
+		}
+		err := e.tenant.WithTenant(e.ctx, who.Tenant, store.TxOpts{}, func(tx store.Tx) error {
+			hold()
+			if _, ok, err := tx.UserLock(who.User); err != nil || !ok {
+				return fmt.Errorf("user lock: %v %v", ok, err)
+			}
+			notice, err := tx.SecurityNoticeAdd("passkey_added")
+			if err != nil {
+				return err
+			}
+			if _, err := tx.DB().Exec(tx.Context(), `INSERT INTO ctrlz.tenant_audit_log (tenant_id, user_id, action) VALUES ($1, $2, 'passkey.add')`, tx.TenantID(), who.User); err != nil {
+				return err
+			}
+			sent, err := tx.SecurityNoticeSMS(who.User, notice, caps.MaxNoticeSMS)
+			if sent {
+				queued[i/spenders].Add(1)
+			}
+			return err
+		})
+		if err != nil {
+			t.Errorf("spender %d: %v", i, err)
+		}
+	})
+	for i, who := range []catalogtest.SeedIDs{e.A, e.B} {
+		if n := int(queued[i].Load()); n != caps.MaxNoticeSMS {
+			t.Errorf("tenant %d was told %d times by %d racing changes, want exactly %d", i+1, n, spenders, caps.MaxNoticeSMS)
+		}
+		if n := e.count(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE phone_e164 = $1 AND kind = 'notice'`, who.Phone); n != caps.MaxNoticeSMS {
+			t.Errorf("tenant %d has %d messages in the outbox, want %d", i+1, n, caps.MaxNoticeSMS)
+		}
+		if n := e.count(t, `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'passkey_added'`, who.Tenant); n != spenders {
+			t.Errorf("tenant %d has %d notices, want one for each of the %d changes, sent or not", i+1, n, spenders)
+		}
+	}
+	// The cap is per kind: a tenant whose passkey messages are spent is still told of a replaced set of recovery
+	// codes (review dec-c-r1-6), which is what a thief who spends one kind to silence the other would try.
+	for i, who := range []catalogtest.SeedIDs{e.A, e.B} {
+		var sent bool
+		err := e.tenant.WithTenant(e.ctx, who.Tenant, store.TxOpts{}, func(tx store.Tx) error {
+			if _, ok, err := tx.UserLock(who.User); err != nil || !ok {
+				return fmt.Errorf("user lock: %v %v", ok, err)
+			}
+			notice, err := tx.SecurityNoticeAdd("recovery_codes_regenerated")
+			if err != nil {
+				return err
+			}
+			if _, err := tx.DB().Exec(tx.Context(), `INSERT INTO ctrlz.tenant_audit_log (tenant_id, user_id, action) VALUES ($1, $2, 'recovery.regenerate')`, tx.TenantID(), who.User); err != nil {
+				return err
+			}
+			sent, err = tx.SecurityNoticeSMS(who.User, notice, caps.MaxNoticeSMS)
+			return err
+		})
+		if err != nil || !sent {
+			t.Errorf("tenant %d: a recovery notice after its passkey messages were spent was not sent: %v %v", i+1, sent, err)
+		}
 	}
 }

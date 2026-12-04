@@ -92,12 +92,12 @@ func TestAdminCannotRewriteCredentialsOrTokens(t *testing.T) {
 // db-r2-4, checked and found not to be a defect: two requests for one phone and
 // purpose from different networks, one from a known device and one not, count
 // on different phone and network keys, but every request that sends a message
-// also counts on the global key 'all', and the cooldown is read after that
-// bump. The global counter row lock is therefore held by the first request until
-// its transaction ends, and the second one meets its challenge. (A decoy skips
-// the global key, and sends nothing.) This test pins that: if a sending request
-// ever stops counting on a row shared with every other, two messages go out
-// inside the cooldown and this fails.
+// also counts on the global key, and the cooldown is read after that
+// bump. Since 0055 (db-r18-2) the global count is sixteen shards and a request locks one at random, so the
+// order comes from the advisory lock of the phone, which every request for it takes before it counts
+// anything (a decoy takes it too and sends nothing). The first request holds it until its transaction
+// ends, and the second one meets its challenge. This test pins that: if a request ever stops taking a
+// lock shared by every request for the phone, two messages go out inside the cooldown and this fails.
 func TestOTPCooldownHoldsAcrossTrustedAndUntrusted(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	issue := func(ctx context.Context, tx pgx.Tx, ip string, trusted bool) bool {
@@ -131,10 +131,13 @@ func TestOTPCooldownHoldsAcrossTrustedAndUntrusted(t *testing.T) {
 	type result struct{ ok bool }
 	done := make(chan result, 1)
 	go func() { done <- result{issue(h.ctx, tx2, "203.0.113.9", true)} }()
+	// The second request is parked on the counter row the first holds (a backend waiting for a lock, read on a
+	// connection of its own), so a result now is the bug; a fixed stretch of time could pass before it ran at all.
+	awaitLockWaiters(t, h.ctx, h.fresh(), 1)
 	select {
 	case r := <-done:
 		t.Fatalf("the second request ran past the first one's counter lock (allowed=%v)", r.ok)
-	case <-time.After(500 * time.Millisecond):
+	default:
 	}
 	if err := tx1.Commit(h.ctx); err != nil {
 		t.Fatal(err)

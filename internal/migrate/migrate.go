@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -45,6 +46,10 @@ type Config struct {
 	User     string // must be ctrlz_migrator
 	Password string
 	SSLMode  string // "disable" inside the Compose network, "require" elsewhere
+	// AckTenants is the setting ctrlz.d82_ack_tenants (tenant ids, comma-separated) that migration 0107 reads: it stops, naming each
+	// tenant whose Plain DNS it would end with no word outside the app, unless every one is listed here (P3 4.6 Migration item 8).
+	// Empty by default. It is the deploy setting D82_ACK_TENANTS.
+	AckTenants string
 }
 
 // connConfig builds the pgx config from parts, not from a DSN string, so a
@@ -60,6 +65,9 @@ func (c Config) connConfig() (*pgx.ConnConfig, error) {
 		return nil, errors.New("migrate: invalid connection settings")
 	}
 	cc.Password = c.Password
+	if c.AckTenants != "" {
+		cc.RuntimeParams["ctrlz.d82_ack_tenants"] = c.AckTenants
+	}
 	return cc, nil
 }
 
@@ -215,25 +223,61 @@ func WaitReady(ctx context.Context, db *sql.DB, limit time.Duration, waiting fun
 	}
 }
 
-// ReachError is returned by CheckReach when the live database lets a role do what the bootstrap
-// closes. It names each object and role (never a value), and the file whose statements close it.
-type ReachError struct{ Violations []string }
-
-func (e *ReachError) Error() string {
-	return "migrate: the database holds pg_catalog privileges that migrations/postgres/bootstrap/20-database.sql revokes " +
-		"(re-run it as the superuser, it is idempotent): " + strings.Join(e.Violations, "; ")
+// ReachError is returned by CheckReach when the live database lets a role or PUBLIC do what the
+// bootstrap and the reviewed lists close. It names each object and role (never a value), and the files
+// whose statements close it.
+type ReachError struct {
+	Violations []string
+	// Repairs are the bootstrap files that close the findings that have one, sorted. A finding with
+	// none (an open function no family names) says in its own text which statement closes it.
+	Repairs []string
 }
 
-// CheckReach asks the live ACLs the question of catalog check 30 (internal/reachcheck): PUBLIC and
-// every ctrlz role hold exactly the pg_catalog privileges migrations/catalog/catalog_reach.yaml names.
-// The REVOKE lives in a superuser step that runs once, on an empty data directory, and the migrator
-// is not the owner of pg_catalog, so no migration can close it. Without this call an installed
-// database whose bootstrap was not re-run after 0047, a restored dump, or a cluster upgraded to a
-// Postgres that adds a function under a matched name stays open while every migration reports
-// success and the stack starts (db-r15-2, db-r15-8). It runs after Up on every start of the migrate
-// container, which the services wait for, so a failure stops the stack. It reads the catalog only.
+func (e *ReachError) Error() string {
+	msg := "migrate: the live database lets a role do what the bootstrap closes"
+	if len(e.Repairs) > 0 {
+		// The command, not only the file names: the files need the variables of the container's environment, which
+		// only repair.sh sets (db-r16-26).
+		msg += " (repair with `docker compose exec -u postgres postgres sh /ctrlz-bootstrap/repair.sh`, which runs migrations/postgres/" + strings.Join(e.Repairs, " and migrations/postgres/") + " with the container's own settings; they are idempotent)"
+	}
+	return msg + ": " + strings.Join(e.Violations, "; ")
+}
+
+// CheckReach asks the live database four questions of internal/reachcheck, the judgement that CI
+// asks of a fresh cluster (catalog checks 30, 31 and the shape of 08):
+//
+//  1. PUBLIC and every ctrlz role hold exactly the pg_catalog privileges
+//     migrations/catalog/catalog_reach.yaml names (check 30);
+//  2. nothing else of pg_catalog is open to PUBLIC that the reviewed list
+//     migrations/catalog/pg_catalog_open.golden does not hold (check 31, db-r16-11);
+//  3. every ctrlz role still has the attributes, connection limit and role defaults of roles.yaml,
+//     none of them zero (db-r16-5);
+//  4. the rest of what the superuser bootstrap sets once: no privilege of PUBLIC on the database or the
+//     public schema, CONNECT only for the login roles, the memberships and schema owners of roles.yaml
+//     (JudgeBootstrapState, db-r16-24).
+//
+// The REVOKEs and the role defaults live in superuser steps that run once, on an empty data
+// directory, and the migrator is not the owner of pg_catalog, so no migration can close them. Without
+// this call an installed database whose bootstrap was not re-run after 0047, a restored dump, a
+// cluster upgraded to a Postgres that adds a function, or a role that rewrote its own defaults stays
+// open while every migration reports success and the stack starts (db-r15-2, db-r15-8). It runs after
+// Up on every start of the migrate container, which the services wait for, so a failure stops the stack.
+// It reads the catalog only.
+//
+// It refuses only on what is a hole (a Security finding). A name in catalog_reach.yaml that matches no
+// object, a family with no member and a role named for a privilege it lacks are the files' hygiene and
+// belong to CI: the first Postgres that drops a listed function would otherwise keep the stack down on
+// a condition that no bootstrap re-run repairs (db-r16-6).
 func CheckReach(ctx context.Context, db *sql.DB) error {
 	file, roles, err := reachcheck.Embedded()
+	if err != nil {
+		return err
+	}
+	spec, err := reachcheck.EmbeddedRoles()
+	if err != nil {
+		return err
+	}
+	golden, err := reachcheck.OpenGolden()
 	if err != nil {
 		return err
 	}
@@ -242,7 +286,7 @@ func CheckReach(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("migrate: reach check: %w", sanitizeConn(err))
 	}
 	defer conn.Close()
-	var violations []string
+	var findings []reachcheck.Finding
 	err = conn.Raw(func(dc any) error {
 		sc, ok := dc.(*stdlib.Conn)
 		if !ok {
@@ -256,16 +300,44 @@ func CheckReach(ctx context.Context, db *sql.DB) error {
 		if err != nil {
 			return err
 		}
-		violations, err = reachcheck.Judge(ctx, q, file, existing)
-		return err
+		reach, err := reachcheck.Judge(ctx, q, file, existing)
+		if err != nil {
+			return err
+		}
+		open, err := reachcheck.Open(ctx, q)
+		if err != nil {
+			return err
+		}
+		bounds, err := reachcheck.JudgeRoleBounds(ctx, q, spec)
+		if err != nil {
+			return err
+		}
+		state, err := reachcheck.JudgeBootstrapState(ctx, q, spec)
+		if err != nil {
+			return err
+		}
+		findings = append(findings, reachcheck.SecurityOnly(reach)...)
+		findings = append(findings, reachcheck.JudgeOpen(open, golden)...)
+		findings = append(findings, reachcheck.SecurityOnly(bounds)...)
+		findings = append(findings, reachcheck.SecurityOnly(state)...)
+		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("migrate: reach check: %w", sanitizeConn(err))
 	}
-	if len(violations) > 0 {
-		return &ReachError{Violations: violations}
+	if len(findings) == 0 {
+		return nil
 	}
-	return nil
+	re := &ReachError{Violations: reachcheck.Texts(findings)}
+	seen := map[string]bool{}
+	for _, f := range findings {
+		if f.Repair != "" && !seen[f.Repair] {
+			seen[f.Repair] = true
+			re.Repairs = append(re.Repairs, f.Repair)
+		}
+	}
+	sort.Strings(re.Repairs)
+	return re
 }
 
 // sanitizeConn keeps a driver error's class and drops its text, which can name the host and the user.

@@ -1,1 +1,572 @@
-[]
+[
+  {
+    "slug": "abdownloadmanager",
+    "source": "simple-icons@16.38.1 abdownloadmanager",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://abdownloadmanager.com"
+  },
+  {
+    "slug": "activitypub",
+    "source": "simple-icons@16.38.1 activitypub",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://activitypub.rocks"
+  },
+  {
+    "slug": "ada",
+    "source": "simple-icons@16.38.1 ada",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://blog.adacore.com/our-contribution-to-the-ada-logo-discussion"
+  },
+  {
+    "slug": "aiohttp",
+    "source": "simple-icons@16.38.1 aiohttp",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://github.com/aio-libs/aiohttp/blob/fb5fe72b1bca3b899af579d376f5fe45745410e4/docs/aiohttp-plain.svg"
+  },
+  {
+    "slug": "airbrake",
+    "source": "simple-icons@16.38.1 airbrake",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://github.com/airbrake/slate/blob/c116f2968bcf4dfda126511de0a2d0f0dc8b6a8e/source/images/logo.svg"
+  },
+  {
+    "slug": "ajv",
+    "source": "simple-icons@16.38.1 ajv",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/ajv-validator/ajv/blob/95b15b683dfb60f63c5129b0426629b968d53af8/docs/.vuepress/public/img/ajv.svg"
+  },
+  {
+    "slug": "alacritty",
+    "source": "simple-icons@16.38.1 alacritty",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://github.com/alacritty/alacritty/blob/6d8db6b9dfadd6164c4be7a053f25db8ef6b7998/extra/logo/alacritty-simple.svg"
+  },
+  {
+    "slug": "apache",
+    "source": "simple-icons@16.38.1 apache",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apacheairflow",
+    "source": "simple-icons@16.38.1 apacheairflow",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apacheant",
+    "source": "simple-icons@16.38.1 apacheant",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachearrow",
+    "source": "simple-icons@16.38.1 apachearrow",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apacheavro",
+    "source": "simple-icons@16.38.1 apacheavro",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachecassandra",
+    "source": "simple-icons@16.38.1 apachecassandra",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachecloudstack",
+    "source": "simple-icons@16.38.1 apachecloudstack",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachecordova",
+    "source": "simple-icons@16.38.1 apachecordova",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachecouchdb",
+    "source": "simple-icons@16.38.1 apachecouchdb",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachedolphinscheduler",
+    "source": "simple-icons@16.38.1 apachedolphinscheduler",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachedoris",
+    "source": "simple-icons@16.38.1 apachedoris",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachedruid",
+    "source": "simple-icons@16.38.1 apachedruid",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apacheecharts",
+    "source": "simple-icons@16.38.1 apacheecharts",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apacheflink",
+    "source": "simple-icons@16.38.1 apacheflink",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachefreemarker",
+    "source": "simple-icons@16.38.1 apachefreemarker",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachegroovy",
+    "source": "simple-icons@16.38.1 apachegroovy",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apacheguacamole",
+    "source": "simple-icons@16.38.1 apacheguacamole",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://apache.org/logos"
+  },
+  {
+    "slug": "apachehadoop",
+    "source": "simple-icons@16.38.1 apachehadoop",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachehbase",
+    "source": "simple-icons@16.38.1 apachehbase",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachehive",
+    "source": "simple-icons@16.38.1 apachehive",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachejmeter",
+    "source": "simple-icons@16.38.1 apachejmeter",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachekafka",
+    "source": "simple-icons@16.38.1 apachekafka",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachekylin",
+    "source": "simple-icons@16.38.1 apachekylin",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachelucene",
+    "source": "simple-icons@16.38.1 apachelucene",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachemaven",
+    "source": "simple-icons@16.38.1 apachemaven",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachenetbeanside",
+    "source": "simple-icons@16.38.1 apachenetbeanside",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachenifi",
+    "source": "simple-icons@16.38.1 apachenifi",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apacheopenoffice",
+    "source": "simple-icons@16.38.1 apacheopenoffice",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apacheparquet",
+    "source": "simple-icons@16.38.1 apacheparquet",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachepdfbox",
+    "source": "simple-icons@16.38.1 apachepdfbox",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachepulsar",
+    "source": "simple-icons@16.38.1 apachepulsar",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apacherocketmq",
+    "source": "simple-icons@16.38.1 apacherocketmq",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachesolr",
+    "source": "simple-icons@16.38.1 apachesolr",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachespark",
+    "source": "simple-icons@16.38.1 apachespark",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachestorm",
+    "source": "simple-icons@16.38.1 apachestorm",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "apachesuperset",
+    "source": "simple-icons@16.38.1 apachesuperset",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks/"
+  },
+  {
+    "slug": "apachetomcat",
+    "source": "simple-icons@16.38.1 apachetomcat",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.apache.org/foundation/marks"
+  },
+  {
+    "slug": "aspire",
+    "source": "simple-icons@16.38.1 aspire",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://github.com/microsoft/aspire-brand/tree/main/logo/developer-tools#developer-icon-usage-permission"
+  },
+  {
+    "slug": "authelia",
+    "source": "simple-icons@16.38.1 authelia",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.authelia.com/reference/guides/branding"
+  },
+  {
+    "slug": "backbonedotjs",
+    "source": "simple-icons@16.38.1 backbonedotjs",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Backbone.js_logo.svg"
+  },
+  {
+    "slug": "bootstrap",
+    "source": "simple-icons@16.38.1 bootstrap",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://getbootstrap.com/docs/5.3/about/brand"
+  },
+  {
+    "slug": "cheerio",
+    "source": "simple-icons@16.38.1 cheerio",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/cheeriojs/cheerio/blob/60b538772c34f2dd93e9c62e410b2751d0a69ff3/website/static/img/orange-c.svg"
+  },
+  {
+    "slug": "codeberg",
+    "source": "simple-icons@16.38.1 codeberg",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://codeberg.org/Codeberg/Design"
+  },
+  {
+    "slug": "conventionalcommits",
+    "source": "simple-icons@16.38.1 conventionalcommits",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://www.conventionalcommits.org"
+  },
+  {
+    "slug": "deno",
+    "source": "simple-icons@16.38.1 deno",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://deno.com/brand"
+  },
+  {
+    "slug": "dependencycheck",
+    "source": "simple-icons@16.38.1 dependencycheck",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://github.com/jeremylong/DependencyCheck/blob/8ee82149179c6faeca78727e57039e987c387e26/src/site/resources/images/logo.svg"
+  },
+  {
+    "slug": "dotnet",
+    "source": "simple-icons@16.38.1 dotnet",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://github.com/dotnet/brand/blob/c7d0f51b8ec59531332d05fb27a5b758a7a3d689/dotnet-styleGuide-2024.pdf"
+  },
+  {
+    "slug": "fluentd",
+    "source": "simple-icons@16.38.1 fluentd",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://docs.fluentd.org/quickstart/logo"
+  },
+  {
+    "slug": "githubcopilot",
+    "source": "simple-icons@16.38.1 githubcopilot",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://primer.style/foundations/icons/copilot-24"
+  },
+  {
+    "slug": "gleam",
+    "source": "simple-icons@16.38.1 gleam",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://gleam.run/branding"
+  },
+  {
+    "slug": "gnubash",
+    "source": "simple-icons@16.38.1 gnubash",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/odb/official-bash-logo"
+  },
+  {
+    "slug": "gnusocial",
+    "source": "simple-icons@16.38.1 gnusocial",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://www.gnu.org/graphics/social.html"
+  },
+  {
+    "slug": "gradleplaypublisher",
+    "source": "simple-icons@16.38.1 gradleplaypublisher",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/Triple-T/gradle-play-publisher/blob/df4eadf1ca6b5bad50e21be0b21816722ed50342/assets/logo.svg"
+  },
+  {
+    "slug": "gulp",
+    "source": "simple-icons@16.38.1 gulp",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://github.com/gulpjs/artwork"
+  },
+  {
+    "slug": "hashcat",
+    "source": "simple-icons@16.38.1 hashcat",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://hashcat.net/s/i/hashcat-icon.png"
+  },
+  {
+    "slug": "haveibeenpwned",
+    "source": "simple-icons@16.38.1 haveibeenpwned",
+    "licence": "BSD-3-Clause",
+    "licenceUrlAsText": "https://github.com/HaveIBeenPwned/Branding/blob/d5a5d3c252a461c6c7e2ae60942fc80e50d2755d/Logos/Icon/Icon.svg"
+  },
+  {
+    "slug": "iconify",
+    "source": "simple-icons@16.38.1 iconify",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://iconify.design"
+  },
+  {
+    "slug": "javascript",
+    "source": "simple-icons@16.38.1 javascript",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/voodootikigod/logo.js/blob/1544bdeed6d618a6cfe4f0650d04ab8d9cfa76d9/js.svg"
+  },
+  {
+    "slug": "jhipster",
+    "source": "simple-icons@16.38.1 jhipster",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.jhipster.tech/artwork"
+  },
+  {
+    "slug": "liberapay",
+    "source": "simple-icons@16.38.1 liberapay",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://en.liberapay.com/about/logos"
+  },
+  {
+    "slug": "lobsters",
+    "source": "simple-icons@16.38.1 lobsters",
+    "licence": "BSD-3-Clause",
+    "licenceUrlAsText": "https://github.com/lobsters/lobsters/blob/dcd56c1d3f7190e33a73b86b77e7feb2665ddc50/app/assets/images/logo-color.svg"
+  },
+  {
+    "slug": "mantine",
+    "source": "simple-icons@16.38.1 mantine",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/mantinedev/mantine/blob/f2da0287bfcda19dcf7866f4d03a05d1ee7b49f7/docs/src/images/logo.svg"
+  },
+  {
+    "slug": "markdown",
+    "source": "simple-icons@16.38.1 markdown",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://github.com/dcurtis/markdown-mark"
+  },
+  {
+    "slug": "materialdesignicons",
+    "source": "simple-icons@16.38.1 materialdesignicons",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://materialdesignicons.com/icon/vector-square"
+  },
+  {
+    "slug": "nanostores",
+    "source": "simple-icons@16.38.1 nanostores",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/nanostores/nanostores/blob/7fb5cd871fa00f484ebc866fdf330b56cab2aa20/img/logo-auto.svg"
+  },
+  {
+    "slug": "omarchy",
+    "source": "simple-icons@16.38.1 omarchy",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://omarchy.org"
+  },
+  {
+    "slug": "openjdk",
+    "source": "simple-icons@16.38.1 openjdk",
+    "licence": "BSD-3-Clause",
+    "licenceUrlAsText": "https://hg.openjdk.java.net/duke/duke/file/ca00f100dafc/vector/Agent.svg"
+  },
+  {
+    "slug": "packagist",
+    "source": "simple-icons@16.38.1 packagist",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/composer/packagist/issues/1147#issuecomment-747951608"
+  },
+  {
+    "slug": "phosphoricons",
+    "source": "simple-icons@16.38.1 phosphoricons",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://phosphoricons.com"
+  },
+  {
+    "slug": "rook",
+    "source": "simple-icons@16.38.1 rook",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://www.linuxfoundation.org/legal/trademark-usage"
+  },
+  {
+    "slug": "saltproject",
+    "source": "simple-icons@16.38.1 saltproject",
+    "licence": "Apache-2.0",
+    "licenceUrlAsText": "https://gitlab.com/saltstack/open/salt-branding-guide/-/blob/37bbc3a8577be2f44895310c092439472491a8f4/README.md"
+  },
+  {
+    "slug": "sanity",
+    "source": "simple-icons@16.38.1 sanity",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/sanity-io/logos/blob/e298a1ac2757c83910fe08b496a115bc9aef06bd/src/sanityMonogram.tsx"
+  },
+  {
+    "slug": "setuptools",
+    "source": "simple-icons@16.38.1 setuptools",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://setuptools.pypa.io/en/latest/artwork.html"
+  },
+  {
+    "slug": "simpleicons",
+    "source": "simple-icons@16.38.1 simpleicons",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://simpleicons.org"
+  },
+  {
+    "slug": "sourcehut",
+    "source": "simple-icons@16.38.1 sourcehut",
+    "licence": "CC0-1.0",
+    "licenceUrlAsText": "https://sourcehut.org/logo/"
+  },
+  {
+    "slug": "sphinx",
+    "source": "simple-icons@16.38.1 sphinx",
+    "licence": "BSD-3-Clause",
+    "licenceUrlAsText": "https://github.com/sphinx-doc/sphinx/blob/ed84d63e6f2c4fd43b97fc43ee8be4156a13af9e/doc/_static/favicon.svg"
+  },
+  {
+    "slug": "sqlalchemy",
+    "source": "simple-icons@16.38.1 sqlalchemy",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:SQLAlchemy.svg"
+  },
+  {
+    "slug": "stopstalk",
+    "source": "simple-icons@16.38.1 stopstalk",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/stopstalk/media-resources/blob/265b728c26ba597b957e72134a3b49a10dc0c91d/stopstalk-small-black.svg"
+  },
+  {
+    "slug": "storybook",
+    "source": "simple-icons@16.38.1 storybook",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/storybookjs/brand/tree/6f4d67f65f8275c53c310a73a8da6c6e96c8488c"
+  },
+  {
+    "slug": "textual",
+    "source": "simple-icons@16.38.1 textual",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/Textualize/textual/blob/e66c098588360515864ce88982de494c64d2c097/docs/images/icons/logo%20light%20transparent.svg"
+  },
+  {
+    "slug": "typeorm",
+    "source": "simple-icons@16.38.1 typeorm",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/typeorm/typeorm/blob/e7649d2746f907ff36b1efb600402dedd5f5a499/resources/logo_big.png"
+  },
+  {
+    "slug": "umami",
+    "source": "simple-icons@16.38.1 umami",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/umami-software/umami/blob/3572df0a09503f357a06fe7f816295ba2c878325/assets/logo.svg"
+  },
+  {
+    "slug": "v",
+    "source": "simple-icons@16.38.1 v",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/vlang/v-logo/blob/eec050c901ed3afefce8cbe56092d55ed6770706/dist/v-logo.svg"
+  },
+  {
+    "slug": "vala",
+    "source": "simple-icons@16.38.1 vala",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://commons.wikimedia.org/wiki/File:Vala_Logo.svg"
+  },
+  {
+    "slug": "vega",
+    "source": "simple-icons@16.38.1 vega",
+    "licence": "BSD-3-Clause",
+    "licenceUrlAsText": "https://github.com/vega/logos"
+  },
+  {
+    "slug": "vuetify",
+    "source": "simple-icons@16.38.1 vuetify",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://vuetifyjs.com/resources/brand-kit"
+  },
+  {
+    "slug": "wayland",
+    "source": "simple-icons@16.38.1 wayland",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://gitlab.freedesktop.org/wayland/weston/-/blob/77ede00a938b8137bd638ce67b6f58cb52b1d1b0/data/wayland.svg"
+  },
+  {
+    "slug": "zod",
+    "source": "simple-icons@16.38.1 zod",
+    "licence": "MIT",
+    "licenceUrlAsText": "https://github.com/colinhacks/zod/blob/ff89187172ac6aa4a6264592980d1628ee785242/logo/Logo%20White.ai"
+  }
+]

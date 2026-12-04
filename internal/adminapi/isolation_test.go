@@ -111,7 +111,10 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 	seed := r.setupAdmin(t, true)
 	ready := r.browser()
 	ready.mustLogin(seed)
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes' WHERE revoked_at IS NULL`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours' WHERE revoked_at IS NULL`)
+	// The browser would make the token of an every-time route by itself (autoStepUp); this walk asks what the gate says to a request with
+	// none, so it is turned off. With it on, the token is spent and the handler answers (a 503 for a deployment that mounts no volume).
+	ready.noStepUp = true
 	fresh := 0
 	for _, op := range ops {
 		if op.Auth == apispec.None || op.Path == "/auth/logout" {
@@ -121,6 +124,11 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 		res := ready.call(op.Method, p, body)
 		if op.Auth == apispec.AdminFresh {
 			fresh++
+			if op.StepUp {
+				// A route of D88's every-time list never reads the window: the token decides (p1-auth 3.5a).
+				res.want(403, "step_up_required")
+				continue
+			}
 			res.want(403, "totp_fresh_required")
 			continue
 		}
@@ -155,7 +163,7 @@ func forbiddenFields() []string {
 func shownOnce() map[string]string {
 	return map[string]string{
 		"one_time_password": "UserCreated and OneTimePasswordIssued",
-		"code":              "InviteCreated",
+		"link":              "InviteCreated",
 		"secret":            "AdminTotpSetup",
 		"otpauth_uri":       "AdminTotpSetup",
 	}
@@ -299,6 +307,14 @@ func TestStolenAdminCookie(t *testing.T) {
 	b.put("/sms/gateways/sms_ir/templates/otp/fa", map[string]any{"provider_template_id": "1", "param_names": []string{"c"}}).want(403, "totp_fresh_required")
 	b.put("/sms/gateways/sms_ir", map[string]any{"cost_per_message": "1"}).want(403, "totp_fresh_required")
 	b.put("/sms/routing", map[string]any{"primary": "sms_ir"}).want(403, "totp_fresh_required")
+	// Round 18 (admin-r18-3, -10): every other state-changing route of the ready admin needs the code too. A copied
+	// cookie without the authenticator cannot mint an account bound to somebody else's phone, write the text of
+	// every OTP message, or silence an alert and revoke an invite.
+	b.post("/users", map[string]any{"phone": "09125550101"}).want(403, "totp_fresh_required")
+	b.post("/invites", map[string]any{"phone": "09125550102"}).want(403, "totp_fresh_required")
+	b.call("DELETE", "/invites/00000000-0000-7000-8000-000000000001", nil).want(403, "totp_fresh_required")
+	b.put("/sms/templates/otp/fa", map[string]any{"body": "your code is {code}"}).want(403, "totp_fresh_required")
+	b.post("/alerts/00000000-0000-7000-8000-000000000002/ack", nil).want(403, "totp_fresh_required")
 	// A body that satisfies the schema, so the gate and not the check in front of it answers.
 	_, limits := sampleRequest(t, apispec.Operation{ID: "putSmsLimits"})
 	b.put("/sms/limits", limits).want(403, "totp_fresh_required")

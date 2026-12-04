@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/toolcmd"
 )
 
 // Status is what became of one mutant.
@@ -219,6 +221,10 @@ func runOne(ctx context.Context, m Mutant, scratch string, opt Options, base *ba
 			invalid = append(invalid, ex.Pkg+" does not compile with the edit")
 			continue
 		}
+		if out.timedOut {
+			invalid = append(invalid, fmt.Sprintf("%s timed out after %s with the edit: run again with a larger -timeout", ex.Pkg, opt.Timeout))
+			continue
+		}
 		for _, tn := range ex.Tests {
 			switch out.tests[tn] {
 			case "fail":
@@ -254,9 +260,16 @@ func baseline(ctx context.Context, dir string, ex Expected, opt Options) error {
 	if out.buildFailed {
 		return fmt.Errorf("%s does not compile", ex.Pkg)
 	}
+	if out.timedOut {
+		return fmt.Errorf("%s timed out after %s on the unchanged tree: the host is slower than the limit, run again with a larger -timeout", ex.Pkg, opt.Timeout)
+	}
 	for _, tn := range ex.Tests {
 		if got := out.tests[tn]; got != "pass" {
-			return fmt.Errorf("%s %s is %q, it must pass on the unchanged tree", ex.Pkg, tn, orNone(got))
+			// The clue is what the package printed outside any test: a test with no result at all is a
+			// package that died or was cut off (a container, a timeout, memory under load), and without it
+			// the next INVALID of this kind has nothing to be told apart from a defect by (round 17,
+			// primitives-r17-16).
+			return fmt.Errorf("%s %s is %q, it must pass on the unchanged tree%s", ex.Pkg, tn, orNone(got), clue(out.pkgOutput))
 		}
 	}
 	return nil
@@ -272,6 +285,9 @@ func orNone(s string) string {
 type testOutcome struct {
 	tests       map[string]string // top-level test -> pass | fail | skip
 	buildFailed bool
+	// timedOut is set when go test killed the package at its -timeout: a loaded host makes a long
+	// test miss the limit, and "not run" with no cause read as a defect of the mutant (q9-6).
+	timedOut bool
 	// pkgOutput is the tail of what the package printed outside any test (a TestMain or an
 	// init that died, a container that did not start). A test with no result gives it as the
 	// only clue why, so an infrastructure failure can be told from a real defect (round 5:
@@ -341,11 +357,9 @@ func goTestRetryingInfra(ctx context.Context, dir string, ex Expected, opt Optio
 func goTest(ctx context.Context, dir string, ex Expected, opt Options) (testOutcome, error) {
 	pat := "^(" + strings.Join(ex.Tests, "|") + ")$"
 	args := []string{"test", "-count=1", "-json", "-timeout", opt.Timeout.String(), "-run", pat, ex.Pkg}
-	cmd := exec.CommandContext(ctx, "go", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), opt.Env...)
+	cmd := toolcmd.Go(ctx, opt.Env, args[0], args[1:]...).InDir(dir)
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	cmd.StderrTo(&stderr)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return testOutcome{}, err
@@ -364,6 +378,9 @@ func goTest(ctx context.Context, dir string, ex Expected, opt Options) (testOutc
 				out.buildFailed = true
 			}
 			continue
+		}
+		if strings.Contains(ev.Output, "test timed out after") {
+			out.timedOut = true
 		}
 		if strings.Contains(ev.Output, "[build failed]") || strings.Contains(ev.Output, "[setup failed]") {
 			out.buildFailed = true
@@ -425,7 +442,7 @@ func copyTree(src, dst string) error {
 }
 
 func listFiles(root string) ([]string, error) {
-	cmd := exec.Command("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	cmd := toolcmd.Git(context.Background(), root, nil, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
 	if b, err := cmd.Output(); err == nil && len(b) > 0 {
 		var out []string
 		for _, f := range strings.Split(string(b), "\x00") {

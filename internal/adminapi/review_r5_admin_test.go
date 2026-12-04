@@ -19,6 +19,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/throttle"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // TestAdminLoginAnswersAnEmptyOrBlankUsernameWithoutAServerFault is admin-r5-1. A username that
@@ -183,9 +184,14 @@ func TestNeighbourOnTheOwnersNetworkCannotKeepTheFirstLoginOut(t *testing.T) {
 // account, a signed-in session) is now served before any stranger.
 //
 // The strangers here are real: sixteen clients, each sending unknown-username logins from its own
-// network as fast as the 500 ms floor lets it, against a hash heavy enough (48 MiB, three passes)
-// that they saturate the slot. The test counts the 503s the strangers get, to show the gate was
-// under pressure, and then requires every proved request to succeed.
+// network as fast as the 500 ms floor lets it, against a hash of 48 MiB. How long one hash takes
+// depends on the host, though, and on a fast runner sixteen of them never made a waiter outlast the
+// two seconds of the gate (admin-r16-2: the first GitHub run failed with "the gate was not under
+// pressure"). So the pressure does not come from the hash alone: sixteen holders take the slot the way
+// a stranger does (no proof) and keep it for a time the test sets, 300 ms, so the queue is longer than
+// the wait on any host, and the test waits until the gate has refused one of them before it starts
+// (a condition, not a sleep). It then requires every proved request to succeed. The guard stays: a run in
+// which the gate refused nobody still fails.
 func TestStrangersCannotKeepTheOwnerOutOfTheArgon2Gate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a saturated one-slot gate and sixteen clients behind the 500 ms floor")
@@ -218,8 +224,28 @@ func TestStrangersCannotKeepTheOwnerOutOfTheArgon2Gate(t *testing.T) {
 	}
 
 	stop := make(chan struct{})
+	holdCtx, stopHolders := context.WithCancel(r.env.Ctx)
 	var wg sync.WaitGroup
-	var busy, total atomic.Int64
+	var busy, total, heldBusy atomic.Int64
+	// Pressure the host cannot change: the holders. Acquire without a proof is what a stranger does.
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for holdCtx.Err() == nil {
+				rel, err := gate.Acquire(holdCtx)
+				if err != nil {
+					if errors.Is(err, password.ErrBusy) {
+						heldBusy.Add(1)
+					}
+					continue
+				}
+				// Hold the slot for 300 ms, or until the pressure is lifted.
+				testwait.Bound(holdCtx.Done(), 300*time.Millisecond)
+				rel()
+			}
+		}()
+	}
 	var seq atomic.Int64
 	for i := 0; i < 16; i++ {
 		wg.Add(1)
@@ -240,8 +266,9 @@ func TestStrangersCannotKeepTheOwnerOutOfTheArgon2Gate(t *testing.T) {
 			}
 		}()
 	}
-	defer func() { close(stop); wg.Wait() }()
-	time.Sleep(1500 * time.Millisecond) // let them saturate the slot
+	defer func() { close(stop); stopHolders(); wg.Wait() }()
+	// Start when the gate has refused a waiter: that is the pressure, whatever the host's speed.
+	testwait.UntilEvery(t, 30*time.Second, 20*time.Millisecond, "the gate to refuse a waiter (the test could not put it under pressure)", func() bool { return heldBusy.Load() != 0 })
 
 	// 1. The owner's login, from a browser that holds the marker.
 	for i := 0; i < 4; i++ {
@@ -254,8 +281,8 @@ func TestStrangersCannotKeepTheOwnerOutOfTheArgon2Gate(t *testing.T) {
 		owner.callOn(h, adminHost, "POST", "/users", map[string]any{"phone": fmt.Sprintf("+98912555%04d", i)}).want(201, "")
 	}
 
-	if total.Load() < 20 || busy.Load() == 0 {
-		t.Fatalf("the strangers sent %d logins and %d were refused as busy: the gate was not under pressure, so the test proves nothing", total.Load(), busy.Load())
+	if total.Load() < 20 || heldBusy.Load() == 0 {
+		t.Fatalf("the strangers sent %d logins (%d refused as busy) and the holders were refused %d times: the gate was not under pressure, so the test proves nothing", total.Load(), busy.Load(), heldBusy.Load())
 	}
 	// 3. A stranger with no proof still gets the 503.
 	if res := r.browser().callOn(h, adminHost, "POST", "/auth/login", map[string]any{"username": "nobody-last", "password": "wrong-wrong-wrong-1"}); res.Code != 503 && res.Code != 401 {

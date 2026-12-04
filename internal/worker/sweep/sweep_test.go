@@ -69,8 +69,9 @@ func (r *rig) count(sql string, args ...any) int {
 }
 
 func (r *rig) counter(scope, key string) int {
-	return r.count(`SELECT COALESCE((SELECT count FROM ctrlz.sms_counters WHERE day = (now() AT TIME ZONE 'Asia/Tehran')::date
-	  AND scope = $1 AND key = $2), 0)`, scope, key)
+	// The global count is sixteen shard rows since 0055 (db-r18-2): the counter of the world is their sum.
+	return r.count(`SELECT COALESCE((SELECT sum(count) FROM ctrlz.sms_counters WHERE day = (now() AT TIME ZONE 'Asia/Tehran')::date
+	  AND scope = $1 AND (key = $2 OR ($1 = 'global' AND $2 = 'all' AND key LIKE 'all:%'))), 0)`, scope, key)
 }
 
 func (r *rig) request(phone string) uuid.UUID {
@@ -90,9 +91,9 @@ func TestFastRefundsOTPsThatExpiredUnsent(t *testing.T) {
 	decoy := r.request(unknown)
 	// A third known phone's code was delivered (the worker cleared it) and one is
 	// still fresh and waiting.
-	r.env.Exec(t, `INSERT INTO ctrlz.tenants (id) VALUES ('00000000-0000-7000-8000-0000000000aa')`)
+	r.env.Exec(t, `INSERT INTO ctrlz.tenants (id, plan_id) SELECT '00000000-0000-7000-8000-0000000000aa', p.id FROM ctrlz.plans p WHERE p.is_default`)
 	r.env.Exec(t, `INSERT INTO ctrlz.users (tenant_id, id, phone_e164) VALUES ('00000000-0000-7000-8000-0000000000aa', '00000000-0000-7000-8000-0000000000ab', '+989128880001')`)
-	r.env.Exec(t, `INSERT INTO ctrlz.tenants (id) VALUES ('00000000-0000-7000-8000-0000000000ac')`)
+	r.env.Exec(t, `INSERT INTO ctrlz.tenants (id, plan_id) SELECT '00000000-0000-7000-8000-0000000000ac', p.id FROM ctrlz.plans p WHERE p.is_default`)
 	r.env.Exec(t, `INSERT INTO ctrlz.users (tenant_id, id, phone_e164) VALUES ('00000000-0000-7000-8000-0000000000ac', '00000000-0000-7000-8000-0000000000ad', '+989128880002')`)
 	delivered := r.request("+989128880001")
 	fresh := r.request("+989128880002")
@@ -149,8 +150,8 @@ func TestFastRefundsOTPsThatExpiredUnsent(t *testing.T) {
 func TestFastEndsStaleOutboxMessages(t *testing.T) {
 	r := newRig(t)
 	r.env.Exec(t, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale, params_ct, created_at) VALUES
-	  ('invite', '+989121112233', 'invite', 'fa', '\x01', now() - interval '61 minutes'),
-	  ('invite', '+989121112244', 'invite', 'fa', '\x01', now() - interval '5 minutes')`)
+	  ('test', '+989121112233', 'otp', 'fa', '\x01', now() - interval '61 minutes'),
+	  ('test', '+989121112244', 'otp', 'fa', '\x01', now() - interval '5 minutes')`)
 	res, err := r.sweep.Fast(r.env.Ctx)
 	if err != nil || res.StaleOutbox != 1 {
 		t.Fatalf("%+v %v", res, err)
@@ -187,8 +188,8 @@ func TestSlowDeletesWhatOutlivedItsUse(t *testing.T) {
 	  ('otp', gen_random_uuid(), 'noop', 'otp', 'accepted', now() - interval '91 days'),
 	  ('otp', gen_random_uuid(), 'noop', 'otp', 'accepted', now() - interval '10 days')`)
 	ex(`INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale, state, created_at) VALUES
-	  ('invite', '+989121112233', 'invite', 'fa', 'sent', now() - interval '31 days'),
-	  ('invite', '+989121112244', 'invite', 'fa', 'sent', now() - interval '3 days')`)
+	  ('test', '+989121112233', 'otp', 'fa', 'sent', now() - interval '31 days'),
+	  ('test', '+989121112244', 'otp', 'fa', 'sent', now() - interval '3 days')`)
 	ex(testpg.PlantCounters(`INSERT INTO ctrlz.sms_counters (day, scope, key, count) VALUES
 	  ((now() AT TIME ZONE 'Asia/Tehran')::date - 3, 'phone', '+989120000073', 2),
 	  ((now() AT TIME ZONE 'Asia/Tehran')::date - 3, 'phone_net', '+989120000073|198.51.100.0/24', 2),
@@ -255,7 +256,7 @@ func TestRunSweepsOnItsOwnAndStops(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.Exec(t, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale, created_at) VALUES ('invite', '+989121112233', 'invite', 'fa', now() - interval '2 hours')`)
+	env.Exec(t, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale, created_at) VALUES ('test', '+989121112233', 'otp', 'fa', now() - interval '2 hours')`)
 	ctx, cancel := context.WithCancel(env.Ctx)
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
@@ -376,7 +377,7 @@ func TestFastIsNotHeldBackByAStuckSlowSweep(t *testing.T) {
 	ctx, cancel := context.WithCancel(r.env.Ctx)
 	done := make(chan error, 1)
 	go func() { done <- s.Run(ctx) }()
-	time.Sleep(300 * time.Millisecond) // the first slow run is now waiting on the lock
+	r.env.WaitForLockWaiters(t, 1) // the first slow run is now parked on the lock (a condition, not a time)
 
 	phone := r.env.A.Phone
 	id := r.request(phone)

@@ -231,3 +231,56 @@ func TestOpaqueTypesAreTheKnownOnes(t *testing.T) {
 		t.Fatalf("types that declare ClosedOpaque: %v, reviewed list: %v", found, want)
 	}
 }
+
+// sms-r17-23: CheckFields judges every field, the unexported ones too, by the same kinds as CheckType.
+func TestCheckFieldsJudgesTheUnexportedFieldsToo(t *testing.T) {
+	type ok struct {
+		C colour
+		c colour
+		n int
+		o opaque
+	}
+	if err := closed.CheckFields(reflect.TypeOf(ok{})); err != nil {
+		t.Fatalf("a struct of closed kinds, private ones included, was refused: %v", err)
+	}
+	// CheckType still refuses the private field: it cannot be marshalled, so it is not the whole record.
+	if closed.CheckType(reflect.TypeOf(ok{})) == nil {
+		t.Error("CheckType accepted an unexported field")
+	}
+	for name, v := range map[string]any{
+		"an unexported plain string":    struct{ note string }{},
+		"an unexported named no Valid":  struct{ x noValid }{},
+		"an unexported interface":       struct{ a any }{},
+		"an unexported map":             struct{ m map[string]colour }{},
+		"an exported plain string":      struct{ Note string }{},
+		"an unexported byte slice":      struct{ b []byte }{},
+		"an unexported nested struct":   struct{ s struct{ C colour } }{},
+		"an unexported slice of string": struct{ s []string }{},
+	} {
+		if closed.CheckFields(reflect.TypeOf(v)) == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if closed.CheckFields(reflect.TypeOf(1)) == nil {
+		t.Error("a non-struct was accepted")
+	}
+}
+
+// A blank field of size zero is the marker that makes a type incomparable (sms-r18-12) and holds no value, so
+// the check passes it; a blank field that can hold a value is judged like every other field.
+func TestAZeroSizeBlankFieldHoldsNothingAndIsSkipped(t *testing.T) {
+	type marked struct {
+		_ [0]func()
+		C colour
+	}
+	if err := closed.CheckFields(reflect.TypeOf(marked{})); err != nil {
+		t.Fatalf("an incomparability marker was refused: %v", err)
+	}
+	type blankValue struct {
+		_ string
+		C colour
+	}
+	if closed.CheckFields(reflect.TypeOf(blankValue{})) == nil {
+		t.Fatal("a blank field that can hold a string was passed")
+	}
+}

@@ -1,4 +1,4 @@
-import {StubPage} from "@ctrlz/ui/shell/StubPage.tsx";
+import {DomainTestScreen} from "@ctrlz/ui/analytics/domaintest/DomainTestScreen.tsx";
 import {getTranslations} from "next-intl/server";
 
 export async function generateMetadata() {
@@ -6,15 +6,6 @@ export async function generateMetadata() {
   return {title: t("nav.domainTest")};
 }
 
-// Stub of a later phase (spec 8.9). Its owner phase replaces this file.
-export default async function Page() {
-  const t = await getTranslations("shell");
-  return (
-    <StubPage
-      icon="domainTest"
-      title={t("nav.domainTest")}
-      subtitle={t("pages.domainTest.subtitle")}
-      helpKey="domainTest"
-    />
-  );
+export default function Page() {
+  return <DomainTestScreen />;
 }

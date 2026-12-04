@@ -3,7 +3,6 @@ package app_test
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -17,12 +16,23 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/app"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 var cluster *testpg.Cluster
 
+// spoolDir is the spool directory every api the tests start uses: CTRLZ_SPOOL_DIR is required outside the test environment
+// and a test that runs the api as production needs one.
+var spoolDir string
+
 func TestMain(m *testing.M) {
-	os.Exit(testpg.RunMain(m, func(c *testpg.Cluster) { cluster = c }))
+	var err error
+	if spoolDir, err = os.MkdirTemp("", "ctrlz-app-spool-"); err != nil {
+		panic(err)
+	}
+	code := testpg.RunMain(m, func(c *testpg.Cluster) { cluster = c })
+	_ = os.RemoveAll(spoolDir)
+	os.Exit(code)
 }
 
 // env serves a variable map as the process environment. CTRLZ_ENV defaults to
@@ -33,8 +43,11 @@ func env(m map[string]string) app.Getenv {
 		if v, ok := m[k]; ok {
 			return v
 		}
-		if k == "CTRLZ_ENV" {
+		switch k {
+		case "CTRLZ_ENV":
 			return "test"
+		case "CTRLZ_SPOOL_DIR":
+			return spoolDir
 		}
 		return ""
 	}
@@ -69,23 +82,33 @@ func start(t *testing.T, role app.Role, vars map[string]string) (addr string, st
 		vars["CTRLZ_LISTEN"] = "127.0.0.1:0"
 	}
 	go func() { done <- app.Run(ctx, role, app.Options{Getenv: env(vars), Stdout: log, Ready: ready}) }()
-	select {
-	case addr = <-ready:
-	case err := <-done:
-		cancel()
-		t.Fatalf("%s did not start: %v", role, err)
-	case <-time.After(30 * time.Second):
+	var startErr error
+	exited := false
+	if !testwait.Holds(30*time.Second, 20*time.Millisecond, func() bool {
+		select {
+		case addr = <-ready:
+			return true
+		case startErr = <-done:
+			exited = true
+			return true
+		default:
+			return false
+		}
+	}) {
 		cancel()
 		t.Fatalf("%s did not start in time", role)
+	}
+	if exited {
+		cancel()
+		t.Fatalf("%s did not start: %v", role, startErr)
 	}
 	var once sync.Once
 	var result error
 	stop = func() error {
 		once.Do(func() {
 			cancel()
-			select {
-			case result = <-done:
-			case <-time.After(20 * time.Second):
+			var stopped bool
+			if result, stopped = testwait.TryReceive(done, 20*time.Second); !stopped {
 				t.Errorf("%s did not stop", role)
 			}
 		})
@@ -143,16 +166,14 @@ func TestConfigErrors(t *testing.T) {
 		vars map[string]string
 		want string
 	}{
-		"db host without a password": {app.RoleAPI, map[string]string{"CTRLZ_DB_HOST": "db"}, "CTRLZ_DB_PASSWORD_FILE"},
-		"bad port":                   {app.RoleAPI, map[string]string{"CTRLZ_DB_PORT": "http"}, "CTRLZ_DB_PORT"},
-		"bad pool size":              {app.RoleAPI, map[string]string{"CTRLZ_DB_MAX_CONNS": "0"}, "CTRLZ_DB_MAX_CONNS"},
-		"migrate without a host":     {app.RoleMigrate, map[string]string{}, "CTRLZ_DB_HOST"},
-		"compiler password on api":   {app.RoleAPI, map[string]string{"CTRLZ_DB_COMPILER_PASSWORD_FILE": "/x"}, "worker only"},
-		"proof key on api":           {app.RoleAPI, map[string]string{"CTRLZ_PROOF_KEY_FILE": "/x"}, "hub only"},
-		"proof key on admin":         {app.RoleAdmin, map[string]string{"CTRLZ_PROOF_KEY_FILE": "/x"}, "hub only"},
-		"proof key on worker":        {app.RoleWorker, map[string]string{"CTRLZ_PROOF_KEY_FILE": "/x"}, "hub only"},
-		"proof key file missing":     {app.RoleHub, map[string]string{"CTRLZ_PROOF_KEY_FILE": "/no/such/proof"}, "/no/such/proof"},
-		"missing secret file":        {app.RoleAPI, map[string]string{"CTRLZ_DB_PASSWORD_FILE": "/no/such/file"}, "/no/such/file"},
+		"db host without a password":  {app.RoleAPI, map[string]string{"CTRLZ_DB_HOST": "db"}, "CTRLZ_DB_PASSWORD_FILE"},
+		"bad port":                    {app.RoleAPI, map[string]string{"CTRLZ_DB_PORT": "http"}, "CTRLZ_DB_PORT"},
+		"bad pool size":               {app.RoleAPI, map[string]string{"CTRLZ_DB_MAX_CONNS": "0"}, "CTRLZ_DB_MAX_CONNS"},
+		"migrate without a host":      {app.RoleMigrate, map[string]string{}, "CTRLZ_DB_HOST"},
+		"compiler password on api":    {app.RoleAPI, map[string]string{"CTRLZ_DB_COMPILER_PASSWORD_FILE": "/x"}, "worker only"},
+		"artifacts dir on the hub":    {app.RoleHub, map[string]string{"CTRLZ_ARTIFACTS_DIR": "/x"}, "worker only"},
+		"preview password on the api": {app.RoleAPI, map[string]string{"CTRLZ_CH_PREVIEW_PASSWORD_FILE": "/x"}, "worker only"},
+		"missing secret file":         {app.RoleAPI, map[string]string{"CTRLZ_DB_PASSWORD_FILE": "/no/such/file"}, "/no/such/file"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := app.LoadConfig(c.role, env(c.vars))
@@ -206,6 +227,7 @@ func TestRolesAgainstARealDatabase(t *testing.T) {
 			if role == app.RoleWorker {
 				// The compiler job runs on its own pool and credentials.
 				vars["CTRLZ_DB_COMPILER_PASSWORD_FILE"] = writeSecret(t, "cpw", d.Password("ctrlz_compiler").Reveal())
+				vars["CTRLZ_ARTIFACTS_DIR"] = t.TempDir() // the compiler needs both, or the worker does not start
 			}
 			addr, stop, log := start(t, role, vars)
 			if code, body := get(t, "http://"+addr+"/readyz"); code != 200 {
@@ -287,26 +309,21 @@ func TestHealthCheck(t *testing.T) {
 	}
 }
 
-// TestProofKeyIsHubOnlyAndNeverPrinted: the hub reads the proof_key secret from
-// a file; no other role accepts the variable; the value does not print.
-func TestProofKeyIsHubOnlyAndNeverPrinted(t *testing.T) {
-	const key = "proof-key-canary-9f3a"
-	file := writeSecret(t, "proof_key", key)
-	c, err := app.LoadConfig(app.RoleHub, env(map[string]string{"CTRLZ_PROOF_KEY_FILE": file}))
-	if err != nil {
-		t.Fatal(err)
+// TestClaimHostAndAckTenantsHaveOneRole: the claim host is the api's alone and the tenants a migration may cut off are the
+// migrator's alone (D82), so a variable on a service that would ignore it stops that service instead of being ignored.
+func TestClaimHostAndAckTenantsHaveOneRole(t *testing.T) {
+	c, err := app.LoadConfig(app.RoleAPI, env(map[string]string{"CTRLZ_CLAIM_HOST": "verify.example.org"}))
+	if err != nil || c.ClaimHost != "verify.example.org" {
+		t.Fatalf("the api takes the claim host: %v %q", err, c.ClaimHost)
 	}
-	if c.ProofKey.IsZero() || c.ProofKey.Reveal() != key {
-		t.Fatal("the hub did not load the proof key")
-	}
-	for _, shown := range []string{fmt.Sprintf("%v", c), fmt.Sprintf("%+v", c), fmt.Sprintf("%#v", c), fmt.Sprint(c.ProofKey)} {
-		if strings.Contains(shown, key) {
-			t.Errorf("the proof key was printed: %s", shown)
+	for _, role := range []app.Role{app.RoleAdmin, app.RoleWorker, app.RoleHub} {
+		if _, err := app.LoadConfig(role, env(map[string]string{"CTRLZ_CLAIM_HOST": "verify.example.org"})); err == nil {
+			t.Errorf("%s accepted the claim host", role)
 		}
 	}
-	for _, role := range []app.Role{app.RoleAPI, app.RoleAdmin, app.RoleWorker} {
-		if _, err := app.LoadConfig(role, env(map[string]string{"CTRLZ_PROOF_KEY_FILE": file})); err == nil {
-			t.Errorf("%s accepted the proof key", role)
+	for _, role := range []app.Role{app.RoleAPI, app.RoleAdmin, app.RoleWorker, app.RoleHub} {
+		if _, err := app.LoadConfig(role, env(map[string]string{"CTRLZ_D82_ACK_TENANTS": "x"})); err == nil {
+			t.Errorf("%s accepted the tenants of the migration", role)
 		}
 	}
 }

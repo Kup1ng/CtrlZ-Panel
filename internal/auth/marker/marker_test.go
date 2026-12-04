@@ -1,6 +1,7 @@
 package marker_test
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -127,7 +128,7 @@ func TestRefusals(t *testing.T) {
 		t.Error("a marker of another key was accepted")
 	}
 	// A seal under the right key and domain but without the marker's label and context.
-	ct, _ := r.ring.Seal(keyring.DomainAuthMAC, []byte("ctrlz-device-v3"), []byte(`{"t":"`+st.Tenant.String()+`","u":"`+st.Subject.String()+`","m":"x","g":1,"i":1}`))
+	ct, _ := r.ring.Seal(keyring.DomainAuthMAC, keyring.RowContext([]uuid.UUID{st.Subject}, "ctrlz-device-v3"), []byte(`{"t":"`+st.Tenant.String()+`","u":"`+st.Subject.String()+`","m":"x","g":1,"i":1}`))
 	if !r.svc.Open(marker.User, string(ct)).Zero() {
 		t.Error("an unlabelled seal was accepted")
 	}
@@ -195,7 +196,20 @@ func TestRequestProofIsTheMarkerIDOfTheRightCookie(t *testing.T) {
 	if _, _, ok := user(req()); ok {
 		t.Error("no cookie is a proof")
 	}
-	if _, _, ok := user(req(&http.Cookie{Name: c.Name, Value: c.Value[:len(c.Value)-2] + "AA"})); ok {
+	// Damage the value by construction: a character in the middle is always six full bits of the sealed
+	// bytes, and it is replaced by one that differs from it. (Overwriting the last characters with a fixed
+	// pair left the value unchanged one time in a few thousand, when it already ended so, and the spare
+	// padding bits of the last character can decode to the same bytes.)
+	mid := len(c.Value) / 2
+	repl := "A"
+	if c.Value[mid] == 'A' {
+		repl = "B"
+	}
+	damaged := c.Value[:mid] + repl + c.Value[mid+1:]
+	if damaged == c.Value {
+		t.Fatal("the damaged marker equals the original")
+	}
+	if _, _, ok := user(req(&http.Cookie{Name: c.Name, Value: damaged})); ok {
 		t.Error("a damaged marker is a proof")
 	}
 	if _, _, ok := admin(req(c)); ok {
@@ -222,6 +236,59 @@ func TestMarkerHasOneSpelling(t *testing.T) {
 		}
 		if !r.svc.Open(marker.User, c.Value[:len(c.Value)-1]+string(ch)).Zero() {
 			t.Fatalf("last character %q was accepted: a marker has more than one spelling", ch)
+		}
+	}
+}
+
+// TestAMarkerSealedForOneSubjectDoesNotOpenUnderAnother is primitives-r18-4 (D64 marker-seal-context). The
+// seal of a marker is bound to the subject it speaks for: the cookie is the subject id followed by the
+// sealed payload, and the context of the seal is that id and the kind's version tag. A marker made for
+// account A, presented with account B's id in front of it, is refused by the seal itself, and so is the
+// same marker with its own id when it is moved to the other kind. The golden bytes of the context are in
+// internal/keyring TestContextEncodingIsFrozen.
+func TestAMarkerSealedForOneSubjectDoesNotOpenUnderAnother(t *testing.T) {
+	r := newRig(t)
+	a, b := userStamp(), userStamp()
+	ca, err := r.svc.Issue(marker.User, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cb, err := r.svc.Issue(marker.User, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.svc.Open(marker.User, ca.Value).Zero() || r.svc.Open(marker.User, cb.Value).Zero() {
+		t.Fatal("own markers do not open")
+	}
+	rawA, err := base64.RawURLEncoding.DecodeString(ca.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawB, err := base64.RawURLEncoding.DecodeString(cb.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A's sealed payload behind B's id, and B's behind A's: the id in front is the context, and it is not the one sealed under.
+	swapped := append(append([]byte(nil), rawB[:16]...), rawA[16:]...)
+	if !r.svc.Open(marker.User, base64.RawURLEncoding.EncodeToString(swapped)).Zero() {
+		t.Error("a marker sealed for A opened under B's id")
+	}
+	if got := rawA[:16]; string(got) != string(a.Subject[:]) {
+		t.Errorf("the cookie does not start with the subject id")
+	}
+	// The same subject on the other kind: another key and another tag.
+	adm := credgen.Stamp{Subject: a.Subject, Gen: 1}
+	cadm, err := r.svc.Issue(marker.Admin, adm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.svc.Open(marker.User, cadm.Value).Zero() {
+		t.Error("an admin marker opened as a user's")
+	}
+	// A cookie with no sealed part behind the id, or with the id cut, is not a marker.
+	for _, v := range []string{base64.RawURLEncoding.EncodeToString(rawA[:16]), base64.RawURLEncoding.EncodeToString(rawA[:10])} {
+		if !r.svc.Open(marker.User, v).Zero() {
+			t.Errorf("%d bytes opened", len(v))
 		}
 	}
 }

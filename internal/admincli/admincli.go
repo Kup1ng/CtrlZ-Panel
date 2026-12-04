@@ -140,7 +140,7 @@ func (e Env) withDefaults() Env {
 // added to the switch without a line here, or without a row in the table of what each
 // credential state may do, fails TestCommandsMatchTheDispatch or TestEveryOperationHasARow.
 func Commands() []string {
-	return []string{"bootstrap", "reset-password", "reset-totp", "unlock", "keys", "rekey", "audit-note", "audit"}
+	return []string{"bootstrap", "reset-password", "reset-totp", "unlock", "keys", "rekey", "audit-note", "audit", "sms"}
 }
 
 // Run is `ctrlz-admin <command>`. It returns the process exit code.
@@ -174,6 +174,8 @@ func RunWith(ctx context.Context, args []string, env Env) int {
 		err = runAuditNote(ctx, env, rest)
 	case "audit":
 		err = runAudit(ctx, env, rest)
+	case "sms":
+		err = runSMS(ctx, env, rest)
 	default:
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: unknown command %q\n", cmd)
 		return usage(env.Stderr)
@@ -223,6 +225,9 @@ func usageTo(w io.Writer) {
   rekey <domain>                               re-encrypt admin_totp or sms_cred under the newest key
   audit-note <key.rotated|key.declared_lost> --domain D --key-number N
   audit verify                                 walk the audit hash chain
+  sms pending                                  list gateway credentials saved in the panel that wait for you
+  sms confirm <provider> --hint H --fingerprint F   make those credentials the active ones (the panel cannot); F is what the PUT that saved them returned
+  sms discard <provider>                       drop those credentials (the panel refuses a new pair while one waits)
 `)
 }
 

@@ -99,7 +99,7 @@ func TestEverySMSCodeHasAScope(t *testing.T) {
 	if _, ok := classify.Of("no_such_code", sms.Config); ok {
 		t.Error("a code that is not in the table of codes.go has a scope")
 	}
-	if got := classify.ScopeOf(&sms.Error{Provider: "sms_ir", Class: sms.Config, Code: "no_such_code"}); got != classify.Ambiguous {
+	if got := classify.ScopeOf(sms.NewError("sms_ir", sms.Config, "no_such_code")); got != classify.Ambiguous {
 		t.Errorf("an unclassified code is %v, want ambiguous (it must count toward the breaker)", got)
 	}
 }

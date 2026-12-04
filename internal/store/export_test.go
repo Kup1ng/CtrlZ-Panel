@@ -73,3 +73,38 @@ const DeclareLostBatch = declareLostBatch
 func (t Tx) DeclareLostIn(keyNumber int, lost []TOTPSecret, batch int) (int, error) {
 	return t.declareLost(keyNumber, lost, batch)
 }
+
+// The folder statements, so the plan test can run EXPLAIN on exactly the text the store sends.
+const (
+	QFoldersList   = qFoldersList
+	QFolderCounted = qFolderCounted
+)
+
+// The profile statements of round 13, for the same plan test.
+const (
+	QProfilePairs       = qProfilePairs
+	QProfileClientsLock = qProfileClientsLock
+	QProfileCountsOne   = qProfileCountsOne
+	QProfileCountsLight = qProfileCountsLight
+	QRuleCountsIn       = qRuleCountsIn
+)
+
+// SetSessionSetting does what a session-level SET that escaped the SQL lint would do: it changes a
+// setting of whichever pooled connection it gets, with is_local false, and gives the connection
+// back. The test of AfterRelease reads the setting on the next acquire. It exists only in test builds.
+func (s *Store) SetSessionSetting(ctx context.Context, name, value string) error {
+	c, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return sanitize(err)
+	}
+	defer c.Release()
+	_, err = c.Exec(ctx, "SELECT pg_catalog.set_config($1, $2, false)", name, value)
+	return sanitize(err)
+}
+
+// RawSetting reads one setting from a pooled connection, outside any transaction helper.
+func (s *Store) RawSetting(ctx context.Context, name string) (string, error) {
+	var v string
+	err := s.pool.QueryRow(ctx, "SELECT COALESCE(pg_catalog.current_setting($1, true), '')", name).Scan(&v)
+	return v, sanitize(err)
+}

@@ -144,6 +144,7 @@ func TestARecordThatMeetsALockTimeoutIsRetriedAndTheCodeGoesOnce(t *testing.T) {
 		}
 	}
 
+	r.ensureGlobalRow() // the row the holder locks (a shard of the count is not necessarily this one)
 	holder, err := r.env.DB.Super(ctx)
 	if err != nil {
 		t.Fatal(err)

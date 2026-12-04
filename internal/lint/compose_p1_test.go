@@ -1,16 +1,21 @@
 package lint_test
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/deploy"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // The network of every service after the split of spec 17.2 (finding 10).
@@ -19,18 +24,19 @@ import (
 func TestComposeNetworks(t *testing.T) {
 	c := loadCompose(t)
 	want := map[string][]string{
-		"caddy":      {"app", "ingress", "web"},
-		"web-panel":  {"web"},
-		"web-admin":  {"web"},
-		"api":        {"app", "backend"},
-		"admin":      {"app", "backend"},
-		"worker":     {"backend", "egress"},
-		"hub":        {"backend", "hub_ingress"},
-		"rekey":      {"backend"},
-		"migrate":    {"backend"},
-		"postgres":   {"backend"},
-		"clickhouse": {"backend"},
-		"valkey":     {"backend"},
+		"caddy":        {"app", "ingress", "web"},
+		"web-panel":    {"web"},
+		"web-admin":    {"web"},
+		"api":          {"app", "backend", "vk_api"},
+		"admin":        {"app", "backend", "vk_admin"},
+		"worker":       {"backend", "egress"},
+		"hub":          {"backend", "hub_ingress"},
+		"rekey":        {"backend"},
+		"migrate":      {"backend"},
+		"postgres":     {"backend"},
+		"clickhouse":   {"backend"},
+		"valkey-api":   {"vk_api"},
+		"valkey-admin": {"vk_admin"},
 	}
 	for name, nets := range want {
 		s, ok := c.Services[name]
@@ -44,7 +50,7 @@ func TestComposeNetworks(t *testing.T) {
 			t.Errorf("%s is on %v, want %v", name, got, nets)
 		}
 	}
-	for _, n := range []string{"web", "app", "backend"} {
+	for _, n := range []string{"web", "app", "backend", "vk_api", "vk_admin"} {
 		if !c.Networks[n].Internal {
 			t.Errorf("network %s must be internal: no route out", n)
 		}
@@ -67,9 +73,20 @@ func TestComposeNetworks(t *testing.T) {
 		return false
 	}
 	for _, web := range []string{"web-panel", "web-admin"} {
-		for _, goSvc := range []string{"api", "admin", "worker", "hub", "postgres", "valkey"} {
+		for _, goSvc := range []string{"api", "admin", "worker", "hub", "postgres", "valkey-api", "valkey-admin"} {
 			if share(web, goSvc) {
 				t.Errorf("%s shares a network with %s", web, goSvc)
+			}
+		}
+	}
+	// A Valkey server shares a network with the one service of its own zone and with nobody else (round 16,
+	// admin-r16-6): a container that reaches the port can hold its client slots, so the worker, the hub,
+	// Postgres and ClickHouse (and the other zone's service) must not.
+	for _, zone := range []string{"api", "admin"} {
+		srv := "valkey-" + zone
+		for name := range c.Services {
+			if name != srv && name != zone && share(srv, name) {
+				t.Errorf("%s shares a network with %s: only %s may reach it", srv, name, zone)
 			}
 		}
 	}
@@ -99,8 +116,8 @@ func TestComposeNetworks(t *testing.T) {
 func TestComposeKeyFilesFollowTheDomains(t *testing.T) {
 	c := loadCompose(t)
 	want := map[string][]string{
-		"api":    {"kek_auth_mac", "kek_otp_delivery", "kek_user_totp"},
-		"admin":  {"kek_admin_mac", "kek_admin_totp", "kek_sms_cred"},
+		"api":    {"kek_auth_mac", "kek_doh_token", "kek_otp_delivery", "kek_user_totp"},
+		"admin":  {"kek_admin_mac", "kek_admin_totp", "kek_invite_sign", "kek_sms_cred"},
 		"worker": {"kek_otp_delivery", "kek_sms_cred"},
 		"rekey":  {"kek_user_totp"},
 	}
@@ -114,6 +131,22 @@ func TestComposeKeyFilesFollowTheDomains(t *testing.T) {
 		sort.Strings(got)
 		if strings.Join(got, ",") != strings.Join(want[name], ",") {
 			t.Errorf("%s mounts key files %v, want %v", name, got, want[name])
+		}
+	}
+	// The public half of a signing domain is a Compose secret too (D67), and the api alone mounts it: the key that
+	// signs a link is the admin's alone, so a compromised api or worker cannot make an invite.
+	for name, s := range c.Services {
+		has := false
+		for _, sec := range s.Secrets {
+			if sec == "pub_invite_sign" {
+				has = true
+			}
+			if sec == "kek_invite_sign" && name != "admin" {
+				t.Errorf("%s mounts the signing key of invite links", name)
+			}
+		}
+		if has != (name == "api") {
+			t.Errorf("%s mounts pub_invite_sign = %v, want only the api to", name, has)
 		}
 	}
 	if _, ok := c.Secrets["kek_root"]; ok {
@@ -149,6 +182,10 @@ func TestDockerfileHasTheAdminLinkAndCABundle(t *testing.T) {
 		"ln -s ctrlz /out/bin/ctrlz-admin",
 		"COPY --from=build /out/bin/ /usr/local/bin/",
 		"COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt",
+		// The hub writes hub_tls.spki into a named volume, which takes the ownership of the image's directory (P4 3.3).
+		"mkdir -p /out/owned/var/lib/ctrlz/hub_public",
+		"chown -R 65532:65532 /out/owned/var",
+		"COPY --from=build --chown=65532:65532 /out/owned/var/ /var/",
 		`ENTRYPOINT ["/usr/local/bin/ctrlz"]`,
 		"USER 65532:65532",
 	} {
@@ -161,14 +198,19 @@ func TestDockerfileHasTheAdminLinkAndCABundle(t *testing.T) {
 	}
 }
 
-// The Caddyfile writes X-Forwarded-For itself for both API upstreams.
+// The Caddyfile writes X-Forwarded-For itself for every proxy to a Go service.
 func TestCaddyWritesForwardedFor(t *testing.T) {
 	cf := readDeploy(t, "caddy", "Caddyfile")
 	if strings.Contains(cf, "trusted_proxies") {
 		t.Error("trusted_proxies is set: a client-written X-Forwarded-For could pass")
 	}
-	if n := strings.Count(cf, "header_up X-Forwarded-For {remote_host}"); n != 2 {
-		t.Errorf("%d upstreams overwrite X-Forwarded-For, want 2 (panel and admin)", n)
+	// Every proxy to a Go service writes the header, whatever number of routes reaches it: the panel's /api, the panel's /p download
+	// links (P3 7.1) and the admin's /api. Counting the proxies and the writes against each other, and not a fixed number, means a
+	// route added later cannot forward a client-written value, and a route removed cannot leave the test passing on its own count.
+	proxies := len(regexp.MustCompile(`(?m)^\s*reverse_proxy (api|admin):\d+`).FindAllString(cf, -1))
+	writes := strings.Count(cf, "header_up X-Forwarded-For {remote_host}")
+	if proxies < 3 || writes != proxies {
+		t.Errorf("%d proxies to a Go service and %d that overwrite X-Forwarded-For, want the same number and at least 3 (panel api, panel download, admin)", proxies, writes)
 	}
 }
 
@@ -189,8 +231,7 @@ while true; do
     printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s' "${#body}" "$body"
   } < /tmp/f | nc -l -p 8080 > /tmp/f
 done`
-	l.docker("run", "-d", "--name", l.name+"-up", "--network", l.network, "--network-alias", "api",
-		"--entrypoint", "sh", l.image(), "-c", script)
+	l.run([]string{"-d", "--name", l.name + "-up", "--network", l.network, "--network-alias", "api", "--entrypoint", "sh"}, "-c", script)
 }
 
 // TestCaddyDropsAClientForwardedFor is the "X-Forwarded-For spoof" row of 18.5:
@@ -206,25 +247,22 @@ func TestCaddyDropsAClientForwardedFor(t *testing.T) {
 	l.ready()
 	const forged = "203.0.113.77"
 	seen := ""
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
+	testwait.UntilEvery(t, 20*time.Second, 500*time.Millisecond, "the echo upstream to answer through Caddy", func() bool {
 		req, _ := http.NewRequest("GET", "https://panel.localhost/api/v1/auth/config", nil)
 		req.Header.Set("X-Forwarded-For", forged)
 		req.Header.Add("X-Forwarded-For", "198.51.100.200, 192.0.2.1")
 		resp, err := client.Do(req)
-		if err == nil {
-			b, _ := io.ReadAll(resp.Body)
-			resp.Body.Close()
-			if resp.StatusCode == 200 {
-				seen = string(b)
-				break
-			}
+		if err != nil {
+			return false
 		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if seen == "" {
-		t.Fatal("the echo upstream never answered through Caddy")
-	}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return false
+		}
+		seen = string(b)
+		return true
+	})
 	t.Logf("the upstream saw %q", seen)
 	for _, bad := range []string{forged, "198.51.100.200", "192.0.2.1"} {
 		if strings.Contains(seen, bad) {
@@ -249,7 +287,7 @@ func TestImageSmoke(t *testing.T) {
 	if image == "" {
 		image = "ctrlz/panel:dev"
 	}
-	if err := exec.Command("docker", "image", "inspect", image).Run(); err != nil {
+	if err := deploy.Docker(context.Background(), "image", "inspect", image).Run(); err != nil {
 		t.Skipf("image %s is not built", image)
 	}
 	sh := shellPath(t)

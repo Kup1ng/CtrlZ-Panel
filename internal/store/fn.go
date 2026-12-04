@@ -41,54 +41,6 @@ func (t Tx) EndpointPairIPs() ([]EndpointPair, error) {
 	return out, sanitize(rows.Err())
 }
 
-const qIPClaimCheck = `SELECT outcome FROM ctrlz_fn.ip_claim_check($1)`
-
-// IPClaimCheck says whether a prefix is available, taken by this tenant
-// already ("own"), or unavailable without saying to whom.
-func (t Tx) IPClaimCheck(prefix netip.Prefix) (string, error) {
-	var out string
-	if err := t.tx.QueryRow(t.ctx, qIPClaimCheck, prefix).Scan(&out); err != nil {
-		return "", sanitize(err)
-	}
-	return out, nil
-}
-
-// IPClaimResult is the result of IPClaimRequest.
-type IPClaimResult struct {
-	ClaimID uuid.UUID // the nil uuid when nothing was created
-	Outcome string
-}
-
-const qIPClaimRequest = `SELECT claim_id, outcome FROM ctrlz_fn.ip_claim_request($1, $2, $3)`
-
-// IPClaimRequest creates a claim for an Endpoint of the tenant. Outcomes:
-// active, pending_proof, wide_requires_approval (a pending row is left for an
-// admin), unavailable, not_found, unsupported (IPv6), invalid_source,
-// invalid_address (a private, loopback, multicast or reserved range),
-// suspended (the tenant has a suspended claim overlapping the prefix; a
-// suspension that is still uncommitted is waited for, not missed) and
-// quota_exceeded (the tenant already holds as many claims that are not released
-// as max_ip_claims allows; nothing is written). The new claim keeps the maximum
-// first_grace_at of the tenant's overlapping claims, so releasing and requesting
-// again does not earn a second grace.
-//
-// The function writes no policy_outbox row. A route that gets active from it
-// calls MarkDirty for the endpoint_set aggregate in the same transaction: the
-// claim changes what the nodes must serve, and the compiler learns of it only
-// from that row. (A pending_proof or wide_requires_approval claim is not
-// compiled yet, and needs none.)
-func (t Tx) IPClaimRequest(endpoint uuid.UUID, prefix netip.Prefix, source string) (IPClaimResult, error) {
-	var r IPClaimResult
-	var id *uuid.UUID
-	if err := t.tx.QueryRow(t.ctx, qIPClaimRequest, endpoint, prefix, source).Scan(&id, &r.Outcome); err != nil {
-		return IPClaimResult{}, sanitize(err)
-	}
-	if id != nil {
-		r.ClaimID = *id
-	}
-	return r, nil
-}
-
 const qIPClaimRelease = `SELECT outcome FROM ctrlz_fn.ip_claim_release($1)`
 
 // IPClaimRelease releases the tenant's own claim. A suspended claim is not
@@ -106,63 +58,36 @@ func (t Tx) IPClaimRelease(claim uuid.UUID) (string, error) {
 	return out, nil
 }
 
-// Challenge is a proof challenge the tenant opened for one of its claims.
-type Challenge struct {
-	ID        uuid.UUID
-	Label     string // the DNS label to query, under the verify zone
-	ExpiresAt time.Time
+// IPLinkResult is what ip_claim_link decided for one press of a claim link.
+type IPLinkResult struct {
+	ClaimID uuid.UUID // the claim written, or the one already held; the nil uuid when nothing was written
+	Outcome string
+	// Moved* name the claim the press took the address from (any tenant), for the notices; the nil uuid when it moved none.
+	MovedClaim, MovedTenant, MovedEndpoint uuid.UUID
 }
 
-const qIPClaimOpenChallenge = `SELECT challenge_id, label, expires_at FROM ctrlz_fn.ip_claim_open_challenge($1)`
+const qIPClaimLink = `SELECT claim_id, outcome, moved_claim_id, moved_tenant_id, moved_endpoint_id FROM ctrlz_fn.ip_claim_link($1, $2, $3)`
 
-// IPClaimOpenChallenge opens a proof challenge for the tenant's claim. The
-// database makes the label and sets the expiry; the caller chooses neither.
-// ok is false for a claim that is not the tenant's, or is released or
-// suspended, or overlaps another suspended claim of the tenant, or already has
-// ten challenges that have not expired.
-func (t Tx) IPClaimOpenChallenge(claim uuid.UUID) (c Challenge, ok bool, err error) {
-	err = t.tx.QueryRow(t.ctx, qIPClaimOpenChallenge, claim).Scan(&c.ID, &c.Label, &c.ExpiresAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Challenge{}, false, nil
+// IPClaimLink is a press of the Endpoint's claim link from addr (P3 4.6 and 7.5): the function decides in SQL, with the newest
+// proof winning. Outcomes: active (a claim was written), already_active, locked is not an outcome (owner answer 72), unavailable (inside
+// another Endpoint's range), suspended, quota_exceeded, legacy_off, endpoint_disabled, invalid_address, unsupported, invalid_batch,
+// not_found. The caller holds the Endpoint's row (3.7 step 5) and marks the tenant's own endpoint_set when the outcome is active; the
+// function marks the tenant moved from. Its notices are the caller's, after commit, because notifications rank below ip_claims.
+func (t Tx) IPClaimLink(endpoint uuid.UUID, addr netip.Addr) (IPLinkResult, error) {
+	var r IPLinkResult
+	var id, mc, mt, me *uuid.UUID
+	if err := t.tx.QueryRow(t.ctx, qIPClaimLink, endpoint, addr.Unmap(), t.batch).Scan(&id, &r.Outcome, &mc, &mt, &me); err != nil {
+		return IPLinkResult{}, sanitize(err)
 	}
-	if err != nil {
-		return Challenge{}, false, sanitize(err)
+	for _, p := range []struct {
+		to   *uuid.UUID
+		from *uuid.UUID
+	}{{&r.ClaimID, id}, {&r.MovedClaim, mc}, {&r.MovedTenant, mt}, {&r.MovedEndpoint, me}} {
+		if p.from != nil {
+			*p.to = *p.from
+		}
 	}
-	return c, true, nil
-}
-
-const qIPClaimTake = `SELECT outcome FROM ctrlz_fn.ip_claim_take($1, $2, $3)`
-
-// IPClaimTake activates the tenant's claim after proof, applying the takeover
-// rule to any overlapping claim of another tenant. The proof is evidence in the
-// database, not the caller's word: a challenge the hub marked observed from an
-// address inside the claim. A TCP-class observation (tcp, dot, doh, doq) is
-// enough; a udp one also needs code, the TXT answer the node returned, because
-// a UDP source address can be spoofed. code is ignored when the evidence does
-// not need it; pass "" when there is none. The proof method is recorded from
-// the evidence alone.
-//
-// The transaction's batch id goes with the call: for every tenant whose claim
-// is displaced, and for the caller's own, the function writes the endpoint_set
-// row of that batch, so the delete for the victim and the put for the taker are
-// one config entry. The caller still marks what else it changed.
-//
-// Outcomes: active, already_active (active and proven), no_proof (no evidence,
-// or a wrong or missing code), not_found, suspended (this claim, or another
-// claim of the tenant that overlaps it), unavailable, wide_requires_approval
-// (a claim wider than /32 needs an admin's approval in every mode). A wrong
-// code is counted in the database and the fifth one consumes the challenge; the
-// call returns normally so the count is committed.
-func (t Tx) IPClaimTake(claim uuid.UUID, code string) (string, error) {
-	var arg any // NULL, not the empty string, for "no code"
-	if code != "" {
-		arg = code
-	}
-	var out string
-	if err := t.tx.QueryRow(t.ctx, qIPClaimTake, claim, arg, t.batch).Scan(&out); err != nil {
-		return "", sanitize(err)
-	}
-	return out, nil
+	return r, nil
 }
 
 // Announcement is a notice for the tenant.
@@ -325,3 +250,30 @@ func (t Tx) TicketTake(hash []byte, kind TicketKind) (Ticket, Won, error) {
 	}
 	return tk, w, nil
 }
+
+// The three helpers below are the only places the store hands an address to the database driver as a statement
+// parameter or a scan target (the network-cut lint, rule 6, lists this file and no other store file for that). The
+// driver takes `any`, which is where an address would be rendered as a string and cut by hand, so every other store
+// file passes the result of one of these, an opaque value, and never the address itself (tenant-r16-17).
+
+// addrArg binds an address as inet, and an invalid one as NULL. An IPv4-mapped IPv6 address is the same client as
+// its IPv4 form.
+func addrArg(ip netip.Addr) any {
+	if !ip.IsValid() {
+		return nil
+	}
+	return ip.Unmap()
+}
+
+// scanAddr is the scan target of a nullable inet column held in a *netip.Addr.
+func scanAddr(dst **netip.Addr) any { return dst }
+
+// scanPrefixes is the scan target of an inet[] column.
+func scanPrefixes(dst *[]netip.Prefix) any { return dst }
+
+// prefixesArg binds a list of prefixes as cidr[]. Like addrArg it is one of the few places an address-carrying value becomes the
+// driver's `any`, so the network-cut lint lists it and the other store files pass its result.
+func prefixesArg(ps []netip.Prefix) any { return ps }
+
+// scanPrefix is the scan target of a cidr column held in a netip.Prefix.
+func scanPrefix(dst *netip.Prefix) any { return dst }

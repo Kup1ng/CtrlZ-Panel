@@ -136,12 +136,17 @@ func TestTwoTenantIsolation(t *testing.T) {
 						t.Fatalf("%s can update %v but no column can be set for the test", role, cols)
 					}
 					all := h.namedAll(tbl, role, "UPDATE")
+					// A restrictive policy may leave the seeded row of A out of reach (see narrowedRows); B's row is out of reach either way.
+					reach := own
+					if n, narrowed := h.narrowedRows(tbl, role, "UPDATE", a); narrowed {
+						reach = n
+					}
 					for _, c := range []struct {
 						what string
 						guc  *string
 						want int64
 					}{
-						{"tenant A", &a, int64(pick(all, 2*own, own))},
+						{"tenant A", &a, int64(pick(all, 2*own, reach))},
 						{"a tenant with no rows", &third, int64(pick(all, 2*own, 0))},
 						{"an empty setting", str(""), int64(pick(all, 2*own, 0))},
 					} {
@@ -158,6 +163,10 @@ func TestTwoTenantIsolation(t *testing.T) {
 
 				if h.has(tbl, role, "DELETE") {
 					all := h.namedAll(tbl, role, "DELETE")
+					deletable := ownDeletable(tbl, role, own)
+					if n, narrowed := h.narrowedRows(tbl, role, "DELETE", a); narrowed && n < deletable {
+						deletable = n
+					}
 					// A tenant with no rows deletes nothing, unless a named policy
 					// reaches across tenants by design.
 					h.inTx(h.super, role, &third, func(tx pgx.Tx) {
@@ -178,7 +187,7 @@ func TestTwoTenantIsolation(t *testing.T) {
 						pe := pgErr(err)
 						switch {
 						case err == nil:
-							if want := int64(pick(all, 2*own, ownDeletable(tbl, role, own))); ct.RowsAffected() != want {
+							if want := int64(pick(all, 2*own, deletable)); ct.RowsAffected() != want {
 								t.Errorf("delete as %s with tenant A removed %d rows, want %d", role, ct.RowsAffected(), want)
 							}
 						case pe != nil && (pe.Code == "23503" || pe.Code == "23001") && !all:
@@ -234,9 +243,18 @@ func TestTwoTenantIsolation(t *testing.T) {
 					// Positive control: A's own row passes WITH CHECK. It then
 					// fails on the unique key, which proves the refusal above came
 					// from the policy and not from a missing privilege.
+					// A role that a RESTRICTIVE INSERT policy narrows further (the hub's learned secure_dns rows and
+					// endpoint_set marks, P4 0100) refuses a copy of the seeded row on purpose: its own rows are
+					// the ones TestP4HubWritesOnlyWhatTheSpecGives inserts.
+					narrowed := false
+					for _, p := range h.fx.Policies.Named {
+						if p.Restrictive && p.Table == tbl && p.Role == "ctrlz_"+role && (p.Cmd == "INSERT" || p.Cmd == "ALL") {
+							narrowed = true
+						}
+					}
 					h.inTx(h.super, role, &a, func(tx pgx.Tx) {
 						_, err := tx.Exec(h.ctx, stmt, rowA)
-						if pe := pgErr(err); pe != nil && pe.Code == "42501" {
+						if pe := pgErr(err); pe != nil && pe.Code == "42501" && !narrowed {
 							t.Errorf("insert as %s of the tenant's own row was refused: %v", role, err)
 						}
 					})
@@ -299,6 +317,11 @@ WHERE c.contype = 'f' AND c.connamespace = 'ctrlz'::regnamespace`)
 			}
 			defer tx.Rollback(h.ctx)
 			_, err = tx.Exec(h.ctx, stmt, h.B.Tenant, h.A.Tenant)
+			if err == nil {
+				// A deferred key (foreign_keys.yaml) is checked at commit; ask for the check now, so it is the
+				// key and not the end of the test that answers. Harmless for an immediate key.
+				_, err = tx.Exec(h.ctx, "SET CONSTRAINTS ALL IMMEDIATE")
+			}
 			if pe := pgErr(err); pe == nil || pe.Code != "23503" {
 				t.Errorf("pointing %s at tenant B's %s was not rejected by a foreign key: %v", f.child, f.parent, err)
 			}
@@ -357,7 +380,7 @@ VALUES ($1, $2, 'fk.example.test', 'domain', 'redirect', 'location', '00000000-0
 		t.Errorf("foreign key to locations needed a grant: %v", err)
 	}
 	// profile_services.service_slug -> catalog_service
-	if _, err := tx.Exec(h.ctx, `INSERT INTO ctrlz.profile_services (tenant_id, profile_id, service_slug, action) VALUES ($1, $2, 'tube', 'block')`, h.A.Tenant, h.A.Profile2); err != nil {
+	if _, err := tx.Exec(h.ctx, `INSERT INTO ctrlz.profile_services (tenant_id, profile_id, service_slug, action) VALUES ($1, $2, 'youtube', 'block')`, h.A.Tenant, h.A.Profile2); err != nil {
 		t.Errorf("foreign key to catalog_service needed a grant: %v", err)
 	}
 	// endpoints.type -> endpoint_types
@@ -430,7 +453,7 @@ func TestFunctionIsolation(t *testing.T) {
 			}
 			role := fn.Execute[0]
 			h.runFunctionCase(t, fn.Name, fix, role, fn.Isolation == "tenant", repl, B, B, fix.own, false, false)
-			if fn.Isolation == "tenant" {
+			if fn.Isolation == "tenant" && !fix.settingOptional {
 				// Every tenant function, once with no setting at all.
 				h.runNoSettingCase(t, fn.Name, fix, role, repl, B)
 			}

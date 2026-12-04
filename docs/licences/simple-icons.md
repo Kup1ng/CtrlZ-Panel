@@ -1,8 +1,12 @@
 # Simple Icons (T-471)
 
-**Outcome: unknown.** This does not block P1, which ships an empty `packages/icons/logos/manifest.json`. It blocks adding any logo from this set until each logo has been checked (spec 7.5), and the trademark question below has an answer from the owner.
+**Outcome: allowed, for icons whose own entry names CC0-1.0, MIT, Apache-2.0 or BSD (P6 L1, 2026-12-03). Every other icon is refused, and its service shows the first letter.** This is the default of p6-catalog 21 question 4 ("only icons with an explicit free licence"). The alternative, a logo for every brand that has one, is the owner's judgement on trademarks and stays unknown; nothing here uses it.
 
-Written by WP2 (Icons) on 2026-11-07. Read from `npm pack simple-icons` (version 16.36.0) unpacked in a scratch folder. It is not a dependency of the project.
+`simple-icons` 16.38.1 is a pinned devDependency of `packages/icons` (CC0-1.0 for the collection). `node packages/icons/scripts/logos.mjs` applies the procedure below to `data/simple-icons.json` and writes `packages/icons/logos/*.svg`, `logos/manifest.json` and `src/logoTable.generated.ts`; `--check` runs in `pnpm --filter @ctrlz/icons build:check`. At 16.38.1, 95 of the 3,472 icons pass (12 CC0-1.0, 29 MIT, 49 Apache-2.0, 5 BSD-3-Clause); the 3,247 icons with no entry are not taken. A file keeps the `<svg>` and the one `<path>` and drops the `<title>`. What a person still has to read once is the trademark guidelines of each brand (the manifest keeps the guidelines address, or the source page of the drawing, as text), and the MIT and Apache-2.0 notices: the package gives the licence type and the source of each drawing, not the holder's name, so the manifest line is the notice (p6-catalog 17.8, exit).
+
+*Earlier outcome, kept for the record:* **unknown.** P1 shipped an empty manifest, because no logo had been checked.
+
+Written by WP2 (Icons) on 2026-11-07. Read from `npm pack simple-icons` (version 16.36.0) unpacked in a scratch folder. It is now a devDependency (see the outcome above); the counts below are of 16.36.0.
 
 ## What was read
 

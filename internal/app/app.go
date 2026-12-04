@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/migrate"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -63,7 +64,18 @@ func Run(ctx context.Context, role Role, opts Options) error {
 	// worker takes its keys in startWorker.
 
 	var st, compiler *store.Store
-	if cfg.DBHost != "" {
+	var hubPools *hub.Pools
+	if role == RoleHub && cfg.Hub.Enabled() {
+		// The node port: eight pools of fixed sizes (p4-nodes 5.7) instead of one. The health mux reads the
+		// control pool, so readiness still means a database connection that a node check could also use.
+		hubPools, err = hub.OpenPools(ctx, cfg.storeConfig(store.RoleHub, cfg.DBPassword))
+		if err != nil {
+			return fmt.Errorf("database: %w", err)
+		}
+		defer hubPools.Close()
+		st = hubPools.Control
+		log.Info("database connected", logattr.Enum("db_role", role.dbRole()))
+	} else if cfg.DBHost != "" {
 		lazy := false
 		st, err = store.Open(ctx, cfg.storeConfig(store.Role(role.dbRole()), cfg.DBPassword))
 		if err != nil && errors.Is(err, store.ErrConnection) && role != RoleWorker {
@@ -101,16 +113,25 @@ func Run(ctx context.Context, role Role, opts Options) error {
 		log.Warn("no database configured; running as a stub")
 	}
 	if role == RoleWorker && st != nil {
-		stop, err := startWorker(ctx, cfg, rt, st, log)
+		stop, err := startWorker(ctx, cfg, resolvConfPath, rt, st, compiler, log)
 		if err != nil {
 			return fmt.Errorf("worker: %w", err)
 		}
 		defer stop(cfg.ShutdownTimeout)
 	}
 
+	var hubErr <-chan error
+	if hubPools != nil {
+		if hubErr, err = startHub(ctx, cfg, hubPools, log); err != nil {
+			return err
+		}
+	}
+
 	// The api and admin roles serve their routes through the request pipeline of
 	// spec 2.3; every other role serves the health mux alone.
-	handler, closeHTTP, err := serviceHandler(cfg, rt, st, log, healthMux(role, st))
+	// draining closes when Shutdown starts, which is what lets an open Real-Time stream end at once and not hold the shutdown.
+	draining := make(chan struct{})
+	handler, closeHTTP, err := serviceHandler(cfg, rt, st, log, draining, healthMux(role, st))
 	if err != nil {
 		return fmt.Errorf("http: %w", err)
 	}
@@ -144,12 +165,27 @@ func Run(ctx context.Context, role Role, opts Options) error {
 			return fmt.Errorf("serve: %w", err)
 		}
 		return nil
+	case err := <-hubErr:
+		// The node port ended on its own: a hub that serves health and no nodes is a hub Compose must restart.
+		if err == nil {
+			err = errors.New("hub: the node port stopped")
+		}
+		return err
 	case <-ctx.Done():
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
 	defer cancel()
+	// Closed on the one path that calls Shutdown, here, and not through srv.RegisterOnShutdown: net/http runs that hook in a goroutine of its
+	// own, which a panic would end the process from, and the lint of rule goroutine-recover refuses it.
+	close(draining)
 	if err := srv.Shutdown(sctx); err != nil {
 		return fmt.Errorf("shutdown: %w", err)
+	}
+	if hubErr != nil {
+		select {
+		case <-hubErr:
+		case <-sctx.Done():
+		}
 	}
 	log.Info("stopped")
 	return nil
@@ -173,7 +209,7 @@ func recoverer(log *slog.Logger, next http.Handler) http.Handler {
 func runMigrate(ctx context.Context, cfg Config, log *slog.Logger) error {
 	db, err := migrate.Open(migrate.Config{
 		Host: cfg.DBHost, Port: cfg.DBPort, Database: cfg.DBName,
-		User: string(cfg.Role.dbRole()), Password: cfg.DBPassword.Reveal(), SSLMode: cfg.DBSSLMode,
+		User: string(cfg.Role.dbRole()), Password: cfg.DBPassword.Reveal(), SSLMode: cfg.DBSSLMode, AckTenants: cfg.D82AckTenants,
 	})
 	if err != nil {
 		return err

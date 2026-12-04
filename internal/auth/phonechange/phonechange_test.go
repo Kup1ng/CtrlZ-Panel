@@ -263,7 +263,7 @@ func TestNewNumberTakenByTheTimeOfConfirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Someone registers that number between the request and the confirm.
-	r.env.Exec(t, `INSERT INTO ctrlz.tenants (id) VALUES ('00000000-0000-7000-8000-0000000000aa')`)
+	r.env.Exec(t, `INSERT INTO ctrlz.tenants (id, plan_id) SELECT '00000000-0000-7000-8000-0000000000aa', p.id FROM ctrlz.plans p WHERE p.is_default`)
 	r.env.Exec(t, `INSERT INTO ctrlz.users (tenant_id, id, phone_e164) VALUES ('00000000-0000-7000-8000-0000000000aa', '00000000-0000-7000-8000-0000000000ab', $1)`, free)
 	_, err = r.confirm(st.RequestID, code, code)
 	if !errors.Is(err, phonechange.ErrPhoneUnavailable) {
@@ -366,7 +366,7 @@ func TestStartRefusalsSpendNothingOnTheOldNumber(t *testing.T) {
 		t.Error("a code was issued to the old number although the new one was refused")
 	}
 	// No gateway: 503 before anything is spent.
-	r.env.Exec(t, `UPDATE ctrlz.sms_gateways SET breaker_open_until = now() + interval '1 minute'`)
+	r.env.Exec(t, `UPDATE ctrlz.sms_gateways SET role = 'disabled'`) // no routed gateway: configuration alone says SMS is down since round 18 (sms-r18-2); an open breaker no longer does
 	if _, err := r.start("+989127770002"); !errors.Is(err, otp.ErrSMSUnavailable) {
 		t.Errorf("no gateway: %v", err)
 	}

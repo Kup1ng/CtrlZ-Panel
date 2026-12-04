@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/cachex"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -37,6 +38,7 @@ const (
 	CodeRegistrationClosed   = "registration_closed"
 	CodeSetupRequired        = "setup_required"
 	CodeTOTPFreshRequired    = "totp_fresh_required"
+	CodeStepUpRequired       = "step_up_required" // p1-auth 3.5a: the single-use proof of an ask-every-time route is missing, spent, expired or for another request
 	CodeNotFound             = "not_found"
 	CodeInviteInvalid        = "invite_invalid"
 	CodePasskeyUnavailable   = "passkey_unavailable"
@@ -59,6 +61,84 @@ const (
 	CodeServiceUnavailable   = "service_unavailable"
 	CodeServerBusy           = "server_busy"
 	CodeSMSUnavailable       = "sms_unavailable"
+	CodeProfileLocked        = "profile_locked"
+	CodeProfileInUse         = "profile_in_use"
+	CodeKeyReused            = "idempotency_key_reused"
+	CodeJobRunning           = "job_running"
+	CodeEndpointHeld         = "endpoint_held"
+	CodeDestinationsLost     = "destinations_lost"
+	CodeTokenNotAllowed      = "token_not_allowed"
+	CodeTokenInvalid         = "token_invalid"
+	CodeTokenIPNotAllowed    = "token_ip_not_allowed"
+	CodeTokenReadOnly        = "token_read_only"
+	CodeIPUnavailable        = "ip_unavailable"
+	CodeIPSuspended          = "ip_suspended"
+	CodeNeedsAdminApproval   = "needs_admin_approval"
+	CodeSetupUnavailable     = "setup_unavailable"
+	CodeLegacyDNSOff         = "legacy_dns_off"
+	CodeEndpointDisabled     = "endpoint_disabled"
+
+	// P5 (p5-analytics 7.1, 7.4): a decrease of retention that was not confirmed (422), and an account that an admin holds, which a
+	// user does not end by leaving (409).
+	CodeConfirmRequired = "confirm_required"
+	CodeAccountHeld     = "account_held"
+
+	// P4 nodes (p4-nodes 9.4). CodeNodeKeyReused is `key_reused`; CodeKeyReused above is the idempotency key's.
+	CodeFingerprintMismatch = "fingerprint_mismatch"
+	CodeEnrollmentState     = "enrollment_state"
+	CodeNodeKeyReused       = "key_reused"
+	CodeNodeLimitReached    = "node_limit_reached"
+	CodeAddressRefused      = "address_refused"
+	// CodeAddressReused is an advertised address that has had another role (SC 5.2b, No role change); CodeNodeOutdated is an enrolment record whose
+	// node_version is below the first D82 release (SC 5.2b, Mixed versions).
+	CodeAddressReused = "address_reused"
+	CodeNodeOutdated  = "node_outdated"
+	CodeTableInvalid  = "table_invalid"
+	// The state and pair codes of the node routes (p4-nodes 9.4).
+	CodeNodeState        = "node_state"
+	CodeNodePaired       = "node_paired"
+	CodeNodeInTable      = "node_in_table"
+	CodeSecondPeer       = "second_peer"
+	CodeGlobalPairNeeded = "global_pair_required"
+	CodePairInUse        = "pair_in_use"
+	CodeUpstreamLoop     = "upstream_loop"
+
+	// The settings and certificate codes (p4-nodes 9.4).
+	CodeQPSOutOfRange    = "qps_out_of_range"
+	CodeNodesOutdated    = "nodes_outdated"
+	CodeDomainInvalid    = "domain_invalid"
+	CodeTransitionActive = "transition_active"
+	CodeCertInvalid      = "cert_invalid"
+	CodeCertKeyMismatch  = "cert_key_mismatch"
+	CodeCertNotPublic    = "cert_not_public"
+	CodeCertExpiring     = "cert_expiring"
+
+	// The Xray config and location codes of the admin routes (p4b-proxy 13.1).
+	CodeXrayTooLarge    = "xray_too_large"
+	CodeXrayRejected    = "xray_rejected"
+	CodeXrayUnknownKeys = "xray_unknown_keys"
+	CodeXrayLeftOut     = "xray_left_out"
+	CodeXrayConfigLimit = "xray_config_limit"
+	CodeTagTaken        = "tag_taken"
+	CodeLocationInvalid = "location_invalid"
+	// The resolver document (p4b-proxy 8.1, 8.3).
+	CodeResolverInvalid        = "resolver_invalid"
+	CodeViaLocationUnavailable = "via_location_unavailable"
+	CodeViaLocationKind        = "via_location_kind"
+	// The block page routes (p4b-proxy 13.2).
+	CodeAssetInvalid = "asset_invalid"
+	CodeAssetLimit   = "asset_limit"
+	CodeNotReady     = "not_ready"
+	CodeUnblockState = "unblock_state"
+	// The analytics routes (p5-analytics 6.2, 6.3, 8.2, 8.3).
+	CodeAnalyticsUnavailable  = "analytics_unavailable"
+	CodeAnalyticsTooHeavy     = "analytics_too_heavy"
+	CodeRangeOutsideRetention = "range_outside_retention"
+	CodeRealtimeLimit         = "realtime_limit"
+	// The filter mode preview (P5 9.1): no Endpoint of the profile logs at the Full level, so there is nothing to judge.
+	CodePreviewUnavailable = "preview_unavailable"
+	// P5 Domain Test (p5-analytics 8.2, 10.2): the tenant already has two tests running.
+	CodeTestRunning = "test_running"
 )
 
 // FieldError names one invalid field. The code is a stable machine value, never
@@ -102,7 +182,16 @@ func SessionExpired() *Error { return New(http.StatusUnauthorized, CodeSessionEx
 func BadRequest() *Error     { return New(http.StatusBadRequest, CodeBadRequest) }
 func NotFound() *Error       { return New(http.StatusNotFound, CodeNotFound) }
 func Internal() *Error       { return New(http.StatusInternalServerError, CodeInternal) }
-func Unavailable() *Error    { return New(http.StatusServiceUnavailable, CodeServiceUnavailable) }
+
+// The refusals of the API token path (P3 6.3). A token that is not a live one of ours is 401, like a session cookie that is not;
+// the three 403 refusals say what the token may not do and are given only to a holder of a live value.
+func TokenInvalid() *Error    { return New(http.StatusUnauthorized, CodeTokenInvalid) }
+func TokenNotAllowed() *Error { return New(http.StatusForbidden, CodeTokenNotAllowed) }
+func TokenIPNotAllowed() *Error {
+	return New(http.StatusForbidden, CodeTokenIPNotAllowed)
+}
+func TokenReadOnly() *Error { return New(http.StatusForbidden, CodeTokenReadOnly) }
+func Unavailable() *Error   { return New(http.StatusServiceUnavailable, CodeServiceUnavailable) }
 func RateLimited(d time.Duration) *Error {
 	return New(http.StatusTooManyRequests, CodeRateLimited).WithRetry(d)
 }
@@ -157,6 +246,10 @@ func FromError(err error) *Error {
 	case errors.Is(err, store.ErrConflict):
 		return New(http.StatusConflict, CodeConflict)
 	case errors.Is(err, store.ErrConnection), errors.Is(err, store.ErrRetry),
+		// A cache that cannot vouch for its value any more, or whose load panicked, is a dependency that
+		// is down: 503 like the store fault it stands in for, not 500 (round 16, tenant-r16-5). Every error
+		// the cache package exports for a failed read is listed in internal/httpx TestEveryCacheFailureIsUnavailable.
+		errors.Is(err, cachex.ErrStale), errors.Is(err, cachex.ErrLoadPanicked), errors.Is(err, cachex.ErrReset),
 		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return Unavailable()
 	}

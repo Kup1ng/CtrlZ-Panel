@@ -8,14 +8,47 @@
 
 -- Nothing is reachable by default. Services connect by explicit grant, and
 -- nobody can create temporary tables or objects in public.
+--
+-- It converges from any state (db-r16-24: ctrlz migrate asks it on every start and names this file as
+-- the repair): every grantee that holds anything on the database, PUBLIC or a role, loses it, and then
+-- the login roles get CONNECT back. A static REVOKE ... FROM PUBLIC would leave an explicit grant to a
+-- role (CREATE or TEMPORARY for ctrlz_tenant) in place, and the repair would not repair.
 REVOKE ALL ON DATABASE :"db_name" FROM PUBLIC;
-GRANT CONNECT ON DATABASE :"db_name" TO ctrlz_migrator, ctrlz_tenant, ctrlz_hub, ctrlz_compiler, ctrlz_worker, ctrlz_admin, ctrlz_keytool;
+DO $acl$
+DECLARE
+  g record;
+BEGIN
+  FOR g IN
+    SELECT DISTINCT pg_catalog.pg_get_userbyid(x.grantee) AS name
+    FROM pg_catalog.pg_database d
+    CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(d.datacl, pg_catalog.acldefault('d', d.datdba))) x
+    WHERE d.datname = pg_catalog.current_database() AND x.grantee <> d.datdba AND x.grantee <> 0
+  LOOP
+    EXECUTE pg_catalog.format('REVOKE ALL ON DATABASE %I FROM %I', pg_catalog.current_database(), g.name);
+  END LOOP;
+END
+$acl$;
+GRANT CONNECT ON DATABASE :"db_name" TO ctrlz_migrator, ctrlz_tenant, ctrlz_hub, ctrlz_compiler, ctrlz_worker, ctrlz_admin, ctrlz_keytool, ctrlz_domain_apply;
 
 -- public stays empty with every privilege gone, including the implicit
 -- ownership rights of pg_database_owner, which would otherwise let the
--- migrator create objects there.
+-- migrator create objects there. The same loop as above: whoever holds anything on it loses it.
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 REVOKE ALL ON SCHEMA public FROM pg_database_owner;
+DO $acl$
+DECLARE
+  g record;
+BEGIN
+  FOR g IN
+    SELECT DISTINCT pg_catalog.pg_get_userbyid(x.grantee) AS name
+    FROM pg_catalog.pg_namespace n
+    CROSS JOIN LATERAL pg_catalog.aclexplode(COALESCE(n.nspacl, pg_catalog.acldefault('n', n.nspowner))) x
+    WHERE n.nspname = 'public' AND x.grantee <> 0
+  LOOP
+    EXECUTE pg_catalog.format('REVOKE ALL ON SCHEMA public FROM %I', g.name);
+  END LOOP;
+END
+$acl$;
 
 -- What Postgres lets every role do in pg_catalog without a grant on anything of ours (P1 auth review
 -- round 14, db-r14-3 and db-r14-4). The tables and functions of ctrlz are closed by grants, and this
@@ -45,9 +78,26 @@ REVOKE ALL ON SCHEMA public FROM pg_database_owner;
 --    kind of position. Check 31 asks the question the other way round (EVERYTHING PUBLIC may use in
 --    pg_catalog is on a reviewed list), so a function no pattern here names is still judged.
 --
--- Not closed, and it cannot be: the transaction id counter (an INSERT or UPDATE with a RETURNING of
--- xmin on any table the role may write) and timing. What the decoy protects is bounded by the
--- per-address caps and by equal work, not by hiding the clock of the server.
+--  * binary upgrade helpers (db-r16-1): a minor release adds one under the same name pattern, and a pattern
+--    closes it without a line being written.
+--  * large objects (db-r16-15): lo_create and its relatives need no grant and store any amount of data
+--    outside every table of ours.
+--  * transaction status and snapshots (db-r16-16): which transactions are running, and whether a given one
+--    committed, with no privilege on what it wrote.
+--  * pg_logical_emit_message (a WAL record of any size) and pg_notify (db-r16-17: nothing notifies, so the
+--    function is closed and any spelling of a call fails at once).
+--
+--  * functions that run a string as SQL, or read a relation named by their argument (T-535, P6 9.8):
+--    query_to_xml, cursor_to_xml, table_to_xml, schema_to_xml, database_to_xml and their schema forms,
+--    ts_stat (both), currtid2 (it opens the relation its text argument names, checks table privileges
+--    only, and its tid error gives the exact block count of any table, as pg_relation_size did) and
+--    ts_rewrite(tsquery, text). They turn text the application builds into a
+--    statement that no review of the source sees. ts_rewrite is matched by its identity arguments, so
+--    the three-argument form, which runs nothing, stays open.
+--
+-- Not closed, and it cannot be: a role's OWN transaction id (an INSERT or UPDATE with a RETURNING of xmin
+-- on any table the role may write, pg_current_xact_id) and timing. What the decoy protects is bounded by
+-- the per-address caps and by equal work, not by hiding the clock of the server.
 --
 -- The loops read pg_proc and pg_class, so a function or view a later Postgres adds under these names is
 -- covered the next time this file runs. The patterns use LIKE with the underscore escaped.
@@ -59,13 +109,23 @@ BEGIN
     SELECT 'FUNCTION' AS kind, p.oid::regprocedure::text AS name
     FROM pg_catalog.pg_proc p
     WHERE p.pronamespace = 'pg_catalog'::regnamespace
-      AND (p.proname LIKE ANY (ARRAY['pg\_advisory\_%', 'pg\_try\_advisory\_%', 'pg\_stat\_%', 'pg\_statio\_%'])
+      AND (p.proname LIKE ANY (ARRAY['pg\_advisory\_%', 'pg\_try\_advisory\_%', 'pg\_stat\_%', 'pg\_statio\_%',
+                                     'binary\_upgrade\_%', 'lo\_%',
+                                     'query\_to\_xml%', 'cursor\_to\_xml%', 'table\_to\_xml%', 'schema\_to\_xml%', 'database\_to\_xml%'])
            OR p.proname = ANY (ARRAY['pg_lock_status', 'pg_prepared_xact',
                                      'pg_relation_size', 'pg_total_relation_size', 'pg_table_size', 'pg_indexes_size',
                                      'pg_database_size', 'pg_tablespace_size',
                                      'pg_current_wal_lsn', 'pg_current_wal_insert_lsn', 'pg_current_wal_flush_lsn',
                                      'pg_blocking_pids', 'pg_safe_snapshot_blocking_pids', 'pg_isolation_test_session_is_blocked',
-                                     'pg_get_wal_summarizer_state', 'pg_available_wal_summaries'])
+                                     'pg_get_wal_summarizer_state', 'pg_available_wal_summaries',
+                                     'loread', 'lowrite',
+                                     'pg_current_snapshot', 'txid_current_snapshot', 'pg_xact_status', 'txid_status',
+                                     'pg_get_multixact_members', 'pg_xact_commit_timestamp',
+                                     'pg_xact_commit_timestamp_origin', 'pg_last_committed_xact',
+                                     'pg_logical_emit_message', 'pg_notify',
+                                     'ts_stat', 'currtid2'])
+           -- Only the two-argument form runs its second argument as SQL; the three-argument one stays open.
+           OR (p.proname = 'ts_rewrite' AND pg_catalog.pg_get_function_identity_arguments(p.oid) = 'tsquery, text')
            OR p.proname LIKE ANY (ARRAY['pg\_control\_%', 'pg\_last\_wal\_%']))
     UNION ALL
     SELECT 'TABLE', c.oid::regclass::text

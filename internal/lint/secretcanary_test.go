@@ -236,8 +236,8 @@ func TestComposeSmokeStartsEveryServiceAndHandsTheCanaryItsConsumers(t *testing.
 	}
 	s := string(b)
 	for _, want := range []string{
-		"dc up -d >/dev/null",                             // every service, not a list that leaves the stores out
-		"for s in api admin worker hub valkey clickhouse", // each of them is waited for
+		"dc up -d >/dev/null", // every service, not a list that leaves the stores out
+		"for s in api admin worker hub valkey-api valkey-admin clickhouse", // each of them is waited for
 		"export CTRLZ_CANARY_CONSUMERS=",
 		"ctrlz-admin unlock --user smoke-admin",
 		`grep -q '^warning: ' "$work/unlock.stderr"`,
@@ -306,7 +306,7 @@ func TestMaintainPasswordCanary(t *testing.T) {
 	if m == nil {
 		t.Fatal("scripts/compose-smoke.sh does not read the maintenance password out of /tmp/users.acl")
 	}
-	for _, want := range []string{"export CTRLZ_CANARY_RUNTIME_DIR=", `valkey_password_maint valkey "`} {
+	for _, want := range []string{"export CTRLZ_CANARY_RUNTIME_DIR=", "valkey_password_maint_$zone valkey-$zone "} {
 		if !strings.Contains(smoke, strings.TrimSuffix(want, `"`)) {
 			t.Errorf("scripts/compose-smoke.sh lacks %q", want)
 		}

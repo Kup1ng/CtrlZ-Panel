@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,7 +67,9 @@ func TestAFullNotifyQueueDoesNotStopACommit(t *testing.T) {
 	defer sender.Close(context.Background())
 	full := false
 	for i := 0; i < 5000 && !full; i++ {
-		_, err := sender.Exec(ctx, `SELECT pg_catalog.pg_notify('ctrlz_zz_flood', pg_catalog.repeat('a', 7900))`)
+		// The NOTIFY statement has no privilege to revoke, so a compromised role can still send; the
+		// function pg_notify is closed to every login role (db-r16-17), which is checked below.
+		_, err := sender.Exec(ctx, "NOTIFY ctrlz_zz_flood, '"+strings.Repeat("a", 7900)+"'")
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "54000" {
 			full = true
@@ -83,8 +86,28 @@ func TestAFullNotifyQueueDoesNotStopACommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer probe.Close(context.Background())
-	if _, err := probe.Exec(ctx, `SELECT pg_catalog.pg_notify('ctrlz_sms', '')`); err == nil {
+	if _, err := probe.Exec(ctx, "BEGIN"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := probe.Exec(ctx, "NOTIFY ctrlz_sms"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := probe.Exec(ctx, "COMMIT"); err == nil {
 		t.Fatal("a notification was accepted by a full queue: the test proves nothing")
+	}
+	// The function spelling is refused outright for every login role, so a definer function that calls it in
+	// any spelling fails the first time it runs (db-r16-17).
+	for _, role := range []string{"ctrlz_tenant", "ctrlz_hub", "ctrlz_compiler", "ctrlz_worker", "ctrlz_admin", "ctrlz_keytool"} {
+		cn, err := db.Conn(ctx, role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = cn.Exec(ctx, `SELECT pg_catalog.pg_notify('ctrlz_sms', '')`)
+		cn.Close(context.Background())
+		var pe *pgconn.PgError
+		if !errors.As(err, &pe) || pe.Code != "42501" {
+			t.Errorf("pg_notify() for %s: %v, want 42501", role, err)
+		}
 	}
 
 	tenant := db.Store(ctx, t, store.RoleTenant)

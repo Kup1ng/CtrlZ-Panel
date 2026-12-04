@@ -524,6 +524,14 @@ func TestKeyStatusAndRekey(t *testing.T) {
 	if code := r.run("keys", "status", "sms_cred"); code != 0 || !strings.Contains(r.out.String(), "key 2: 1") {
 		t.Fatalf("status after: %d %q", code, r.out.String())
 	}
+	// doh_token seals the token of every Endpoint since P3: the status says so and does not call the domain reserved, and a lost key is
+	// answered with the way out (p3-D6-r2-9).
+	if code := r.run("keys", "status", "doh_token"); code != 0 || strings.Contains(r.out.String(), "reserved") || !strings.Contains(r.out.String(), "endpoints.doh_token_ct") || !strings.Contains(r.out.String(), "keep every older key line") {
+		t.Fatalf("status doh_token: %d %q", code, r.out.String())
+	}
+	if code := r.run("keys", "declare-lost", "doh_token", "--key-number", "1", "--yes"); code != 1 || !strings.Contains(r.errb.String(), "rotating each Endpoint") {
+		t.Fatalf("declare-lost doh_token: %d %q", code, r.errb.String())
+	}
 	// Both values now open with key 2 alone.
 	two, err := keyring.FromRoot(root, map[string][]uint16{keyring.DomainAdminTOTP: {2}, keyring.DomainSMSCred: {2}})
 	if err != nil {
@@ -576,6 +584,14 @@ func TestKeyStatusAndRekey(t *testing.T) {
 			t.Fatalf("user seed after rekey: %v", err)
 		}
 	}
+	// The re-seal of every tenant's second factor has its rows in the admin chain (admin-r18-6): one per
+	// tenant, in the transaction of the rewrite, with counts only, and the chain verifies.
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'key.rekeyed' AND target = 'domain:user_totp' AND params->>'key_number' = '2' AND params->>'rewritten' = '1' AND params->>'failed' = '0' AND admin_id IS NULL`); n != 2 {
+		t.Fatalf("%d key.rekeyed rows for the tenants, want 2", n)
+	}
+	if code := r.run("audit", "verify"); code != 0 {
+		t.Fatalf("the chain does not verify after the key tool wrote rows: %d %q", code, r.errb.String())
+	}
 	// The other tool refuses other domains.
 	if code := admincli.RunRekey(r.env.Ctx, []string{"admin_totp"}, env); code != 2 {
 		t.Fatalf("rekey tool with admin_totp: %d", code)
@@ -623,8 +639,15 @@ func TestKeyStatusAndRekey(t *testing.T) {
 		t.Fatalf("declare-lost admin_totp on the worker tool: %d", code)
 	}
 	r.errb.Reset()
-	if code := admincli.RunDeclareLost(r.env.Ctx, []string{"user_totp", "--key-number", "1", "--yes"}, env); code != 0 || !strings.Contains(r.out.String(), "0 users") || !strings.Contains(r.out.String(), "2 seeds that name key 1 open") {
-		t.Fatalf("a key that is in the ring cleared seeds that open: %d %q %q", code, r.out.String(), r.errb.String())
+	// Every seed that names key 1 opens with the ring: nothing is lost, and the tool refuses before it
+	// writes anything (admin-r18-7), instead of finishing with "0 users" and a record of a loss that did
+	// not happen.
+	before := r.count(`SELECT count(*) FROM ctrlz.audit_log`)
+	if code := admincli.RunDeclareLost(r.env.Ctx, []string{"user_totp", "--key-number", "1", "--yes"}, env); code != 1 || !strings.Contains(r.errb.String(), "not lost") {
+		t.Fatalf("a key that is in the ring and opens every seed was declared lost: %d %q %q", code, r.out.String(), r.errb.String())
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.audit_log`) != before {
+		t.Fatal("the refused declaration wrote an audit row")
 	}
 	if r.count(`SELECT count(*) FROM ctrlz.users WHERE totp_enabled_at IS NOT NULL AND totp_secret_ct IS NOT NULL`) != 2 {
 		t.Fatal("the run cleared a second factor that opens")
@@ -645,6 +668,14 @@ func TestKeyStatusAndRekey(t *testing.T) {
 	}
 	if r.count(`SELECT count(*) FROM ctrlz.tenant_audit_log WHERE action = 'totp.declared_lost' AND params->>'key_number' = '1'`) != 2 {
 		t.Fatal("no tenant audit row for the declaration")
+	}
+	// The tool also wrote its rows in the admin chain, one in each tenant's transaction (admin-r18-7): the
+	// one of the console command above and two of the tool, and the chain still verifies with the Go verifier.
+	if n := r.count(`SELECT count(*) FROM ctrlz.audit_log WHERE action = 'key.declared_lost' AND target = 'domain:user_totp' AND params->>'key_number' = '1'`); n != 3 {
+		t.Fatalf("%d key.declared_lost rows, want 3", n)
+	}
+	if code := r.run("audit", "verify"); code != 0 {
+		t.Fatalf("the chain does not verify after the key tool wrote rows: %d %q", code, r.errb.String())
 	}
 }
 
@@ -682,7 +713,7 @@ func TestDeriveKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ct, err := ring.Seal(keyring.DomainUserTOTP, []byte("ctx"), []byte("plain"))
+	ct, err := ring.Seal(keyring.DomainUserTOTP, keyring.RowContext([]uuid.UUID{uuid.MustParse("0b6c1d1e-6c1f-4a52-9d6c-3f3c0f4f9a11")}, "ctx"), []byte("plain"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -698,7 +729,7 @@ func TestDeriveKeys(t *testing.T) {
 	}
 	// The root and the files agree with keyring.FromRoot.
 	want, _ := keyring.FromRoot(secret.NewBytes(root), map[string][]uint16{keyring.DomainUserTOTP: {1}})
-	if _, err := want.Open(keyring.DomainUserTOTP, []byte("ctx"), ct); err != nil {
+	if _, err := want.Open(keyring.DomainUserTOTP, keyring.RowContext([]uuid.UUID{uuid.MustParse("0b6c1d1e-6c1f-4a52-9d6c-3f3c0f4f9a11")}, "ctx"), ct); err != nil {
 		t.Fatalf("a file written by derive does not match the derivation: %v", err)
 	}
 	// Rotate.
@@ -713,7 +744,7 @@ func TestDeriveKeys(t *testing.T) {
 	if n := ring.Numbers(keyring.DomainUserTOTP); len(n) != 2 || n[0] != 1 || n[1] != 2 {
 		t.Fatalf("numbers = %v", n)
 	}
-	if _, err := ring.Open(keyring.DomainUserTOTP, []byte("ctx"), ct); err != nil {
+	if _, err := ring.Open(keyring.DomainUserTOTP, keyring.RowContext([]uuid.UUID{uuid.MustParse("0b6c1d1e-6c1f-4a52-9d6c-3f3c0f4f9a11")}, "ctx"), ct); err != nil {
 		t.Fatalf("a value sealed under key 1 no longer opens: %v", err)
 	}
 	// A root that is not the one the files came from (a wrong backup, or one made
@@ -982,6 +1013,19 @@ func TestDeclareLostLeavesEveryTenantWhole(t *testing.T) {
 	}
 	if n := r.count(`SELECT count(*) FROM ctrlz.notifications WHERE kind = 'totp_lost'`); n != 2 {
 		t.Errorf("%d notices after the repeat, want 2 (one per tenant, none twice)", n)
+	}
+	// A run after a complete one finds no seed that names the key (admin-r18-22, documented under admin-r18-21):
+	// it says so, exits 0 and records nothing, which is not the exit 1 of "not lost" that a key whose seeds all
+	// open gets.
+	r.out.Reset()
+	if code := admincli.RunDeclareLost(r.env.Ctx, []string{"user_totp", "--key-number", "1", "--yes"}, env); code != 0 || !strings.Contains(r.out.String(), "no stored seed names key 1") {
+		t.Fatalf("a run after a complete one: %d %q %q", code, r.out.String(), r.errb.String())
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.notifications WHERE kind = 'totp_lost'`); n != 2 {
+		t.Errorf("%d notices after a run with nothing to clear, want 2", n)
+	}
+	if n := r.count(`SELECT count(*) FROM ctrlz.tenant_audit_log WHERE action = 'totp.declared_lost'`); n != 2 {
+		t.Errorf("%d audit rows after a run with nothing to clear, want 2", n)
 	}
 }
 

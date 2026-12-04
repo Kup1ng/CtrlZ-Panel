@@ -182,3 +182,65 @@ func TestCompleteDemandsACrossCall(t *testing.T) {
 		t.Fatalf("a complete set was refused: %v", p)
 	}
 }
+
+// TestCompleteDemandsACrossCallForEveryPlaceAnIDIsTaken is tenant-r16-13: an operation that takes a row id
+// in two places (a path id and a body field, say) is not complete with one Cross call, because a handler
+// that drops the tenant predicate for the place the call did not use passes it. Each place after the first
+// needs its CrossAt call, and a CrossAt for a place the document does not have is stale.
+func TestCompleteDemandsACrossCallForEveryPlaceAnIDIsTaken(t *testing.T) {
+	ops := []Op{{ID: "a", Method: http.MethodPost, Takes: "two places", Locations: []string{"body:credential", "path:id"}}}
+	fx := good(&world{})
+	fx.Cross, fx.CrossStatus = func() Result { return Result{Status: 404} }, 404
+	if p := strings.Join(Complete(ops, map[string]Fixture{"a": fx}), "\n"); !strings.Contains(p, "no Cross call for path:id") {
+		t.Fatalf("Complete said %q for a second place with no call", p)
+	}
+	fx.CrossAt = map[string]func() Result{"path:id": func() Result { return Result{Status: 404} }}
+	if p := Complete(ops, map[string]Fixture{"a": fx}); len(p) != 0 {
+		t.Fatalf("a complete set was refused: %v", p)
+	}
+	fx.CrossAt["body:other"] = func() Result { return Result{Status: 404} }
+	if p := strings.Join(Complete(ops, map[string]Fixture{"a": fx}), "\n"); !strings.Contains(p, "CrossAt names body:other") {
+		t.Fatalf("Complete said %q for a stale CrossAt", p)
+	}
+}
+
+// A CrossAt call is judged like Cross: one that writes A fails the fixture.
+func TestACrossAtCallIsJudgedLikeCross(t *testing.T) {
+	p := problems(t, func(w *world, fx *Fixture) {
+		fx.CrossStatus = 404
+		fx.Cross = func() Result { return Result{Status: 404} }
+		fx.CrossAt = map[string]func() Result{"path:id": func() Result { w.rows[A] = "written"; return Result{Status: 404} }}
+	})
+	if !strings.Contains(p, "A's rows in t changed by B's call on A's id") {
+		t.Fatalf("the harness said %q for a second place that writes A", p)
+	}
+}
+
+// A place that is refused differently (a cursor is 400, a location outside the set is 422) names its status, and the
+// harness holds the call to that status and no other (P2, B8).
+func TestCrossAtStatusIsHeldPerPlace(t *testing.T) {
+	ok := func(w *world, fx *Fixture, at int) {
+		fx.CrossStatus = 404
+		fx.Cross = func() Result { return Result{Status: 404} }
+		fx.CrossAt = map[string]func() Result{"query:cursor": func() Result { return Result{Status: at} }}
+		fx.CrossAtStatus = map[string]int{"query:cursor": 400}
+	}
+	if p := problems(t, func(w *world, fx *Fixture) { ok(w, fx, 400) }); p != "" {
+		t.Fatalf("a place that answers its own status was refused: %s", p)
+	}
+	if p := problems(t, func(w *world, fx *Fixture) { ok(w, fx, 404) }); !strings.Contains(p, "answered 404") || !strings.Contains(p, "want 400") {
+		t.Fatalf("the harness said %q for a place that answered the default status, want 400", p)
+	}
+	ops := []Op{{ID: "a", Method: http.MethodGet, Takes: "two", Locations: []string{"path:id", "query:cursor"}}}
+	fx := good(&world{})
+	fx.Cross, fx.CrossStatus = func() Result { return Result{Status: 404} }, 404
+	fx.CrossAt = map[string]func() Result{"query:cursor": func() Result { return Result{Status: 400} }}
+	fx.CrossAtStatus = map[string]int{"query:other": 400}
+	if p := strings.Join(Complete(ops, map[string]Fixture{"a": fx}), "\n"); !strings.Contains(p, "CrossAtStatus for query:other") {
+		t.Fatalf("Complete said %q for a status with no call", p)
+	}
+	fx.CrossAtStatus = map[string]int{"query:cursor": 200}
+	if p := strings.Join(Complete(ops, map[string]Fixture{"a": fx}), "\n"); !strings.Contains(p, "CrossAtStatus for query:cursor") {
+		t.Fatalf("Complete said %q for a success status", p)
+	}
+}

@@ -8,12 +8,13 @@ import (
 	"strings"
 )
 
-// plausibleCallers is the one file that may call totp.Plausible: the look at a second factor that
-// a reset does before heavy work (round 12, primitives-r12-1). Plausible spends no step and
-// counts no attempt, so it is not a verification; a file list, not a directory, is what keeps a
-// new route from using it as one.
+// plausibleCallers is the one function that may call totp.Plausible: the look at a second factor
+// that a reset does before heavy work (round 12, primitives-r12-1). Plausible spends no step and
+// counts no attempt, so it is not a verification; a function, not a file or a directory, is what
+// keeps a new route (or a new function of the same file) from using it as one (round 17,
+// primitives-r17-10). peekSecondFactor checks that the attempt was charged (c.made) first.
 func plausibleCallers() map[string]bool {
-	return map[string]bool{"internal/api/routes_totp.go": true}
+	return map[string]bool{"internal/api/routes_totp.go::Server.peekSecondFactor": true}
 }
 
 // guardMethods are the three methods of totp.Guard. A type whose method set holds all of them,

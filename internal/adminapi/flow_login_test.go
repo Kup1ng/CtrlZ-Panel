@@ -12,6 +12,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/throttle"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // seedFromBase32 is what an authenticator app does with the secret shown beside
@@ -236,7 +237,7 @@ func TestAdminFreshTOTP(t *testing.T) {
 	b.mustLogin(seed)
 
 	stale := func() {
-		r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+		r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	}
 	stale()
 	b.put("/settings/registration", map[string]any{"mode": "closed"}).want(403, "totp_fresh_required")
@@ -254,7 +255,7 @@ func TestAdminFreshTOTP(t *testing.T) {
 		FreshUntil time.Time `json:"fresh_until"`
 	}
 	b.post("/auth/totp/fresh", map[string]any{"code": c}).want(200, "").json(&win)
-	if d := time.Until(win.FreshUntil); d < 4*time.Minute || d > 5*time.Minute+5*time.Second {
+	if d := time.Until(win.FreshUntil); d < session.ProofWindow-time.Minute || d > session.ProofWindow+5*time.Second {
 		t.Fatalf("fresh_until is %v away", d)
 	}
 	b.put("/settings/registration", map[string]any{"mode": "closed"}).want(200, "")
@@ -317,6 +318,11 @@ func TestAdminBruteForce(t *testing.T) {
 	w := attacker.login(adminPW, totpNow(seed)).want(429, "too_many_attempts")
 	if w.H.Get("Retry-After") == "" {
 		t.Fatal("no Retry-After")
+	}
+	// The refusal of an admin scope is counted and written like a tenant one (tenant-r18-19), with the bucket and the
+	// kind of key and nothing that names the network.
+	if !strings.Contains(r.logs.String(), "a bucket refused an attempt") {
+		t.Error("the refusal of an admin throttle scope wrote no refusal line")
 	}
 	// The real admin, on another network, is not locked out by that stranger.
 	r.freeStep(t)
@@ -497,17 +503,13 @@ func TestAdminLoginAndPasswordChangeWithDatabaseDown(t *testing.T) {
 	noLeak("password change", pw)
 
 	restart()
-	deadline := time.Now().Add(60 * time.Second)
-	for {
+	var res *aresp
+	if !testwait.Holds(60*time.Second, time.Second, func() bool {
 		r.freeStep(t)
-		res := r.browser().login(adminPW, totpNow(seed))
-		if res.Code == 200 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the admin could not log in after the restart: %d %s", res.Code, res.Body)
-		}
-		time.Sleep(time.Second)
+		res = r.browser().login(adminPW, totpNow(seed))
+		return res.Code == 200
+	}) {
+		t.Fatalf("the admin could not log in after the restart: %d %s", res.Code, res.Body)
 	}
 	// The failed password change changed nothing: the old password still works.
 	if r.count(t, `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'admin.password_change'`) != 0 {

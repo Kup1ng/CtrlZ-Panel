@@ -77,6 +77,8 @@ type (
 	}
 	ReauthOK struct {
 		Method Method `json:"method"`
+		// For is the operation id a step-up token was made for (p1-auth 3.5a); empty when the reauth opened the window.
+		For StepUpFor `json:"for,omitempty"`
 	}
 	ReauthFailed struct {
 		Method Method `json:"method"`
@@ -118,6 +120,78 @@ type (
 	Register struct {
 		Via Via `json:"via"` // open, invite or admin
 	}
+	// ProfileLock, ProfileUnlock and ProfileUnlockFailed are the lock of a profile (P2 spec 7): the profile only, never the
+	// password. ProfileUnlockFailed is written only for an existing profile of the caller's tenant, bounded by profile_unlock
+	// and profile_lock_tenant, as LoginFailed is by its throttle.
+	ProfileLock struct {
+		ProfileID uuid.UUID `json:"profile_id"`
+	}
+	ProfileUnlock struct {
+		ProfileID uuid.UUID `json:"profile_id"`
+	}
+	// ProfileLockPasswordUsed and ProfileLockPasswordFailed are a lock password presented in the request of an Endpoint write (P3 spec 3.3):
+	// the profile and the Endpoint it was needed on, never the password. Both are bounded by the throttle scopes of the unlock.
+	ProfileLockPasswordUsed struct {
+		ProfileID  uuid.UUID `json:"profile_id"`
+		EndpointID uuid.UUID `json:"endpoint_id"`
+	}
+	ProfileLockPasswordFailed struct {
+		ProfileID  uuid.UUID `json:"profile_id"`
+		EndpointID uuid.UUID `json:"endpoint_id"`
+	}
+	// ShareLinkCreate and ShareLinkRevoke are a share link made or ended (P3 7.2): the link and its Endpoint, never the value.
+	ShareLinkCreate struct {
+		LinkID     uuid.UUID `json:"link_id"`
+		EndpointID uuid.UUID `json:"endpoint_id"`
+	}
+	ShareLinkRevoke struct {
+		LinkID     uuid.UUID `json:"link_id"`
+		EndpointID uuid.UUID `json:"endpoint_id"`
+	}
+	// AnalyticsRetention is a change of the retention (P5 7.1): the new values and whether one went down.
+	AnalyticsRetention struct {
+		RawDays         int  `json:"raw_days"`
+		AggregateMonths int  `json:"aggregate_months"`
+		Decreased       bool `json:"decreased"`
+	}
+	// AnalyticsClear is a Clear Analytics (P5 7.2). EndpointID is the nil id for the account.
+	AnalyticsClear struct {
+		EndpointID uuid.UUID `json:"endpoint_id"`
+	}
+	// AccountDelete is the start of Delete Account (P5 7.4): whether the user kept the statistics.
+	AccountDelete struct {
+		KeepAnalytics bool `json:"keep_analytics"`
+	}
+	// ClaimLinkRotate is a claim link made or replaced (P3 7.5, D82): the Endpoint, never the value.
+	ClaimLinkRotate struct {
+		EndpointID uuid.UUID `json:"endpoint_id"`
+	}
+	ProfileUnlockFailed struct {
+		ProfileID uuid.UUID `json:"profile_id"`
+	}
+	// IPClaimRelease is the owner's delete of an address (P3 4.6, D82): the Endpoint and the claim. The address itself stays on the
+	// released claim row; an audit row holds only closed values, and a text of an address is not one.
+	IPClaimRelease struct {
+		EndpointID uuid.UUID `json:"endpoint_id"`
+		ClaimID    uuid.UUID `json:"claim_id"`
+	}
+	// APITokenCreate, APITokenUpdate and APITokenDelete are an API token made, edited or removed (P3 6.4): the token's row id, never
+	// the value, its prefix or its name.
+	APITokenCreate struct {
+		TokenID uuid.UUID `json:"token_id"`
+	}
+	APITokenUpdate struct {
+		TokenID uuid.UUID `json:"token_id"`
+	}
+	APITokenDelete struct {
+		TokenID uuid.UUID `json:"token_id"`
+	}
+	// CleanupSettings is the owner's change of the automatic cleanup (P5 7.5): the two day counts, 0 for off. Both are closed numbers
+	// (off, 30, 60, 90, 180 or 365), so the row names no client and no address.
+	CleanupSettings struct {
+		ClientDays int `json:"client_days"`
+		IPDays     int `json:"ip_days"`
+	}
 	// TOTPLost is written by ctrlz_fn.keytool_totp_declare_lost, not by Go: the
 	// database function writes its own row so a lost-key declaration is never
 	// silent (review round 3). The type keeps the vocabulary in one place; its
@@ -128,53 +202,85 @@ type (
 	}
 )
 
-func (LoginOK) Action() string             { return "login.ok" }
-func (LoginFailed) Action() string         { return "login.failed" }
-func (Logout) Action() string              { return "logout" }
-func (LogoutAll) Action() string           { return "logout.all" }
-func (SessionRevoke) Action() string       { return "session.revoke" }
-func (RefreshReuse) Action() string        { return "session.refresh_reuse" }
-func (ReauthOK) Action() string            { return "reauth.ok" }
-func (ReauthFailed) Action() string        { return "reauth.failed" }
-func (PasswordChange) Action() string      { return "password.change" }
-func (PasswordReset) Action() string       { return "password.reset" }
-func (PhoneChange) Action() string         { return "phone.change" }
-func (TOTPEnable) Action() string          { return "totp.enable" }
-func (TOTPDisable) Action() string         { return "totp.disable" }
-func (RecoveryRegenerate) Action() string  { return "recovery.regenerate" }
-func (RecoveryUsed) Action() string        { return "recovery.used" }
-func (PasskeyAdd) Action() string          { return "passkey.add" }
-func (PasskeyRename) Action() string       { return "passkey.rename" }
-func (PasskeyDelete) Action() string       { return "passkey.delete" }
-func (PasskeyEnforce) Action() string      { return "passkey.enforce" }
-func (PasskeyReview) Action() string       { return "passkey.review" }
-func (PasskeyCloneSuspect) Action() string { return "passkey.clone_suspect" }
-func (Register) Action() string            { return "register" }
-func (TOTPLost) Action() string            { return "totp.declared_lost" }
+func (LoginOK) Action() string                   { return "login.ok" }
+func (LoginFailed) Action() string               { return "login.failed" }
+func (Logout) Action() string                    { return "logout" }
+func (LogoutAll) Action() string                 { return "logout.all" }
+func (SessionRevoke) Action() string             { return "session.revoke" }
+func (RefreshReuse) Action() string              { return "session.refresh_reuse" }
+func (ReauthOK) Action() string                  { return "reauth.ok" }
+func (ReauthFailed) Action() string              { return "reauth.failed" }
+func (PasswordChange) Action() string            { return "password.change" }
+func (PasswordReset) Action() string             { return "password.reset" }
+func (PhoneChange) Action() string               { return "phone.change" }
+func (TOTPEnable) Action() string                { return "totp.enable" }
+func (TOTPDisable) Action() string               { return "totp.disable" }
+func (RecoveryRegenerate) Action() string        { return "recovery.regenerate" }
+func (RecoveryUsed) Action() string              { return "recovery.used" }
+func (PasskeyAdd) Action() string                { return "passkey.add" }
+func (PasskeyRename) Action() string             { return "passkey.rename" }
+func (PasskeyDelete) Action() string             { return "passkey.delete" }
+func (PasskeyEnforce) Action() string            { return "passkey.enforce" }
+func (PasskeyReview) Action() string             { return "passkey.review" }
+func (PasskeyCloneSuspect) Action() string       { return "passkey.clone_suspect" }
+func (Register) Action() string                  { return "register" }
+func (TOTPLost) Action() string                  { return "totp.declared_lost" }
+func (ProfileLock) Action() string               { return "profile.lock" }
+func (ProfileUnlock) Action() string             { return "profile.unlock" }
+func (ProfileUnlockFailed) Action() string       { return "profile.unlock_failed" }
+func (ProfileLockPasswordUsed) Action() string   { return "profile.lock_password_used" }
+func (ProfileLockPasswordFailed) Action() string { return "profile.lock_password_failed" }
+func (ShareLinkCreate) Action() string           { return "share_link.create" }
+func (ShareLinkRevoke) Action() string           { return "share_link.revoke" }
+func (ClaimLinkRotate) Action() string           { return "claim_link.rotate" }
+func (IPClaimRelease) Action() string            { return "ip_claim.release" }
+func (APITokenCreate) Action() string            { return "api_token.create" }
+func (APITokenUpdate) Action() string            { return "api_token.update" }
+func (APITokenDelete) Action() string            { return "api_token.delete" }
+func (AnalyticsRetention) Action() string        { return "analytics.retention" }
+func (AnalyticsClear) Action() string            { return "analytics.clear" }
+func (AccountDelete) Action() string             { return "account.delete" }
+func (CleanupSettings) Action() string           { return "cleanup.settings" }
 
-func (LoginOK) tenantEvent()             {}
-func (LoginFailed) tenantEvent()         {}
-func (Logout) tenantEvent()              {}
-func (LogoutAll) tenantEvent()           {}
-func (SessionRevoke) tenantEvent()       {}
-func (RefreshReuse) tenantEvent()        {}
-func (ReauthOK) tenantEvent()            {}
-func (ReauthFailed) tenantEvent()        {}
-func (PasswordChange) tenantEvent()      {}
-func (PasswordReset) tenantEvent()       {}
-func (PhoneChange) tenantEvent()         {}
-func (TOTPEnable) tenantEvent()          {}
-func (TOTPDisable) tenantEvent()         {}
-func (RecoveryRegenerate) tenantEvent()  {}
-func (RecoveryUsed) tenantEvent()        {}
-func (PasskeyAdd) tenantEvent()          {}
-func (PasskeyRename) tenantEvent()       {}
-func (PasskeyDelete) tenantEvent()       {}
-func (PasskeyEnforce) tenantEvent()      {}
-func (PasskeyReview) tenantEvent()       {}
-func (PasskeyCloneSuspect) tenantEvent() {}
-func (Register) tenantEvent()            {}
-func (TOTPLost) tenantEvent()            {}
+func (LoginOK) tenantEvent()                   {}
+func (LoginFailed) tenantEvent()               {}
+func (Logout) tenantEvent()                    {}
+func (LogoutAll) tenantEvent()                 {}
+func (SessionRevoke) tenantEvent()             {}
+func (RefreshReuse) tenantEvent()              {}
+func (ReauthOK) tenantEvent()                  {}
+func (ReauthFailed) tenantEvent()              {}
+func (PasswordChange) tenantEvent()            {}
+func (PasswordReset) tenantEvent()             {}
+func (PhoneChange) tenantEvent()               {}
+func (TOTPEnable) tenantEvent()                {}
+func (TOTPDisable) tenantEvent()               {}
+func (RecoveryRegenerate) tenantEvent()        {}
+func (RecoveryUsed) tenantEvent()              {}
+func (PasskeyAdd) tenantEvent()                {}
+func (PasskeyRename) tenantEvent()             {}
+func (PasskeyDelete) tenantEvent()             {}
+func (PasskeyEnforce) tenantEvent()            {}
+func (PasskeyReview) tenantEvent()             {}
+func (PasskeyCloneSuspect) tenantEvent()       {}
+func (Register) tenantEvent()                  {}
+func (TOTPLost) tenantEvent()                  {}
+func (ProfileLock) tenantEvent()               {}
+func (ProfileUnlock) tenantEvent()             {}
+func (ProfileUnlockFailed) tenantEvent()       {}
+func (ProfileLockPasswordUsed) tenantEvent()   {}
+func (ProfileLockPasswordFailed) tenantEvent() {}
+func (ShareLinkCreate) tenantEvent()           {}
+func (ShareLinkRevoke) tenantEvent()           {}
+func (ClaimLinkRotate) tenantEvent()           {}
+func (IPClaimRelease) tenantEvent()            {}
+func (APITokenCreate) tenantEvent()            {}
+func (APITokenUpdate) tenantEvent()            {}
+func (APITokenDelete) tenantEvent()            {}
+func (AnalyticsRetention) tenantEvent()        {}
+func (AnalyticsClear) tenantEvent()            {}
+func (AccountDelete) tenantEvent()             {}
+func (CleanupSettings) tenantEvent()           {}
 
 // Tenant writes the event into the transaction of the change it records, so a
 // change without its audit row cannot commit (13.1). user is the actor, the nil
@@ -244,6 +350,8 @@ type (
 	}
 	AdminTOTPFresh struct {
 		Admin uuid.UUID `json:"-"`
+		// For is the operation id a step-up token was made for (p1-auth 3.5a); empty when the call opened the window.
+		For StepUpFor `json:"for,omitempty"`
 	}
 	// AdminNoticesAck is written when an admin acknowledges the banner. It records
 	// how many notices the session was allowed to clear and how many it was not
@@ -268,7 +376,6 @@ type (
 
 	InviteCreate struct {
 		Invite   uuid.UUID `json:"-"`
-		SendSMS  bool      `json:"send_sms"`
 		TTLHours int       `json:"ttl_hours"`
 	}
 	InviteRevoke struct {

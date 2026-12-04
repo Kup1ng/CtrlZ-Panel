@@ -27,6 +27,12 @@ import (
 // limit) run through the same code the real routes do.
 func (r *rig) synth(t *testing.T, lim *ratelimit.Limiter) http.Handler {
 	t.Helper()
+	return r.synthWith(t, lim, false)
+}
+
+// synthWith is synth with the Origin scheme policy chosen (httpx.Pipeline.PlainHTTPOrigin).
+func (r *rig) synthWith(t *testing.T, lim *ratelimit.Limiter, plainHTTPOrigin bool) http.Handler {
+	t.Helper()
 	doc := `paths:
   /t/read:
     get: {operationId: read, x-ctrlz-auth: session, x-ctrlz-rate: user-read}
@@ -43,7 +49,7 @@ func (r *rig) synth(t *testing.T, lim *ratelimit.Limiter) http.Handler {
 	}
 	pl := &httpx.Pipeline{
 		Log: slog.New(slog.DiscardHandler), Strict: true, Limiter: lim, Service: ratelimit.Tenant, Ops: ops, SkipRequestCheck: true,
-		Resolver: resolver{m: r.m}, BaseURL: "/api/v1", Host: func(context.Context) string { return host },
+		Resolver: resolver{m: r.m}, BaseURL: "/api/v1", Host: httpx.StaticHost(host), PlainHTTPOrigin: plainHTTPOrigin,
 	}
 	built, err := pl.Build()
 	if err != nil {
@@ -191,8 +197,9 @@ func TestReauthGate(t *testing.T) {
 
 	fresh := r.reauthed(t)
 	expect(t, r.do(t, h, call{method: "POST", path: "/api/v1/t/sensitive", cookies: []*http.Cookie{sessionCk(fresh)}}), 200, "")
-	// Ten minutes later the window is closed.
-	r.ck.add(10*time.Minute + time.Second)
+	// One window later (D88: 2 h) the window is closed. The clock cannot walk there: the session's own idle limit is also
+	// 2 h, so it would answer session_expired first. The stamp moves instead, which is what the passing of time does to it.
+	r.env.Exec(t, `UPDATE ctrlz.sessions SET reauth_at = $2 WHERE id = $1`, fresh.SessionID, r.ck.now().Add(-session.ProofWindow-time.Second))
 	expect(t, r.do(t, h, call{method: "POST", path: "/api/v1/t/sensitive", cookies: []*http.Cookie{sessionCk(fresh)}}), 403, "reauth_required")
 }
 
@@ -258,7 +265,7 @@ func TestARouteWithoutADocumentEntryFailsClosed(t *testing.T) {
 	r := newRig(t, true)
 	pl := &httpx.Pipeline{
 		Log: slog.New(slog.DiscardHandler), Strict: true, Limiter: r.lim, Service: ratelimit.Tenant, Ops: nil, SkipRequestCheck: true,
-		Resolver: resolver{m: r.m}, BaseURL: "/api/v1", Host: func(context.Context) string { return host },
+		Resolver: resolver{m: r.m}, BaseURL: "/api/v1", Host: httpx.StaticHost(host),
 	}
 	built, err := pl.Build()
 	if err != nil {
@@ -346,4 +353,26 @@ func TestDatabaseDownIsA503WithNoDetail(t *testing.T) {
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// TestAnHTTPOriginIsRefusedUnlessThePipelineIsToldItIsADevelopmentRun is tenant-r18-18 through the real pipeline: the
+// scheme of the Origin is judged by default (the zero value of httpx.Pipeline.PlainHTTPOrigin, which is what a
+// service that forgets to set it gets), and a development run over plain http is the one that says otherwise. The
+// mapping from the environment is TestPlainHTTPOriginIsADevelopmentAndTestThing in internal/app.
+func TestAnHTTPOriginIsRefusedUnlessThePipelineIsToldItIsADevelopmentRun(t *testing.T) {
+	r := newRig(t, true)
+	post := func(h http.Handler, origin string) *httptest.ResponseRecorder {
+		return r.do(t, h, call{method: "POST", path: "/api/v1/t/big/x", hdr: map[string]string{"Origin": origin}})
+	}
+	strict := r.synthWith(t, r.lim, false)
+	expect(t, post(strict, "http://"+host), 403, "csrf_rejected")
+	if w := post(strict, "https://"+host); w.Code == 403 {
+		t.Errorf("an https Origin on the own host was refused: %d %s", w.Code, w.Body)
+	}
+	dev := r.synthWith(t, r.lim, true)
+	if w := post(dev, "http://"+host); w.Code == 403 {
+		t.Errorf("a development run over plain http refused its own http Origin: %d %s", w.Code, w.Body)
+	}
+	// Plain http does not widen the host check: a foreign host is refused in both.
+	expect(t, post(dev, "http://evil.test"), 403, "csrf_rejected")
 }

@@ -51,6 +51,9 @@ func (s *Server) ListAudit(ctx context.Context, req gen.ListAuditRequestObject) 
 				id := *r.AdminID
 				item.AdminId = &id
 			}
+			if r.AdminName != "" {
+				item.AdminName = ptr(r.AdminName) // a deleted admin has none: the id stays, the name does not
+			}
 			if r.Target != "" {
 				item.Target = ptr(r.Target)
 			}

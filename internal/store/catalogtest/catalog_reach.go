@@ -28,7 +28,8 @@ func CheckCatalogReach(ctx context.Context, q Querier, fx *Fixtures) ([]string, 
 		roles = append(roles, n)
 	}
 	sort.Strings(roles)
-	return reachcheck.Judge(ctx, reachcheck.QueryFunc(func(ctx context.Context, sql string, args ...any) (reachcheck.Rows, error) {
+	findings, err := reachcheck.Judge(ctx, reachcheck.QueryFunc(func(ctx context.Context, sql string, args ...any) (reachcheck.Rows, error) {
 		return q.Query(ctx, sql, args...)
 	}), fx.Reach, roles)
+	return reachcheck.Texts(findings), err
 }

@@ -157,8 +157,8 @@ func TestCodeTableOfSection92(t *testing.T) {
 				_, err := newDriver(t, srv.URL, 0).Send(context.Background(), message(), tpl)
 				srv.Close()
 				e := asError(t, err)
-				if e.Class != class || e.Code != sms.StatusCode(code) || e.Code == sms.CodeUnknown {
-					t.Errorf("%s: %v %s, want %v", shape, e.Class, e.Code, class)
+				if e.Class() != class || e.Code != sms.StatusCode(code) || e.Code == sms.CodeUnknown {
+					t.Errorf("%s: %v %s, want %v", shape, e.Class(), e.Code, class)
 				}
 				if strings.Contains(e.Error(), pass) || strings.Contains(e.Error(), "prose") {
 					t.Errorf("error text holds the reply: %q", e.Error())
@@ -172,7 +172,7 @@ func TestCodeTableOfSection92(t *testing.T) {
 	if e := asError(t, func() error {
 		_, err := newDriver(t, srv.URL, 0).Send(context.Background(), message(), tpl)
 		return err
-	}()); e.Class != sms.Config || e.Code != sms.CodeUnknown {
+	}()); e.Class() != sms.Config || e.Code != sms.CodeUnknown {
 		t.Errorf("unknown value: %v", e)
 	}
 }
@@ -199,8 +199,8 @@ func TestHTTPStatuses(t *testing.T) {
 		_, err := newDriver(t, srv.URL, 0).Send(context.Background(), message(), tpl)
 		srv.Close()
 		e := asError(t, err)
-		if e.Class != c.class || e.Code != c.code {
-			t.Errorf("HTTP %d %q: %v %s, want %v %s", c.status, c.body, e.Class, e.Code, c.class, c.code)
+		if e.Class() != c.class || e.Code != c.code {
+			t.Errorf("HTTP %d %q: %v %s, want %v %s", c.status, c.body, e.Class(), e.Code, c.class, c.code)
 		}
 	}
 }
@@ -222,7 +222,7 @@ func TestRefusesBeforeTheNetwork(t *testing.T) {
 		"param missing":    {message(), sms.ProviderTemplate{ID: "1", ParamNames: []string{"NOPE"}}, sms.Config},
 	} {
 		_, err := d.Send(context.Background(), c.msg, c.tpl)
-		if e := asError(t, err); e.Class != c.class {
+		if e := asError(t, err); e.Class() != c.class {
 			t.Errorf("%s: %v", name, e)
 		}
 	}
@@ -241,7 +241,7 @@ func TestDeadHostErrorHoldsNoSecret(t *testing.T) {
 	d := newDriver(t, "https://"+addr+"/api/SendSMS", 2*time.Second)
 	_, err = d.Send(context.Background(), message(), tpl)
 	e := asError(t, err)
-	if e.Class != sms.Transient || e.Code != "network" {
+	if e.Class() != sms.Transient || e.Code != "network" {
 		t.Errorf("dead host: %v", e)
 	}
 	for _, leak := range []string{pass, user, addr, "127.0.0.1", "http", "BaseServiceNumber", "09121234567", "012345"} {
@@ -258,7 +258,7 @@ func TestHangTimesOut(t *testing.T) {
 	defer close(release)
 	start := time.Now()
 	_, err := newDriver(t, srv.URL, 300*time.Millisecond).Send(context.Background(), message(), tpl)
-	if e := asError(t, err); e.Class != sms.Transient || e.Code != "timeout" {
+	if e := asError(t, err); e.Class() != sms.Transient || e.Code != "timeout" {
 		t.Errorf("hang: %v", e)
 	}
 	if time.Since(start) > 2*time.Second {
@@ -307,7 +307,7 @@ func TestBalance(t *testing.T) {
 	}
 	bad := httptest.NewTLSServer(reply(200, `{"Value":"-110"}`))
 	defer bad.Close()
-	if _, err := newDriver(t, bad.URL, 0).Balance(context.Background()); asError(t, err).Class != sms.Auth {
+	if _, err := newDriver(t, bad.URL, 0).Balance(context.Background()); asError(t, err).Class() != sms.Auth {
 		t.Errorf("balance -110: %v", err)
 	}
 	// The REST answer to wrong credentials is the text NULL, which is a refused login and not
@@ -317,8 +317,8 @@ func TestBalance(t *testing.T) {
 		srv := httptest.NewTLSServer(reply(200, `{"Value":"`+v+`","RetStatus":1}`))
 		_, err := newDriver(t, srv.URL, 0).Balance(context.Background())
 		srv.Close()
-		if e := asError(t, err); e.Class != sms.Auth || e.Code != sms.StatusCode("0") {
-			t.Errorf("balance %q: %v %s, want Auth 0", v, e.Class, e.Code)
+		if e := asError(t, err); e.Class() != sms.Auth || e.Code != sms.StatusCode("0") {
+			t.Errorf("balance %q: %v %s, want Auth 0", v, e.Class(), e.Code)
 		}
 	}
 	for _, v := range []string{"OK", "-999", "1e5", "12.", ".5", "1.2.3", "12 34", "1,000"} {
@@ -327,8 +327,8 @@ func TestBalance(t *testing.T) {
 		srv.Close()
 		if err == nil {
 			t.Errorf("balance %q accepted as %q", v, got)
-		} else if e := asError(t, err); e.Class != sms.Transient || e.Code != sms.CodeBadReply {
-			t.Errorf("balance %q: %v %s", v, e.Class, e.Code)
+		} else if e := asError(t, err); e.Class() != sms.Transient || e.Code != sms.CodeBadReply {
+			t.Errorf("balance %q: %v %s", v, e.Class(), e.Code)
 		}
 	}
 	for _, v := range []string{"7", "0.5", "123456"} {
@@ -376,8 +376,8 @@ func TestUnknownReplyTextNeverBecomesTheErrorCode(t *testing.T) {
 			_, err := newDriver(t, srv.URL, 0).Send(context.Background(), message(), tpl)
 			srv.Close()
 			e := asError(t, err)
-			if e.Class != sms.Config || e.Code != sms.CodeUnknown {
-				t.Errorf("%q: %v %q, want config unknown", shape, e.Class, e.Code)
+			if e.Class() != sms.Config || e.Code != sms.CodeUnknown {
+				t.Errorf("%q: %v %q, want config unknown", shape, e.Class(), e.Code)
 			}
 			for _, bad := range []string{"0912", "9121234567", "246810", "012345", "ABCDEFGH", "badnumber", "Invalid"} {
 				if strings.Contains(e.Error(), bad) || strings.Contains(e.Code.String(), bad) {
@@ -418,7 +418,7 @@ func TestTLSIsVerified(t *testing.T) {
 	// Without the server's certificate in the roots the call fails and nothing is
 	// served: there is no switch that turns verification off (spec 9.2).
 	_, err := build(nil).Send(context.Background(), message(), tpl)
-	if e := asError(t, err); e.Class != sms.Transient {
+	if e := asError(t, err); e.Class() != sms.Transient {
 		t.Errorf("untrusted certificate: %v", e)
 	}
 	if served.Load() != 0 {
@@ -515,7 +515,7 @@ func TestEveryConfigCodeHasAStatedScope(t *testing.T) {
 		_, err := newDriver(t, srv.URL, 0).Send(context.Background(), message(), tpl)
 		srv.Close()
 		e := asError(t, err)
-		if e.Class != sms.Config || e.Code == sms.CodeUnknown {
+		if e.Class() != sms.Config || e.Code == sms.CodeUnknown {
 			continue
 		}
 		seen[code] = true
@@ -592,8 +592,8 @@ func TestAnXMLReplyIsReadLikeAnyOtherShape(t *testing.T) {
 			t.Errorf("%s: read as success", name)
 			continue
 		}
-		if e := asError(t, err); e.Class != sms.Transient || e.Code.String() != "bad_reply" {
-			t.Errorf("%s: %v %v, want transient bad_reply", name, e.Class, e.Code)
+		if e := asError(t, err); e.Class() != sms.Transient || e.Code.String() != "bad_reply" {
+			t.Errorf("%s: %v %v, want transient bad_reply", name, e.Class(), e.Code)
 		}
 	}
 }

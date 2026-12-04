@@ -36,10 +36,19 @@ import (
 //     calls, the consume of a ticket) may be reached from the handler of an
 //     x-ctrlz-auth none operation only through the Work step of a proof.Spec literal.
 //     The walk starts at the handler method named after each none operationId of both
-//     OpenAPI documents and follows every function of internal/api and
-//     internal/adminapi that it names (a call or a method value), without entering a
-//     Work literal. Handlers of session-authenticated operations are not starting
-//     points: their caller has a live session, which is the proof.
+//     OpenAPI documents and follows every function the module declares that it names
+//     (a call or a method value), in ANY package and not only the two service
+//     packages (round 18, tenant-r18-9: the first form followed internal/api and
+//     internal/adminapi alone, so a heavy call moved into internal/auth/login or any
+//     other package was never entered), without entering a Work literal. A function
+//     value that a package-level var holds (a literal, a method expression `(*T).M`, a function of another package, a table of functions: any initialiser, round 18, tenant-r18-15) is a node of the walk too, and a
+//     call through an interface method reaches EVERY method of the module that
+//     implements it (found by go/types, so a new implementation is followed with no
+//     entry anywhere), which over-approximates and so fails closed. What the walk does
+//     not follow is a call through a field or a local variable of function type (the
+//     callee is a value, not a declaration); the flood test is the net for those.
+//     Handlers of session-authenticated operations are not starting points: their
+//     caller has a live session, which is the proof.
 //  2. A proof.Spec literal names its Kind and its Work, and a Spec that is not a
 //     first-factor password names a Check: a route with a proof and no check of it is
 //     the shape this rule exists to remove.
@@ -51,7 +60,7 @@ const (
 	proofPkg = module + "/internal/auth/proof"
 )
 
-// proofServicePkgs are the packages the walk follows.
+// proofServicePkgs are the packages whose handlers start the walk (the handler is a method of Server there).
 var proofServicePkgs = []string{"internal/api", "internal/adminapi"}
 
 // heavyPrimitives names the calls that cost a gate slot, CPU, memory or a row before a
@@ -83,14 +92,13 @@ func primitiveViaWrapper() map[string]bool {
 
 // proofFunc is one function or method of a service package.
 type proofFunc struct {
-	obj    *types.Func
+	obj    types.Object // a *types.Func, or the *types.Var of a package-level function literal
 	file   string
 	recv   string // receiver type name, "" for a function
 	name   string
-	decl   *ast.FuncDecl
-	edges  []*types.Func // service functions it names outside Work literals
-	heavy  []proofHeavy  // primitives it names outside Work literals
-	litErr []string      // malformed proof.Spec literals
+	edges  []types.Object // module functions and function variables it names outside Work literals
+	heavy  []proofHeavy   // primitives it names outside Work literals
+	litErr []string       // malformed proof.Spec literals
 }
 
 type proofHeavy struct {
@@ -134,17 +142,47 @@ func specLit(cl *ast.CompositeLit, local string) bool {
 }
 
 // proofIndex collects the functions of the service packages with what each names.
-func proofIndex(fset *token.FileSet, files []file, info *types.Info, prim map[string]string) (map[*types.Func]*proofFunc, map[string]map[string]*proofFunc, map[string]int) {
-	byObj := map[*types.Func]*proofFunc{}
+func proofIndex(fset *token.FileSet, files []file, info *types.Info, prim map[string]string) (map[types.Object]*proofFunc, map[string]map[string]*proofFunc, map[string]int) {
+	byObj := map[types.Object]*proofFunc{}
 	byMethod := map[string]map[string]*proofFunc{} // package dir -> "Recv.Name" -> func
 	refs := map[string]int{}                       // how often each primitive is named in a service package
 	for _, f := range files {
 		dir := filepath.ToSlash(filepath.Dir(f.path))
-		if f.test || !isServiceDir(dir) {
+		if f.test || generatedFile(f.path) {
 			continue
 		}
 		local := importsProof(f.ast)
 		for _, d := range f.ast.Decls {
+			if gd, ok := d.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+				// A package-level `var x = func...` is a function a handler can call by its name.
+				for _, sp := range gd.Specs {
+					vs, ok := sp.(*ast.ValueSpec)
+					if !ok {
+						continue
+					}
+					for i, name := range vs.Names {
+						// Whatever the initialiser is (a literal, a method expression `(*T).M`, a function of
+						// another package, a wrapper call, a map of functions), the variable is a node that
+						// names what the initialiser names: a call through it then reaches those (round 18,
+						// tenant-r18-15). `var a, b = f()` gives both names the one initialiser.
+						var init ast.Node
+						switch {
+						case len(vs.Values) == len(vs.Names):
+							init = vs.Values[i]
+						case len(vs.Values) == 1:
+							init = vs.Values[0]
+						}
+						obj := info.Defs[name]
+						if init == nil || obj == nil {
+							continue
+						}
+						pf := &proofFunc{obj: obj, file: f.path, name: name.Name}
+						byObj[obj] = pf
+						scanProofBody(fset, f, init, local, info, prim, pf, refs)
+					}
+				}
+				continue
+			}
 			fd, ok := d.(*ast.FuncDecl)
 			if !ok || fd.Body == nil {
 				continue
@@ -153,7 +191,7 @@ func proofIndex(fset *token.FileSet, files []file, info *types.Info, prim map[st
 			if obj == nil {
 				continue
 			}
-			pf := &proofFunc{obj: obj, file: f.path, name: fd.Name.Name, decl: fd}
+			pf := &proofFunc{obj: obj, file: f.path, name: fd.Name.Name}
 			if fd.Recv != nil && len(fd.Recv.List) == 1 {
 				pf.recv = recvName(fd.Recv.List[0].Type)
 			}
@@ -162,11 +200,45 @@ func proofIndex(fset *token.FileSet, files []file, info *types.Info, prim map[st
 				byMethod[dir] = map[string]*proofFunc{}
 			}
 			byMethod[dir][pf.recv+"."+pf.name] = pf
-			scanProofBody(fset, f, fd, local, info, prim, pf, refs)
+			scanProofBody(fset, f, fd.Body, local, info, prim, pf, refs)
 		}
-		// Function literals at package level (var x = func...) are not handlers.
 	}
-	// Edges only to functions that are indexed; the others are other packages' business.
+	// A call through an interface method reaches every method of the module that implements it (go/types, so
+	// a new implementation needs no entry). Over-approximating is the safe direction for a guard.
+	for _, pf := range byObj {
+		var extra []types.Object
+		for _, e := range pf.edges {
+			fn, ok := e.(*types.Func)
+			if !ok {
+				continue
+			}
+			sig, ok := fn.Type().(*types.Signature)
+			if !ok || sig.Recv() == nil {
+				continue
+			}
+			iface, ok := sig.Recv().Type().Underlying().(*types.Interface)
+			if !ok {
+				continue
+			}
+			for o, cand := range byObj {
+				cf, ok := o.(*types.Func)
+				if !ok || cf.Name() != fn.Name() {
+					continue
+				}
+				csig, ok := cf.Type().(*types.Signature)
+				if !ok || csig.Recv() == nil {
+					continue
+				}
+				rt := csig.Recv().Type()
+				if types.Implements(rt, iface) || types.Implements(types.NewPointer(rt), iface) {
+					extra = append(extra, cand.obj)
+				}
+			}
+		}
+		pf.edges = append(pf.edges, extra...)
+	}
+	// Edges only to functions that are indexed (the module's own); the rest is the standard library and the
+	// libraries, which are not ours to read.
 	for _, pf := range byObj {
 		kept := pf.edges[:0]
 		for _, e := range pf.edges {
@@ -177,15 +249,6 @@ func proofIndex(fset *token.FileSet, files []file, info *types.Info, prim map[st
 		pf.edges = kept
 	}
 	return byObj, byMethod, refs
-}
-
-func isServiceDir(dir string) bool {
-	for _, d := range proofServicePkgs {
-		if dir == d {
-			return true
-		}
-	}
-	return false
 }
 
 func recvName(e ast.Expr) string {
@@ -202,10 +265,10 @@ func recvName(e ast.Expr) string {
 
 // scanProofBody records what a function names outside the Work literals of the proof.Spec
 // literals it contains, and checks that each literal is well formed.
-func scanProofBody(fset *token.FileSet, f file, fd *ast.FuncDecl, local string, info *types.Info, prim map[string]string, pf *proofFunc, refs map[string]int) {
+func scanProofBody(fset *token.FileSet, f file, body ast.Node, local string, info *types.Info, prim map[string]string, pf *proofFunc, refs map[string]int) {
 	skip := map[ast.Node]bool{} // Work literals
 	at := func(n ast.Node) string { return fmt.Sprintf("%s:%d", f.path, fset.Position(n.Pos()).Line) }
-	ast.Inspect(fd.Body, func(n ast.Node) bool {
+	ast.Inspect(body, func(n ast.Node) bool {
 		if skip[n] {
 			// The Work step is where heavy work belongs. Its own references still count as
 			// "seen" so the lint knows the primitives resolve, but they are not violations
@@ -284,16 +347,17 @@ func scanProofBody(fset *token.FileSet, f file, fd *ast.FuncDecl, local string, 
 				pf.litErr = append(pf.litErr, at(n)+": proof.Spec with a Charge and no Refund (or an empty one): a busy server would leave the attempt counted")
 			}
 		case *ast.Ident:
-			fn, ok := info.Uses[n].(*types.Func)
-			if !ok {
-				break
+			switch o := info.Uses[n].(type) {
+			case *types.Func:
+				if why, heavy := prim[o.FullName()]; heavy {
+					refs[o.FullName()]++
+					pf.heavy = append(pf.heavy, proofHeavy{o.FullName(), why, at(n)})
+					break
+				}
+				pf.edges = append(pf.edges, o)
+			case *types.Var:
+				pf.edges = append(pf.edges, o) // kept only when it is a package-level function literal that was indexed
 			}
-			if why, heavy := prim[fn.FullName()]; heavy {
-				refs[fn.FullName()]++
-				pf.heavy = append(pf.heavy, proofHeavy{fn.FullName(), why, at(n)})
-				break
-			}
-			pf.edges = append(pf.edges, fn)
 		}
 		return true
 	})
@@ -358,7 +422,7 @@ func proofProblems(fset *token.FileSet, files []file, roots map[string][]string,
 	sort.Strings(names)
 	for _, n := range names {
 		if refs[n] == 0 && !primitiveViaWrapper()[n] {
-			out = append(out, "primitive "+shortName(n)+" is named nowhere in "+strings.Join(proofServicePkgs, " or ")+"; the lint cannot see it any more (renamed or moved?)")
+			out = append(out, "primitive "+shortName(n)+" is named nowhere in the module's non-test code; the lint cannot see it any more (renamed or moved?)")
 		}
 	}
 	sort.Strings(out)
@@ -458,6 +522,19 @@ func (a AuthLookups) TicketTake() {}
 func (a AuthLookups) TicketSpend() {}
 type Tx struct{}
 func (t Tx) TicketTake() {}`,
+		// A package other than the two services, where a heavy call can be moved to (tenant-r18-9): a method, an
+		// interface with an implementation, and a function the handler reaches through another package.
+		"internal/auth/login/l.go": `package login
+import "github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
+type Service struct{ H *password.Hasher }
+func (s *Service) PasswordLogin() { s.H.Verify() }
+func (s *Service) Light() {}
+type Runner interface{ Run() }
+type impl struct{ H *password.Hasher }
+func (i impl) Run() { i.H.Hash() }
+func New() Runner { return impl{} }
+func Helper(h *password.Hasher) { h.Hash() }
+var Hook = func(h *password.Hasher) { h.Hash() }`,
 		"internal/auth/proof/p.go": `package proof
 type Kind int
 const (
@@ -476,6 +553,7 @@ type Spec[T any] struct {
 func Run[T any](s Spec[T]) (T, error) { var z T; return z, nil }`,
 		"internal/api/x.go": `package api
 import (
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/login"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/passkey"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/proof"
@@ -490,6 +568,8 @@ type Server struct {
 	auth    store.AuthLookups
 	tx      store.Tx
 	inst    passkey.Instance
+	login   *login.Service
+	runner  login.Runner
 }
 func (s *Server) prepare() { s.score.Check(); s.hasher.Hash() }
 func (s *Server) peek() error { s.tickets.Peek(); return nil }
@@ -639,6 +719,43 @@ func (s *Server) Register() {
 func (s *Server) work(proof.Proved) (int, error) { s.prepare(); return 0, nil }`, []string{"Register"}, -1},
 		{"a positional Spec literal", `
 func (s *Server) Register() { proof.Run(proof.Spec[int]{proof.Ticket, nil, nil, s.peek, nil}) }`, []string{"Register"}, -1},
+		// Round 18, tenant-r18-9: the walk enters every package of the module, not only the two services.
+		{"the verify moved into a method of another package", `
+func (s *Server) Register() { s.login.PasswordLogin() }`, []string{"Register"}, 1},
+		{"the verify in a function of another package", `
+func (s *Server) Register() { login.Helper(s.hasher) }`, []string{"Register"}, 1},
+		{"the hash behind an interface value, in another package", `
+func (s *Server) Register() { s.runner.Run() }`, []string{"Register"}, 1},
+		{"the hash behind an interface value made by a constructor", `
+func (s *Server) Register() { login.New().Run() }`, []string{"Register"}, 1},
+		{"a package-level function literal of another package", `
+func (s *Server) Register() { login.Hook(s.hasher) }`, []string{"Register"}, 1},
+		{"a package-level function literal of the service", `
+var hook = func(s *Server) { s.prepare() }
+func (s *Server) Register() { hook(s) }`, []string{"Register"}, -1},
+		// Round 18, tenant-r18-15: a package-level variable of any initialiser is a node of the walk, not only a
+		// function literal.
+		{"a package-level var holding a method expression", `
+var verify = (*password.Hasher).Verify
+func (s *Server) Register() { verify(s.hasher) }`, []string{"Register"}, 1},
+		{"a package-level var holding a function of another package", `
+var viaHelper = login.Helper
+func (s *Server) Register() { viaHelper(s.hasher) }`, []string{"Register"}, 1},
+		{"a package-level table of functions", `
+var table = map[string]func(*password.Hasher){"a": login.Helper}
+func (s *Server) Register() { table["a"](s.hasher) }`, []string{"Register"}, 1},
+		{"a package-level var of two names with one initialiser each", `
+var first, second = (*password.Hasher).Verify, (*login.Service).Light
+func (s *Server) Register() { first(s.hasher) }`, []string{"Register"}, 1},
+		{"a package-level var holding a function that does no heavy work", `
+var light2 = (*login.Service).Light
+func (s *Server) Register() { light2(s.login) }`, []string{"Register"}, 0},
+		{"a method of another package that does no heavy work", `
+func (s *Server) Register() { s.login.Light() }`, []string{"Register"}, 0},
+		{"the other package's verify, reached only from Work", `
+func (s *Server) Register() {
+	proof.Run(proof.Spec[int]{Kind: proof.Ticket, Check: s.peek, Work: func(proof.Proved) (int, error) { s.login.PasswordLogin(); return 0, nil }})
+}`, []string{"Register"}, 0},
 		{"a primitive nobody names any more", ``, []string{"Light"}, -1},
 	}
 	for _, c := range cases {

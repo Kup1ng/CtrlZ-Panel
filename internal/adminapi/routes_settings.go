@@ -3,6 +3,7 @@ package adminapi
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"regexp"
 	"strings"
 
@@ -235,16 +236,17 @@ func (s *Server) PutWebauthn(ctx context.Context, req gen.PutWebauthnRequestObje
 	}
 	rp := strings.ToLower(strings.TrimSpace(req.Body.RpId))
 	enabled := req.Body.Enabled
-	// A public certificate is checked in P4 (T-105), when certificates exists, so
-	// until then production does not accept enabled=true (7.2, section 19 item 17).
-	if enabled && s.d.Env == EnvProduction {
-		return nil, errValidation("enabled", "not_available")
-	}
 	var out store.WebauthnConfig
 	err = s.global(ctx, func(g store.GlobalTx) error {
 		host, err := s.panelHost(g)
 		if err != nil {
 			return err
+		}
+		// Production turns Passkey on only over a public certificate that is served now (p4-nodes 10.5, T-105).
+		if enabled && s.d.Env == EnvProduction {
+			if err := s.requirePublicPanelCert(g); err != nil {
+				return err
+			}
 		}
 		// The RP ID is a domain: a host with a port (a dev panel on :8443) is compared by its
 		// name, while the origin below keeps the port.
@@ -302,4 +304,30 @@ func (s *Server) PutWebauthn(ctx context.Context, req gen.PutWebauthnRequestObje
 		return nil, err
 	}
 	return gen.PutWebauthn200JSONResponse(webauthnConfig(out)), nil
+}
+
+// requirePublicPanelCert is the production guard of Passkey (p4-nodes 10.5, AUTH 7.2): enabled=true is accepted when no domain
+// change waits to be applied and the panel certificate in force is an active uploaded row whose chain verified to the public
+// roots and covers the host the panel is served on, else cert_not_public. "Nothing waits" is domainView's apply_pending, which
+// already says that the row the choice rule picks now (it re-checks chain, names, dates and roots on each call) is the row the
+// last apply served and that no requested host differs from the served one. What is left to test is that an apply happened at
+// all: a panel with no applied host or no applied certificate is served by the private CA of a first install, and a Passkey
+// bound to its name would not survive the move to the real domain.
+func (s *Server) requirePublicPanelCert(g store.GlobalTx) error {
+	refused := httpx.New(http.StatusUnprocessableEntity, httpx.CodeCertNotPublic).WithFields(httpx.FieldError{Name: "enabled", Code: "refused"})
+	d, err := g.DomainGet()
+	if err != nil {
+		return err
+	}
+	if d.AppliedPanelHost == "" || d.AppliedPanelCertID == nil {
+		return refused
+	}
+	v, err := s.domainView(g, d, s.now())
+	if err != nil {
+		return err
+	}
+	if v.ApplyPending {
+		return refused
+	}
+	return nil
 }

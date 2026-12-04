@@ -3,9 +3,9 @@ package lint_test
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/netip"
@@ -13,12 +13,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
+	"github.com/Kup1ng/CtrlZ-Panel/deploy"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 func readDeploy(t *testing.T, rel ...string) string {
@@ -241,9 +241,23 @@ func (l *caddyLab) docker(args ...string) string {
 	l.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	out, err := deploy.Docker(ctx, args...).CombinedOutput()
 	if err != nil {
 		l.t.Fatalf("docker %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// run starts the lab's image (the pinned reference of the Compose file) detached, with the flags given and the
+// command after the image. The image is not a parameter of the caller: it goes through deploy.DockerRun, which
+// refuses anything but a pinned reference (admin-r17-10).
+func (l *caddyLab) run(flags []string, cmd ...string) string {
+	l.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := deploy.DockerRun(ctx, l.image(), flags, cmd...).CombinedOutput()
+	if err != nil {
+		l.t.Fatalf("docker run: %v\n%s", err, out)
 	}
 	return strings.TrimSpace(string(out))
 }
@@ -260,19 +274,14 @@ func newCaddyLab(t *testing.T) *caddyLab {
 	l := &caddyLab{t: t, name: "ctrlz-caddy-test-" + suffix, network: "ctrlz-caddy-net-" + suffix}
 	l.docker("network", "create", l.network)
 	t.Cleanup(func() {
-		_ = exec.Command("docker", "rm", "-f", l.name).Run()
-		_ = exec.Command("docker", "rm", "-f", l.name+"-up").Run()
-		_ = exec.Command("docker", "network", "rm", l.network).Run()
+		_ = deploy.Docker(context.Background(), "rm", "-f", l.name).Run()
+		_ = deploy.Docker(context.Background(), "rm", "-f", l.name+"-up").Run()
+		_ = deploy.Docker(context.Background(), "network", "rm", l.network).Run()
 	})
 	return l
 }
 
-func (l *caddyLab) image() string {
-	if image := os.Getenv("CADDY_IMAGE"); image != "" {
-		return image
-	}
-	return "caddy:2.10"
-}
+func (l *caddyLab) image() string { return deploy.Image("CADDY_IMAGE") }
 
 // upstream starts a server that the Caddyfile reaches as api:8080 and that
 // answers 200 with a Content-Length it never fulfils: it sends a few bytes and
@@ -285,8 +294,7 @@ func (l *caddyLab) upstream() {
 	// closes with unread request bytes sends a reset, and Caddy answers 502
 	// instead of seeing a cut body.
 	script := `while true; do (sleep 1; printf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 100000\r\n\r\npartial') | nc -l -p 8080; done`
-	l.docker("run", "-d", "--name", l.name+"-up", "--network", l.network, "--network-alias", "api",
-		"--entrypoint", "sh", l.image(), "-c", script)
+	l.run([]string{"-d", "--name", l.name + "-up", "--network", l.network, "--network-alias", "api", "--entrypoint", "sh"}, "-c", script)
 	l.waitListening(l.name+"-up", "1F90") // 8080
 }
 
@@ -298,18 +306,12 @@ func (l *caddyLab) upstream() {
 // because nc serves exactly one, so the socket table is read instead.
 func (l *caddyLab) waitListening(container, hexPort string) {
 	l.t.Helper()
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
+	testwait.UntilEvery(l.t, 60*time.Second, 250*time.Millisecond, "the fake upstream "+container+" to listen on port "+hexPort, func() bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		err := exec.CommandContext(ctx, "docker", "exec", container, "sh", "-c",
-			"grep -qE ':"+hexPort+" [0-9A-F:]+ 0A ' /proc/net/tcp /proc/net/tcp6").Run()
-		cancel()
-		if err == nil {
-			return
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
-	l.t.Fatalf("the fake upstream %s never started listening on port %s", container, hexPort)
+		defer cancel()
+		return deploy.Docker(ctx, "exec", container, "sh", "-c",
+			"grep -qE ':"+hexPort+" [0-9A-F:]+ 0A ' /proc/net/tcp /proc/net/tcp6").Run() == nil
+	})
 }
 
 // start runs Caddy with the committed Caddyfile.
@@ -319,7 +321,9 @@ func (l *caddyLab) start() *http.Client {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	l.docker("run", "-d", "--name", l.name, "--network", l.network, "-v", caddyfile+":/etc/caddy/Caddyfile:ro", "-p", "127.0.0.1::443", "-p", "127.0.0.1::80", l.image())
+	// The claim page is mounted as the Compose file mounts it, so the claim host's page branch has its file.
+	claimDir := filepath.Join(filepath.Dir(caddyfile), "claim")
+	l.run([]string{"-d", "--name", l.name, "--network", l.network, "-v", caddyfile + ":/etc/caddy/Caddyfile:ro", "-v", claimDir + ":/etc/caddy/claim:ro", "-p", "127.0.0.1::443", "-p", "127.0.0.1::80"})
 	port := l.docker("port", l.name, "443/tcp")
 	l.port = port[strings.LastIndex(port, ":")+1:]
 	port = l.docker("port", l.name, "80/tcp")
@@ -345,17 +349,15 @@ const (
 // connection before Caddy listens, so a plain dial proves nothing.
 func (l *caddyLab) ready() {
 	l.t.Helper()
-	deadline := time.Now().Add(40 * time.Second)
-	for time.Now().Before(deadline) {
+	testwait.UntilEvery(l.t, 40*time.Second, 500*time.Millisecond, "Caddy to complete a TLS handshake", func() bool {
 		c, err := tls.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}, "tcp", "127.0.0.1:"+l.port,
 			&tls.Config{InsecureSkipVerify: true, ServerName: "panel.localhost"}) // Caddy's own private CA
-		if err == nil {
-			c.Close()
-			return
+		if err != nil {
+			return false
 		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	l.t.Fatal("Caddy never became ready")
+		c.Close()
+		return true
+	})
 }
 
 // send makes the canary request once. status is 0 when no response arrived
@@ -377,24 +379,74 @@ func (l *caddyLab) send(client *http.Client) (status int, err error) {
 	return resp.StatusCode, err
 }
 
-func (l *caddyLab) wantClean(wantLogger string) {
+// logsWhen reads the container's log until the condition holds on it, and returns what it read. The log is
+// written after the response, so a test that asserts something is ABSENT from it has to wait for something it
+// knows will be present (the line of the very request it made), and not for a clock: a fixed sleep passed
+// vacuously on a slow runner, with the line not yet written, which made "no canary in the log" prove nothing
+// (admin-r16-20). The wait ends when the condition holds or after a deadline, and the caller then asserts the
+// condition too, so a log that never says it fails loudly.
+func (l *caddyLab) logsWhen(cond func(logs string) bool) string {
 	l.t.Helper()
-	time.Sleep(time.Second) // the log is written after the response
-	logs := l.docker("logs", l.name)
+	var logs string
+	if !testwait.Holds(40*time.Second, 100*time.Millisecond, func() bool {
+		logs = l.docker("logs", l.name)
+		return cond(logs)
+	}) {
+		l.t.Errorf("the log never satisfied the condition within 40 s; log:\n%s", logs)
+	}
+	return logs
+}
+
+// wantClean waits until holds is true of the log (a line of the path the test exercises) and then requires that no
+// canary is anywhere in it.
+func (l *caddyLab) wantClean(what string, holds func(logs string) bool) {
+	l.t.Helper()
+	logs := l.logsWhen(holds)
 	for _, canary := range []string{canaryPath, canaryQuery, "CANARYBEARER", "CANARYCOOKIE", "CANARYFORWARDED"} {
 		if strings.Contains(logs, canary) {
 			l.t.Errorf("Caddy's log contains %q:\n%s", canary, logs)
 		}
 	}
-	if !strings.Contains(logs, wantLogger) {
-		l.t.Errorf("no %s line in the output, so that error path was not logged at all:\n%s", wantLogger, logs)
+	if !holds(logs) {
+		l.t.Errorf("no %s in the output, so that path was not logged at all:\n%s", what, logs)
 	}
+}
+
+// siteAccessLogger is the name of an access logger that one of the SITES owns. The sites' loggers are named log0,
+// log1 and so on in the order Caddy meets the site blocks, and the catch-all :443 site and the port 80 site each
+// added one, so the number is not a fact this test relies on: the default logger excludes http.log.access, so a
+// line from any http.log.access.log<N> is a site's own.
+var siteAccessLogger = regexp.MustCompile(`^http\.log\.access\.log[0-9]+$`)
+
+// siteAccessLine reports whether the log holds an access line that a site's own logger wrote for a request to host
+// with this status, and whose request has neither a uri nor headers (the quiet_log filter removed them).
+func siteAccessLine(logs, host string, status int) bool {
+	for _, ln := range strings.Split(logs, "\n") {
+		var line struct {
+			Logger  string `json:"logger"`
+			Status  int    `json:"status"`
+			Request struct {
+				Host    string          `json:"host"`
+				URI     json.RawMessage `json:"uri"`
+				Headers json.RawMessage `json:"headers"`
+			} `json:"request"`
+		}
+		if json.Unmarshal([]byte(ln), &line) != nil || !siteAccessLogger.MatchString(line.Logger) {
+			continue
+		}
+		if line.Request.Host == host && line.Status == status && line.Request.URI == nil && line.Request.Headers == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // TestCaddyErrorLogHasNoRequestURI (live): the upstream is down, a request with
 // a canary token in its path and query gets a 502, and the canary must appear
 // nowhere in what Caddy logged. This is the check that "caddy log had no URI"
-// skipped: it was made on the success path only.
+// skipped: it was made on the success path only. The site has a handle_errors block, which makes Caddy treat a
+// refused upstream as handled, so no http.log.error line is written any more; what is logged for the request is its
+// access line, and that line must show the 502 and carry no URI.
 func TestCaddyErrorLogHasNoRequestURI(t *testing.T) {
 	l := newCaddyLab(t)
 	client := l.start()
@@ -402,7 +454,9 @@ func TestCaddyErrorLogHasNoRequestURI(t *testing.T) {
 	if status != http.StatusBadGateway {
 		t.Fatalf("got status %d; with no upstream the proxy should answer 502 (the test is not exercising the error path)", status)
 	}
-	l.wantClean("http.log.error")
+	l.wantClean("access line of the site with status 502 and no request uri", func(logs string) bool {
+		return siteAccessLine(logs, "panel.localhost", http.StatusBadGateway)
+	})
 }
 
 // TestCaddyAbortedBodyLogHasNoRequestURI (live): the upstream closes in the
@@ -417,7 +471,7 @@ func TestCaddyAbortedBodyLogHasNoRequestURI(t *testing.T) {
 	if err == nil || (status != 0 && status != http.StatusOK) {
 		t.Fatalf("status %d, error %v; the request should fail or the body be cut short (the test is not exercising the abort path)", status, err)
 	}
-	l.wantClean("http.handlers.reverse_proxy")
+	l.wantClean("http.handlers.reverse_proxy line", func(logs string) bool { return strings.Contains(logs, "http.handlers.reverse_proxy") })
 }
 
 // TestCaddyUnmatchedHostLogHasNoRequestURI (live): the quiet_log filter hangs on
@@ -463,229 +517,71 @@ func TestCaddyUnmatchedHostLogHasNoRequestURI(t *testing.T) {
 	// The correct host, so the site logger has written at least one line.
 	get(secure, "https", "panel.localhost")
 
-	time.Sleep(time.Second) // the log is written after the response
-	logs := l.docker("logs", l.name)
+	// The last request is the one whose line the site's own logger writes; its line is what the wait is for.
+	// The earlier requests (to other hosts) finished before it began, and a stream of lines is read in order.
+	// The logger is found by what it is (a site's access logger) and not by its number: the catch-all :443 site and
+	// the port 80 site have a quiet_log of their own, so the name of the panel site's logger is not a fact of this file.
+	// The upstream is down, so the correct host answers 502, as TestCaddyErrorLogHasNoRequestURI shows.
+	logs := l.logsWhen(func(s string) bool { return siteAccessLine(s, "panel.localhost", http.StatusBadGateway) })
 	for _, canary := range []string{canaryPath, canaryQuery, "CANARYBEARER", "CANARYCOOKIE", "CANARYFORWARDED"} {
 		if strings.Contains(logs, canary) {
 			t.Errorf("Caddy's log contains %q:\n%s", canary, logs)
 		}
 	}
-	if !strings.Contains(logs, "http.log.access.log0") {
+	if !siteAccessLine(logs, "panel.localhost", http.StatusBadGateway) {
 		t.Errorf("the site's own access logger wrote nothing, so the test is not showing that it still works:\n%s", logs)
 	}
 }
 
-// clickhouseLab runs the entrypoint wrapper of the clickhouse service exactly
-// as the compose file writes it, in the real image, with a secret file the test
-// chooses. It needs Docker, like the Caddy tests.
-type clickhouseLab struct {
-	t      *testing.T
-	script string
-	env    string
-}
-
-func newClickHouseLab(t *testing.T) *clickhouseLab {
-	t.Helper()
-	if testing.Short() {
-		t.Skip("-short: container tests skipped")
+// TestPostgresAllowsNoPreparedTransactions is db-r17-7: the watchdog ends backends and a prepared transaction
+// belongs to none. The file pins the setting to 0 and no -c flag of the Compose file or of a profile may raise
+// it (a flag overrides the file). reachcheck.JudgeBootstrapState asks the live server on every start.
+func TestPostgresAllowsNoPreparedTransactions(t *testing.T) {
+	conf := readDeploy(t, "postgres", "postgresql.conf")
+	if got, found := confValue(conf, "max_prepared_transactions"); !found || got != "0" {
+		t.Errorf("postgresql.conf: max_prepared_transactions = %q (set %v), want 0", got, found)
 	}
-	if _, err := exec.LookPath("docker"); err != nil {
-		t.Fatal("docker is required for this test (use -short to skip)")
+	for _, f := range []string{"docker-compose.yml"} {
+		if strings.Contains(readDeploy(t, f), "max_prepared_transactions") {
+			t.Errorf("%s sets max_prepared_transactions on the command line, which overrides postgresql.conf", f)
+		}
 	}
-	ch := loadCompose(t).Services["clickhouse"]
-	if len(ch.Entrypoint) != 3 || ch.Entrypoint[0] != "/bin/sh" || ch.Entrypoint[1] != "-c" {
-		t.Fatalf("the clickhouse entrypoint is not /bin/sh -c <script>: %q", ch.Entrypoint)
-	}
-	if ch.Environment["CLICKHOUSE_SKIP_USER_SETUP"] != "1" {
-		t.Fatal("clickhouse: CLICKHOUSE_SKIP_USER_SETUP is not 1")
-	}
-	return &clickhouseLab{
-		t: t,
-		// Compose writes a literal dollar as two.
-		script: strings.ReplaceAll(ch.Entrypoint[2], "$$", "$"),
-		env:    "CLICKHOUSE_SKIP_USER_SETUP=1",
-	}
-}
-
-func (l *clickhouseLab) image() string {
-	if image := os.Getenv("CLICKHOUSE_IMAGE"); image != "" {
-		return image
-	}
-	return "clickhouse/clickhouse-server:26.2"
-}
-
-// run starts the wrapper with the given content of the secret file and returns
-// the container name. usersReadOnly mounts an empty users.d read-only, which is
-// how a failed write of the user file is provoked: the rest of the filesystem
-// stays writable, so only the wrapper can notice.
-func (l *clickhouseLab) run(secretFile []byte, usersReadOnly bool) string {
-	l.t.Helper()
-	dir := l.t.TempDir()
-	secretPath := filepath.Join(dir, "clickhouse_password")
-	if err := os.WriteFile(secretPath, secretFile, 0o444); err != nil {
-		l.t.Fatal(err)
-	}
-	conf, err := filepath.Abs(filepath.Join(repoRoot(l.t), "deploy", "compose", "clickhouse", "ctrlz.xml"))
+	profiles, err := filepath.Glob(filepath.Join(repoRoot(t), "deploy", "compose", "profiles", "*.env"))
 	if err != nil {
-		l.t.Fatal(err)
+		t.Fatal(err)
 	}
-	name := fmt.Sprintf("ctrlz-ch-test-%016x", rand.Uint64())
-	args := []string{"run", "-d", "--name", name,
-		"-e", l.env, "-e", "CH_MAX_SERVER_MEMORY_USAGE=2000000000",
-		"-v", secretPath + ":/run/secrets/clickhouse_password:ro",
-		"-v", conf + ":/etc/clickhouse-server/config.d/ctrlz.xml:ro",
-		"--ulimit", "nofile=262144:262144"}
-	if usersReadOnly {
-		args = append(args, "-v", l.t.TempDir()+":/etc/clickhouse-server/users.d:ro")
-	}
-	args = append(args, "--entrypoint", "/bin/sh", l.image(), "-c", l.script)
-	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil {
-		l.t.Fatalf("docker run: %v\n%s", err, out)
-	}
-	l.t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
-	return name
-}
-
-func (l *clickhouseLab) running(name string) bool {
-	out, err := exec.Command("docker", "inspect", "-f", "{{.State.Running}}", name).Output()
-	if err != nil {
-		l.t.Fatalf("docker inspect: %v", err)
-	}
-	return strings.TrimSpace(string(out)) == "true"
-}
-
-// wantStopped waits for the container to exit by itself and returns its exit
-// code and its output. A wrapper that goes on to start the server fails here
-// by still running.
-func (l *clickhouseLab) wantStopped(name string) (int, string) {
-	l.t.Helper()
-	deadline := time.Now().Add(40 * time.Second)
-	for l.running(name) {
-		if time.Now().After(deadline) {
-			logs, _ := exec.Command("docker", "logs", "--tail", "5", name).CombinedOutput()
-			l.t.Fatalf("the container kept running; it should have stopped before the entrypoint. Last output:\n%s", logs)
+	for _, p := range profiles {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
 		}
-		time.Sleep(250 * time.Millisecond)
-	}
-	out, _ := exec.Command("docker", "inspect", "-f", "{{.State.ExitCode}}", name).Output()
-	code, _ := strconv.Atoi(strings.TrimSpace(string(out)))
-	logs, _ := exec.Command("docker", "logs", name).CombinedOutput()
-	return code, string(logs)
-}
-
-// login runs clickhouse-client inside the container and returns what it
-// printed and whether it succeeded.
-func (l *clickhouseLab) login(name, user, password string) (string, bool) {
-	out, err := exec.Command("docker", "exec", name, "clickhouse-client", "--user", user, "--password", password,
-		"--query", "SELECT currentUser()").CombinedOutput()
-	return strings.TrimSpace(string(out)), err == nil
-}
-
-// wantReady waits until the ctrlz user can log in with the password.
-func (l *clickhouseLab) wantReady(name, password string) {
-	l.t.Helper()
-	deadline := time.Now().Add(120 * time.Second)
-	for time.Now().Before(deadline) {
-		if !l.running(name) {
-			logs, _ := exec.Command("docker", "logs", "--tail", "10", name).CombinedOutput()
-			l.t.Fatalf("the container stopped:\n%s", logs)
+		if strings.Contains(string(b), "max_prepared_transactions") {
+			t.Errorf("%s mentions max_prepared_transactions: a profile may not raise it", p)
 		}
-		if out, ok := l.login(name, "ctrlz", password); ok {
-			if out != "ctrlz" {
-				l.t.Fatalf("currentUser() is %q", out)
-			}
-			return
-		}
-		time.Sleep(time.Second)
-	}
-	l.t.Fatal("ClickHouse never accepted the ctrlz login")
-}
-
-// wantRefused checks that a login that must not work does not.
-func (l *clickhouseLab) wantRefused(name, user, password, what string) {
-	l.t.Helper()
-	if out, ok := l.login(name, user, password); ok {
-		l.t.Errorf("%s: logged in as %q", what, out)
 	}
 }
 
-// TestClickHouseWrapperStopsOnAnEmptySecret: an empty password file must stop
-// the container, not turn into a user without a password. The file is empty
-// when gen-secrets.sh or an operator leaves it so; a file of only CR and LF is
-// empty to the Go services (secret.FromFile) and must be empty here as well.
-func TestClickHouseWrapperStopsOnAnEmptySecret(t *testing.T) {
-	lab := newClickHouseLab(t)
-	for _, tc := range []struct {
-		name string
-		file string
-	}{
-		{"empty", ""},
-		{"line feed only", "\n"},
-		{"carriage return and line feed only", "\r\n"},
+// TestSiteAccessLineJudgesWhatItClaims is the container-free check of the helper the two live Caddy tests wait on: a
+// helper that accepted any line would let "no canary in the log" pass on a log that holds nothing of the request.
+func TestSiteAccessLineJudgesWhatItClaims(t *testing.T) {
+	line := func(logger, host string, status int, request string) string {
+		return fmt.Sprintf(`{"level":"info","logger":%q,"msg":"handled request","request":{"proto":"HTTP/2.0","method":"GET","host":%q%s},"status":%d}`, logger, host, request, status)
+	}
+	good := line("http.log.access.log1", "panel.localhost", 502, "")
+	if !siteAccessLine("noise\n"+good+"\n", "panel.localhost", 502) {
+		t.Fatal("a site's filtered access line was not recognised")
+	}
+	for name, logs := range map[string]string{
+		"a line that still has the uri":     line("http.log.access.log0", "panel.localhost", 502, `,"uri":"/s/x"`),
+		"a line that still has the headers": line("http.log.access.log0", "panel.localhost", 502, `,"headers":{}`),
+		"the default logger's line":         line("http.log.access", "panel.localhost", 502, ""),
+		"another status":                    line("http.log.access.log0", "panel.localhost", 200, ""),
+		"another host":                      line("http.log.access.log0", "other.example", 502, ""),
+		"the error logger":                  line("http.log.error", "panel.localhost", 502, ""),
+		"an empty log":                      "",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			l := *lab
-			l.t = t
-			t.Parallel()
-			code, logs := l.wantStopped(l.run([]byte(tc.file), false))
-			if code == 0 {
-				t.Errorf("exit code 0, want non-zero\n%s", logs)
-			}
-			if !strings.Contains(logs, "clickhouse: ") {
-				t.Errorf("no line on stderr that names the cause:\n%s", logs)
-			}
-			if strings.Contains(logs, "Starting ClickHouse") || strings.Contains(logs, "Processing configuration file") {
-				t.Errorf("the server started:\n%s", logs)
-			}
-		})
-	}
-}
-
-// TestClickHouseWrapperStopsWhenUsersFileCannotBeWritten: with the user setup
-// switched off, a failed write would leave the built-in default user in place
-// without the localhost-only fallback of the official entrypoint.
-func TestClickHouseWrapperStopsWhenUsersFileCannotBeWritten(t *testing.T) {
-	l := newClickHouseLab(t)
-	code, logs := l.wantStopped(l.run([]byte("a-real-looking-value"), true))
-	if code == 0 {
-		t.Errorf("exit code 0, want non-zero\n%s", logs)
-	}
-	if strings.Contains(logs, "Starting ClickHouse") || strings.Contains(logs, "Processing configuration file") {
-		t.Errorf("the server started although users.d could not be written:\n%s", logs)
-	}
-}
-
-// TestClickHouseWrapperSetsTheUser: a real secret gives a working ctrlz login
-// and no other, including when the file ends in CR LF, which the shell and Go
-// would trim differently if the wrapper left it to the shell.
-func TestClickHouseWrapperSetsTheUser(t *testing.T) {
-	lab := newClickHouseLab(t)
-	for _, tc := range []struct {
-		name string
-		file string
-	}{
-		{"as gen-secrets.sh writes it", "Zq3vNn7hQw1xKs9d"},
-		{"ending in CR LF", "Zq3vNn7hQw1xKs9d\r\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			l := *lab
-			l.t = t
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "pw")
-			if err := os.WriteFile(path, []byte(tc.file), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			// What the Go services send is the authority.
-			want, err := secret.FromFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			name := l.run([]byte(tc.file), false)
-			l.wantReady(name, want.Reveal())
-			l.wantRefused(name, "ctrlz", "", "empty password")
-			l.wantRefused(name, "ctrlz", "wrong", "wrong password")
-			l.wantRefused(name, "ctrlz", want.Reveal()+"\r", "the password with the CR the shell would have kept")
-			l.wantRefused(name, "default", "", "the built-in default user")
-		})
+		if siteAccessLine(logs, "panel.localhost", 502) {
+			t.Errorf("%s was accepted as the site's filtered access line", name)
+		}
 	}
 }

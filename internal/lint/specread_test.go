@@ -25,21 +25,28 @@ import (
 // workspace (Plan.md next to the repository) a missing spec is a failure, so the rule
 // cannot go quiet by a moved file. CTRLZ_SPEC overrides the path for a clone made for a
 // review.
-func specFile(t *testing.T) string {
+func specFile(t *testing.T) string { return specFileNamed(t, "p1-auth.md") }
+
+// specFileNamed is specFile for another spec of docs/specs (the P2 spec holds the table routes-profiles).
+func specFileNamed(t *testing.T, name string) string {
 	t.Helper()
 	if p := os.Getenv("CTRLZ_SPEC"); p != "" {
-		return p
+		// The override names p1-auth.md; the other specs of docs/specs sit next to it.
+		if name == "p1-auth.md" {
+			return p
+		}
+		return filepath.Join(filepath.Dir(p), name)
 	}
 	root := repoRoot(t)
 	ws := filepath.Dir(root)
-	p := filepath.Join(ws, "docs", "specs", "p1-auth.md")
+	p := filepath.Join(ws, "docs", "specs", name)
 	if _, err := os.Stat(p); err == nil {
 		return p
 	}
 	if _, err := os.Stat(filepath.Join(ws, "Plan.md")); err == nil {
 		t.Fatalf("the workspace is at %s but %s is missing", ws, p)
 	}
-	t.Skip("no workspace around this repository, so docs/specs/p1-auth.md is not available")
+	t.Skip("no workspace around this repository, so docs/specs/" + name + " is not available")
 	return ""
 }
 
@@ -204,4 +211,14 @@ func section(lines []string, prefix string) (string, bool) {
 		b.WriteByte('\n')
 	}
 	return b.String(), true
+}
+
+// readSpecFile reads another spec of docs/specs by file name.
+func readSpecFile(t *testing.T, name string) []string {
+	t.Helper()
+	b, err := os.ReadFile(specFileNamed(t, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n")
 }

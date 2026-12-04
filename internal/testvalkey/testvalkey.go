@@ -19,10 +19,13 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/Kup1ng/CtrlZ-Panel/deploy"
 )
 
-// Image is the Valkey under test, the one the Compose stack runs.
-const Image = "valkey/valkey:8.1"
+// Image is the Valkey under test: the reference docker-compose.yml pins, read through deploy.Image so
+// this package keeps no tag of its own (round 16, admin-r16-15).
+func Image() string { return deploy.Image("VALKEY_IMAGE") }
 
 // Server is a running container.
 type Server struct {
@@ -58,6 +61,12 @@ func Start(ctx context.Context) (*Server, error) {
 }
 
 func start(ctx context.Context) (*Server, error) {
+	// The reaper testcontainers starts beside this container holds the Docker socket and is named by tag alone:
+	// make the local copy of that tag the reviewed bytes first (admin-r17-2, -8).
+	deploy.RemoveStaleTestContainers()
+	if err := deploy.PinReaper(ctx); err != nil {
+		return nil, err
+	}
 	// A fixed host port, as testpg does: a stopped container that is started
 	// again keeps its address, so a client built before the outage finds the
 	// server where it was (the "Valkey back" row of spec 18.3).
@@ -67,7 +76,7 @@ func start(ctx context.Context) (*Server, error) {
 	}
 	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        Image,
+			Image:        Image(),
 			ExposedPorts: []string{"6379/tcp"},
 			HostConfigModifier: func(hc *container.HostConfig) {
 				hc.PortBindings = network.PortMap{network.MustParsePort("6379/tcp"): {{HostPort: strconv.Itoa(hostPort)}}}
@@ -78,13 +87,13 @@ func start(ctx context.Context) (*Server, error) {
 	})
 	if err != nil {
 		if c != nil {
-			_ = c.Terminate(ctx)
+			terminateFresh(ctx, c)
 		}
 		return nil, err
 	}
 	host, err := c.Host(ctx)
 	if err != nil {
-		_ = c.Terminate(ctx)
+		terminateFresh(ctx, c)
 		return nil, err
 	}
 	if host == "localhost" { // see testpg: the resolver is slow under load
@@ -92,7 +101,7 @@ func start(ctx context.Context) (*Server, error) {
 	}
 	port, err := c.MappedPort(ctx, "6379/tcp")
 	if err != nil {
-		_ = c.Terminate(ctx)
+		terminateFresh(ctx, c)
 		return nil, err
 	}
 	_ = port
@@ -157,4 +166,13 @@ func RunMain(m *testing.M, use func(*Server)) int {
 	defer tcancel()
 	_ = s.Terminate(tctx)
 	return code
+}
+
+// terminateFresh removes a container on an error path with a deadline of its own: the start-up context is the
+// one that has expired when the start gave up on a wait, and Terminate on it fails at once and leaves the
+// container (and the reaper of the run) behind. WithoutCancel keeps its values and drops its end.
+func terminateFresh(ctx context.Context, c testcontainers.Container) {
+	tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	_ = c.Terminate(tctx)
 }

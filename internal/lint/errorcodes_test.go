@@ -90,6 +90,10 @@ var requestHelpers = map[string]string{
 	"login":       "/auth/login",
 	"reissuePath": "/tenants/x/users/x/one-time-password",
 	"reissue":     "/tenants/x/users/x/one-time-password",
+	// The Xray config tests of internal/adminapi (p4b-proxy 13.1), each a request of one fixed path.
+	"xrayCreateReq": "/nodes/x/xray-configs",
+	"xrayPutReq":    "/xray-configs/x",
+	"xrayCopyReq":   "/nodes/x/xray-configs:copy",
 }
 
 // pathsIn returns the string literals of an expression that look like a path.

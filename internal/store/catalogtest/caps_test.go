@@ -49,6 +49,50 @@ $$ SELECT p_count < (SELECT s.otp_cap_ip FROM ctrlz.system_settings s) $$`}},
 		{"the cap on the left", "compares a *_cap* value without ctrlz.cap_reached",
 			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe(p_count integer) RETURNS boolean LANGUAGE sql STABLE AS
 $$ SELECT (SELECT s.otp_cap_ip FROM ctrlz.system_settings s) > p_count $$`}},
+		// sms-r16-4, sms-r16-17: the guard reads no spelling. A limit called anything, and a comparison
+		// through an alias, a CTE, BETWEEN or a variable, are met by what the database holds.
+		{"a numeric column of system_settings that is neither a limit nor declared not to be", "unexpected system_settings.sms_burst_limit",
+			[]string{`ALTER TABLE ctrlz.system_settings ADD COLUMN sms_burst_limit integer`}},
+		{"a numeric column of the per-tenant entitlements nobody decided about", "unexpected tenant_entitlements.max_probe",
+			[]string{`ALTER TABLE ctrlz.tenant_entitlements ADD COLUMN max_probe integer`}},
+		{"a numeric column of the plans nobody decided about", "unexpected plans.burst_probe",
+			[]string{`ALTER TABLE ctrlz.plans ADD COLUMN burst_probe integer`}},
+		{"a limit compared through a CTE alias", "names the limit sms_outbox_cap_daily outside every call of ctrlz.cap_reached",
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe(p_count integer) RETURNS boolean LANGUAGE sql STABLE AS
+$$ WITH s AS (SELECT sms_outbox_cap_daily AS c FROM ctrlz.system_settings) SELECT p_count < (SELECT c FROM s) $$`}},
+		{"a limit compared with BETWEEN", "names the limit otp_cap_ip outside every call of ctrlz.cap_reached",
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe(p_count integer) RETURNS boolean LANGUAGE sql STABLE AS
+$$ SELECT p_count BETWEEN 0 AND (SELECT otp_cap_ip FROM ctrlz.system_settings) $$`}},
+		{"a limit read into a variable", "names the limit otp_cap_phone outside every call of ctrlz.cap_reached",
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe(p_count integer) RETURNS boolean LANGUAGE plpgsql STABLE AS
+$$ DECLARE v integer; BEGIN SELECT otp_cap_phone INTO v FROM ctrlz.system_settings; RETURN p_count >= v; END $$`}},
+		// sms-r17-10: judged limit by limit. A function that calls the shared compare for one limit and
+		// compares another by hand is refused; before, the call anywhere cleared the whole text.
+		{"the shared compare for one limit and a hand compare of another", "names the limit otp_cap_phone outside every call of ctrlz.cap_reached",
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe(p_count integer) RETURNS boolean LANGUAGE plpgsql STABLE AS
+$$ DECLARE v integer; BEGIN SELECT otp_cap_phone INTO v FROM ctrlz.system_settings;
+  RETURN ctrlz.cap_reached(p_count, (SELECT otp_cap_ip FROM ctrlz.system_settings)) AND p_count >= v; END $$`}},
+		// sms-r18-6: the database can hand a whole limit row to a caller with no text that names a limit
+		// column: a view over a limit table, a function that returns the row type, one that returns the row
+		// as jsonb, and a transitive view.
+		{"a view over a limit table", "a view over a limit table hands a caller every limit",
+			[]string{`CREATE VIEW ctrlz.zz_probe_v AS SELECT * FROM ctrlz.system_settings`}},
+		{"a view over a limit table of the entitlements", "a view over a limit table hands a caller every limit",
+			[]string{`CREATE VIEW ctrlz.zz_probe_v AS SELECT e.tenant_id FROM ctrlz.tenant_entitlements e`}},
+		{"a materialized view over a limit table", "a view over a limit table hands a caller every limit",
+			[]string{`CREATE MATERIALIZED VIEW ctrlz.zz_probe_v AS SELECT s.registration_mode FROM ctrlz.system_settings s`}},
+		{"a function that returns the row type of a limit table", "takes or returns the row type of a limit table",
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe() RETURNS ctrlz.system_settings LANGUAGE sql STABLE AS $$ SELECT * FROM ctrlz.system_settings $$`}},
+		{"a function that returns a set of the row type", "takes or returns the row type of a limit table",
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe() RETURNS SETOF ctrlz.plans LANGUAGE sql STABLE AS $$ SELECT * FROM ctrlz.plans $$`}},
+		{"a function that takes the row type", "takes or returns the row type of a limit table",
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe(r ctrlz.system_settings) RETURNS integer LANGUAGE sql IMMUTABLE AS $$ SELECT 1 $$`}},
+		{"a function that returns the row as jsonb", "names the limit table system_settings",
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe() RETURNS jsonb LANGUAGE sql STABLE AS $$ SELECT to_jsonb(s) FROM ctrlz.system_settings s $$`}},
+		// sms-r18-11: what stands inside the call of the shared expression is a value.
+		{"a limit compared by hand inside the call", "inside the arguments of ctrlz.cap_reached",
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_probe(p integer) RETURNS boolean LANGUAGE sql STABLE AS
+$$ SELECT ctrlz.cap_reached(CASE WHEN p > 3 THEN 1 ELSE 0 END, 1) $$`}},
 		{"the OTP issue goes back to its own comparison", "compares a *_cap* value without ctrlz.cap_reached",
 			[]string{`CREATE OR REPLACE FUNCTION ctrlz_fn.auth_otp_issue(p_phone text, p_purpose text, p_code_hash bytea, p_delivery_ct bytea, p_ip inet, p_trusted boolean)
 RETURNS TABLE (id uuid, allowed boolean) LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS

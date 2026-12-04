@@ -28,7 +28,7 @@ functions:
       ended by statement_timeout or idle_in_transaction_session_timeout, and the keys the system takes
       (hashtextextended('ctrlz.audit_log', 0), 'ctrlz.ip_claim_request:<tenant>') can be computed by
       anyone. ctrlz_auth owns the definer functions that take the transaction-level lock
-      (ip_claim_request, audit_lock). ctrlz_migrator is goose's session locker (one migration run at a
+      (ip_claim_link, ip_claim_admin_add, audit_lock; the first two keep the tenant key the old ip_claim_request used). ctrlz_migrator is goose's session locker (one migration run at a
       time); it logs in only from the migrate container. No role that serves requests holds one: the
       admin service takes the audit lock through ctrlz_fn.audit_lock(), which locks that one key.
     execute:
@@ -69,6 +69,72 @@ functions:
       sizes family's measure of what other sessions wrote. They were in no pattern, so check 30 never
       judged them. Nobody of ours needs them. Catalog check 31 keeps the same gap from opening again:
       it lists everything PUBLIC may use in pg_catalog.
+    execute: {}
+
+  - family: binary-upgrade
+    like: ['binary\_upgrade\_%']
+    names: []
+    why: >-
+      pg_upgrade's own helpers (they refuse to run outside a binary-upgrade server, but PUBLIC holds
+      EXECUTE by default). A minor release adds one without notice: 18.7 added
+      binary_upgrade_set_next_attribute_versions and catalog check 31 failed on a runner that pulled it
+      (db-r16-1). A PATTERN, not a name, so the next one is closed by the same bootstrap loop and judged
+      by check 30 and by the migrate step with no line written. Nobody of ours needs them.
+    execute: {}
+
+  - family: large-objects
+    like: ['lo\_%']
+    names: [loread, lowrite]
+    why: >-
+      A large object is created with lo_create, lo_from_bytea or lo_open and needs no grant on anything:
+      a role with only CONNECT stores any amount of data in pg_largeobject, outside ctrlz, outside every
+      retention sweep and every column grant, and it outlives the session (db-r16-15). The volume then
+      fills for every tenant, and nothing in the schema shows where the space went. Nobody of ours uses
+      large objects. lo_import and lo_export are superuser-only already and are listed here by the pattern.
+    execute: {}
+
+  - family: transaction-status-and-snapshots
+    like: []
+    names: [pg_current_snapshot, txid_current_snapshot, pg_xact_status, txid_status, pg_get_multixact_members,
+            pg_xact_commit_timestamp, pg_xact_commit_timestamp_origin, pg_last_committed_xact]
+    why: >-
+      These read what OTHER transactions did with no privilege on the tables they did it to: the
+      transaction ids in progress (a snapshot lists the write transactions running now), whether a given
+      transaction committed or rolled back, who holds a multixact, and commit times. A role that polls
+      them while a request is made from outside can tell a request that caused write transactions (a real
+      one-time code, and the worker's claim, send and cost transactions after it) from one that did not
+      (db-r16-16; rule known-unknown-oracle). Reading the role's OWN transaction id (pg_current_xact_id,
+      txid_current, a RETURNING of xmin) cannot be closed and stays the declared open item.
+    execute: {}
+
+  - family: wal-writes-and-notifications
+    like: []
+    names: [pg_logical_emit_message, pg_notify]
+    why: >-
+      pg_logical_emit_message writes a record of any size to the WAL with no grant on any table, so any
+      role can grow the log for every tenant. pg_notify is the function spelling of NOTIFY: nothing in
+      the module notifies (rule no-notify), and the function revoked here means that a definer function
+      which calls it in ANY spelling (a Unicode-escaped identifier, a dynamic EXECUTE) fails with 42501
+      the first time it runs, where the text checks (catalog check 32, the Go lint) judge only the
+      spellings they know (db-r16-17). The statements NOTIFY and LISTEN are keywords and have no
+      privilege to revoke; check 32 and the behaviour test of rule no-notify judge those.
+    execute: {}
+
+  - family: string-as-sql
+    like: ['query\_to\_xml%', 'cursor\_to\_xml%', 'table\_to\_xml%', 'schema\_to\_xml%', 'database\_to\_xml%']
+    names: [ts_stat, currtid2]
+    exact: ['ts_rewrite(tsquery, text)']
+    why: >-
+      These run a string, or read a relation named by their argument, as the CALLER: query_to_xml and
+      cursor_to_xml run a query text, table_to_xml, schema_to_xml and database_to_xml walk relations named by
+      an argument, ts_stat runs its argument as a query, currtid2 opens the relation its text argument names and answers with
+      the exact block count of any table (its tid error) outside row security, and ts_rewrite(tsquery, text) runs its second argument
+      as a query (the three-argument form takes a tsquery pair and does not, and stays open). They turn any
+      SQL text the application builds into a statement that no review of the source sees, which is how a
+      session setting (the tenant id) or an advisory lock could be set by a query the lint reads as a plain
+      call (T-535, P6 9.8; the SQL lint already refuses the names in our own code). Nobody of ours needs
+      them. Closed in bootstrap/20-database.sql, so an installed database gets it from repair.sh, and the
+      migrate step refuses until then because check 30 judges the family on every start.
     execute: {}
 
 relations:

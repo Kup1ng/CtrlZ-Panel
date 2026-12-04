@@ -22,7 +22,7 @@ import (
 // serviceHandler builds the API handler of the api and admin roles around the
 // health mux (spec 2.3). Other roles, and a process with no database, keep the
 // plain mux. The returned close function releases the rate limiter's connection.
-func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, health httpx.Health) (http.Handler, func(), error) {
+func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, draining <-chan struct{}, health httpx.Health) (http.Handler, func(), error) {
 	if !servesRoutes(cfg, st != nil) {
 		// The health mux answers loopback peers only on every role (rule 28, admin-r11-4); the routers of
 		// api and admin wrap it themselves where they mount it.
@@ -36,7 +36,7 @@ func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, 
 	closeFn := func() {}
 	switch {
 	case cfg.ValkeyAddr != "":
-		v := ratelimit.NewValkey(ratelimit.ValkeyConfig{Addr: cfg.ValkeyAddr, Username: cfg.ValkeyUsername, Password: cfg.ValkeyPassword, IndexKey: ratelimit.IndexKey(svc)})
+		v := ratelimit.NewValkey(ratelimit.ValkeyConfig{Addr: cfg.ValkeyAddr, Username: cfg.ValkeyUsername, Password: cfg.ValkeyPassword, IndexKey: ratelimit.IndexKey(svc), Log: log})
 		lc.Backend, closeFn = v, v.Close
 	case cfg.Env != EnvProduction:
 		// A development or test stack with no Valkey keeps its limits in process.
@@ -75,6 +75,10 @@ func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, 
 
 	var h http.Handler
 	var err error
+	if err := cfg.SpoolDirProblem(); err != nil {
+		closeFn()
+		return nil, func() {}, err
+	}
 	if cfg.Role == RoleAPI {
 		// The queue of work owed after an answer (failed-login trail rows) is built here and not
 		// inside api.New so the process can wait for it: the close function runs after the server
@@ -92,11 +96,29 @@ func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, 
 			}
 			prev()
 		}
-		h, err = api.New(api.Deps{Log: log, Store: st, Sessions: sessions, Limiter: limiter, Keys: rt.Keys, Hasher: rt.Hasher, PanelHost: cfg.PanelHost, Strict: strict, TrustedProxies: cfg.TrustedProxies, After: after}, health)
+		port, closePort, perr := newAnalyticsPort(cfg, st, log)
+		if perr != nil {
+			closeFn()
+			return nil, func() {}, perr
+		}
+		prevPort := closeFn
+		closeFn = func() { prevPort(); closePort() }
+		h, err = api.New(api.Deps{Analytics: port, Draining: draining, Log: log, Store: st, Sessions: sessions, Limiter: limiter, Keys: rt.Keys, Invites: rt.Public, Hasher: rt.Hasher, PanelHost: cfg.PanelHost, ClaimHost: cfg.ClaimHost, Strict: strict, PlainHTTPOrigin: plainHTTPOrigin(cfg.Env), TrustedProxies: cfg.TrustedProxies, After: after, SpoolDir: cfg.SpoolDir}, health)
 	} else {
+		install, ierr := newInstaller(cfg)
+		if ierr != nil {
+			closeFn()
+			return nil, func() {}, ierr
+		}
+		intake, ierr := newIntake(cfg)
+		if ierr != nil {
+			closeFn()
+			return nil, func() {}, ierr
+		}
 		h, err = adminapi.New(adminapi.Deps{
+			Install: install, Intake: intake,
 			Log: log, Store: st, Sessions: sessions, Limiter: limiter, Keys: rt.Keys, Hasher: rt.Hasher,
-			AdminHost: cfg.AdminHost, PanelHost: cfg.PanelHost, Env: string(cfg.Env), Strict: strict, TrustedProxies: cfg.TrustedProxies,
+			AdminHost: cfg.AdminHost, PanelHost: cfg.PanelHost, Env: string(cfg.Env), Strict: strict, PlainHTTPOrigin: plainHTTPOrigin(cfg.Env), TrustedProxies: cfg.TrustedProxies,
 		}, health)
 	}
 	if err != nil {
@@ -137,3 +159,8 @@ func requireLoopbackIfHealthOnly(cfg Config, haveDB bool) error {
 	}
 	return fmt.Errorf("app: the %s role serves only the health endpoints here and must listen on a loopback address (CTRLZ_LISTEN=127.0.0.1:PORT), not on %q", cfg.Role, host)
 }
+
+// plainHTTPOrigin says whether an http Origin on the service's own host is accepted. Only a development or a test
+// run is served over plain http; production is not exempt, and a value of Env nobody listed is not either, so the
+// answer is never true by default (tenant-r18-18: the first form took it from strict, which is on in dev).
+func plainHTTPOrigin(env Env) bool { return env == EnvDev || env == EnvTest }

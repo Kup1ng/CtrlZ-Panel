@@ -8,6 +8,15 @@ Every icon under `svg/` was drawn from scratch for Ctrl Z, on a 24 grid with a 1
 
 | File | Author | Date | Method |
 |---|---|---|---|
+| svg/devices/browser.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/devices/computer.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/devices/device.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/devices/network.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/devices/phone.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/devices/router.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/devices/server.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/devices/tablet.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/devices/tv.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
 | svg/filters/ads-trackers.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
 | svg/filters/adult.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
 | svg/filters/ai.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
@@ -28,6 +37,20 @@ Every icon under `svg/` was drawn from scratch for Ctrl Z, on a 24 grid with a 1
 | svg/filters/torrents.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
 | svg/filters/url-shorteners.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
 | svg/filters/vpn-dns.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
+| svg/options/block-response.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/cname.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/default-rule.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/disable.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/dns64.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/dnssec.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/ecs.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/exfiltration.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/rebind.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/restricted-youtube.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/safe-search.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/options/ttl.svg | Claude, for Ctrl Z | 2026-11-26 | drawn from scratch |
+| svg/protocols/encrypted.svg | Claude, for Ctrl Z | 2026-12-04 | drawn from scratch |
+| svg/protocols/plain.svg | Claude, for Ctrl Z | 2026-12-04 | drawn from scratch |
 | svg/rules/action-block.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
 | svg/rules/action-bypass.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
 | svg/rules/action-redirect.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
@@ -48,6 +71,14 @@ Every icon under `svg/` was drawn from scratch for Ctrl Z, on a 24 grid with a 1
 | svg/services/tools.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
 | svg/services/vendors.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
 | svg/services/video.svg | Claude, for Ctrl Z | 2026-11-07 | drawn from scratch |
+| svg/setup/desktop.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/setup/laptop.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/setup/terminal.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/setup/phone.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/setup/browser.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/setup/tv.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/setup/tv-box.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
+| svg/setup/router.svg | Claude, for Ctrl Z | 2026-11-25 | drawn from scratch |
 
 ## Brand
 
@@ -56,3 +87,7 @@ Every icon under `svg/` was drawn from scratch for Ctrl Z, on a 24 grid with a 1
 | brand/Logo.svg | the owner | 2026-11-06 | supplied by the owner |
 
 `brand/Logo.png` is the PNG of the same mark, also supplied by the owner (D14).
+
+## Service logos
+
+`logos/*.svg` are copied by `scripts/logos.mjs` from the pinned `simple-icons` package and are not listed above: `logos/manifest.json` is their provenance (package version and slug, licence, guidelines address as text), and `docs/licences/simple-icons.md` is the rule. No Control D file was opened, traced or used for them (D13).

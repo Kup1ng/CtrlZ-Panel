@@ -45,6 +45,23 @@ func advisoryKeys() map[string]string {
 	return map[string]string{
 		"ctrlz.audit_log":         "audit_log",
 		"ctrlz.ip_claim_request:": "ip_claims",
+		// D82: the address lock of ip_claim_link, taken after the tenant key and before any claim row.
+		"ctrlz.ip_claim_addr:": "ip_claims",
+		// The lock that serialises the creators of profiles of one tenant (spec 3.4): it takes the
+		// rank of the idempotency keys, before users, and ctrlz_fn.profile_tenant_lock is the only
+		// caller.
+		"ctrlz.profile_create:": "idempotency_keys",
+		// The OTP issue serialises the requests of one phone (db-r18-2); the rows it then counts are
+		// sms_counters (500) and it adds a challenge (otp_challenges, 480), so the lock is ranked with the
+		// challenges: nothing takes an OTP challenge row and then asks for this lock.
+		"ctrlz.otp_issue:": "otp_challenges",
+		// The two constraint triggers of the node tables serialise on a key of their own (P4 migration 0100); the
+		// rows they then read are in the node band, so the lock takes that rank.
+		"ctrlz.node_pairs_one_peer":    "node_pairs",
+		"ctrlz.node_upstreams_no_loop": "node_upstreams",
+		// The single writer of config_log.seq (the compiler) and the log pruning of the worker take the lock of
+		// PS 10 through ctrlz_fn.config_log_lock (P4 6.1, 8); the rows under it are config_log's, in the band.
+		"ctrlz.config_log": "config_log",
 	}
 }
 
@@ -301,7 +318,8 @@ func Analyze(sql string) ([]Touch, error) {
 					if err := unranked(t, "insert"); err != nil {
 						return nil, err
 					}
-					for _, parent := range sortedParents(t) {
+					cols, _ := insertTarget(toks, i+1)
+					for _, parent := range sortedParents(t, cols) {
 						emit(Touch{Table: parent, Mode: KeyShare})
 					}
 					// An upsert locks the row it conflicts with, which is somebody
@@ -435,8 +453,13 @@ func contains(l []string, s string) bool {
 
 // lockClause recognises FOR UPDATE, FOR NO KEY UPDATE, FOR SHARE and FOR KEY
 // SHARE at tokens[i] and returns the clause and the index after it. Any other
-// FOR (a plpgsql loop) is "".
+// word, and any other FOR (a plpgsql loop), is "". It is the one recogniser of a
+// row lock: Analyze ranks what it finds and LockingSubselects counts it, so the
+// two cannot disagree about what a lock is (sms-r18-20).
 func lockClause(toks []token, i int) (string, int) {
+	if !isWord(toks[i], "for") {
+		return "", i + 1
+	}
 	w := func(k int) string {
 		if i+k < len(toks) && toks[i+k].k == 'w' {
 			return toks[i+k].s
@@ -546,9 +569,9 @@ func isRanked(table string) bool { _, ok := Of(table); return ok }
 // order of its own; key shares do not conflict with each other, so the order
 // among them can only matter to a writer that takes FOR UPDATE on a parent, and
 // the rule forbids that on the tables where it would (users).
-func sortedParents(table string) []string {
+func sortedParents(table string, cols []string) []string {
 	var out []string
-	for _, p := range Parents(table) {
+	for _, p := range InsertParents(table, cols) {
 		if !Inert(p) {
 			out = append(out, p)
 		}

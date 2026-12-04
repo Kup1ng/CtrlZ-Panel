@@ -13,6 +13,12 @@ export PATH="$gobin:$PATH"
 # The shared module, which both repositories carry an identical copy of. Only one copy is
 # here: the equality of the two is checked by the local run, which has both repositories.
 "$here/scripts/shared-verify.sh"
+# A _test.go file of shared that go leaves out on this runner (a _windows_test.go name, a build
+# tag) is run by no job: the planner proves the test files of the root module only, and
+# `shardrun module shared` judges only what `go list ./...` lists, so such a test would run
+# nowhere and the run would stay green (CI review round 7, ci-r7-2). gofiles.sh is one file in both
+# overlays (identical_overlay_files in ci/publish.json).
+sh "$here/.github/ci/gofiles.sh" "$here/shared" "$here"
 go -C "$here/shared" build ./...
 go -C "$here/shared" vet ./...
 # Not a bare `go test`: shardrun reads the -json result, so a test of shared that skips (the
@@ -63,8 +69,22 @@ baseline="$here/scripts/proto-baseline/image.binpb"
 
 # The Panel module.
 cd "$here"
-test -z "$(gofmt -l cmd internal tools migrations)" || { echo "gofmt: run gofmt -w"; gofmt -l cmd internal tools migrations; exit 1; }
+# Every Go file of the tree, as scripts/ci.sh reads it (round 18, admin-r18-9): a list of directories goes stale, and
+# deploy/ and api/ held Go that no gofmt gate read. The snapshot is a git tree too, but find asks the file system and
+# needs nothing of git, which is the branch ci.sh falls back to. A test (static-gofmt.test.mjs) holds this scope equal to
+# the one of every reviewed ci.sh, so the next change of it is not found by a refused publish only.
+gofiles() { find . -name '*.go' -not -path '*/node_modules/*' -not -path './.git/*'; }
+unformatted=$(gofiles | xargs gofmt -l)
+test -z "$unformatted" || { echo "gofmt: run gofmt -w"; echo "$unformatted"; exit 1; }
 go run ./tools/genmig -check
+# A published migration is frozen (rules.md rule 27, db-r16-28): the manifest may only grow against the copy the
+# last published snapshot carried. scripts/ci.sh runs this when CTRLZ_EARLIER_MANIFEST is set, because it is the
+# publisher that passes it there. Here the snapshot has no history, so the publisher always writes the copy as
+# .github/ci/earlier-applied.sum and publishes nothing without one (scripts/publish.mjs, earlierManifest); a run
+# that lacks the file fails and does not skip, since a guard that quietly looks at nothing is what db-r16-28 was.
+earlier="$here/.github/ci/earlier-applied.sum"
+[ -s "$earlier" ] || { echo "static: $earlier is missing or empty, so the manifest cannot be compared with an earlier copy"; exit 1; }
+go run ./tools/genmig -against "$earlier"
 go build ./...
 # The server code of both APIs is generated from the OpenAPI documents (spec 2.2).
 for p in api adminapi; do

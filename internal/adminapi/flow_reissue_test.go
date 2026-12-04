@@ -15,6 +15,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/ticket"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/credgen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // The tests of T-536 (spec 10.7, 18.1, 18.2, 18.3, 18.4, 18.5). They drive the
@@ -384,9 +385,12 @@ func TestReissueGates(t *testing.T) {
 	b, _ := r.admin(t)
 	u := r.newOTUser(t, b)
 
-	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '10 minutes'`)
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = now() - interval '3 hours'`)
 	before, audits := r.hashOf(t, u), r.reissueAudits(t)
-	b.post(reissuePath(u), map[string]any{}).want(403, "totp_fresh_required")
+	// D88 (p1-auth 3.5a): this route asks for a token made for it and never reads the window.
+	b.noStepUp = true
+	b.post(reissuePath(u), map[string]any{}).want(403, "step_up_required")
+	b.noStepUp = false
 	if r.hashOf(t, u) != before || r.reissueAudits(t) != audits {
 		t.Fatal("a refused call changed something")
 	}
@@ -524,16 +528,10 @@ func TestReissueDatabaseDown(t *testing.T) {
 		}
 	}
 	restart()
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		if _, res := r.tenantLogin(u.Phone, u.Password, false); res.Code == 200 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the original one-time password did not work after the restart")
-		}
-		time.Sleep(time.Second)
-	}
+	testwait.UntilEvery(t, 60*time.Second, time.Second, "the original one-time password to work after the restart", func() bool {
+		_, res := r.tenantLogin(u.Phone, u.Password, false)
+		return res.Code == 200
+	})
 }
 
 // TestReissueArgonGateFull is the last fault row: a full gate is 503

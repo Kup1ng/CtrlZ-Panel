@@ -2,7 +2,6 @@ package smssend_test
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -29,13 +28,22 @@ func TestARecordOfAnAcceptedSendThatTimesOutIsLogged(t *testing.T) {
 	hctx, release := context.WithCancel(r.env.Ctx)
 	defer release()
 	held := make(chan error, 1)
+	r.ensureGlobalRow() // the row the holder locks (a shard of the count is not necessarily this one)
 	hook := func() {
 		go func() {
 			held <- r.env.DB.Exec(hctx, `WITH l AS (SELECT 1 FROM ctrlz.sms_counters WHERE scope = 'global' AND key = 'all'
 			  AND day = (now() AT TIME ZONE 'Asia/Tehran')::date FOR UPDATE) SELECT pg_sleep(30) FROM l`)
 		}()
-		time.Sleep(400 * time.Millisecond)
-		go func() { time.Sleep(500 * time.Millisecond); stop() }()
+		if err := r.env.AwaitSleepers(1); err != nil {
+			t.Error(err)
+		}
+		// The stop arrives once the record is parked on the row.
+		go func() {
+			if err := r.env.AwaitLockWaiters(1); err != nil {
+				t.Error(err)
+			}
+			stop()
+		}()
 	}
 	w, err := smssend.New(smssend.Config{Store: r.worker, Router: r.router, Keys: r.ring, Log: log, BeforeRecord: hook})
 	if err != nil {
@@ -65,14 +73,15 @@ func TestARecordOfAnAcceptedSendThatTimesOutIsLogged(t *testing.T) {
 // at start is the poll-independent path and has its own test (TestRunDrainsWhatWaitedBeforeItStarted).
 func TestRunPollsTheOutboxAndNeverListens(t *testing.T) {
 	r := newRig(t)
-	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	log := slog.New(slog.NewJSONHandler(r.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	w, err := smssend.New(smssend.Config{Store: r.worker, Router: r.router, Keys: r.ring, Log: log})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(r.env.Ctx)
-	done := make(chan error, 1)
-	go func() { done <- w.Run(ctx) }()
+	// The worker has done its first drain and is waiting for the next tick; a request now can only
+	// be found by the poll.
+	done := r.startAndAwaitFirstDrain(ctx, w.Run)
 	defer func() {
 		cancel()
 		select {
@@ -82,9 +91,6 @@ func TestRunPollsTheOutboxAndNeverListens(t *testing.T) {
 		}
 	}()
 
-	// The worker has done its first drain and is waiting for the next tick; a request now can only
-	// be found by the poll.
-	time.Sleep(300 * time.Millisecond)
 	ch := r.request(r.env.A.Phone)
 	deadline := time.Now().Add(4 * time.Second)
 	for r.deliveryCT(ch.ID) && time.Now().Before(deadline) {

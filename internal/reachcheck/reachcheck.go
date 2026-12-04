@@ -14,6 +14,7 @@
 package reachcheck
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"sort"
@@ -50,9 +51,13 @@ func (f QueryFunc) Query(ctx context.Context, sql string, args ...any) (Rows, er
 // Family is one family of pg_catalog objects that PUBLIC can use by default and that either hold
 // shared server state or show what other sessions do (catalog_reach.yaml).
 type Family struct {
-	Family  string              `yaml:"family"`
-	Like    []string            `yaml:"like"`
-	Names   []string            `yaml:"names"`
+	Family string   `yaml:"family"`
+	Like   []string `yaml:"like"`
+	Names  []string `yaml:"names"`
+	// Exact names single overloads as "name(identity args)", for a function whose other overloads are
+	// harmless and stay open (ts_rewrite(tsquery, text) runs its second argument as SQL, the
+	// three-argument form does not). Functions only.
+	Exact   []string            `yaml:"exact"`
 	Why     string              `yaml:"why"`
 	Execute map[string][]string `yaml:"execute"`
 	Select  map[string][]string `yaml:"select"`
@@ -64,26 +69,77 @@ type File struct {
 	Relations []Family `yaml:"relations"`
 }
 
+// Finding is one thing the judgement reports. Security says the live database lets a role or PUBLIC
+// do something the files forbid (a privilege nobody named, a bound a role may not lose). The other
+// findings are about the FILES or about a grant the bootstrap should have given back: a name that
+// matches no object any more, a family with no member, a role named for a privilege it lacks. CI
+// reads them all (catalog check 30) because a person can fix the file the same day; the migrate step
+// of a production start refuses only on Security, because the stack must not stay down for a
+// condition that is harmless and that no re-run of a bootstrap file can repair (db-r16-6).
+type Finding struct {
+	Text     string
+	Security bool
+	// Repair names the file that closes the finding ("" when the text says what to do).
+	Repair string
+}
+
+// Texts returns the text of each finding.
+func Texts(fs []Finding) []string {
+	out := make([]string, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, f.Text)
+	}
+	return out
+}
+
+// SecurityOnly keeps the findings that describe a hole.
+func SecurityOnly(fs []Finding) []Finding {
+	var out []Finding
+	for _, f := range fs {
+		if f.Security {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// decodeStrict reads one embedded fixture and refuses a key it does not know: a mistyped key
+// ('lke:' for 'like:') would otherwise leave a family with no pattern, which matches nothing, which
+// is judged clean (db-r16-11).
+func decodeStrict(name string, into any) error {
+	b, err := catalogfixtures.FS.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	return decodeStrictBytes(name, b, into)
+}
+
+func decodeStrictBytes(name string, b []byte, into any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(b))
+	dec.KnownFields(true)
+	if err := dec.Decode(into); err != nil {
+		return fmt.Errorf("reachcheck: %s: %w", name, err)
+	}
+	return nil
+}
+
+// ParseFile reads a catalog_reach.yaml text with the same strictness as the embedded copy.
+func ParseFile(b []byte) (File, error) {
+	var f File
+	err := decodeStrictBytes("catalog_reach.yaml", b, &f)
+	return f, err
+}
+
 // Embedded reads catalog_reach.yaml and the role names of roles.yaml from the copy inside the
 // binary, so the migrate container needs no file next to it.
 func Embedded() (File, []string, error) {
 	var f File
-	b, err := catalogfixtures.FS.ReadFile("catalog_reach.yaml")
-	if err != nil {
+	if err := decodeStrict("catalog_reach.yaml", &f); err != nil {
 		return f, nil, err
 	}
-	if err := yaml.Unmarshal(b, &f); err != nil {
-		return f, nil, fmt.Errorf("reachcheck: catalog_reach.yaml: %w", err)
-	}
-	b, err = catalogfixtures.FS.ReadFile("roles.yaml")
+	r, err := EmbeddedRoles()
 	if err != nil {
 		return f, nil, err
-	}
-	var r struct {
-		Roles map[string]yaml.Node `yaml:"roles"`
-	}
-	if err := yaml.Unmarshal(b, &r); err != nil {
-		return f, nil, fmt.Errorf("reachcheck: roles.yaml: %w", err)
 	}
 	roles := make([]string, 0, len(r.Roles))
 	for n := range r.Roles {
@@ -116,10 +172,11 @@ func Existing(ctx context.Context, q Querier, roles []string) ([]string, error) 
 // Judge is check 30 (db-r14-3, db-r14-4). For every object that matches a family, each of roles
 // (full role names) holds the privilege if and only if the entry names it, and PUBLIC holds it never.
 // An entry that matches nothing is reported too, so the list cannot collect names a Postgres release
-// dropped. Default deny: a role added later is judged by the same query, and a function added by a
-// later Postgres under a matched name is judged without a line being written.
-func Judge(ctx context.Context, q Querier, f File, roles []string) ([]string, error) {
-	var out []string
+// dropped, and so is a family that matches no object at all (a mistyped pattern). Default deny: a role
+// added later is judged by the same query, and a function added by a later Postgres under a matched
+// name is judged without a line being written.
+func Judge(ctx context.Context, q Querier, f File, roles []string) ([]Finding, error) {
+	var out []Finding
 	for _, fam := range f.Functions {
 		objs, err := objects(ctx, q, fam, "f", roles)
 		if err != nil {
@@ -162,10 +219,14 @@ func objects(ctx context.Context, q Querier, fam Family, kind string, roles []st
 	}
 	// Two constant statements, so the SQL lint can read them (a statement chosen at run time is a
 	// variable, which it refuses in every package it does not exempt).
+	exact := fam.Exact
+	if exact == nil {
+		exact = []string{}
+	}
 	var rows Rows
 	var err error
 	if kind == "f" {
-		rows, err = q.Query(ctx, qFunctions, like, names, roles)
+		rows, err = q.Query(ctx, qFunctions, like, names, roles, exact)
 	} else {
 		rows, err = q.Query(ctx, qRelations, like, names, roles)
 	}
@@ -184,13 +245,17 @@ func objects(ctx context.Context, q Querier, fam Family, kind string, roles []st
 	return out, rows.Err()
 }
 
-func judge(fam Family, noun, priv string, allowed map[string][]string, objs []object, roles []string) []string {
-	var out []string
+func judge(fam Family, noun, priv string, allowed map[string][]string, objs []object, roles []string) []Finding {
+	const repair = "bootstrap/20-database.sql"
+	var out []Finding
+	if len(objs) == 0 {
+		out = append(out, Finding{Text: fmt.Sprintf("catalog reach (%s): the family matches no %s of pg_catalog (a mistyped pattern judges nothing)", fam.Family, noun)})
+	}
 	seen := map[string]bool{}
 	for _, o := range objs {
 		seen[o.name] = true
 		if o.public {
-			out = append(out, fmt.Sprintf("catalog reach (%s): PUBLIC holds %s on pg_catalog %s %s", fam.Family, priv, noun, o.name))
+			out = append(out, Finding{Text: fmt.Sprintf("catalog reach (%s): PUBLIC holds %s on pg_catalog %s %s", fam.Family, priv, noun, o.name), Security: true, Repair: repair})
 		}
 		may := map[string]bool{}
 		for _, r := range allowed[o.name] {
@@ -203,9 +268,9 @@ func judge(fam Family, noun, priv string, allowed map[string][]string, objs []ob
 		for _, r := range roles {
 			switch {
 			case has[r] && !may[r]:
-				out = append(out, fmt.Sprintf("catalog reach (%s): %s holds %s on pg_catalog %s %s, not in catalog_reach.yaml", fam.Family, r, priv, noun, o.name))
+				out = append(out, Finding{Text: fmt.Sprintf("catalog reach (%s): %s holds %s on pg_catalog %s %s, not in catalog_reach.yaml", fam.Family, r, priv, noun, o.name), Security: true, Repair: repair})
 			case !has[r] && may[r]:
-				out = append(out, fmt.Sprintf("catalog reach (%s): %s is named for %s on pg_catalog %s %s and does not hold it (the bootstrap does not grant it back)", fam.Family, r, priv, noun, o.name))
+				out = append(out, Finding{Text: fmt.Sprintf("catalog reach (%s): %s is named for %s on pg_catalog %s %s and does not hold it (the bootstrap does not grant it back)", fam.Family, r, priv, noun, o.name), Repair: repair})
 			}
 		}
 	}
@@ -217,7 +282,7 @@ func judge(fam Family, noun, priv string, allowed map[string][]string, objs []ob
 	}
 	sort.Strings(stale)
 	for _, name := range stale {
-		out = append(out, fmt.Sprintf("catalog reach (%s): %s is named in catalog_reach.yaml and matches no object of pg_catalog", fam.Family, name))
+		out = append(out, Finding{Text: fmt.Sprintf("catalog reach (%s): %s is named in catalog_reach.yaml and matches no object of pg_catalog", fam.Family, name)})
 	}
 	// The entries name short role names of roles.yaml, and a name that is not one grants nothing.
 	known := make(map[string]bool, len(roles))
@@ -232,7 +297,7 @@ func judge(fam Family, noun, priv string, allowed map[string][]string, objs []ob
 	for _, name := range names {
 		for _, r := range allowed[name] {
 			if !known[Role(r)] {
-				out = append(out, fmt.Sprintf("catalog reach (%s): %s names %q, which is not a role of roles.yaml", fam.Family, name, r))
+				out = append(out, Finding{Text: fmt.Sprintf("catalog reach (%s): %s names %q, which is not a role of roles.yaml", fam.Family, name, r)})
 			}
 		}
 	}
@@ -244,7 +309,8 @@ SELECT p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')',
        EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) a WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'),
        ARRAY(SELECT r FROM unnest($3::text[]) r WHERE has_function_privilege(r, p.oid, 'EXECUTE') ORDER BY r)
 FROM pg_proc p
-WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE ANY ($1::text[]) OR p.proname = ANY ($2::text[]))
+WHERE p.pronamespace = 'pg_catalog'::regnamespace AND (p.proname LIKE ANY ($1::text[]) OR p.proname = ANY ($2::text[])
+      OR p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' = ANY ($4::text[]))
 ORDER BY 1`
 
 const qRelations = `

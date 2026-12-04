@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // Rule credential-generation (P1 auth review round 5, topic 5), the admin half. See
@@ -69,14 +70,9 @@ func (r *rig) holdUpdate(t *testing.T, sql string, args ...any) (release func())
 
 func (r *rig) waitBlocked(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		if r.count(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0 {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatal("the login never waited for the row lock: the test proves nothing")
+	testwait.UntilEvery(t, 20*time.Second, 25*time.Millisecond, "a request to wait for a row lock (the test proves nothing without one)", func() bool {
+		return r.count(t, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`) > 0
+	})
 }
 
 func TestCredentialGenerationRefusesEveryAdminArtefact(t *testing.T) {

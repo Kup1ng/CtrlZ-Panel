@@ -19,6 +19,10 @@ func TenantEvents() []TenantEvent {
 		TOTPEnable{}, TOTPDisable{}, RecoveryRegenerate{}, RecoveryUsed{},
 		PasskeyAdd{}, PasskeyRename{}, PasskeyDelete{}, PasskeyEnforce{}, PasskeyReview{}, PasskeyCloneSuspect{},
 		Register{}, TOTPLost{},
+		ProfileLock{}, ProfileUnlock{}, ProfileUnlockFailed{}, ProfileLockPasswordUsed{}, ProfileLockPasswordFailed{},
+		ShareLinkCreate{}, ShareLinkRevoke{}, ClaimLinkRotate{}, IPClaimRelease{},
+		APITokenCreate{}, APITokenUpdate{}, APITokenDelete{},
+		AnalyticsRetention{}, AnalyticsClear{}, AccountDelete{}, CleanupSettings{},
 	}
 }
 
@@ -31,5 +35,10 @@ func AdminEvents() []AdminEvent {
 		RegistrationModeChange{}, WebauthnConfigChange{},
 		SMSGatewayChange{}, SMSRoutingChange{}, SMSTemplateChange{}, SMSLimitsChange{}, SMSTestSend{},
 		KeyRotated{}, KeyDeclaredLost{}, KeyRekeyed{}, AlertAck{},
+		NodeEnrollmentCreate{}, NodeEnrollmentConfirm{}, NodeEnrollmentReject{},
+		NodeApprove{}, NodeRevoke{}, NodeRemove{}, NodeAddressesChange{}, NodeUpdate{}, NodeDNSRequest{},
+		PairCreate{}, PairUpdate{}, PairDelete{}, GlobalPairSet{},
+		FreeDNSChange{}, DomainChange{}, CertificateUpload{}, CertificateRetire{},
+		XrayConfigCreate{}, XrayConfigUpdate{}, XrayConfigDelete{}, XrayConfigReveal{}, XrayConfigCopy{}, XrayFetch{}, ProxySettingsChange{}, NodeResolverUpdate{}, NodeBindChange{},
 	}
 }

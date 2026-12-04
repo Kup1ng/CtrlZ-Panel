@@ -100,6 +100,16 @@ type Fixture struct {
 	// is not the layer in force: B's call on B's own id answers the same with or without the
 	// predicate. Required for every operation whose Op says it takes an id.
 	Cross func() Result
+	// CrossAt is one more Cross call for each location of the operation that takes a row id beyond the first
+	// (Op.Locations, sorted): the call names that location with A's id and every other one with B's own. An
+	// operation with two id-bearing fields (a path id and a body challenge, say) is not covered by one call that
+	// puts A's id in one of them, because a handler that drops the tenant predicate for the other passes it
+	// (round 16, tenant-r16-13). Each call is judged like Cross, with the same CrossStatus.
+	CrossAt map[string]func() Result
+	// CrossAtStatus is the refusal of a CrossAt call whose place is refused differently from the first one: a cursor of A
+	// is 400 where an id of A is 404, and a location id outside the set is 422 (P2, B8). A place with no entry gets
+	// CrossStatus. A key must be a CrossAt key, so an entry cannot outlive its call.
+	CrossAtStatus map[string]int
 	// CrossStatus is the refusal Cross must get: a 4xx, 404 for an id that is not B's.
 	CrossStatus int
 	// CrossMay names the tables of A that the refused call may still change, with CrossReason.
@@ -125,6 +135,10 @@ type Op struct {
 	// demands a Cross call for it. A ticket a caller holds with no session is a bearer proof,
 	// whoever holds it is its owner, and is not listed.
 	Takes string
+	// Locations lists every place the operation takes a row id, sorted, as "path:id", "query:name", "header:name",
+	// "cookie:name" or "body:a.b" (an array item adds "[]", a map value "{}"). It is read from the schema of the document (a uuid, or a name that says
+	// id), so a field with another name is listed too. Cross covers the first; CrossAt must hold the others.
+	Locations []string
 }
 
 // Hooks are what the service under test brings.
@@ -187,13 +201,49 @@ func Complete(ops []Op, fixtures map[string]Fixture) []string {
 			out = append(out, fmt.Sprintf("%s: Shows on a %s needs a Reason", id, op.Method))
 		case op.Takes != "" && fx.Cross == nil:
 			out = append(out, fmt.Sprintf("%s: it takes %s chosen by the client and its fixture has no Cross call (B's session on A's)", id, op.Takes))
+		case len(op.Locations) > 1 && missingCrossAt(op, fx) != "":
+			out = append(out, fmt.Sprintf("%s: it takes a row id in %d places and its fixture has no Cross call for %s", id, len(op.Locations), missingCrossAt(op, fx)))
+		case len(fx.CrossAt) > 0 && unknownCrossAt(op, fx) != "":
+			out = append(out, fmt.Sprintf("%s: CrossAt names %s, which is not a place the operation takes an id (the document moved)", id, unknownCrossAt(op, fx)))
 		case (len(fx.CrossMay) > 0 || len(fx.CrossBMay) > 0) && fx.CrossReason == "":
 			out = append(out, fmt.Sprintf("%s: CrossMay and CrossBMay need a CrossReason", id))
 		case fx.Cross != nil && (fx.CrossStatus < 400 || fx.CrossStatus > 499):
 			out = append(out, fmt.Sprintf("%s: the Cross call expects %d, which is not a refusal of the client", id, fx.CrossStatus))
+		case badCrossAtStatus(fx) != "":
+			out = append(out, fmt.Sprintf("%s: CrossAtStatus for %s is not a refusal of the client or names no CrossAt call", id, badCrossAtStatus(fx)))
 		}
 	}
 	return out
+}
+
+// missingCrossAt names the first location after the first that has no CrossAt call.
+func missingCrossAt(op Op, fx Fixture) string {
+	for _, loc := range op.Locations[1:] {
+		if fx.CrossAt[loc] == nil {
+			return loc
+		}
+	}
+	return ""
+}
+
+// badCrossAtStatus names the first CrossAtStatus entry that is not a 4xx or whose place has no CrossAt call.
+func badCrossAtStatus(fx Fixture) string {
+	for k, st := range fx.CrossAtStatus {
+		if fx.CrossAt[k] == nil || st < 400 || st > 499 {
+			return k
+		}
+	}
+	return ""
+}
+
+// unknownCrossAt names a CrossAt key that is not a location after the first.
+func unknownCrossAt(op Op, fx Fixture) string {
+	for k := range fx.CrossAt {
+		if len(op.Locations) < 2 || !slices.Contains(op.Locations[1:], k) {
+			return k
+		}
+	}
+	return ""
 }
 
 // Run checks the fixtures against the operations and then runs every fixture as a
@@ -235,10 +285,30 @@ func judge(id string, fx Fixture, h Hooks) []string {
 		return []string{fmt.Sprintf("A is not in the same state as B before the call, so the case proves nothing:\nA: %s\nB: %s", a, b)}
 	}
 	a0, b0 := h.Digest(A), h.Digest(B)
+	type crossCall struct {
+		fn     func() Result
+		status int
+	}
+	crosses := []crossCall{}
 	if fx.Cross != nil {
-		rc := fx.Cross()
-		if rc.Status != fx.CrossStatus {
-			return []string{fmt.Sprintf("B's call on A's id answered %d %q, want %d", rc.Status, truncate(rc.Body), fx.CrossStatus)}
+		crosses = append(crosses, crossCall{fx.Cross, fx.CrossStatus})
+		keys := make([]string, 0, len(fx.CrossAt))
+		for k := range fx.CrossAt {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			st := fx.CrossStatus
+			if s, ok := fx.CrossAtStatus[k]; ok {
+				st = s
+			}
+			crosses = append(crosses, crossCall{fx.CrossAt[k], st})
+		}
+	}
+	for _, cross := range crosses {
+		rc := cross.fn()
+		if rc.Status != cross.status {
+			return []string{fmt.Sprintf("B's call on A's id answered %d %q, want %d", rc.Status, truncate(rc.Body), cross.status)}
 		}
 		if tbl := diffExcept(a0, h.Digest(A), fx.CrossMay); tbl != "" {
 			out = append(out, fmt.Sprintf("A's rows in %s changed by B's call on A's id", tbl))

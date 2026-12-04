@@ -17,6 +17,8 @@ func TestEmptyLintCanFail(t *testing.T) {
 	}
 	const text = `'^[^\p{C}]*$'`
 	const content = `'^[^\p{C}\p{Z}][^\p{C}]*$'`
+	// The password may be empty (mayBeEmpty) and takes the half-space (primitives-r18-3), so its exception is on prose.
+	const prose = `'^(?:[^\p{C}]|\x{200C})*$'`
 	cases := map[string]struct {
 		prop string
 		want string
@@ -25,7 +27,7 @@ func TestEmptyLintCanFail(t *testing.T) {
 		"blank accepted":       {`username: {type: string, minLength: 1, maxLength: 8, pattern: ` + text + `}`, `accepts "   "`},
 		"enum is a closed set": {`username: {type: string, maxLength: 8, enum: [a]}`, ""},
 		"content refuses both": {`username: {type: string, maxLength: 8, pattern: ` + content + `}`, ""},
-		"named exception":      {`password: {type: string, maxLength: 8, pattern: ` + text + `}`, ""},
+		"named exception":      {`password: {type: string, maxLength: 8, pattern: ` + prose + `}`, ""},
 		"nested in an array":   {`names: {type: array, maxItems: 2, items: {type: string, maxLength: 8, pattern: ` + text + `}}`, `accepts ""`},
 		// Round 14 (primitives-r14-3): a typed code or a phone on the strict pattern makes the
 		// fold of internal/auth/digits dead code for the marks it drops, so it fails; the pasted

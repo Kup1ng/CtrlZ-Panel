@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 // Runner is what a handler needs: run fn after the request, or drop it. Tests supply their
@@ -105,9 +107,10 @@ func (q *Queue) Go(ctx context.Context, fn func(context.Context)) bool {
 	}
 	// The values (the client address, the request id) are kept for the log lines of the work;
 	// the cancellation is not, or the end of the request would end the write.
-	base := context.WithoutCancel(ctx)
+	// The request's connection count is not kept either: the task is a one-connection unit of its own (tenant-r19-2, -5).
+	base := store.DetachRequestScope(context.WithoutCancel(ctx))
 	q.wg.Add(1)
-	go q.runTask(base, fn)
+	safego.Go(q.log, unitTask, func() { q.runTask(base, fn) })
 	return true
 }
 
@@ -169,7 +172,7 @@ func (q *Queue) Wait() { q.wg.Wait() }
 // caller gives d the budget of a task.
 func (q *Queue) Drain(d time.Duration) bool {
 	done := make(chan struct{})
-	go func() { q.wg.Wait(); close(done) }()
+	safego.Go(q.log, unitDrain, func() { q.wg.Wait(); close(done) })
 	t := time.NewTimer(d)
 	defer t.Stop()
 	ok := false
@@ -200,3 +203,14 @@ func (o *Owed) Run(ctx context.Context, r Runner) {
 	}
 	o.fns = nil
 }
+
+// unit names a goroutine of the queue for the log line safego writes: a closed type, so a line can carry it.
+type unit string
+
+const (
+	unitTask  unit = "task"  // one accepted task
+	unitDrain unit = "drain" // the waiter of a shutdown Drain
+)
+
+// Valid reports membership.
+func (u unit) Valid() bool { return u == unitTask || u == unitDrain }

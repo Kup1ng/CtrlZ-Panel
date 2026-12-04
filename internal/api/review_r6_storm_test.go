@@ -52,7 +52,7 @@ func TestParallelRightPasswordLoginsOfATOTPUserDoNotStall(t *testing.T) {
 			phones[i] = fmt.Sprintf("+98912700%04d", i)
 			// A tenant has one owner, so six accounts are six tenants.
 			tenant, user := uuid.New(), uuid.New()
-			f.env.Exec(t, `INSERT INTO ctrlz.tenants (id) VALUES ($1)`, tenant)
+			f.env.Exec(t, `INSERT INTO ctrlz.tenants (id, plan_id) SELECT $1::uuid, p.id FROM ctrlz.plans p WHERE p.is_default`, tenant)
 			f.env.Exec(t, `INSERT INTO ctrlz.users (tenant_id, id, phone_e164, password_hash) VALUES ($1, $2, $3, 'x')`, tenant, user, phones[i])
 			f.setPassword(tenant, user, pwA)
 			f.enableTOTP(tenant, user)

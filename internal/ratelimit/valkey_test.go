@@ -400,16 +400,25 @@ func TestValkeyIndexTrimsExpiredKeys(t *testing.T) {
 	if _, _, err := v.Take(ctx, short); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond) // the key lives 2 x 50 ms
-	other := []slot{{key: "ctrlz:rl:admin:trim-b-" + idx, max: 5, per: time.Minute}}
-	if _, _, err := v.Take(ctx, other); err != nil {
-		t.Fatal(err)
-	}
 	raw, err := valkey.NewClient(valkey.ClientOption{InitAddress: []string{server.Addr}, DisableCache: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(raw.Close)
+	// The key has expired: Valkey says so, and the test waits for that and not for a time (the key lives 50 ms).
+	for i := 0; ; i++ {
+		if n, _ := raw.Do(ctx, raw.B().Exists().Key(short[0].key).Build()).AsInt64(); n == 0 {
+			break
+		}
+		if i > 1000 {
+			t.Fatal("the key did not expire")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	other := []slot{{key: "ctrlz:rl:admin:trim-b-" + idx, max: 5, per: time.Minute}}
+	if _, _, err := v.Take(ctx, other); err != nil {
+		t.Fatal(err)
+	}
 	members, err := raw.Do(ctx, raw.B().Zrange().Key(idx).Min("0").Max("-1").Build()).AsStrSlice()
 	if err != nil || len(members) != 1 || members[0] != other[0].key {
 		t.Fatalf("the index holds %v (%v), want only the live key", members, err)

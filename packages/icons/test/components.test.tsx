@@ -5,7 +5,9 @@ import {registry} from "../src/generated/registry.ts";
 import {Icon} from "../src/Icon.tsx";
 import {general} from "../src/hugeicons.ts";
 import {SubIcon, hasSubIcon} from "../src/SubIcon.tsx";
-import {hasLogo, logoSrc, monogramLetter} from "../src/monogram.ts";
+import {hasLogo, logoPath, monogramLetter} from "../src/monogram.ts";
+import {LOGO_PATHS} from "../src/logoTable.generated.ts";
+import {ServiceLogo} from "../src/ServiceLogo.tsx";
 
 // forwardRef components are plain objects with a render function, so they can be
 // called without a DOM. That is enough to check the props they hand to <svg>.
@@ -17,7 +19,7 @@ describe("generated icons", () => {
   const all = Object.entries(registry).flatMap(([group, set]) => Object.entries(set).map(([name, c]) => ({group, name, c})));
 
   it("registers one component per file", () => {
-    expect(all).toHaveLength(40);
+    expect(all).toHaveLength(69);
   });
 
   it("is decorative by default and named on request", () => {
@@ -71,8 +73,8 @@ describe("SubIcon", () => {
 });
 
 describe("Icon (Hugeicons allowlist)", () => {
-  it("covers every name the spec lists for P1", () => {
-    const names = "bell menu search plus more chevron close check help info warning error profiles endpoints analytics statistics activityLog domainTest preferences account api logout sun moon system copy edit trash download key shield phone language users invite sms settings audit filters services rules profileOptions".split(" ");
+  it("covers every name the spec lists for P1, the eight that the P2 and P3 screens added and the five of the P4 admin sidebar", () => {
+    const names = "bell menu search plus more chevron close check help info warning error profiles endpoints analytics statistics activityLog domainTest preferences account api logout sun moon system copy edit trash download key shield phone language users invite sms settings audit filters services rules profileOptions lock unlock upload calendar globe link qr move overview nodes pair domain runbook".split(" ");
     expect(Object.keys(general).sort()).toEqual([...names].sort());
     for (const n of names) expect(Array.isArray((general as Record<string, unknown>)[n]), n).toBe(true);
   });
@@ -102,11 +104,40 @@ describe("monogram and logo lookup", () => {
     expect(monogramLetter("   ")).toBe("?");
   });
 
-  it("never builds a URL from an unknown or hostile slug", () => {
-    expect(hasLogo("apple")).toBe(false); // the manifest is empty in P1
-    expect(logoSrc("apple")).toBeNull();
-    expect(logoSrc("https://evil.test/x")).toBeNull();
-    expect(logoSrc("../x")).toBeNull();
-    expect(logoSrc("")).toBeNull();
+  it("finds a logo only by a slug of the table, never by a name that is a URL, a path or an Object property", () => {
+    expect(hasLogo("dotnet")).toBe(true);
+    expect(logoPath("dotnet")).toBe(LOGO_PATHS.get("dotnet"));
+    for (const bad of ["apple-not-in-set", "https://evil.test/x", "../x", "", "constructor", "__proto__", "toString", null, undefined]) {
+      expect(hasLogo(bad)).toBe(false);
+      expect(logoPath(bad)).toBeUndefined();
+    }
+  });
+});
+
+describe("ServiceLogo", () => {
+  // ServiceLogo is a plain function component with no hooks, so it can be called without a DOM.
+  type Node = ReactElement<{className?: string; children?: unknown; d?: string; fill?: string; viewBox?: string; "aria-hidden"?: string}>;
+  const draw = (logo: string | undefined, name = "Dotnet") => ServiceLogo({logo, name}) as Node;
+  const svgOf = (el: Node) => el.props.children as Node;
+
+  it("draws the path inline in the text colour, so it follows the theme, and loads nothing", () => {
+    const el = draw("dotnet");
+    expect(el.props["aria-hidden"]).toBe("true");
+    const svg = svgOf(el);
+    expect(svg.type).toBe("svg");
+    expect(svg.props).toMatchObject({viewBox: "0 0 24 24", fill: "currentColor"});
+    const path = svg.props.children as Node;
+    expect(path.type).toBe("path");
+    expect(path.props.d).toBe(LOGO_PATHS.get("dotnet"));
+    // No <img>, no href and no url(): nothing a browser could fetch.
+    expect(JSON.stringify(el)).not.toMatch(/img|href|url\(|http/i);
+  });
+
+  it("falls back to the first letter when the service has no logo", () => {
+    for (const logo of [undefined, "", "not-in-the-set"]) {
+      const el = draw(logo, "spotify");
+      expect(el.props.children).toBe("S");
+      expect(el.props.className).toContain("text-sm");
+    }
   });
 });

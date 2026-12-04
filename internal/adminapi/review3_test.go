@@ -10,6 +10,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // Tests of review round 3 for the admin API (admin-r3-N).
@@ -39,7 +40,15 @@ func (r *rig) syncClock() {
 // parameters are the rig's, so it verifies the rig's hashes.
 func heldHasher(t *testing.T) (h *password.Hasher, release func()) {
 	t.Helper()
-	gate := password.NewGate(1, 10*time.Second)
+	h, _, release = heldHasherGate(t)
+	return h, release
+}
+
+// heldHasherGate is heldHasher with the gate, for a test that has to know when a login has reached it
+// (Gate.Attempts counts every Acquire, the test's own first).
+func heldHasherGate(t *testing.T) (h *password.Hasher, gate *password.Gate, release func()) {
+	t.Helper()
+	gate = password.NewGate(1, 10*time.Second)
 	rel, err := gate.Acquire(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +57,7 @@ func heldHasher(t *testing.T) (h *password.Hasher, release func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return h, rel
+	return h, gate, rel
 }
 
 // TestGatewayChangerCannotDismissItsOwnBanner covers admin-r3-1 and admin-r3-8.
@@ -64,6 +73,7 @@ func TestGatewayChangerCannotDismissItsOwnBanner(t *testing.T) {
 	r.syncClock()
 
 	thief.put("/sms/gateways/sms_ir", map[string]any{"credentials": map[string]string{"api_key": "attacker-account-key-123456"}}).want(200, "")
+	confirmAtConsole(t, r, "sms_ir") // the console makes credentials active (admin-r18-1); routing needs them
 	thief.put("/sms/routing", map[string]any{"primary": "sms_ir"}).want(200, "")
 	thief.post("/me/notices/ack", map[string]any{}).want(204, "")
 	var me struct {
@@ -128,7 +138,7 @@ func TestLoginInFlightDoesNotSurviveAReset(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t)
 			seed := r.setupAdmin(t, tc.ready)
-			held, release := heldHasher(t)
+			held, gate, release := heldHasherGate(t)
 			h := r.handler(t, func(d *Deps) { d.Hasher = held })
 
 			done := make(chan *aresp, 1)
@@ -140,8 +150,10 @@ func TestLoginInFlightDoesNotSurviveAReset(t *testing.T) {
 				}
 				done <- b.callOn(h, adminHost, "POST", "/auth/login", body)
 			}()
-			// The login has counted, read the row and is waiting for Argon2's slot.
-			time.Sleep(700 * time.Millisecond)
+			// The login has counted, read the row and is waiting for Argon2's slot: the gate has seen a second
+			// Acquire (the test's own is the first). A fixed sleep stood here and passed vacuously on a slow host,
+			// where the reset landed before the login had read the row (admin-r16-10).
+			testwait.UntilEvery(t, 30*time.Second, 10*time.Millisecond, "the login to reach the Argon2 gate (the test proves nothing without it)", func() bool { return gate.Attempts() >= 2 })
 			r.env.Exec(t, tc.reset, seedAdmin)
 			r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET revoked_at = now() WHERE admin_id = $1 AND revoked_at IS NULL`, seedAdmin)
 			release()
@@ -181,7 +193,7 @@ func TestGatewayChangeAndLoginDoNotDeadlock(t *testing.T) {
 	go func() {
 		put <- b.put("/sms/gateways/sms_ir", map[string]any{"credentials": map[string]string{"api_key": "some-key-1234567890"}})
 	}()
-	time.Sleep(800 * time.Millisecond) // the PUT is now waiting for the row
+	r.waitBlocked(t) // the PUT is waiting for the row: Postgres says so, a sleep only hoped (admin-r16-10)
 	close(hold)
 	if err := <-tx; err != nil {
 		t.Fatalf("the transaction holding the row failed: %v", err)

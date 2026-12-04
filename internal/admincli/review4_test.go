@@ -70,9 +70,14 @@ func TestDeclareLostAfterTotalLossReusingTheKeyNumber(t *testing.T) {
 		t.Fatalf("tenant B got %d notices, want one", n)
 	}
 
-	// A second run finds nothing more to clear and does not write another notice.
-	if code := declare(); code != 0 || !strings.Contains(r.out.String(), "0 users") {
-		t.Fatalf("the second run: %d %q", code, r.out.String())
+	// A second run finds every seed that names the key open: nothing is lost, so the tool refuses (admin-r18-7)
+	// and writes neither a notice nor a row.
+	rows := r.count(`SELECT count(*) FROM ctrlz.audit_log`)
+	if code := declare(); code != 1 || !strings.Contains(r.errb.String(), "not lost") {
+		t.Fatalf("the second run: %d %q %q", code, r.out.String(), r.errb.String())
+	}
+	if r.count(`SELECT count(*) FROM ctrlz.audit_log`) != rows {
+		t.Fatal("the refused second run wrote an audit row")
 	}
 	if n := r.count(`SELECT count(*) FROM ctrlz.notifications WHERE kind = 'totp_lost'`); n != 1 {
 		t.Fatalf("%d notices after the second run, want 1", n)

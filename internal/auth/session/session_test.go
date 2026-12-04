@@ -19,6 +19,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/ticket"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/token"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/caps"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/credgen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
@@ -107,9 +108,9 @@ func TestGatesInTheOrderOfTheTable(t *testing.T) {
 		return store.SessionInfo{TenantStatus: "active", State: credstate.Ready, IdleExpiresAt: now.Add(time.Hour), AbsoluteExpiresAt: now.Add(10 * time.Hour)}
 	}
 	rv := now.Add(-time.Second)
-	stale := now.Add(-11 * time.Minute)
-	fresh := now.Add(-9 * time.Minute)
-	edge := now.Add(-10 * time.Minute)
+	stale := now.Add(-session.ProofWindow - time.Minute)
+	fresh := now.Add(-session.ProofWindow + time.Minute)
+	edge := now.Add(-session.ProofWindow)
 	// A stamp written before the host clock stepped back is in the future now.
 	ahead3h := now.Add(3 * time.Hour)
 	ahead4m := now.Add(4 * time.Minute)
@@ -134,7 +135,7 @@ func TestGatesInTheOrderOfTheTable(t *testing.T) {
 		{"restricted on session-setup", func(i *store.SessionInfo) { i.State = credstate.OneTimeLive }, session.Gate{Auth: apispec.SessionSetup}, nil},
 		{"reauth with no window", func(*store.SessionInfo) {}, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
 		{"reauth stale", func(i *store.SessionInfo) { i.ReauthAt = &stale }, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
-		{"reauth exactly ten minutes old", func(i *store.SessionInfo) { i.ReauthAt = &edge }, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
+		{"reauth exactly one window old", func(i *store.SessionInfo) { i.ReauthAt = &edge }, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
 		{"reauth fresh", func(i *store.SessionInfo) { i.ReauthAt = &fresh }, session.Gate{Auth: apispec.Reauth}, nil},
 		{"reauth stamped 3 hours ahead is not fresh", func(i *store.SessionInfo) { i.ReauthAt = &ahead3h }, session.Gate{Auth: apispec.Reauth}, session.ErrReauth},
 		{"reauth stamped 4 minutes ahead is inside the skew", func(i *store.SessionInfo) { i.ReauthAt = &ahead4m }, session.Gate{Auth: apispec.Reauth}, nil},
@@ -179,7 +180,7 @@ func TestAdminGates(t *testing.T) {
 		te := now.Add(-time.Hour)
 		return store.AdminSessionInfo{IdleExpiresAt: now.Add(10 * time.Minute), AbsoluteExpiresAt: now.Add(time.Hour), TOTPEnabledAt: &te, State: credstate.Ready}
 	}
-	old, recent := now.Add(-5*time.Minute), now.Add(-4*time.Minute)
+	old, recent := now.Add(-session.ProofWindow), now.Add(-session.ProofWindow+time.Minute)
 	ahead3h := now.Add(3 * time.Hour)
 	dis := now.Add(-time.Minute)
 	for _, c := range []struct {
@@ -198,8 +199,8 @@ func TestAdminGates(t *testing.T) {
 		{"setup route when ready", func(*store.AdminSessionInfo) {}, apispec.AdminSetup, nil},
 		{"fresh route in setup", func(i *store.AdminSessionInfo) { i.TOTPEnabledAt = nil; i.State = credstate.ChosenNoSecondFactor }, apispec.AdminFresh, session.ErrSetupRequired},
 		{"fresh route with no check", func(*store.AdminSessionInfo) {}, apispec.AdminFresh, session.ErrFreshRequired},
-		{"fresh route, check five minutes old", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &old }, apispec.AdminFresh, session.ErrFreshRequired},
-		{"fresh route, check four minutes old", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &recent }, apispec.AdminFresh, nil},
+		{"fresh route, check exactly one window old", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &old }, apispec.AdminFresh, session.ErrFreshRequired},
+		{"fresh route, check a minute inside the window", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &recent }, apispec.AdminFresh, nil},
 		{"fresh route, check stamped 3 hours ahead", func(i *store.AdminSessionInfo) { i.TOTPVerifiedAt = &ahead3h }, apispec.AdminFresh, session.ErrFreshRequired},
 		{"disabled", func(i *store.AdminSessionInfo) { i.DisabledAt = &dis }, apispec.Admin, session.ErrExpired},
 		{"revoked", func(i *store.AdminSessionInfo) { i.RevokedAt = &dis }, apispec.AdminSetup, session.ErrExpired},
@@ -804,9 +805,8 @@ func TestRefreshRacingARotateGetsExpiredNotGrace(t *testing.T) {
 		}
 		got <- res
 	}()
-	// The refresh is now blocked on the session row. A short wait is enough: if
-	// it were not blocked yet it would still find the revoked token afterwards.
-	time.Sleep(300 * time.Millisecond)
+	// The refresh is now blocked on the session row: wait for that, as a condition.
+	r.env.WaitForLockWaiters(t, 1)
 	close(proceed)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -1053,7 +1053,7 @@ func TestRefreshLifeIsCappedAtTheAbsoluteLimit(t *testing.T) {
 
 // TestReauthWindowUsesTheApplicationClock is primitives-r3-4. reauth_at used to be
 // stamped by the database clock and compared with the application clock, so a
-// skew between the two stretched the 10 minute window or closed it on arrival.
+// skew between the two stretched the reauth window or closed it on arrival.
 // Both clocks are put 3 hours away from the database's here, in both directions.
 func TestReauthWindowUsesTheApplicationClock(t *testing.T) {
 	for name, skew := range map[string]time.Duration{"app ahead": 3 * time.Hour, "app behind": -3 * time.Hour} {
@@ -1079,13 +1079,13 @@ func TestReauthWindowUsesTheApplicationClock(t *testing.T) {
 			if !r.m.ReauthFresh(info.ReauthAt) {
 				t.Fatal("a reauth just made must be fresh")
 			}
-			r.ck.add(9 * time.Minute)
+			r.ck.add(session.ProofWindow - time.Minute)
 			if !r.m.ReauthFresh(info.ReauthAt) {
-				t.Fatal("still fresh after 9 minutes")
+				t.Fatal("still fresh a minute before the window ends")
 			}
 			r.ck.add(2 * time.Minute)
 			if r.m.ReauthFresh(info.ReauthAt) {
-				t.Fatal("stale after 11 minutes, whatever the database clock says")
+				t.Fatal("stale a minute after the window, whatever the database clock says")
 			}
 		})
 	}
@@ -1510,4 +1510,177 @@ func TestWindowOfEveryEventOverEveryFactorState(t *testing.T) {
 			t.Fatalf("a password change with no word about the factors kept the window: ok=%v reauth=%v", ok, info.ReauthAt)
 		}
 	})
+}
+
+// TestTheCapOnLiveSessionsEndsTheOldestAndNeverRefusesTheLogin is tenant-r18-2 (D64 session-cap). Every login opens a
+// session, and nothing capped them, so a loop of logins left tens of thousands of live rows and a list the size of the
+// loop. The newest login now ends the oldest sessions of the account (and their refresh tokens) in its own transaction,
+// and never refuses: refusing at the cap would let a holder of the password lock the owner out of the front door.
+// Tenant B's sessions are never counted against A and never ended by A's logins.
+func TestTheCapOnLiveSessionsEndsTheOldestAndNeverRefusesTheLogin(t *testing.T) {
+	r := newRig(t)
+	A, B := r.env.A, r.env.B
+	liveRows := func(user uuid.UUID) int {
+		var n int
+		r.env.Scan(t, `SELECT count(*) FROM ctrlz.sessions WHERE user_id = $1 AND revoked_at IS NULL`, []any{user}, &n)
+		return n
+	}
+	bFirst := r.create(t, B.Tenant, B.User, true, false)
+	bBefore := liveRows(B.User) // the seed holds a session of its own
+	var all []session.Issued
+	for i := 0; i < caps.MaxSessions+5; i++ {
+		// Remember me, so every session also holds a refresh token that must end with it.
+		all = append(all, r.create(t, A.Tenant, A.User, true, false))
+	}
+	if n := liveRows(A.User); n != caps.MaxSessions {
+		t.Fatalf("the account holds %d live sessions after %d logins, want the cap %d", n, caps.MaxSessions+5, caps.MaxSessions)
+	}
+	// The five oldest are gone and the newest is live: the login that went over the cap was not refused.
+	for i, iss := range all {
+		want := i >= 5
+		if got := r.alive(t, iss.Session, plain); got != want {
+			t.Errorf("session %d of %d: alive = %v, want %v", i, len(all), got, want)
+		}
+	}
+	var stray int
+	r.env.Scan(t, `SELECT count(*) FROM ctrlz.refresh_tokens r JOIN ctrlz.sessions s ON s.id = r.session_id WHERE s.user_id = $1 AND s.revoked_at IS NOT NULL AND r.revoked_at IS NULL`, []any{A.User}, &stray)
+	if stray != 0 {
+		t.Errorf("%d refresh tokens of ended sessions are still live", stray)
+	}
+	if n := liveRows(B.User); n != bBefore || !r.alive(t, bFirst.Session, plain) {
+		t.Errorf("tenant B holds %d live sessions after A's logins, want its own %d, alive", n, bBefore)
+	}
+}
+
+// TestAFailureInTheTrimRollsTheWholeLoginBack is the fault test of tenant-r18-2 (named by tenant-r18-21): a trim that
+// fails halfway (here the refresh tokens of the ended sessions cannot be updated, after the sessions were) leaves
+// nothing behind. The login gets an error, the new session is not there, no old session was ended, and when the
+// fault is gone the next login trims as it should. Answering the login while keeping a session over the cap, or
+// ending sessions of a login that failed, are the two wrong ways it could end.
+func TestAFailureInTheTrimRollsTheWholeLoginBack(t *testing.T) {
+	r := newRig(t)
+	A := r.env.A
+	liveRows := func() int {
+		var n int
+		r.env.Scan(t, `SELECT count(*) FROM ctrlz.sessions WHERE user_id = $1 AND revoked_at IS NULL`, []any{A.User}, &n)
+		return n
+	}
+	var first session.Issued
+	for i := 0; i < caps.MaxSessions; i++ {
+		iss := r.create(t, A.Tenant, A.User, true, false)
+		if i == 0 {
+			first = iss
+		}
+	}
+	if n := liveRows(); n < caps.MaxSessions {
+		t.Fatalf("the account holds %d live sessions, want at least the cap %d before the fault", n, caps.MaxSessions)
+	}
+	before := liveRows()
+	r.env.Exec(t, `CREATE FUNCTION ctrlz.fault_refuse_refresh_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected fault'; END $$`)
+	r.env.Exec(t, `CREATE TRIGGER fault_refuse_refresh_update BEFORE UPDATE ON ctrlz.refresh_tokens FOR EACH ROW EXECUTE FUNCTION ctrlz.fault_refuse_refresh_update()`)
+	err := r.st.WithTenant(r.env.Ctx, A.Tenant, store.TxOpts{}, func(tx store.Tx) (err error) {
+		_, err = r.m.Create(tx, session.NewSession{User: A.User, Remember: true, Method: "password", IP: ip, UserAgent: "test"})
+		return err
+	})
+	if err == nil {
+		t.Fatal("a login whose trim failed was answered")
+	}
+	if n := liveRows(); n != before {
+		t.Errorf("the account holds %d live sessions after the failed login, want the %d it had: the transaction was not rolled back", n, before)
+	}
+	if !r.alive(t, first.Session, plain) {
+		t.Error("the oldest session was ended by a login that failed")
+	}
+	r.env.Exec(t, `DROP TRIGGER fault_refuse_refresh_update ON ctrlz.refresh_tokens`)
+	r.create(t, A.Tenant, A.User, true, false)
+	if n := liveRows(); n != caps.MaxSessions {
+		t.Errorf("the account holds %d live sessions after the fault is gone, want the cap %d", n, caps.MaxSessions)
+	}
+	if r.alive(t, first.Session, plain) {
+		t.Error("the oldest session survived a login over the cap once the fault was gone")
+	}
+}
+
+// TestARevivableSessionCountsTowardTheCap is question 17 at the cap (spec 3.3, primitives-r19-2). A Remember me
+// session past its idle limit is not a usable cookie, but its refresh token brings it back, so it is live: the
+// cap counts it, and the login that goes over ends the OLDEST revivable session with its refresh token. Before
+// the rule was one text, the cap counted only sessions inside the idle limit, and a thief's old session sat
+// beside fifty live ones for ever. Tenant B's sessions are not counted against A and are not touched.
+func TestARevivableSessionCountsTowardTheCap(t *testing.T) {
+	r := newRig(t)
+	A, B := r.env.A, r.env.B
+	bSession := r.create(t, B.Tenant, B.User, true, false)
+	first := r.create(t, A.Tenant, A.User, true, false)
+	rest := make([]session.Issued, 0, caps.MaxSessions)
+	for i := 1; i < caps.MaxSessions; i++ {
+		rest = append(rest, r.create(t, A.Tenant, A.User, true, false))
+	}
+	// Past the idle limit, inside the absolute one: no cookie opens, every refresh token still does.
+	r.ck.add(session.DefaultPolicy().Idle + time.Minute)
+	if r.alive(t, first.Session, plain) {
+		t.Fatal("a session past its idle limit passed the cookie gate: the premise of the test is gone")
+	}
+	revoked := func(id uuid.UUID) (ended bool, left int) {
+		r.env.Scan(t, `SELECT revoked_at IS NOT NULL FROM ctrlz.sessions WHERE id = $1`, []any{id}, &ended)
+		r.env.Scan(t, `SELECT count(*) FROM ctrlz.refresh_tokens WHERE session_id = $1 AND revoked_at IS NULL`, []any{id}, &left)
+		return ended, left
+	}
+	newest := r.create(t, A.Tenant, A.User, true, false)
+	if ended, left := revoked(first.SessionID); !ended || left != 0 {
+		t.Errorf("the oldest revivable session: ended %v, %d live refresh tokens; want ended with none", ended, left)
+	}
+	for i, iss := range rest {
+		if ended, left := revoked(iss.SessionID); ended || left != 1 {
+			t.Errorf("revivable session %d: ended %v, %d live refresh tokens; want it left alone", i, ended, left)
+		}
+	}
+	if ended, _ := revoked(newest.SessionID); ended {
+		t.Error("the login that went over the cap was ended: it is never refused")
+	}
+	var live int
+	r.env.Scan(t, `SELECT count(*) FROM ctrlz.sessions WHERE user_id = $1 AND revoked_at IS NULL`, []any{A.User}, &live)
+	if live != caps.MaxSessions {
+		t.Errorf("the account holds %d sessions that were not ended, want the cap %d", live, caps.MaxSessions)
+	}
+	if ended, left := revoked(bSession.SessionID); ended || left != 1 {
+		t.Errorf("tenant B's session: ended %v, %d live refresh tokens; want it untouched by A's logins", ended, left)
+	}
+	// A session with no refresh token past its idle limit is dead: it is not counted, and the cap does not end it.
+	short := r.create(t, A.Tenant, A.User, false, false)
+	r.ck.add(session.DefaultPolicy().Idle + time.Minute)
+	r.create(t, A.Tenant, A.User, true, false)
+	r.env.Scan(t, `SELECT count(*) FROM ctrlz.sessions WHERE user_id = $1 AND revoked_at IS NULL AND id = $2`, []any{A.User, short.SessionID}, &live)
+	if live != 1 {
+		t.Error("the cap ended a session that was already dead: it counted a session that no refresh can bring back")
+	}
+}
+
+// TestReauthUntilIsTheEndOfTheWindow (no database): GET /me shows the window's end (p1-auth 12.1), and only while the window is open.
+func TestReauthUntilIsTheEndOfTheWindow(t *testing.T) {
+	ck := newClock()
+	m := session.NewManager(nil, session.DefaultPolicy(), ck.now)
+	now := ck.now()
+	if m.ReauthUntil(nil) != nil {
+		t.Fatal("no stamp, no window")
+	}
+	for name, at := range map[string]time.Time{
+		"exactly a window old":        now.Add(-session.ProofWindow),
+		"older":                       now.Add(-session.ProofWindow - time.Minute),
+		"further ahead than the skew": now.Add(session.FutureStampSkew + time.Minute),
+	} {
+		if got := m.ReauthUntil(&at); got != nil {
+			t.Errorf("%s: a window ending %v is shown", name, got)
+		}
+	}
+	for name, at := range map[string]time.Time{
+		"just made":     now,
+		"half way":      now.Add(-session.ProofWindow / 2),
+		"nearly over":   now.Add(-session.ProofWindow + time.Second),
+		"inside a skew": now.Add(session.FutureStampSkew - time.Second),
+	} {
+		got := m.ReauthUntil(&at)
+		if got == nil || !got.Equal(at.Add(session.ProofWindow)) {
+			t.Errorf("%s: window end %v, want %v", name, got, at.Add(session.ProofWindow))
+		}
+	}
 }

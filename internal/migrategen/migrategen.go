@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"text/template"
@@ -34,8 +35,11 @@ func catalogTables() []string {
 	}
 }
 
-func funcs() template.FuncMap {
+func funcs(seedDir string) template.FuncMap {
 	return template.FuncMap{
+		// seed expands migrations/seed/<name>.json into one INSERT, so seed data is reviewed as
+		// data and the SQL cannot drift from it: genmig -check fails when either changes alone.
+		"seed": func(name string) (string, error) { return seedSQL(seedDir, name) },
 		"ts": func() string {
 			return "created_at timestamptz NOT NULL DEFAULT now(),\n  updated_at timestamptz NOT NULL DEFAULT now()"
 		},
@@ -135,9 +139,13 @@ func actionSet(table, prefix, flags string) string {
 	return b.String()
 }
 
-// Expand expands the macros in one source file.
-func Expand(name, src string) (string, error) {
-	t, err := template.New(name).Funcs(funcs()).Option("missingkey=error").Parse(src)
+// Expand expands the macros in one source file. The seed macro needs a directory, so it
+// fails here; Generate uses ExpandWithSeed.
+func Expand(name, src string) (string, error) { return ExpandWithSeed(name, src, "") }
+
+// ExpandWithSeed is Expand with the directory that the seed macro reads its JSON files from.
+func ExpandWithSeed(name, src, seedDir string) (string, error) {
+	t, err := template.New(name).Funcs(funcs(seedDir)).Option("missingkey=error").Parse(src)
 	if err != nil {
 		return "", fmt.Errorf("migrategen: parse %s: %w", name, err)
 	}
@@ -151,6 +159,11 @@ func Expand(name, src string) (string, error) {
 	}
 	return fmt.Sprintf(header, name) + s, nil
 }
+
+// gooseUp is the line goose's parser needs before the first statement: without it the file fails to parse
+// ("unexpected state 0") at its first non-comment line, and ctrlz migrate stops on a file that no hash or diff
+// check reads (B8 review round 4, B8-r4-1: 0110 was committed without it).
+var gooseUp = regexp.MustCompile(`(?m)^-- \+goose Up[ \t]*\r?$`)
 
 // Generate expands every .sql file in srcDir into outDir, returning the file
 // names it wrote. With check set it writes nothing and returns an error naming
@@ -170,7 +183,10 @@ func Generate(srcDir, outDir string, check bool) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
-		out, err := Expand(e.Name(), string(src))
+		if !gooseUp.Match(src) {
+			return nil, fmt.Errorf("migrategen: %s has no \"-- +goose Up\" line, so goose cannot parse it", e.Name())
+		}
+		out, err := ExpandWithSeed(e.Name(), string(src), filepath.Join(srcDir, "..", "..", "seed"))
 		if err != nil {
 			return nil, err
 		}

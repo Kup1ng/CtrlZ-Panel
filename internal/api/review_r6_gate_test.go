@@ -1,10 +1,8 @@
 package api
 
 import (
-	"fmt"
+	"context"
 	"net/http"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,92 +12,193 @@ import (
 
 // Tests of the P1 auth review, round 6, area "HTTP spine and tenant API".
 
+// gateLine builds the pressure of a full Argon2 gate BY CONSTRUCTION (round 16, tenant-r16-1 and -4). The
+// earlier tests got their pressure from a slow hash and a sleep, so on a fast runner the gate was never
+// full and the test passed with the code under test removed (the mutant of the marker lane survived two
+// GitHub runs). Here the test takes the slots itself with Gate.Acquire, starts each request in its own
+// goroutine, and waits until the request has either taken its place in the gate's queues (Gate.Waiting) or
+// been answered. Nothing depends on the host's speed: every wait is on a condition, and a request that
+// is not where the property says it must be fails the test at once.
+type gateLine struct {
+	t        *testing.T
+	gate     *password.Gate
+	launched int
+	answered map[string]*resp
+	ch       chan namedResp
+}
+
+type namedResp struct {
+	name string
+	r    *resp
+}
+
+func newGateLine(t *testing.T, g *password.Gate) *gateLine {
+	return &gateLine{t: t, gate: g, answered: map[string]*resp{}, ch: make(chan namedResp, 64)}
+}
+
+// start runs one request. do must only call the client, never the test's Fatal.
+func (l *gateLine) start(name string, do func() *resp) {
+	l.launched++
+	go func() { l.ch <- namedResp{name, do()} }()
+}
+
+func (l *gateLine) drain() {
+	for {
+		select {
+		case a := <-l.ch:
+			l.answered[a.name] = a.r
+		default:
+			return
+		}
+	}
+}
+
+// settle waits until every started request waits in a queue or has been answered. It is a condition and
+// a generous bound that only a hung test reaches.
+func (l *gateLine) settle() (proved, plain int) {
+	l.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		l.drain()
+		proved, plain = l.gate.Waiting()
+		if proved+plain+len(l.answered) >= l.launched {
+			return proved, plain
+		}
+		if time.Now().After(deadline) {
+			l.t.Fatalf("%d requests started, %d queued, %d answered: some never reached the gate", l.launched, proved+plain, len(l.answered))
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// await waits for the named requests to be answered.
+func (l *gateLine) await(names ...string) {
+	l.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		l.drain()
+		done := true
+		for _, n := range names {
+			if l.answered[n] == nil {
+				done = false
+			}
+		}
+		if done {
+			return
+		}
+		if time.Now().After(deadline) {
+			l.t.Fatalf("no answer for %v after the slots were given back (answered: %d)", names, len(l.answered))
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 // TestUnprovedLoginsCannotStarveTheTenantsWhoHoldAProof is tenant-r6-1 and -7. The tenant Argon2
 // gate has two slots and every unproved login runs a hash in one of them (an unknown phone runs
 // the dummy), so a flood of them from a few dozen networks refused a signed-in owner's reauth, a
 // returning browser's login and a reset whose code was right with 503 server_busy, for as long as
 // it lasted. The gate now serves a request with a proof first (password.Proved: a session that
 // passed its gate, a device marker that holds for the account, a Spec whose proof was looked at),
-// and refuses a stranger at once while one waits. The flood runs the whole time; each proved
-// request must be answered, and the flood must have been turned away at least once, or the test
-// proved nothing.
+// and refuses a stranger at once while one waits.
+//
+// The test holds both slots and queues two strangers, then asks for the proofs one by one: each must
+// take its place in the proved lane and be left waiting there (a request that is answered 503 at once was
+// treated as a stranger: the plain queue was full, which is what the lane exists to prevent). Strangers
+// after that must be turned away at once, which is the pressure and is asserted. Giving the slots back must
+// serve the proofs, and the strangers that queued, and nothing is left waiting. Removing the lane from the
+// marker login (budget-keying-marker-login-is-not-in-the-gate-lane) or the session (budget-keying-tenant-
+// session-is-not-in-the-gate-lane) fails the step that asks for that proof, on any host.
 func TestUnprovedLoginsCannotStarveTheTenantsWhoHoldAProof(t *testing.T) {
 	f := newFrig(t, frigOpts{})
-	A := f.env.A
-	// A hash big enough that a gate of two slots is the bottleneck, and a wait shorter than the
-	// time the forty strangers need to get through it, so the strangers are refused.
-	heavy, err := password.NewHasher(password.Params{MemoryKiB: 32 * 1024, Time: 3, Threads: 1}, password.NewGate(2, 400*time.Millisecond))
+	A, B := f.env.A, f.env.B
+	// A cheap hash: the slots are held by the test, so the cost of a run decides nothing. The wait is long
+	// because the test ends every wait itself by giving a slot back.
+	h, err := password.NewHasher(password.Params{MemoryKiB: 64, Time: 1, Threads: 1}, password.NewGate(2, 60*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.hasher, f.deps.Hasher = heavy, heavy
+	f.hasher, f.deps.Hasher = h, h
 	f.setLimiter(f.deps.Limiter)
 	f.setPassword(A.Tenant, A.User, pwA)
+	f.setPassword(B.Tenant, B.User, pwB)
 	f.clearThrottle()
 
-	// A returning browser: a device marker that holds for A, and the sessions that will reauth.
+	// A returning browser of A (a device marker that holds) and a signed-in session of B. They are two
+	// accounts because the lane takes one hash per account at a time (password.ProvedAs).
 	first := f.client()
 	first.mustLogin(A.Phone, pwA)
 	marker := first.jar[session.CookieDevice]
 	if marker == nil {
 		t.Fatal("the login gave no device marker")
 	}
-	const n = 6
-	owners := make([]*client, n)
-	returning := make([]*client, n)
-	for i := range owners {
-		owners[i] = f.makeSession(A.Tenant, A.User)
-		returning[i] = f.client()
-		returning[i].jar[session.CookieDevice] = &http.Cookie{Name: session.CookieDevice, Value: marker.Value}
-	}
-	// 250 networks, one request each in turn, so no network-keyed bucket is what refuses.
-	strangers := make([]*client, 250)
-	for i := range strangers {
-		strangers[i] = f.client()
-	}
+	returning := f.client()
+	returning.jar[session.CookieDevice] = &http.Cookie{Name: session.CookieDevice, Value: marker.Value}
+	owner := f.makeSession(B.Tenant, B.User)
+	s1, s2 := f.client(), f.client()
+	extra := []*client{f.client(), f.client(), f.client()}
 
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	var busy, served atomic.Int64
-	for g := 0; g < 40; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; ; i++ {
-				select {
-				case <-stop:
-					return
-				default:
-				}
-				r := strangers[(g*6+i)%len(strangers)].loginPassword(fmt.Sprintf("0912777%04d", (g*1000+i)%10000), pwA, false)
-				if r.Code == http.StatusServiceUnavailable {
-					busy.Add(1)
-				} else {
-					served.Add(1)
-				}
-			}
-		}()
+	hold1, err := h.Gate().Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
 	}
-	time.Sleep(150 * time.Millisecond) // the gate is full and the queue is long
-
-	for i := range owners {
-		if r := owners[i].reauthPassword(pwA); r.Code != http.StatusNoContent {
-			t.Errorf("reauth %d of a signed-in owner, with the flood running: %d %s", i, r.Code, r.Body)
+	hold2, err := h.Gate().Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			hold1()
+			hold2()
 		}
 	}
-	for i := range returning {
-		// Distinct networks keep the throttle scopes of one address out of it; the marker is what
-		// makes the verify a proof.
-		if r := returning[i].loginPassword(A.Phone, pwA, false); r.Code != http.StatusOK {
-			t.Errorf("login %d with a device marker that holds, with the flood running: %d %s", i, r.Code, r.Body)
+	defer release()
+
+	line := newGateLine(t, h.Gate())
+	line.start("stranger1", func() *resp { return s1.loginPassword("09127770001", pwA, false) })
+	line.start("stranger2", func() *resp { return s2.loginPassword("09127770002", pwA, false) })
+	if proved, plain := line.settle(); proved != 0 || plain != 2 {
+		t.Fatalf("two strangers against a full gate: %d proved and %d plain waiting, want 0 and 2", proved, plain)
+	}
+
+	line.start("marker-login", func() *resp { return returning.loginPassword(A.Phone, pwA, false) })
+	proved, plain := line.settle()
+	if r := line.answered["marker-login"]; r != nil {
+		t.Fatalf("a login with a device marker that holds was answered %d %s while the gate was full: it was not put in the proved lane", r.Code, r.Body)
+	}
+	if proved != 1 || plain != 2 {
+		t.Fatalf("after the marker login: %d proved and %d plain waiting, want 1 and 2", proved, plain)
+	}
+
+	line.start("reauth", func() *resp { return owner.reauthPassword(pwB) })
+	proved, plain = line.settle()
+	if r := line.answered["reauth"]; r != nil {
+		t.Fatalf("the reauth of a signed-in owner was answered %d %s while the gate was full: it was not put in the proved lane", r.Code, r.Body)
+	}
+	if proved != 2 || plain != 2 {
+		t.Fatalf("after the reauth: %d proved and %d plain waiting, want 2 and 2", proved, plain)
+	}
+
+	// The pressure, asserted: with the lane in use and the plain queue full, every further stranger is
+	// turned away at once. A run that could not build this fails here and is not a pass.
+	for i, c := range extra {
+		c.loginPassword("0912777100"+string(rune('1'+i)), pwA, false).want(503, "server_busy")
+	}
+
+	release()
+	line.await("marker-login", "reauth", "stranger1", "stranger2")
+	if r := line.answered["marker-login"]; r.Code != http.StatusOK {
+		t.Errorf("the marker login, once a slot was free: %d %s", r.Code, r.Body)
+	}
+	if r := line.answered["reauth"]; r.Code != http.StatusNoContent {
+		t.Errorf("the owner's reauth, once a slot was free: %d %s", r.Code, r.Body)
+	}
+	for _, n := range []string{"stranger1", "stranger2"} {
+		if r := line.answered[n]; r.Code == http.StatusServiceUnavailable {
+			t.Errorf("%s queued behind the proofs and was still turned away: %d %s", n, r.Code, r.Body)
 		}
 	}
-	close(stop)
-	wg.Wait()
-	if busy.Load() == 0 || served.Load() == 0 {
-		t.Fatalf("the flood was turned away %d times and served %d times; it must have done both", busy.Load(), served.Load())
-	}
-	t.Logf("flood: %d turned away, %d served; %d reauths and %d marker logins all answered", busy.Load(), served.Load(), n, n)
 }
 
 // TestBusyReauthGivesBackTheCharge is tenant-r6-8. Reauth charges reauth_user and then verifies the

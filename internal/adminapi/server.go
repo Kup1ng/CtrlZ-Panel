@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -18,8 +19,12 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/throttle"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/token"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/budget"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/nodeadmin"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -34,13 +39,20 @@ const (
 	EnvTest       = "test"
 )
 
+// Intake is the two public keys of the intake: a wildcard certificate's private key is sealed to the first and the hub
+// opens it; a panel or admin certificate's to the second and domain-apply opens it. The admin holds no private half.
+type Intake struct {
+	Wildcard intakeseal.PublicKey
+	Web      intakeseal.PublicKey
+}
+
 // Deps is what the admin API needs.
 type Deps struct {
 	Log      *slog.Logger
 	Store    *store.Store
 	Sessions *session.Manager
 	Limiter  *ratelimit.Limiter
-	// Keys holds the admin's key domains (admin_totp, sms_cred, admin_mac). New
+	// Keys holds the admin's key domains (admin_totp, sms_cred, admin_mac, invite_sign). New
 	// refuses to build without them, so a missing key stops the start-up and not
 	// the first admin login.
 	Keys *keyring.Ring
@@ -59,11 +71,24 @@ type Deps struct {
 	// enabling Passkey (7.2).
 	Env    string
 	Strict bool
+	// PlainHTTPOrigin accepts an http Origin on the service's own host: a development run over plain http only
+	// (tenant-r18-18). The zero value is the strict one.
+	PlainHTTPOrigin bool
+	// Install makes the install command of a node enrolment (p4-nodes 4.2 step 1). Nil when the deployment has
+	// no hub host or mounts no hub volumes; POST /node-enrollments then answers service_unavailable.
+	Install *nodeadmin.Installer
+	// Intake holds the public intake keys an uploaded certificate's private key is sealed to (p4-nodes 3.3). Nil when the
+	// deployment mounts none; POST /certificates then answers service_unavailable.
+	Intake *Intake
 	// TrustedProxies are the peers that may set X-Forwarded-For (CTRLZ_TRUSTED_PROXY).
 	TrustedProxies []netip.Prefix
 	// NewOneTime replaces password.NewOneTime; only tests set it, to plant a
 	// canary and prove the generated password reaches no log (18.4).
 	NewOneTime func() (secret.String, error)
+
+	// certRoots replaces the embedded public roots the upload route verifies a chain against. Only tests set it, with a
+	// private root of their own; production leaves it nil.
+	certRoots *x509.CertPool
 
 	// between is a seam for tests: it runs after a settings route has decided from a lock-free read
 	// and before it takes the row lock, the one gap where another admin can commit (admin-r7-2).
@@ -114,6 +139,8 @@ type Server struct {
 	strength *pwstrength.Checker
 	throttle *throttle.Service
 	markers  *marker.Service
+	// stepOps are the operations of the admin document, which a fresh call matches its `for` against (p1-auth 3.5a).
+	stepOps []apispec.Operation
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -124,7 +151,7 @@ func New(d Deps, health httpx.Health) (http.Handler, error) {
 	if d.Keys == nil || d.Hasher == nil {
 		return nil, errors.New("adminapi: Keys and Hasher are required")
 	}
-	if err := d.Keys.Require(keyring.DomainAdminTOTP, keyring.DomainSMSCred, keyring.DomainAdminMAC); err != nil {
+	if err := d.Keys.Require(keyring.DomainAdminTOTP, keyring.DomainSMSCred, keyring.DomainAdminMAC, keyring.DomainInviteSign); err != nil {
 		return nil, err
 	}
 	if d.NewOneTime == nil {
@@ -134,13 +161,22 @@ func New(d Deps, health httpx.Health) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The admin service takes no API token: every operation of its document says so (P3 6.5), and one that did not would be refused
+	// at start-up and not found at the first request.
+	for _, op := range ops {
+		if err := apispec.CheckToken(ratelimit.Admin, op); err != nil {
+			return nil, err
+		}
+	}
 	markers := marker.New(d.Keys, d.Sessions.Now)
 	pl := &httpx.Pipeline{
-		Log: d.Log, Strict: d.Strict, TrustedProxies: d.TrustedProxies, Limiter: d.Limiter, Service: ratelimit.Admin, Ops: ops,
+		Log: d.Log, Strict: d.Strict, PlainHTTPOrigin: d.PlainHTTPOrigin, TrustedProxies: d.TrustedProxies, Limiter: d.Limiter, Service: ratelimit.Admin, Ops: ops,
 		Doc:      api.Admin(),
 		Resolver: resolver{m: d.Sessions}, BaseURL: "/api/v1",
 		Proof: markers.RequestProof(marker.Admin),
-		Host:  func(context.Context) string { return d.AdminHost },
+		Host:  httpx.StaticHost(d.AdminHost),
+		// The seven operations of D88's every-time list spend their token here (p1-auth 3.5a).
+		StepUps: adminStepUps{db: d.Store, m: d.Sessions},
 	}
 	built, err := pl.Build()
 	if err != nil {
@@ -148,8 +184,8 @@ func New(d Deps, health httpx.Health) (http.Handler, error) {
 	}
 	s := &Server{
 		d: d, hasher: d.Hasher, strength: pwstrength.New(),
-		throttle: throttle.NewAdmin(d.Store.Admin(), d.Keys).WithCeilingHook(throttle.CeilingLog(d.Log)),
-		markers:  markers, slots: d.lookupSlots,
+		throttle: throttle.NewAdmin(d.Store.Admin(), d.Keys).WithCeilingHook(throttle.CeilingLog(d.Log)).WithRefusalHook(throttle.RefusalLog(d.Log, budget.NewRefusals())),
+		markers:  markers, slots: d.lookupSlots, stepOps: ops,
 	}
 	if s.slots == nil {
 		s.slots = newLookupSlots(deferredLookupSlots)
@@ -196,7 +232,7 @@ func (r resolver) Resolve(ctx context.Context, cookie string, op apispec.Operati
 		res.SessionID = info.SessionID.String() // the key that survives a rotation of the cookie (tenant-r6-5)
 	}
 	res.Dead = errors.Is(setupErr, session.ErrExpired)
-	if err := r.m.AdminCheck(info, op.Auth); err != nil {
+	if err := r.m.AdminCheck(info, op.GateAuth()); err != nil {
 		return res, gateError(err)
 	}
 	if r.m.AdminNeedsTouch(info) {
@@ -207,7 +243,9 @@ func (r resolver) Resolve(ctx context.Context, cookie string, op apispec.Operati
 	// A session that passed its gate is a proof: its hashes (a password change, a new account's
 	// one-time password, a re-issue) are served before any stranger's when the Argon2 gate is full
 	// (password.Proved, round 5 admin-r5-9).
-	res.Ctx = password.Proved(session.WithAdmin(ctx, session.AdminPrincipalOf(info)))
+	pr := session.AdminPrincipalOf(info)
+	pr.CookieHash = token.HashString(cookie)
+	res.Ctx = password.Proved(session.WithAdmin(ctx, pr))
 	return res, nil
 }
 

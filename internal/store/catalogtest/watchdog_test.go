@@ -18,7 +18,7 @@ import (
 // statement_timeout bounds one statement and not a transaction anyway. So a compromised service
 // could hold a row lock for ever through its own legitimate grants: the tenant API (UPDATE on
 // tenants.home_countries, WithTenant for any tenant) could stop the owner suspending a tenant, and
-// any role that can run auth_otp_issue could keep the global counter row locked and stop every
+// any role that can run auth_otp_issue could keep a shard of the global counter locked and stop every
 // message. Only a party the role does not control can end such a transaction: the watchdog of the
 // postgres container (deploy/compose/postgres/watchdog.sh, bootstrap/watchdog.sql).
 //

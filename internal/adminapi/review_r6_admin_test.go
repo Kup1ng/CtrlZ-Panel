@@ -16,6 +16,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/throttle"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/budget"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // TestOneAddressCannotSpendTheUsernameScope is admin-r6-4. admin_login (username and network, 5)
@@ -149,12 +150,7 @@ func TestMoneyCapAndPriceWritersDoNotRace(t *testing.T) {
 
 			aWrote, bWrote, aChecked, bChecked := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
 			errA, errB := make(chan error, 1), make(chan error, 1)
-			wait := func(ch chan struct{}, limit time.Duration) {
-				select {
-				case <-ch:
-				case <-time.After(limit):
-				}
-			}
+			wait := func(ch chan struct{}, limit time.Duration) { testwait.Bound(ch, limit) }
 			go func() {
 				errA <- r.deps.Store.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
 					if err := g.SMSLimitsSet(limits); err != nil {
@@ -215,7 +211,7 @@ func TestEveryDocumentedAdminErrorIsReal(t *testing.T) {
 		b.get("/settings/registration/impact?to=bogus").want(400, "bad_request")
 	}
 	{ // invite
-		b.post("/invites", map[string]any{"phone": "09125550101", "ttl_hours": 1, "locale": "fa", "send_sms": false}).want(201, "")
+		b.post("/invites", map[string]any{"phone": "09125550101", "ttl_hours": 1, "locale": "fa"}).want(201, "")
 		b.post("/invites", map[string]any{"phone": "09125550102", "ttl_hours": maxInviteHours + 1}).want(400, "bad_request")
 		b.post("/invites", map[string]any{"phone": "09125550102", "locale": "xx"}).want(400, "bad_request")
 	}
@@ -253,8 +249,11 @@ func TestEveryDocumentedAdminErrorIsReal(t *testing.T) {
 		b.fresh(seed)
 		b.put("/settings/registration", map[string]any{"mode": "bogus"}).want(400, "bad_request")
 		b.put("/settings/registration", map[string]any{"mode": "closed", "open_grace_days": 1000}).want(400, "bad_request")
-		r.ck.add(6 * time.Minute) // past the five minute fresh window, inside the 15 minute idle life
-		b.put("/settings/webauthn", map[string]any{"rp_id": "example.test", "enabled": false}).want(403, "totp_fresh_required")
+		r.ageFresh(t, session.ProofWindow+time.Minute) // past the fresh window, the session itself alive
+		// D88 (p1-auth 3.5a): this route asks for a token made for it and never reads the window.
+		b.noStepUp = true
+		b.put("/settings/webauthn", map[string]any{"rp_id": "example.test", "enabled": false}).want(403, "step_up_required")
+		b.noStepUp = false
 		b.fresh(seed)
 		// conflict is two changes at the same moment, not a job left behind (a newer change ends
 		// that one, admin-r5-2): another admin's insert of the same kind is in flight and commits

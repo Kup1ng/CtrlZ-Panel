@@ -13,10 +13,16 @@ import (
 // map[string]string.
 
 // GatewayAlert is the params of a gateway alert that is about the whole gateway.
+//
+// Class is exported because the params are marshalled, and the type is incomparable (the blank
+// marker): == , a switch and a map key on an alert would read the class outside internal/sms/classify,
+// in a form the lint of rule sms-failure-classification does not see (sms-r18-19, as for Status and
+// Error, sms-r18-12).
 type GatewayAlert struct {
 	Provider ProviderName `json:"provider"`
 	Class    Class        `json:"class"`
 	Code     Code         `json:"code"`
+	_        [0]func()    // makes the type incomparable
 }
 
 // TemplateAlert is GatewayAlert for a Config answer about one template.
@@ -25,6 +31,7 @@ type TemplateAlert struct {
 	Class    Class        `json:"class"`
 	Code     Code         `json:"code"`
 	Template TemplateKey  `json:"template"`
+	_        [0]func()    // makes the type incomparable (see GatewayAlert)
 }
 
 // ReasonAlert is the params of an alert that says only why a message ended unsent.

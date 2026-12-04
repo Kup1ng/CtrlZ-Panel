@@ -19,6 +19,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/clockrule"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/reachcheck"
 
 	catalogfixtures "github.com/Kup1ng/CtrlZ-Panel/migrations/catalog"
 )
@@ -110,6 +111,10 @@ type SDFunction struct {
 	// create or none. IsolationReason says why for create and none.
 	Isolation       string `yaml:"isolation"`
 	IsolationReason string `yaml:"isolation_reason"`
+	// Owner is `auth` (ctrlz_auth, whose policies see every tenant) or `scoped` (ctrlz_scoped, which has no policy but
+	// tenant_isolation). AuthOwnerReason is the reason a function stays on ctrlz_auth: the closed list of db-r18-1.
+	Owner           string `yaml:"owner"`
+	AuthOwnerReason string `yaml:"auth_owner_reason"`
 }
 
 // Helper is a non-SECURITY-DEFINER function in ctrlz.
@@ -132,34 +137,13 @@ type FunctionsFile struct {
 	Triggers []string `yaml:"triggers"`
 }
 
-// Membership is one expected pg_auth_members row.
-type Membership struct {
-	Role    string `yaml:"role"`
-	Member  string `yaml:"member"`
-	Inherit bool   `yaml:"inherit"`
-	Set     bool   `yaml:"set"`
-	Admin   bool   `yaml:"admin"`
-}
-
-// RoleSpec is the expected state of one role: its attributes, its connection
-// limit and its role-wide defaults (pg_roles.rolconfig, as name to value).
-type RoleSpec struct {
-	Login     bool              `yaml:"login"`
-	ConnLimit int               `yaml:"conn_limit"`
-	Settings  map[string]string `yaml:"settings"`
-}
-
-// RolesFile is roles.yaml.
-type RolesFile struct {
-	Roles        map[string]RoleSpec `yaml:"roles"`
-	Memberships  []Membership        `yaml:"memberships"`
-	SchemaOwners map[string]string   `yaml:"schema_owners"`
-	Extensions   []string            `yaml:"extensions"`
-	// DatabaseDefaults and ClusterDefaults are what ALTER DATABASE SET and ALTER ROLE ALL SET
-	// hold (pg_db_role_setting rows with no role), both empty by design (db-r11-3).
-	DatabaseDefaults map[string]string `yaml:"database_defaults"`
-	ClusterDefaults  map[string]string `yaml:"cluster_defaults"`
-}
+// Membership, RoleSpec and RolesFile are roles.yaml; internal/reachcheck owns the types because the
+// migrate step of every start judges the same file (db-r16-5).
+type (
+	Membership = reachcheck.Membership
+	RoleSpec   = reachcheck.RoleSpec
+	RolesFile  = reachcheck.RolesFile
+)
 
 // Fixtures is everything under migrations/catalog.
 type Fixtures struct {

@@ -442,7 +442,7 @@ func TestOpenSessionAfterTheSecondFactor(t *testing.T) {
 	var iss session.Issued
 	var restricted bool
 	err := r.tenant.WithTenant(r.env.Ctx, a.Tenant, store.TxOpts{}, func(tx store.Tx) (err error) {
-		iss, restricted, err = r.svc.OpenSession(tx, a.User, "password", false, ip, "ua")
+		iss, restricted, err = r.svc.OpenSession(tx, a.User, "password", false, false, ip, "ua")
 		return err
 	})
 	if err != nil || !restricted || iss.SessionID == uuid.Nil {
@@ -456,7 +456,7 @@ func TestOpenSessionAfterTheSecondFactor(t *testing.T) {
 	}
 	// B's user id under A's tenant is not found.
 	err = r.tenant.WithTenant(r.env.Ctx, a.Tenant, store.TxOpts{}, func(tx store.Tx) error {
-		_, _, err := r.svc.OpenSession(tx, r.env.B.User, "password", false, ip, "ua")
+		_, _, err := r.svc.OpenSession(tx, r.env.B.User, "password", false, false, ip, "ua")
 		return err
 	})
 	if !errors.Is(err, login.ErrInvalidCredentials) {
@@ -718,7 +718,7 @@ func TestOwnPasswordChangeAfterVerifyRefusesTheLogin(t *testing.T) {
 				res, err := r.svc.AfterFirstFactor(r.env.Ctx, login.Input{User: snapshot, Factor: login.Password, IP: ip, UserAgent: "ua"})
 				got <- out{res, err}
 			}()
-			time.Sleep(300 * time.Millisecond) // the login is now parked on the row lock
+			r.env.WaitForLockWaiters(t, 1) // the login is now parked on the row lock (a condition, not a time)
 			close(release)
 			if err := <-changed; err != nil {
 				t.Fatal(err)
@@ -750,5 +750,135 @@ func TestOwnPasswordChangeAfterVerifyRefusesTheLogin(t *testing.T) {
 				t.Fatalf("the login with the new password: %+v %v", res, err)
 			}
 		})
+	}
+}
+
+// ---------------------------------------------------------------------------
+// The reauth window a login opens (D88, spec 3.5)
+
+// windowOpen says whether the session has a reauth window.
+func (r *rig) windowOpen(id uuid.UUID) bool {
+	return r.count(`SELECT count(*) FROM ctrlz.sessions WHERE id = $1 AND reauth_at IS NOT NULL`, id) == 1
+}
+
+func (r *rig) otpSession(phone string) uuid.UUID {
+	r.t.Helper()
+	// A fresh start each time: the resend cooldown and the counters would refuse a second request for the same number.
+	r.env.Exec(r.t, `DELETE FROM ctrlz.otp_challenges`)
+	r.env.Exec(r.t, `TRUNCATE ctrlz.sms_counters`)
+	ch, err := r.otp.Request(r.env.Ctx, otp.Request{Phone: phone, Purpose: otp.Login, Locale: "fa", IP: ip})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	res, err := r.svc.OTPLogin(r.env.Ctx, login.OTPLoginInput{Phone: phone, ChallengeID: ch.ID, Code: code, IP: ip})
+	if err != nil || res.Status != login.Authenticated {
+		r.t.Fatalf("%+v %v", res, err)
+	}
+	return res.Session.SessionID
+}
+
+func (r *rig) open(tenant, user uuid.UUID, method string, second bool) (uuid.UUID, bool) {
+	r.t.Helper()
+	var iss session.Issued
+	var restricted bool
+	err := r.tenant.WithTenant(r.env.Ctx, tenant, store.TxOpts{}, func(tx store.Tx) (err error) {
+		iss, restricted, err = r.svc.OpenSession(tx, user, method, second, false, ip, "ua")
+		return err
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return iss.SessionID, restricted
+}
+
+// A login that proved what a reauth of the account would ask opens the window with the session, so a user who has
+// just signed in is not asked again; one that proved less does not. Two tenants: B's rows never gain a window.
+func TestLoginOpensTheReauthWindowOnlyWhenItProvedWhatAReauthAsks(t *testing.T) {
+	r := newRig(t)
+	a, b := r.env.A, r.env.B
+
+	// Password, no authenticator: the password is the proof.
+	res, err := r.password(a.Phone, false)
+	if err != nil || res.Status != login.Authenticated {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if !r.windowOpen(res.Session.SessionID) {
+		t.Error("a password login of a password-only account opened no window")
+	}
+
+	// An SMS login of an account that has a password: SMS never counts there (SIM swap, R44).
+	if r.windowOpen(r.otpSession(a.Phone)) {
+		t.Error("an SMS login opened a window for an account with a password")
+	}
+
+	// The same account with an authenticator: password and code open it, SMS and code do not.
+	r.env.Exec(t, `UPDATE ctrlz.users SET totp_enabled_at = now(), totp_secret_ct = '\x01' WHERE id = $1`, a.User)
+	if id, _ := r.open(a.Tenant, a.User, login.Password, true); !r.windowOpen(id) {
+		t.Error("password and a code opened no window")
+	}
+	if id, _ := r.open(a.Tenant, a.User, login.OTP, true); r.windowOpen(id) {
+		t.Error("an SMS login with a code opened a window for an account with a password")
+	}
+	// The first factor alone never finishes a login of an account with an authenticator, but a method that proved only
+	// the password must not open the window if it ever did.
+	if id, _ := r.open(a.Tenant, a.User, login.Password, false); r.windowOpen(id) {
+		t.Error("a password without the code opened a window for an account with an authenticator")
+	}
+	// A passkey with user verification is enough alone.
+	if id, _ := r.open(a.Tenant, a.User, "passkey", false); !r.windowOpen(id) {
+		t.Error("a passkey login opened no window")
+	}
+
+	// An authenticator and no password: the code is the proof, and an SMS login with the code has it.
+	r.env.Exec(t, `UPDATE ctrlz.users SET password_hash = NULL WHERE id = $1`, a.User)
+	if id, _ := r.open(a.Tenant, a.User, login.OTP, true); !r.windowOpen(id) {
+		t.Error("an SMS login with a code opened no window for a TOTP-only account")
+	}
+
+	// Neither: the SMS code is the proof.
+	r.env.Exec(t, `UPDATE ctrlz.users SET totp_enabled_at = NULL, totp_secret_ct = NULL WHERE id = $1`, a.User)
+	if !r.windowOpen(r.otpSession(a.Phone)) {
+		t.Error("an SMS login of an account with neither factor opened no window")
+	}
+
+	// Tenant B was never logged in here, and nothing above gave it a window.
+	if r.count(`SELECT count(*) FROM ctrlz.sessions WHERE user_id = $1 AND reauth_at IS NOT NULL`, b.User) != 0 {
+		t.Error("tenant B has a window")
+	}
+}
+
+// A session made under a one-time password is restricted, and a restricted session gets no window: the window would
+// otherwise outlive the forced password change (3.7 keeps a window across a password change).
+func TestARestrictedLoginOpensNoWindow(t *testing.T) {
+	r := newRig(t)
+	a := r.env.A
+	r.env.Exec(t, `UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '1 hour' WHERE id = $1`, a.User)
+	res, err := r.password(a.Phone, false)
+	if err != nil || !res.Restricted {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if r.windowOpen(res.Session.SessionID) {
+		t.Error("a restricted session was given a reauth window")
+	}
+}
+
+// TestARegistrationWithAPasswordOpensTheWindow is D89 (1): a registration that sets a password in the same request opens the reauth
+// window as a password login does, and one without a password (an account with neither factor) opens it by the SMS code, as before.
+// The account is new, so the SIM-swap reason that keeps an SMS login of a password account from opening it has no earlier owner.
+func TestARegistrationWithAPasswordOpensTheWindow(t *testing.T) {
+	r := newRig(t)
+	r.setMode("open")
+	for phone, hash := range map[string]string{"+989127000041": "argon2id$registered", "+989127000042": ""} {
+		id := r.challenge(phone, otp.Signup)
+		in := login.RegisterInput{Phone: phone, Via: "open", ChallengeID: id, Code: code, Locale: "en", IP: ip}
+		if hash != "" {
+			in.PasswordHash = secret.New(hash)
+		}
+		if _, err := r.svc.Register(r.env.Ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		if r.count(`SELECT count(*) FROM ctrlz.sessions s JOIN ctrlz.users u ON u.id = s.user_id WHERE u.phone_e164 = $1 AND s.reauth_at IS NOT NULL`, phone) != 1 {
+			t.Errorf("a registration of %q (password %v) opened no reauth window", phone, hash != "")
+		}
 	}
 }

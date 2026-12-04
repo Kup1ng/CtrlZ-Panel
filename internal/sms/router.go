@@ -3,6 +3,7 @@ package sms
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -177,7 +178,8 @@ func (o Outcome) Last() *Error {
 // Errors the router returns instead of an Outcome, for conditions that are not a
 // provider failure.
 var (
-	// ErrNoSnapshot means the gateways have never loaded. The worker leaves its
+	// ErrNoSnapshot means the gateways have never loaded, or the last good snapshot is older than
+	// the bound of cachex.NameSMSSnapshot (cachex.StalenessOf) and every reload since has failed (tenant-r16-12). The worker leaves its
 	// claims to lapse and tries again.
 	ErrNoSnapshot = errors.New("sms: gateways not loaded")
 	// ErrBadRequest is a request that no gateway could ever send (an unknown
@@ -226,12 +228,17 @@ const (
 //
 // The snapshot is a cachex.Loader (rule cache-loader). It loads outside any lock,
 // one load at a time; sends use the previous snapshot while a reload runs; a
-// failed reload keeps the last good snapshot and is not repeated for reloadRetry;
-// and an Invalidate that lands while a reload is in flight is kept (sms-r2-7,
+// failed reload keeps the last good snapshot, for at most the bound of
+// cachex.NameSMSSnapshot (cachex.StalenessOf, ten minutes: a gateway the operator
+// disabled must not keep sending), and is not repeated for reloadRetry; past the
+// bound a send answers ErrNoSnapshot; and an Invalidate that lands while a reload is in flight is kept (sms-r2-7,
 // sms-r3-2).
 //
 // The breaker lives in the database (sms_gateways.breaker_open_until), because
-// the api reads it for sms_available. The router honours the value of its last
+// every worker reads one state. No public output reads it: since round 18 (sms-r18-2)
+// the public sms_available is configuration alone, because only a real row reaches a
+// gateway and a flag that followed a send would tell a stranger which phones have an
+// account. The router honours the value of its last
 // snapshot, and the worker calls Invalidate after it records a failure, so a
 // gateway that has just opened its breaker is skipped at once and not after
 // the next 30 second reload.
@@ -241,6 +248,7 @@ type Router struct {
 	now         func() time.Time
 	refresh     time.Duration
 	callTimeout time.Duration
+	log         *slog.Logger
 
 	snaps *cachex.Loader[Snapshot]
 }
@@ -253,6 +261,17 @@ func WithClock(now func() time.Time) Option { return func(r *Router) { r.now = n
 
 // WithRefresh sets how often the snapshot reloads.
 func WithRefresh(d time.Duration) Option { return func(r *Router) { r.refresh = d } }
+
+// WithLog sets where the snapshot cache says a reload that panics or keeps failing, and a snapshot
+// refused as too old (round 16, tenant-r16-12). The default is slog.Default(), so a router built without
+// it is never silent. The lines carry the cache name, a count and a class, never a credential.
+func WithLog(l *slog.Logger) Option {
+	return func(r *Router) {
+		if l != nil {
+			r.log = l
+		}
+	}
+}
 
 // WithCallTimeout replaces DefaultCallTimeout. Tests that run a send under a short budget use it
 // with drivers whose own timeout is as short; production leaves the default.
@@ -267,12 +286,12 @@ func WithCallTimeout(d time.Duration) Option {
 // NewRouter returns a Router over src. policy is classify.Routing{} in every caller; it
 // is a parameter, not an option, so that forgetting it does not compile.
 func NewRouter(src Source, policy Policy, opts ...Option) *Router {
-	r := &Router{src: src, policy: policy, now: time.Now, refresh: DefaultRefresh, callTimeout: DefaultCallTimeout}
+	r := &Router{src: src, policy: policy, now: time.Now, refresh: DefaultRefresh, callTimeout: DefaultCallTimeout, log: slog.Default()}
 	for _, o := range opts {
 		o(r)
 	}
 	r.snaps = cachex.New(cachex.Config[Snapshot]{
-		Load: func(ctx context.Context) (Snapshot, error) { return src.Load(ctx) }, TTL: r.refresh, RetryAfter: reloadRetry, LoadTimeout: reloadTimeout, StaleWait: reloadStaleWait, Now: r.now, Name: cachex.NameSMSSnapshot,
+		Load: func(ctx context.Context) (Snapshot, error) { return src.Load(ctx) }, TTL: r.refresh, RetryAfter: reloadRetry, LoadTimeout: reloadTimeout, StaleWait: reloadStaleWait, Now: r.now, Name: cachex.NameSMSSnapshot, Log: r.log,
 	})
 	return r
 }
@@ -285,9 +304,11 @@ func (r *Router) CallNeed() time.Duration { return r.callTimeout + deadlineSlack
 func (r *Router) Invalidate() { r.snaps.Invalidate() }
 
 // snapshot returns the current snapshot, reloading it when it is old or marked
-// stale. A failed reload keeps the last good one: a database blip must not stop
-// sending. With nothing ever loaded it is ErrNoSnapshot. A caller that gives up
-// gets its own context's error.
+// stale. A failed reload keeps the last good one for the bound of
+// cachex.NameSMSSnapshot (ten minutes), so a database blip does not stop sending
+// and a gateway the operator disabled does not keep being used for ever. With
+// nothing ever loaded, or the last good one older than the bound, it is
+// ErrNoSnapshot. A caller that gives up gets its own context's error.
 func (r *Router) snapshot(ctx context.Context, fresh bool) (Snapshot, error) {
 	get := r.snaps.Get
 	if fresh {
@@ -406,7 +427,8 @@ func (r *Router) try(ctx context.Context, gw Gateway, snap Snapshot, req Request
 	}
 	// A gateway on hold is passed over locally, like one whose credentials cannot be used: the same
 	// attempt, the same breaker step and alert, and no call (sms-r11-9). The step keeps the breaker
-	// open, so sms_available stays false while no routed gateway can send. A pinned send is the
+	// open, so the router keeps passing the gateway over while no routed gateway can send (the
+	// public sms_available does not follow it, sms-r18-2). A pinned send is the
 	// probe and ignores the hold.
 	if req.Gateway == uuid.Nil && gw.Held != nil {
 		a.Local = true

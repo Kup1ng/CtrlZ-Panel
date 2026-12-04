@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/proofmac"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/token"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
@@ -96,6 +97,15 @@ func (m *Manager) WithKeys(r *keyring.Ring, domain string) error {
 		return ErrNoKeys
 	}
 	m.ring, m.tagDomain = r, domain
+	m.proofs = nil
+	// Only a tenant manager issues refresh tokens, and the proof label is listed under auth_mac alone.
+	if domain == keyring.DomainAuthMAC {
+		p, err := proofmac.New(r, func() time.Time { return m.now() })
+		if err != nil {
+			return ErrNoKeys
+		}
+		m.proofs = p
+	}
 	return nil
 }
 

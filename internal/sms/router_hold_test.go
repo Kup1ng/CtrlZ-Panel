@@ -100,7 +100,7 @@ func TestARefusedLoginIsNotProbedAgainByUsersTraffic(t *testing.T) {
 			t.Fatal("the fallback did not carry the send")
 		}
 		first := out.Attempts[0]
-		if first.Gateway != r.priGW.ID || !first.Local || first.Err == nil || first.Err.Class != sms.Auth || first.Err.Code != sms.StatusCode("10") {
+		if first.Gateway != r.priGW.ID || !first.Local || first.Err == nil || first.Err.Class() != sms.Auth || first.Err.Code != sms.StatusCode("10") {
 			t.Fatalf("send %d: the held primary left %+v", i, first)
 		}
 		if classify.ScopeOf(first.Err) != classify.Gateway || !classify.CountsTowardBreaker(first) {
@@ -131,7 +131,7 @@ func TestAPinnedSendProbesAHeldGatewayAndAnAcceptLiftsTheHold(t *testing.T) {
 	if err != nil || r.pri.calls != 2 {
 		t.Fatalf("the pinned send must reach the provider: calls %d, err %v", r.pri.calls, err)
 	}
-	if a := out.Attempts[0]; a.Local || a.Err == nil || a.Err.Class != sms.Auth {
+	if a := out.Attempts[0]; a.Local || a.Err == nil || a.Err.Class() != sms.Auth {
 		t.Fatalf("a refused probe is a real answer: %+v", a)
 	}
 	if hs.held[r.priGW.ID] == nil {

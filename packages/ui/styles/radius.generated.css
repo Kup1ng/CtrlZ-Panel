@@ -70,10 +70,12 @@
     border-radius: min(calc(var(--control-h) * var(--radius-control-ratio)), var(--radius-control-cap));
   }
 
-  /* input-group.css, derived */
+  /* input-group.css, derived (inner parts follow the shell, WP8 round 9) */
   .input-group {
     --control-h: calc(var(--spacing) * 4 + 1.5rem + 2px);
     border-radius: min(calc(var(--control-h) * var(--radius-control-ratio)), var(--radius-control-cap));
+    --field-radius: min(calc(var(--control-h) * var(--radius-control-ratio)), var(--radius-control-cap));
+    --radius-field: min(calc(var(--control-h) * var(--radius-control-ratio)), var(--radius-control-cap));
   }
   @media (width >= 40rem) {
     .input-group { --control-h: calc(var(--spacing) * 4 + 1.25rem + 2px); }
@@ -436,6 +438,12 @@
     border-radius: min(calc(var(--control-h) * var(--radius-control-ratio)), var(--radius-control-cap));
   }
 
+  /* our own: the link of one counter in a list row (RowCounters) and the compact rule row of the small list view (DenseRow compact), 10 steps tall */
+  .row-counter {
+    --control-h: calc(var(--spacing) * 10);
+    border-radius: min(calc(var(--control-h) * var(--radius-control-ratio)), var(--radius-control-cap));
+  }
+
   /* icons/ServiceLogo.tsx (size-9) */
   .service-logo {
     --control-h: calc(var(--spacing) * 9);
@@ -556,6 +564,52 @@
 
   /* item-card.css (2 x radius) */
   .item-card {
+    border-radius: var(--radius-box);
+  }
+
+  /* item-card-group.css (2 x radius) */
+  .item-card-group {
+    border-radius: var(--radius-box);
+    overflow: clip;
+  }
+
+  /* widget.css (2 x radius) */
+  .widget {
+    border-radius: var(--radius-box);
+  }
+
+  /* alert.css (min(32px, 3 x radius)) */
+  .alert {
+    border-radius: var(--radius-box);
+  }
+
+  /* toast.css (min(32px, 3 x radius)) */
+  .toast {
+    border-radius: var(--radius-box);
+  }
+
+  /* accordion.css (min(32px, 3 x radius)) */
+  .accordion--surface {
+    border-radius: var(--radius-box);
+  }
+
+  /* select.css (min(32px, 2 x radius + 1.5 x spacing)) */
+  .select__popover {
+    border-radius: var(--radius-box);
+  }
+
+  /* autocomplete.css */
+  .autocomplete__popover {
+    border-radius: var(--radius-box);
+  }
+
+  /* combo-box.css */
+  .combo-box__popover {
+    border-radius: var(--radius-box);
+  }
+
+  /* sidebar.css (2 x radius) */
+  .sidebar--floating {
     border-radius: var(--radius-box);
   }
 }

@@ -25,6 +25,7 @@ func TestAnAcceptedSendIsRecordedThroughALongWaitOnTheGlobalCounterRow(t *testin
 	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	const hold = 4 * time.Second
 	held := make(chan error, 1)
+	r.ensureGlobalRow() // the row the holder locks (a shard of the count is not necessarily this one)
 	// The hook runs after the accept and before the record. It starts a transaction that
 	// locks the global row for longer than the old budget, and waits until it has it.
 	hook := func() {
@@ -32,7 +33,10 @@ func TestAnAcceptedSendIsRecordedThroughALongWaitOnTheGlobalCounterRow(t *testin
 			held <- r.env.DB.Exec(r.env.Ctx, `WITH l AS (SELECT 1 FROM ctrlz.sms_counters WHERE scope = 'global' AND key = 'all'
 			  AND day = (now() AT TIME ZONE 'Asia/Tehran')::date FOR UPDATE) SELECT pg_sleep($1) FROM l`, hold.Seconds())
 		}()
-		time.Sleep(400 * time.Millisecond)
+		// The holder has the row once its statement is inside pg_sleep, which is the condition, not a time.
+		if err := r.env.AwaitSleepers(1); err != nil {
+			t.Error(err)
+		}
 	}
 	w, err := smssend.New(smssend.Config{Store: r.worker, Router: r.router, Keys: r.ring, Log: log, BeforeRecord: hook})
 	if err != nil {

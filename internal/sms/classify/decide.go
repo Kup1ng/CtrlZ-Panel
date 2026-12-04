@@ -21,7 +21,8 @@ import (
 // A failure about one template, one message or one number does not count, because a
 // breaker is per gateway and counting it would switch off every other purpose.
 //
-// This is what makes sms_available false when it should be: with every routed gateway
+// This is what makes the router's own availability false when it should be (the public
+// sms_available no longer reads a breaker, round 18, sms-r18-2): with every routed gateway
 // counted, three failures each open both breakers. An attempt that returns false here
 // can never turn it off.
 func CountsTowardBreaker(a sms.Attempt) bool {
@@ -86,7 +87,8 @@ func DeliveryOutcome(a sms.Attempt) string {
 // 6). The store's refund (GlobalTx.CountersRefund) takes the instant of the message and
 // nothing else and writes the global counter, as literals in its statement, so no ending
 // can choose a different set. The reason is spec 9.5: auth_otp_issue bumps ip, phone_net
-// and phone for every request, a decoy included, and global for a real code only, so only
+// and phone for every request, a decoy included, and adds to global for a real code only (a decoy probes and
+// locks that row and adds zero, 0052), so only
 // the global key may go back or the 429 of a later request tells a phone with an account
 // from one without. internal/lint TestRefundIsTheGlobalKeyOnly keeps it that way.
 
@@ -106,12 +108,12 @@ const (
 
 // GatewayParams are the params of an alert about the whole gateway.
 func GatewayParams(e *sms.Error) closed.Params {
-	return sms.AlertParams(sms.GatewayAlert{Provider: e.Provider, Class: e.Class, Code: e.Code})
+	return sms.AlertParams(sms.GatewayAlert{Provider: e.Provider, Class: e.Class(), Code: e.Code})
 }
 
 // TemplateParams are the params of an alert about one template.
 func TemplateParams(e *sms.Error, t sms.TemplateKey) closed.Params {
-	return sms.AlertParams(sms.TemplateAlert{Provider: e.Provider, Class: e.Class, Code: e.Code, Template: t})
+	return sms.AlertParams(sms.TemplateAlert{Provider: e.Provider, Class: e.Class(), Code: e.Code, Template: t})
 }
 
 // Alerts are the gateway alerts the attempts of one send raise, one per failed attempt
@@ -125,7 +127,7 @@ func TemplateParams(e *sms.Error, t sms.TemplateKey) closed.Params {
 //     critical one on the same gateway (ON CONFLICT DO NOTHING). When no routed gateway
 //     can send the message (every routed gateway was tried, none skipped, each answered
 //     in these scopes, and it is not a test send), nothing a user asks for it will
-//     arrive while sms_available still reads true, so that is critical with the key
+//     arrive although the gateway is configured (the public flag does not follow the breaker, sms-r18-2), so that is critical with the key
 //     "<gateway>:<class>:<template>:none" (9.7, sms-r3-5).
 //   - Number and Ambiguous: none. A refused number is the user's; the transient state is
 //     what sms_down and the breaker are for.
@@ -139,13 +141,13 @@ func Alerts(out sms.Outcome, tpl sms.TemplateKey) []Alert {
 		e := a.Err
 		switch ScopeOf(e) {
 		case Gateway:
-			alerts = append(alerts, Alert{"critical", KindGateway, closed.NewKey(closed.ID(a.Gateway), e.Class), GatewayParams(e)})
+			alerts = append(alerts, Alert{"critical", KindGateway, closed.NewKey(closed.ID(a.Gateway), e.Class()), GatewayParams(e)})
 		case Template, Message:
 			if unroutable {
-				alerts = append(alerts, Alert{"critical", KindGateway, closed.NewKey(closed.ID(a.Gateway), e.Class, tpl, sms.KeyNone), TemplateParams(e, tpl)})
+				alerts = append(alerts, Alert{"critical", KindGateway, closed.NewKey(closed.ID(a.Gateway), e.Class(), tpl, sms.KeyNone), TemplateParams(e, tpl)})
 				continue
 			}
-			alerts = append(alerts, Alert{"warning", KindGateway, closed.NewKey(closed.ID(a.Gateway), e.Class, tpl), TemplateParams(e, tpl)})
+			alerts = append(alerts, Alert{"warning", KindGateway, closed.NewKey(closed.ID(a.Gateway), e.Class(), tpl), TemplateParams(e, tpl)})
 		}
 	}
 	return alerts

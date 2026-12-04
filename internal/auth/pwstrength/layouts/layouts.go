@@ -176,6 +176,84 @@ func (l Layout) Entries() ([]Entry, error) {
 	return out, nil
 }
 
+// Press is what one key press types, read as the US character on the key and in the same shift state
+// (round 24, primitives-r24-2). Entries reads a Persian letter as the unshifted key, which is the
+// right reading for a walk and loses the shift: the shifted P of ISIRI 9147 types "[", the shifted R of
+// the legacy layout types the four letters of "rial", and neither is a letter Entries reads. A Persian
+// layout left on while a person types the Latin text "Persepolis1@" types exactly the outputs listed
+// here, so reading each of them as its legend gives that Latin text back (pwstrength lower-cases a letter, and leaves a single Persian letter to its own table).
+type Press struct {
+	Text string
+	// Key is the US character of the key in the shift state that typed Text.
+	Key rune
+	// Where is the scan code and legend, for the generated comment.
+	Where string
+}
+
+// Presses lists them, longest text first (a macro is matched before a character of it), then by text. An
+// output that is the very legend of its key is left out (it is the Latin text already), and a space or a
+// control character is not a key press that carries strength. The same text on two keys with different legends is an
+// error, as in Entries.
+func (l Layout) Presses() ([]Press, error) {
+	seen := map[string]Press{}
+	add := func(text string, k Key, legend rune, shifted bool) error {
+		where := fmt.Sprintf("%s %q", k.Scan, k.US)
+		if shifted {
+			where = fmt.Sprintf("%s shift %q", k.Scan, k.USShift)
+		}
+		p := Press{Text: text, Key: legend, Where: where}
+		if old, ok := seen[text]; ok {
+			// The zero-width non-joiner is on Shift+B and on Shift+Space of ISIRI 9147; the letter is the
+			// reading that matters, a space carries no strength.
+			if old.Key == legend || legend == ' ' {
+				return nil
+			}
+			if old.Key == ' ' {
+				seen[text] = p
+				return nil
+			}
+			return fmt.Errorf("layouts: %s: %q is on %s and on %s", l.Name, text, old.Where, p.Where)
+		}
+		seen[text] = p
+		return nil
+	}
+	for _, k := range l.Keys {
+		for _, c := range []struct {
+			out, legend string
+			shifted     bool
+		}{{k.Normal, k.US, false}, {k.Shift, k.USShift, true}} {
+			legend := []rune(c.legend)
+			raw := []rune(c.out)
+			if len(legend) != 1 || len(raw) == 0 || c.out == c.legend {
+				continue
+			}
+			if len(raw) == 1 && (raw[0] <= 0x20 || raw[0] == 0x7f) {
+				continue
+			}
+			if err := add(c.out, k, legend[0], c.shifted); err != nil {
+				return nil, err
+			}
+			// A macro is also read after NFKC, because a client may normalise what it sends.
+			if nf := norm.NFKC.String(c.out); len(raw) > 1 && nf != c.out {
+				if err := add(nf, k, legend[0], c.shifted); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+	out := make([]Press, 0, len(seen))
+	for _, p := range seen {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if len(out[i].Text) != len(out[j].Text) {
+			return len(out[i].Text) > len(out[j].Text)
+		}
+		return out[i].Text < out[j].Text
+	})
+	return out, nil
+}
+
 // Grid places a key on the keyboard from its scan code (set 1, the same on every
 // layout): row 1 is the number row, 2 the top letter row, 3 the home row and 4 the
 // bottom row, and a column is the key's index in its row. The rows are contiguous
@@ -252,5 +330,44 @@ func USGrid() ([]GridPoint, error) {
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].R < out[j].R })
+	return out, nil
+}
+
+// ReverseEntry says how one character of a US keyboard is read as Persian text.
+type ReverseEntry struct {
+	From rune
+	To   string
+	Key  string
+}
+
+// Reverse is the table of the other direction (round 18, primitives-r18-1): each US legend of a key,
+// shifted or not, to the text the layout types there, after NFKC. Only a key whose Persian output is
+// not the very character of the legend is listed, so a digit or a bracket that the layout leaves as it
+// is stays as it was typed. A US character on two keys with different outputs is an error, as in
+// Entries. The result is sorted.
+func (l Layout) Reverse() ([]ReverseEntry, error) {
+	seen := map[rune]ReverseEntry{}
+	for _, k := range l.Keys {
+		for _, pair := range [][2]string{{k.US, k.Normal}, {k.USShift, k.Shift}} {
+			us := []rune(pair[0])
+			out := norm.NFKC.String(pair[1])
+			if len(us) != 1 || out == "" || out == pair[0] || unicode.IsSpace(us[0]) || unicode.IsDigit(us[0]) {
+				continue
+			}
+			e := ReverseEntry{From: us[0], To: out, Key: fmt.Sprintf("%s %q", k.Scan, pair[0])}
+			if old, ok := seen[us[0]]; ok {
+				if old.To == out {
+					continue
+				}
+				return nil, fmt.Errorf("layouts: %s: %q is on %s and on %s with different outputs", l.Name, us[0], old.Key, e.Key)
+			}
+			seen[us[0]] = e
+		}
+	}
+	out := make([]ReverseEntry, 0, len(seen))
+	for _, e := range seen {
+		out = append(out, e)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].From < out[j].From })
 	return out, nil
 }

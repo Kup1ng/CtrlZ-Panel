@@ -113,8 +113,9 @@ WHERE p.pronamespace = 'ctrlz_fn'::regnamespace AND has_function_privilege('ctrl
 	// auth_tickets_revoke is here for the re-issue of a one-time password
 	// (T-536): it acts on the tenant of the setting WithTenant made. audit_lock is
 	// here because the admin role no longer calls pg_advisory_xact_lock itself
-	// (db-r14-3); TestNoLoginRoleHoldsTheAuditChainOrWatchesOthers drives it.
-	want := []string{"admin_account_bootstrap", "admin_account_reset", "admin_account_set_password", "admin_account_totp_enable", "admin_create_user", "admin_one_time_state", "admin_reissue_one_time_password", "admin_revoke_user_sessions", "admin_sms_stats", "admin_throttle_hit", "admin_throttle_refund", "admin_throttle_reset", "admin_totp_replace", "audit_lock", "auth_tickets_revoke"}
+	// (db-r14-3); TestNoLoginRoleHoldsTheAuditChainOrWatchesOthers drives it. node_pairs_lock and node_upstreams_lock are the
+	// same for the two node constraint triggers. ip_claim_admin_add is the admin range of owner answer 67 (D82): the route is P7, the function is here.
+	want := []string{"admin_account_bootstrap", "admin_account_reset", "admin_account_set_password", "admin_account_totp_enable", "admin_create_user", "admin_one_time_state", "admin_reissue_one_time_password", "admin_revoke_user_sessions", "admin_sms_stats", "admin_throttle_hit", "admin_throttle_refund", "admin_throttle_reset", "admin_totp_replace", "audit_lock", "auth_tickets_revoke", "ip_claim_admin_add", "node_pairs_lock", "node_upstreams_lock"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("ctrlz_admin can execute %v, want %v", got, want)
 	}
@@ -130,7 +131,7 @@ WHERE p.pronamespace = 'ctrlz_fn'::regnamespace AND p.proname = $1`, fn).Scan(&o
 	}
 
 	key := "decode(repeat('ab', 32), 'hex')"
-	userScopes := []string{"login_phone_net", "login_phone", "login_net", "login_net48", "totp_user", "reauth_user", "otp_verify_net", "invite_net"}
+	userScopes := []string{"login_phone_net", "login_phone", "login_net", "login_net48", "totp_user", "reauth_user", "otp_verify_net", "invite_net", "profile_unlock", "profile_lock_tenant"}
 	adminScopes := []string{"admin_login", "admin_login_user", "admin_login_net", "admin_totp"}
 	// One transaction, so the rows the calls write can be read back; it is
 	// rolled back at the end. The role changes inside it.
@@ -231,7 +232,7 @@ func TestThrottleRefundScopeAllowLists(t *testing.T) {
 	key := "decode(repeat('ef', 32), 'hex')"
 	type scope struct{ name, role, hit, refund string }
 	var scopes []scope
-	for _, s := range []string{"login_phone_net", "login_phone", "login_net", "login_net48", "totp_user", "reauth_user", "otp_verify_net", "invite_net"} {
+	for _, s := range []string{"login_phone_net", "login_phone", "login_net", "login_net48", "totp_user", "reauth_user", "otp_verify_net", "invite_net", "profile_unlock", "profile_lock_tenant"} {
 		scopes = append(scopes, scope{s, "tenant", "auth_throttle_hit", "auth_throttle_refund"})
 	}
 	for _, s := range []string{"admin_login", "admin_login_user", "admin_login_net", "admin_totp"} {
@@ -410,7 +411,23 @@ func TestOTPIssueModes(t *testing.T) {
 					t.Fatal("refused")
 				}
 				addr := netip.MustParseAddr(c.ip).Unmap()
-				if msg := sameCounters(counterRows(h, tx, "tenant"), wantKeys(sms.OTPCounterKeys(c.phone, addr, c.trusted, c.decoy))); msg != "" {
+				got := counterRows(h, tx, "tenant")
+				// The global count is sixteen shard rows since 0055 (db-r18-2); the keys of the request are
+				// compared with the shards folded into the one world-wide counter.
+				for k, n := range got {
+					if strings.HasPrefix(k, "global|all:") {
+						got["global|all"] += n
+						delete(got, k)
+					}
+				}
+				if c.decoy {
+					// A decoy probes and locks a shard of the global count like a real request and adds nothing
+					// to it (0052, 0055, tenant-r16-11): a row may exist, at zero, and counts nothing.
+					if n, ok := got["global|all"]; ok && n == 0 {
+						delete(got, "global|all")
+					}
+				}
+				if msg := sameCounters(got, wantKeys(sms.OTPCounterKeys(c.phone, addr, c.trusted, c.decoy))); msg != "" {
 					t.Error(msg)
 				}
 				var trusted bool
@@ -429,8 +446,8 @@ func TestOTPIssueModes(t *testing.T) {
 	t.Run("a decoy leaves the global counter alone", func(t *testing.T) {
 		h.inTx(h.super, "tenant", nil, func(tx pgx.Tx) {
 			issue(tx, "+989125550111", "198.51.100.20", true, false)
-			if _, ok := counterRows(h, tx, "tenant")["global|all"]; ok {
-				t.Error("a decoy bumped the global counter")
+			if n := counterRows(h, tx, "tenant")["global|all"]; n != 0 {
+				t.Errorf("a decoy bumped the global counter to %d", n)
 			}
 		})
 	})
@@ -554,8 +571,10 @@ VALUES ($1, $2, $3, $4, $5, $6, now() - $7::interval, now() + $8::interval)`,
 	}
 	otp := func(tx pgx.Tx, id uuid.UUID, phone, purpose string, consumedAgo time.Duration) {
 		asSuper(h, tx, "tenant", func() {
-			if _, err := tx.Exec(h.ctx, `INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at)
-VALUES ($1, $2, $3, '\x01', now() + interval '5 minutes', now() - $4::interval)`, id, phone, purpose, fmt.Sprintf("%d milliseconds", consumedAgo.Milliseconds())); err != nil {
+			// The tenant stamp is what auth_otp_issue writes for an account's codes (question 15): the function under test
+			// reads the challenge as ctrlz_scoped, which sees only the rows of the tenant of the setting.
+			if _, err := tx.Exec(h.ctx, `INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at, tenant_id)
+VALUES ($1, $2, $3, '\x01', now() + interval '5 minutes', now() - $4::interval, $5)`, id, phone, purpose, fmt.Sprintf("%d milliseconds", consumedAgo.Milliseconds()), a.Tenant); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -719,7 +738,7 @@ VALUES (decode(repeat($1, 32), 'hex'), $2, $3, $4, now() + interval '5 minutes')
 		var second int
 		wg.Add(1)
 		go func() { defer wg.Done(); second = take(tx2) }()
-		time.Sleep(300 * time.Millisecond) // the second UPDATE is waiting on the row lock
+		awaitLockWaiters(t, h.ctx, h.fresh(), 1) // the second UPDATE is parked on the row lock
 		if err := tx1.Commit(h.ctx); err != nil {
 			t.Fatal(err)
 		}

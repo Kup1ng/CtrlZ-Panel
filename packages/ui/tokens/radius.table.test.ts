@@ -15,10 +15,25 @@ describe("radius table (T-474)", () => {
     expect(await render()).toBe(committed);
   });
 
-  it("never emits a pending row, and never uses !important or a physical sizing property", async () => {
+  it("emits every row, and never uses !important", async () => {
     const css = await render();
-    for (const r of rows) if (r.pendingOwner) expect(css).not.toContain(`${r.selector} {`);
+    for (const r of rows) expect(css, r.selector).toContain(`  ${r.selector} {`);
     expect(css).not.toContain("!important");
+  });
+
+  // D71: the nine boxes that HeroUI draws at another radius were a proposal until 2026-11-25. They are rows now,
+  // so a box is 20px at every one of them, and no row can wait for the owner again without a new field in the type.
+  it("holds the nine boxes of D71 as live 20px box rows, and has no pendingOwner field", async () => {
+    const css = await render();
+    const d71 = [".item-card-group", ".widget", ".alert", ".toast", ".accordion--surface", ".select__popover", ".autocomplete__popover", ".combo-box__popover", ".sidebar--floating"];
+    for (const selector of d71) {
+      const row = rows.find((r) => r.selector === selector);
+      expect(row?.kind, selector).toBe("box");
+      expect(Object.keys(row ?? {}), selector).not.toContain("pendingOwner");
+      const start = css.indexOf(`  ${selector} {`);
+      expect(start, selector).toBeGreaterThan(-1);
+      expect(css.slice(start, css.indexOf("}", start)), selector).toContain("border-radius: var(--radius-box)");
+    }
   });
 
   it("only .control-50 and .control-75 set a height", () => {
@@ -71,5 +86,19 @@ describe("radius table (T-474)", () => {
     expect(block(".checkbox__control")).toContain("border-radius: min(calc(var(--control-h) * var(--radius-control-ratio))");
     // The CellSwitch row is not the track: it keeps the rule, and the track inside is a stock .switch__control.
     expect(block(".cell-switch .cell-switch__trigger")).toContain("var(--radius-control-ratio)");
+  });
+
+  // wp8-r9-4: the parts of an input group round their free corners with --radius-field, so the shell hands them its own
+  // radius, and keeps its border-radius. Without the first the autofill cover is clipped to the 8px --radius inside
+  // a 15.6px shell; without the second the shell is square.
+  it("the input group gives its inner parts the shell's radius and keeps its own", async () => {
+    const css = await render();
+    const group = css.slice(css.indexOf("  .input-group {"));
+    const body = group.slice(0, group.indexOf("}"));
+    const rule = "min(calc(var(--control-h) * var(--radius-control-ratio)), var(--radius-control-cap))";
+    expect(body).toContain(`border-radius: ${rule};`);
+    // HeroUI reads --field-radius for rounded-field and --radius-field for the autofill clip-path.
+    expect(body).toContain(`--field-radius: ${rule};`);
+    expect(body).toContain(`--radius-field: ${rule};`);
   });
 });

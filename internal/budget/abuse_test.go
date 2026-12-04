@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/admission"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/apispec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/throttle"
@@ -78,6 +79,8 @@ var victim = throttle.Who{
 	Phone: "+989121234567", Username: "root", User: uuid.MustParse("11111111-1111-1111-1111-111111111111"),
 	Admin: uuid.MustParse("22222222-2222-2222-2222-222222222222"), Session: uuid.MustParse("55555555-5555-5555-5555-555555555555"), Marker: "marker-of-the-owner",
 	Invite: uuid.MustParse("33333333-3333-3333-3333-333333333333"),
+	Tenant: uuid.MustParse("77777777-7777-7777-7777-777777777777"), Profile: uuid.MustParse("88888888-8888-8888-8888-888888888888"),
+	Challenge: uuid.MustParse("44444444-4444-4444-4444-444444444444"),
 }
 
 // at returns who with an address.
@@ -122,9 +125,9 @@ func spend(t *testing.T, s *throttle.Service, sc throttle.Scope, who func(i int)
 func proofEntry(name string) func(s *throttle.Service, ip string, i int) error {
 	ctx := context.Background()
 	switch name {
-	case "invite_net", "invite_net48":
+	case "otp_verify_net":
 		return func(s *throttle.Service, ip string, _ int) error {
-			return s.InviteHit(ctx, netip.MustParseAddr(ip), victim.Invite)
+			return s.OTPVerifyHit(ctx, netip.MustParseAddr(ip), victim.Challenge)
 		}
 	case "admin_login_net", "admin_login":
 		return func(s *throttle.Service, ip string, _ int) error {
@@ -139,8 +142,10 @@ func proofEntry(name string) func(s *throttle.Service, ip string, i int) error {
 func noProofEntry(name string) func(s *throttle.Service, ip string) error {
 	ctx := context.Background()
 	switch name {
-	case "invite_net", "invite_net48":
-		return func(s *throttle.Service, ip string) error { return s.InviteHit(ctx, netip.MustParseAddr(ip), uuid.Nil) }
+	case "otp_verify_net":
+		return func(s *throttle.Service, ip string) error {
+			return s.OTPVerifyHit(ctx, netip.MustParseAddr(ip), uuid.Nil)
+		}
 	case "admin_login_net", "admin_login":
 		return func(s *throttle.Service, ip string) error {
 			userScope, err := s.AdminLoginHits(ctx, victim.Username, netip.MustParseAddr(ip), "")
@@ -234,7 +239,7 @@ func TestAbuseAStrangersCannotSpendASubjectsBucket(t *testing.T) {
 			for i := 0; i < 100; i++ {
 				w := at(throttle.Who{
 					Phone: fmt.Sprintf("+98912000%04d", i), Username: fmt.Sprintf("stranger%d", i),
-					User: uuid.New(), Admin: uuid.New(), Session: uuid.New(), Marker: fmt.Sprintf("marker-%d", i), Invite: uuid.New(),
+					User: uuid.New(), Admin: uuid.New(), Session: uuid.New(), Marker: fmt.Sprintf("marker-%d", i), Invite: uuid.New(), Tenant: uuid.New(), Profile: uuid.New(), Challenge: uuid.New(),
 				}, strangerV4(i))
 				for k := 0; k <= p.Max; k++ {
 					_ = s.Charge(context.Background(), sc, w)
@@ -354,6 +359,9 @@ func (s *stubResolver) Resolve(ctx context.Context, cookie string, _ apispec.Ope
 	res := httpx.Resolved{Ctx: ctx, Live: live}
 	if live {
 		res.SessionID = strings.SplitN(cookie, "~", 2)[0]
+		// Every session is a tenant of its own: the bulk-write class charges its day budget per tenant, and a stub that put
+		// all the sessions of a flood into one tenant would spend that budget and test it instead of the class under test.
+		res.Tenant = res.SessionID
 	}
 	return res, nil
 }
@@ -362,6 +370,8 @@ type harness struct {
 	h       http.Handler
 	limiter *ratelimit.Limiter
 	res     *stubResolver
+	// handled counts the requests that reached the handler, which for a link route is one lookup of the value in the store.
+	handled *atomic.Int64
 }
 
 func newHarness(t *testing.T, svc ratelimit.Service) *harness { return newHarnessCap(t, svc, 0) }
@@ -383,9 +393,18 @@ func newHarnessCap(t *testing.T, svc ratelimit.Service, deadCap int) *harness {
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	lim := ratelimit.New(ratelimit.Config{Service: svc, LocalOnly: true, Now: func() time.Time { return now }})
 	res := &stubResolver{}
+	adm, err := admission.New(admission.Config{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
 	pl := &httpx.Pipeline{
-		Log: slog.New(slog.DiscardHandler), Limiter: lim, Service: svc, Ops: ops, SkipRequestCheck: true, Resolver: res, BaseURL: "/api/v1", DeadCapacity: deadCap,
-		Host: func(context.Context) string { return "panel.test" },
+		Log: slog.New(slog.DiscardHandler), Limiter: lim, Service: svc, Ops: ops, SkipRequestCheck: true, Resolver: res, BaseURL: "/api/v1", DeadCapacity: deadCap, Admission: adm,
+		Host: httpx.StaticHost("panel.test"),
+		// A link value (P3 7.1) stands for itself: the header names the row it screens as, and no header is a value that fails.
+		Bearer: func(r *http.Request, _ apispec.Operation) (string, bool) {
+			id := r.Header.Get("X-Test-Link")
+			return id, id != ""
+		},
 		Proof: func(r *http.Request) (string, string, bool) {
 			id := r.Header.Get("X-Test-Marker")
 			// The account the marker was sealed for; one account unless the test names another.
@@ -402,7 +421,14 @@ func newHarnessCap(t *testing.T, svc ratelimit.Service, deadCap int) *harness {
 	}
 	// A deferred class is answered by its handler (budget.Bucket.Deferred). X-Test-Exempt stands for the one
 	// request such a handler lets through (the console one-time password of the admin login).
+	handled := &atomic.Int64{}
 	ok := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handled.Add(1)
+		// X-Test-Dead stands for the lookup of a link value that found no row at all: the pipeline then refuses the value at the
+		// door while its dead set remembers it (httpx.MarkLinkDead).
+		if r.Header.Get("X-Test-Dead") != "" {
+			httpx.MarkLinkDead(r.Context())
+		}
 		// X-Test-Held stands for a handler that found the device marker holds for the account asked about
 		// (budget.Bucket.HeldProof): it asks httpx.HeldProofHolds, which charges the marker's buckets and
 		// gives the plain token back.
@@ -439,8 +465,25 @@ func newHarnessCap(t *testing.T, svc ratelimit.Service, deadCap int) *harness {
 	for _, op := range ops {
 		built.Router.With(built.PerOp).Post("/api/v1"+op.Path, ok)
 	}
-	return &harness{h: built.Router, limiter: lim, res: res}
+	return &harness{h: built.Router, limiter: lim, res: res, handled: handled}
 }
+
+// postLink sends one request that carries a share or download link value which screens as the row named (P3 7.1); an empty row is a
+// value that does not screen.
+func (h *harness) postLink(class, ip, row string) int {
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/c/"+class, nil)
+	r.Host = "panel.test"
+	r.RemoteAddr = hostPort(ip) + ":4000"
+	if row != "" {
+		r.Header.Set("X-Test-Link", row)
+	}
+	w := httptest.NewRecorder()
+	h.h.ServeHTTP(w, r)
+	return w.Code
+}
+
+// isLinkClass says the class is charged to the row a link value names.
+func isLinkClass(b budget.Bucket) bool { return len(b.Parts) == 1 && b.Parts[0] == budget.PartLink }
 
 // post sends one request from ip. marker and cookie are optional.
 func (h *harness) post(class, ip, marker, cookie string) int {
@@ -491,6 +534,22 @@ func TestAbuseARateClassesStrangersAndProofs(t *testing.T) {
 			t.Run(string(svc)+"/"+b.Name, func(t *testing.T) {
 				h := newHarness(t, svc)
 				max := b.Limits[0].Max
+				if isLinkClass(b) {
+					// A value that does not screen is refused at the door and spends nothing; every other row of the same network spends its
+					// own budget, so strangers cannot fill the owner's.
+					for i := 0; i < 3*max && i < 400; i++ {
+						h.postLink(b.Name, strangerV4(i), fmt.Sprintf("row-%d", i))
+					}
+					for i := 0; i < 200; i++ {
+						if code := h.postLink(b.Name, strangerV4(i), ""); code != http.StatusNotFound {
+							t.Fatalf("a value that does not screen got %d", code)
+						}
+					}
+					if code := h.postLink(b.Name, strangerV4(1), "owner"); code != http.StatusNoContent {
+						t.Fatalf("the owner's row got %d after strangers spent theirs", code)
+					}
+					return
+				}
 				switch b.Source {
 				case budget.Network:
 					// The /24, then the /64, then (wider factor) the /48, each filled by
@@ -554,6 +613,15 @@ func TestAbuseBRateClassesAProofThatMovesNetworks(t *testing.T) {
 				allowed := 0
 				for i := 0; i < max+20; i++ {
 					var code int
+					if isLinkClass(b) {
+						// One row from every network is one bucket, and no network adds to it.
+						code = h.postLink(b.Name, away(i), "owner")
+						if code == http.StatusTooManyRequests {
+							break
+						}
+						allowed++
+						continue
+					}
 					if b.Source == budget.Network {
 						if b.ProofPart == "" {
 							// Nothing to move: a request with no proof is the network's by
@@ -586,11 +654,12 @@ func TestAbuseSessionLookup(t *testing.T) {
 	for _, svc := range []ratelimit.Service{ratelimit.Tenant, ratelimit.Admin} {
 		t.Run(string(svc), func(t *testing.T) {
 			h := newHarness(t, svc)
-			// The roomiest session class, so that only the lookup budget can refuse.
+			// The roomiest session class an operation names, so that only the lookup budget can refuse. A class the pipeline charges by itself
+			// (a day budget such as link-create or token-create) has no route in the harness and would answer 404.
 			var session string
 			best := 0
 			for _, c := range ratelimit.Classes(svc) {
-				if c.Key == ratelimit.BySession && c.Name != ratelimit.SessionLookup && c.Limits[0].Max > best {
+				if c.Key == ratelimit.BySession && !ratelimit.ChargedByThePipeline(c.Name) && c.Limits[0].Max > best {
 					session, best = c.Name, c.Limits[0].Max
 				}
 			}
@@ -740,8 +809,14 @@ func TestAbuseALiveCookieCannotQueueLookups(t *testing.T) {
 						ok++
 					}
 				}
-				if got := int(h.res.lookups.Load()); got > max {
-					t.Fatalf("one live cookie caused %d lookups in a minute, want at most its class limit %d", got, max)
+				// A heavy request resolves its session again in its slot, after its body (spec 6.5 property 10), so each one that is
+				// admitted costs two lookups; the class still bounds how many are admitted.
+				bound := max
+				if c.Name == ratelimit.BulkWrite {
+					bound = 2 * max
+				}
+				if got := int(h.res.lookups.Load()); got > bound {
+					t.Fatalf("one live cookie caused %d lookups in a minute, want at most %d", got, bound)
 				}
 				if ok != max {
 					t.Fatalf("answered %d, want %d", ok, max)
@@ -956,8 +1031,11 @@ func TestAbuseGateServesProofsBeforeStrangers(t *testing.T) {
 				}()
 			}
 			defer func() { close(stop); wg.Wait() }()
-			time.Sleep(30 * time.Millisecond)
 			for i := 0; i < 15; i++ {
+				// The pressure is asserted before every probe, not slept for (round 16, tenant-r16-19): sixteen
+				// strangers on two slots leave most of them in the queue, and a probe asked for while fewer than
+				// half wait would run against an idle gate and pass with the lane removed.
+				awaitGate(t, gate, "strangers to queue for the slots", func(_, plain int) bool { return plain >= 8 })
 				before := strangers.Load()
 				rel, err := gate.Acquire(password.Proved(context.Background()))
 				if err != nil {
@@ -1120,14 +1198,15 @@ func TestAbuseAGateLaneNeverOwnsTheGate(t *testing.T) {
 				}
 			}
 			defer func() { close(stop); wg.Wait() }()
-			time.Sleep(50 * time.Millisecond)
 			served := 0
 			for i := 0; i < 30; i++ {
+				// Asked for only while proved requests wait in the lane: the pressure is asserted, and a run that
+				// could not build it fails (round 16, tenant-r16-19). A probe served against an empty lane proves nothing.
+				awaitGate(t, gate, "proved requests to queue in the lane", func(proved, _ int) bool { return proved >= 1 })
 				if rel, err := gate.Acquire(context.Background()); err == nil {
 					served++
 					rel()
 				}
-				time.Sleep(5 * time.Millisecond)
 			}
 			if served < 15 {
 				t.Errorf("requests with no proof were served %d of 30 times while %d subjects held the lane: the lane owns the gate", served, slots+3)
@@ -1196,5 +1275,22 @@ func TestAbuseDeadCookiesBeyondTheSetShareTheirSessionsBudget(t *testing.T) {
 				t.Errorf("the live cookie of another session got %d while s1 spent its budget", code)
 			}
 		})
+	}
+}
+
+// awaitGate waits, on a bounded condition and not a sleep, until the gate's queues show the pressure a test
+// needs, and fails the test when they never do: a run that could not build its pressure must not pass against an
+// idle gate (round 16, tenant-r16-19). The bound is only reached by a hung test.
+func awaitGate(t *testing.T, g *password.Gate, what string, cond func(proved, plain int) bool) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if proved, plain := g.Waiting(); cond(proved, plain) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(200 * time.Microsecond)
 	}
 }

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 )
 
 // The closed sets an audit event may carry (spec 13.2, 13.3). A string field of an
@@ -15,6 +16,57 @@ import (
 // Every type has a Parse function that maps a string from outside (a column, a flag,
 // a request) to a member or to one fixed unknown member. The callers use it; an
 // event that is given a value built some other way is caught by Valid.
+
+// StepUpFor is the operation id a step-up token was made for (p1-auth 3.5a), or empty when the call opened a window and made no token. The
+// list is the operations marked x-ctrlz-step-up in the two documents; internal/apispec TestStepUpForListsTheMarkedOperations keeps it equal to
+// them, so a route marked later cannot make an audit write refuse its own row. It is an id of our own document and never a client's text.
+type StepUpFor string
+
+// The marked operations of the tenant document and of the admin document.
+const (
+	StepUpChangePassword          StepUpFor = "changePassword"
+	StepUpTotpDisable             StepUpFor = "totpDisable"
+	StepUpRegenerateRecoveryCodes StepUpFor = "regenerateRecoveryCodes"
+	StepUpPasskeyFinish           StepUpFor = "passkeyFinish"
+	StepUpDeletePasskey           StepUpFor = "deletePasskey"
+	StepUpCreateAPIToken          StepUpFor = "createApiToken"
+	StepUpReissueOneTimePassword  StepUpFor = "reissueOneTimePassword"
+	StepUpPutWebauthn             StepUpFor = "putWebauthn"
+	StepUpApproveNode             StepUpFor = "approveNode"
+	StepUpRevokeNode              StepUpFor = "revokeNode"
+	StepUpPutDomainSettings       StepUpFor = "putDomainSettings"
+	StepUpUploadCertificate       StepUpFor = "uploadCertificate"
+	StepUpRevealXrayConfig        StepUpFor = "revealXrayConfig"
+)
+
+// StepUpForIDs is the list, in document order, for the test that compares it with the documents.
+func StepUpForIDs() []StepUpFor {
+	return []StepUpFor{StepUpChangePassword, StepUpTotpDisable, StepUpRegenerateRecoveryCodes, StepUpPasskeyFinish, StepUpDeletePasskey,
+		StepUpCreateAPIToken, StepUpReissueOneTimePassword, StepUpPutWebauthn, StepUpApproveNode, StepUpRevokeNode, StepUpPutDomainSettings,
+		StepUpUploadCertificate, StepUpRevealXrayConfig}
+}
+
+// StepUpNone is the empty member: a call that opened a window names no request (the field is then left out of the row).
+const StepUpNone StepUpFor = ""
+
+// ParseStepUpFor is the one way a text becomes a StepUpFor; ok is false for anything that is not a member. The empty text is the
+// member StepUpNone, so a caller that has no `for` gets it without a branch.
+func ParseStepUpFor(s string) (StepUpFor, bool) {
+	f := StepUpFor(s)
+	return f, f.Valid()
+}
+
+// Valid reports membership. It is a switch on the receiver, not a loop over StepUpForIDs, so that the closed-valid lint can see the
+// list; TestStepUpForListsTheMarkedOperations checks that every id of StepUpForIDs is a member.
+func (f StepUpFor) Valid() bool {
+	switch f {
+	case StepUpNone, StepUpChangePassword, StepUpTotpDisable, StepUpRegenerateRecoveryCodes, StepUpPasskeyFinish, StepUpDeletePasskey,
+		StepUpCreateAPIToken, StepUpReissueOneTimePassword, StepUpPutWebauthn, StepUpApproveNode, StepUpRevokeNode, StepUpPutDomainSettings,
+		StepUpUploadCertificate, StepUpRevealXrayConfig:
+		return true
+	}
+	return false
+}
 
 // Method says how a proof was given.
 type Method string
@@ -182,13 +234,18 @@ type Field string
 
 // The fields, for the gateway, the routing, the template and the limits events.
 const (
-	FieldCredentials      Field = "credentials"
-	FieldCostPerMessage   Field = "cost_per_message"
-	FieldPrimary          Field = "primary"
-	FieldFallback         Field = "fallback"
-	FieldTemplate         Field = "template"
-	FieldBody             Field = "body"
-	FieldProviderTemplate Field = "provider_template"
+	FieldCredentials Field = "credentials"
+	// FieldCredentialsConfirmed is the console making pending credentials the active ones; FieldCredentials
+	// from the panel only stages them (admin-r18-1).
+	FieldCredentialsConfirmed Field = "credentials_confirmed"
+	// FieldCredentialsDiscarded is the console dropping pending credentials without activating them (db-r19-2).
+	FieldCredentialsDiscarded Field = "credentials_discarded"
+	FieldCostPerMessage       Field = "cost_per_message"
+	FieldPrimary              Field = "primary"
+	FieldFallback             Field = "fallback"
+	FieldTemplate             Field = "template"
+	FieldBody                 Field = "body"
+	FieldProviderTemplate     Field = "provider_template"
 
 	FieldOTPCapPhone        Field = "otp_cap_phone"
 	FieldOTPCapPhoneNet     Field = "otp_cap_phone_net"
@@ -206,7 +263,7 @@ const (
 // Valid reports membership.
 func (f Field) Valid() bool {
 	switch f {
-	case FieldCredentials, FieldCostPerMessage, FieldPrimary, FieldFallback, FieldTemplate, FieldBody, FieldProviderTemplate,
+	case FieldCredentials, FieldCredentialsConfirmed, FieldCredentialsDiscarded, FieldCostPerMessage, FieldPrimary, FieldFallback, FieldTemplate, FieldBody, FieldProviderTemplate,
 		FieldOTPCapPhone, FieldOTPCapPhoneNet, FieldOTPCapIP, FieldOTPCapNet24, FieldOTPCapPhoneTrusted, FieldOTPCapNet48,
 		FieldOTPCapGlobal, FieldOTPCooldown, FieldOTPSoftPct, FieldSMSCostCapDaily, FieldSMSOutboxCapDaily:
 		return true
@@ -219,8 +276,8 @@ func (f Field) Valid() bool {
 // because a deployment chooses its own domain. The grammar cannot spell a phone
 // number or a secret: lower-case ASCII letters, digits and hyphens in labels of at
 // most 63 characters, separated by dots, at most 253 characters, a top-level label
-// of letters only, and no run of ten digits (a number of that length is what the
-// old scan looked for). A value outside it is HostInvalid, never a cleaned copy.
+// of letters only, and at most nine digits in the whole name (a number needs ten, however it is
+// split by hyphens, dots or letters). A value outside it is HostInvalid, never a cleaned copy.
 type Host string
 
 // HostInvalid stands for a relying-party id that is not a plausible domain name.
@@ -238,10 +295,15 @@ func HostOf(s string) Host {
 func (h Host) Valid() bool { return h == HostInvalid || hostGrammar(string(h)) }
 
 func hostGrammar(s string) bool {
-	if len(s) == 0 || len(s) > 253 {
+	// The digits are counted over the whole name by the one rule of the log grammars, not per run and
+	// not by a counter of our own (round 16, primitives-r16-13; round 17, primitives-r17-15): a run
+	// reset at '-' and '.', so "0912-123-4567.example" (a mobile number split the way it is written)
+	// was a valid name, and a letter between the digits hid one as well. A number needs ten digits
+	// and no domain a panel is served from has that many.
+	if len(s) == 0 || len(s) > 253 || !logattr.FewDigits(s) {
 		return false
 	}
-	label, run, labels := 0, 0, 0
+	label, labels := 0, 0
 	last := byte('.')
 	allLetters := true // of the label being read
 	for i := 0; i < len(s); i++ {
@@ -249,25 +311,20 @@ func hostGrammar(s string) bool {
 		switch {
 		case c >= 'a' && c <= 'z':
 			label++
-			run = 0
 		case c >= '0' && c <= '9':
 			label++
 			allLetters = false
-			if run++; run > 9 {
-				return false
-			}
 		case c == '-':
 			if last == '.' || i == len(s)-1 {
 				return false
 			}
 			label++
 			allLetters = false
-			run = 0
 		case c == '.':
 			if label == 0 || last == '-' || label > 63 {
 				return false
 			}
-			label, labels, allLetters, run = 0, labels+1, true, 0
+			label, labels, allLetters = 0, labels+1, true
 		default:
 			return false
 		}

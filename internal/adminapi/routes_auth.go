@@ -375,12 +375,17 @@ func (s *Server) AdminLogout(ctx context.Context, _ gen.AdminLogoutRequestObject
 }
 
 // AdminTotpFresh is POST /auth/totp/fresh (spec 10.5): a code opens the
-// five-minute window the admin-fresh routes need.
+// two-hour window (session.ProofWindow, D88) the admin-fresh routes need.
 func (s *Server) AdminTotpFresh(ctx context.Context, req gen.AdminTotpFreshRequestObject) (gen.AdminTotpFreshResponseObject, error) {
 	if req.Body == nil {
 		return nil, httpx.BadRequest()
 	}
 	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The named request is checked before the code is counted (proof-before-work).
+	target, opID, err := s.stepUpTarget(req.Body.For)
 	if err != nil {
 		return nil, err
 	}
@@ -391,6 +396,7 @@ func (s *Server) AdminTotpFresh(ctx context.Context, req gen.AdminTotpFreshReque
 		return nil, adminError(err)
 	}
 	var until gen.FreshWindow
+	var made gen.StepUpMadeJSONResponse
 	err = s.global(ctx, func(g store.GlobalTx) error {
 		user, ok, err := g.AdminUserByID(p.AdminID)
 		if err != nil {
@@ -400,6 +406,20 @@ func (s *Server) AdminTotpFresh(ctx context.Context, req gen.AdminTotpFreshReque
 			return httpx.SessionExpired()
 		}
 		if err := s.checkSessionTOTP(g, charge, user.ID, p.SessionID, user.TOTPSecretCT, req.Body.Code, nil); err != nil {
+			return err
+		}
+		if target != "" {
+			// A step-up proof (p1-auth 3.5a): the same code check, the same throttle and the same step spending as the call that
+			// opens the window, and then a token in the session's slot instead of totp_verified_at.
+			tok, exp, err := s.d.Sessions.AdminStepUp(g, p.SessionID, p.CookieHash, target)
+			if errors.Is(err, session.ErrGone) {
+				return httpx.SessionExpired()
+			}
+			if err != nil {
+				return err
+			}
+			made = gen.StepUpMadeJSONResponse{Token: tok.Reveal(), ExpiresAt: exp.UTC()}
+			_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.AdminTOTPFresh{Admin: p.AdminID, For: opID})
 			return err
 		}
 		at, ok, err := g.AdminSessionFresh(p.SessionID, s.now())
@@ -417,6 +437,9 @@ func (s *Server) AdminTotpFresh(ctx context.Context, req gen.AdminTotpFreshReque
 		return nil, err
 	}
 	s.totpReset(ctx, charge)
+	if target != "" {
+		return gen.AdminTotpFresh201JSONResponse{StepUpMadeJSONResponse: made}, nil
+	}
 	return gen.AdminTotpFresh200JSONResponse(until), nil
 }
 

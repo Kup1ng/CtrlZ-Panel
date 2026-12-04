@@ -3,7 +3,11 @@ package cachex_test
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	gotoken "go/token"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,7 +73,7 @@ func (s *source) load(ctx context.Context) (int, error) {
 }
 
 func newLoader(s *source, ck *clock, mod func(*cachex.Config[int])) *cachex.Loader[int] {
-	cfg := cachex.Config[int]{Load: s.load, TTL: 30 * time.Second, RetryAfter: 5 * time.Second, StaleWait: 100 * time.Millisecond, Now: ck.now}
+	cfg := cachex.Config[int]{Load: s.load, TTL: 30 * time.Second, RetryAfter: 5 * time.Second, StaleWait: 100 * time.Millisecond, Now: ck.now, Name: cachex.NameValkey, Log: slog.New(slog.DiscardHandler)}
 	if mod != nil {
 		mod(&cfg)
 	}
@@ -110,7 +114,8 @@ func TestColdCallersShareOneLoad(t *testing.T) {
 		}()
 	}
 	<-s.start
-	time.Sleep(50 * time.Millisecond) // let the others queue behind the one load
+	// The others have queued behind the one load: a condition (Loader.Waiting), not a time.
+	waitFor(t, func() bool { return l.Waiting() == 6 })
 	close(s.gate)
 	wg.Wait()
 	if n := s.calls.Load(); n != 1 {
@@ -299,7 +304,7 @@ func TestFreshNeverAnswersFromAnOlderLoad(t *testing.T) {
 		v, _ := l.Fresh(context.Background())
 		got <- v
 	}()
-	time.Sleep(50 * time.Millisecond)
+	waitFor(t, func() bool { return l.Waiting() == 2 }) // the Get and the Fresh are both parked on the load that began before the call
 	s.mu.Lock()
 	s.gate = nil
 	s.mu.Unlock()
@@ -352,7 +357,7 @@ func TestFreshFailureAndSharing(t *testing.T) {
 		}()
 	}
 	<-s.start
-	time.Sleep(50 * time.Millisecond)
+	waitFor(t, func() bool { return l.Waiting() == 8 }) // all eight joined the one load
 	s.mu.Lock()
 	s.gate = nil
 	s.mu.Unlock()
@@ -457,7 +462,7 @@ func TestAPanickingLoadIsAFailedLoad(t *testing.T) {
 			}
 			return 7, nil
 		},
-		TTL: 30 * time.Second, RetryAfter: 5 * time.Second, StaleWait: 100 * time.Millisecond, Now: ck.now,
+		TTL: 30 * time.Second, RetryAfter: 5 * time.Second, StaleWait: 100 * time.Millisecond, Now: ck.now, Name: cachex.NameValkey, Log: slog.New(slog.DiscardHandler),
 	}
 	l := cachex.New(cfg)
 	if v, err := l.Get(context.Background()); err != nil || v != 7 {
@@ -574,7 +579,7 @@ func TestAValueOlderThanMaxStaleIsRefused(t *testing.T) {
 			}
 			return 7, nil
 		},
-		TTL: 30 * time.Second, RetryAfter: 5 * time.Second, StaleWait: 100 * time.Millisecond, MaxStale: 10 * time.Minute, Now: ck.now,
+		TTL: 30 * time.Second, RetryAfter: 5 * time.Second, StaleWait: 100 * time.Millisecond, Now: ck.now,
 		Name: cachex.NameAuthConfig, Log: slog.New(slog.NewTextHandler(&out, nil)),
 	})
 	if v, err := l.Get(context.Background()); err != nil || v != 7 {
@@ -616,7 +621,7 @@ func TestAPanicOutsideTheSourceDoesNotEndTheProcessOrHangCallers(t *testing.T) {
 			<-gate
 			return 7, nil
 		},
-		Release: func(int) { panic("release") },
+		Release: func(int) { panic("release") }, Name: cachex.NameValkey, Log: slog.New(slog.DiscardHandler),
 	})
 	got := make(chan error, 1)
 	go func() {
@@ -635,4 +640,241 @@ func TestAPanicOutsideTheSourceDoesNotEndTheProcessOrHangCallers(t *testing.T) {
 		t.Fatal("a caller was left waiting after the load goroutine panicked")
 	}
 	waitFor(t, func() bool { return !l.Loading() })
+}
+
+// TestNewRefusesAConfigThatLeavesAChoiceOut: a cache has a logger and a name, and neither has a default
+// (round 16, tenant-r16-12). Its staleness is not a field of the config at all since round 17
+// (tenant-r17-12): the Name decides it in StalenessOf.
+func TestNewRefusesAConfigThatLeavesAChoiceOut(t *testing.T) {
+	load := func(context.Context) (int, error) { return 1, nil }
+	log := slog.New(slog.DiscardHandler)
+	full := func() cachex.Config[int] {
+		return cachex.Config[int]{Load: load, Name: cachex.NameAuthConfig, Log: log}
+	}
+	mustPanic := func(name string, c cachex.Config[int]) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Errorf("%s: New accepted the config", name)
+			}
+		}()
+		cachex.New(c)
+	}
+	cachex.New(full())
+	noLog := full()
+	noLog.Log = nil
+	mustPanic("no logger", noLog)
+	noName := full()
+	noName.Name = ""
+	mustPanic("no name", noName)
+	other := full()
+	other.Name = "not_a_cache"
+	mustPanic("a name outside the closed set", other)
+}
+
+// TestEveryNameHasOneStalenessRow is tenant-r17-12. What a cache does with its last good value while every
+// reload fails is chosen once per Name, in StalenessOf, and not by each call site with a free sentence. The
+// names are read from the source (every constant of type Name) so a cache added later cannot skip the
+// table, each row sets exactly one of a bound and a reason, and a cache that is served for ever is on an
+// explicit list of handles that hold no decision.
+func TestEveryNameHasOneStalenessRow(t *testing.T) {
+	fset := gotoken.NewFileSet()
+	pkgs, err := parser.ParseDir(fset, ".", func(fi os.FileInfo) bool { return !strings.HasSuffix(fi.Name(), "_test.go") }, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var declared []string
+	for _, p := range pkgs {
+		for _, f := range p.Files {
+			for _, d := range f.Decls {
+				g, ok := d.(*ast.GenDecl)
+				if !ok || g.Tok != gotoken.CONST {
+					continue
+				}
+				for _, s := range g.Specs {
+					vs := s.(*ast.ValueSpec)
+					if id, ok := vs.Type.(*ast.Ident); ok && id.Name == "Name" {
+						for _, n := range vs.Names {
+							declared = append(declared, n.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+	if len(declared) == 0 {
+		t.Fatal("found no constant of type Name: the test reads nothing")
+	}
+	names := cachex.Names()
+	if len(names) != len(declared) {
+		t.Errorf("Names() lists %d caches and the source declares %d constants of type Name %v", len(names), len(declared), declared)
+	}
+	// The one cache allowed to serve for ever, with the reason of its row. A new entry is a decision a person makes here.
+	foreverAllowed := map[cachex.Name]bool{cachex.NameValkey: true}
+	for _, n := range names {
+		if !n.Valid() {
+			t.Errorf("%q is listed and not Valid", n)
+		}
+		st := cachex.StalenessOf(n)
+		bounded, forever := st.MaxStale > 0, st.Forever != ""
+		if bounded == forever {
+			t.Errorf("%q: the row must set exactly one of MaxStale and Forever, got %+v", n, st)
+		}
+		if forever && !foreverAllowed[n] {
+			t.Errorf("%q is served for ever and is not on the list of handles that hold no decision", n)
+		}
+		if st.MaxStale < 0 {
+			t.Errorf("%q has a negative bound", n)
+		}
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("StalenessOf answered for a name that has no row")
+			}
+		}()
+		cachex.StalenessOf("not_a_cache")
+	}()
+}
+
+// Past MaxStale every caller used to wait out the whole flight (LoadTimeout) with nothing to serve, the
+// Host check of an anonymous request among them (round 16, tenant-r16-5). The wait is StaleWait, and the
+// answer when it runs out is ErrStale.
+func TestARefusedStaleValueDoesNotMakeCallersWaitOutTheLoad(t *testing.T) {
+	var hang atomic.Bool
+	ck := &clock{t: time.Now()}
+	l := cachex.New(cachex.Config[int]{
+		Load: func(ctx context.Context) (int, error) {
+			if hang.Load() {
+				<-ctx.Done()
+				return 0, ctx.Err()
+			}
+			return 7, nil
+		},
+		TTL: 30 * time.Second, RetryAfter: 5 * time.Second, LoadTimeout: 30 * time.Second, StaleWait: 50 * time.Millisecond, Now: ck.now,
+		Name: cachex.NameAuthConfig, Log: slog.New(slog.DiscardHandler),
+	})
+	if _, err := l.Get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	hang.Store(true)
+	ck.add(cachex.StalenessOf(cachex.NameAuthConfig).MaxStale + time.Minute)
+	done := make(chan error, 1)
+	go func() { _, err := l.Get(context.Background()); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, cachex.ErrStale) {
+			t.Fatalf("Get past MaxStale with a hanging source = %v, want ErrStale", err)
+		}
+	case <-time.After(10 * time.Second): // far under LoadTimeout; only a Get that waits out the flight is slower
+		t.Fatal("Get past MaxStale waited for the whole load")
+	}
+}
+
+// A zero StaleWait with a MaxStale is the other half of the refusal (round 16, tenant-r16-22): no wait at all,
+// the refusal is the answer. wait() reads a limit of zero as "no limit", so a loader that passed its zero on
+// would hold every caller for the whole load, which is the wait the refusal exists to remove. The caller that
+// starts the load is refused at once, a caller that comes while it runs is refused too and starts no second
+// load, and the caller after the load finished (the source has recovered, even during the refusal) gets the
+// new value, not a second refusal.
+func TestAZeroStaleWaitRefusesAtOnceAndTheNextCallerSeesTheRecovery(t *testing.T) {
+	var loads atomic.Int32
+	started := make(chan struct{}, 4)
+	release := make(chan struct{})
+	var blocked atomic.Bool
+	ck := &clock{t: time.Now()}
+	l := cachex.New(cachex.Config[int]{
+		Load: func(ctx context.Context) (int, error) {
+			loads.Add(1)
+			if !blocked.Load() {
+				return 7, nil
+			}
+			started <- struct{}{}
+			select {
+			case <-release:
+				return 9, nil
+			case <-ctx.Done():
+				return 0, ctx.Err()
+			}
+		},
+		TTL: 30 * time.Second, RetryAfter: 5 * time.Second, LoadTimeout: 30 * time.Second, StaleWait: 0, Now: ck.now,
+		Name: cachex.NameAuthConfig, Log: slog.New(slog.DiscardHandler),
+	})
+	if v, err := l.Get(context.Background()); err != nil || v != 7 {
+		t.Fatalf("first Get = %d, %v", v, err)
+	}
+	blocked.Store(true)
+	ck.add(cachex.StalenessOf(cachex.NameAuthConfig).MaxStale + time.Minute)
+	get := func() error {
+		done := make(chan error, 1)
+		go func() { _, err := l.Get(context.Background()); done <- err }()
+		select {
+		case err := <-done:
+			return err
+		case <-time.After(10 * time.Second): // far under LoadTimeout; only a Get that waits out the load is slower
+			t.Fatal("Get with StaleWait 0 past MaxStale waited for the load")
+			return nil
+		}
+	}
+	if err := get(); !errors.Is(err, cachex.ErrStale) {
+		t.Fatalf("the caller that starts the load = %v, want ErrStale at once", err)
+	}
+	<-started // the load runs, and the source has not answered
+	if err := get(); !errors.Is(err, cachex.ErrStale) {
+		t.Fatalf("a caller while the load runs = %v, want ErrStale at once", err)
+	}
+	if n := loads.Load(); n != 2 {
+		t.Fatalf("%d loads ran (the first and one refresh), want 2: a refused caller must not start another", n)
+	}
+	close(release) // the source recovers while the refusal is in force
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		v, err := l.Get(context.Background())
+		if err == nil {
+			if v != 9 {
+				t.Fatalf("after the recovery Get = %d, want 9", v)
+			}
+			return
+		}
+		if !errors.Is(err, cachex.ErrStale) {
+			t.Fatalf("after the recovery Get error = %v", err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the loader kept refusing after the source recovered")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// A zero StaleWait past the TTL (not past MaxStale) serves the stale value at once, as Config says (C12-r3-1). wait() reads a limit of
+// zero as "no limit", so a branch that passed its zero on held the caller that starts the revalidation for the whole load, which is a
+// request of a page waiting on a source that is slow.
+func TestAZeroStaleWaitServesTheStaleValueAtOnceWhileTheLoadRuns(t *testing.T) {
+	s := &source{val: 1}
+	ck := &clock{t: time.Now()}
+	l := newLoader(s, ck, func(c *cachex.Config[int]) { c.StaleWait = 0 })
+	mustGet(t, l)
+
+	ck.add(time.Minute) // past the TTL of 30 s
+	gate := make(chan struct{})
+	s.gate, s.start = gate, make(chan struct{}, 1)
+	s.mu.Lock()
+	s.val = 2
+	s.mu.Unlock()
+	done := make(chan int, 1)
+	go func() { done <- mustGet(t, l) }()
+	<-s.start // the revalidation runs and is held by the gate
+	select {
+	case v := <-done:
+		if v != 1 {
+			t.Errorf("the caller that started the load got %d, want the stale 1", v)
+		}
+	case <-time.After(10 * time.Second): // far under LoadTimeout; only a Get that waits out the load is slower
+		t.Fatal("Get with StaleWait 0 past the TTL waited for the load")
+	}
+	close(gate)
+	settle(t, l)
+	if v := mustGet(t, l); v != 2 {
+		t.Errorf("after the load Get = %d, want 2", v)
+	}
 }

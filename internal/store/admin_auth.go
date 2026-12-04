@@ -388,7 +388,7 @@ func (g GlobalTx) AdminSessionTouch(id uuid.UUID, idleExpiresAt time.Time) error
 	return sanitize(err)
 }
 
-const qAdminSessionRotate = `UPDATE ctrlz.admin_sessions SET token_hash = $2, idle_expires_at = $3
+const qAdminSessionRotate = `UPDATE ctrlz.admin_sessions SET token_hash = $2, idle_expires_at = $3, step_up_hash = NULL, step_up_target = NULL, step_up_until = NULL
 WHERE id = $1 AND revoked_at IS NULL`
 
 // AdminSessionRotate gives the session a new token (password change, TOTP
@@ -415,6 +415,33 @@ func (g GlobalTx) AdminSessionFresh(id uuid.UUID, now time.Time) (time.Time, boo
 	return at, ok, err
 }
 
+// The admin's step-up slot is the tenant's (p1-auth 3.5a): the same three columns, the same two statements. A rotation clears it.
+const qAdminSessionStepUpPut = `UPDATE ctrlz.admin_sessions SET step_up_hash = $2, step_up_target = $3, step_up_until = $4
+WHERE id = $1 AND revoked_at IS NULL AND token_hash = $5::bytea`
+const qAdminSessionStepUpSpend = `UPDATE ctrlz.admin_sessions SET step_up_hash = NULL, step_up_target = NULL, step_up_until = NULL
+WHERE id = $1 AND revoked_at IS NULL AND step_up_hash = $2 AND step_up_target = $3 AND step_up_until > $4
+RETURNING id`
+
+// AdminSessionStepUpPut stores the token a fresh call made for target, replacing an unspent one. cookie is the hash of the session cookie the
+// call was resolved with: a session that moved to another cookie since (a rotation) takes no token, as for a tenant.
+func (g GlobalTx) AdminSessionStepUpPut(id uuid.UUID, cookie, hash []byte, target string, until time.Time) (bool, error) {
+	if len(cookie) == 0 {
+		return false, nil
+	}
+	tag, err := g.tx.Exec(g.ctx, qAdminSessionStepUpPut, id, hash, target, until, cookie)
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// AdminSessionStepUpSpend consumes the token if it is the session's own, for target, and not past now (the application clock).
+func (g GlobalTx) AdminSessionStepUpSpend(id uuid.UUID, hash []byte, target string, now time.Time) (bool, error) {
+	var got uuid.UUID
+	err := g.tx.QueryRow(g.ctx, qAdminSessionStepUpSpend, id, hash, target, now).Scan(&got)
+	return notFound(err)
+}
+
 const qAdminSessionRevoke = `UPDATE ctrlz.admin_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`
 
 // AdminSessionRevoke ends one session (log out).
@@ -424,7 +451,7 @@ func (g GlobalTx) AdminSessionRevoke(id uuid.UUID) error {
 }
 
 const qAdminSessionsRevokeOthers = `UPDATE ctrlz.admin_sessions SET revoked_at = now()
-WHERE admin_id = $1 AND id <> $2 AND revoked_at IS NULL`
+WHERE revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.admin_sessions WHERE admin_id = $1 AND id <> $2 AND revoked_at IS NULL` + orderedUpdate + `))`
 
 // AdminSessionsRevokeOthers ends the admin's other sessions; pass the nil uuid
 // to end all of them (the reset commands do).
@@ -436,10 +463,9 @@ func (g GlobalTx) AdminSessionsRevokeOthers(admin, keep uuid.UUID) (int, error) 
 	return int(tag.RowsAffected()), nil
 }
 
-const qAdminSessionsDeleteExpired = `DELETE FROM ctrlz.admin_sessions WHERE id IN
-  (SELECT id FROM ctrlz.admin_sessions
+const qAdminSessionsDeleteExpired = `DELETE FROM ctrlz.admin_sessions WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.admin_sessions
    WHERE absolute_expires_at < $1::timestamptz - interval '1 day' OR (revoked_at IS NOT NULL AND revoked_at < $1::timestamptz - interval '1 day')
-   LIMIT $2)
+   ` + keyOrder + ` LIMIT $2` + lockUpdateSkipLocked + `))
   AND (absolute_expires_at < $1::timestamptz - interval '1 day' OR (revoked_at IS NOT NULL AND revoked_at < $1::timestamptz - interval '1 day'))`
 
 // AdminSessionsDeleteExpiredBatch is one batch of the hourly sweep of the admin service
@@ -516,9 +542,13 @@ func (t Tx) AdminAuditAppend(e AuditEntry) (int64, error) { return auditAppend(t
 
 // AuditRow is a row of audit_log as GET /audit and `audit verify` read it.
 type AuditRow struct {
-	ID        int64
-	At        time.Time
-	AdminID   *uuid.UUID
+	ID      int64
+	At      time.Time
+	AdminID *uuid.UUID
+	// AdminName is the user name of AdminID as the page of the log reads it (T-352). It is empty when the row has no
+	// admin or when the admin has since been deleted: audit_log.admin_id has no foreign key on purpose, so a row
+	// outlives the admin it names, and the page then shows the id alone. It is not part of the chain hash.
+	AdminName string
 	Action    string
 	Target    string
 	Params    []byte
@@ -527,10 +557,12 @@ type AuditRow struct {
 	EntryHash []byte
 }
 
-const qAuditPage = `SELECT id, at, admin_id, action, COALESCE(target, ''), params, ip, prev_hash, entry_hash
-FROM ctrlz.audit_log
-WHERE ($1::bigint = 0 OR id < $1) AND ($2::text = '' OR action = $2)
-ORDER BY id DESC LIMIT $3`
+// The join is a LEFT one so a row whose admin was deleted stays in the page, and it is on the primary key so a row
+// matches at most one admin: the page keeps its size and its order, and the cursor (an id) stays exact.
+const qAuditPage = `SELECT a.id, a.at, a.admin_id, COALESCE(u.username, ''), a.action, COALESCE(a.target, ''), a.params, a.ip, a.prev_hash, a.entry_hash
+FROM ctrlz.audit_log a LEFT JOIN ctrlz.admin_users u ON u.id = a.admin_id
+WHERE ($1::bigint = 0 OR a.id < $1) AND ($2::text = '' OR a.action = $2)
+ORDER BY a.id DESC LIMIT $3`
 
 // AuditPage returns up to limit rows, newest first, with an id below before
 // (0 for the newest). action filters by exact name when not empty.
@@ -538,7 +570,7 @@ func (g GlobalTx) AuditPage(before int64, action string, limit int) ([]AuditRow,
 	return scanAudit(g.tx.Query(g.ctx, qAuditPage, before, action, int32(limit)))
 }
 
-const qAuditChain = `SELECT id, at, admin_id, action, COALESCE(target, ''), params, ip, prev_hash, entry_hash
+const qAuditChain = `SELECT id, at, admin_id, ''::text, action, COALESCE(target, ''), params, ip, prev_hash, entry_hash
 FROM ctrlz.audit_log WHERE id > $1 ORDER BY id LIMIT $2`
 
 // AuditChain returns rows in chain order after the given id, for `audit
@@ -555,7 +587,7 @@ func scanAudit(rows pgx.Rows, err error) ([]AuditRow, error) {
 	var out []AuditRow
 	for rows.Next() {
 		var r AuditRow
-		if err := rows.Scan(&r.ID, &r.At, &r.AdminID, &r.Action, &r.Target, &r.Params, &r.IP, &r.PrevHash, &r.EntryHash); err != nil {
+		if err := rows.Scan(&r.ID, &r.At, &r.AdminID, &r.AdminName, &r.Action, &r.Target, &r.Params, scanAddr(&r.IP), &r.PrevHash, &r.EntryHash); err != nil {
 			return nil, sanitize(err)
 		}
 		out = append(out, r)
@@ -693,7 +725,7 @@ func (g GlobalTx) AdminJobInsert(kind string, params []byte, createdBy uuid.UUID
 }
 
 const qAdminJobsSupersede = `UPDATE ctrlz.admin_jobs SET state = 'failed', progress = progress || '{"superseded": true}'::jsonb, finished_at = now()
-WHERE kind = $1 AND state IN ('queued', 'running')`
+WHERE state IN ('queued', 'running') AND id = ANY (ARRAY(SELECT id FROM ctrlz.admin_jobs WHERE kind = $1 AND state IN ('queued', 'running')` + orderedUpdate + `))`
 
 // AdminJobsSupersede ends the queued or running job of a kind that a newer change makes
 // obsolete, and says how many it ended (0 or 1: the index admin_jobs_one_active_uq). Without it
@@ -765,7 +797,10 @@ func (g GlobalTx) PhoneHasAccount(phone string) (bool, error) {
 
 // NewInvite is the input of InviteCreate.
 type NewInvite struct {
-	TokenHash []byte // SHA-256 of the canonical code
+	// ID is made by the caller because it is inside the signed link (spec 11.3, D67), which is minted before the row exists.
+	// The zero value leaves it to the column default, as every other writer of the table does.
+	ID        uuid.UUID
+	TokenHash []byte // SHA-256 of the 140 characters of the link
 	Phone     string
 	Locale    string
 	CreatedBy uuid.UUID
@@ -774,13 +809,13 @@ type NewInvite struct {
 	TTL time.Duration
 }
 
-const qInviteCreate = `INSERT INTO ctrlz.invites (token_hash, phone_e164, locale, created_by, expires_at)
-VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5)) RETURNING id`
+const qInviteCreate = `INSERT INTO ctrlz.invites (id, token_hash, phone_e164, locale, created_by, expires_at)
+VALUES (COALESCE($1::uuid, uuidv7()), $2, $3, $4, $5, now() + make_interval(secs => $6)) RETURNING id`
 
 // InviteCreate stores an invite.
 func (g GlobalTx) InviteCreate(i NewInvite) (uuid.UUID, error) {
 	var id uuid.UUID
-	err := g.tx.QueryRow(g.ctx, qInviteCreate, i.TokenHash, i.Phone, i.Locale, nilUUID(i.CreatedBy), i.TTL.Seconds()).Scan(&id)
+	err := g.tx.QueryRow(g.ctx, qInviteCreate, nilUUID(i.ID), i.TokenHash, i.Phone, i.Locale, nilUUID(i.CreatedBy), i.TTL.Seconds()).Scan(&id)
 	return id, sanitize(err)
 }
 

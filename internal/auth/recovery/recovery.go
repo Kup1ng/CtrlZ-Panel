@@ -75,14 +75,20 @@ func generate() (string, error) {
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", errors.New("recovery: no randomness")
 	}
-	s := encode(b)
+	s := encode(b[:])
 	clear(b[:])
 	return s, nil
 }
 
 // encode is the deterministic half of generate, split out so a test can pin the
-// bit packing with known bytes.
-func encode(b [codeBytes]byte) string {
+// bit packing with known bytes. It takes a slice and not the array: the runtime prints the words of an
+// array argument into the container log when it dies of a throw, whatever GOTRACEBACK says, and these are
+// the ten bytes of a code (round 18, primitives-r18-9, internal/lint TestNoFunctionTakesAnArrayByValue).
+// A slice is printed as an address, a length and a capacity. Anything but ten bytes is no code.
+func encode(b []byte) string {
+	if len(b) != codeBytes {
+		return ""
+	}
 	var out [codeChars + 3]byte
 	var acc uint16
 	bits, n := 0, 0

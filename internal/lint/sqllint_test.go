@@ -89,12 +89,18 @@ func sqlSinks() map[string]int {
 // Only internal/store may call them.
 func rawConnAccessors() map[string]bool { return map[string]bool{"Conn": true, "PgConn": true} }
 
-// sqlExempt are the packages that build SQL as their job: the migration runner,
+// sqlExempt are the packages that build SQL as their job: the migration runner, the ClickHouse reader (internal/analytics, whose
+// builder.go makes every statement of it, with values as server-side parameters; its Postgres reads are in internal/store),
 // the test database, the generator, and the catalog and auth test support (imported only
 // from tests) and the pg_catalog reader the migrate step shares with the catalog tests
-// (internal/reachcheck: its SQL names system catalogs, never a ctrlz table, and is constant).
+// (internal/reachcheck: its SQL names system catalogs, never a ctrlz table, and is constant), and the one statement
+// of River's own table that the worker's driver replaces (internal/riverpoll: schema river, which nothing else of the module touches). internal/hub/hubingest is the hub's ClickHouse writer: its two constant
+// statements read system.disks and the migration version table of ctrlz_meta, never a Postgres table, and all its Postgres work goes through internal/store.
+// internal/worker/analytics is the janitor's ClickHouse side (P5 7.3): its DELETE has as many OR conditions as the night has purges, written with server-side
+// parameters for every value, and its other statements read system.mutations, system.parts and system.disks; it touches no Postgres table (that work is in
+// internal/store).
 func sqlExempt(path string) bool {
-	for _, p := range []string{"internal/testpg/", "internal/migrate/", "internal/migrategen/", "tools/", "internal/store/catalogtest/", "internal/reachcheck/", "internal/authtest/", "internal/lint/"} {
+	for _, p := range []string{"internal/testpg/", "internal/migrate/", "internal/analytics/", "internal/migrategen/", "tools/", "internal/store/catalogtest/", "internal/reachcheck/", "internal/riverpoll/", "internal/authtest/", "internal/lint/", "internal/hub/hubingest/", "internal/worker/analytics/"} {
 		if strings.HasPrefix(path, p) {
 			return true
 		}
@@ -112,6 +118,15 @@ func optOutPlaces() map[string]map[string]bool {
 		"internal/store/locks.go": {"Exec": true, "Query": true, "QueryRow": true},
 	}
 }
+
+// resetSessionFile holds the pool's AfterRelease (P6 9.8), the one place that sends RESET ALL: it
+// returns every session setting of a released connection to its reset value. Only this exact text in
+// this file is let through the first-word list; a RESET anywhere else, or a different one here
+// (RESET ROLE, DISCARD ALL), is still refused.
+const (
+	resetSessionFile = "internal/store/store.go"
+	resetSessionSQL  = "RESET ALL"
+)
 
 // tenantSettingFile is the one file that may name the tenant setting and call
 // set_config.
@@ -465,7 +480,7 @@ func sqlProblems(fset *token.FileSet, files []file) []string {
 						reach = reach || sessionReach.MatchString(v)
 						runs = runs || runsString.MatchString(v)
 					}
-					if !allowedStmt.MatchString(stripSQLComments(text)) {
+					if !allowedStmt.MatchString(stripSQLComments(text)) && !(f.path == resetSessionFile && text == resetSessionSQL) {
 						add(f, x.Pos(), "SQL that does not start with select, insert, update, delete, with, values or merge: %.40q", text)
 					}
 					// Not exempt in the tenant file, which needs set_config and nothing here:
@@ -553,17 +568,26 @@ func typeInfo(fset *token.FileSet, files []file) (*types.Info, bool) {
 // from source instead of stubbed, for a rule that must know a value is a
 // *slog.Logger (closed-values-in-logs). Everything else stays a stub.
 func typeInfoReal(fset *token.FileSet, files []file, stdlib ...string) (*types.Info, bool) {
-	byDir := map[string][]*ast.File{}
+	// A directory can hold files of more than one package clause (a `//go:build ignore` generator that
+	// is package main beside the real files). go/types takes the name from the first file and drops
+	// every file that does not match, so the files are grouped by package name and each group is
+	// checked as a package of its own; otherwise one odd file that sorts first leaves the real files
+	// with no type information and every lint that reads it goes blind in that directory (q9-11).
+	byDir := map[string]map[string][]*ast.File{}
 	for _, f := range files {
 		if f.test {
 			continue
 		}
 		dir := filepath.ToSlash(filepath.Dir(f.path))
-		byDir[dir] = append(byDir[dir], f.ast)
+		if byDir[dir] == nil {
+			byDir[dir] = map[string][]*ast.File{}
+		}
+		byDir[dir][f.ast.Name.Name] = append(byDir[dir][f.ast.Name.Name], f.ast)
 	}
 	info := &types.Info{
 		Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{},
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Instances:  map[*ast.Ident]types.Instance{},
 	}
 	done := map[string]*types.Package{}
 	src := stdlibImporter()
@@ -587,15 +611,33 @@ func typeInfoReal(fset *token.FileSet, files []file, stdlib ...string) (*types.I
 		if p, ok := done[dir]; ok {
 			return p
 		}
-		fs, ok := byDir[dir]
+		groups, ok := byDir[dir]
 		if !ok {
 			return nil
 		}
 		done[dir] = nil // import cycles cannot happen in compiling code; this stops a loop in broken input
-		conf := types.Config{Importer: imp, Error: func(error) {}, FakeImportC: true}
-		p, _ := conf.Check(module+"/"+dir, fset, fs, info)
-		done[dir] = p
-		return p
+		// Every group is checked, so every file gets its Uses and Types. The package an importer gets is
+		// the one that is not main (a main package cannot be imported), the first by name otherwise.
+		names := make([]string, 0, len(groups))
+		for n := range groups {
+			names = append(names, n)
+		}
+		sort.Slice(names, func(i, j int) bool {
+			if (names[i] == "main") != (names[j] == "main") {
+				return names[j] == "main"
+			}
+			return names[i] < names[j]
+		})
+		var chosen *types.Package
+		for i, n := range names {
+			conf := types.Config{Importer: imp, Error: func(error) {}, FakeImportC: true}
+			p, _ := conf.Check(module+"/"+dir, fset, groups[n], info)
+			if i == 0 {
+				chosen = p
+			}
+		}
+		done[dir] = chosen
+		return chosen
 	}
 	for dir := range byDir {
 		check(dir)
@@ -658,6 +700,11 @@ func TestSQLLintCatchesWhatItShouldNot(t *testing.T) {
 		{"SET on the session", "internal/api/set.go", `func f() { db.Exec(ctx, "SET ctrlz.tenant_id = 'x'") }`, 2},
 		{"SET ROLE", "internal/api/role.go", `func f() { db.Exec(ctx, "  set role ctrlz_admin") }`, 1},
 		{"RESET and DISCARD", "internal/api/reset.go", `func f() { db.Exec(ctx, "RESET ALL"); db.Exec(ctx, "DISCARD ALL") }`, 2},
+		{"RESET ALL in the pool's file (AfterRelease)", "internal/store/store.go", `func f() { c.Exec(ctx, "RESET ALL") }`, 0},
+		{"RESET ALL in another file of the store", "internal/store/tx.go", `func f() { c.Exec(ctx, "RESET ALL") }`, 1},
+		{"another RESET in the pool's file", "internal/store/store.go", `func f() { c.Exec(ctx, "RESET ROLE") }`, 1},
+		{"DISCARD ALL in the pool's file", "internal/store/store.go", `func f() { c.Exec(ctx, "DISCARD ALL") }`, 1},
+		{"RESET ALL with a second statement in the pool's file", "internal/store/store.go", `func f() { c.Exec(ctx, "RESET ALL; SET ROLE x") }`, 2},
 		{"COMMIT from inside the callback", "internal/api/commit.go", `func f() { db.Exec(ctx, "COMMIT") }`, 1},
 		// P0 gate review, B8 and D10: a comment in front of, or inside, the statement.
 		{"COMMIT behind an empty comment", "internal/api/c1.go", `func f() { db.Exec(ctx, "/**/ COMMIT") }`, 1},
@@ -756,6 +803,9 @@ func TestSQLLintCatchesWhatItShouldNot(t *testing.T) {
 		{"UPDATE ... SET is fine", "internal/api/upd.go", `func f() { db.Exec(ctx, "UPDATE t SET a = 1") }`, 0},
 		{"reading the tenant setting elsewhere", "internal/api/read.go", `func f() { db.Query(ctx, "SELECT current_setting('ctrlz.tenant_id')") }`, 1},
 		{"set_config is allowed in the tenant file", "internal/store/tx.go", `func f() { db.Exec(ctx, "SELECT pg_catalog.set_config('ctrlz.tenant_id', $1, true)") }`, 0},
+		// The transaction-local lock_timeout of TxOpts.LockWait (spec 3.1) is the same call in the same file.
+		{"the transaction-local lock_timeout is allowed in the tenant file", "internal/store/tx.go", `func f() { db.Exec(ctx, "SELECT pg_catalog.set_config('lock_timeout', $1, true)") }`, 0},
+		{"the same call in another file", "internal/api/lw.go", `func f() { db.Exec(ctx, "SELECT pg_catalog.set_config('lock_timeout', $1, true)") }`, 1},
 		// The tenant file is exempt for set_config and the tenant setting only. The
 		// functions that run a string as SQL can build a session-level call from
 		// pieces, which no word check sees, so they are refused in every file.
@@ -865,30 +915,53 @@ var stdlibImporter = sync.OnceValue(func() types.Importer {
 // cannot carry one either. A statement starts the string or follows a semicolon; pg_notify is a word.
 var notifyWord = regexp.MustCompile(`(?is)(^|;)[\s\v]*(listen|unlisten|notify)[\s\v]+["*a-z_]|\bpg_notify\b`)
 
-// notifyProblems lists the string literals of the non-test files that send or wait for a notification.
+// notifyProblems lists the constant strings of the non-test files that send or wait for a notification.
+//
+// Contract: it judges the VALUE of every maximal constant string expression, as go/types computes it,
+// so a concatenation of constants ("LIS" + "TEN x"), a named constant declared in one file and used in
+// another, a typed constant and a constant built from other constants are all read as the text they are
+// and not as the literals they were written with (db-r16-17: the earlier version read each *ast.BasicLit
+// alone and a constant concatenation passed). A string that is not constant cannot reach a database
+// call at all (TestNoDynamicSQL: every SQL argument is a constant), so the sink rules and this one cover
+// the same set. It does not judge the lint's own sources or the catalog checks, which name the words to
+// forbid them. The database half is the privilege: pg_notify is revoked from every login role (family
+// wal-writes-and-notifications of catalog_reach.yaml), and the behaviour test
+// catalogtest TestNoFunctionNotifies listens as every role.
 func notifyProblems(fset *token.FileSet, files []file) []string {
+	info, ok := typeInfo(fset, files)
+	if !ok {
+		return []string{"type information unavailable"}
+	}
 	var out []string
 	for _, f := range files {
-		// The lint's own sources and the catalog checks name the words in order to forbid them.
 		if f.test || strings.HasPrefix(f.path, "internal/lint/") || strings.HasPrefix(f.path, "internal/store/catalogtest/") {
 			continue
 		}
 		ast.Inspect(f.ast, func(n ast.Node) bool {
-			lit, ok := n.(*ast.BasicLit)
-			if !ok || lit.Kind != token.STRING {
+			e, isExpr := n.(ast.Expr)
+			if !isExpr {
 				return true
 			}
-			text, err := strconv.Unquote(lit.Value)
-			if err != nil {
+			var text string
+			if tv, known := info.Types[e]; known && tv.Value != nil && tv.Value.Kind() == constant.String {
+				text = constant.StringVal(tv.Value)
+			} else if lit, isLit := e.(*ast.BasicLit); isLit && lit.Kind == token.STRING {
+				// An expression go/types did not record (a package it stubs): the literal as written.
+				s, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					return true
+				}
+				text = s
+			} else {
 				return true
 			}
 			for _, v := range sqlVariants(text) {
 				if notifyWord.MatchString(v) {
-					out = append(out, fmt.Sprintf("%s:%d: a string that sends or waits for a notification: %.40q", f.path, fset.Position(lit.Pos()).Line, text))
+					out = append(out, fmt.Sprintf("%s:%d: a constant string that sends or waits for a notification: %.40q", f.path, fset.Position(e.Pos()).Line, text))
 					break
 				}
 			}
-			return true
+			return false // the whole constant expression is judged once, not its parts
 		})
 	}
 	return out
@@ -919,6 +992,14 @@ func TestNoNotifyAndNoListen(t *testing.T) {
 		{`"SELECT 1"`, 0},
 		{`"failed to listen on the address"`, 0},
 		{`"SELECT notify_at FROM t"`, 0},
+		// db-r16-17: what a literal-by-literal reading missed. The value of the constant is judged.
+		{`"LIS" + "TEN ctrlz_sms"`, 1},
+		{`"NOT" + "IFY x"`, 1},
+		{`"SELECT 1; " + "LISTEN" + " ctrlz_sms"`, 1},
+		{`"pg_" + "notify"`, 1},
+		{`("LISTEN ") + "x"`, 1},
+		{`string("LISTEN x")`, 1},
+		{`"a" + "b"`, 0},
 	} {
 		fs := token.NewFileSet()
 		af, err := parser.ParseFile(fs, "internal/api/x.go", "package p\nvar s = "+c.src+"\n", 0)
@@ -927,6 +1008,31 @@ func TestNoNotifyAndNoListen(t *testing.T) {
 		}
 		if got := len(notifyProblems(fs, []file{{path: "internal/api/x.go", ast: af}})); got != c.want {
 			t.Errorf("%s: %d problems, want %d", c.src, got, c.want)
+		}
+	}
+	// Declarations the expression cases cannot express: a named constant built from parts, a typed one,
+	// the parts in two files of the package, and constants that never make a statement.
+	for _, c := range []struct {
+		name  string
+		files map[string]string
+		want  int
+	}{
+		{"a named constant built from parts", map[string]string{"a.go": "const verb = \"LIS\"\nconst q = verb + \"TEN ctrlz_sms\"\n"}, 1},
+		{"a typed constant", map[string]string{"a.go": "type SQL string\nconst q SQL = \"NOTIFY \" + \"x\"\n"}, 1},
+		{"the parts in two files", map[string]string{"a.go": "const A = \"UN\"\n", "b.go": "const B = A + \"LISTEN *\"\n"}, 1},
+		{"constants that are not a statement", map[string]string{"a.go": "const A = \"LIS\"\nconst B = \"TEN\"\n"}, 0},
+	} {
+		fs := token.NewFileSet()
+		var fl []file
+		for name, src := range c.files {
+			af, err := parser.ParseFile(fs, "internal/api/"+name, "package p\n"+src, 0)
+			if err != nil {
+				t.Fatalf("%s: %v", c.name, err)
+			}
+			fl = append(fl, file{path: "internal/api/" + name, ast: af})
+		}
+		if got := len(notifyProblems(fs, fl)); got != c.want {
+			t.Errorf("%s: %d problems, want %d", c.name, got, c.want)
 		}
 	}
 }

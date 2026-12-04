@@ -52,7 +52,15 @@ type Opaque interface{ ClosedOpaque() }
 // params call for each registered type, so a field added later (a Note string, a
 // map, an interface) fails there. unexported fields are refused too: they cannot be
 // marshalled, so their presence means the struct is not the whole record.
-func CheckType(t reflect.Type) error {
+func CheckType(t reflect.Type) error { return checkStruct(t, false) }
+
+// CheckFields judges the same kinds as CheckType and also the UNEXPORTED fields: every field of the struct,
+// exported or not, is a closed kind. It is for a type that is never marshalled and keeps a field private on
+// purpose (an error value whose class no encoder may print, sms-r17-23), where CheckType would refuse the
+// field and a hand-written test of one level would not prove what the field holds.
+func CheckFields(t reflect.Type) error { return checkStruct(t, true) }
+
+func checkStruct(t reflect.Type, allowUnexported bool) error {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
 	}
@@ -61,7 +69,13 @@ func CheckType(t reflect.Type) error {
 	}
 	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		if !f.IsExported() {
+		// A blank field that is an array of length zero holds no value, so nothing can be logged or stored through it: it is the
+		// marker that makes a type incomparable (`_ [0]func()`, sms-r18-12). A blank field that can hold a
+		// value is judged like any other.
+		if f.Name == "_" && f.Type.Kind() == reflect.Array && f.Type.Len() == 0 {
+			continue
+		}
+		if !f.IsExported() && !allowUnexported {
 			return errors.New("closed: " + t.Name() + "." + f.Name + " is unexported")
 		}
 		if err := checkKind(f.Type); err != nil {

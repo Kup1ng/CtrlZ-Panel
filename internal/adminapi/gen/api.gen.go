@@ -18,6 +18,27 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AddressGivenUpKind.
+const (
+	Dns   AddressGivenUpKind = "dns"
+	Free  AddressGivenUpKind = "free"
+	Proxy AddressGivenUpKind = "proxy"
+)
+
+// Valid indicates whether the value is a known member of the AddressGivenUpKind enum.
+func (e AddressGivenUpKind) Valid() bool {
+	switch e {
+	case Dns:
+		return true
+	case Free:
+		return true
+	case Proxy:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AdminLoginResultState.
 const (
 	Ready         AdminLoginResultState = "ready"
@@ -78,6 +99,99 @@ func (e AlertRowSeverity) Valid() bool {
 	}
 }
 
+// Defines values for CertificateViewKind.
+const (
+	CertificateViewKindAdmin             CertificateViewKind = "admin"
+	CertificateViewKindBlockIntermediate CertificateViewKind = "block_intermediate"
+	CertificateViewKindBlockRoot         CertificateViewKind = "block_root"
+	CertificateViewKindNodeCa            CertificateViewKind = "node_ca"
+	CertificateViewKindPanel             CertificateViewKind = "panel"
+	CertificateViewKindWildcard          CertificateViewKind = "wildcard"
+	CertificateViewKindZoneCa            CertificateViewKind = "zone_ca"
+)
+
+// Valid indicates whether the value is a known member of the CertificateViewKind enum.
+func (e CertificateViewKind) Valid() bool {
+	switch e {
+	case CertificateViewKindAdmin:
+		return true
+	case CertificateViewKindBlockIntermediate:
+		return true
+	case CertificateViewKindBlockRoot:
+		return true
+	case CertificateViewKindNodeCa:
+		return true
+	case CertificateViewKindPanel:
+		return true
+	case CertificateViewKindWildcard:
+		return true
+	case CertificateViewKindZoneCa:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CertificateViewSource.
+const (
+	CertificateViewSourceIssued   CertificateViewSource = "issued"
+	CertificateViewSourceUploaded CertificateViewSource = "uploaded"
+)
+
+// Valid indicates whether the value is a known member of the CertificateViewSource enum.
+func (e CertificateViewSource) Valid() bool {
+	switch e {
+	case CertificateViewSourceIssued:
+		return true
+	case CertificateViewSourceUploaded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CertificateViewState.
+const (
+	CertificateViewStateActive  CertificateViewState = "active"
+	CertificateViewStatePending CertificateViewState = "pending"
+	CertificateViewStateRetired CertificateViewState = "retired"
+	CertificateViewStateRevoked CertificateViewState = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the CertificateViewState enum.
+func (e CertificateViewState) Valid() bool {
+	switch e {
+	case CertificateViewStateActive:
+		return true
+	case CertificateViewStatePending:
+		return true
+	case CertificateViewStateRetired:
+		return true
+	case CertificateViewStateRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FreeCounterRowTransport.
+const (
+	FreeCounterRowTransportTcp FreeCounterRowTransport = "tcp"
+	FreeCounterRowTransportUdp FreeCounterRowTransport = "udp"
+)
+
+// Valid indicates whether the value is a known member of the FreeCounterRowTransport enum.
+func (e FreeCounterRowTransport) Valid() bool {
+	switch e {
+	case FreeCounterRowTransportTcp:
+		return true
+	case FreeCounterRowTransportUdp:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InviteRowState.
 const (
 	InviteRowStateExpired InviteRowState = "expired"
@@ -120,6 +234,162 @@ func (e LocaleCode) Valid() bool {
 	}
 }
 
+// Defines values for NodeDnsRequestBodyKind.
+const (
+	ForceFailback NodeDnsRequestBodyKind = "force_failback"
+	Hold          NodeDnsRequestBodyKind = "hold"
+	Release       NodeDnsRequestBodyKind = "release"
+)
+
+// Valid indicates whether the value is a known member of the NodeDnsRequestBodyKind enum.
+func (e NodeDnsRequestBodyKind) Valid() bool {
+	switch e {
+	case ForceFailback:
+		return true
+	case Hold:
+		return true
+	case Release:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeEnrollmentRowState.
+const (
+	NodeEnrollmentRowStateApproved        NodeEnrollmentRowState = "approved"
+	NodeEnrollmentRowStateExpired         NodeEnrollmentRowState = "expired"
+	NodeEnrollmentRowStateIssued          NodeEnrollmentRowState = "issued"
+	NodeEnrollmentRowStatePendingApproval NodeEnrollmentRowState = "pending_approval"
+	NodeEnrollmentRowStateRejected        NodeEnrollmentRowState = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the NodeEnrollmentRowState enum.
+func (e NodeEnrollmentRowState) Valid() bool {
+	switch e {
+	case NodeEnrollmentRowStateApproved:
+		return true
+	case NodeEnrollmentRowStateExpired:
+		return true
+	case NodeEnrollmentRowStateIssued:
+		return true
+	case NodeEnrollmentRowStatePendingApproval:
+		return true
+	case NodeEnrollmentRowStateRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeResolverMode.
+const (
+	NodeResolverModeHybrid    NodeResolverMode = "hybrid"
+	NodeResolverModeRecursive NodeResolverMode = "recursive"
+	NodeResolverModeUpstream  NodeResolverMode = "upstream"
+)
+
+// Valid indicates whether the value is a known member of the NodeResolverMode enum.
+func (e NodeResolverMode) Valid() bool {
+	switch e {
+	case NodeResolverModeHybrid:
+		return true
+	case NodeResolverModeRecursive:
+		return true
+	case NodeResolverModeUpstream:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeViewBindError.
+const (
+	DnsFailed     NodeViewBindError = "dns_failed"
+	DnsNotLocal   NodeViewBindError = "dns_not_local"
+	ProxyFailed   NodeViewBindError = "proxy_failed"
+	ProxyNotLocal NodeViewBindError = "proxy_not_local"
+)
+
+// Valid indicates whether the value is a known member of the NodeViewBindError enum.
+func (e NodeViewBindError) Valid() bool {
+	switch e {
+	case DnsFailed:
+		return true
+	case DnsNotLocal:
+		return true
+	case ProxyFailed:
+		return true
+	case ProxyNotLocal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeViewResolveMode.
+const (
+	NodeViewResolveModeHybrid    NodeViewResolveMode = "hybrid"
+	NodeViewResolveModeRecursive NodeViewResolveMode = "recursive"
+	NodeViewResolveModeUpstream  NodeViewResolveMode = "upstream"
+)
+
+// Valid indicates whether the value is a known member of the NodeViewResolveMode enum.
+func (e NodeViewResolveMode) Valid() bool {
+	switch e {
+	case NodeViewResolveModeHybrid:
+		return true
+	case NodeViewResolveModeRecursive:
+		return true
+	case NodeViewResolveModeUpstream:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeViewStatus.
+const (
+	NodeViewStatusActive  NodeViewStatus = "active"
+	NodeViewStatusPending NodeViewStatus = "pending"
+	NodeViewStatusRevoked NodeViewStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the NodeViewStatus enum.
+func (e NodeViewStatus) Valid() bool {
+	switch e {
+	case NodeViewStatusActive:
+		return true
+	case NodeViewStatusPending:
+		return true
+	case NodeViewStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProxySettingsGrantWidth.
+const (
+	Carrier  ProxySettingsGrantWidth = "carrier"
+	Exact    ProxySettingsGrantWidth = "exact"
+	Prefix24 ProxySettingsGrantWidth = "prefix24"
+)
+
+// Valid indicates whether the value is a known member of the ProxySettingsGrantWidth enum.
+func (e ProxySettingsGrantWidth) Valid() bool {
+	switch e {
+	case Carrier:
+		return true
+	case Exact:
+		return true
+	case Prefix24:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RegistrationMode.
 const (
 	Closed RegistrationMode = "closed"
@@ -135,6 +405,129 @@ func (e RegistrationMode) Valid() bool {
 	case Invite:
 		return true
 	case Open:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResolverRequestMode.
+const (
+	ResolverRequestModeHybrid    ResolverRequestMode = "hybrid"
+	ResolverRequestModeRecursive ResolverRequestMode = "recursive"
+	ResolverRequestModeUpstream  ResolverRequestMode = "upstream"
+)
+
+// Valid indicates whether the value is a known member of the ResolverRequestMode enum.
+func (e ResolverRequestMode) Valid() bool {
+	switch e {
+	case ResolverRequestModeHybrid:
+		return true
+	case ResolverRequestModeRecursive:
+		return true
+	case ResolverRequestModeUpstream:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResolverRuleMatchType.
+const (
+	ResolverRuleMatchTypeDomain  ResolverRuleMatchType = "domain"
+	ResolverRuleMatchTypeGeosite ResolverRuleMatchType = "geosite"
+	ResolverRuleMatchTypeQtype   ResolverRuleMatchType = "qtype"
+	ResolverRuleMatchTypeSuffix  ResolverRuleMatchType = "suffix"
+	ResolverRuleMatchTypeTld     ResolverRuleMatchType = "tld"
+)
+
+// Valid indicates whether the value is a known member of the ResolverRuleMatchType enum.
+func (e ResolverRuleMatchType) Valid() bool {
+	switch e {
+	case ResolverRuleMatchTypeDomain:
+		return true
+	case ResolverRuleMatchTypeGeosite:
+		return true
+	case ResolverRuleMatchTypeQtype:
+		return true
+	case ResolverRuleMatchTypeSuffix:
+		return true
+	case ResolverRuleMatchTypeTld:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResolverRuleInMatchType.
+const (
+	ResolverRuleInMatchTypeDomain  ResolverRuleInMatchType = "domain"
+	ResolverRuleInMatchTypeGeosite ResolverRuleInMatchType = "geosite"
+	ResolverRuleInMatchTypeQtype   ResolverRuleInMatchType = "qtype"
+	ResolverRuleInMatchTypeSuffix  ResolverRuleInMatchType = "suffix"
+	ResolverRuleInMatchTypeTld     ResolverRuleInMatchType = "tld"
+)
+
+// Valid indicates whether the value is a known member of the ResolverRuleInMatchType enum.
+func (e ResolverRuleInMatchType) Valid() bool {
+	switch e {
+	case ResolverRuleInMatchTypeDomain:
+		return true
+	case ResolverRuleInMatchTypeGeosite:
+		return true
+	case ResolverRuleInMatchTypeQtype:
+		return true
+	case ResolverRuleInMatchTypeSuffix:
+		return true
+	case ResolverRuleInMatchTypeTld:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResolverUpstreamKind.
+const (
+	ResolverUpstreamKindDoh ResolverUpstreamKind = "doh"
+	ResolverUpstreamKindDoq ResolverUpstreamKind = "doq"
+	ResolverUpstreamKindDot ResolverUpstreamKind = "dot"
+	ResolverUpstreamKindUdp ResolverUpstreamKind = "udp"
+)
+
+// Valid indicates whether the value is a known member of the ResolverUpstreamKind enum.
+func (e ResolverUpstreamKind) Valid() bool {
+	switch e {
+	case ResolverUpstreamKindDoh:
+		return true
+	case ResolverUpstreamKindDoq:
+		return true
+	case ResolverUpstreamKindDot:
+		return true
+	case ResolverUpstreamKindUdp:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ResolverUpstreamInKind.
+const (
+	ResolverUpstreamInKindDoh ResolverUpstreamInKind = "doh"
+	ResolverUpstreamInKindDoq ResolverUpstreamInKind = "doq"
+	ResolverUpstreamInKindDot ResolverUpstreamInKind = "dot"
+	ResolverUpstreamInKindUdp ResolverUpstreamInKind = "udp"
+)
+
+// Valid indicates whether the value is a known member of the ResolverUpstreamInKind enum.
+func (e ResolverUpstreamInKind) Valid() bool {
+	switch e {
+	case ResolverUpstreamInKindDoh:
+		return true
+	case ResolverUpstreamInKindDoq:
+		return true
+	case ResolverUpstreamInKindDot:
+		return true
+	case ResolverUpstreamInKindUdp:
 		return true
 	default:
 		return false
@@ -204,6 +597,96 @@ func (e SmsProvider) Valid() bool {
 	}
 }
 
+// Defines values for StepUpTargetMethod.
+const (
+	DELETE StepUpTargetMethod = "DELETE"
+	PATCH  StepUpTargetMethod = "PATCH"
+	POST   StepUpTargetMethod = "POST"
+	PUT    StepUpTargetMethod = "PUT"
+)
+
+// Valid indicates whether the value is a known member of the StepUpTargetMethod enum.
+func (e StepUpTargetMethod) Valid() bool {
+	switch e {
+	case DELETE:
+		return true
+	case PATCH:
+		return true
+	case POST:
+		return true
+	case PUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UploadCertificateRequestKind.
+const (
+	UploadCertificateRequestKindAdmin    UploadCertificateRequestKind = "admin"
+	UploadCertificateRequestKindPanel    UploadCertificateRequestKind = "panel"
+	UploadCertificateRequestKindWildcard UploadCertificateRequestKind = "wildcard"
+)
+
+// Valid indicates whether the value is a known member of the UploadCertificateRequestKind enum.
+func (e UploadCertificateRequestKind) Valid() bool {
+	switch e {
+	case UploadCertificateRequestKindAdmin:
+		return true
+	case UploadCertificateRequestKindPanel:
+		return true
+	case UploadCertificateRequestKindWildcard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for XrayConfigStateState.
+const (
+	XrayConfigStateStateApplied  XrayConfigStateState = "applied"
+	XrayConfigStateStateLastGood XrayConfigStateState = "last_good"
+	XrayConfigStateStatePending  XrayConfigStateState = "pending"
+	XrayConfigStateStateRefused  XrayConfigStateState = "refused"
+)
+
+// Valid indicates whether the value is a known member of the XrayConfigStateState enum.
+func (e XrayConfigStateState) Valid() bool {
+	switch e {
+	case XrayConfigStateStateApplied:
+		return true
+	case XrayConfigStateStateLastGood:
+		return true
+	case XrayConfigStateStatePending:
+		return true
+	case XrayConfigStateStateRefused:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for XrayNodeReleaseStatus.
+const (
+	XrayNodeReleaseStatusActive  XrayNodeReleaseStatus = "active"
+	XrayNodeReleaseStatusPending XrayNodeReleaseStatus = "pending"
+	XrayNodeReleaseStatusRevoked XrayNodeReleaseStatus = "revoked"
+)
+
+// Valid indicates whether the value is a known member of the XrayNodeReleaseStatus enum.
+func (e XrayNodeReleaseStatus) Valid() bool {
+	switch e {
+	case XrayNodeReleaseStatusActive:
+		return true
+	case XrayNodeReleaseStatusPending:
+		return true
+	case XrayNodeReleaseStatusRevoked:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Locale.
 const (
 	LocaleEn Locale = "en"
@@ -258,6 +741,32 @@ func (e PutSmsTemplateParamsLocale) Valid() bool {
 	}
 }
 
+// AddressGivenUp defines model for AddressGivenUp.
+type AddressGivenUp struct {
+	Address   string              `json:"address"`
+	GivenUpAt time.Time           `json:"given_up_at"`
+	Kind      AddressGivenUpKind  `json:"kind"`
+	NodeId    *openapi_types.UUID `json:"node_id,omitempty"`
+	NodeName  *string             `json:"node_name,omitempty"`
+	SafeFrom  time.Time           `json:"safe_from"`
+}
+
+// AddressGivenUpKind defines model for AddressGivenUp.Kind.
+type AddressGivenUpKind string
+
+// AddressesGivenUp defines model for AddressesGivenUp.
+type AddressesGivenUp struct {
+	Items []AddressGivenUp `json:"items"`
+}
+
+// AdminFreshRequest defines model for AdminFreshRequest.
+type AdminFreshRequest struct {
+	Code string `json:"code"`
+
+	// For The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in, for example `{"method": "POST", "path": "/nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve"}`.
+	For *StepUpTarget `json:"for,omitempty"`
+}
+
 // AdminLoginRequest defines model for AdminLoginRequest.
 type AdminLoginRequest struct {
 	Password string  `json:"password"`
@@ -275,7 +784,7 @@ type AdminLoginResultState string
 
 // AdminMe defines model for AdminMe.
 type AdminMe struct {
-	// FreshUntil Present while the five minute window is open.
+	// FreshUntil Present while the two hour window is open.
 	FreshUntil         *time.Time    `json:"fresh_until,omitempty"`
 	MustChangePassword bool          `json:"must_change_password"`
 	Notices            []AdminNotice `json:"notices"`
@@ -357,27 +866,109 @@ type AuditPage struct {
 type AuditRow struct {
 	Action  string              `json:"action"`
 	AdminId *openapi_types.UUID `json:"admin_id,omitempty"`
-	At      time.Time           `json:"at"`
-	Id      int64               `json:"id"`
-	Ip      *string             `json:"ip,omitempty"`
+
+	// AdminName The user name of admin_id. Absent when the admin has been deleted: the row stays and shows the id alone.
+	AdminName *string   `json:"admin_name,omitempty"`
+	At        time.Time `json:"at"`
+	Id        int64     `json:"id"`
+	Ip        *string   `json:"ip,omitempty"`
 
 	// Params The values an audit row or an alert was recorded with. Scalars and short lists of text, so a row never carries a structure the document does not bound.
 	Params RowParams `json:"params"`
 	Target *string   `json:"target,omitempty"`
 }
 
+// CertificateCreated defines model for CertificateCreated.
+type CertificateCreated struct {
+	Id       openapi_types.UUID `json:"id"`
+	Names    []string           `json:"names"`
+	NotAfter time.Time          `json:"not_after"`
+}
+
+// CertificatePage defines model for CertificatePage.
+type CertificatePage struct {
+	Items      []CertificateView `json:"items"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+}
+
+// CertificateView defines model for CertificateView.
+type CertificateView struct {
+	CreatedAt time.Time             `json:"created_at"`
+	Id        openapi_types.UUID    `json:"id"`
+	Kind      CertificateViewKind   `json:"kind"`
+	Names     []string              `json:"names"`
+	NotAfter  time.Time             `json:"not_after"`
+	NotBefore time.Time             `json:"not_before"`
+	Source    CertificateViewSource `json:"source"`
+	State     CertificateViewState  `json:"state"`
+}
+
+// CertificateViewKind defines model for CertificateView.Kind.
+type CertificateViewKind string
+
+// CertificateViewSource defines model for CertificateView.Source.
+type CertificateViewSource string
+
+// CertificateViewState defines model for CertificateView.State.
+type CertificateViewState string
+
+// ConfirmNodeEnrollmentRequest defines model for ConfirmNodeEnrollmentRequest.
+type ConfirmNodeEnrollmentRequest struct {
+	Fingerprint string `json:"fingerprint"`
+	Name        string `json:"name"`
+}
+
 // CreateInviteRequest defines model for CreateInviteRequest.
 type CreateInviteRequest struct {
 	Locale   *LocaleCode `json:"locale,omitempty"`
 	Phone    string      `json:"phone"`
-	SendSms  bool        `json:"send_sms"`
 	TtlHours *int        `json:"ttl_hours,omitempty"`
+}
+
+// CreateNodeEnrollmentRequest defines model for CreateNodeEnrollmentRequest.
+type CreateNodeEnrollmentRequest struct {
+	// BoundIp Only this source address may enrol with the token.
+	BoundIp          *string `json:"bound_ip,omitempty"`
+	DnsAdvertisedIp  string  `json:"dns_advertised_ip"`
+	DnsBindIp        string  `json:"dns_bind_ip"`
+	FreeAdvertisedIp *string `json:"free_advertised_ip,omitempty"`
+
+	// FreeBindIp The FREE_IP pair (SC 5.2b): both or neither. A node with no pair serves no free DNS.
+	FreeBindIp        *string `json:"free_bind_ip,omitempty"`
+	ProxyAdvertisedIp string  `json:"proxy_advertised_ip"`
+	ProxyBindIp       string  `json:"proxy_bind_ip"`
 }
 
 // CreateUserRequest defines model for CreateUserRequest.
 type CreateUserRequest struct {
 	Locale *LocaleCode `json:"locale,omitempty"`
 	Phone  string      `json:"phone"`
+}
+
+// DomainImpact defines model for DomainImpact.
+type DomainImpact struct {
+	AppleProfiles int64 `json:"apple_profiles"`
+	Endpoints     int64 `json:"endpoints"`
+}
+
+// DomainRequest defines model for DomainRequest.
+type DomainRequest struct {
+	AdminHost      *string `json:"admin_host,omitempty"`
+	DnsZone        string  `json:"dns_zone"`
+	PanelHost      *string `json:"panel_host,omitempty"`
+	TransitionDays *int    `json:"transition_days,omitempty"`
+}
+
+// DomainSettings defines model for DomainSettings.
+type DomainSettings struct {
+	AdminHost        *string    `json:"admin_host,omitempty"`
+	AppliedAdminHost *string    `json:"applied_admin_host,omitempty"`
+	AppliedPanelHost *string    `json:"applied_panel_host,omitempty"`
+	ApplyPending     bool       `json:"apply_pending"`
+	DnsZone          *string    `json:"dns_zone,omitempty"`
+	PanelHost        *string    `json:"panel_host,omitempty"`
+	PrevDnsZone      *string    `json:"prev_dns_zone,omitempty"`
+	TransitionUntil  *time.Time `json:"transition_until,omitempty"`
 }
 
 // Empty defines model for Empty.
@@ -394,18 +985,58 @@ type Error struct {
 	RetryAfterS *int    `json:"retry_after_s,omitempty"`
 }
 
+// FreeCounterPage defines model for FreeCounterPage.
+type FreeCounterPage struct {
+	Items      []FreeCounterRow `json:"items"`
+	NextCursor *string          `json:"next_cursor,omitempty"`
+}
+
+// FreeCounterRow defines model for FreeCounterRow.
+type FreeCounterRow struct {
+	BucketStart time.Time               `json:"bucket_start"`
+	Count       int64                   `json:"count"`
+	NodeId      openapi_types.UUID      `json:"node_id"`
+	Outcome     string                  `json:"outcome"`
+	Rcode       int                     `json:"rcode"`
+	Transport   FreeCounterRowTransport `json:"transport"`
+}
+
+// FreeCounterRowTransport defines model for FreeCounterRow.Transport.
+type FreeCounterRowTransport string
+
+// FreeDnsRequest defines model for FreeDnsRequest.
+type FreeDnsRequest struct {
+	Enabled bool `json:"enabled"`
+	Qps     int  `json:"qps"`
+}
+
+// FreeDnsSettings defines model for FreeDnsSettings.
+type FreeDnsSettings struct {
+	Enabled bool  `json:"enabled"`
+	Qps     int   `json:"qps"`
+	Version int64 `json:"version"`
+}
+
 // FreshWindow defines model for FreshWindow.
 type FreshWindow struct {
 	FreshUntil time.Time `json:"fresh_until"`
 }
 
+// GlobalPairRequest defines model for GlobalPairRequest.
+type GlobalPairRequest struct {
+	PairId openapi_types.UUID `json:"pair_id"`
+}
+
+// GlobalPairView defines model for GlobalPairView.
+type GlobalPairView struct {
+	PairId openapi_types.UUID `json:"pair_id"`
+}
+
 // InviteCreated defines model for InviteCreated.
 type InviteCreated struct {
-	// Code Shown once.
-	Code string             `json:"code"`
-	Id   openapi_types.UUID `json:"id"`
+	Id openapi_types.UUID `json:"id"`
 
-	// Link https://<panel host>/invite#<code>. A fragment never reaches a server.
+	// Link https://<panel host>/invite#<signed token>. Shown once. A fragment never reaches a server.
 	Link string `json:"link"`
 }
 
@@ -428,8 +1059,197 @@ type InviteRow struct {
 // InviteRowState defines model for InviteRow.State.
 type InviteRowState string
 
+// KeptRow defines model for KeptRow.
+type KeptRow struct {
+	EndpointId openapi_types.UUID `json:"endpoint_id"`
+	TenantId   openapi_types.UUID `json:"tenant_id"`
+}
+
 // LocaleCode defines model for LocaleCode.
 type LocaleCode string
+
+// NodeAddressesRequest defines model for NodeAddressesRequest.
+type NodeAddressesRequest struct {
+	DnsAdvertisedIp  string  `json:"dns_advertised_ip"`
+	FreeAdvertisedIp *string `json:"free_advertised_ip,omitempty"`
+
+	// FreeBindIp The FREE_IP pair, both or neither; leaving both out removes the pair and its old advertised address is given up.
+	FreeBindIp        *string `json:"free_bind_ip,omitempty"`
+	ProxyAdvertisedIp string  `json:"proxy_advertised_ip"`
+}
+
+// NodeBindRequest defines model for NodeBindRequest.
+type NodeBindRequest struct {
+	DnsBindIp   string `json:"dns_bind_ip"`
+	ProxyBindIp string `json:"proxy_bind_ip"`
+}
+
+// NodeDnsRequestAccepted defines model for NodeDnsRequestAccepted.
+type NodeDnsRequestAccepted struct {
+	RequestId openapi_types.UUID `json:"request_id"`
+}
+
+// NodeDnsRequestBody defines model for NodeDnsRequestBody.
+type NodeDnsRequestBody struct {
+	Kind NodeDnsRequestBodyKind `json:"kind"`
+}
+
+// NodeDnsRequestBodyKind defines model for NodeDnsRequestBody.Kind.
+type NodeDnsRequestBodyKind string
+
+// NodeEnrollmentConfirmed defines model for NodeEnrollmentConfirmed.
+type NodeEnrollmentConfirmed struct {
+	NodeId openapi_types.UUID `json:"node_id"`
+	Slot   int                `json:"slot"`
+}
+
+// NodeEnrollmentCreated defines model for NodeEnrollmentCreated.
+type NodeEnrollmentCreated struct {
+	ExpiresAt time.Time          `json:"expires_at"`
+	Id        openapi_types.UUID `json:"id"`
+
+	// InstallCommand Shown once. It holds the token.
+	InstallCommand string `json:"install_command"`
+}
+
+// NodeEnrollmentPage defines model for NodeEnrollmentPage.
+type NodeEnrollmentPage struct {
+	Items      []NodeEnrollmentRow `json:"items"`
+	NextCursor *string             `json:"next_cursor,omitempty"`
+}
+
+// NodeEnrollmentRow defines model for NodeEnrollmentRow.
+type NodeEnrollmentRow struct {
+	ApprovedAt        *time.Time             `json:"approved_at,omitempty"`
+	BoundIp           *string                `json:"bound_ip,omitempty"`
+	CreatedAt         time.Time              `json:"created_at"`
+	DnsAdvertisedIp   *string                `json:"dns_advertised_ip,omitempty"`
+	DnsBindIp         *string                `json:"dns_bind_ip,omitempty"`
+	EnrolledAt        *time.Time             `json:"enrolled_at,omitempty"`
+	EnrolledFrom      *string                `json:"enrolled_from,omitempty"`
+	ExpiresAt         time.Time              `json:"expires_at"`
+	FreeAdvertisedIp  *string                `json:"free_advertised_ip,omitempty"`
+	FreeBindIp        *string                `json:"free_bind_ip,omitempty"`
+	Hostname          *string                `json:"hostname,omitempty"`
+	Id                openapi_types.UUID     `json:"id"`
+	KeyFingerprint    *string                `json:"key_fingerprint,omitempty"`
+	NodeId            *openapi_types.UUID    `json:"node_id,omitempty"`
+	NodeVersion       *string                `json:"node_version,omitempty"`
+	OsRelease         *string                `json:"os_release,omitempty"`
+	ProxyAdvertisedIp *string                `json:"proxy_advertised_ip,omitempty"`
+	ProxyBindIp       *string                `json:"proxy_bind_ip,omitempty"`
+	RejectedAt        *time.Time             `json:"rejected_at,omitempty"`
+	State             NodeEnrollmentRowState `json:"state"`
+}
+
+// NodeEnrollmentRowState defines model for NodeEnrollmentRow.State.
+type NodeEnrollmentRowState string
+
+// NodePage defines model for NodePage.
+type NodePage struct {
+	Items      []NodeView `json:"items"`
+	NextCursor *string    `json:"next_cursor,omitempty"`
+}
+
+// NodeReports defines model for NodeReports.
+type NodeReports struct {
+	Claims          []TakenClaim `json:"claims"`
+	ClaimsTruncated bool         `json:"claims_truncated"`
+	KeptRows        []KeptRow    `json:"kept_rows"`
+	KeptTruncated   bool         `json:"kept_truncated"`
+}
+
+// NodeResolver defines model for NodeResolver.
+type NodeResolver struct {
+	// AvailableLocations The locations the node has available now, which a DoH upstream may go through.
+	AvailableLocations []XrayLocation   `json:"available_locations"`
+	Groups             []ResolverGroup  `json:"groups"`
+	LocalUnbound       *ResolverHealth  `json:"local_unbound,omitempty"`
+	Mode               NodeResolverMode `json:"mode"`
+
+	// ReportedAt When the node's last Heartbeat was written; the health above is as of then. Absent when the node never reported.
+	ReportedAt *time.Time     `json:"reported_at,omitempty"`
+	Rules      []ResolverRule `json:"rules"`
+}
+
+// NodeResolverMode defines model for NodeResolver.Mode.
+type NodeResolverMode string
+
+// NodeView What the database holds of a node and of its latest Heartbeat, and what the hub wrote of the node's return and drain
+// (`f3_unmet`, `f3_due_at`, `drain_state`, `drain_since`, from `node_dns_state`, p4-nodes 5.6 and 9.2). The hub writes them
+// when they change and only while it decides, so a node it has written nothing for (pending, or the hub has not run yet)
+// carries none of the four. A revocation still pending is kept in the hub's memory only and is not here.
+type NodeView struct {
+	AppliedSeq    int64 `json:"applied_seq"`
+	AppliedSeqLag int64 `json:"applied_seq_lag"`
+
+	// BindError The node could not use a bind address it was sent (p4b-proxy 9.1): it is not on a local interface, or the listener did not open. The node keeps the old address in use and tries again every 30 s. Absent when there is none.
+	BindError         *NodeViewBindError `json:"bind_error,omitempty"`
+	BlobMajorMax      *int               `json:"blob_major_max,omitempty"`
+	CacheHitPermille  *int               `json:"cache_hit_permille,omitempty"`
+	CatalogVersion    *string            `json:"catalog_version,omitempty"`
+	ConfigHead        int64              `json:"config_head"`
+	CreatedAt         time.Time          `json:"created_at"`
+	DnsAdvertisedIp   *string            `json:"dns_advertised_ip,omitempty"`
+	DnsBindIp         *string            `json:"dns_bind_ip,omitempty"`
+	DnsFlapUntil      *time.Time         `json:"dns_flap_until,omitempty"`
+	DnsHold           bool               `json:"dns_hold"`
+	DnsLastFailbackAt *time.Time         `json:"dns_last_failback_at,omitempty"`
+	DnsWithdrawn      bool               `json:"dns_withdrawn"`
+	DrainSince        *time.Time         `json:"drain_since,omitempty"`
+
+	// DrainState One of none, draining, done. The drain of 8a.6 as the hub saw it: draining from the Heartbeat that reported the table that stopped advertising the node, done 360 s after it.
+	DrainState *string `json:"drain_state,omitempty"`
+
+	// F3DueAt The moment F3 acts if its conditions keep holding. Absent while one does not.
+	F3DueAt *time.Time `json:"f3_due_at,omitempty"`
+
+	// F3Unmet The conditions that keep a withdrawn or held node out of F3's return, in the order the page lists them. Each is one of
+	// held, hub_fit, peer_view, stable_period and flapping (the database holds the same closed list); a page shows a name it does
+	// not know as it is. Empty when there are none or F3 has nothing to say (the node is not withdrawn, or in no pair).
+	F3Unmet           *[]string           `json:"f3_unmet,omitempty"`
+	FreeAdvertisedIp  *string             `json:"free_advertised_ip,omitempty"`
+	FreeBindIp        *string             `json:"free_bind_ip,omitempty"`
+	Id                openapi_types.UUID  `json:"id"`
+	Isolated          *bool               `json:"isolated,omitempty"`
+	KeyFingerprint    *string             `json:"key_fingerprint,omitempty"`
+	LastHeartbeatAt   *time.Time          `json:"last_heartbeat_at,omitempty"`
+	Name              string              `json:"name"`
+	NodeVersion       *string             `json:"node_version,omitempty"`
+	PairPeerId        *openapi_types.UUID `json:"pair_peer_id,omitempty"`
+	PendingRequests   int                 `json:"pending_requests"`
+	ProxyAdvertisedIp *string             `json:"proxy_advertised_ip,omitempty"`
+	ProxyBindIp       *string             `json:"proxy_bind_ip,omitempty"`
+	ProxyBlocked      bool                `json:"proxy_blocked"`
+
+	// ProxyListening Whether the proxy role listens on PROXY_IP 80 and 443 (Heartbeat.proxy). Absent until reported.
+	ProxyListening       *bool `json:"proxy_listening,omitempty"`
+	ProxyOpenConnections *int  `json:"proxy_open_connections,omitempty"`
+
+	// ProxyUnreachable An open alert proxy_unreachable names this node (p4b-proxy 9.2, 11).
+	ProxyUnreachable *bool               `json:"proxy_unreachable,omitempty"`
+	Qps              *int                `json:"qps,omitempty"`
+	Quarantined      *int                `json:"quarantined,omitempty"`
+	ResolveMode      NodeViewResolveMode `json:"resolve_mode"`
+
+	// RoleHeld The role check holds the node's Plain DNS until two probe rounds match (SC 5.2b, Hold). True for a new node, after any change of an address, and while the roles of its addresses are crossed.
+	RoleHeld       bool           `json:"role_held"`
+	Slot           int            `json:"slot"`
+	Status         NodeViewStatus `json:"status"`
+	UnboundVersion *string        `json:"unbound_version,omitempty"`
+
+	// XrayVersion The Xray release the node's running slot reports (p4b-proxy 11), absent until the hub has written it.
+	XrayVersion *string `json:"xray_version,omitempty"`
+}
+
+// NodeViewBindError The node could not use a bind address it was sent (p4b-proxy 9.1): it is not on a local interface, or the listener did not open. The node keeps the old address in use and tries again every 30 s. Absent when there is none.
+type NodeViewBindError string
+
+// NodeViewResolveMode defines model for NodeView.ResolveMode.
+type NodeViewResolveMode string
+
+// NodeViewStatus defines model for NodeView.Status.
+type NodeViewStatus string
 
 // OneTimePasswordIssued defines model for OneTimePasswordIssued.
 type OneTimePasswordIssued struct {
@@ -439,6 +1259,52 @@ type OneTimePasswordIssued struct {
 	OneTimePassword string `json:"one_time_password"`
 	RevokedSessions int    `json:"revoked_sessions"`
 }
+
+// Overview defines model for Overview.
+type Overview struct {
+	CacheHitPermille *int            `json:"cache_hit_permille,omitempty"`
+	ConfigHead       int64           `json:"config_head"`
+	FreeDns          FreeDnsSettings `json:"free_dns"`
+	Nodes            []NodeView      `json:"nodes"`
+	Qps              *int            `json:"qps,omitempty"`
+}
+
+// PairPage defines model for PairPage.
+type PairPage struct {
+	Items      []PairView `json:"items"`
+	NextCursor *string    `json:"next_cursor,omitempty"`
+}
+
+// PairRequest defines model for PairRequest.
+type PairRequest struct {
+	FallbackNodeId openapi_types.UUID `json:"fallback_node_id"`
+	MakeGlobal     *bool              `json:"make_global,omitempty"`
+	PrimaryNodeId  openapi_types.UUID `json:"primary_node_id"`
+}
+
+// PairView defines model for PairView.
+type PairView struct {
+	CreatedAt      time.Time          `json:"created_at"`
+	FallbackNodeId openapi_types.UUID `json:"fallback_node_id"`
+	Id             openapi_types.UUID `json:"id"`
+	IsGlobal       bool               `json:"is_global"`
+	PrimaryNodeId  openapi_types.UUID `json:"primary_node_id"`
+}
+
+// PatchNodeRequest defines model for PatchNodeRequest.
+type PatchNodeRequest struct {
+	Name         *string `json:"name,omitempty"`
+	ProxyBlocked *bool   `json:"proxy_blocked,omitempty"`
+}
+
+// ProxySettings defines model for ProxySettings.
+type ProxySettings struct {
+	GrantWidth ProxySettingsGrantWidth `json:"grant_width"`
+	ProbeUrls  []string                `json:"probe_urls"`
+}
+
+// ProxySettingsGrantWidth defines model for ProxySettings.GrantWidth.
+type ProxySettingsGrantWidth string
 
 // RegistrationImpact defines model for RegistrationImpact.
 type RegistrationImpact struct {
@@ -461,6 +1327,100 @@ type RegistrationSettings struct {
 	OpenGraceDays    int              `json:"open_grace_days"`
 	TakeoverIdleDays int              `json:"takeover_idle_days"`
 }
+
+// ResolverGroup defines model for ResolverGroup.
+type ResolverGroup struct {
+	Name      string             `json:"name"`
+	Upstreams []ResolverUpstream `json:"upstreams"`
+}
+
+// ResolverGroupIn defines model for ResolverGroupIn.
+type ResolverGroupIn struct {
+	Name      string               `json:"name"`
+	Upstreams []ResolverUpstreamIn `json:"upstreams"`
+}
+
+// ResolverHealth defines model for ResolverHealth.
+type ResolverHealth struct {
+	Healthy   bool `json:"healthy"`
+	LatencyMs int  `json:"latency_ms"`
+}
+
+// ResolverRequest defines model for ResolverRequest.
+type ResolverRequest struct {
+	Groups []ResolverGroupIn   `json:"groups"`
+	Mode   ResolverRequestMode `json:"mode"`
+	Rules  []ResolverRuleIn    `json:"rules"`
+}
+
+// ResolverRequestMode defines model for ResolverRequest.Mode.
+type ResolverRequestMode string
+
+// ResolverRule defines model for ResolverRule.
+type ResolverRule struct {
+	FinalDefault *bool                  `json:"final_default,omitempty"`
+	Group        string                 `json:"group"`
+	MatchType    *ResolverRuleMatchType `json:"match_type,omitempty"`
+	MatchValue   *string                `json:"match_value,omitempty"`
+}
+
+// ResolverRuleMatchType defines model for ResolverRule.MatchType.
+type ResolverRuleMatchType string
+
+// ResolverRuleIn defines model for ResolverRuleIn.
+type ResolverRuleIn struct {
+	// FinalDefault The last rule, with no match: what no other rule took.
+	FinalDefault *bool                    `json:"final_default,omitempty"`
+	Group        string                   `json:"group"`
+	MatchType    *ResolverRuleInMatchType `json:"match_type,omitempty"`
+	MatchValue   *string                  `json:"match_value,omitempty"`
+}
+
+// ResolverRuleInMatchType defines model for ResolverRuleIn.MatchType.
+type ResolverRuleInMatchType string
+
+// ResolverUpstream defines model for ResolverUpstream.
+type ResolverUpstream struct {
+	Address         string               `json:"address"`
+	BootstrapIp     *string              `json:"bootstrap_ip,omitempty"`
+	Health          *ResolverHealth      `json:"health,omitempty"`
+	HealthIntervalS int                  `json:"health_interval_s"`
+	Id              openapi_types.UUID   `json:"id"`
+	Kind            ResolverUpstreamKind `json:"kind"`
+	TimeoutMs       int                  `json:"timeout_ms"`
+	TlsName         *string              `json:"tls_name,omitempty"`
+	Trusted         bool                 `json:"trusted"`
+	ViaLocation     *XrayLocation        `json:"via_location,omitempty"`
+	ViaLocationId   *openapi_types.UUID  `json:"via_location_id,omitempty"`
+}
+
+// ResolverUpstreamKind defines model for ResolverUpstream.Kind.
+type ResolverUpstreamKind string
+
+// ResolverUpstreamIn defines model for ResolverUpstreamIn.
+type ResolverUpstreamIn struct {
+	// Address udp: ip:port. The others: a host name or an address, an optional :port, and for doh an optional /path. No scheme.
+	Address string `json:"address"`
+
+	// BootstrapIp Where the node dials for an encrypted upstream named by host name. Optional when the host is an address. Not for udp.
+	BootstrapIp     *string `json:"bootstrap_ip,omitempty"`
+	HealthIntervalS *int    `json:"health_interval_s,omitempty"`
+
+	// Id The id of a stored upstream of this node, to keep it (and its health history) through the save. Absent for a new one.
+	Id        *openapi_types.UUID    `json:"id,omitempty"`
+	Kind      ResolverUpstreamInKind `json:"kind"`
+	TimeoutMs *int                   `json:"timeout_ms,omitempty"`
+	TlsName   *string                `json:"tls_name,omitempty"`
+
+	// Trusted The node keeps the DNSSEC bit of this upstream's answers (p4-nodes 7.7).
+	Trusted *bool `json:"trusted,omitempty"`
+
+	// ViaLocationId The location the node dials this upstream through (p4b-proxy 8.3). Kind doh only.
+	ViaLocationId *openapi_types.UUID `json:"via_location_id,omitempty"`
+}
+
+// ResolverUpstreamInKind defines model for ResolverUpstreamIn.Kind.
+type ResolverUpstreamInKind string
 
 // RowParams The values an audit row or an alert was recorded with. Scalars and short lists of text, so a row never carries a structure the document does not bound.
 type RowParams = map[string]interface{}
@@ -489,15 +1449,21 @@ type SmsGatewayRequest struct {
 
 // SmsGatewayRow defines model for SmsGatewayRow.
 type SmsGatewayRow struct {
-	BreakerOpenUntil *time.Time        `json:"breaker_open_until,omitempty"`
-	Configured       bool              `json:"configured"`
-	CostPerMessage   *string           `json:"cost_per_message,omitempty"`
-	Hint             *string           `json:"hint,omitempty"`
-	LastErrorAt      *time.Time        `json:"last_error_at,omitempty"`
-	LastErrorCode    *string           `json:"last_error_code,omitempty"`
-	LastOkAt         *time.Time        `json:"last_ok_at,omitempty"`
-	Provider         SmsProvider       `json:"provider"`
-	Role             SmsGatewayRowRole `json:"role"`
+	BreakerOpenUntil *time.Time `json:"breaker_open_until,omitempty"`
+	Configured       bool       `json:"configured"`
+	CostPerMessage   *string    `json:"cost_per_message,omitempty"`
+	Hint             *string    `json:"hint,omitempty"`
+	LastErrorAt      *time.Time `json:"last_error_at,omitempty"`
+	LastErrorCode    *string    `json:"last_error_code,omitempty"`
+	LastOkAt         *time.Time `json:"last_ok_at,omitempty"`
+
+	// PendingConfirmation New credentials were saved and wait for the owner's confirmation at the console (`ctrlz-admin sms confirm`). They carry no code until then; `configured` and `hint` describe the active credentials.
+	PendingConfirmation *bool `json:"pending_confirmation,omitempty"`
+
+	// PendingFingerprint Names the pair that this PUT staged. Present only in the response to the PUT that staged credentials, never in a listing. The console's confirmation needs it, so only the session that staged a pair can have it confirmed; it reveals nothing of the credentials.
+	PendingFingerprint *string           `json:"pending_fingerprint,omitempty"`
+	Provider           SmsProvider       `json:"provider"`
+	Role               SmsGatewayRowRole `json:"role"`
 }
 
 // SmsGatewayRowRole defines model for SmsGatewayRow.Role.
@@ -594,10 +1560,44 @@ type SmsTestRequest struct {
 	Template string      `json:"template"`
 }
 
+// StepUp A step-up token (p1-auth 3.5a). The token is shown once; it opens no window.
+type StepUp struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Token     string    `json:"token"`
+}
+
+// StepUpTarget The one request a step-up token is made for: its method and its path below `/api/v1` with the path parameters filled in, for example `{"method": "POST", "path": "/nodes/0193f0e2-7c1a-7d00-8000-000000000000:approve"}`.
+type StepUpTarget struct {
+	Method StepUpTargetMethod `json:"method"`
+	Path   string             `json:"path"`
+}
+
+// StepUpTargetMethod defines model for StepUpTarget.Method.
+type StepUpTargetMethod string
+
+// TakenClaim defines model for TakenClaim.
+type TakenClaim struct {
+	Cidr       string             `json:"cidr"`
+	ClaimId    openapi_types.UUID `json:"claim_id"`
+	ConsumedAt time.Time          `json:"consumed_at"`
+	EndpointId openapi_types.UUID `json:"endpoint_id"`
+	TenantId   openapi_types.UUID `json:"tenant_id"`
+}
+
 // TotpCodeRequest defines model for TotpCodeRequest.
 type TotpCodeRequest struct {
 	Code string `json:"code"`
 }
+
+// UploadCertificateRequest defines model for UploadCertificateRequest.
+type UploadCertificateRequest struct {
+	ChainPem string                       `json:"chain_pem"`
+	KeyPem   string                       `json:"key_pem"`
+	Kind     UploadCertificateRequestKind `json:"kind"`
+}
+
+// UploadCertificateRequestKind defines model for UploadCertificateRequest.Kind.
+type UploadCertificateRequestKind string
 
 // UserCreated defines model for UserCreated.
 type UserCreated struct {
@@ -627,6 +1627,249 @@ type WebauthnRequest struct {
 	RpId    string `json:"rp_id"`
 }
 
+// XrayCandidate defines model for XrayCandidate.
+type XrayCandidate struct {
+	Diff []XrayIssue `json:"diff"`
+
+	// Fragment The normal form: present only when nothing is refused and nothing waits for an accepted path.
+	Fragment *string `json:"fragment,omitempty"`
+
+	// Line The 1-based line of the link, 0 for a candidate of JSON.
+	Line    int      `json:"line"`
+	Note    string   `json:"note"`
+	Omitted []string `json:"omitted"`
+
+	// Preview The normal form with the unknown keys still in it, for display only. Never store it.
+	Preview  *string     `json:"preview,omitempty"`
+	Protocol string      `json:"protocol"`
+	Rejected []XrayIssue `json:"rejected"`
+	Warnings []XrayIssue `json:"warnings"`
+}
+
+// XrayConfigDeleted defines model for XrayConfigDeleted.
+type XrayConfigDeleted struct {
+	LocationRemoved bool `json:"location_removed"`
+}
+
+// XrayConfigInput defines model for XrayConfigInput.
+type XrayConfigInput struct {
+	AcceptLeftOut *bool     `json:"accept_left_out,omitempty"`
+	AcceptUnknown *[]string `json:"accept_unknown,omitempty"`
+	Enabled       bool      `json:"enabled"`
+	Fragment      string    `json:"fragment"`
+
+	// Location A location by key (SC 10.1). Either a country with an optional city, or a label alone.
+	Location XrayLocationKey `json:"location"`
+	Note     *string         `json:"note,omitempty"`
+	Priority int             `json:"priority"`
+	Tag      string          `json:"tag"`
+}
+
+// XrayConfigList defines model for XrayConfigList.
+type XrayConfigList struct {
+	Items []XrayConfigView `json:"items"`
+}
+
+// XrayConfigPut defines model for XrayConfigPut.
+type XrayConfigPut struct {
+	AcceptLeftOut *bool     `json:"accept_left_out,omitempty"`
+	AcceptUnknown *[]string `json:"accept_unknown,omitempty"`
+	Enabled       bool      `json:"enabled"`
+	Fragment      *string   `json:"fragment,omitempty"`
+
+	// Location A location by key (SC 10.1). Either a country with an optional city, or a label alone.
+	Location XrayLocationKey `json:"location"`
+	Note     *string         `json:"note,omitempty"`
+	Priority int             `json:"priority"`
+	Tag      string          `json:"tag"`
+}
+
+// XrayConfigRevealed defines model for XrayConfigRevealed.
+type XrayConfigRevealed struct {
+	Config   XrayConfigView `json:"config"`
+	Fragment string         `json:"fragment"`
+}
+
+// XrayConfigState defines model for XrayConfigState.
+type XrayConfigState struct {
+	Error      *string              `json:"error,omitempty"`
+	Healthy    *bool                `json:"healthy,omitempty"`
+	LatencyMs  *int                 `json:"latency_ms,omitempty"`
+	ReportedAt *time.Time           `json:"reported_at,omitempty"`
+	State      XrayConfigStateState `json:"state"`
+}
+
+// XrayConfigStateState defines model for XrayConfigState.State.
+type XrayConfigStateState string
+
+// XrayConfigSummary What a person needs to tell exits apart. Never a credential.
+type XrayConfigSummary struct {
+	Network  *string `json:"network,omitempty"`
+	Port     *int    `json:"port,omitempty"`
+	Protocol *string `json:"protocol,omitempty"`
+	Security *string `json:"security,omitempty"`
+	Server   *string `json:"server,omitempty"`
+}
+
+// XrayConfigView defines model for XrayConfigView.
+type XrayConfigView struct {
+	AcceptedUnknown []string           `json:"accepted_unknown"`
+	CreatedAt       time.Time          `json:"created_at"`
+	Enabled         bool               `json:"enabled"`
+	Id              openapi_types.UUID `json:"id"`
+	Location        XrayLocation       `json:"location"`
+	NodeId          openapi_types.UUID `json:"node_id"`
+	Note            string             `json:"note"`
+	Priority        int                `json:"priority"`
+	SchemaVersion   string             `json:"schema_version"`
+	State           XrayConfigState    `json:"state"`
+
+	// Summary What a person needs to tell exits apart. Never a credential.
+	Summary   XrayConfigSummary `json:"summary"`
+	Tag       string            `json:"tag"`
+	UpdatedAt time.Time         `json:"updated_at"`
+}
+
+// XrayConfigWritten defines model for XrayConfigWritten.
+type XrayConfigWritten struct {
+	Config          XrayConfigView `json:"config"`
+	LocationRemoved bool           `json:"location_removed"`
+}
+
+// XrayCopyRequest defines model for XrayCopyRequest.
+type XrayCopyRequest struct {
+	Ids      []openapi_types.UUID `json:"ids"`
+	ToNodeId openapi_types.UUID   `json:"to_node_id"`
+}
+
+// XrayCreateRequest defines model for XrayCreateRequest.
+type XrayCreateRequest struct {
+	Configs []XrayConfigInput `json:"configs"`
+}
+
+// XrayFetchAccepted defines model for XrayFetchAccepted.
+type XrayFetchAccepted struct {
+	NodeId  openapi_types.UUID `json:"node_id"`
+	Version string             `json:"version"`
+}
+
+// XrayFetchRequest defines model for XrayFetchRequest.
+type XrayFetchRequest struct {
+	Version string `json:"version"`
+}
+
+// XrayIssue defines model for XrayIssue.
+type XrayIssue struct {
+	Msg  string `json:"msg"`
+	Path string `json:"path"`
+}
+
+// XrayLineError defines model for XrayLineError.
+type XrayLineError struct {
+	Line int    `json:"line"`
+	Msg  string `json:"msg"`
+}
+
+// XrayLocation defines model for XrayLocation.
+type XrayLocation struct {
+	City        *string            `json:"city,omitempty"`
+	CountryCode *string            `json:"country_code,omitempty"`
+	Id          openapi_types.UUID `json:"id"`
+	Label       *string            `json:"label,omitempty"`
+	WireId      int                `json:"wire_id"`
+}
+
+// XrayLocationKey A location by key (SC 10.1). Either a country with an optional city, or a label alone.
+type XrayLocationKey struct {
+	City        *string `json:"city,omitempty"`
+	CountryCode *string `json:"country_code,omitempty"`
+	Label       *string `json:"label,omitempty"`
+}
+
+// XrayLocationList defines model for XrayLocationList.
+type XrayLocationList struct {
+	Items []XrayLocationRow `json:"items"`
+}
+
+// XrayLocationNode defines model for XrayLocationNode.
+type XrayLocationNode struct {
+	Available      bool               `json:"available"`
+	Configs        int                `json:"configs"`
+	EnabledConfigs int                `json:"enabled_configs"`
+	Healthy        *bool              `json:"healthy,omitempty"`
+	LatencyMs      *int               `json:"latency_ms,omitempty"`
+	NodeId         openapi_types.UUID `json:"node_id"`
+
+	// PairPeerHas A node that shares a pair with this one has the location available: taking it from this node takes it from that pair, which is what the warning before a delete or a switch asks.
+	PairPeerHas bool       `json:"pair_peer_has"`
+	ReportedAt  *time.Time `json:"reported_at,omitempty"`
+}
+
+// XrayLocationPair defines model for XrayLocationPair.
+type XrayLocationPair struct {
+	IsGlobal bool `json:"is_global"`
+
+	// MissingNodeId A node of the pair that has no enabled config of the location: the reason it is not shared. Absent when both lack it.
+	MissingNodeId *openapi_types.UUID `json:"missing_node_id,omitempty"`
+	PairId        openapi_types.UUID  `json:"pair_id"`
+	Shared        bool                `json:"shared"`
+}
+
+// XrayLocationRow defines model for XrayLocationRow.
+type XrayLocationRow struct {
+	Location XrayLocation       `json:"location"`
+	Nodes    []XrayLocationNode `json:"nodes"`
+	Pairs    []XrayLocationPair `json:"pairs"`
+
+	// Profiles How many profiles of every tenant have a target that names this location. A number and nothing of any tenant: the page shows it before a change that would send those profiles to Bypass (6.3).
+	Profiles int `json:"profiles"`
+}
+
+// XrayNodeRefused defines model for XrayNodeRefused.
+type XrayNodeRefused struct {
+	ConfigIds []openapi_types.UUID `json:"config_ids"`
+	Release   string               `json:"release"`
+}
+
+// XrayNodeRelease defines model for XrayNodeRelease.
+type XrayNodeRelease struct {
+	FetchRequested   *string               `json:"fetch_requested,omitempty"`
+	Fetched          *string               `json:"fetched,omitempty"`
+	Installed        *string               `json:"installed,omitempty"`
+	Name             string                `json:"name"`
+	NodeId           openapi_types.UUID    `json:"node_id"`
+	Refused          []XrayNodeRefused     `json:"refused"`
+	Status           XrayNodeReleaseStatus `json:"status"`
+	UpgradeFailedIds *[]string             `json:"upgrade_failed_ids,omitempty"`
+	UpgradeOk        *bool                 `json:"upgrade_ok,omitempty"`
+	UpgradeVersion   *string               `json:"upgrade_version,omitempty"`
+}
+
+// XrayNodeReleaseStatus defines model for XrayNodeRelease.Status.
+type XrayNodeReleaseStatus string
+
+// XrayParseRequest defines model for XrayParseRequest.
+type XrayParseRequest struct {
+	NodeId openapi_types.UUID `json:"node_id"`
+	Text   string             `json:"text"`
+}
+
+// XrayParseResult defines model for XrayParseResult.
+type XrayParseResult struct {
+	Candidates []XrayCandidate `json:"candidates"`
+	Errors     []XrayLineError `json:"errors"`
+	LeftOut    []string        `json:"left_out"`
+
+	// Release The release whose allow-list judged the candidates.
+	Release string `json:"release"`
+}
+
+// XrayReleases defines model for XrayReleases.
+type XrayReleases struct {
+	Nodes    []XrayNodeRelease `json:"nodes"`
+	Releases []string          `json:"releases"`
+}
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -642,6 +1885,9 @@ type Locale string
 // Provider defines model for Provider.
 type Provider = SmsProvider
 
+// StepUpToken defines model for StepUpToken.
+type StepUpToken = string
+
 // TemplateKey defines model for TemplateKey.
 type TemplateKey = string
 
@@ -653,6 +1899,9 @@ type RateLimited = Error
 
 // SessionExpired defines model for SessionExpired.
 type SessionExpired = Error
+
+// StepUpMade A step-up token (p1-auth 3.5a). The token is shown once; it opens no window.
+type StepUpMade = StepUp
 
 // Unavailable defines model for Unavailable.
 type Unavailable = Error
@@ -674,6 +1923,31 @@ type ListAuditParams struct {
 	Action *string `form:"action,omitempty" json:"action,omitempty"`
 }
 
+// ListCertificatesParams defines parameters for ListCertificates.
+type ListCertificatesParams struct {
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// UploadCertificateParams defines parameters for UploadCertificate.
+type UploadCertificateParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
+// ListFreeDnsCountersParams defines parameters for ListFreeDnsCounters.
+type ListFreeDnsCountersParams struct {
+	From   *time.Time          `form:"from,omitempty" json:"from,omitempty"`
+	To     *time.Time          `form:"to,omitempty" json:"to,omitempty"`
+	NodeId *openapi_types.UUID `form:"node_id,omitempty" json:"node_id,omitempty"`
+
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ListInvitesParams defines parameters for ListInvites.
 type ListInvitesParams struct {
 	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
@@ -681,9 +1955,64 @@ type ListInvitesParams struct {
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// ListNodeEnrollmentsParams defines parameters for ListNodeEnrollments.
+type ListNodeEnrollmentsParams struct {
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListNodesParams defines parameters for ListNodes.
+type ListNodesParams struct {
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// GetNodeReportsParams defines parameters for GetNodeReports.
+type GetNodeReportsParams struct {
+	From *time.Time `form:"from,omitempty" json:"from,omitempty"`
+	To   *time.Time `form:"to,omitempty" json:"to,omitempty"`
+}
+
+// ApproveNodeParams defines parameters for ApproveNode.
+type ApproveNodeParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
+// RevokeNodeParams defines parameters for RevokeNode.
+type RevokeNodeParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
+// ListPairsParams defines parameters for ListPairs.
+type ListPairsParams struct {
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// PutDomainSettingsParams defines parameters for PutDomainSettings.
+type PutDomainSettingsParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
 // GetRegistrationImpactParams defines parameters for GetRegistrationImpact.
 type GetRegistrationImpactParams struct {
 	To RegistrationMode `form:"to" json:"to"`
+}
+
+// PutWebauthnParams defines parameters for PutWebauthn.
+type PutWebauthnParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
 // GetWebauthnImpactParams defines parameters for GetWebauthnImpact.
@@ -702,6 +2031,13 @@ type GetSmsStatsParams struct {
 // PutSmsTemplateParamsLocale defines parameters for PutSmsTemplate.
 type PutSmsTemplateParamsLocale string
 
+// ReissueOneTimePasswordParams defines parameters for ReissueOneTimePassword.
+type ReissueOneTimePasswordParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
 // ListUsersParams defines parameters for ListUsers.
 type ListUsersParams struct {
 	// Q A phone number prefix, in any of the accepted forms.
@@ -712,11 +2048,21 @@ type ListUsersParams struct {
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// RevealXrayConfigParams defines parameters for RevealXrayConfig.
+type RevealXrayConfigParams struct {
+	// XCtrlzStepUp The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
+	// stored, logged or put in a URL.
+	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
+}
+
 // AdminLoginJSONRequestBody defines body for AdminLogin for application/json ContentType.
 type AdminLoginJSONRequestBody = AdminLoginRequest
 
 // AdminTotpFreshJSONRequestBody defines body for AdminTotpFresh for application/json ContentType.
-type AdminTotpFreshJSONRequestBody = TotpCodeRequest
+type AdminTotpFreshJSONRequestBody = AdminFreshRequest
+
+// UploadCertificateJSONRequestBody defines body for UploadCertificate for application/json ContentType.
+type UploadCertificateJSONRequestBody = UploadCertificateRequest
 
 // CreateInviteJSONRequestBody defines body for CreateInvite for application/json ContentType.
 type CreateInviteJSONRequestBody = CreateInviteRequest
@@ -729,6 +2075,63 @@ type AdminTotpConfirmJSONRequestBody = TotpCodeRequest
 
 // AdminTotpSetupJSONRequestBody defines body for AdminTotpSetup for application/json ContentType.
 type AdminTotpSetupJSONRequestBody = Empty
+
+// CreateNodeEnrollmentJSONRequestBody defines body for CreateNodeEnrollment for application/json ContentType.
+type CreateNodeEnrollmentJSONRequestBody = CreateNodeEnrollmentRequest
+
+// ConfirmNodeEnrollmentJSONRequestBody defines body for ConfirmNodeEnrollment for application/json ContentType.
+type ConfirmNodeEnrollmentJSONRequestBody = ConfirmNodeEnrollmentRequest
+
+// RejectNodeEnrollmentJSONRequestBody defines body for RejectNodeEnrollment for application/json ContentType.
+type RejectNodeEnrollmentJSONRequestBody = Empty
+
+// PatchNodeJSONRequestBody defines body for PatchNode for application/json ContentType.
+type PatchNodeJSONRequestBody = PatchNodeRequest
+
+// PutNodeAddressesJSONRequestBody defines body for PutNodeAddresses for application/json ContentType.
+type PutNodeAddressesJSONRequestBody = NodeAddressesRequest
+
+// PutNodeBindAddressesJSONRequestBody defines body for PutNodeBindAddresses for application/json ContentType.
+type PutNodeBindAddressesJSONRequestBody = NodeBindRequest
+
+// CreateNodeDnsRequestJSONRequestBody defines body for CreateNodeDnsRequest for application/json ContentType.
+type CreateNodeDnsRequestJSONRequestBody = NodeDnsRequestBody
+
+// PutNodeResolverJSONRequestBody defines body for PutNodeResolver for application/json ContentType.
+type PutNodeResolverJSONRequestBody = ResolverRequest
+
+// CreateXrayConfigsJSONRequestBody defines body for CreateXrayConfigs for application/json ContentType.
+type CreateXrayConfigsJSONRequestBody = XrayCreateRequest
+
+// CopyXrayConfigsJSONRequestBody defines body for CopyXrayConfigs for application/json ContentType.
+type CopyXrayConfigsJSONRequestBody = XrayCopyRequest
+
+// FetchXrayJSONRequestBody defines body for FetchXray for application/json ContentType.
+type FetchXrayJSONRequestBody = XrayFetchRequest
+
+// ApproveNodeJSONRequestBody defines body for ApproveNode for application/json ContentType.
+type ApproveNodeJSONRequestBody = Empty
+
+// RevokeNodeJSONRequestBody defines body for RevokeNode for application/json ContentType.
+type RevokeNodeJSONRequestBody = Empty
+
+// CreatePairJSONRequestBody defines body for CreatePair for application/json ContentType.
+type CreatePairJSONRequestBody = PairRequest
+
+// UpdatePairJSONRequestBody defines body for UpdatePair for application/json ContentType.
+type UpdatePairJSONRequestBody = PairRequest
+
+// PutDomainSettingsJSONRequestBody defines body for PutDomainSettings for application/json ContentType.
+type PutDomainSettingsJSONRequestBody = DomainRequest
+
+// PutFreeDnsSettingsJSONRequestBody defines body for PutFreeDnsSettings for application/json ContentType.
+type PutFreeDnsSettingsJSONRequestBody = FreeDnsRequest
+
+// PutGlobalPairJSONRequestBody defines body for PutGlobalPair for application/json ContentType.
+type PutGlobalPairJSONRequestBody = GlobalPairRequest
+
+// PutProxySettingsJSONRequestBody defines body for PutProxySettings for application/json ContentType.
+type PutProxySettingsJSONRequestBody = ProxySettings
 
 // PutRegistrationJSONRequestBody defines body for PutRegistration for application/json ContentType.
 type PutRegistrationJSONRequestBody = RegistrationRequest
@@ -760,6 +2163,15 @@ type ReissueOneTimePasswordJSONRequestBody = Empty
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = CreateUserRequest
 
+// UpdateXrayConfigJSONRequestBody defines body for UpdateXrayConfig for application/json ContentType.
+type UpdateXrayConfigJSONRequestBody = XrayConfigPut
+
+// RevealXrayConfigJSONRequestBody defines body for RevealXrayConfig for application/json ContentType.
+type RevealXrayConfigJSONRequestBody = Empty
+
+// ParseXrayTextJSONRequestBody defines body for ParseXrayText for application/json ContentType.
+type ParseXrayTextJSONRequestBody = XrayParseRequest
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ListAlerts Operator alerts, unresolved first
@@ -777,18 +2189,33 @@ type ServerInterface interface {
 	// AdminLogout End this admin session
 	// (POST /auth/logout)
 	AdminLogout(w http.ResponseWriter, r *http.Request)
-	// AdminTotpFresh Prove the authenticator again, for the next five minutes
+	// AdminTotpFresh Prove the authenticator again, for the next two hours, or make a step-up token for one request
 	// (POST /auth/totp/fresh)
 	AdminTotpFresh(w http.ResponseWriter, r *http.Request)
+	// ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
+	// (GET /certificates)
+	ListCertificates(w http.ResponseWriter, r *http.Request, params ListCertificatesParams)
+	// UploadCertificate Upload a certificate chain and its key (p4-nodes 4.3, 9.2)
+	// (POST /certificates)
+	UploadCertificate(w http.ResponseWriter, r *http.Request, params UploadCertificateParams)
+	// RetireCertificate Retire an uploaded certificate (p4-nodes 4.3, 9.2)
+	// (POST /certificates/{id}:retire)
+	RetireCertificate(w http.ResponseWriter, r *http.Request, id Id)
+	// ListFreeDnsCounters The free DNS counters, hourly, by node, transport, outcome and rcode (p4-nodes 9.2, T-339)
+	// (GET /free-dns/counters)
+	ListFreeDnsCounters(w http.ResponseWriter, r *http.Request, params ListFreeDnsCountersParams)
 	// ListInvites Invites, newest first
 	// (GET /invites)
 	ListInvites(w http.ResponseWriter, r *http.Request, params ListInvitesParams)
-	// CreateInvite Make an invite code, and optionally text it
+	// CreateInvite Make an invite link
 	// (POST /invites)
 	CreateInvite(w http.ResponseWriter, r *http.Request)
 	// RevokeInvite Revoke an unused invite
 	// (DELETE /invites/{id})
 	RevokeInvite(w http.ResponseWriter, r *http.Request, id Id)
+	// ListLocations Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
+	// (GET /locations)
+	ListLocations(w http.ResponseWriter, r *http.Request)
 	// GetAdminMe The shell's bootstrap
 	// (GET /me)
 	GetAdminMe(w http.ResponseWriter, r *http.Request)
@@ -804,6 +2231,108 @@ type ServerInterface interface {
 	// AdminTotpSetup Make a TOTP secret, not yet enabled
 	// (POST /me/totp/setup)
 	AdminTotpSetup(w http.ResponseWriter, r *http.Request)
+	// ListNodeEnrollments Node enrolment records, newest first (p4-nodes 4.2 step 4)
+	// (GET /node-enrollments)
+	ListNodeEnrollments(w http.ResponseWriter, r *http.Request, params ListNodeEnrollmentsParams)
+	// CreateNodeEnrollment Make an enrolment token and its install command (p4-nodes 4.2 step 1)
+	// (POST /node-enrollments)
+	CreateNodeEnrollment(w http.ResponseWriter, r *http.Request)
+	// ConfirmNodeEnrollment Confirm the key fingerprint of a record and make its pending node (p4-nodes 4.2 step 4)
+	// (POST /node-enrollments/{id}:confirm)
+	ConfirmNodeEnrollment(w http.ResponseWriter, r *http.Request, id Id)
+	// RejectNodeEnrollment Withdraw a token or reject a pending record (p4-nodes 4.2 step 4)
+	// (POST /node-enrollments/{id}:reject)
+	RejectNodeEnrollment(w http.ResponseWriter, r *http.Request, id Id)
+	// ListNodes Nodes (p4-nodes 9.2)
+	// (GET /nodes)
+	ListNodes(w http.ResponseWriter, r *http.Request, params ListNodesParams)
+	// ListAddressesGivenUp Addresses the panel gave up and that are not yet safe to give back (SC 8a.4)
+	// (GET /nodes/addresses-given-up)
+	ListAddressesGivenUp(w http.ResponseWriter, r *http.Request)
+	// RemoveNode Remove a node (p4-nodes 4.5, SC 8a.4)
+	// (DELETE /nodes/{id})
+	RemoveNode(w http.ResponseWriter, r *http.Request, id Id)
+	// GetNode One node (p4-nodes 9.2)
+	// (GET /nodes/{id})
+	GetNode(w http.ResponseWriter, r *http.Request, id Id)
+	// PatchNode Edit the name and the proxy block of a node (p4-nodes 9.2)
+	// (PATCH /nodes/{id})
+	PatchNode(w http.ResponseWriter, r *http.Request, id Id)
+	// PutNodeAddresses Change the advertised addresses of a node (p4-nodes 9.2, SC 8a.4)
+	// (PUT /nodes/{id}/addresses)
+	PutNodeAddresses(w http.ResponseWriter, r *http.Request, id Id)
+	// PutNodeBindAddresses Change the bind addresses of a node (p4b-proxy 9.1, 13.1)
+	// (PUT /nodes/{id}/bind-addresses)
+	PutNodeBindAddresses(w http.ResponseWriter, r *http.Request, id Id)
+	// CreateNodeDnsRequest Ask the hub to hold, release or fail back a node's DNS answer (SC 8a.4, Requests)
+	// (POST /nodes/{id}/dns-requests)
+	CreateNodeDnsRequest(w http.ResponseWriter, r *http.Request, id Id)
+	// GetNodeReports What a node reported that other people relied on (p4-nodes 4.5)
+	// (GET /nodes/{id}/reports)
+	GetNodeReports(w http.ResponseWriter, r *http.Request, id Id, params GetNodeReportsParams)
+	// GetNodeResolver The resolver document of a node, with the health its Heartbeat reported (p4b-proxy 8.1, 8.2, 13.1)
+	// (GET /nodes/{id}/resolver)
+	GetNodeResolver(w http.ResponseWriter, r *http.Request, id Id)
+	// PutNodeResolver Replace the resolver document of a node (p4b-proxy 8.1, 13.1)
+	// (PUT /nodes/{id}/resolver)
+	PutNodeResolver(w http.ResponseWriter, r *http.Request, id Id)
+	// ListNodeXrayConfigs The Xray configs of a node, with their state (p4b-proxy 13.1)
+	// (GET /nodes/{id}/xray-configs)
+	ListNodeXrayConfigs(w http.ResponseWriter, r *http.Request, id Id)
+	// CreateXrayConfigs Add configs to a node, all or none (p4b-proxy 7.3, 13.1)
+	// (POST /nodes/{id}/xray-configs)
+	CreateXrayConfigs(w http.ResponseWriter, r *http.Request, id Id)
+	// CopyXrayConfigs Copy configs to another node (p4b-proxy 7.3, 13.1)
+	// (POST /nodes/{id}/xray-configs:copy)
+	CopyXrayConfigs(w http.ResponseWriter, r *http.Request, id Id)
+	// FetchXray Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
+	// (POST /nodes/{id}/xray:fetch)
+	FetchXray(w http.ResponseWriter, r *http.Request, id Id)
+	// ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
+	// (POST /nodes/{id}:approve)
+	ApproveNode(w http.ResponseWriter, r *http.Request, id Id, params ApproveNodeParams)
+	// RevokeNode Revoke an active node, which is terminal (p4-nodes 4.5)
+	// (POST /nodes/{id}:revoke)
+	RevokeNode(w http.ResponseWriter, r *http.Request, id Id, params RevokeNodeParams)
+	// GetOverview The system and the nodes at a glance (p4-nodes 9.2, T-339)
+	// (GET /overview)
+	GetOverview(w http.ResponseWriter, r *http.Request)
+	// ListPairs Node pairs (p4-nodes 9.2)
+	// (GET /pairs)
+	ListPairs(w http.ResponseWriter, r *http.Request, params ListPairsParams)
+	// CreatePair Make a pair (p4-nodes 9.2)
+	// (POST /pairs)
+	CreatePair(w http.ResponseWriter, r *http.Request)
+	// DeletePair Dissolve a pair no Endpoint uses (p4-nodes 9.2, SC 8a.9 Replacement order)
+	// (DELETE /pairs/{id})
+	DeletePair(w http.ResponseWriter, r *http.Request, id Id)
+	// UpdatePair Change the members of a pair (p4-nodes 9.2)
+	// (PUT /pairs/{id})
+	UpdatePair(w http.ResponseWriter, r *http.Request, id Id)
+	// GetDomainSettings The domain settings (p4-nodes 9.2, 10.4)
+	// (GET /settings/domain)
+	GetDomainSettings(w http.ResponseWriter, r *http.Request)
+	// PutDomainSettings Change the zone and the hosts (p4-nodes 9.2, 10.4)
+	// (PUT /settings/domain)
+	PutDomainSettings(w http.ResponseWriter, r *http.Request, params PutDomainSettingsParams)
+	// GetDomainImpact What a change of zone touches (p4-nodes 9.2)
+	// (GET /settings/domain/impact)
+	GetDomainImpact(w http.ResponseWriter, r *http.Request)
+	// GetFreeDnsSettings The free DNS switch and rate (p4-nodes 9.2, T-556)
+	// (GET /settings/free-dns)
+	GetFreeDnsSettings(w http.ResponseWriter, r *http.Request)
+	// PutFreeDnsSettings Switch free DNS on or off and set its rate (p4-nodes 9.2, T-556)
+	// (PUT /settings/free-dns)
+	PutFreeDnsSettings(w http.ResponseWriter, r *http.Request)
+	// PutGlobalPair Switch the global pair (p4-nodes 9.2)
+	// (PUT /settings/global-pair)
+	PutGlobalPair(w http.ResponseWriter, r *http.Request)
+	// GetProxySettings The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1)
+	// (GET /settings/proxy)
+	GetProxySettings(w http.ResponseWriter, r *http.Request)
+	// PutProxySettings Change the grant width and the probe addresses (p4b-proxy 13.1)
+	// (PUT /settings/proxy)
+	PutProxySettings(w http.ResponseWriter, r *http.Request)
 	// GetRegistration The registration mode
 	// (GET /settings/registration)
 	GetRegistration(w http.ResponseWriter, r *http.Request)
@@ -818,7 +2347,7 @@ type ServerInterface interface {
 	GetWebauthn(w http.ResponseWriter, r *http.Request)
 	// PutWebauthn Change the Passkey RP ID, or switch Passkey on or off
 	// (PUT /settings/webauthn)
-	PutWebauthn(w http.ResponseWriter, r *http.Request)
+	PutWebauthn(w http.ResponseWriter, r *http.Request, params PutWebauthnParams)
 	// GetWebauthnImpact How many credentials a change of RP ID would make stale
 	// (GET /settings/webauthn/impact)
 	GetWebauthnImpact(w http.ResponseWriter, r *http.Request, params GetWebauthnImpactParams)
@@ -857,13 +2386,28 @@ type ServerInterface interface {
 	PutSmsTemplate(w http.ResponseWriter, r *http.Request, key TemplateKey, locale PutSmsTemplateParamsLocale)
 	// ReissueOneTimePassword Issue a user a new one-time password (T-536)
 	// (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
-	ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID)
+	ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams)
 	// ListUsers Users, newest first
 	// (GET /users)
 	ListUsers(w http.ResponseWriter, r *http.Request, params ListUsersParams)
 	// CreateUser Make a user with a one-time password
 	// (POST /users)
 	CreateUser(w http.ResponseWriter, r *http.Request)
+	// DeleteXrayConfig Delete a config (p4b-proxy 13.1)
+	// (DELETE /xray-configs/{id})
+	DeleteXrayConfig(w http.ResponseWriter, r *http.Request, id Id)
+	// UpdateXrayConfig Change a config (p4b-proxy 13.1)
+	// (PUT /xray-configs/{id})
+	UpdateXrayConfig(w http.ResponseWriter, r *http.Request, id Id)
+	// RevealXrayConfig The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
+	// (POST /xray-configs/{id}:reveal)
+	RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id, params RevealXrayConfigParams)
+	// ParseXrayText Turn a paste into candidate configs, writing nothing (p4b-proxy 7.3, 13.1)
+	// (POST /xray-configs:parse)
+	ParseXrayText(w http.ResponseWriter, r *http.Request)
+	// ListXrayReleases The Xray releases this build knows, and each node's part in them (p4b-proxy 7.7, 13.1)
+	// (GET /xray/releases)
+	ListXrayReleases(w http.ResponseWriter, r *http.Request)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -900,9 +2444,33 @@ func (_ Unimplemented) AdminLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// AdminTotpFresh Prove the authenticator again, for the next five minutes
+// AdminTotpFresh Prove the authenticator again, for the next two hours, or make a step-up token for one request
 // (POST /auth/totp/fresh)
 func (_ Unimplemented) AdminTotpFresh(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
+// (GET /certificates)
+func (_ Unimplemented) ListCertificates(w http.ResponseWriter, r *http.Request, params ListCertificatesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UploadCertificate Upload a certificate chain and its key (p4-nodes 4.3, 9.2)
+// (POST /certificates)
+func (_ Unimplemented) UploadCertificate(w http.ResponseWriter, r *http.Request, params UploadCertificateParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RetireCertificate Retire an uploaded certificate (p4-nodes 4.3, 9.2)
+// (POST /certificates/{id}:retire)
+func (_ Unimplemented) RetireCertificate(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListFreeDnsCounters The free DNS counters, hourly, by node, transport, outcome and rcode (p4-nodes 9.2, T-339)
+// (GET /free-dns/counters)
+func (_ Unimplemented) ListFreeDnsCounters(w http.ResponseWriter, r *http.Request, params ListFreeDnsCountersParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -912,7 +2480,7 @@ func (_ Unimplemented) ListInvites(w http.ResponseWriter, r *http.Request, param
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// CreateInvite Make an invite code, and optionally text it
+// CreateInvite Make an invite link
 // (POST /invites)
 func (_ Unimplemented) CreateInvite(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -921,6 +2489,12 @@ func (_ Unimplemented) CreateInvite(w http.ResponseWriter, r *http.Request) {
 // RevokeInvite Revoke an unused invite
 // (DELETE /invites/{id})
 func (_ Unimplemented) RevokeInvite(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListLocations Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
+// (GET /locations)
+func (_ Unimplemented) ListLocations(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -954,6 +2528,210 @@ func (_ Unimplemented) AdminTotpSetup(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListNodeEnrollments Node enrolment records, newest first (p4-nodes 4.2 step 4)
+// (GET /node-enrollments)
+func (_ Unimplemented) ListNodeEnrollments(w http.ResponseWriter, r *http.Request, params ListNodeEnrollmentsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateNodeEnrollment Make an enrolment token and its install command (p4-nodes 4.2 step 1)
+// (POST /node-enrollments)
+func (_ Unimplemented) CreateNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ConfirmNodeEnrollment Confirm the key fingerprint of a record and make its pending node (p4-nodes 4.2 step 4)
+// (POST /node-enrollments/{id}:confirm)
+func (_ Unimplemented) ConfirmNodeEnrollment(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RejectNodeEnrollment Withdraw a token or reject a pending record (p4-nodes 4.2 step 4)
+// (POST /node-enrollments/{id}:reject)
+func (_ Unimplemented) RejectNodeEnrollment(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListNodes Nodes (p4-nodes 9.2)
+// (GET /nodes)
+func (_ Unimplemented) ListNodes(w http.ResponseWriter, r *http.Request, params ListNodesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAddressesGivenUp Addresses the panel gave up and that are not yet safe to give back (SC 8a.4)
+// (GET /nodes/addresses-given-up)
+func (_ Unimplemented) ListAddressesGivenUp(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemoveNode Remove a node (p4-nodes 4.5, SC 8a.4)
+// (DELETE /nodes/{id})
+func (_ Unimplemented) RemoveNode(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetNode One node (p4-nodes 9.2)
+// (GET /nodes/{id})
+func (_ Unimplemented) GetNode(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PatchNode Edit the name and the proxy block of a node (p4-nodes 9.2)
+// (PATCH /nodes/{id})
+func (_ Unimplemented) PatchNode(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutNodeAddresses Change the advertised addresses of a node (p4-nodes 9.2, SC 8a.4)
+// (PUT /nodes/{id}/addresses)
+func (_ Unimplemented) PutNodeAddresses(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutNodeBindAddresses Change the bind addresses of a node (p4b-proxy 9.1, 13.1)
+// (PUT /nodes/{id}/bind-addresses)
+func (_ Unimplemented) PutNodeBindAddresses(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateNodeDnsRequest Ask the hub to hold, release or fail back a node's DNS answer (SC 8a.4, Requests)
+// (POST /nodes/{id}/dns-requests)
+func (_ Unimplemented) CreateNodeDnsRequest(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetNodeReports What a node reported that other people relied on (p4-nodes 4.5)
+// (GET /nodes/{id}/reports)
+func (_ Unimplemented) GetNodeReports(w http.ResponseWriter, r *http.Request, id Id, params GetNodeReportsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetNodeResolver The resolver document of a node, with the health its Heartbeat reported (p4b-proxy 8.1, 8.2, 13.1)
+// (GET /nodes/{id}/resolver)
+func (_ Unimplemented) GetNodeResolver(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutNodeResolver Replace the resolver document of a node (p4b-proxy 8.1, 13.1)
+// (PUT /nodes/{id}/resolver)
+func (_ Unimplemented) PutNodeResolver(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListNodeXrayConfigs The Xray configs of a node, with their state (p4b-proxy 13.1)
+// (GET /nodes/{id}/xray-configs)
+func (_ Unimplemented) ListNodeXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateXrayConfigs Add configs to a node, all or none (p4b-proxy 7.3, 13.1)
+// (POST /nodes/{id}/xray-configs)
+func (_ Unimplemented) CreateXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CopyXrayConfigs Copy configs to another node (p4b-proxy 7.3, 13.1)
+// (POST /nodes/{id}/xray-configs:copy)
+func (_ Unimplemented) CopyXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FetchXray Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
+// (POST /nodes/{id}/xray:fetch)
+func (_ Unimplemented) FetchXray(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
+// (POST /nodes/{id}:approve)
+func (_ Unimplemented) ApproveNode(w http.ResponseWriter, r *http.Request, id Id, params ApproveNodeParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RevokeNode Revoke an active node, which is terminal (p4-nodes 4.5)
+// (POST /nodes/{id}:revoke)
+func (_ Unimplemented) RevokeNode(w http.ResponseWriter, r *http.Request, id Id, params RevokeNodeParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOverview The system and the nodes at a glance (p4-nodes 9.2, T-339)
+// (GET /overview)
+func (_ Unimplemented) GetOverview(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListPairs Node pairs (p4-nodes 9.2)
+// (GET /pairs)
+func (_ Unimplemented) ListPairs(w http.ResponseWriter, r *http.Request, params ListPairsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreatePair Make a pair (p4-nodes 9.2)
+// (POST /pairs)
+func (_ Unimplemented) CreatePair(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeletePair Dissolve a pair no Endpoint uses (p4-nodes 9.2, SC 8a.9 Replacement order)
+// (DELETE /pairs/{id})
+func (_ Unimplemented) DeletePair(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdatePair Change the members of a pair (p4-nodes 9.2)
+// (PUT /pairs/{id})
+func (_ Unimplemented) UpdatePair(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetDomainSettings The domain settings (p4-nodes 9.2, 10.4)
+// (GET /settings/domain)
+func (_ Unimplemented) GetDomainSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutDomainSettings Change the zone and the hosts (p4-nodes 9.2, 10.4)
+// (PUT /settings/domain)
+func (_ Unimplemented) PutDomainSettings(w http.ResponseWriter, r *http.Request, params PutDomainSettingsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetDomainImpact What a change of zone touches (p4-nodes 9.2)
+// (GET /settings/domain/impact)
+func (_ Unimplemented) GetDomainImpact(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetFreeDnsSettings The free DNS switch and rate (p4-nodes 9.2, T-556)
+// (GET /settings/free-dns)
+func (_ Unimplemented) GetFreeDnsSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutFreeDnsSettings Switch free DNS on or off and set its rate (p4-nodes 9.2, T-556)
+// (PUT /settings/free-dns)
+func (_ Unimplemented) PutFreeDnsSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutGlobalPair Switch the global pair (p4-nodes 9.2)
+// (PUT /settings/global-pair)
+func (_ Unimplemented) PutGlobalPair(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetProxySettings The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1)
+// (GET /settings/proxy)
+func (_ Unimplemented) GetProxySettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutProxySettings Change the grant width and the probe addresses (p4b-proxy 13.1)
+// (PUT /settings/proxy)
+func (_ Unimplemented) PutProxySettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetRegistration The registration mode
 // (GET /settings/registration)
 func (_ Unimplemented) GetRegistration(w http.ResponseWriter, r *http.Request) {
@@ -980,7 +2758,7 @@ func (_ Unimplemented) GetWebauthn(w http.ResponseWriter, r *http.Request) {
 
 // PutWebauthn Change the Passkey RP ID, or switch Passkey on or off
 // (PUT /settings/webauthn)
-func (_ Unimplemented) PutWebauthn(w http.ResponseWriter, r *http.Request) {
+func (_ Unimplemented) PutWebauthn(w http.ResponseWriter, r *http.Request, params PutWebauthnParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1058,7 +2836,7 @@ func (_ Unimplemented) PutSmsTemplate(w http.ResponseWriter, r *http.Request, ke
 
 // ReissueOneTimePassword Issue a user a new one-time password (T-536)
 // (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
-func (_ Unimplemented) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID) {
+func (_ Unimplemented) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1071,6 +2849,36 @@ func (_ Unimplemented) ListUsers(w http.ResponseWriter, r *http.Request, params 
 // CreateUser Make a user with a one-time password
 // (POST /users)
 func (_ Unimplemented) CreateUser(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteXrayConfig Delete a config (p4b-proxy 13.1)
+// (DELETE /xray-configs/{id})
+func (_ Unimplemented) DeleteXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateXrayConfig Change a config (p4b-proxy 13.1)
+// (PUT /xray-configs/{id})
+func (_ Unimplemented) UpdateXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RevealXrayConfig The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
+// (POST /xray-configs/{id}:reveal)
+func (_ Unimplemented) RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id, params RevealXrayConfigParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ParseXrayText Turn a paste into candidate configs, writing nothing (p4b-proxy 7.3, 13.1)
+// (POST /xray-configs:parse)
+func (_ Unimplemented) ParseXrayText(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListXrayReleases The Xray releases this build knows, and each node's part in them (p4b-proxy 7.7, 13.1)
+// (GET /xray/releases)
+func (_ Unimplemented) ListXrayReleases(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1256,6 +3064,204 @@ func (siw *ServerInterfaceWrapper) AdminTotpFresh(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListCertificates operation middleware
+func (siw *ServerInterfaceWrapper) ListCertificates(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCertificatesParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCertificates(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UploadCertificate operation middleware
+func (siw *ServerInterfaceWrapper) UploadCertificate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UploadCertificateParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UploadCertificate(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RetireCertificate operation middleware
+func (siw *ServerInterfaceWrapper) RetireCertificate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RetireCertificate(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListFreeDnsCounters operation middleware
+func (siw *ServerInterfaceWrapper) ListFreeDnsCounters(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListFreeDnsCountersParams
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "node_id" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "node_id", r.URL.Query(), &params.NodeId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "node_id"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "node_id", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListFreeDnsCounters(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListInvites operation middleware
 func (siw *ServerInterfaceWrapper) ListInvites(w http.ResponseWriter, r *http.Request) {
 
@@ -1342,6 +3348,20 @@ func (siw *ServerInterfaceWrapper) RevokeInvite(w http.ResponseWriter, r *http.R
 	handler.ServeHTTP(w, r)
 }
 
+// ListLocations operation middleware
+func (siw *ServerInterfaceWrapper) ListLocations(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLocations(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetAdminMe operation middleware
 func (siw *ServerInterfaceWrapper) GetAdminMe(w http.ResponseWriter, r *http.Request) {
 
@@ -1403,6 +3423,910 @@ func (siw *ServerInterfaceWrapper) AdminTotpSetup(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AdminTotpSetup(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNodeEnrollments operation middleware
+func (siw *ServerInterfaceWrapper) ListNodeEnrollments(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListNodeEnrollmentsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNodeEnrollments(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateNodeEnrollment operation middleware
+func (siw *ServerInterfaceWrapper) CreateNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateNodeEnrollment(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmNodeEnrollment operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmNodeEnrollment(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RejectNodeEnrollment operation middleware
+func (siw *ServerInterfaceWrapper) RejectNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RejectNodeEnrollment(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNodes operation middleware
+func (siw *ServerInterfaceWrapper) ListNodes(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListNodesParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNodes(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAddressesGivenUp operation middleware
+func (siw *ServerInterfaceWrapper) ListAddressesGivenUp(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAddressesGivenUp(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveNode operation middleware
+func (siw *ServerInterfaceWrapper) RemoveNode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveNode(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNode operation middleware
+func (siw *ServerInterfaceWrapper) GetNode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNode(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PatchNode operation middleware
+func (siw *ServerInterfaceWrapper) PatchNode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchNode(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutNodeAddresses operation middleware
+func (siw *ServerInterfaceWrapper) PutNodeAddresses(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutNodeAddresses(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutNodeBindAddresses operation middleware
+func (siw *ServerInterfaceWrapper) PutNodeBindAddresses(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutNodeBindAddresses(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateNodeDnsRequest operation middleware
+func (siw *ServerInterfaceWrapper) CreateNodeDnsRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateNodeDnsRequest(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNodeReports operation middleware
+func (siw *ServerInterfaceWrapper) GetNodeReports(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetNodeReportsParams
+
+	// ------------- Optional query parameter "from" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "from", r.URL.Query(), &params.From, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "from"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "from", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "to" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "to", r.URL.Query(), &params.To, runtime.BindQueryParameterOptions{Type: "string", Format: "date-time"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "to"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "to", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNodeReports(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetNodeResolver operation middleware
+func (siw *ServerInterfaceWrapper) GetNodeResolver(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNodeResolver(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutNodeResolver operation middleware
+func (siw *ServerInterfaceWrapper) PutNodeResolver(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutNodeResolver(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListNodeXrayConfigs operation middleware
+func (siw *ServerInterfaceWrapper) ListNodeXrayConfigs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListNodeXrayConfigs(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateXrayConfigs operation middleware
+func (siw *ServerInterfaceWrapper) CreateXrayConfigs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateXrayConfigs(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CopyXrayConfigs operation middleware
+func (siw *ServerInterfaceWrapper) CopyXrayConfigs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CopyXrayConfigs(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FetchXray operation middleware
+func (siw *ServerInterfaceWrapper) FetchXray(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FetchXray(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ApproveNode operation middleware
+func (siw *ServerInterfaceWrapper) ApproveNode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ApproveNodeParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ApproveNode(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeNode operation middleware
+func (siw *ServerInterfaceWrapper) RevokeNode(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevokeNodeParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeNode(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOverview operation middleware
+func (siw *ServerInterfaceWrapper) GetOverview(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOverview(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListPairs operation middleware
+func (siw *ServerInterfaceWrapper) ListPairs(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListPairsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListPairs(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreatePair operation middleware
+func (siw *ServerInterfaceWrapper) CreatePair(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreatePair(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeletePair operation middleware
+func (siw *ServerInterfaceWrapper) DeletePair(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeletePair(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdatePair operation middleware
+func (siw *ServerInterfaceWrapper) UpdatePair(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdatePair(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDomainSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetDomainSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDomainSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutDomainSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutDomainSettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutDomainSettingsParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutDomainSettings(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetDomainImpact operation middleware
+func (siw *ServerInterfaceWrapper) GetDomainImpact(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetDomainImpact(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetFreeDnsSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetFreeDnsSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetFreeDnsSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutFreeDnsSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutFreeDnsSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutFreeDnsSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutGlobalPair operation middleware
+func (siw *ServerInterfaceWrapper) PutGlobalPair(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutGlobalPair(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetProxySettings operation middleware
+func (siw *ServerInterfaceWrapper) GetProxySettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetProxySettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutProxySettings operation middleware
+func (siw *ServerInterfaceWrapper) PutProxySettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutProxySettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1490,8 +4414,35 @@ func (siw *ServerInterfaceWrapper) GetWebauthn(w http.ResponseWriter, r *http.Re
 // PutWebauthn operation middleware
 func (siw *ServerInterfaceWrapper) PutWebauthn(w http.ResponseWriter, r *http.Request) {
 
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PutWebauthnParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.PutWebauthn(w, r)
+		siw.Handler.PutWebauthn(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1818,8 +4769,32 @@ func (siw *ServerInterfaceWrapper) ReissueOneTimePassword(w http.ResponseWriter,
 		return
 	}
 
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ReissueOneTimePasswordParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.ReissueOneTimePassword(w, r, tenantId, userId)
+		siw.Handler.ReissueOneTimePassword(w, r, tenantId, userId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1893,6 +4868,136 @@ func (siw *ServerInterfaceWrapper) CreateUser(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateUser(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteXrayConfig operation middleware
+func (siw *ServerInterfaceWrapper) DeleteXrayConfig(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteXrayConfig(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateXrayConfig operation middleware
+func (siw *ServerInterfaceWrapper) UpdateXrayConfig(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateXrayConfig(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevealXrayConfig operation middleware
+func (siw *ServerInterfaceWrapper) RevealXrayConfig(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevealXrayConfigParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Ctrlz-Step-Up" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Ctrlz-Step-Up")]; found {
+		var XCtrlzStepUp StepUpToken
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Ctrlz-Step-Up", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Ctrlz-Step-Up", valueList[0], &XCtrlzStepUp, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Ctrlz-Step-Up", Err: err})
+			return
+		}
+
+		params.XCtrlzStepUp = &XCtrlzStepUp
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevealXrayConfig(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ParseXrayText operation middleware
+func (siw *ServerInterfaceWrapper) ParseXrayText(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ParseXrayText(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListXrayReleases operation middleware
+func (siw *ServerInterfaceWrapper) ListXrayReleases(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListXrayReleases(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2117,6 +5222,138 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/alerts/{id}/ack", wrapper.AckAlert)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/node-enrollments", wrapper.ListNodeEnrollments)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/node-enrollments", wrapper.CreateNodeEnrollment)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/node-enrollments/{id}:confirm", wrapper.ConfirmNodeEnrollment)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/node-enrollments/{id}:reject", wrapper.RejectNodeEnrollment)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/nodes", wrapper.ListNodes)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/nodes/addresses-given-up", wrapper.ListAddressesGivenUp)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/nodes/{id}", wrapper.RemoveNode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/nodes/{id}", wrapper.GetNode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/nodes/{id}", wrapper.PatchNode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}:approve", wrapper.ApproveNode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}:revoke", wrapper.RevokeNode)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/nodes/{id}/addresses", wrapper.PutNodeAddresses)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/nodes/{id}/resolver", wrapper.GetNodeResolver)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/nodes/{id}/resolver", wrapper.PutNodeResolver)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/nodes/{id}/bind-addresses", wrapper.PutNodeBindAddresses)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}/dns-requests", wrapper.CreateNodeDnsRequest)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/pairs", wrapper.ListPairs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/pairs", wrapper.CreatePair)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/pairs/{id}", wrapper.DeletePair)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/pairs/{id}", wrapper.UpdatePair)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/settings/global-pair", wrapper.PutGlobalPair)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/nodes/{id}/reports", wrapper.GetNodeReports)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/overview", wrapper.GetOverview)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/free-dns/counters", wrapper.ListFreeDnsCounters)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/settings/free-dns", wrapper.GetFreeDnsSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/settings/free-dns", wrapper.PutFreeDnsSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/settings/domain", wrapper.GetDomainSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/settings/domain", wrapper.PutDomainSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/settings/domain/impact", wrapper.GetDomainImpact)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/certificates", wrapper.ListCertificates)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/certificates", wrapper.UploadCertificate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/certificates/{id}:retire", wrapper.RetireCertificate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/locations", wrapper.ListLocations)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/nodes/{id}/xray-configs", wrapper.ListNodeXrayConfigs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}/xray-configs", wrapper.CreateXrayConfigs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}/xray-configs:copy", wrapper.CopyXrayConfigs)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}/xray:fetch", wrapper.FetchXray)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/xray-configs:parse", wrapper.ParseXrayText)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/xray-configs/{id}", wrapper.DeleteXrayConfig)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/xray-configs/{id}", wrapper.UpdateXrayConfig)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/xray-configs/{id}:reveal", wrapper.RevealXrayConfig)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/xray/releases", wrapper.ListXrayReleases)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/settings/proxy", wrapper.GetProxySettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/settings/proxy", wrapper.PutProxySettings)
+	})
 
 	return r
 }
@@ -2140,6 +5377,8 @@ type RateLimitedJSONResponse struct {
 }
 
 type SessionExpiredJSONResponse Error
+
+type StepUpMadeJSONResponse StepUp
 
 type UnavailableJSONResponse Error
 
@@ -2408,6 +5647,20 @@ func (response AdminTotpFresh200JSONResponse) VisitAdminTotpFreshResponse(w http
 	return err
 }
 
+type AdminTotpFresh201JSONResponse struct{ StepUpMadeJSONResponse }
+
+func (response AdminTotpFresh201JSONResponse) VisitAdminTotpFreshResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type AdminTotpFreshdefaultJSONResponse struct {
 	Body       Error
 	Headers    ProblemResponseHeaders
@@ -2415,6 +5668,173 @@ type AdminTotpFreshdefaultJSONResponse struct {
 }
 
 func (response AdminTotpFreshdefaultJSONResponse) VisitAdminTotpFreshResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCertificatesRequestObject struct {
+	Params ListCertificatesParams
+}
+
+type ListCertificatesResponseObject interface {
+	VisitListCertificatesResponse(w http.ResponseWriter) error
+}
+
+type ListCertificates200JSONResponse CertificatePage
+
+func (response ListCertificates200JSONResponse) VisitListCertificatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCertificatesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListCertificatesdefaultJSONResponse) VisitListCertificatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadCertificateRequestObject struct {
+	Params UploadCertificateParams
+	Body   *UploadCertificateJSONRequestBody
+}
+
+type UploadCertificateResponseObject interface {
+	VisitUploadCertificateResponse(w http.ResponseWriter) error
+}
+
+type UploadCertificate201JSONResponse CertificateCreated
+
+func (response UploadCertificate201JSONResponse) VisitUploadCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadCertificatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UploadCertificatedefaultJSONResponse) VisitUploadCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RetireCertificateRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type RetireCertificateResponseObject interface {
+	VisitRetireCertificateResponse(w http.ResponseWriter) error
+}
+
+type RetireCertificate204Response struct {
+}
+
+func (response RetireCertificate204Response) VisitRetireCertificateResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RetireCertificatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RetireCertificatedefaultJSONResponse) VisitRetireCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListFreeDnsCountersRequestObject struct {
+	Params ListFreeDnsCountersParams
+}
+
+type ListFreeDnsCountersResponseObject interface {
+	VisitListFreeDnsCountersResponse(w http.ResponseWriter) error
+}
+
+type ListFreeDnsCounters200JSONResponse FreeCounterPage
+
+func (response ListFreeDnsCounters200JSONResponse) VisitListFreeDnsCountersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListFreeDnsCountersdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListFreeDnsCountersdefaultJSONResponse) VisitListFreeDnsCountersResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -2538,6 +5958,48 @@ type RevokeInvitedefaultJSONResponse struct {
 }
 
 func (response RevokeInvitedefaultJSONResponse) VisitRevokeInviteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListLocationsRequestObject struct {
+}
+
+type ListLocationsResponseObject interface {
+	VisitListLocationsResponse(w http.ResponseWriter) error
+}
+
+type ListLocations200JSONResponse XrayLocationList
+
+func (response ListLocations200JSONResponse) VisitListLocationsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListLocationsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListLocationsdefaultJSONResponse) VisitListLocationsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -2747,6 +6209,1461 @@ func (response AdminTotpSetupdefaultJSONResponse) VisitAdminTotpSetupResponse(w 
 	return err
 }
 
+type ListNodeEnrollmentsRequestObject struct {
+	Params ListNodeEnrollmentsParams
+}
+
+type ListNodeEnrollmentsResponseObject interface {
+	VisitListNodeEnrollmentsResponse(w http.ResponseWriter) error
+}
+
+type ListNodeEnrollments200JSONResponse NodeEnrollmentPage
+
+func (response ListNodeEnrollments200JSONResponse) VisitListNodeEnrollmentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNodeEnrollmentsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListNodeEnrollmentsdefaultJSONResponse) VisitListNodeEnrollmentsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNodeEnrollmentRequestObject struct {
+	Body *CreateNodeEnrollmentJSONRequestBody
+}
+
+type CreateNodeEnrollmentResponseObject interface {
+	VisitCreateNodeEnrollmentResponse(w http.ResponseWriter) error
+}
+
+type CreateNodeEnrollment201JSONResponse NodeEnrollmentCreated
+
+func (response CreateNodeEnrollment201JSONResponse) VisitCreateNodeEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNodeEnrollmentdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CreateNodeEnrollmentdefaultJSONResponse) VisitCreateNodeEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmNodeEnrollmentRequestObject struct {
+	Id   Id `json:"id"`
+	Body *ConfirmNodeEnrollmentJSONRequestBody
+}
+
+type ConfirmNodeEnrollmentResponseObject interface {
+	VisitConfirmNodeEnrollmentResponse(w http.ResponseWriter) error
+}
+
+type ConfirmNodeEnrollment201JSONResponse NodeEnrollmentConfirmed
+
+func (response ConfirmNodeEnrollment201JSONResponse) VisitConfirmNodeEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmNodeEnrollmentdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ConfirmNodeEnrollmentdefaultJSONResponse) VisitConfirmNodeEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectNodeEnrollmentRequestObject struct {
+	Id   Id `json:"id"`
+	Body *RejectNodeEnrollmentJSONRequestBody
+}
+
+type RejectNodeEnrollmentResponseObject interface {
+	VisitRejectNodeEnrollmentResponse(w http.ResponseWriter) error
+}
+
+type RejectNodeEnrollment204Response struct {
+}
+
+func (response RejectNodeEnrollment204Response) VisitRejectNodeEnrollmentResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RejectNodeEnrollmentdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RejectNodeEnrollmentdefaultJSONResponse) VisitRejectNodeEnrollmentResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNodesRequestObject struct {
+	Params ListNodesParams
+}
+
+type ListNodesResponseObject interface {
+	VisitListNodesResponse(w http.ResponseWriter) error
+}
+
+type ListNodes200JSONResponse NodePage
+
+func (response ListNodes200JSONResponse) VisitListNodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNodesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListNodesdefaultJSONResponse) VisitListNodesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAddressesGivenUpRequestObject struct {
+}
+
+type ListAddressesGivenUpResponseObject interface {
+	VisitListAddressesGivenUpResponse(w http.ResponseWriter) error
+}
+
+type ListAddressesGivenUp200JSONResponse AddressesGivenUp
+
+func (response ListAddressesGivenUp200JSONResponse) VisitListAddressesGivenUpResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAddressesGivenUpdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListAddressesGivenUpdefaultJSONResponse) VisitListAddressesGivenUpResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveNodeRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type RemoveNodeResponseObject interface {
+	VisitRemoveNodeResponse(w http.ResponseWriter) error
+}
+
+type RemoveNode204Response struct {
+}
+
+func (response RemoveNode204Response) VisitRemoveNodeResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveNodedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RemoveNodedefaultJSONResponse) VisitRemoveNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNodeRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetNodeResponseObject interface {
+	VisitGetNodeResponse(w http.ResponseWriter) error
+}
+
+type GetNode200JSONResponse NodeView
+
+func (response GetNode200JSONResponse) VisitGetNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNodedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetNodedefaultJSONResponse) VisitGetNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchNodeRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PatchNodeJSONRequestBody
+}
+
+type PatchNodeResponseObject interface {
+	VisitPatchNodeResponse(w http.ResponseWriter) error
+}
+
+type PatchNode200JSONResponse NodeView
+
+func (response PatchNode200JSONResponse) VisitPatchNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchNodedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PatchNodedefaultJSONResponse) VisitPatchNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutNodeAddressesRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PutNodeAddressesJSONRequestBody
+}
+
+type PutNodeAddressesResponseObject interface {
+	VisitPutNodeAddressesResponse(w http.ResponseWriter) error
+}
+
+type PutNodeAddresses200JSONResponse NodeView
+
+func (response PutNodeAddresses200JSONResponse) VisitPutNodeAddressesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutNodeAddressesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutNodeAddressesdefaultJSONResponse) VisitPutNodeAddressesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutNodeBindAddressesRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PutNodeBindAddressesJSONRequestBody
+}
+
+type PutNodeBindAddressesResponseObject interface {
+	VisitPutNodeBindAddressesResponse(w http.ResponseWriter) error
+}
+
+type PutNodeBindAddresses200JSONResponse NodeView
+
+func (response PutNodeBindAddresses200JSONResponse) VisitPutNodeBindAddressesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutNodeBindAddressesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutNodeBindAddressesdefaultJSONResponse) VisitPutNodeBindAddressesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNodeDnsRequestRequestObject struct {
+	Id   Id `json:"id"`
+	Body *CreateNodeDnsRequestJSONRequestBody
+}
+
+type CreateNodeDnsRequestResponseObject interface {
+	VisitCreateNodeDnsRequestResponse(w http.ResponseWriter) error
+}
+
+type CreateNodeDnsRequest202JSONResponse NodeDnsRequestAccepted
+
+func (response CreateNodeDnsRequest202JSONResponse) VisitCreateNodeDnsRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateNodeDnsRequestdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CreateNodeDnsRequestdefaultJSONResponse) VisitCreateNodeDnsRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNodeReportsRequestObject struct {
+	Id     Id `json:"id"`
+	Params GetNodeReportsParams
+}
+
+type GetNodeReportsResponseObject interface {
+	VisitGetNodeReportsResponse(w http.ResponseWriter) error
+}
+
+type GetNodeReports200JSONResponse NodeReports
+
+func (response GetNodeReports200JSONResponse) VisitGetNodeReportsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNodeReportsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetNodeReportsdefaultJSONResponse) VisitGetNodeReportsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNodeResolverRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetNodeResolverResponseObject interface {
+	VisitGetNodeResolverResponse(w http.ResponseWriter) error
+}
+
+type GetNodeResolver200JSONResponse NodeResolver
+
+func (response GetNodeResolver200JSONResponse) VisitGetNodeResolverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNodeResolverdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetNodeResolverdefaultJSONResponse) VisitGetNodeResolverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutNodeResolverRequestObject struct {
+	Id   Id `json:"id"`
+	Body *PutNodeResolverJSONRequestBody
+}
+
+type PutNodeResolverResponseObject interface {
+	VisitPutNodeResolverResponse(w http.ResponseWriter) error
+}
+
+type PutNodeResolver200JSONResponse NodeResolver
+
+func (response PutNodeResolver200JSONResponse) VisitPutNodeResolverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutNodeResolverdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutNodeResolverdefaultJSONResponse) VisitPutNodeResolverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNodeXrayConfigsRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ListNodeXrayConfigsResponseObject interface {
+	VisitListNodeXrayConfigsResponse(w http.ResponseWriter) error
+}
+
+type ListNodeXrayConfigs200JSONResponse XrayConfigList
+
+func (response ListNodeXrayConfigs200JSONResponse) VisitListNodeXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListNodeXrayConfigsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListNodeXrayConfigsdefaultJSONResponse) VisitListNodeXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateXrayConfigsRequestObject struct {
+	Id   Id `json:"id"`
+	Body *CreateXrayConfigsJSONRequestBody
+}
+
+type CreateXrayConfigsResponseObject interface {
+	VisitCreateXrayConfigsResponse(w http.ResponseWriter) error
+}
+
+type CreateXrayConfigs201JSONResponse XrayConfigList
+
+func (response CreateXrayConfigs201JSONResponse) VisitCreateXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateXrayConfigsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CreateXrayConfigsdefaultJSONResponse) VisitCreateXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CopyXrayConfigsRequestObject struct {
+	Id   Id `json:"id"`
+	Body *CopyXrayConfigsJSONRequestBody
+}
+
+type CopyXrayConfigsResponseObject interface {
+	VisitCopyXrayConfigsResponse(w http.ResponseWriter) error
+}
+
+type CopyXrayConfigs201JSONResponse XrayConfigList
+
+func (response CopyXrayConfigs201JSONResponse) VisitCopyXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CopyXrayConfigsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CopyXrayConfigsdefaultJSONResponse) VisitCopyXrayConfigsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FetchXrayRequestObject struct {
+	Id   Id `json:"id"`
+	Body *FetchXrayJSONRequestBody
+}
+
+type FetchXrayResponseObject interface {
+	VisitFetchXrayResponse(w http.ResponseWriter) error
+}
+
+type FetchXray202JSONResponse XrayFetchAccepted
+
+func (response FetchXray202JSONResponse) VisitFetchXrayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FetchXraydefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response FetchXraydefaultJSONResponse) VisitFetchXrayResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveNodeRequestObject struct {
+	Id     Id `json:"id"`
+	Params ApproveNodeParams
+	Body   *ApproveNodeJSONRequestBody
+}
+
+type ApproveNodeResponseObject interface {
+	VisitApproveNodeResponse(w http.ResponseWriter) error
+}
+
+type ApproveNode200JSONResponse NodeView
+
+func (response ApproveNode200JSONResponse) VisitApproveNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ApproveNodedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ApproveNodedefaultJSONResponse) VisitApproveNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeNodeRequestObject struct {
+	Id     Id `json:"id"`
+	Params RevokeNodeParams
+	Body   *RevokeNodeJSONRequestBody
+}
+
+type RevokeNodeResponseObject interface {
+	VisitRevokeNodeResponse(w http.ResponseWriter) error
+}
+
+type RevokeNode200JSONResponse NodeView
+
+func (response RevokeNode200JSONResponse) VisitRevokeNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeNodedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RevokeNodedefaultJSONResponse) VisitRevokeNodeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOverviewRequestObject struct {
+}
+
+type GetOverviewResponseObject interface {
+	VisitGetOverviewResponse(w http.ResponseWriter) error
+}
+
+type GetOverview200JSONResponse Overview
+
+func (response GetOverview200JSONResponse) VisitGetOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOverviewdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetOverviewdefaultJSONResponse) VisitGetOverviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPairsRequestObject struct {
+	Params ListPairsParams
+}
+
+type ListPairsResponseObject interface {
+	VisitListPairsResponse(w http.ResponseWriter) error
+}
+
+type ListPairs200JSONResponse PairPage
+
+func (response ListPairs200JSONResponse) VisitListPairsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListPairsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListPairsdefaultJSONResponse) VisitListPairsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePairRequestObject struct {
+	Body *CreatePairJSONRequestBody
+}
+
+type CreatePairResponseObject interface {
+	VisitCreatePairResponse(w http.ResponseWriter) error
+}
+
+type CreatePair201JSONResponse PairView
+
+func (response CreatePair201JSONResponse) VisitCreatePairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreatePairdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CreatePairdefaultJSONResponse) VisitCreatePairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeletePairRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeletePairResponseObject interface {
+	VisitDeletePairResponse(w http.ResponseWriter) error
+}
+
+type DeletePair204Response struct {
+}
+
+func (response DeletePair204Response) VisitDeletePairResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeletePairdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DeletePairdefaultJSONResponse) VisitDeletePairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePairRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdatePairJSONRequestBody
+}
+
+type UpdatePairResponseObject interface {
+	VisitUpdatePairResponse(w http.ResponseWriter) error
+}
+
+type UpdatePair200JSONResponse PairView
+
+func (response UpdatePair200JSONResponse) VisitUpdatePairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdatePairdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UpdatePairdefaultJSONResponse) VisitUpdatePairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDomainSettingsRequestObject struct {
+}
+
+type GetDomainSettingsResponseObject interface {
+	VisitGetDomainSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetDomainSettings200JSONResponse DomainSettings
+
+func (response GetDomainSettings200JSONResponse) VisitGetDomainSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDomainSettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetDomainSettingsdefaultJSONResponse) VisitGetDomainSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutDomainSettingsRequestObject struct {
+	Params PutDomainSettingsParams
+	Body   *PutDomainSettingsJSONRequestBody
+}
+
+type PutDomainSettingsResponseObject interface {
+	VisitPutDomainSettingsResponse(w http.ResponseWriter) error
+}
+
+type PutDomainSettings200JSONResponse DomainSettings
+
+func (response PutDomainSettings200JSONResponse) VisitPutDomainSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutDomainSettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutDomainSettingsdefaultJSONResponse) VisitPutDomainSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDomainImpactRequestObject struct {
+}
+
+type GetDomainImpactResponseObject interface {
+	VisitGetDomainImpactResponse(w http.ResponseWriter) error
+}
+
+type GetDomainImpact200JSONResponse DomainImpact
+
+func (response GetDomainImpact200JSONResponse) VisitGetDomainImpactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetDomainImpactdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetDomainImpactdefaultJSONResponse) VisitGetDomainImpactResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetFreeDnsSettingsRequestObject struct {
+}
+
+type GetFreeDnsSettingsResponseObject interface {
+	VisitGetFreeDnsSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetFreeDnsSettings200JSONResponse FreeDnsSettings
+
+func (response GetFreeDnsSettings200JSONResponse) VisitGetFreeDnsSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetFreeDnsSettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetFreeDnsSettingsdefaultJSONResponse) VisitGetFreeDnsSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutFreeDnsSettingsRequestObject struct {
+	Body *PutFreeDnsSettingsJSONRequestBody
+}
+
+type PutFreeDnsSettingsResponseObject interface {
+	VisitPutFreeDnsSettingsResponse(w http.ResponseWriter) error
+}
+
+type PutFreeDnsSettings200JSONResponse FreeDnsSettings
+
+func (response PutFreeDnsSettings200JSONResponse) VisitPutFreeDnsSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutFreeDnsSettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutFreeDnsSettingsdefaultJSONResponse) VisitPutFreeDnsSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutGlobalPairRequestObject struct {
+	Body *PutGlobalPairJSONRequestBody
+}
+
+type PutGlobalPairResponseObject interface {
+	VisitPutGlobalPairResponse(w http.ResponseWriter) error
+}
+
+type PutGlobalPair200JSONResponse GlobalPairView
+
+func (response PutGlobalPair200JSONResponse) VisitPutGlobalPairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutGlobalPairdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutGlobalPairdefaultJSONResponse) VisitPutGlobalPairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProxySettingsRequestObject struct {
+}
+
+type GetProxySettingsResponseObject interface {
+	VisitGetProxySettingsResponse(w http.ResponseWriter) error
+}
+
+type GetProxySettings200JSONResponse ProxySettings
+
+func (response GetProxySettings200JSONResponse) VisitGetProxySettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetProxySettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetProxySettingsdefaultJSONResponse) VisitGetProxySettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutProxySettingsRequestObject struct {
+	Body *PutProxySettingsJSONRequestBody
+}
+
+type PutProxySettingsResponseObject interface {
+	VisitPutProxySettingsResponse(w http.ResponseWriter) error
+}
+
+type PutProxySettings200JSONResponse ProxySettings
+
+func (response PutProxySettings200JSONResponse) VisitPutProxySettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutProxySettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutProxySettingsdefaultJSONResponse) VisitPutProxySettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetRegistrationRequestObject struct {
 }
 
@@ -2918,7 +7835,8 @@ func (response GetWebauthndefaultJSONResponse) VisitGetWebauthnResponse(w http.R
 }
 
 type PutWebauthnRequestObject struct {
-	Body *PutWebauthnJSONRequestBody
+	Params PutWebauthnParams
+	Body   *PutWebauthnJSONRequestBody
 }
 
 type PutWebauthnResponseObject interface {
@@ -3483,6 +8401,7 @@ func (response PutSmsTemplatedefaultJSONResponse) VisitPutSmsTemplateResponse(w 
 type ReissueOneTimePasswordRequestObject struct {
 	TenantId openapi_types.UUID `json:"tenant_id"`
 	UserId   openapi_types.UUID `json:"user_id"`
+	Params   ReissueOneTimePasswordParams
 	Body     *ReissueOneTimePasswordJSONRequestBody
 }
 
@@ -3611,6 +8530,231 @@ func (response CreateUserdefaultJSONResponse) VisitCreateUserResponse(w http.Res
 	return err
 }
 
+type DeleteXrayConfigRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeleteXrayConfigResponseObject interface {
+	VisitDeleteXrayConfigResponse(w http.ResponseWriter) error
+}
+
+type DeleteXrayConfig200JSONResponse XrayConfigDeleted
+
+func (response DeleteXrayConfig200JSONResponse) VisitDeleteXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteXrayConfig204Response struct {
+}
+
+func (response DeleteXrayConfig204Response) VisitDeleteXrayConfigResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteXrayConfigdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DeleteXrayConfigdefaultJSONResponse) VisitDeleteXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateXrayConfigRequestObject struct {
+	Id   Id `json:"id"`
+	Body *UpdateXrayConfigJSONRequestBody
+}
+
+type UpdateXrayConfigResponseObject interface {
+	VisitUpdateXrayConfigResponse(w http.ResponseWriter) error
+}
+
+type UpdateXrayConfig200JSONResponse XrayConfigWritten
+
+func (response UpdateXrayConfig200JSONResponse) VisitUpdateXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateXrayConfigdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response UpdateXrayConfigdefaultJSONResponse) VisitUpdateXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevealXrayConfigRequestObject struct {
+	Id     Id `json:"id"`
+	Params RevealXrayConfigParams
+	Body   *RevealXrayConfigJSONRequestBody
+}
+
+type RevealXrayConfigResponseObject interface {
+	VisitRevealXrayConfigResponse(w http.ResponseWriter) error
+}
+
+type RevealXrayConfig200JSONResponse XrayConfigRevealed
+
+func (response RevealXrayConfig200JSONResponse) VisitRevealXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevealXrayConfigdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RevealXrayConfigdefaultJSONResponse) VisitRevealXrayConfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ParseXrayTextRequestObject struct {
+	Body *ParseXrayTextJSONRequestBody
+}
+
+type ParseXrayTextResponseObject interface {
+	VisitParseXrayTextResponse(w http.ResponseWriter) error
+}
+
+type ParseXrayText200JSONResponse XrayParseResult
+
+func (response ParseXrayText200JSONResponse) VisitParseXrayTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ParseXrayTextdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ParseXrayTextdefaultJSONResponse) VisitParseXrayTextResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListXrayReleasesRequestObject struct {
+}
+
+type ListXrayReleasesResponseObject interface {
+	VisitListXrayReleasesResponse(w http.ResponseWriter) error
+}
+
+type ListXrayReleases200JSONResponse XrayReleases
+
+func (response ListXrayReleases200JSONResponse) VisitListXrayReleasesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListXrayReleasesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListXrayReleasesdefaultJSONResponse) VisitListXrayReleasesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListAlerts Operator alerts, unresolved first
@@ -3628,18 +8772,33 @@ type StrictServerInterface interface {
 	// AdminLogout End this admin session
 	// (POST /auth/logout)
 	AdminLogout(ctx context.Context, request AdminLogoutRequestObject) (AdminLogoutResponseObject, error)
-	// AdminTotpFresh Prove the authenticator again, for the next five minutes
+	// AdminTotpFresh Prove the authenticator again, for the next two hours, or make a step-up token for one request
 	// (POST /auth/totp/fresh)
 	AdminTotpFresh(ctx context.Context, request AdminTotpFreshRequestObject) (AdminTotpFreshResponseObject, error)
+	// ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
+	// (GET /certificates)
+	ListCertificates(ctx context.Context, request ListCertificatesRequestObject) (ListCertificatesResponseObject, error)
+	// UploadCertificate Upload a certificate chain and its key (p4-nodes 4.3, 9.2)
+	// (POST /certificates)
+	UploadCertificate(ctx context.Context, request UploadCertificateRequestObject) (UploadCertificateResponseObject, error)
+	// RetireCertificate Retire an uploaded certificate (p4-nodes 4.3, 9.2)
+	// (POST /certificates/{id}:retire)
+	RetireCertificate(ctx context.Context, request RetireCertificateRequestObject) (RetireCertificateResponseObject, error)
+	// ListFreeDnsCounters The free DNS counters, hourly, by node, transport, outcome and rcode (p4-nodes 9.2, T-339)
+	// (GET /free-dns/counters)
+	ListFreeDnsCounters(ctx context.Context, request ListFreeDnsCountersRequestObject) (ListFreeDnsCountersResponseObject, error)
 	// ListInvites Invites, newest first
 	// (GET /invites)
 	ListInvites(ctx context.Context, request ListInvitesRequestObject) (ListInvitesResponseObject, error)
-	// CreateInvite Make an invite code, and optionally text it
+	// CreateInvite Make an invite link
 	// (POST /invites)
 	CreateInvite(ctx context.Context, request CreateInviteRequestObject) (CreateInviteResponseObject, error)
 	// RevokeInvite Revoke an unused invite
 	// (DELETE /invites/{id})
 	RevokeInvite(ctx context.Context, request RevokeInviteRequestObject) (RevokeInviteResponseObject, error)
+	// ListLocations Every location, by node, and whether the pairs share it (p4b-proxy 13.1, 14.1)
+	// (GET /locations)
+	ListLocations(ctx context.Context, request ListLocationsRequestObject) (ListLocationsResponseObject, error)
 	// GetAdminMe The shell's bootstrap
 	// (GET /me)
 	GetAdminMe(ctx context.Context, request GetAdminMeRequestObject) (GetAdminMeResponseObject, error)
@@ -3655,6 +8814,108 @@ type StrictServerInterface interface {
 	// AdminTotpSetup Make a TOTP secret, not yet enabled
 	// (POST /me/totp/setup)
 	AdminTotpSetup(ctx context.Context, request AdminTotpSetupRequestObject) (AdminTotpSetupResponseObject, error)
+	// ListNodeEnrollments Node enrolment records, newest first (p4-nodes 4.2 step 4)
+	// (GET /node-enrollments)
+	ListNodeEnrollments(ctx context.Context, request ListNodeEnrollmentsRequestObject) (ListNodeEnrollmentsResponseObject, error)
+	// CreateNodeEnrollment Make an enrolment token and its install command (p4-nodes 4.2 step 1)
+	// (POST /node-enrollments)
+	CreateNodeEnrollment(ctx context.Context, request CreateNodeEnrollmentRequestObject) (CreateNodeEnrollmentResponseObject, error)
+	// ConfirmNodeEnrollment Confirm the key fingerprint of a record and make its pending node (p4-nodes 4.2 step 4)
+	// (POST /node-enrollments/{id}:confirm)
+	ConfirmNodeEnrollment(ctx context.Context, request ConfirmNodeEnrollmentRequestObject) (ConfirmNodeEnrollmentResponseObject, error)
+	// RejectNodeEnrollment Withdraw a token or reject a pending record (p4-nodes 4.2 step 4)
+	// (POST /node-enrollments/{id}:reject)
+	RejectNodeEnrollment(ctx context.Context, request RejectNodeEnrollmentRequestObject) (RejectNodeEnrollmentResponseObject, error)
+	// ListNodes Nodes (p4-nodes 9.2)
+	// (GET /nodes)
+	ListNodes(ctx context.Context, request ListNodesRequestObject) (ListNodesResponseObject, error)
+	// ListAddressesGivenUp Addresses the panel gave up and that are not yet safe to give back (SC 8a.4)
+	// (GET /nodes/addresses-given-up)
+	ListAddressesGivenUp(ctx context.Context, request ListAddressesGivenUpRequestObject) (ListAddressesGivenUpResponseObject, error)
+	// RemoveNode Remove a node (p4-nodes 4.5, SC 8a.4)
+	// (DELETE /nodes/{id})
+	RemoveNode(ctx context.Context, request RemoveNodeRequestObject) (RemoveNodeResponseObject, error)
+	// GetNode One node (p4-nodes 9.2)
+	// (GET /nodes/{id})
+	GetNode(ctx context.Context, request GetNodeRequestObject) (GetNodeResponseObject, error)
+	// PatchNode Edit the name and the proxy block of a node (p4-nodes 9.2)
+	// (PATCH /nodes/{id})
+	PatchNode(ctx context.Context, request PatchNodeRequestObject) (PatchNodeResponseObject, error)
+	// PutNodeAddresses Change the advertised addresses of a node (p4-nodes 9.2, SC 8a.4)
+	// (PUT /nodes/{id}/addresses)
+	PutNodeAddresses(ctx context.Context, request PutNodeAddressesRequestObject) (PutNodeAddressesResponseObject, error)
+	// PutNodeBindAddresses Change the bind addresses of a node (p4b-proxy 9.1, 13.1)
+	// (PUT /nodes/{id}/bind-addresses)
+	PutNodeBindAddresses(ctx context.Context, request PutNodeBindAddressesRequestObject) (PutNodeBindAddressesResponseObject, error)
+	// CreateNodeDnsRequest Ask the hub to hold, release or fail back a node's DNS answer (SC 8a.4, Requests)
+	// (POST /nodes/{id}/dns-requests)
+	CreateNodeDnsRequest(ctx context.Context, request CreateNodeDnsRequestRequestObject) (CreateNodeDnsRequestResponseObject, error)
+	// GetNodeReports What a node reported that other people relied on (p4-nodes 4.5)
+	// (GET /nodes/{id}/reports)
+	GetNodeReports(ctx context.Context, request GetNodeReportsRequestObject) (GetNodeReportsResponseObject, error)
+	// GetNodeResolver The resolver document of a node, with the health its Heartbeat reported (p4b-proxy 8.1, 8.2, 13.1)
+	// (GET /nodes/{id}/resolver)
+	GetNodeResolver(ctx context.Context, request GetNodeResolverRequestObject) (GetNodeResolverResponseObject, error)
+	// PutNodeResolver Replace the resolver document of a node (p4b-proxy 8.1, 13.1)
+	// (PUT /nodes/{id}/resolver)
+	PutNodeResolver(ctx context.Context, request PutNodeResolverRequestObject) (PutNodeResolverResponseObject, error)
+	// ListNodeXrayConfigs The Xray configs of a node, with their state (p4b-proxy 13.1)
+	// (GET /nodes/{id}/xray-configs)
+	ListNodeXrayConfigs(ctx context.Context, request ListNodeXrayConfigsRequestObject) (ListNodeXrayConfigsResponseObject, error)
+	// CreateXrayConfigs Add configs to a node, all or none (p4b-proxy 7.3, 13.1)
+	// (POST /nodes/{id}/xray-configs)
+	CreateXrayConfigs(ctx context.Context, request CreateXrayConfigsRequestObject) (CreateXrayConfigsResponseObject, error)
+	// CopyXrayConfigs Copy configs to another node (p4b-proxy 7.3, 13.1)
+	// (POST /nodes/{id}/xray-configs:copy)
+	CopyXrayConfigs(ctx context.Context, request CopyXrayConfigsRequestObject) (CopyXrayConfigsResponseObject, error)
+	// FetchXray Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
+	// (POST /nodes/{id}/xray:fetch)
+	FetchXray(ctx context.Context, request FetchXrayRequestObject) (FetchXrayResponseObject, error)
+	// ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
+	// (POST /nodes/{id}:approve)
+	ApproveNode(ctx context.Context, request ApproveNodeRequestObject) (ApproveNodeResponseObject, error)
+	// RevokeNode Revoke an active node, which is terminal (p4-nodes 4.5)
+	// (POST /nodes/{id}:revoke)
+	RevokeNode(ctx context.Context, request RevokeNodeRequestObject) (RevokeNodeResponseObject, error)
+	// GetOverview The system and the nodes at a glance (p4-nodes 9.2, T-339)
+	// (GET /overview)
+	GetOverview(ctx context.Context, request GetOverviewRequestObject) (GetOverviewResponseObject, error)
+	// ListPairs Node pairs (p4-nodes 9.2)
+	// (GET /pairs)
+	ListPairs(ctx context.Context, request ListPairsRequestObject) (ListPairsResponseObject, error)
+	// CreatePair Make a pair (p4-nodes 9.2)
+	// (POST /pairs)
+	CreatePair(ctx context.Context, request CreatePairRequestObject) (CreatePairResponseObject, error)
+	// DeletePair Dissolve a pair no Endpoint uses (p4-nodes 9.2, SC 8a.9 Replacement order)
+	// (DELETE /pairs/{id})
+	DeletePair(ctx context.Context, request DeletePairRequestObject) (DeletePairResponseObject, error)
+	// UpdatePair Change the members of a pair (p4-nodes 9.2)
+	// (PUT /pairs/{id})
+	UpdatePair(ctx context.Context, request UpdatePairRequestObject) (UpdatePairResponseObject, error)
+	// GetDomainSettings The domain settings (p4-nodes 9.2, 10.4)
+	// (GET /settings/domain)
+	GetDomainSettings(ctx context.Context, request GetDomainSettingsRequestObject) (GetDomainSettingsResponseObject, error)
+	// PutDomainSettings Change the zone and the hosts (p4-nodes 9.2, 10.4)
+	// (PUT /settings/domain)
+	PutDomainSettings(ctx context.Context, request PutDomainSettingsRequestObject) (PutDomainSettingsResponseObject, error)
+	// GetDomainImpact What a change of zone touches (p4-nodes 9.2)
+	// (GET /settings/domain/impact)
+	GetDomainImpact(ctx context.Context, request GetDomainImpactRequestObject) (GetDomainImpactResponseObject, error)
+	// GetFreeDnsSettings The free DNS switch and rate (p4-nodes 9.2, T-556)
+	// (GET /settings/free-dns)
+	GetFreeDnsSettings(ctx context.Context, request GetFreeDnsSettingsRequestObject) (GetFreeDnsSettingsResponseObject, error)
+	// PutFreeDnsSettings Switch free DNS on or off and set its rate (p4-nodes 9.2, T-556)
+	// (PUT /settings/free-dns)
+	PutFreeDnsSettings(ctx context.Context, request PutFreeDnsSettingsRequestObject) (PutFreeDnsSettingsResponseObject, error)
+	// PutGlobalPair Switch the global pair (p4-nodes 9.2)
+	// (PUT /settings/global-pair)
+	PutGlobalPair(ctx context.Context, request PutGlobalPairRequestObject) (PutGlobalPairResponseObject, error)
+	// GetProxySettings The grant width and the probe addresses (p4b-proxy 3.2 item 6, 13.1)
+	// (GET /settings/proxy)
+	GetProxySettings(ctx context.Context, request GetProxySettingsRequestObject) (GetProxySettingsResponseObject, error)
+	// PutProxySettings Change the grant width and the probe addresses (p4b-proxy 13.1)
+	// (PUT /settings/proxy)
+	PutProxySettings(ctx context.Context, request PutProxySettingsRequestObject) (PutProxySettingsResponseObject, error)
 	// GetRegistration The registration mode
 	// (GET /settings/registration)
 	GetRegistration(ctx context.Context, request GetRegistrationRequestObject) (GetRegistrationResponseObject, error)
@@ -3715,6 +8976,21 @@ type StrictServerInterface interface {
 	// CreateUser Make a user with a one-time password
 	// (POST /users)
 	CreateUser(ctx context.Context, request CreateUserRequestObject) (CreateUserResponseObject, error)
+	// DeleteXrayConfig Delete a config (p4b-proxy 13.1)
+	// (DELETE /xray-configs/{id})
+	DeleteXrayConfig(ctx context.Context, request DeleteXrayConfigRequestObject) (DeleteXrayConfigResponseObject, error)
+	// UpdateXrayConfig Change a config (p4b-proxy 13.1)
+	// (PUT /xray-configs/{id})
+	UpdateXrayConfig(ctx context.Context, request UpdateXrayConfigRequestObject) (UpdateXrayConfigResponseObject, error)
+	// RevealXrayConfig The config with its fragment, the one door out for an exit's credentials (p4b-proxy 13.1)
+	// (POST /xray-configs/{id}:reveal)
+	RevealXrayConfig(ctx context.Context, request RevealXrayConfigRequestObject) (RevealXrayConfigResponseObject, error)
+	// ParseXrayText Turn a paste into candidate configs, writing nothing (p4b-proxy 7.3, 13.1)
+	// (POST /xray-configs:parse)
+	ParseXrayText(ctx context.Context, request ParseXrayTextRequestObject) (ParseXrayTextResponseObject, error)
+	// ListXrayReleases The Xray releases this build knows, and each node's part in them (p4b-proxy 7.7, 13.1)
+	// (GET /xray/releases)
+	ListXrayReleases(ctx context.Context, request ListXrayReleasesRequestObject) (ListXrayReleasesResponseObject, error)
 }
 
 type StrictHandlerFunc func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error)
@@ -3920,6 +9196,117 @@ func (sh *strictHandler) AdminTotpFresh(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// ListCertificates operation middleware
+func (sh *strictHandler) ListCertificates(w http.ResponseWriter, r *http.Request, params ListCertificatesParams) {
+	var request ListCertificatesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCertificates(ctx, request.(ListCertificatesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCertificates")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCertificatesResponseObject); ok {
+		if err := validResponse.VisitListCertificatesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UploadCertificate operation middleware
+func (sh *strictHandler) UploadCertificate(w http.ResponseWriter, r *http.Request, params UploadCertificateParams) {
+	var request UploadCertificateRequestObject
+
+	request.Params = params
+
+	var body UploadCertificateJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UploadCertificate(ctx, request.(UploadCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UploadCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UploadCertificateResponseObject); ok {
+		if err := validResponse.VisitUploadCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RetireCertificate operation middleware
+func (sh *strictHandler) RetireCertificate(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RetireCertificateRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RetireCertificate(ctx, request.(RetireCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RetireCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RetireCertificateResponseObject); ok {
+		if err := validResponse.VisitRetireCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListFreeDnsCounters operation middleware
+func (sh *strictHandler) ListFreeDnsCounters(w http.ResponseWriter, r *http.Request, params ListFreeDnsCountersParams) {
+	var request ListFreeDnsCountersRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListFreeDnsCounters(ctx, request.(ListFreeDnsCountersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListFreeDnsCounters")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListFreeDnsCountersResponseObject); ok {
+		if err := validResponse.VisitListFreeDnsCountersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListInvites operation middleware
 func (sh *strictHandler) ListInvites(w http.ResponseWriter, r *http.Request, params ListInvitesParams) {
 	var request ListInvitesRequestObject
@@ -3996,6 +9383,30 @@ func (sh *strictHandler) RevokeInvite(w http.ResponseWriter, r *http.Request, id
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeInviteResponseObject); ok {
 		if err := validResponse.VisitRevokeInviteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListLocations operation middleware
+func (sh *strictHandler) ListLocations(w http.ResponseWriter, r *http.Request) {
+	var request ListLocationsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListLocations(ctx, request.(ListLocationsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListLocations")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListLocationsResponseObject); ok {
+		if err := validResponse.VisitListLocationsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -4147,6 +9558,1013 @@ func (sh *strictHandler) AdminTotpSetup(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// ListNodeEnrollments operation middleware
+func (sh *strictHandler) ListNodeEnrollments(w http.ResponseWriter, r *http.Request, params ListNodeEnrollmentsParams) {
+	var request ListNodeEnrollmentsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNodeEnrollments(ctx, request.(ListNodeEnrollmentsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNodeEnrollments")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNodeEnrollmentsResponseObject); ok {
+		if err := validResponse.VisitListNodeEnrollmentsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateNodeEnrollment operation middleware
+func (sh *strictHandler) CreateNodeEnrollment(w http.ResponseWriter, r *http.Request) {
+	var request CreateNodeEnrollmentRequestObject
+
+	var body CreateNodeEnrollmentJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateNodeEnrollment(ctx, request.(CreateNodeEnrollmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateNodeEnrollment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateNodeEnrollmentResponseObject); ok {
+		if err := validResponse.VisitCreateNodeEnrollmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConfirmNodeEnrollment operation middleware
+func (sh *strictHandler) ConfirmNodeEnrollment(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ConfirmNodeEnrollmentRequestObject
+
+	request.Id = id
+
+	var body ConfirmNodeEnrollmentJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ConfirmNodeEnrollment(ctx, request.(ConfirmNodeEnrollmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmNodeEnrollment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfirmNodeEnrollmentResponseObject); ok {
+		if err := validResponse.VisitConfirmNodeEnrollmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RejectNodeEnrollment operation middleware
+func (sh *strictHandler) RejectNodeEnrollment(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RejectNodeEnrollmentRequestObject
+
+	request.Id = id
+
+	var body RejectNodeEnrollmentJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RejectNodeEnrollment(ctx, request.(RejectNodeEnrollmentRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RejectNodeEnrollment")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RejectNodeEnrollmentResponseObject); ok {
+		if err := validResponse.VisitRejectNodeEnrollmentResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNodes operation middleware
+func (sh *strictHandler) ListNodes(w http.ResponseWriter, r *http.Request, params ListNodesParams) {
+	var request ListNodesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNodes(ctx, request.(ListNodesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNodes")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNodesResponseObject); ok {
+		if err := validResponse.VisitListNodesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAddressesGivenUp operation middleware
+func (sh *strictHandler) ListAddressesGivenUp(w http.ResponseWriter, r *http.Request) {
+	var request ListAddressesGivenUpRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAddressesGivenUp(ctx, request.(ListAddressesGivenUpRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAddressesGivenUp")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAddressesGivenUpResponseObject); ok {
+		if err := validResponse.VisitListAddressesGivenUpResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveNode operation middleware
+func (sh *strictHandler) RemoveNode(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RemoveNodeRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveNode(ctx, request.(RemoveNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveNode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveNodeResponseObject); ok {
+		if err := validResponse.VisitRemoveNodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNode operation middleware
+func (sh *strictHandler) GetNode(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetNodeRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNode(ctx, request.(GetNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNodeResponseObject); ok {
+		if err := validResponse.VisitGetNodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PatchNode operation middleware
+func (sh *strictHandler) PatchNode(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PatchNodeRequestObject
+
+	request.Id = id
+
+	var body PatchNodeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PatchNode(ctx, request.(PatchNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PatchNode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PatchNodeResponseObject); ok {
+		if err := validResponse.VisitPatchNodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutNodeAddresses operation middleware
+func (sh *strictHandler) PutNodeAddresses(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PutNodeAddressesRequestObject
+
+	request.Id = id
+
+	var body PutNodeAddressesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutNodeAddresses(ctx, request.(PutNodeAddressesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutNodeAddresses")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutNodeAddressesResponseObject); ok {
+		if err := validResponse.VisitPutNodeAddressesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutNodeBindAddresses operation middleware
+func (sh *strictHandler) PutNodeBindAddresses(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PutNodeBindAddressesRequestObject
+
+	request.Id = id
+
+	var body PutNodeBindAddressesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutNodeBindAddresses(ctx, request.(PutNodeBindAddressesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutNodeBindAddresses")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutNodeBindAddressesResponseObject); ok {
+		if err := validResponse.VisitPutNodeBindAddressesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateNodeDnsRequest operation middleware
+func (sh *strictHandler) CreateNodeDnsRequest(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CreateNodeDnsRequestRequestObject
+
+	request.Id = id
+
+	var body CreateNodeDnsRequestJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateNodeDnsRequest(ctx, request.(CreateNodeDnsRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateNodeDnsRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateNodeDnsRequestResponseObject); ok {
+		if err := validResponse.VisitCreateNodeDnsRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNodeReports operation middleware
+func (sh *strictHandler) GetNodeReports(w http.ResponseWriter, r *http.Request, id Id, params GetNodeReportsParams) {
+	var request GetNodeReportsRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNodeReports(ctx, request.(GetNodeReportsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNodeReports")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNodeReportsResponseObject); ok {
+		if err := validResponse.VisitGetNodeReportsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetNodeResolver operation middleware
+func (sh *strictHandler) GetNodeResolver(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetNodeResolverRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNodeResolver(ctx, request.(GetNodeResolverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNodeResolver")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNodeResolverResponseObject); ok {
+		if err := validResponse.VisitGetNodeResolverResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutNodeResolver operation middleware
+func (sh *strictHandler) PutNodeResolver(w http.ResponseWriter, r *http.Request, id Id) {
+	var request PutNodeResolverRequestObject
+
+	request.Id = id
+
+	var body PutNodeResolverJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutNodeResolver(ctx, request.(PutNodeResolverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutNodeResolver")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutNodeResolverResponseObject); ok {
+		if err := validResponse.VisitPutNodeResolverResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListNodeXrayConfigs operation middleware
+func (sh *strictHandler) ListNodeXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ListNodeXrayConfigsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListNodeXrayConfigs(ctx, request.(ListNodeXrayConfigsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListNodeXrayConfigs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListNodeXrayConfigsResponseObject); ok {
+		if err := validResponse.VisitListNodeXrayConfigsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateXrayConfigs operation middleware
+func (sh *strictHandler) CreateXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CreateXrayConfigsRequestObject
+
+	request.Id = id
+
+	var body CreateXrayConfigsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateXrayConfigs(ctx, request.(CreateXrayConfigsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateXrayConfigs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateXrayConfigsResponseObject); ok {
+		if err := validResponse.VisitCreateXrayConfigsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CopyXrayConfigs operation middleware
+func (sh *strictHandler) CopyXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
+	var request CopyXrayConfigsRequestObject
+
+	request.Id = id
+
+	var body CopyXrayConfigsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CopyXrayConfigs(ctx, request.(CopyXrayConfigsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CopyXrayConfigs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CopyXrayConfigsResponseObject); ok {
+		if err := validResponse.VisitCopyXrayConfigsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FetchXray operation middleware
+func (sh *strictHandler) FetchXray(w http.ResponseWriter, r *http.Request, id Id) {
+	var request FetchXrayRequestObject
+
+	request.Id = id
+
+	var body FetchXrayJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.FetchXray(ctx, request.(FetchXrayRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FetchXray")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FetchXrayResponseObject); ok {
+		if err := validResponse.VisitFetchXrayResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ApproveNode operation middleware
+func (sh *strictHandler) ApproveNode(w http.ResponseWriter, r *http.Request, id Id, params ApproveNodeParams) {
+	var request ApproveNodeRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body ApproveNodeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ApproveNode(ctx, request.(ApproveNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ApproveNode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ApproveNodeResponseObject); ok {
+		if err := validResponse.VisitApproveNodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeNode operation middleware
+func (sh *strictHandler) RevokeNode(w http.ResponseWriter, r *http.Request, id Id, params RevokeNodeParams) {
+	var request RevokeNodeRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body RevokeNodeJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeNode(ctx, request.(RevokeNodeRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeNode")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeNodeResponseObject); ok {
+		if err := validResponse.VisitRevokeNodeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOverview operation middleware
+func (sh *strictHandler) GetOverview(w http.ResponseWriter, r *http.Request) {
+	var request GetOverviewRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOverview(ctx, request.(GetOverviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOverview")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOverviewResponseObject); ok {
+		if err := validResponse.VisitGetOverviewResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListPairs operation middleware
+func (sh *strictHandler) ListPairs(w http.ResponseWriter, r *http.Request, params ListPairsParams) {
+	var request ListPairsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListPairs(ctx, request.(ListPairsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListPairs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListPairsResponseObject); ok {
+		if err := validResponse.VisitListPairsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreatePair operation middleware
+func (sh *strictHandler) CreatePair(w http.ResponseWriter, r *http.Request) {
+	var request CreatePairRequestObject
+
+	var body CreatePairJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreatePair(ctx, request.(CreatePairRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreatePair")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreatePairResponseObject); ok {
+		if err := validResponse.VisitCreatePairResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeletePair operation middleware
+func (sh *strictHandler) DeletePair(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeletePairRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeletePair(ctx, request.(DeletePairRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeletePair")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeletePairResponseObject); ok {
+		if err := validResponse.VisitDeletePairResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdatePair operation middleware
+func (sh *strictHandler) UpdatePair(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdatePairRequestObject
+
+	request.Id = id
+
+	var body UpdatePairJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdatePair(ctx, request.(UpdatePairRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdatePair")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdatePairResponseObject); ok {
+		if err := validResponse.VisitUpdatePairResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetDomainSettings operation middleware
+func (sh *strictHandler) GetDomainSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetDomainSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetDomainSettings(ctx, request.(GetDomainSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDomainSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDomainSettingsResponseObject); ok {
+		if err := validResponse.VisitGetDomainSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutDomainSettings operation middleware
+func (sh *strictHandler) PutDomainSettings(w http.ResponseWriter, r *http.Request, params PutDomainSettingsParams) {
+	var request PutDomainSettingsRequestObject
+
+	request.Params = params
+
+	var body PutDomainSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutDomainSettings(ctx, request.(PutDomainSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutDomainSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutDomainSettingsResponseObject); ok {
+		if err := validResponse.VisitPutDomainSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetDomainImpact operation middleware
+func (sh *strictHandler) GetDomainImpact(w http.ResponseWriter, r *http.Request) {
+	var request GetDomainImpactRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetDomainImpact(ctx, request.(GetDomainImpactRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetDomainImpact")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetDomainImpactResponseObject); ok {
+		if err := validResponse.VisitGetDomainImpactResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetFreeDnsSettings operation middleware
+func (sh *strictHandler) GetFreeDnsSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetFreeDnsSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetFreeDnsSettings(ctx, request.(GetFreeDnsSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetFreeDnsSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetFreeDnsSettingsResponseObject); ok {
+		if err := validResponse.VisitGetFreeDnsSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutFreeDnsSettings operation middleware
+func (sh *strictHandler) PutFreeDnsSettings(w http.ResponseWriter, r *http.Request) {
+	var request PutFreeDnsSettingsRequestObject
+
+	var body PutFreeDnsSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutFreeDnsSettings(ctx, request.(PutFreeDnsSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutFreeDnsSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutFreeDnsSettingsResponseObject); ok {
+		if err := validResponse.VisitPutFreeDnsSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutGlobalPair operation middleware
+func (sh *strictHandler) PutGlobalPair(w http.ResponseWriter, r *http.Request) {
+	var request PutGlobalPairRequestObject
+
+	var body PutGlobalPairJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutGlobalPair(ctx, request.(PutGlobalPairRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutGlobalPair")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutGlobalPairResponseObject); ok {
+		if err := validResponse.VisitPutGlobalPairResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetProxySettings operation middleware
+func (sh *strictHandler) GetProxySettings(w http.ResponseWriter, r *http.Request) {
+	var request GetProxySettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetProxySettings(ctx, request.(GetProxySettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetProxySettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetProxySettingsResponseObject); ok {
+		if err := validResponse.VisitGetProxySettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutProxySettings operation middleware
+func (sh *strictHandler) PutProxySettings(w http.ResponseWriter, r *http.Request) {
+	var request PutProxySettingsRequestObject
+
+	var body PutProxySettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutProxySettings(ctx, request.(PutProxySettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutProxySettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutProxySettingsResponseObject); ok {
+		if err := validResponse.VisitPutProxySettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetRegistration operation middleware
 func (sh *strictHandler) GetRegistration(w http.ResponseWriter, r *http.Request) {
 	var request GetRegistrationRequestObject
@@ -4253,8 +10671,10 @@ func (sh *strictHandler) GetWebauthn(w http.ResponseWriter, r *http.Request) {
 }
 
 // PutWebauthn operation middleware
-func (sh *strictHandler) PutWebauthn(w http.ResponseWriter, r *http.Request) {
+func (sh *strictHandler) PutWebauthn(w http.ResponseWriter, r *http.Request, params PutWebauthnParams) {
 	var request PutWebauthnRequestObject
+
+	request.Params = params
 
 	var body PutWebauthnJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -4631,11 +11051,12 @@ func (sh *strictHandler) PutSmsTemplate(w http.ResponseWriter, r *http.Request, 
 }
 
 // ReissueOneTimePassword operation middleware
-func (sh *strictHandler) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID) {
+func (sh *strictHandler) ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams) {
 	var request ReissueOneTimePasswordRequestObject
 
 	request.TenantId = tenantId
 	request.UserId = userId
+	request.Params = params
 
 	var body ReissueOneTimePasswordJSONRequestBody
 	if err := runtime.BindJSONBody(r, &body); err != nil {
@@ -4717,6 +11138,157 @@ func (sh *strictHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateUserResponseObject); ok {
 		if err := validResponse.VisitCreateUserResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteXrayConfig operation middleware
+func (sh *strictHandler) DeleteXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeleteXrayConfigRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteXrayConfig(ctx, request.(DeleteXrayConfigRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteXrayConfig")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteXrayConfigResponseObject); ok {
+		if err := validResponse.VisitDeleteXrayConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateXrayConfig operation middleware
+func (sh *strictHandler) UpdateXrayConfig(w http.ResponseWriter, r *http.Request, id Id) {
+	var request UpdateXrayConfigRequestObject
+
+	request.Id = id
+
+	var body UpdateXrayConfigJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateXrayConfig(ctx, request.(UpdateXrayConfigRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateXrayConfig")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateXrayConfigResponseObject); ok {
+		if err := validResponse.VisitUpdateXrayConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevealXrayConfig operation middleware
+func (sh *strictHandler) RevealXrayConfig(w http.ResponseWriter, r *http.Request, id Id, params RevealXrayConfigParams) {
+	var request RevealXrayConfigRequestObject
+
+	request.Id = id
+	request.Params = params
+
+	var body RevealXrayConfigJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevealXrayConfig(ctx, request.(RevealXrayConfigRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevealXrayConfig")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevealXrayConfigResponseObject); ok {
+		if err := validResponse.VisitRevealXrayConfigResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ParseXrayText operation middleware
+func (sh *strictHandler) ParseXrayText(w http.ResponseWriter, r *http.Request) {
+	var request ParseXrayTextRequestObject
+
+	var body ParseXrayTextJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ParseXrayText(ctx, request.(ParseXrayTextRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ParseXrayText")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ParseXrayTextResponseObject); ok {
+		if err := validResponse.VisitParseXrayTextResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListXrayReleases operation middleware
+func (sh *strictHandler) ListXrayReleases(w http.ResponseWriter, r *http.Request) {
+	var request ListXrayReleasesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListXrayReleases(ctx, request.(ListXrayReleasesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListXrayReleases")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListXrayReleasesResponseObject); ok {
+		if err := validResponse.VisitListXrayReleasesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

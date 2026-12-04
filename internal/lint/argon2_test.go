@@ -4,7 +4,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -43,16 +45,10 @@ const (
 // does not allow. path is repository relative with forward slashes.
 func argon2Problems(path string, f *ast.File) []string {
 	var out []string
-	local := ""
-	for _, imp := range f.Imports {
-		p, _ := strconv.Unquote(imp.Path.Value)
-		if p != argon2Import {
-			continue
-		}
-		local = "argon2"
-		if imp.Name != nil {
-			local = imp.Name.Name
-		}
+	// Every name the file gives the package is judged (localNames, round 18, primitives-r18-10): a
+	// second import of the path under another name hid its selectors from the lint when it kept one.
+	names := localNames(f, argon2Import)
+	for _, local := range names {
 		if !strings.HasPrefix(path, passwordDir) {
 			out = append(out, path+" imports "+argon2Import+"; only internal/auth/password may, behind its gate")
 		}
@@ -60,9 +56,18 @@ func argon2Problems(path string, f *ast.File) []string {
 			out = append(out, path+" imports the argon2 package as "+local+", which hides its calls from this lint")
 		}
 	}
-	if local == "" || local == "." || local == "_" {
-		return out
+	if len(names) > 1 {
+		out = append(out, path+" imports "+argon2Import+" more than once; one name per package (importShapeProblems)")
 	}
+	for _, local := range usableNames(names) {
+		out = append(out, argon2Uses(path, f, local)...)
+	}
+	return out
+}
+
+// argon2Uses judges the selectors written through one local name of the argon2 package.
+func argon2Uses(path string, f *ast.File, local string) []string {
+	var out []string
 	for _, d := range f.Decls {
 		fd, isFn := d.(*ast.FuncDecl)
 		inDerive := isFn && path == argon2GateFn && fd.Name.Name == "derive" && recvIs(fd, "Gate")
@@ -119,6 +124,16 @@ func TestArgon2OnlyInTheGate(t *testing.T) {
 	if !seen {
 		t.Error("no file imports the argon2 package: the lint looks at the wrong files, or the import path changed")
 	}
+	// shared/ is read too (round 16, primitives-r16-6 and -15): parseRepo leaves it out, but Panel
+	// imports it, and a hashing helper there runs Argon2 inside the importing process outside the
+	// gate. Its paths start with "shared/", never with internal/auth/password/, so any use fails.
+	sharedFiles := parseSharedTreeMode(t, 0)
+	if len(sharedFiles) < 10 {
+		t.Fatalf("read %d files of shared/; the layout changed", len(sharedFiles))
+	}
+	for _, p := range argon2SharedProblems(sharedFiles) {
+		t.Error(p)
+	}
 	// derive must exist and call IDKey, or the rule has no place to stand.
 	for _, f := range files {
 		if f.path != argon2GateFn {
@@ -170,9 +185,15 @@ func TestArgon2LintCanFail(t *testing.T) {
 		"the version outside password.go":   {argon2GateFn, head + "func f() int { return argon2.Version }\n", true},
 		"another package imports it":        {"internal/store/x.go", head + "var _ = 1\n", true},
 		"a test file in the package":        {passwordDir + "x_test.go", head + "func TestX() { argon2.IDKey(nil, nil, 1, 8, 1, 32) }\n", true},
+		"two aliases of the package":        {argon2GateFn, "package p\nimport a \"golang.org/x/crypto/argon2\"\nimport b \"golang.org/x/crypto/argon2\"\ntype Gate struct{}\nfunc (g *Gate) other() { a.IDKey(nil, nil, 1, 8, 1, 32) }\n", true},
+		"a blank import beside the name":    {argon2GateFn, head + "import _ \"golang.org/x/crypto/argon2\"\ntype Gate struct{}\nfunc (g *Gate) other() { argon2.IDKey(nil, nil, 1, 8, 1, 32) }\n", true},
 		"a dot import":                      {argon2GateFn, "package p\nimport . \"golang.org/x/crypto/argon2\"\nvar _ = 1\n", true},
 		"an alias":                          {argon2GateFn, "package p\nimport a2 \"golang.org/x/crypto/argon2\"\ntype Gate struct{}\nfunc (g *Gate) other() { a2.IDKey(nil, nil, 1, 8, 1, 32) }\n", true},
 		"a local that shadows the package":  {argon2GateFn, head + "func f() { argon2 := struct{ IDKey func() }{}; argon2.IDKey() }\n", false},
+		// Round 16: shared/ is a module Panel imports and the Node repository copies.
+		"a helper in shared/":      {"shared/identity/hash.go", head + "func Enrol(b []byte) []byte { return argon2.IDKey(b, b, 1, 8, 1, 32) }\n", true},
+		"an import in shared/":     {"shared/names/x.go", head + "var _ = 1\n", true},
+		"a method value in shared": {"shared/names/y.go", head + "var key = argon2.IDKey\n", true},
 	} {
 		got := argon2Problems(c.path, parseOne(t, c.src))
 		if (len(got) > 0) != c.bad {
@@ -328,5 +349,201 @@ func TestComposeGivesEveryHashingServiceItsShare(t *testing.T) {
 	}
 	if len(composeShareProblems(strings.ReplaceAll(compose, "CTRLZ_ARGON2_BUDGET_MIB", "CTRLZ_ARGON2_BUDGET_X"), profiles)) == 0 {
 		t.Error("a service with no budget passes the compose check")
+	}
+}
+
+// argon2Entry is the row of a main package that links the password package: the test that proves
+// the binary allocates no Argon2 memory before first use, and how it does.
+type argon2Entry struct{ test, how string }
+
+// argon2EntryPoints are the main packages of the module that can reach internal/auth/password, each
+// with the test that covers its start-up. The set to cover is derived, not listed (round 16,
+// primitives-r16-6, -15 and -23): every main package of the module, in cmd/, tools/ or anywhere else,
+// whose transitive imports within the module include the password package must have a row, and a
+// row must name a Test function that exists. A main package that links no hasher needs no row, and
+// that is read from the import graph, so a tool that starts importing one is refused until it has
+// a row. A row that no longer names a main package that reaches the hasher, or whose test is gone,
+// is stale.
+func argon2EntryPoints() map[string]argon2Entry {
+	return map[string]argon2Entry{
+		"cmd/ctrlz": {"TestNoEntryPointAllocatesArgon2", "one binary: the role is an argument, so app.Roles() are its entry points, and ctrlz-admin is the console tool of the admin role; both are rows of that test"},
+	}
+}
+
+// argon2EntryProblems judges the files (the module's own, tests included) against the rows.
+func argon2EntryProblems(files []file, listed map[string]argon2Entry) []string {
+	imports := map[string]map[string]bool{} // package dir -> module-internal dirs it imports
+	mains := map[string]bool{}
+	tests := map[string]bool{}
+	for _, f := range files {
+		dir := path.Dir(f.path)
+		if f.test {
+			for _, d := range f.ast.Decls {
+				if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv == nil && strings.HasPrefix(fd.Name.Name, "Test") {
+					tests[fd.Name.Name] = true
+				}
+			}
+			continue
+		}
+		if f.ast.Name.Name == "main" {
+			mains[dir] = true
+		}
+		if imports[dir] == nil {
+			imports[dir] = map[string]bool{}
+		}
+		for _, imp := range f.ast.Imports {
+			p, err := strconv.Unquote(imp.Path.Value)
+			if err == nil && strings.HasPrefix(p, module+"/") {
+				imports[dir][strings.TrimPrefix(p, module+"/")] = true
+			}
+		}
+	}
+	reaches := func(from string) bool {
+		seen := map[string]bool{}
+		stack := []string{from}
+		for len(stack) > 0 {
+			d := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if seen[d] {
+				continue
+			}
+			seen[d] = true
+			if d+"/" == passwordDir {
+				return true
+			}
+			for next := range imports[d] {
+				stack = append(stack, next)
+			}
+		}
+		return false
+	}
+	var out []string
+	for dir := range mains {
+		if !reaches(dir) {
+			continue
+		}
+		if _, ok := listed[dir]; !ok {
+			out = append(out, dir+" is a main package that links internal/auth/password and no row of argon2EntryPoints covers: add it with the test that proves it allocates no Argon2 memory before first use")
+		}
+	}
+	for dir, row := range listed {
+		switch {
+		case !mains[dir]:
+			out = append(out, "argon2EntryPoints lists "+dir+", which is not a main package of the module")
+		case !reaches(dir):
+			out = append(out, "argon2EntryPoints lists "+dir+", which no longer links internal/auth/password; take the row off")
+		}
+		if !tests[row.test] || row.how == "" {
+			out = append(out, "argon2EntryPoints lists "+dir+" with "+strconv.Quote(row.test)+", which is not a Test function of the module, or no reason")
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestEveryMainPackageIsAnArgon2EntryPointSomeTestCovers(t *testing.T) {
+	_, files := parseRepo(t)
+	n := 0
+	for _, f := range files {
+		if !f.test && f.ast.Name.Name == "main" {
+			n++
+		}
+	}
+	if n < 3 {
+		t.Fatalf("%d main package files read: the walk looks at the wrong place", n)
+	}
+	for _, p := range argon2EntryProblems(files, argon2EntryPoints()) {
+		t.Error(p)
+	}
+}
+
+func TestArgon2EntryPointLintCanFail(t *testing.T) {
+	pw := parseOne(t, "package password\n")
+	mk := func(path, src string) file { return file{path: path, ast: parseOne(t, src)} }
+	tst := mk("internal/app/argon2_test.go", "package app_test\nfunc TestNoEntryPointAllocatesArgon2() {}\n")
+	tst.test = true
+	base := []file{
+		{path: passwordDir + "password.go", ast: pw},
+		mk("internal/app/app.go", "package app\nimport _ \""+module+"/internal/auth/password\"\n"),
+		mk("cmd/ctrlz/main.go", "package main\nimport _ \""+module+"/internal/app\"\n"),
+		tst,
+	}
+	listed := map[string]argon2Entry{"cmd/ctrlz": {"TestNoEntryPointAllocatesArgon2", "x"}}
+	with := func(extra ...file) []file { return append(append([]file(nil), base...), extra...) }
+	for name, c := range map[string]struct {
+		files  []file
+		listed map[string]argon2Entry
+		want   int
+	}{
+		"the covered tree":                          {base, listed, 0},
+		"a new main package in cmd/":                {with(mk("cmd/newsvc/main.go", "package main\nimport _ \""+module+"/internal/app\"\n")), listed, 1},
+		"a main package in tools/ that links it":    {with(mk("tools/rehash/main.go", "package main\nimport _ \""+module+"/internal/auth/password\"\n")), listed, 1},
+		"a main package that links it by a helper":  {with(mk("tools/x/main.go", "package main\nimport _ \""+module+"/internal/helper\"\n"), mk("internal/helper/h.go", "package helper\nimport _ \""+module+"/internal/app\"\n")), listed, 1},
+		"a main package that links no hasher":       {with(mk("tools/gen/main.go", "package main\nimport _ \"fmt\"\n")), listed, 0},
+		"a main package with its own row":           {with(mk("tools/rehash/main.go", "package main\nimport _ \""+module+"/internal/auth/password\"\n")), map[string]argon2Entry{"cmd/ctrlz": listed["cmd/ctrlz"], "tools/rehash": {"TestNoEntryPointAllocatesArgon2", "x"}}, 0},
+		"a row whose test does not exist":           {base, map[string]argon2Entry{"cmd/ctrlz": {"TestGone", "x"}}, 1},
+		"a row with no reason":                      {base, map[string]argon2Entry{"cmd/ctrlz": {"TestNoEntryPointAllocatesArgon2", ""}}, 1},
+		"a row for a package that is gone":          {base, map[string]argon2Entry{"cmd/ctrlz": listed["cmd/ctrlz"], "cmd/old": {"TestNoEntryPointAllocatesArgon2", "x"}}, 1},
+		"a row for a main package that links no it": {with(mk("tools/gen/main.go", "package main\n")), map[string]argon2Entry{"cmd/ctrlz": listed["cmd/ctrlz"], "tools/gen": {"TestNoEntryPointAllocatesArgon2", "x"}}, 1},
+		"a main package in a test file is no main":  {with(file{path: "cmd/z/main_test.go", test: true, ast: parseOne(t, "package main\n")}), listed, 0},
+	} {
+		if got := argon2EntryProblems(c.files, c.listed); len(got) != c.want {
+			t.Errorf("%s: %d problems %v, want %d", name, len(got), got, c.want)
+		}
+		// A stale row says which way it is stale, so deleting one clause while the other still reports it is
+		// noticed (primitives-r16-19).
+		if sub, ok := map[string]string{
+			"a row for a package that is gone":          "not a main package of the module",
+			"a row for a main package that links no it": "no longer links",
+			"a row whose test does not exist":           "not a Test function",
+		}[name]; ok {
+			if got := argon2EntryProblems(c.files, c.listed); len(got) != 1 || !strings.Contains(got[0], sub) {
+				t.Errorf("%s: %v, want a problem containing %q", name, got, sub)
+			}
+		}
+	}
+}
+
+// argon2SharedProblems is the rule over the files of shared/, which no path of the password
+// package can hold, so every use of the argon2 package there is a problem.
+func argon2SharedProblems(files []file) []string {
+	var out []string
+	for _, f := range files {
+		out = append(out, argon2Problems(f.path, f.ast)...)
+	}
+	return out
+}
+
+func TestArgon2LintSeesShared(t *testing.T) {
+	src := "package p\nimport \"golang.org/x/crypto/argon2\"\nfunc Enrol(b []byte) []byte { return argon2.IDKey(b, b, 1, 8, 1, 32) }\n"
+	planted := []file{{path: "shared/identity/hash.go", ast: parseOne(t, src)}}
+	if got := argon2SharedProblems(planted); len(got) < 2 {
+		t.Errorf("a hashing helper in shared/: %v, want the import and the call", got)
+	}
+	if got := argon2SharedProblems([]file{{path: "shared/names/x.go", ast: parseOne(t, "package p\nfunc F() {}\n")}}); len(got) != 0 {
+		t.Errorf("a clean shared file: %v", got)
+	}
+}
+
+// TestArgon2LintJudgesEveryNameOfTheImport shows the per-name loop of argon2Problems on its own
+// (primitives-r18-17). A double import always draws the "more than once" message, so the plants of
+// TestArgon2LintCanFail cannot tell a lint that reads every name from one that reads the last: each
+// would be bad either way. Here the call through each name must be named by a problem of its own,
+// whichever name is the first or the last.
+func TestArgon2LintJudgesEveryNameOfTheImport(t *testing.T) {
+	for name, c := range map[string]struct{ src, call string }{
+		"a call through the first name": {"package p\nimport a \"golang.org/x/crypto/argon2\"\nimport b \"golang.org/x/crypto/argon2\"\ntype Gate struct{}\nfunc (g *Gate) other() { a.IDKey(nil, nil, 1, 8, 1, 32) }\n", "a.IDKey"},
+		"a call through the last name":  {"package p\nimport a \"golang.org/x/crypto/argon2\"\nimport b \"golang.org/x/crypto/argon2\"\ntype Gate struct{}\nfunc (g *Gate) other() { b.IDKey(nil, nil, 1, 8, 1, 32) }\n", "b.IDKey"},
+		"a call through a middle name":  {"package p\nimport a \"golang.org/x/crypto/argon2\"\nimport b \"golang.org/x/crypto/argon2\"\nimport c \"golang.org/x/crypto/argon2\"\ntype Gate struct{}\nfunc (g *Gate) other() { b.Key(nil, nil, 1, 8, 1, 32) }\n", "b.Key"},
+	} {
+		found := false
+		for _, p := range argon2Problems(argon2GateFn, parseOne(t, c.src)) {
+			if strings.Contains(p, c.call+" in func other") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: no problem names %s", name, c.call)
+		}
 	}
 }

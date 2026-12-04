@@ -152,10 +152,12 @@ func (s *Service) AfterFirstFactor(ctx context.Context, in Input) (Result, error
 	}
 
 	var res Result
+	// device is assigned once, at the end of a pass that opened the session, and never reset to the zero Stamp:
+	// a zero value that reached the marker's seal context is what the seal-context lint refuses (round 18,
+	// primitives-r18-4), and a pass that did not reach that line leaves the zero Stamp, which Issue refuses.
 	var device credgen.Stamp
 	err = s.DB.WithTenant(ctx, in.User.TenantID, store.TxOpts{}, func(tx store.Tx) error {
 		res = Result{} // the callback may run only once, but a result must never carry over
-		device = credgen.Stamp{}
 		// What a password proved is worth what the credentials were when it ran. A
 		// one-time password re-issued, a password changed or reset, a second factor enrolled
 		// or cleared, the phone moved, the account's Enforce Passkey switched: any credential
@@ -225,7 +227,7 @@ func (s *Service) AfterFirstFactor(ctx context.Context, in Input) (Result, error
 		}
 
 		iss, err := s.open(tx, openInput{
-			user: u.ID, remember: in.Remember, method: in.Factor, ip: in.IP, ua: in.UserAgent,
+			user: u.ID, remember: in.Remember, method: in.Factor, how: firstFactorMethod(in.Factor, false), ip: in.IP, ua: in.UserAgent,
 			restricted: lock.State.OneTime(), clearLift: u.EnforcePasskey && u.EnforceLiftAt != nil && !liftPending,
 		})
 		if err != nil {
@@ -266,6 +268,8 @@ type openInput struct {
 	// clearLift is true when Enforce was on and its delay has passed: the same
 	// transaction turns it off and forgets the lift time (5.7).
 	clearLift bool
+	// how says what the login itself proved, which decides whether the reauth window opens with the session (D88).
+	how session.LoginMethod
 }
 
 // open creates the session, records the login and writes login.ok, in the
@@ -279,8 +283,15 @@ func (s *Service) open(tx store.Tx, in openInput) (session.Issued, error) {
 	if err := tx.MarkLogin(in.user); err != nil {
 		return session.Issued{}, err
 	}
+	// The factors are read now, under the user lock the caller holds, so the window is judged against the account
+	// as it is when the session begins: a login that proved less than a reauth would ask opens none.
+	factors, err := session.FactorsOf(tx, in.user)
+	if err != nil {
+		return session.Issued{}, err
+	}
 	iss, err := s.Sessions.Create(tx, session.NewSession{
 		User: in.user, Remember: in.remember, Restricted: in.restricted, Method: in.method, IP: in.ip, UserAgent: in.ua,
+		OpenWindow: session.LoginOpensWindow(in.how, factors),
 	})
 	if err != nil {
 		return session.Issued{}, err
@@ -310,10 +321,12 @@ func (s *Service) DeviceCookie(tx store.Tx, user uuid.UUID) *http.Cookie {
 }
 
 // OpenSession creates a session for a user whose second factor has just passed
-// (the TOTP step, a recovery code), in the caller's transaction. It locks the
+// (the TOTP step, a recovery code), in the caller's transaction. second is true when a TOTP
+// or recovery code was given (it is what lets the login open the reauth window, D88); method is the first factor,
+// or "passkey". It locks the
 // user row first, as AfterFirstFactor does, takes the restricted flag from the
 // locked row, and clears an Enforce whose delay has passed.
-func (s *Service) OpenSession(tx store.Tx, user uuid.UUID, method string, remember bool, ip netip.Addr, ua string) (session.Issued, bool, error) {
+func (s *Service) OpenSession(tx store.Tx, user uuid.UUID, method string, second bool, remember bool, ip netip.Addr, ua string) (session.Issued, bool, error) {
 	lock, ok, err := tx.UserLock(user)
 	if err != nil || !ok {
 		if err == nil {
@@ -329,7 +342,7 @@ func (s *Service) OpenSession(tx store.Tx, user uuid.UUID, method string, rememb
 		return session.Issued{}, false, err
 	}
 	lifted := u.EnforcePasskey && u.EnforceLiftAt != nil && !u.EnforceLiftAt.After(s.now())
-	iss, err := s.open(tx, openInput{user: user, remember: remember, method: method, ip: ip, ua: ua, restricted: lock.State.OneTime(), clearLift: lifted})
+	iss, err := s.open(tx, openInput{user: user, remember: remember, method: method, how: firstFactorMethod(method, second), ip: ip, ua: ua, restricted: lock.State.OneTime(), clearLift: lifted})
 	return iss, lock.State.OneTime(), err
 }
 
@@ -421,7 +434,15 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Result, error
 		if err := audit.Tenant(tx, reg.UserID, in.IP, audit.Register{Via: audit.ViaOf(in.Via)}); err != nil {
 			return err
 		}
-		iss, err := s.open(tx, openInput{user: reg.UserID, method: OTP, ip: in.IP, ua: in.UserAgent})
+		// D89 (1): a registration that sets a password in the same request opens the reauth window as a password login does. The account
+		// is new, so the SIM-swap reason of D88 (an SMS code alone must not open it) has no earlier owner to protect, and a person who
+		// has just signed up is not asked for the password again at once. Without a password the account has neither factor and the SMS
+		// code is what the window's row asks for.
+		how := session.LoginSMS
+		if in.PasswordHash.Reveal() != "" {
+			how = session.LoginPassword
+		}
+		iss, err := s.open(tx, openInput{user: reg.UserID, method: OTP, how: how, ip: in.IP, ua: in.UserAgent})
 		if err != nil {
 			return err
 		}
@@ -437,4 +458,23 @@ func (s *Service) Register(ctx context.Context, in RegisterInput) (Result, error
 		res.Cookies = append(res.Cookies, device)
 	}
 	return res, nil
+}
+
+// firstFactorMethod maps how a session was opened to what it proved for the reauth window (D88):
+// the first factor, and whether a TOTP or recovery code followed it. An unknown method maps to one that proves
+// nothing, so the window stays shut.
+func firstFactorMethod(first string, second bool) session.LoginMethod {
+	switch {
+	case first == "passkey":
+		return session.LoginPasskey
+	case first == Password && second:
+		return session.LoginPasswordCode
+	case first == Password:
+		return session.LoginPassword
+	case first == OTP && second:
+		return session.LoginSMSCode
+	case first == OTP:
+		return session.LoginSMS
+	}
+	return session.LoginMethod(-1)
 }

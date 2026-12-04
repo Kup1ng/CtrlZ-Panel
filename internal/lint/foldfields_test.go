@@ -180,7 +180,13 @@ func foldedNames(fset *token.FileSet, files []file, info *types.Info) map[string
 						}
 					}
 				case *ast.CompositeLit:
-					st, _ := info.TypeOf(x).Underlying().(*types.Struct)
+					// A literal of a type from a package the loader holds only as a stub (River, since P2) has no recorded type, and
+					// no field of it is a folded request field.
+					lt := info.TypeOf(x)
+					if lt == nil {
+						return true
+					}
+					st, _ := lt.Underlying().(*types.Struct)
 					if st == nil {
 						return true
 					}

@@ -81,7 +81,7 @@ type GuardedFile struct {
 	Secrets map[string]map[string][]string `yaml:"secrets"`
 	// Open decides every column of a free-form type (text, bytea, jsonb, arrays) whose name
 	// does not look secret: it holds a name, a setting, a status or a closed vocabulary and no
-	// credential. A free-form column in none of Read, Secrets, ReadOpen and Open fails check 22,
+	// credential. A free-form column in none of Read, Secrets, ReadOpen, Personal and Open fails check 22,
 	// so the decision is made the day the column is added, whatever it is called (db-r6-3).
 	Open map[string]OpenColumns `yaml:"open"`
 	// Personal is the personal-data class (db-r7-5): the columns that record a phone number, an
@@ -627,8 +627,57 @@ FROM pg_proc p WHERE p.pronamespace = 'ctrlz_fn'::regnamespace AND p.prolang IN 
 			out = append(out, fmt.Sprintf("function %s has a trail and must be executable by exactly one role, not %v", id, f.Execute))
 		}
 	}
+	out = append(out, deleteFunctionFindings(fx, src)...)
 	sort.Strings(out)
 	return out, nil
+}
+
+// deleteFunctionFindings holds the two lists of the one DELETE that a definer function may do on a write-guarded table to each other (P5 3.3 item 1):
+// a function whose functions.yaml entry says inert_delete must be named in guarded.yaml delete.<table> as fn:<name> for every table its body deletes
+// from, and a fn: row must name such a function that does delete from that table. A purge that is not on the list is a delete nobody reviewed, and
+// a row that no function backs is a note gone stale. src maps sdKey(name, args) to the live body.
+func deleteFunctionFindings(fx *Fixtures, src map[string]string) []string {
+	var out []string
+	deletes := map[string]map[string]bool{} // function name -> tables its body deletes from
+	for _, f := range fx.Functions.SecurityDefiner {
+		if f.InertDelete == "" {
+			continue
+		}
+		body, ok := src[sdKey(f.Name, f.Args)]
+		if !ok {
+			continue // check 10 reports a function that is not in the database
+		}
+		ts, err := lockrank.Targets(body)
+		if err != nil {
+			out = append(out, fmt.Sprintf("function %s: the body cannot be read for its deletes (%v)", f.Name, err))
+			continue
+		}
+		deletes[f.Name] = map[string]bool{}
+		for _, t := range ts {
+			if t.Verb == lockrank.VerbDelete {
+				deletes[f.Name][t.Table] = true
+			}
+		}
+		for _, t := range sortedKeys(deletes[f.Name]) {
+			if _, listed := fx.Guarded.Delete[t]["fn:"+f.Name]; !listed {
+				if _, guarded := fx.Guarded.Write[t]; guarded {
+					out = append(out, fmt.Sprintf("function %s deletes from the write-guarded table %s and guarded.yaml delete.%s does not list fn:%s", f.Name, t, t, f.Name))
+				}
+			}
+		}
+	}
+	for _, t := range sortedKeys(fx.Guarded.Delete) {
+		for _, key := range sortedKeys(fx.Guarded.Delete[t]) {
+			name, isFn := strings.CutPrefix(key, "fn:")
+			if !isFn {
+				continue
+			}
+			if !deletes[name][t] {
+				out = append(out, fmt.Sprintf("guarded.yaml: delete.%s lists fn:%s, which is no inert_delete function of functions.yaml that deletes from %s; remove it", t, name, t))
+			}
+		}
+	}
+	return out
 }
 
 // GoldenRoles are the roles that have a committed grant listing. Every role of

@@ -334,9 +334,9 @@ func TestTenantMethodsDoNotReachAnotherTenant(t *testing.T) {
 		}
 		must("TicketsRevoke", tx.TicketsRevoke(f.A.User))
 		// Notices.
-		ok, err = tx.NotificationRead(aNotification)
-		falsy("NotificationRead", ok, err)
-		if l, err := tx.NotificationsPage(store.Cursor{}, 50); err != nil || len(l) != 1 {
+		read, err := tx.NotificationRead(aNotification, uuid.Must(uuid.NewV7()))
+		falsy("NotificationRead", read != store.NoticeUnknown, err)
+		if l, err := tx.NotificationsPage(store.Cursor{}, 50, uuid.Must(uuid.NewV7())); err != nil || len(l) != 1 {
 			t.Errorf("NotificationsPage: %d rows, %v (B has its own seed row only)", len(l), err)
 		} else if l[0].ID == aNotification {
 			t.Error("NotificationsPage returned A's notification")
@@ -766,8 +766,9 @@ func TestPhoneChangeNoticesAndSettings(t *testing.T) {
 		id             uuid.UUID
 		phone, purpose string
 	}{{oldID, f.A.Phone, "phone_old"}, {newID, "+989135550003", "phone_new"}} {
-		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at)
-VALUES ($1, $2, $3, '\x01', now() + interval '5 minutes', now() + interval '1 second')`, o.id, o.phone, o.purpose); err != nil {
+		// Stamped with the tenant, as auth_otp_issue does (question 15): the completion reads the codes as the scoped role.
+		if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at, tenant_id)
+VALUES ($1, $2, $3, '\x01', now() + interval '5 minutes', now() + interval '1 second', $4)`, o.id, o.phone, o.purpose, f.A.Tenant); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -790,8 +791,8 @@ VALUES ($1, $2, $3, '\x01', now() + interval '5 minutes', now() + interval '1 se
 		t.Fatal(err)
 	}
 	loginOTP := uuid.Must(uuid.NewV7())
-	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at)
-VALUES ($1, $2, 'login', '\x01', now() + interval '5 minutes', now())`, loginOTP, f.B.Phone); err != nil {
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at, tenant_id)
+VALUES ($1, $2, 'login', '\x01', now() + interval '5 minutes', now(), $3)`, loginOTP, f.B.Phone, f.B.Tenant); err != nil {
 		t.Fatal(err)
 	}
 	f.inTenant(t, s, f.B.Tenant, func(tx store.Tx) {
@@ -817,12 +818,12 @@ VALUES ($1, $2, 'login', '\x01', now() + interval '5 minutes', now())`, loginOTP
 				t.Fatal(err)
 			}
 		}
-		page1, err := tx.NotificationsPage(store.Cursor{}, 4)
+		page1, err := tx.NotificationsPage(store.Cursor{}, 4, uuid.Must(uuid.NewV7()))
 		if err != nil || len(page1) != 4 {
 			t.Fatalf("page 1: %d %v", len(page1), err)
 		}
 		last := page1[len(page1)-1]
-		page2, err := tx.NotificationsPage(store.Cursor{At: last.CreatedAt, ID: last.ID}, 4)
+		page2, err := tx.NotificationsPage(store.Cursor{At: last.CreatedAt, ID: last.ID}, 4, uuid.Must(uuid.NewV7()))
 		if err != nil || len(page2) != 2 {
 			t.Fatalf("page 2: %d %v (6 rows in all)", len(page2), err)
 		}
@@ -836,7 +837,7 @@ VALUES ($1, $2, 'login', '\x01', now() + interval '5 minutes', now())`, loginOTP
 		if n, _ := tx.NotificationsUnread(); n != 6 {
 			t.Errorf("unread %d", n)
 		}
-		if ok, _ := tx.NotificationRead(page1[0].ID); !ok {
+		if res, _ := tx.NotificationRead(page1[0].ID, uuid.Must(uuid.NewV7())); res != store.NoticeMarked {
 			t.Error("read failed")
 		}
 		if n, _ := tx.NotificationsUnread(); n != 5 {
@@ -911,6 +912,52 @@ VALUES ($1, $2, 'login', '\x01', now() + interval '5 minutes', now())`, loginOTP
 			t.Errorf("B's limits: %+v %v", l, err)
 		}
 	})
+
+	// Plans (D56): B moves to a plan of its own with a distinct value for every limit. Its Limits are that plan's
+	// values, the override of B beats the plan's value for that column only, and A, on the default plan with its
+	// own override, is untouched by any of it.
+	var small uuid.UUID
+	if err := super.QueryRow(f.ctx, `INSERT INTO ctrlz.plans (name, max_profiles, max_endpoints, max_clients_per_endpoint,
+  max_authorized_ips, max_api_tokens, max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile,
+  max_realtime_sessions, max_publishes_per_hour, max_ip_claims) VALUES ('Small', 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12) RETURNING id`).Scan(&small); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := super.Exec(f.ctx, "UPDATE ctrlz.tenants SET plan_id = $1 WHERE id = $2", small, f.B.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	wantSmall := store.Limits{MaxProfiles: 2, MaxEndpoints: 3, MaxClientsPerEndpoint: 4, MaxAuthorizedIPs: 5, MaxAPITokens: 6,
+		MaxRulesPerRequest: 7, MaxRulesPerProfile: 8, MaxWildcardsPerProfile: 9, MaxRealtimeSessions: 10, MaxPublishesPerHour: 11, MaxIPClaims: 12}
+	limitsOf := func(tenant uuid.UUID) (l store.Limits) {
+		t.Helper()
+		f.inTenant(t, s, tenant, func(tx store.Tx) {
+			var err error
+			if l, err = tx.Limits(); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return l
+	}
+	if got := limitsOf(f.B.Tenant); got != wantSmall {
+		t.Errorf("B on the Small plan: %+v, want %+v", got, wantSmall)
+	}
+	if _, err := super.Exec(f.ctx, "UPDATE ctrlz.tenant_entitlements SET max_profiles = 9 WHERE tenant_id = $1", f.B.Tenant); err != nil {
+		t.Fatal(err)
+	}
+	wantOverride := wantSmall
+	wantOverride.MaxProfiles = 9
+	if got := limitsOf(f.B.Tenant); got != wantOverride {
+		t.Errorf("B with an override of max_profiles: %+v, want %+v", got, wantOverride)
+	}
+	// Lowering the plan changes B and nobody else.
+	if _, err := super.Exec(f.ctx, "UPDATE ctrlz.plans SET max_endpoints = 0 WHERE id = $1", small); err != nil {
+		t.Fatal(err)
+	}
+	if got := limitsOf(f.B.Tenant); got.MaxEndpoints != 0 || got.MaxProfiles != 9 {
+		t.Errorf("B after lowering its plan: %+v", got)
+	}
+	if got := limitsOf(f.A.Tenant); got.MaxEndpoints != 50 || got.MaxProfiles != 3 || got.MaxIPClaims != 7 {
+		t.Errorf("A after B's plan changed: %+v", got)
+	}
 }
 
 // RefreshSession (A3) is the one lookup of the refresh rotation that needs a

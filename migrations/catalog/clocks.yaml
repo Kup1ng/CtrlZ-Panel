@@ -27,6 +27,7 @@
 # authentication step.
 tables:
   admin_sessions:
+    step_up_until: app
     idle_expires_at: app
     absolute_expires_at: app
     totp_verified_at: app
@@ -41,13 +42,21 @@ tables:
     password_expires_at: db
     last_login_at: stamp
   api_tokens:
-    last_used_at: stamp
+    # expires_at is written by Go from the application clock and compared with it (P3 2.2 item 12, 6.2):
+    # the value of the token carries the same instant, so Screen and the row agree.
+    expires_at: app
+    # last_used_at is written from the application time of the request that used the token and compared with it (a write
+    # at most once in ten minutes, P3 6.3 step 7), so it is on the application clock like the expiry.
+    last_used_at: app
     revoked_at: stamp
     created_at: stamp
     updated_at: stamp
   audit_log:
-    # The chain's canonical text carries the Go clock (spec 13.1).
-    at: app
+    # A record of when the row was made, which nothing compares with a clock: only the hash of the chain
+    # covers it. The admin writers hand Go's time in and hash that text (spec 13.1); the key tool's row is
+    # made by the definer function ctrlz_fn.keytool_audit_key_event with the database clock (0059, admin-r18-6),
+    # which catalog check 24 allows only for a `stamp` column.
+    at: stamp
   auth_throttle:
     window_start: db
   auth_tickets:
@@ -74,8 +83,15 @@ tables:
     created_at: db
     updated_at: stamp
   profile_download_tokens:
-    expires_at: db
+    expires_at: app
     created_at: stamp
+  # disabled_until is the end of a Disable (T-138): Go stamps it from the application clock
+  # (Tx.ProfileDisable) and the node compares it with its own. TestClockWindows has the case.
+  profiles:
+    disabled_until: app
+    locked_at: stamp
+    created_at: stamp
+    updated_at: stamp
   recovery_codes:
     used_at: stamp
     created_at: stamp
@@ -87,6 +103,7 @@ tables:
     created_at: stamp
     updated_at: stamp
   sessions:
+    step_up_until: app
     idle_expires_at: app
     absolute_expires_at: app
     reauth_at: app
@@ -95,7 +112,7 @@ tables:
     created_at: stamp
     updated_at: stamp
   setup_share_tokens:
-    expires_at: db
+    expires_at: app
     revoked_at: stamp
     created_at: stamp
   sms_counters:
@@ -115,7 +132,9 @@ tables:
   tenant_audit_log:
     at: db
   tenants:
-    deleted_at: stamp
+    # Compared with now() in SQL by worker_purge_tenant (a day since the account began to end) and written by tenant_begin_delete: the
+    # database clock decides, and Go never compares it (P5 7.4).
+    deleted_at: db
     created_at: stamp
     updated_at: stamp
   users:
@@ -146,8 +165,6 @@ read:
   sms_counters.day: "the day the admin statistics chart is drawn for, and the day a refund returns to"
   otp_challenges.created_at: "handed back to the counter refund, which derives the Tehran day of the counted message; never compared with a clock"
   sms_outbox.created_at: "handed back to the counter refund, which derives the Tehran day of the counted message; never compared with a clock"
-  profile_download_tokens.expires_at: "returned by auth_download_by_hash to the hub, which has no Go reader yet; P4 must decide in SQL or keep this reason true"
-  setup_share_tokens.expires_at: "returned by auth_share_by_hash to the hub, which has no Go reader yet; P4 must decide in SQL or keep this reason true"
 
 # db columns SQL may compare with, or write from, a value Go read from the database and
 # hands back unchanged. The value is never the application clock.
@@ -180,4 +197,3 @@ functions:
   auth_token_by_hash.revoked_at: api_tokens.revoked_at
   auth_user_by_phone.enforce_lift_at: users.enforce_lift_at
   auth_user_by_phone.password_changed_at: users.password_changed_at
-  ip_claim_open_challenge.expires_at: none

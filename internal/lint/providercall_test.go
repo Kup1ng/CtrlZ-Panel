@@ -41,7 +41,8 @@ import (
 // A method of the same name with another signature (the router's own Send) is not a provider
 // call. Test files may call a driver: they test it.
 //
-// Not covered: a call by reflection (MethodByName), which no code of the module has.
+// A call by reflection (MethodByName) is not judged here: escape hatches (reflect, unsafe, linkname,
+// cgo, plugin, assembly) are judged once, by the escape-hatch ban (capabilities_test.go).
 
 // providerCallSites are the functions that may call a provider, with the reason.
 var providerCallSites = map[string]string{

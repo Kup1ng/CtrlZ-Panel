@@ -357,8 +357,8 @@ func TestAdminSettingsUsersAndInvites(t *testing.T) {
 			t.Fatalf("RegistrationLock: %+v %v", r, err)
 		}
 		imp, err := g.RegistrationImpact()
-		if err != nil || imp.Graced != 2 || imp.SuspendedAtOnce != 0 {
-			t.Errorf("impact: %+v %v (both seeded claims are active and unproven)", imp, err)
+		if err != nil || imp.Graced != 0 || imp.SuspendedAtOnce != 0 {
+			t.Errorf("impact: %+v %v (D82: a claim is proven when it is active, so none awaits a grace)", imp, err)
 		}
 		days := 30
 		if err := g.RegistrationSet("open", &days); err != nil {
@@ -497,10 +497,10 @@ func TestAdminSMSSettings(t *testing.T) {
 				meli = r
 			}
 		}
-		if ok, err := g.SMSGatewaySetCredentials(ir.ID, []byte("sealed-1"), "ab12"); err != nil || !ok {
+		if ok, err := activate(g, ir.ID, "sms_ir", []byte("sealed-1"), "ab12"); err != nil || !ok {
 			t.Fatal(ok, err)
 		}
-		if ok, _ := g.SMSGatewaySetCredentials(meli.ID, []byte("sealed-2"), "user"); !ok {
+		if ok, _ := activate(g, meli.ID, "melipayamak", []byte("sealed-2"), "user"); !ok {
 			t.Fatal("meli")
 		}
 		cost := "1250.5"
@@ -534,7 +534,7 @@ func TestAdminSMSSettings(t *testing.T) {
 		// Separate admin requests in production; one transaction here for brevity.
 		g.ForgetLocks()
 		tpls, err := g.SMSTemplates()
-		if err != nil || len(tpls) != 10 {
+		if err != nil || len(tpls) != 12 { // the ten of 0011 less the two invite rows, plus the four of the notices (0062)
 			t.Fatalf("templates: %d %v", len(tpls), err)
 		}
 		if ok, _ := g.SMSTemplateSet("otp", "en", "Code {code}"); !ok {
@@ -907,7 +907,7 @@ func TestAdminJobsSupersede(t *testing.T) {
 
 }
 
-// theSeedAdmin is the admin the global seed makes (the id of seedAdmin in clock_windows_test.go,
+// theSeedAdmin is the admin the global seed makes (the id of seedAdmin in clock_boundary_test.go,
 // which compiles only on Windows, so a test that must run on the Linux CI keeps its own copy).
 var theSeedAdmin = uuid.MustParse("00000000-0000-7000-8000-0000000000e1")
 

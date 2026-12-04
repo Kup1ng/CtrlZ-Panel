@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -231,18 +232,18 @@ func TestRestrictedSessionByOTPOrPasskeyCannotSetAPassword(t *testing.T) {
 			if !c.me().User.MustReset {
 				t.Fatal("the session should be a setup session")
 			}
-			c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "reauth_required")
+			c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
 			if f.count(`SELECT count(*) FROM ctrlz.users WHERE id = $1 AND must_reset`, A.User) != 1 {
 				t.Fatal("the refused call changed the user")
 			}
 			if expiry == "72 hours" {
-				// Knowing the live one-time password opens the window, as for any session.
-				c.reauthPassword(oneTime).want(204, "")
-				c.post("/account/password", map[string]any{"new_password": newPw}).want(204, "")
+				// Knowing the live one-time password makes the proof the change asks for (p1-auth 3.5a): a token made for this request.
+				tok := c.mustStepUp("POST", "/account/password", map[string]any{"password": oneTime})
+				c.withToken("POST", "/account/password", tok, map[string]any{"new_password": newPw}).want(204, "")
 			} else {
 				// An expired one proves nothing, by SMS or by password.
-				c.reauthPassword(oneTime).want(401, "invalid_credentials")
-				c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "reauth_required")
+				c.stepUpToken("POST", "/account/password", map[string]any{"password": oneTime}).want(401, "invalid_credentials")
+				c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
 			}
 		})
 	}
@@ -251,7 +252,7 @@ func TestRestrictedSessionByOTPOrPasskeyCannotSetAPassword(t *testing.T) {
 		defer restore()
 		setOneTime("72 hours")
 		c := f.restrictedSession(A.Tenant, A.User, "passkey")
-		c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "reauth_required")
+		c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
 	})
 
 	t.Run("password login still needs no reauth, and a TOTP user still gives a code", func(t *testing.T) {
@@ -306,25 +307,34 @@ func TestReauthHashIsTheSessionUsers(t *testing.T) {
 	}
 }
 
-// TestPasswordChangeNeedsNoSecondCodeInsideAFreshReauth is tenant-r1-4 and -13:
-// the code adds nothing, because the window that allows the change also allows
-// POST /account/totp/disable, which asks for no code.
-func TestPasswordChangeNeedsNoSecondCodeInsideAFreshReauth(t *testing.T) {
+// TestPasswordChangeAsksForAProofEveryTime is tenant-r1-4 and -13 as D88 (AU2) reads them. A token made with the password and
+// a code is the proof of one change, so no second code is asked with it (tenant-r1-4); and the window no longer serves the
+// route at all (p1-auth 3.5a, 4.4), however fresh it is, with or without a code in the body.
+func TestPasswordChangeAsksForAProofEveryTime(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A := f.env.A
 	seed := f.enableTOTP(A.Tenant, A.User)
 	c := f.client()
+	c.noStepUp = true
+	c.keepLoginWindow = true
 	c.mfaLoginComplete(A.Phone, pwA, codeAt(seed, time.Now()))
-	c.post("/auth/reauth", map[string]any{"password": pwA, "totp_code": codeAt(seed, time.Now().Add(30*time.Second))}).want(204, "")
-	// The proof of the window is a password and a code; no further code is asked.
-	c.post("/account/password", map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(204, "")
+	// The login opened the window (password and code), and the route does not read it: no token, no change.
+	c.probeWindow(A.Phone).want(422, "validation_failed")
+	c.post("/account/password", map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(403, "step_up_required")
+	c.post("/account/password", map[string]any{"new_password": "Cobalt-meadow-Falcon-4417", "totp_code": codeAt(seed, time.Now().Add(30*time.Second))}).want(403, "step_up_required")
+	// A token made with the password and a code: no further code is asked with it.
+	f.clearThrottle()
+	f.freeStep(A.Tenant)
+	tok := c.mustStepUp("POST", "/account/password", map[string]any{"password": pwA, "totp_code": codeAt(seed, time.Now().Add(30*time.Second))})
+	c.withToken("POST", "/account/password", tok, map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(204, "")
 	f.setPassword(A.Tenant, A.User, pwA)
-	// And without a window, no code helps.
+	// The token is spent: the same one again is refused.
 	f.clearThrottle()
 	d := f.client()
+	d.noStepUp = true
 	f.freeStep(A.Tenant)
 	d.mfaLoginComplete(A.Phone, pwA, codeAt(seed, time.Now()))
-	d.post("/account/password", map[string]any{"new_password": "Cobalt-meadow-Falcon-4417", "totp_code": codeAt(seed, time.Now().Add(30*time.Second))}).want(403, "reauth_required")
+	d.withToken("POST", "/account/password", tok, map[string]any{"new_password": "Cobalt-meadow-Falcon-4417"}).want(403, "step_up_required")
 }
 
 // TestCursorOutOfRangeIsABadRequest is tenant-r1-5.
@@ -333,7 +343,7 @@ func TestCursorOutOfRangeIsABadRequest(t *testing.T) {
 	c := f.makeSession(f.env.B.Tenant, f.env.B.User)
 	id := uuid.NewString()
 	cursor := func(micro string) string {
-		return base64.RawURLEncoding.EncodeToString([]byte(micro + "|" + id))
+		return base64.RawURLEncoding.EncodeToString([]byte(micro + "|" + id + "|" + f.env.B.Tenant.String()))
 	}
 	for _, us := range []string{"-300000000000000000", "-9223372036854775808", "9223372036854775807", "0", "99999999999999999"} {
 		for _, path := range []string{"/notifications", "/announcements"} {
@@ -341,15 +351,41 @@ func TestCursorOutOfRangeIsABadRequest(t *testing.T) {
 		}
 	}
 	// A real cursor of today is accepted.
-	c.get("/notifications?cursor="+encodeCursor(time.Now(), uuid.New())).want(200, "")
+	c.get("/notifications?cursor="+encodeCursor(f.env.B.Tenant, time.Now(), uuid.New())).want(200, "")
+	c.get("/announcements?cursor="+encodeCursor(f.env.B.Tenant, time.Now(), uuid.New())).want(200, "")
 }
 
-// TestInviteNetCountsBadTokensOnly is tenant-r1-6: one honest invitation (lookup,
-// code request, register, with a typo) costs the network nothing, so a carrier
-// network can serve several people in 15 minutes. Only a token that turns out to
-// be bad is charged to invite_net; a live one is charged to the invite itself
-// (rule budget-keying).
-func TestInviteNetCountsBadTokensOnly(t *testing.T) {
+// TestACursorBelongsToTheTenantThatGotIt is tenant-r17-6 and -11. The cursor names a row (the last one of a
+// page) and is neither a uuid nor named like an id, so the isolation harness did not see it. It now carries
+// the tenant it was made for and the other tenant's cursor, the form before round 17 and a form with a
+// part more are all refused as bad_request on both lists, before the row is read by anything.
+func TestACursorBelongsToTheTenantThatGotIt(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	b := f.makeSession(f.env.B.Tenant, f.env.B.User)
+	at, id := time.Now(), uuid.New()
+	enc := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	micro := strconv.FormatInt(at.UnixMicro(), 10)
+	for _, cursor := range map[string]string{
+		"another tenant's":      encodeCursor(f.env.A.Tenant, at, id),
+		"the two-part form":     enc(micro + "|" + id.String()),
+		"a part more":           enc(micro + "|" + id.String() + "|" + f.env.B.Tenant.String() + "|x"),
+		"a tenant that is text": enc(micro + "|" + id.String() + "|b"),
+		"an empty tenant":       enc(micro + "|" + id.String() + "|"),
+	} {
+		for _, path := range []string{"/notifications", "/announcements"} {
+			b.get(path+"?cursor="+cursor).want(400, "bad_request")
+
+		}
+	}
+	// Its own, round trip: the next_cursor of a page opens the next page of the same tenant.
+	b.get("/notifications?cursor="+encodeCursor(f.env.B.Tenant, at, id)).want(200, "")
+}
+
+// TestSeveralInviteesOnOneNetworkAreAllServed is what tenant-r1-6 asked of invite_net, as D67 keeps it: honest
+// invitations (lookup, code request, register, with a typo) from one carrier network do not use up anything a
+// neighbour needs. The scope that counted bad tokens is gone: a link that does not open costs no throttle row
+// at all, so there is nothing a stranger can spend (TestABadInviteLinkCostsNoReadAndNoThrottleRow).
+func TestSeveralInviteesOnOneNetworkAreAllServed(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	c := f.client() // one network for everybody
 	for i := 0; i < 5; i++ {
@@ -365,16 +401,10 @@ func TestInviteNetCountsBadTokensOnly(t *testing.T) {
 		reg(f.codes.Last()).want(201, "")
 		f.ck.add(time.Minute) // under the rate classes of the routes
 	}
-	// The honest invitations above charged invite_net nothing. Ten bad tokens reach
-	// its limit, and the eleventh is refused.
-	for i := 0; i < 10; i++ {
-		c.requestOTP("+989125559999", "invite", map[string]any{"invite_token": "AAAAA-AAAAA-AAAAA-AAAAA"}).want(404, "invite_invalid")
-		f.ck.add(time.Minute)
+	// Every use counted on the invite it names and on nothing of the network: five invites, five rows.
+	if n := f.count(`SELECT count(*) FROM ctrlz.auth_throttle WHERE scope = 'invite_net'`); n != 5 {
+		t.Fatalf("%d invite throttle rows after five invitations, want one for each invite", n)
 	}
-	c.post("/auth/invites/lookup", map[string]any{"token": "AAAAA-AAAAA-AAAAA-AAAAA"}).want(429, "too_many_attempts")
-	// A live invite is never refused by the spent network budget.
-	live := f.plantInvite("+989125558888", time.Hour, false)
-	c.post("/auth/invites/lookup", map[string]any{"token": live}).want(200, "")
 }
 
 // TestOTPReauthCountsOnReauthUser is tenant-r1-15: the OTP path of reauth is
@@ -450,6 +480,20 @@ func TestEveryRouteGoesThroughHostXFFAndCSRF(t *testing.T) {
 	}
 	for _, op := range ops {
 		path := "/api/v1" + strings.ReplaceAll(op.Path, "{id}", uuid.NewString())
+		if op.ID == "pressClaimLink" {
+			// The claim route has the gate of P3 7.5 in place of the host check and the CSRF layer: another host is the one 404 before
+			// anything is read, a missing client address is still 400 (ClientIP runs first), and a cross-site request on the claim host is 403
+			// forbidden, never csrf_rejected.
+			expect(t, r.do(t, r.h, call{method: op.Method, path: path, host: "evil.test", body: `{}`}), 404, "not_found")
+			expect(t, r.do(t, r.h, call{method: op.Method, path: path, xff: "-", body: `{}`}), 400, "bad_request")
+			for _, hdr := range []map[string]string{
+				{"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Origin": "https://evil.test"},
+			} {
+				hdr["Content-Type"], hdr["X-Ctrlz-Proto"] = "application/json", "HTTP/2.0"
+				expect(t, r.do(t, r.h, call{method: op.Method, path: path, host: rigClaimHost, hdr: hdr, body: `{}`}), 403, "forbidden")
+			}
+			continue
+		}
 		expect(t, r.do(t, r.h, call{method: op.Method, path: path, host: "evil.test", body: `{}`}), 400, "bad_request")
 		expect(t, r.do(t, r.h, call{method: op.Method, path: path, xff: "-", body: `{}`}), 400, "bad_request")
 		if op.Method == "GET" || op.Method == "HEAD" {
@@ -518,6 +562,6 @@ func TestTicketsDoNotCrossTenants(t *testing.T) {
 			t.Fatalf("B's session took A's reauth ticket: %d %s", r.Code, r.Body)
 		}
 		// B's session gained no reauth window.
-		fresh.post("/account/totp/disable", nil).want(403, "reauth_required")
+		fresh.probeWindow(B.Phone).want(403, "reauth_required")
 	})
 }

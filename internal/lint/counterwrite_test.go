@@ -62,6 +62,17 @@ func normSQL(s string) string {
 // the file and constant that hold it and the one verb it may use. The issue function is the
 // one writer in SQL (counterWriterFunctions). What an unsent OTP gives back is
 // qCountersRefund, whose scope and key are literals: the world-wide row and nothing else.
+// reviewedRefund is the one refund the lint accepts, compared as normalised text (the statement's whole
+// text, so a widened condition, a second parameter or another key pattern is a different statement and
+// fails). Since 0055 (db-r18-2) the global count is sixteen shard rows, and the refund takes one back from the
+// first shard that has something to give and that nobody is writing: the ordered locking subselect that
+// skips locked rows, which never waits.
+const reviewedRefund = `UPDATE ctrlz.sms_counters SET count = count - 1
+WHERE ctid = ANY (ARRAY(SELECT k.ctid FROM ctrlz.sms_counters k
+  WHERE k.day = ($1::timestamptz AT TIME ZONE 'Asia/Tehran')::date AND k.scope = 'global'
+    AND (k.key = 'all' OR k.key LIKE 'all:%') AND k.count > 0
+  ORDER BY k.key LIMIT 1 FOR UPDATE SKIP LOCKED))`
+
 var counterWriters = map[string]string{
 	"internal/store/worker_sms.go:qCountersRefund":  "update",      // an unsent code gives the global slot back
 	"internal/store/worker_sms.go:qCountersAddCost": "insert into", // the price of an accepted message, on the global row
@@ -240,9 +251,8 @@ func counterWriteViolations(p string, f *ast.File, consts map[string]ast.Expr) [
 			out = append(out, fmt.Sprintf("%s: a %q statement on sms_counters in %q; the only writers are %s", p, verb, name, counterWriterNames()))
 		case verb != want:
 			out = append(out, fmt.Sprintf("%s: %s uses %q, want %q", p, name, verb, want))
-		case name == "qCountersRefund" && (!strings.Contains(norm, "scope = 'global'") || !strings.Contains(norm, "key = 'all'") ||
-			strings.Contains(norm, "$2") || strings.Contains(norm, "$3") || strings.Contains(norm, " or ")):
-			out = append(out, p+": qCountersRefund must name the row it refunds as the literals scope = 'global' and key = 'all', and take nothing else")
+		case name == "qCountersRefund" && norm != normSQL(reviewedRefund):
+			out = append(out, p+": qCountersRefund is not the reviewed statement: it must refund one row of the world-wide counter (scope = 'global', the shard keys 'all' and 'all:%' as literals) and take nothing but the day; change reviewedRefund with it")
 		case name == "qOutboxFirstGate" && !strings.Contains(norm, "'global', 'outbox'"):
 			out = append(out, p+": qOutboxFirstGate must write the global outbox row and nothing else")
 		}
@@ -473,7 +483,7 @@ func TestRefundLintCanFail(t *testing.T) {
 		"a delete outside the sweep":               {"internal/store/y.go", "package store\nconst qD = `DELETE FROM ctrlz.sms_counters`", 1},
 		"the refund names its row by parameter":    {"internal/store/worker_sms.go", "package store\nconst qCountersRefund = `UPDATE ctrlz.sms_counters SET count = GREATEST(count - 1, 0) WHERE day = $1 AND scope = $2 AND key = $3`", 1},
 		"the refund widened with an OR":            {"internal/store/worker_sms.go", "package store\nconst qCountersRefund = `UPDATE ctrlz.sms_counters SET count = count - 1 WHERE scope = 'global' AND key = 'all' OR scope = 'phone'`", 1},
-		"the refund as it is":                      {"internal/store/worker_sms.go", "package store\nconst qCountersRefund = `UPDATE ctrlz.sms_counters SET count = GREATEST(count - 1, 0)\nWHERE day = ($1::timestamptz AT TIME ZONE 'Asia/Tehran')::date AND scope = 'global' AND key = 'all'`", 0},
+		"the refund as it is":                      {"internal/store/worker_sms.go", "package store\nconst qCountersRefund = `" + reviewedRefund + "`", 0},
 		"the refund with another verb":             {"internal/store/worker_sms.go", "package store\nconst qCountersRefund = `DELETE FROM ctrlz.sms_counters WHERE scope = 'global' AND key = 'all'`", 1},
 		"a read is not a write":                    {"internal/store/admin_sms.go", "package store\nconst qR = `SELECT count FROM ctrlz.sms_counters WHERE scope = 'phone'`", 0},
 		"a name that only contains the table":      {"internal/store/z.go", "package store\nconst qR = `UPDATE ctrlz.sms_counters_archive SET count = 0`", 0},
@@ -482,7 +492,7 @@ func TestRefundLintCanFail(t *testing.T) {
 		// sms-r7-7: the statement is what the constants fold to, not what one literal says.
 		"the table name split over two literals": {"internal/store/worker_sms.go", "package store\nconst qRefundPhone = `UPDATE ctrlz.sms_` + `counters SET count = GREATEST(count - 1, 0) WHERE day = $1::date AND scope = 'phone' AND key = $2`", 1},
 		"the refund widened by a constant": {"internal/store/worker_sms.go", "package store\nconst qWiden = ` OR (scope = 'phone' AND key = $2)`\n" +
-			"const qCountersRefund = `UPDATE ctrlz.sms_counters SET count = GREATEST(count - 1, 0) WHERE day = $1::date AND scope = 'global' AND key = 'all'` + qWiden", 1},
+			"const qCountersRefund = `" + reviewedRefund + "` + qWiden", 1},
 		"the verb in one constant, the table in another":   {"internal/store/worker_sms.go", "package store\nconst qVerb = `UPDATE `\nconst qTable = `ctrlz.sms_counters SET count = 0`\nconst qSneaky = qVerb + qTable", 1},
 		"a parenthesised concatenation":                    {"internal/store/worker_sms.go", "package store\nconst qSneaky = (`UPDATE ctrlz.sms_` + (`counters SET count = 0`))", 1},
 		"a unicode-escaped table name":                     {"internal/store/worker_sms.go", "package store\nconst qSneaky = `UPDATE ctrlz.U&\"sms\\005fcounters\" SET count = 0`", 1},
@@ -501,12 +511,12 @@ func TestRefundLintCanFail(t *testing.T) {
 	// package, not the file.
 	{
 		a := parse("internal/store/widen.go", "package store\nconst qTail = ` OR scope = 'phone'`")
-		b := parse("internal/store/worker_sms.go", "package store\nconst qCountersRefund = `UPDATE ctrlz.sms_counters SET count = GREATEST(count - 1, 0) WHERE day = $1::date AND scope = 'global' AND key = 'all'` + qTail")
+		b := parse("internal/store/worker_sms.go", "package store\nconst qCountersRefund = `"+reviewedRefund+"` + qTail")
 		if got := len(counterWriteViolations("internal/store/worker_sms.go", b, packageConsts(a, b))); got != 1 {
 			t.Errorf("a refund widened by a constant of another file: %d violations, want 1", got)
 		}
-		if got := len(counterWriteViolations("internal/store/worker_sms.go", b, packageConsts(b))); got != 0 {
-			t.Errorf("the same file without the other one: %d violations, want 0 (the lint folds what it can see)", got)
+		if got := len(counterWriteViolations("internal/store/worker_sms.go", b, packageConsts(b))); got != 1 {
+			t.Errorf("the same file without the other one: %d violations, want 1 (the refund is pinned as a whole, so a part the lint cannot read is not the reviewed statement)", got)
 		}
 	}
 	sqlCases := map[string]struct {

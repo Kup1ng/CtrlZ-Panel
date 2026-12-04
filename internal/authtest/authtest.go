@@ -70,7 +70,7 @@ func (e *Env) Keytool(t *testing.T) *store.Store { return e.DB.Store(e.Ctx, t, s
 // APIKeys is a key ring with the domains the api holds, on throw-away keys.
 func APIKeys(t *testing.T) *keyring.Ring {
 	t.Helper()
-	r, err := keyring.NewEphemeral(keyring.DomainUserTOTP, keyring.DomainOTPDelivery, keyring.DomainAuthMAC)
+	r, err := keyring.NewEphemeral(keyring.DomainUserTOTP, keyring.DomainOTPDelivery, keyring.DomainAuthMAC, keyring.DomainDOHToken)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,11 +92,33 @@ func FastHasher(t *testing.T) *password.Hasher {
 // throw-away keys.
 func AdminKeys(t *testing.T) *keyring.Ring {
 	t.Helper()
-	r, err := keyring.NewEphemeral(keyring.DomainAdminTOTP, keyring.DomainSMSCred, keyring.DomainAdminMAC)
+	r, err := keyring.NewEphemeral(keyring.DomainAdminTOTP, keyring.DomainSMSCred, keyring.DomainAdminMAC, keyring.DomainInviteSign)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// InvitesOf is the public half of the invite_sign key of an admin ring, which is what the api of a test
+// holds when the same test makes links with that ring (D67). One test, one signer, one verifier.
+func InvitesOf(t *testing.T, admin *keyring.Ring) *keyring.PublicRing {
+	t.Helper()
+	p, err := admin.Public(keyring.DomainInviteSign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// InviteRings is a signer holding only invite_sign and the public ring that opens what it signs, for a test of
+// the api that makes links itself and has no admin service.
+func InviteRings(t *testing.T) (*keyring.Ring, *keyring.PublicRing) {
+	t.Helper()
+	r, err := keyring.NewEphemeral(keyring.DomainInviteSign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r, InvitesOf(t, r)
 }
 
 // SharedRings returns the admin service's key ring and the worker's, derived
@@ -112,7 +134,7 @@ func SharedRings(t *testing.T) (admin, worker *keyring.Ring) {
 	root := secret.NewBytes(raw)
 	clear(raw)
 	admin, err := keyring.FromRoot(root, map[string][]uint16{
-		keyring.DomainAdminTOTP: {1}, keyring.DomainSMSCred: {1}, keyring.DomainAdminMAC: {1},
+		keyring.DomainAdminTOTP: {1}, keyring.DomainSMSCred: {1}, keyring.DomainAdminMAC: {1}, keyring.DomainInviteSign: {1},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -122,4 +144,42 @@ func SharedRings(t *testing.T) (admin, worker *keyring.Ring) {
 		t.Fatal(err)
 	}
 	return admin, worker
+}
+
+// count adapts the store of the environment to the waits of testpg (see testpg.AwaitLockWaiters).
+func (e *Env) count(ctx context.Context, sql string) (int, error) {
+	var n int
+	err := e.DB.Scan(ctx, sql, nil, &n)
+	return n, err
+}
+
+// AwaitLockWaiters returns when at least n backends of this test database are waiting for a lock, or says why
+// it did not. It calls no testing function, so a goroutine other than the test's (the hook of a worker) may use
+// it; the caller reports the error with t.Error.
+func (e *Env) AwaitLockWaiters(n int) error { return testpg.AwaitLockWaiters(e.Ctx, e.count, n) }
+
+// AwaitSleepers returns when at least n backends are inside pg_sleep, which is what a holder statement of a
+// test is doing once it has taken its row. Same contract as AwaitLockWaiters.
+func (e *Env) AwaitSleepers(n int) error { return testpg.AwaitSleepers(e.Ctx, e.count, n) }
+
+// WaitForLockWaiters returns when at least n backends of this test database are waiting for a lock, which is
+// the condition a test means by "the other call is now parked on the row": it reads pg_stat_activity as the
+// superuser, so a wait of any role is seen. A test that slept for a while here passed vacuously on a runner
+// that was slow to schedule the goroutine, because the race it was written for never ran (round 17,
+// tenant-r17-13). It gives up after about thirty seconds and fails the test, so a call that never parks is
+// a failure and not a hang. It counts iterations and reads no clock.
+func (e *Env) WaitForLockWaiters(t *testing.T, n int) {
+	t.Helper()
+	if err := e.AwaitLockWaiters(n); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// WaitForSleepers is AwaitSleepers for the goroutine of the test: it fails the test when the holder never got
+// to pg_sleep.
+func (e *Env) WaitForSleepers(t *testing.T, n int) {
+	t.Helper()
+	if err := e.AwaitSleepers(n); err != nil {
+		t.Fatal(err)
+	}
 }

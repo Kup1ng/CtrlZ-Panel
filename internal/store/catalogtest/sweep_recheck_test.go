@@ -8,20 +8,22 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
 )
 
-// Review round 5, db-r5-7. A sweep of the shape "pk IN (SELECT pk ... WHERE p LIMIT n)"
-// bounds its batch, and under READ COMMITTED it loses the predicate: a row that another
-// transaction updated after the statement's snapshot is re-read for the outer statement
-// and judged by the OUTER WHERE alone, so a predicate that only the subselect carries is
-// not asked again on the new version. The sweep then clears a TOTP setup the user has just
-// restarted, or deletes a throttle window a hit has just reopened.
+// Review round 5, db-r5-7, and round 16, db-r16-21. A sweep of the shape "pk IN (SELECT pk ... WHERE p LIMIT n)"
+// bounds its batch, and under READ COMMITTED it lost the predicate: a row that another transaction updated after
+// the statement's snapshot is re-read for the outer statement and judged by the OUTER WHERE alone, so a predicate
+// that only the subselect carries was not asked again on the new version. The sweep then cleared a TOTP setup the
+// user had just restarted, or deleted a throttle window a hit had just reopened.
 //
-// Each case holds the row with an uncommitted update, starts the sweep (which reads the old
-// version in its subselect and waits for the row lock in its outer statement), commits the
-// update, and expects the sweep to leave the row alone.
+// Round 16 gave the sweeps the one shape of internal/store/locks.go: the rows are picked once, in key order, with
+// FOR UPDATE SKIP LOCKED, so a sweep never waits for a row somebody holds, and a row that was updated after the
+// snapshot is locked at its new version and judged again by the subselect's own predicate (the outer statement
+// repeats it as well). Each case holds the row with an uncommitted update (the restart, the reopening), runs the
+// sweep, and expects it to return at once, without waiting for the row, and to leave the row alone; after the
+// update commits a second sweep leaves it alone too, because the new version is not expired.
 
-// TestSweepsRecheckTheirPredicateOnAConcurrentlyUpdatedRow is the behaviour test of
-// internal/lint TestBoundedSweeps's re-check requirement.
-func TestSweepsRecheckTheirPredicateOnAConcurrentlyUpdatedRow(t *testing.T) {
+// TestSweepsLeaveARowThatIsBeingUpdatedAlone is the behaviour test of internal/lint TestBoundedSweeps's re-check
+// requirement and of the never-waits half of rule lock-order.
+func TestSweepsLeaveARowThatIsBeingUpdatedAlone(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 
 	h.exec(`UPDATE ctrlz.users SET totp_secret_ct = '\x01', totp_pending_at = now() - interval '20 minutes', totp_enabled_at = NULL WHERE id = $1`, h.A.User)
@@ -73,35 +75,33 @@ func TestSweepsRecheckTheirPredicateOnAConcurrentlyUpdatedRow(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var pid int
-			if err := stx.QueryRow(h.ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-				t.Fatal(err)
-			}
 			type answer struct {
 				n   int
 				err error
 			}
-			done := make(chan answer, 1)
-			go func() {
-				var n int
-				err := stx.QueryRow(h.ctx, c.sweep).Scan(&n)
-				done <- answer{n, err}
-			}()
-			waitUntilBlocked(t, h, pid)
+			run := func() answer {
+				done := make(chan answer, 1)
+				go func() {
+					var n int
+					err := stx.QueryRow(h.ctx, c.sweep).Scan(&n)
+					done <- answer{n, err}
+				}()
+				select {
+				case a := <-done:
+					return a
+				case <-time.After(10 * time.Second):
+					t.Fatal("the sweep waited for a row that another transaction holds: a sweep skips what is held")
+					return answer{}
+				}
+			}
+			if got := run(); got.err != nil || got.n != 0 {
+				t.Fatalf("the sweep of a row that is being updated: %d rows, err %v, want 0 and no error", got.n, got.err)
+			}
 			if err := wtx.Commit(h.ctx); err != nil {
 				t.Fatal(err)
 			}
-			var got answer
-			select {
-			case got = <-done:
-			case <-time.After(30 * time.Second):
-				t.Fatal("the sweep never finished after the update committed")
-			}
-			if got.err != nil {
-				t.Fatalf("sweep: %v", got.err)
-			}
-			if got.n != 0 {
-				t.Errorf("the sweep removed %d rows of a row that was updated after its snapshot, want 0", got.n)
+			if got := run(); got.err != nil || got.n != 0 {
+				t.Errorf("the sweep removed %d rows of a row that was updated after its snapshot, want 0 (err %v)", got.n, got.err)
 			}
 			if _, err := stx.Exec(h.ctx, `RESET ROLE`); err != nil {
 				t.Fatal(err)
@@ -112,20 +112,4 @@ func TestSweepsRecheckTheirPredicateOnAConcurrentlyUpdatedRow(t *testing.T) {
 			}
 		})
 	}
-}
-
-// waitUntilBlocked waits until the backend is waiting for a lock.
-func waitUntilBlocked(t *testing.T, h *harness, pid int) {
-	t.Helper()
-	for i := 0; i < 400; i++ {
-		var n int
-		if err := h.super.QueryRow(h.ctx, "SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'", pid).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		if n == 1 {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatal("the sweep never waited for the row lock")
 }

@@ -52,7 +52,9 @@ var claimColumnMention = regexp.MustCompile(`(?i)(?:\b[a-z_][a-z0-9_]*\.)?\b[a-z
 
 // claimColumns are the claim columns that exist. claimMigrationProblems fails for a timestamp
 // column of a migration that is named like a claim and is not listed.
-var claimColumns = map[string]bool{"claimed_until": true, "delivery_claimed_until": true}
+// claim_link_at (D82, endpoints) is the time a claim link was minted, not a lease: no statement compares it with the clock, and it does not
+// end in claimed_until, so claimColumnMention never judges a use of it. It is listed so the migration check knows the name was decided.
+var claimColumns = map[string]bool{"claimed_until": true, "delivery_claimed_until": true, "claim_link_at": true}
 
 // claimColumnDeclaration finds a timestamptz column whose name is a claim or a lease.
 var claimColumnDeclaration = regexp.MustCompile(`(?i)\b([a-z0-9_]*(?:claim|lease)[a-z0-9_]*)\s+timestamptz\b`)

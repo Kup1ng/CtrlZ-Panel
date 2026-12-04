@@ -58,13 +58,35 @@ const (
 	// claims before it counts them.
 
 	// RankCounters: sms_counters. Inside the rank the rows are ordered by the
-	// store (a refund locks the one global row of a day, days in order).
+	// store (a refund locks at most one shard row of the day's global count, without waiting, days in order).
 	RankCounters Rank = 500
+
+	// RankIdempotency is where the tenant's profile-creation lock and the idempotency keys sit,
+	// before users: a Create or an Import takes the lock first and a profile insert key-shares users
+	// afterwards. The key row is inserted by the first statement of a request and updated by its
+	// last, and the insert makes the row this transaction's own, so the late update waits for
+	// nobody (spec 3.1).
+	RankIdempotency Rank = 50
+
+	// RankClients and RankProfile: the profile and its content tables are one rank, because a
+	// profile write locks the profile row and then writes its content, and a delete cascades into
+	// all of them. clients come first: the delete of a profile locks the clients that name it before
+	// the DELETE, since the foreign keys write them through ON DELETE SET NULL (spec 3.3). Both sit
+	// before tenant_audit_log, which lock and unlock write after the profile.
+	RankClients Rank = 430
+	RankProfile Rank = 435
 
 	// RankConfig is the band of every table whose order inside the band is the
 	// business of its own functions (P0 tenant configuration, the catalog, the
 	// nodes): the code claims no order between them, so they share a number.
 	RankConfig Rank = 700
+
+	// RankOutbox: policy_outbox and batch_jobs, one above the band. A delete of a profile cascades
+	// into batch_jobs and key-shares endpoints and schedule_windows (the band) before it marks the
+	// outboxes, and a job marks before its finishing UPDATE of its row.
+	RankOutbox Rank = 710
+	// RankJobOutbox: job_outbox, below the audit log.
+	RankJobOutbox Rank = 720
 
 	// RankAudit is last: the audit log and its advisory lock are taken at the
 	// end of a transaction by every admin write, so they can be taken after
@@ -111,6 +133,20 @@ func buildRanks() map[string]Rank {
 		"tenant_audit_log":      460,
 		"tenant_entitlements":   470,
 
+		"idempotency_keys": RankIdempotency,
+		"clients":          RankClients,
+
+		// The profile and its content (spec 3.1).
+		"profiles": RankProfile, "profile_options": RankProfile, "profile_filters": RankProfile,
+		"profile_services": RankProfile, "rule_folders": RankProfile, "rules": RankProfile, "block_pages": RankProfile,
+		// A logo is the parent of block_pages.logo_asset_id (ON DELETE SET NULL until 0109, NO ACTION since: a key check of block_pages), so the sweep's DELETE of an asset reaches block_pages,
+		// a profile-rank table: an asset ranked in the config band would be locked before the page and the guard refuses the sweep
+		// (B7 red run). At the profile rank the two share a band; the insert of an asset never raises the highest rank held, so it is
+		// unchanged.
+		"tenant_assets": RankProfile,
+
+		"policy_outbox": RankOutbox, "batch_jobs": RankOutbox, "job_outbox": RankJobOutbox,
+
 		// A login code is locked, then the invite it spends (auth_register_user);
 		// the worker claims codes and outbox messages and only then counts them.
 		"otp_challenges": 480,
@@ -152,19 +188,22 @@ var rankTable = sync.OnceValue(buildRanks)
 // configBand lists the RankConfig tables.
 func configBand() []string {
 	return []string{
-		"analytics_read_floors", "announcements", "authorized_ips", "batch_jobs", "block_pages",
+		// P5 (migration 0108): the six tables of spec 3.3 join the band. Every transaction of 7.1, 7.2 and 7.4 takes tenants first and
+		// then these in the order its section names, which is the code's business and not a rank.
+		"activity_coverage", "analytics_gaps", "analytics_ingest_state", "analytics_purges", "domain_tests", "filter_preview_results",
+		"analytics_read_floors", "announcements", "authorized_ips", "block_roots",
 		"bundles", "catalog_common_domains", "catalog_filter", "catalog_filter_mode", "catalog_filter_table",
-		"catalog_infra_denylist", "catalog_protected_domains", "catalog_rewrites", "catalog_service",
+		"catalog_infra_denylist", "catalog_no_redirect_domain", "catalog_protected_domains", "catalog_rewrites", "catalog_service",
 		"catalog_service_alias", "catalog_service_category", "catalog_service_domain", "catalog_versions",
-		"certificates", "clients", "config_log", "config_snapshot", "domain_settings", "endpoint_ddns_hosts",
-		"endpoint_groups", "endpoint_types", "endpoints", "entitlement_defaults", "feedback_items",
-		"filter_preview_jobs", "geoip_versions", "idempotency_keys", "ip_claims", "ip_proof_challenges",
-		"job_outbox", "leases", "location_availability", "locations", "node_certs", "node_enrollments",
-		"node_location_configs", "node_pairs", "node_quarantine", "node_resolver_rules", "node_upstreams",
-		"nodes", "policy_artifacts", "policy_outbox", "profile_download_tokens", "profile_filters",
-		"profile_options", "profile_presets", "profile_services", "profiles", "public_settings",
-		"rule_folders", "rules", "schedule_windows", "schema_migrations", "setup_share_tokens",
-		"tenant_assets", "unblock_requests", "update_status",
+		"certificates", "config_log", "config_snapshot", "domain_settings", "endpoint_ddns_hosts",
+		"endpoint_groups", "endpoint_types", "endpoints", "feedback_items",
+		"filter_preview_jobs", "free_dns_counter_batches", "free_dns_counters", "free_dns_settings", "geoip_versions", "ip_claims",
+		"leases", "location_availability", "locations", "node_addresses_retired", "node_certs", "node_dns_requests", "node_dns_state", "node_enrollments",
+		"node_location_config_state", "node_location_configs", "node_pairs", "node_quarantine", "node_resolver_rules", "node_spki_retired", "node_upstreams",
+		"nodes", "pair_event_state", "plans", "policy_artifacts", "profile_download_tokens",
+		"profile_presets", "proxy_settings", "public_settings",
+		"schedule_windows", "schema_migrations", "setup_share_tokens",
+		"unblock_requests", "update_status",
 	}
 }
 
@@ -196,4 +235,23 @@ func Tables() []string {
 // column of either table or DELETE from it (db-r8-1). TestLockOrderRule and
 // catalog check 21 also fail for a FOR UPDATE or FOR SHARE on either, in a
 // statement or a database function.
-func Inert(table string) bool { return table == "tenants" || table == "admin_users" }
+func Inert(table string) bool { return InertByRoles(table) || InertByWriters(table) }
+
+// InertByRoles are the inert tables whose premise is read from the roles: no login role updates a
+// column of a unique index or deletes (catalog check 21, db-r8-1).
+func InertByRoles(table string) bool { return table == "tenants" || table == "admin_users" }
+
+// InertByWriters are the global tables a tenant transaction only key-shares through foreign keys
+// (a rule's target location, a profile's filter, mode and service). They are inert for a different
+// reason: their writers are the seed, the catalog importer (P6) and the location admin (P4b), and
+// none of those touches a tenant table, so a wait on a row of one of these tables can never close a
+// cycle with a tenant transaction. Their roles do hold UPDATE and the importers do upsert, so the
+// grant premise of InertByRoles does not hold for them and is not asked; what check 21 and
+// TestLockOrderRule still refuse is a FOR UPDATE or FOR SHARE on them, as on tenants (spec 3.1).
+func InertByWriters(table string) bool {
+	switch table {
+	case "locations", "catalog_filter", "catalog_filter_mode", "catalog_service":
+		return true
+	}
+	return false
+}

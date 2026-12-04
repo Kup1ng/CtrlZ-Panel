@@ -6,6 +6,7 @@ import {useMemo, useState, type ReactNode} from "react";
 
 import {useShellShortcuts} from "../hooks/useShellShortcuts.ts";
 import {useDirection} from "../hooks/useLogicalEdge.ts";
+import {AccountCode} from "./AccountCode.tsx";
 import {BannerStack} from "./BannerStack.tsx";
 import {BellDialog} from "./Bell.tsx";
 import {JumpPalette} from "./JumpPalette.tsx";
@@ -50,10 +51,15 @@ export type AppShellProps = {
   nav: NavItem[];
   /** From the `sidebar_state` cookie, read on the server, so a collapsed sidebar does not flash open (T-114). */
   defaultSidebarOpen: boolean;
+  /** The admin's user menu (spec 13): a node of the app, shown at the foot of the sidebar in both the desktop and the mobile panel. */
+  userMenu?: ReactNode;
+  /** The tenant panel shows its account code (D82): in the phone bar and in a strip above every page on a wide screen. The admin app has none. */
+  showAccountCode?: boolean;
   children: ReactNode;
 };
 
-export function AppShell({nav, defaultSidebarOpen, children}: AppShellProps) {
+// The app (panel or admin) is not a prop: it comes from AppProviders, which each app's layout feeds (wp4-r5-9).
+export function AppShell({nav, defaultSidebarOpen, userMenu, showAccountCode, children}: AppShellProps) {
   const c = useTranslations("common");
   const dir = useDirection();
   const [logoutOpen, setLogoutOpen] = useState(false);
@@ -84,12 +90,12 @@ export function AppShell({nav, defaultSidebarOpen, children}: AppShellProps) {
           }}
           toggleShortcut={false}
           scrollMode="content"
-          navbar={<MobileBar />}
+          navbar={<MobileBar showAccountCode={showAccountCode} />}
           sidebar={
             <>
-              <ShellSidebar nav={nav} />
+              <ShellSidebar nav={nav} userMenu={userMenu} />
               <Sidebar.Mobile backdrop="opaque">
-                <ShellSidebar nav={nav} mobile />
+                <ShellSidebar nav={nav} userMenu={userMenu} mobile />
               </Sidebar.Mobile>
             </>
           }
@@ -97,6 +103,11 @@ export function AppShell({nav, defaultSidebarOpen, children}: AppShellProps) {
           <ShellKeys openPalette={ui.openPalette} />
           <SessionGate>
             <div id="main-content" tabIndex={-1} className="shell-page">
+              {showAccountCode ? (
+                <div className="shell-account-bar">
+                  <AccountCode placement="desktop" />
+                </div>
+              ) : null}
               {children}
             </div>
           </SessionGate>

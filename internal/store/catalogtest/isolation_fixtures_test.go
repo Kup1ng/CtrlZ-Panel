@@ -31,7 +31,11 @@ type fnFix struct {
 	own     string // the rows the success call answers, as fnCtx.summary prints them
 	cross   string // the rows the cross call answers; "*" accepts any answer
 	noCross bool   // the function takes no id: the tenant setting is its only selector
-	effect  string
+	// settingOptional marks a tenant function that serves callers with no setting as well (auth_otp_issue: a login code is
+	// issued before any tenant is known, and the setting only stamps the code of a phone change, question 15), so the case
+	// that calls it with no setting and expects a refusal does not apply.
+	settingOptional bool
+	effect          string
 }
 
 // fnCtx is the transaction a case runs in. It is rolled back, so no case leaves a trace.
@@ -125,9 +129,12 @@ func (h *harness) fnFixtures() map[string]fnFix {
 	// otp plants a consumed or open OTP challenge for the tenant's own phone.
 	otp := func(consumed bool, purpose, phone func(s catalogtest.SeedIDs) string, name string) func(f *fnCtx, s catalogtest.SeedIDs) {
 		return func(f *fnCtx, s catalogtest.SeedIDs) {
-			f.exec(`INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at)
-				VALUES ($1, $2, $3, '\x01', now() + interval '5 minutes', CASE WHEN $4::boolean THEN now() END)`,
-				f.id(name, s), phone(s), purpose(s), consumed)
+			// The four purposes that belong to an account carry its tenant, as auth_otp_issue stamps them (question 15);
+			// the scoped functions read the challenge only through that column.
+			f.exec(`INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at, tenant_id)
+				VALUES ($1, $2, $3, '\x01', now() + interval '5 minutes', CASE WHEN $4::boolean THEN now() END,
+				        CASE WHEN $3::text IN ('login', 'reset', 'phone_old', 'phone_new') THEN $5::uuid END)`,
+				f.id(name, s), phone(s), purpose(s), consumed, s.Tenant)
 		}
 	}
 	own := func(s catalogtest.SeedIDs) string { return s.Phone }
@@ -146,12 +153,24 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			},
 			call: `SELECT body FROM ctrlz_fn.announcements_for_tenant() ORDER BY body`, args: byTenant,
 			own: "(ann-B.tenant)(hello)", noCross: true, effect: fxReads},
+		// Each tenant is moved to a plan of its own name, so that B's call answering B's plan and not A's (nor the
+		// default's) shows the function reads the caller's tenant row and nothing else.
+		"tenant_plan": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				f.exec(`INSERT INTO ctrlz.plans (name, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens,
+					max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims)
+					SELECT 'plan-' || $1::text, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens,
+					max_rules_per_request, max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims
+					FROM ctrlz.plans WHERE is_default`, s.Tenant)
+				f.exec(`UPDATE ctrlz.tenants SET plan_id = (SELECT id FROM ctrlz.plans WHERE name = 'plan-' || $1::text) WHERE id = $1`, s.Tenant)
+			},
+			call: `SELECT name FROM ctrlz_fn.tenant_plan()`, args: byTenant, own: "(plan-B.tenant)", noCross: true, effect: fxReads},
 		"auth_phone_change_complete": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
 				f.exec(`DELETE FROM ctrlz.phone_change_requests WHERE tenant_id = $1`, s.Tenant)
-				f.exec(`INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at) VALUES
-					($1, $3, 'phone_old', '\x01', now() + interval '5 minutes', now()), ($2, $4, 'phone_new', '\x01', now() + interval '5 minutes', now())`,
-					f.id("old", s), f.id("new", s), s.Phone, newPhone(s))
+				f.exec(`INSERT INTO ctrlz.otp_challenges (id, phone_e164, purpose, code_hash, expires_at, consumed_at, tenant_id) VALUES
+					($1, $3, 'phone_old', '\x01', now() + interval '5 minutes', now(), $5), ($2, $4, 'phone_new', '\x01', now() + interval '5 minutes', now(), $5)`,
+					f.id("old", s), f.id("new", s), s.Phone, newPhone(s), s.Tenant)
 				f.exec(`INSERT INTO ctrlz.phone_change_requests (tenant_id, id, user_id, new_phone_e164, old_otp_id, new_otp_id, expires_at)
 					VALUES ($1, $2, $3, $4, $5, $6, now() + interval '10 minutes')`,
 					s.Tenant, f.id("req", s), s.User, newPhone(s), f.id("old", s), f.id("new", s))
@@ -177,23 +196,47 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.User, s.Tenant} }, own: "(6)", cross: "", effect: fxReads},
 		"auth_user_flags":   {call: `SELECT has_password FROM ctrlz_fn.auth_user_flags($1)`, args: user, own: "(true)", cross: "", effect: fxReads},
 		"endpoint_pair_ips": {call: `SELECT endpoint_id FROM ctrlz_fn.endpoint_pair_ips()`, args: byTenant, own: "(B.endpoint)", noCross: true, effect: fxReads},
-		"ip_claim_check": {call: `SELECT outcome FROM ctrlz_fn.ip_claim_check($1)`,
-			args: func(_, s catalogtest.SeedIDs) []any { return []any{pfx(s.Prefix)} }, own: "(own)", cross: "(unavailable)", effect: fxReads},
-		"ip_claim_open_challenge": {call: `SELECT length(label) FROM ctrlz_fn.ip_claim_open_challenge($1)`,
-			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Claim} }, own: "(26)", cross: "", effect: fxChanges},
+		// Takes the transaction-level advisory lock of the caller's tenant and answers whether it locked: the isolation it needs shown is that
+		// B's call locks B's key (it reads no tenant table, so no row of either tenant can change).
+		"profile_tenant_lock": {call: `SELECT ctrlz_fn.profile_tenant_lock()`, args: byTenant, own: "(true)", noCross: true, effect: fxReads},
 		"ip_claim_release": {call: `SELECT outcome FROM ctrlz_fn.ip_claim_release($1)`,
 			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Claim} }, own: "(released)", cross: "(not_found)", effect: fxChanges},
-		"ip_claim_request": {call: `SELECT outcome FROM ctrlz_fn.ip_claim_request($1, $2, 'manual')`,
-			args: func(caller, s catalogtest.SeedIDs) []any {
-				return []any{s.Endpoint, pfx(fmt.Sprintf("203.0.113.%d/32", caller.Index))}
-			}, own: "(active)", cross: "(not_found)", effect: fxChanges},
-		"ip_claim_take": {
+		// D82: a press of the Endpoint's claim link from an address of the caller's own (198.51.100.<n>), Plain DNS on. B's press writes B's
+		// claim; with A's Endpoint id under B's setting the function finds no Endpoint of the tenant.
+		"ip_claim_link": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
-				host := strings.TrimSuffix(s.Prefix, "/32")
-				f.exec(`UPDATE ctrlz.ip_proof_challenges SET observed_at = now(), observed_ip = $2::inet, observed_protocol = 'tcp' WHERE claim_id = $1`, s.Claim, host)
+				f.exec(`UPDATE ctrlz.endpoints SET legacy_dns = true WHERE tenant_id = $1 AND id = $2`, s.Tenant, s.Endpoint)
 			},
-			call: `SELECT outcome FROM ctrlz_fn.ip_claim_take($1, NULL::text, gen_random_uuid())`,
-			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Claim} }, own: "(active)", cross: "(not_found)", effect: fxChanges},
+			call: `SELECT outcome FROM ctrlz_fn.ip_claim_link($1, $2::inet, gen_random_uuid())`,
+			args: func(caller, s catalogtest.SeedIDs) []any {
+				return []any{s.Endpoint, fmt.Sprintf("198.51.100.%d", caller.Index)}
+			}, own: "(active)", cross: "(not_found)", effect: fxChanges},
+		// D82: the sweep releases the claims whose toggle is on, of any tenant. Only tenant 2 has it on and the cutoff is an hour ahead, so B's
+		// call releases B's claim and A's stays.
+		"ip_claim_sweep": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				if s.Index == 2 {
+					f.exec(`UPDATE ctrlz.ip_claims SET auto_delete = true WHERE tenant_id = $1 AND id = $2`, s.Tenant, s.Claim)
+				}
+			},
+			call: `SELECT released FROM ctrlz_fn.ip_claim_sweep(extract(epoch FROM now() + interval '1 hour')::bigint, 1000, gen_random_uuid())`,
+			args: byTenant, own: "(1)", noCross: true, effect: fxChanges},
+		// D82: an admin range over the caller's own claim, pressed within the day. The Endpoint names the tenant.
+		"ip_claim_admin_add": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				f.exec(`INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source)
+					VALUES ($1, $2, ('198.51.' || $3::text || '.7/32')::cidr, 'active', 'link', now(), 'link')`, s.Tenant, s.Endpoint, fmt.Sprint(s.Index))
+			},
+			call: `SELECT outcome FROM ctrlz_fn.ip_claim_admin_add($1, ('198.51.' || $2::text || '.0/24')::cidr, gen_random_uuid())`,
+			args: func(caller, s catalogtest.SeedIDs) []any { return []any{s.Endpoint, fmt.Sprint(caller.Index)} }, own: "(active)", noCross: true, effect: fxChanges},
+		// D82: the lookup of a claim link by its hash. Nothing is stored for the seeded Endpoints, so both calls find no row; the
+		// function reads no column of users, which classifyIsolation checks from its body.
+		"auth_claim_link_by_hash": {call: `SELECT tenant_id FROM ctrlz_fn.auth_claim_link_by_hash(sha256(convert_to($1, 'UTF8')))`,
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				f.exec(`UPDATE ctrlz.endpoints SET claim_link_hash = sha256(convert_to($3::text, 'UTF8')), claim_link_ct = decode('01', 'hex'), claim_link_key = 1, claim_link_at = now()
+					WHERE tenant_id = $1 AND id = $2`, s.Tenant, s.Endpoint, fmt.Sprintf("link-%d", s.Index))
+			},
+			args: func(_, s catalogtest.SeedIDs) []any { return []any{fmt.Sprintf("link-%d", s.Index)} }, own: "(B.tenant)", noCross: true, effect: fxReads},
 		"keytool_totp_declare_lost": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
 				f.exec(`UPDATE ctrlz.users SET totp_secret_ct = '\x435a010001aabb', totp_enabled_at = now() WHERE id = $1`, s.User)
@@ -206,7 +249,33 @@ func (h *harness) fnFixtures() map[string]fnFix {
 				f.exec(`UPDATE ctrlz.users SET totp_secret_ct = '\x0102030405' WHERE id = $1`, s.User)
 			},
 			call: `SELECT ctrlz_fn.keytool_totp_replace($1, '\x0102030405'::bytea, '\x0a0b0c0d'::bytea)`, args: user, own: "(true)", cross: "(false)", effect: fxChanges},
+		// The message goes to sms_outbox, a global table, which no digest of a tenant covers, so the effect is
+		// 'reads' and the answer (true for B's own notice and user, false for A's under B's setting) is what shows
+		// that a row was queued (TestMigration0062LeavesNoInviteMessage and the api tests read the row itself).
+		"tenant_notice_sms": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				f.exec(`UPDATE ctrlz.users SET phone_verified_at = now() WHERE id = $1`, s.User)
+				f.exec(`INSERT INTO ctrlz.notifications (id, tenant_id, kind, severity) VALUES ($1, $2, 'passkey_added', 'info')`, f.id("notice", s), s.Tenant)
+				f.exec(`INSERT INTO ctrlz.tenant_audit_log (tenant_id, user_id, action) VALUES ($1, $2, 'passkey.add')`, s.Tenant, s.User)
+			},
+			call: `SELECT ctrlz_fn.tenant_notice_sms($1, $2, 3)`,
+			args: nil, // the notice id is made by arrange, see argsWithIDs
+			own:  "(true)", cross: "(false)", effect: fxReads},
 		"tenant_set_password": {call: `SELECT ctrlz_fn.tenant_set_password($1, 'argon2id$new')`, args: user, own: "(true)", cross: "(false)", effect: fxChanges},
+		// P5 (0108). The end of an account: the caller's own tenant is the only selector, so B's call ends B and A stays active.
+		"tenant_begin_delete": {call: `SELECT ctrlz_fn.tenant_begin_delete(true)`, own: "(true)", noCross: true, effect: fxChanges},
+		// The purge is keyed by the tenant id it is given: both tenants are deleting, a day old and past their sequence, so B's id removes B and
+		// leaves A (the digest of A must not move, and B's must).
+		"worker_purge_tenant": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				// Two statements: a status that moves into 'deleting' is stamped by the trigger tenants_deleting_stamp (now(), no sequence), and
+				// the arrangement wants a day-old account that is past its sequence.
+				f.exec(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, s.Tenant)
+				f.exec(`UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 1 WHERE id = $1`, s.Tenant)
+			},
+			call: `SELECT ctrlz_fn.worker_purge_tenant($1)`,
+			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Tenant} },
+			own:  "(true)", noCross: true, effect: fxChanges},
 		"worker_enforce_clear_without_live": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
 				rpInForce(f, s)
@@ -240,7 +309,7 @@ func (h *harness) fnFixtures() map[string]fnFix {
 		"auth_otp_consume": {arrange: otp(false, login, own, "otp"), call: `SELECT outcome FROM ctrlz_fn.auth_otp_consume($1, $2, 'login', '\x01'::bytea)`,
 			args: nil, own: "(ok)", cross: "(invalid)", effect: fxChanges},
 		"auth_otp_issue": {call: `SELECT allowed FROM ctrlz_fn.auth_otp_issue($1, 'login', '\x01'::bytea, '\x02'::bytea, '198.51.100.7'::inet, false)`,
-			args: func(caller, _ catalogtest.SeedIDs) []any { return []any{caller.Phone} }, own: "(true)", noCross: true, effect: fxChanges},
+			args: func(caller, _ catalogtest.SeedIDs) []any { return []any{caller.Phone} }, own: "(true)", noCross: true, effect: fxChanges, settingOptional: true},
 		"auth_ticket_peek": {arrange: ticket, call: `SELECT subject_tenant FROM ctrlz_fn.auth_ticket_peek(` + ticketHash("tk") + `, 'mfa')`,
 			args: ticketArgs, own: "(B.tenant)", noCross: true, effect: fxChanges},
 		"auth_ticket_take": {arrange: ticket, call: `SELECT subject_tenant FROM ctrlz_fn.auth_ticket_take(` + ticketHash("tk") + `, 'mfa')`,
@@ -274,6 +343,8 @@ func (f *fnCtx) argsWithIDs(fn string, caller, subject catalogtest.SeedIDs) ([]a
 		// The challenge is the subject's; the phone is the caller's, which is what a request
 		// from B names.
 		return []any{f.id("otp", subject), caller.Phone}, true
+	case "tenant_notice_sms":
+		return []any{subject.User, f.id("notice", subject)}, true
 	case "auth_register_user":
 		return []any{extraPhone(caller), f.id("inv", subject), f.id("otp", subject)}, true
 	}

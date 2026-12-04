@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms"
@@ -83,7 +84,7 @@ func TestNoDriverReadsANonNumberAsABalance(t *testing.T) {
 	}
 	drivers := []driver{
 		{"sms_ir", func(u string) (sms.Sender, error) {
-			return smsir.New(smsir.Config{Credentials: smsir.Credentials{APIKey: secret.New("0123456789abcdef0123456789abcdef")}, BaseURL: u, RootCAs: testtls.Roots()})
+			return smsir.New(smsir.Config{Credentials: smsir.Credentials{APIKey: secret.New("0123456789abcdef0123456789abcdef")}, BaseURL: u, RootCAs: testtls.Roots(), Timeout: 30 * time.Second})
 		}, func(text string) []string {
 			out := []string{`{"status":1,"data":` + jsonString(text) + `}`}
 			if isJSONNumber(text) {
@@ -92,7 +93,7 @@ func TestNoDriverReadsANonNumberAsABalance(t *testing.T) {
 			return out
 		}},
 		{"melipayamak", func(u string) (sms.Sender, error) {
-			return melipayamak.New(melipayamak.Config{Credentials: melipayamak.Credentials{Username: "user", Password: secret.New("pass-word-1")}, BaseURL: u, RootCAs: testtls.Roots()})
+			return melipayamak.New(melipayamak.Config{Credentials: melipayamak.Credentials{Username: "user", Password: secret.New("pass-word-1")}, BaseURL: u, RootCAs: testtls.Roots(), Timeout: 30 * time.Second})
 		}, func(text string) []string {
 			return []string{`{"Value":` + jsonString(text) + `}`}
 		}},
@@ -113,7 +114,7 @@ func TestNoDriverReadsANonNumberAsABalance(t *testing.T) {
 				f, err := s.Balance(context.Background())
 				srv.Close()
 				e, ok := err.(*sms.Error)
-				if err == nil || !ok || e.Class != sms.Transient || e.Code != sms.CodeBadReply || !f.IsZero() {
+				if err == nil || !ok || e.Class() != sms.Transient || e.Code != sms.CodeBadReply || !f.IsZero() {
 					t.Errorf("%s: reply %s: balance %q, err %v; want Transient bad_reply and no balance", d.name, body, f.String(), err)
 				}
 			}

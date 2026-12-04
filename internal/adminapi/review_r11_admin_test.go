@@ -7,6 +7,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // TestTwoAdminsChangingTheLimitsEachNameTheirOwnChange is admin-r11-1. PUT /sms/limits read the old
@@ -38,10 +40,9 @@ func TestTwoAdminsChangingTheLimitsEachNameTheirOwnChange(t *testing.T) {
 		d.limitsRead = func() {
 			if calls.Add(1) == 1 {
 				close(aRead)
-				select {
-				case <-bRead:
-				case <-time.After(1500 * time.Millisecond):
-				}
+				// B may be queued behind A's lock and never read: A gives it this long, which is a bound on
+				// the other writer and not a wait for a state.
+				testwait.Bound(bRead, 1500*time.Millisecond)
 				return
 			}
 			close(bRead)

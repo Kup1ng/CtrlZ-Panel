@@ -16,6 +16,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/digits"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 )
 
 // Rule boundary-input (P1 auth review round 5, rules.md topic 9, spec 14.2 and
@@ -67,11 +68,91 @@ var boundaryProbes = []rune{
 // zwnj is the zero width non-joiner. Persian needs it inside words, and the SMS
 // template text an operator edits is Persian prose, so a field that carries prose
 // may accept it and nothing else of the format characters. The fields are the ones
-// named "body" (an SMS template, an announcement); every other text field, a
-// password and a passkey name included, refuses it.
+// named "body" (an SMS template, an announcement) and the half-space fields below; every
+// other text field refuses it.
 const zwnj rune = 0x200c
 
-func proseField(at string) bool { return strings.HasSuffix(at, ".body") }
+// proseField says whether a field carries Persian prose, which keeps the zero width non-joiner (U+200C): the SMS template and
+// announcement bodies, and (P2 spec 12) the profile name, the folder name, the rule comment and the lock message of the
+// profile routes and schemas. A name or a comment elsewhere (a passkey name) still refuses it.
+func proseField(at string) bool {
+	if strings.HasSuffix(at, ".body") {
+		return true
+	}
+	switch fieldName(at) {
+	case "name", "name_fa", "comment", "message", "title", "lock_message", "alias", "group_name", "names[]", "excluded_ssids[]":
+		return p2Location(at)
+	}
+	return false
+}
+
+// p2Schemas are the components of the profile routes whose names, comments and messages are prose.
+func p2Schemas() map[string]bool {
+	return map[string]bool{"CatalogFilter": true, "CatalogService": true, "CatalogServiceList": true, "Category": true, "DocFolder": true, "DocRule": true, "RulesDocument": true, "RulesDocumentRule": true,
+		"EndpointRef": true, "Folder": true, "FolderCreate": true, "FolderPatch": true, "NewFolder": true, "Profile": true, "ProfileCreate": true,
+		"ProfileDocument": true, "ProfileDuplicate": true, "ProfileLock": true, "ProfileRename": true, "Rule": true, "RuleEditSet": true,
+		"RulePatch": true, "RulesCreate": true, "ProfileList": true, "ProfileCreated": true, "RulePage": true, "RuleList": true, "FolderList": true, "Job": true,
+		// The Endpoint routes (P3 spec 3.8): the ZWNJ exception extends to an Endpoint, a group, a client alias and its group name, and a comment.
+		"Endpoint": true, "EndpointCreate": true, "EndpointCreated": true, "EndpointPage": true, "EndpointPatch": true, "EndpointType": true, "EndpointTypeList": true,
+		"Group": true, "GroupList": true, "GroupCreate": true, "GroupRename": true, "Client": true, "ClientPage": true, "ClientCreate": true, "ClientPatch": true,
+		"ClientBatch": true, "ClientBatchSet": true,
+		// The Apple profile request (P3 spec 7.3): an SSID may hold U+200C, as RULES 9 allows, and the share view shows the Endpoint's name.
+		"AppleProfileRequest": true, "ShareAppleParams": true, "ShareView": true,
+		// The name of an API token (P3 spec 3.8, 6.4): the same exception.
+		"ApiToken": true, "ApiTokenCreate": true, "ApiTokenPatch": true, "ApiTokenCreated": true, "ApiTokenList": true,
+		// The branded block page (P4b 10.5, 13.2): a title and a message are Persian prose, as a profile's comment is, and the page of a
+		// document holds the same two.
+		"BlockPage": true, "BlockPageWrite": true, "DocBlockPage": true, "UnblockRequest": true, "UnblockPage": true}
+}
+
+// blockPageMessage says the path is the message of the block page of a profile or of a visitor's unblock request: the second textarea of
+// the product (P4b 10.4, 10.5). The block page keeps line breaks and tabs, as the feedback body does, on the same pattern.
+func blockPageMessage(at string) bool {
+	rest, ok := strings.CutPrefix(at, "components.schemas.")
+	if !ok || fieldName(at) != "message" {
+		return false
+	}
+	name, _, _ := strings.Cut(rest, ".")
+	switch name {
+	case "BlockPage", "BlockPageWrite", "DocBlockPage", "UnblockRequest", "UnblockPage":
+		return true
+	}
+	return false
+}
+
+// p2Location says the path of the schema (at) is below an operation of /profiles or one of the components above.
+func p2Location(at string) bool {
+	if strings.Contains(at, " /profiles") || strings.Contains(at, " /endpoints") || strings.Contains(at, " /endpoint-groups") {
+		return true
+	}
+	if rest, ok := strings.CutPrefix(at, "components.schemas."); ok {
+		name, _, _ := strings.Cut(rest, ".")
+		return p2Schemas()[name]
+	}
+	return false
+}
+
+// pemFieldNames are the request fields that carry a PEM text (p4-nodes 4.3): a certificate chain and its private key. A PEM
+// is lines, so these two may accept the line feed and the carriage return and nothing else of the probes; their pattern
+// (`pem` in the admin document) starts with a BEGIN line, so empty and blank values are still refused.
+var pemFieldNames = map[string]bool{"chain_pem": true, "key_pem": true}
+
+func pemField(at string) bool { return pemFieldNames[fieldName(at)] }
+
+// halfSpaceFieldNames are the request fields a person types on a Persian keyboard that types U+200C
+// inside words and that the server drops it from (round 18, primitives-r18-3, D64 zwnj-fields): a password
+// (password.Normalize, the one function every hash and every check goes through) and the name of a
+// passkey (RenamePasskey). They take the `prose` pattern, which lets only U+200C through of the format
+// characters, and the lint holds both directions: a field of this set on a pattern that refuses the
+// half-space fails (a Persian user would be sent into a loop of refusals for a key they did not know they
+// pressed), and the half-space is exempt from the probes only for a field of this set.
+var halfSpaceFieldNames = map[string]bool{"password": true, "new_password": true, "current_password": true}
+
+// halfSpaceField says whether the schema at "at" is one of those fields. The passkey name is told apart
+// from the other fields called name by the schema that holds it.
+func halfSpaceField(at string) bool {
+	return halfSpaceFieldNames[fieldName(at)] || (fieldName(at) == "name" && strings.Contains(at, "RenamePasskeyRequest"))
+}
 
 // codeFields is the floor of the request strings the server folds with the paste fold of
 // internal/auth/digits (digits.Typed for a code, the phone parser for a number), by the last name of
@@ -114,6 +195,31 @@ func pastePattern(p string) bool {
 
 // pasteField is the exemption: a field of the list on one of the two patterns.
 func pasteField(at, pattern string) bool { return codeField(at) && pastePattern(pattern) }
+
+// multilineField is the exemption for the one message a person writes in a textarea: the body of the feedback request (P3 spec 9.2,
+// p3-D6-r2-1), on httpx.MultilinePattern and no other. The pattern lets line breaks, a tab and the direction marks through
+// (httpx.MultilineMark) and the lint holds that every other probe is still refused there. A body of another request, or this one
+// on another pattern, gets no exemption.
+//
+// The second place is the Xray text of the admin routes (p4b-proxy 7.3, 13.1): a pasted configuration, a list of share links and a
+// fragment are several lines, so the request fields `text` and `fragment` of the Xray schemas (and the revealed `fragment` of the answer)
+// take the same pattern. The name of the schema holds "xray" and the pattern is the one text, so a field of another request gets nothing.
+func multilineField(at, pattern string) bool {
+	if pattern != httpx.MultilinePattern {
+		return false
+	}
+	low := strings.ToLower(at)
+	if blockPageMessage(at) {
+		return true
+	}
+	switch fieldName(at) {
+	case "body":
+		return strings.Contains(low, "feedback")
+	case "text", "fragment", "preview":
+		return strings.Contains(low, "xray")
+	}
+	return false
+}
 
 // checkBounds returns one finding per unbounded schema of the document.
 func checkBounds(raw []byte) ([]string, error) {
@@ -216,40 +322,9 @@ func checkBoundsUsed(raw []byte) ([]string, map[string]bool, error) {
 // emptyGrandfathered is the tenant document's strings that still accept the empty or the
 // blank value, by location. Each one is answered with a 4xx by its handler (the tenant fuzz
 // sends "" and "   " to every one and requires no 5xx), but none was bounded in the
-// document, and the tenant area belongs to another work package of round 5: the list is
 // declared here so it can only shrink. An entry that no longer matches fails
 // TestOpenAPIBoundsEveryInput, so the day a field is bounded its entry has to go.
-var emptyGrandfathered = map[string]bool{
-	"GET /announcements.parameters[0](cursor)":                                                                                                true,
-	"PATCH /account/passkeys/{id}.requestBody.application/json.name":                                                                          true,
-	"PATCH /account/preferences.requestBody.application/json.onboarding_state.{^[A-Za-z][A-Za-z0-9_.-]{0,63}$}":                               true,
-	"POST /account/passkeys/finish.requestBody.application/json.clientExtensionResults.{^[a-z][a-zA-Z0-9]{0,31}$}.{^[a-z][a-zA-Z0-9]{0,31}$}": true,
-	"POST /account/passkeys/finish.requestBody.application/json.response.attestationObject":                                                   true,
-	"POST /account/passkeys/finish.requestBody.application/json.response.authenticatorData":                                                   true,
-	"POST /account/passkeys/finish.requestBody.application/json.response.clientDataJSON":                                                      true,
-	"POST /account/passkeys/finish.requestBody.application/json.response.publicKey":                                                           true,
-	"POST /account/passkeys/finish.requestBody.application/json.response.signature":                                                           true,
-	"POST /account/passkeys/finish.requestBody.application/json.response.userHandle":                                                          true,
-	"POST /account/phone/change.requestBody.application/json.new_phone":                                                                       true,
-	"POST /account/phone/change/{id}/confirm.requestBody.application/json.new_code":                                                           true,
-	"POST /account/phone/change/{id}/confirm.requestBody.application/json.old_code":                                                           true,
-	"POST /account/totp/confirm.requestBody.application/json.code":                                                                            true,
-	"POST /auth/invites/lookup.requestBody.application/json.token":                                                                            true,
-	"POST /auth/login/otp.requestBody.application/json.code":                                                                                  true,
-	"POST /auth/login/otp.requestBody.application/json.phone":                                                                                 true,
-	"POST /auth/login/password.requestBody.application/json.phone":                                                                            true,
-	"POST /auth/login/totp.requestBody.application/json.recovery_code":                                                                        true,
-	"POST /auth/otp/request.requestBody.application/json.invite_token":                                                                        true,
-	"POST /auth/otp/request.requestBody.application/json.phone":                                                                               true,
-	"POST /auth/password/reset/complete.requestBody.application/json.recovery_code":                                                           true,
-	"POST /auth/password/reset/verify.requestBody.application/json.code":                                                                      true,
-	"POST /auth/password/reset/verify.requestBody.application/json.phone":                                                                     true,
-	"POST /auth/reauth.requestBody.application/json.otp_code":                                                                                 true,
-	"POST /auth/reauth.requestBody.application/json.recovery_code":                                                                            true,
-	"POST /auth/register.requestBody.application/json.code":                                                                                   true,
-	"POST /auth/register.requestBody.application/json.invite_token":                                                                           true,
-	"POST /auth/register.requestBody.application/json.phone":                                                                                  true,
-}
+var emptyGrandfathered = map[string]bool{}
 
 // emptyCheck walks what a request can carry and asks every string that is not an enum or a
 // constant to refuse the empty string and the blank one. Round 5 found a login that
@@ -273,6 +348,9 @@ var mayBeEmpty = map[string]string{
 	"current_password":   "a password is any text; an empty one is a wrong password and answers like one",
 	"new_password":       "any text reaches the strength gate, whose length rules refuse an empty or blank one with 422 before anything is stored",
 	"q":                  "an empty search is the unfiltered list",
+	"note":               "the note on an Xray config is a remark of the admin, and no remark is the same as an empty one (p4b-proxy 7.3)",
+	"userHandle":         "an authenticator that holds no user handle sends it empty, which is the same as absent (the field is nullable); a login with none is a discoverable one and the handle is not a key anything is looked up by (tenant-r18-3)",
+	"publicKey":          "the public key a registration carries is nullable, and an empty value is the same as absent: the library reads the key from the attestation (tenant-r18-3)",
 	"cost_per_message":   "an empty string clears the price (documented on the field)",
 	"sms_cost_cap_daily": "an empty string means no money cap (documented on the field)",
 }
@@ -492,11 +570,20 @@ func (c *boundsCheck) str(at string, s *openapi3.Schema) {
 			c.add(at, "pattern does not compile: %v", err)
 			return
 		}
+		if halfSpaceField(at) && !re.MatchString("a"+string(zwnj)+"a") {
+			c.add(at, "pattern %q refuses U+200C, which the server drops from this field: a person on a Persian keyboard is refused for a key they did not know they pressed (round 18, primitives-r18-3)", s.Pattern)
+		}
 		for _, p := range boundaryProbes {
-			if p == zwnj && proseField(at) {
+			if p == zwnj && (proseField(at) || halfSpaceField(at)) {
 				continue
 			}
 			if pasteField(at, s.Pattern) && digits.PasteMark(p) {
+				continue
+			}
+			if multilineField(at, s.Pattern) && httpx.MultilineMark(p) {
+				continue
+			}
+			if pemField(at) && (p == 0x0a || p == 0x0d) {
 				continue
 			}
 			for _, probe := range []string{"a" + string(p) + "a", "1" + string(p) + "1", string(p)} {
@@ -639,6 +726,11 @@ func TestBoundsLintCanFail(t *testing.T) {
 		"allOf member":        {"      allOf:\n        - {type: string, maxLength: 3}\n", "no enum, const or pattern"},
 		"items of an array":   {"      type: array\n      maxItems: 2\n      items: {type: string}\n", "string without maxLength"},
 		"query integer clean": {"      type: integer\n      minimum: 1\n      maximum: 100\n", ""},
+		// Round 18 (primitives-r18-3): a password takes the half-space and no other format character.
+		"a password on the prose pattern":        {"      type: object\n      properties:\n        password: {type: string, maxLength: 9, pattern: '^(?:[^\\p{C}]|\\x{200C})*$'}\n", ""},
+		"a password that refuses the half-space": {"      type: object\n      properties:\n        password: {type: string, maxLength: 9, pattern: '^[^\\p{C}]*$'}\n", "refuses U+200C"},
+		"a password that accepts every format":   {"      type: object\n      properties:\n        password: {type: string, maxLength: 9, pattern: '^[^\\p{Cc}]*$'}\n", "accepts U+00AD"},
+		"another field on the prose pattern":     {"      type: object\n      properties:\n        title: {type: string, maxLength: 9, pattern: '^(?:[^\\p{C}]|\\x{200C})*$'}\n", "accepts U+200C"},
 	}
 	for name, c := range cases {
 		found, err := checkBounds([]byte(head + c.schema))
@@ -654,6 +746,31 @@ func TestBoundsLintCanFail(t *testing.T) {
 		}
 	}
 
+	// The feedback body is the one multi-line field (p3-D6-r2-1): httpx.MultilinePattern is clean there, and it is not a pass for another
+	// field, for another pattern, or for a pattern that also lets a bidi override or a zero width space through. The override case
+	// lets through U+202E and none of the other marks: the lint stops at the first probe a pattern accepts, so a pattern that also
+	// took the tab would report the tab and the case could not fail on the override (p3-D6-r3-1).
+	feedback := "openapi: 3.1.0\ninfo: {title: t, version: '1'}\npaths: {}\ncomponents:\n  schemas:\n    FeedbackCreate:\n      type: object\n      properties:\n        body: "
+	for label, c := range map[string]struct{ doc, want string }{
+		"the multiline pattern on the feedback body":    {feedback + "{type: string, maxLength: 9, pattern: '" + httpx.MultilinePattern + "'}\n", ""},
+		"the multiline pattern on another field":        {strings.Replace(feedback, "FeedbackCreate", "Other", 1) + "{type: string, maxLength: 9, pattern: '" + httpx.MultilinePattern + "'}\n", "accepts U+0009"},
+		"a wider pattern on the feedback body":          {feedback + "{type: string, maxLength: 9, pattern: '^[^\\p{Cc}]*$'}\n", "accepts U+00AD"},
+		"the override let through on the feedback body": {feedback + "{type: string, maxLength: 9, pattern: '^[^\\s\\p{C}](?:[^\\p{C}]|\\x{202E})*$'}\n", "accepts U+202E"},
+		"the nameprose pattern on the feedback body":    {feedback + "{type: string, maxLength: 9, pattern: '^(?:[^\\s\\p{C}])(?:[^\\p{C}]|\\x{200C})*$'}\n", ""},
+	} {
+		found, err := checkBounds([]byte(c.doc))
+		if err != nil {
+			t.Errorf("%s: %v", label, err)
+			continue
+		}
+		switch {
+		case c.want == "" && len(found) != 0:
+			t.Errorf("%s: unexpected findings %v", label, found)
+		case c.want != "" && !strings.Contains(strings.Join(found, "\n"), c.want):
+			t.Errorf("%s: findings %v, want one containing %q", label, found, c.want)
+		}
+	}
+
 	// The mutants of the review, applied to the real document.
 	root := repoRoot(t)
 	raw, err := os.ReadFile(filepath.Join(root, "api", "openapi.yaml"))
@@ -662,18 +779,22 @@ func TestBoundsLintCanFail(t *testing.T) {
 	}
 	doc := string(raw)
 	const anchor = "    RenamePasskeyRequest:\n      type: object\n      additionalProperties: false\n      required: [name]\n      properties:\n"
-	const name = "        name: {type: string, minLength: 1, maxLength: 64, pattern: *text}\n"
+	const name = "        name: {type: string, minLength: 1, maxLength: 64, pattern: *prosecontent, x-ctrlz-rowref: false}\n"
 	for label, m := range map[string]struct{ new, want string }{
 		"passkey name loses maxLength": {
-			"        name: {type: string, minLength: 1, pattern: *text}\n",
+			"        name: {type: string, minLength: 1, pattern: *content, x-ctrlz-rowref: false}\n",
 			"RenamePasskeyRequest.name: string without maxLength",
 		},
+		"passkey name refuses the half-space": {
+			"        name: {type: string, minLength: 1, maxLength: 64, pattern: *text, x-ctrlz-rowref: false}\n",
+			"RenamePasskeyRequest.name: pattern",
+		},
 		"passkey name loses its pattern": {
-			"        name: {type: string, minLength: 1, maxLength: 64}\n",
+			"        name: {type: string, minLength: 1, maxLength: 64, x-ctrlz-rowref: false}\n",
 			"RenamePasskeyRequest.name: string with no enum, const or pattern",
 		},
 		"passkey name accepts anything": {
-			"        name: {type: string, minLength: 1, maxLength: 64, pattern: '.*'}\n",
+			"        name: {type: string, minLength: 1, maxLength: 64, pattern: '.*', x-ctrlz-rowref: false}\n",
 			"RenamePasskeyRequest.name: pattern",
 		},
 	} {

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/lockrank"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/reachcheck"
 )
 
 // Querier is what the checks need. *pgx.Conn and pgx.Tx both satisfy it, so
@@ -117,7 +118,7 @@ func role(short string) string { return "ctrlz_" + short }
 
 // allRoles are the short names the fixtures may use.
 func allRoles() []string {
-	return []string{"tenant", "hub", "compiler", "worker", "admin", "auth", "backfill", "migrator", "keytool"}
+	return []string{"tenant", "hub", "compiler", "worker", "admin", "auth", "backfill", "migrator", "keytool", "scoped", "domain_apply"}
 }
 
 // column is one live column.
@@ -470,6 +471,10 @@ type fkRow struct {
 	child, parent string
 	ccols, pcols  []string
 	del           string
+	// deferral is empty for an immediate key, " deferred" for a deferrable key that starts deferred and
+	// " deferrable" for one that starts immediate, so a key cannot become deferred without a line in
+	// foreign_keys.yaml (P3 2.2 item 7).
+	deferral string
 	// state is empty for a foreign key that is enforced and validated, and names what is missing
 	// otherwise, so a NOT ENFORCED or NOT VALID key is a different string from the one in
 	// foreign_keys.yaml and the diff reports it (db-r13-3).
@@ -477,7 +482,7 @@ type fkRow struct {
 }
 
 func (f fkRow) String() string {
-	return fmt.Sprintf("%s(%s) -> %s(%s) %s%s", f.child, strings.Join(f.ccols, ","), f.parent, strings.Join(f.pcols, ","), f.del, f.state)
+	return fmt.Sprintf("%s(%s) -> %s(%s) %s%s%s", f.child, strings.Join(f.ccols, ","), f.parent, strings.Join(f.pcols, ","), f.del, f.deferral, f.state)
 }
 
 func liveFKs(ctx context.Context, q Querier) ([]fkRow, error) {
@@ -487,6 +492,7 @@ SELECT cl.relname, pl.relname,
   (SELECT array_agg(a.attname::text ORDER BY k.ord) FROM unnest(c.confkey) WITH ORDINALITY k(attnum, ord) JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.attnum),
   CASE c.confdeltype WHEN 'a' THEN 'no_action' WHEN 'r' THEN 'restrict' WHEN 'c' THEN 'cascade' WHEN 'n' THEN 'set_null' WHEN 'd' THEN 'set_default' END
    || COALESCE('(' || (SELECT string_agg(a.attname, ',') FROM unnest(c.confdelsetcols) k(attnum) JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum) || ')', ''),
+  CASE WHEN NOT c.condeferrable THEN '' WHEN c.condeferred THEN ' deferred' ELSE ' deferrable' END,
   CASE WHEN c.conenforced THEN '' ELSE ' NOT ENFORCED' END || CASE WHEN c.convalidated THEN '' ELSE ' NOT VALID' END
 FROM pg_constraint c
 JOIN pg_class cl ON cl.oid = c.conrelid
@@ -499,7 +505,7 @@ WHERE c.contype = 'f' AND c.connamespace = 'ctrlz'::regnamespace`)
 	var out []fkRow
 	for rows.Next() {
 		var f fkRow
-		if err := rows.Scan(&f.child, &f.parent, &f.ccols, &f.pcols, &f.del, &f.state); err != nil {
+		if err := rows.Scan(&f.child, &f.parent, &f.ccols, &f.pcols, &f.del, &f.deferral, &f.state); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
@@ -713,20 +719,36 @@ func boolPG(b bool) string {
 
 func checkOwners(ctx context.Context, q Querier, fx *Fixtures) ([]string, error) {
 	var out []string
-	// Tables, views, sequences and indexes belong to the migrator.
-	bad, err := strs(ctx, q, `
-SELECT format('%s.%s (%s) owned by %s', n.nspname, c.relname, c.relkind, pg_get_userbyid(c.relowner))
-FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname IN ('ctrlz', 'river') AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
-  AND pg_get_userbyid(c.relowner) <> 'ctrlz_migrator'`)
+	// The owners come from roles.yaml, the one source of them: the same file, and the same question
+	// (reachcheck.WrongOwners), that reachcheck.JudgeBootstrapState asks on every start (db-r17-11, db-r17-15).
+	// A file that names none fails here too.
+	if fx.Roles.DatabaseOwner == "" || len(fx.Roles.SchemaOwners) == 0 {
+		out = append(out, "roles.yaml must name database_owner and schema_owners")
+	}
+	// The database.
+	dbOwner, err := strs(ctx, q, `SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()`)
+	if err != nil {
+		return nil, err
+	}
+	if len(dbOwner) != 1 || dbOwner[0] != fx.Roles.DatabaseOwner {
+		out = append(out, fmt.Sprintf("the database is owned by %v, roles.yaml says %s", dbOwner, fx.Roles.DatabaseOwner))
+	}
+	// Every object of every kind of every listed schema belongs to the owner of its schema.
+	bad, err := reachcheck.WrongOwnersWith(ctx, reachcheck.QueryFunc(func(ctx context.Context, sql string, args ...any) (reachcheck.Rows, error) {
+		return q.Query(ctx, sql, args...)
+	}), fx.Roles.SchemaOwners, fx.Roles.FunctionOwners)
 	if err != nil {
 		return nil, err
 	}
 	for _, b := range bad {
-		out = append(out, "wrong owner: "+b)
+		out = append(out, fmt.Sprintf("wrong owner: %s %s.%s owned by %s, schema_owners says %s", b.Kind, b.Schema, b.Name, b.Owner, b.Want))
 	}
 	// Schemas.
-	got, err := strs(ctx, q, `SELECT format('%s|%s', nspname, pg_get_userbyid(nspowner)) FROM pg_namespace WHERE nspname IN ('ctrlz', 'ctrlz_fn', 'ctrlz_ext', 'river')`)
+	var schemas []string
+	for s := range fx.Roles.SchemaOwners {
+		schemas = append(schemas, s)
+	}
+	got, err := strs(ctx, q, `SELECT format('%s|%s', nspname, pg_get_userbyid(nspowner)) FROM pg_namespace WHERE nspname = ANY($1::text[])`, schemas)
 	if err != nil {
 		return nil, err
 	}
@@ -735,18 +757,6 @@ WHERE n.nspname IN ('ctrlz', 'river') AND c.relkind IN ('r', 'p', 'v', 'm', 'S',
 		want = append(want, s+"|"+o)
 	}
 	out = append(out, diff("schema owners", want, got)...)
-	// ctrlz_fn and its functions belong to ctrlz_auth; ctrlz functions to the migrator.
-	badFn, err := strs(ctx, q, `
-SELECT format('%s.%s owned by %s', n.nspname, p.proname, pg_get_userbyid(p.proowner))
-FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-WHERE (n.nspname = 'ctrlz_fn' AND pg_get_userbyid(p.proowner) <> 'ctrlz_auth')
-   OR (n.nspname = 'ctrlz' AND pg_get_userbyid(p.proowner) <> 'ctrlz_migrator')`)
-	if err != nil {
-		return nil, err
-	}
-	for _, b := range badFn {
-		out = append(out, "wrong function owner: "+b)
-	}
 	// ctrlz_backfill owns nothing, anywhere.
 	owned, err := strs(ctx, q, `
 SELECT 'relation ' || relname FROM pg_class WHERE pg_get_userbyid(relowner) = 'ctrlz_backfill'
@@ -764,6 +774,39 @@ UNION ALL SELECT 'database ' || datname FROM pg_database WHERE pg_get_userbyid(d
 }
 
 // 10 ---------------------------------------------------------------------------
+
+// ScopedPolicyFindings is the second half of the construction of db-r18-1: ctrlz_scoped meets no policy but
+// tenant_isolation, with one exception since question 15 (0061, db-r18-17): the three global tables that hold
+// rows of one tenant (auth_tickets, announcements, otp_challenges) each have a policy named scoped_tenant (or
+// scoped_tenant_write, if one policy cannot carry both commands) for the role and for the role alone, PERMISSIVE,
+// whose condition names ctrlz.current_tenant_id(). It reads pg_policy as the server applies it (a policy that
+// names no role applies to PUBLIC, so ctrlz_scoped too), and reports every other policy that applies to the role,
+// a RESTRICTIVE policy included, a scoped_tenant policy anywhere else or one whose condition does not name the
+// setting, and every role attribute that lets it past row-level security.
+func ScopedPolicyFindings(ctx context.Context, q Querier) ([]string, error) {
+	out, err := strs(ctx, q, `
+SELECT format('policy %s on %s applies to ctrlz_scoped and is not tenant_isolation or an accepted scoped_tenant policy', p.polname, c.relname)
+FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
+WHERE p.polname <> 'tenant_isolation'
+  AND (0 = ANY (p.polroles) OR (SELECT oid FROM pg_roles WHERE rolname = 'ctrlz_scoped') = ANY (p.polroles))
+  AND NOT (p.polname IN ('scoped_tenant', 'scoped_tenant_write')
+       AND c.relname IN ('auth_tickets', 'announcements', 'otp_challenges')
+       AND p.polpermissive
+       AND p.polroles = ARRAY[(SELECT oid FROM pg_roles WHERE rolname = 'ctrlz_scoped')]
+       AND COALESCE(pg_get_expr(p.polqual, p.polrelid) LIKE '%ctrlz.current_tenant_id()%', false)
+       AND COALESCE(p.polwithcheck IS NULL OR pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%ctrlz.current_tenant_id()%', false))`)
+	if err != nil {
+		return nil, err
+	}
+	attrs, err := strs(ctx, q, `
+SELECT format('ctrlz_scoped has %s', a.what)
+FROM pg_roles r CROSS JOIN LATERAL (VALUES (r.rolbypassrls, 'BYPASSRLS'), (r.rolsuper, 'SUPERUSER'), (r.rolcanlogin, 'LOGIN'), (r.rolcreaterole, 'CREATEROLE')) AS a(on_, what)
+WHERE r.rolname = 'ctrlz_scoped' AND a.on_`)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, attrs...), nil
+}
 
 func sdKey(name, args string) string { return fmt.Sprintf("%s(%s)", name, args) }
 
@@ -800,6 +843,19 @@ UNION ALL SELECT t.typname FROM pg_type t WHERE t.typnamespace = 'ctrlz_fn'::reg
 		out = append(out, "ctrlz_fn holds a non-function object: "+o)
 	}
 
+	// No definer body runs dynamic SQL (db-r18-5, D64 lint-residual-shapes): lockrank, the reach and trail
+	// checks and every lint read STATIC bodies, so a statement built at run time is a write none of them sees.
+	ex, err := DefinerDynamicSQL(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, ex...)
+	sp, err := ScopedPolicyFindings(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, sp...)
+
 	// Per function: owner, search_path, result, ACL, body.
 	for _, f := range fx.Functions.SecurityDefiner {
 		rows, err := q.Query(ctx, `
@@ -822,17 +878,35 @@ WHERE p.pronamespace = 'ctrlz_fn'::regnamespace AND p.proname = $1 AND pg_get_fu
 				return nil, err
 			}
 			id := sdKey(f.Name, f.Args)
-			if owner != "ctrlz_auth" {
-				out = append(out, fmt.Sprintf("%s: owner is %s", id, owner))
+			// db-r18-1: who a definer function runs as is not a default. ctrlz_scoped (no policy but
+			// tenant_isolation) is the owner of every function that acts for the tenant of the call, and ctrlz_auth
+			// (whose policies see every tenant) is the closed list, each with its reason. A function that says
+			// neither, a reason on a scoped one, and a scoped function that is not about a tenant all fail.
+			wantOwner := "ctrlz_scoped"
+			switch f.Owner {
+			case "auth":
+				wantOwner = "ctrlz_auth"
+				if strings.TrimSpace(f.AuthOwnerReason) == "" {
+					out = append(out, fmt.Sprintf("%s: owner: auth has no auth_owner_reason; a function owned by ctrlz_auth, whose policies see every tenant, says why it needs that", id))
+				}
+			case "scoped":
+				if f.AuthOwnerReason != "" {
+					out = append(out, fmt.Sprintf("%s: owner: scoped has an auth_owner_reason", id))
+				}
+				if f.Isolation != "tenant" {
+					out = append(out, fmt.Sprintf("%s: owner: scoped but isolation is %q; a scoped function acts for the tenant of the call (isolation: tenant)", id, f.Isolation))
+				}
+			default:
+				out = append(out, fmt.Sprintf("%s: functions.yaml says owner %q, want auth or scoped", id, f.Owner))
+			}
+			if owner != wantOwner {
+				out = append(out, fmt.Sprintf("%s: owner is %s, functions.yaml says %s", id, owner, wantOwner))
 			}
 			if conf != `{"search_path=pg_catalog, pg_temp"}` {
 				out = append(out, fmt.Sprintf("%s: proconfig is %s, want search_path=pg_catalog, pg_temp", id, conf))
 			}
 			if result != f.Returns {
 				out = append(out, fmt.Sprintf("%s: returns %s, want %s", id, result, f.Returns))
-			}
-			if regexp.MustCompile(`(?i)\bexecute\b`).MatchString(src) {
-				out = append(out, fmt.Sprintf("%s: body contains EXECUTE", id))
 			}
 			var wantExec []string
 			for _, r := range f.Execute {
@@ -1214,7 +1288,7 @@ WHERE n.nspname = 'ctrlz' AND c.relkind IN ('r', 'p') AND a.attnum > 0 AND NOT a
 
 func checkRiver(ctx context.Context, q Querier, fx *Fixtures) ([]string, error) {
 	var out []string
-	for _, r := range []string{"tenant", "hub", "compiler", "admin", "auth", "backfill", "worker", "keytool"} {
+	for _, r := range []string{"tenant", "hub", "compiler", "admin", "auth", "backfill", "worker", "keytool", "scoped"} {
 		var usage, create bool
 		if err := q.QueryRow(ctx, `SELECT has_schema_privilege($1, 'river', 'USAGE'), has_schema_privilege($1, 'river', 'CREATE')`, role(r)).Scan(&usage, &create); err != nil {
 			return nil, err
@@ -1262,7 +1336,9 @@ WHERE n.nspname = 'river' AND c.relkind IN ('r', 'p', 'v', 'S') AND x.grantee <>
 // the last CREATE OR REPLACE is the one judged.
 func checkLockRanks(ctx context.Context, q Querier, fx *Fixtures) ([]string, error) {
 	out := diff("tables in the lock order", fx.AllTables(), lockrank.Tables())
-	inert, err := checkInertKeyReach(ctx, q)
+	pairs, pairFindings := inertDeletePairs(fx)
+	out = append(out, pairFindings...)
+	inert, err := checkInertKeyReach(ctx, q, pairs)
 	if err != nil {
 		return nil, err
 	}
@@ -1352,6 +1428,12 @@ WHERE n.nspname IN ('ctrlz', 'ctrlz_fn') AND p.prolang IN (SELECT oid FROM pg_la
 // takes through its foreign key. No statement did it, so there was no deadlock, and the
 // statement guard would have classified the first one as an ordinary write.
 //
+// The one exemption of the grant half (P5 3.3 item 1) is a pair (owner of a function whose functions.yaml entry says `inert_delete`, a table
+// whose guarded.yaml delete entry names that function as fn:<name>): the purge of a deleting tenant is one DELETE under a policy of its own
+// (auth_purge), and its body half is judged in inertBodyFindings, which refuses a delete in any other function. The exemption is per role AND
+// table: ctrlz_auth owns most definer functions, and a role-wide exemption would let it hold DELETE on admin_users or on a table added later without
+// anyone seeing it (review P5C-r1-1). The pairs are named by the two files, not by a list here, so a second such delete has to say so there.
+//
 // The premise is a property of the roles, so it is read from them: for every table lockrank
 // calls inert, no login role (the table owner apart, as in check 22) may hold UPDATE on any
 // column of a unique index, the primary key included (a column set that way is a key column to
@@ -1364,10 +1446,11 @@ WHERE n.nspname IN ('ctrlz', 'ctrlz_fn') AND p.prolang IN (SELECT oid FROM pg_la
 // predefined pg_* roles (they hold every privilege implicitly and are not ours to revoke) and the
 // owner of the table are the only exemptions. The bodies of the functions are judged in
 // checkInertBodies, because a grant is only half of the reach.
-func checkInertKeyReach(ctx context.Context, q Querier) ([]string, error) {
+func checkInertKeyReach(ctx context.Context, q Querier, deleters []string) ([]string, error) {
+	// deleters holds role/table pairs (see inertDeletePairs).
 	var inert []string
 	for _, t := range lockrank.Tables() {
-		if lockrank.Inert(t) {
+		if lockrank.InertByRoles(t) {
 			inert = append(inert, t)
 		}
 	}
@@ -1404,8 +1487,9 @@ FROM pg_roles r CROSS JOIN pg_class c
 WHERE NOT r.rolsuper AND r.rolname !~ '^pg_'
   AND c.relnamespace = 'ctrlz'::regnamespace AND c.relkind IN ('r', 'p') AND c.relname = ANY ($1)
   AND pg_get_userbyid(c.relowner) <> r.rolname
+  AND (r.rolname::text || '/' || c.relname::text) <> ALL ($2::text[])
   AND has_table_privilege(r.oid, c.oid, 'DELETE')
-ORDER BY 1, 2`, inert)
+ORDER BY 1, 2`, inert, deleters)
 	if err != nil {
 		return nil, err
 	}
@@ -1426,7 +1510,7 @@ ORDER BY 1, 2`, inert)
 func inertUniqueCols(ctx context.Context, q Querier) (map[string]map[string]bool, error) {
 	var inert []string
 	for _, t := range lockrank.Tables() {
-		if lockrank.Inert(t) {
+		if lockrank.InertByRoles(t) {
 			inert = append(inert, t)
 		}
 	}
@@ -1470,7 +1554,7 @@ func inertBodyFindings(id, src, purgeReason string, unique map[string]map[string
 	}
 	deletes := false
 	for _, t := range ts {
-		if t.Verb == lockrank.VerbDelete && lockrank.Inert(t.Table) {
+		if t.Verb == lockrank.VerbDelete && lockrank.InertByRoles(t.Table) {
 			deletes = true
 			if purgeReason == "" {
 				out = append(out, fmt.Sprintf("%s: DELETE FROM %s, a table the lock order calls inert; a delete takes a FOR UPDATE strength lock that conflicts with the key share of every child insert (declare inert_delete with the reason in functions.yaml if it is the purge of a deleting tenant)", id, t.Table))
@@ -1496,4 +1580,74 @@ func inertBodyFindings(id, src, purgeReason string, unique map[string]map[string
 		}
 	}
 	return out
+}
+
+// executeWord is the plpgsql statement that runs a string as SQL. EXECUTE is a reserved word of the language,
+// so it has no other spelling in a body; a match inside a comment or a literal is refused too (fail closed:
+// the text of a definer body has no reason to say it).
+var executeWord = regexp.MustCompile(`(?i)\bexecute\b`)
+
+// DefinerDynamicSQL is the catalog check behind "a definer body is static" (db-r18-5). It reads EVERY function
+// that runs with the rights of its owner (prosecdef), whatever schema it is in and whether or not the allow
+// list names it, every function of schema ctrlz_fn, and every function owned by ctrlz_auth, and reports each
+// one that is not LANGUAGE sql or plpgsql (a language this check cannot read) or whose body runs a string as
+// SQL. It judges the text of the body only: a function of another family that runs a string (query_to_xml) is
+// the Go lint's and the PUBLIC revokes' business, and a definer function cannot reach one that is revoked.
+func DefinerDynamicSQL(ctx context.Context, q Querier) ([]string, error) {
+	rows, err := q.Query(ctx, `
+SELECT format('%s.%s(%s)', n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)), l.lanname, p.prosrc
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+JOIN pg_language l ON l.oid = p.prolang
+WHERE p.prokind = 'f' AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+  AND (p.prosecdef OR n.nspname = 'ctrlz_fn' OR pg_get_userbyid(p.proowner) IN ('ctrlz_auth', 'ctrlz_scoped'))
+ORDER BY 1`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id, lang, src string
+		if err := rows.Scan(&id, &lang, &src); err != nil {
+			return nil, err
+		}
+		if lang != "sql" && lang != "plpgsql" {
+			out = append(out, fmt.Sprintf("%s: language %s, which the checks cannot read (a definer function is sql or plpgsql)", id, lang))
+			continue
+		}
+		if executeWord.MatchString(src) {
+			out = append(out, fmt.Sprintf("%s: body contains EXECUTE (dynamic SQL): a definer body is static, so the lock order, reach and trail checks can read what it writes", id))
+		}
+	}
+	return out, rows.Err()
+}
+
+// inertDeletePairs returns the role/table pairs whose DELETE grant check 21 admits (spec P5 3.3 item 1): for every SECURITY DEFINER function
+// declared inert_delete in functions.yaml, its owner role paired with each table whose guarded.yaml delete entry names the function as
+// fn:<name>. An owner the checks do not know is a finding, not a silent default to ctrlz_scoped.
+func inertDeletePairs(fx *Fixtures) ([]string, []string) {
+	// Never nil: pgx sends a nil slice as NULL, and `<> ALL (NULL)` removes every row.
+	pairs, findings := []string{}, []string{}
+	for _, f := range fx.Functions.SecurityDefiner {
+		if f.InertDelete == "" {
+			continue
+		}
+		var role string
+		switch f.Owner {
+		case "auth":
+			role = "ctrlz_auth"
+		case "scoped":
+			role = "ctrlz_scoped"
+		default:
+			findings = append(findings, fmt.Sprintf("%s: inert_delete on a function whose owner is %q; the owner is auth or scoped", sdKey(f.Name, f.Args), f.Owner))
+			continue
+		}
+		for _, t := range sortedKeys(fx.Guarded.Delete) {
+			if _, ok := fx.Guarded.Delete[t]["fn:"+f.Name]; ok {
+				pairs = append(pairs, role+"/"+t)
+			}
+		}
+	}
+	return pairs, findings
 }

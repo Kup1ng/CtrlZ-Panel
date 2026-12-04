@@ -234,30 +234,15 @@ func parseSharedTree(t *testing.T) []file { return parseSharedTreeMode(t, parser
 // imports only, the guard rule (primitives-r13-3) reads the declarations and the bodies.
 func parseSharedTreeMode(t *testing.T, mode parser.Mode) []file {
 	t.Helper()
+	return parseSharedTreeInto(t, token.NewFileSet(), mode)
+}
+
+// parseSharedTreeInto reads shared/ into a file set the caller owns, so a rule that reports positions
+// can judge these files together with the files of parseRepo.
+func parseSharedTreeInto(t *testing.T, fset *token.FileSet, mode parser.Mode) []file {
+	t.Helper()
 	root := repoRoot(t)
-	fset := token.NewFileSet()
-	var out []file
-	err := filepath.WalkDir(filepath.Join(root, "shared"), func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == "node_modules" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
-			return nil
-		}
-		f, err := parser.ParseFile(fset, p, nil, mode)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, p)
-		out = append(out, file{path: filepath.ToSlash(rel), ast: f})
-		return nil
-	})
+	out, err := parseModuleFiles(fset, root, filepath.Join(root, "shared"), mode, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,8 +430,8 @@ func f() { _ = blob.X }`, 1},
 import "github.com/Kup1ng/CtrlZ-Shared/blob"
 func f() { _ = blob.X }`, 0},
 		"an unlisted shared package once the excuse is gone": {"internal/api", `package x
-import "github.com/Kup1ng/CtrlZ-Shared/names"
-func f() { _ = names.X }`, 1},
+import "github.com/Kup1ng/CtrlZ-Shared/reason"
+func f() { _ = reason.X }`, 1},
 		"a shared package that reaches hmac, imported where hmac may not be, once the excuse is gone": {"internal/api", `package x
 import "github.com/Kup1ng/CtrlZ-Shared/identity"
 func f() { _ = identity.ProofCode }`, 1},
@@ -481,8 +466,15 @@ func f() { _ = proto.Marshal }`, 0},
 			// The state after the first Panel import of the shared module: the packages listed, and
 			// the excuse removed unless the case is about the excuse itself. The package is listed
 			// in both, so the excuse alone is what the first case can fail on.
-			if strings.Contains(name, "once the excuse is gone") {
-				pol.WithoutNonTestImport = nil
+			// The real file lost its excuse with the first Panel import of the shared module (P2 and
+			// internal/mobileconfig), so the case about the excuse plants one, and must still fail, which
+			// is what proves the mechanism.
+			pol.WithoutNonTestImport = nil
+			if strings.Contains(name, "while the excuse stands") {
+				pol.WithoutNonTestImport = []struct {
+					Module string `yaml:"module"`
+					Why    string `yaml:"why"`
+				}{{Module: sharedModule, Why: "planted"}}
 			}
 			pol.ThirdParty = append([]struct {
 				Path string `yaml:"path"`

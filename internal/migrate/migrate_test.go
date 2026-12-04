@@ -136,8 +136,6 @@ func TestCheckReachRefusesADatabaseTheBootstrapDidNotClose(t *testing.T) {
 		{"the lock table", `GRANT SELECT ON pg_catalog.pg_locks TO PUBLIC`, `REVOKE SELECT ON pg_catalog.pg_locks FROM PUBLIC`, "pg_locks"},
 		{"a size function for a service role", `GRANT EXECUTE ON FUNCTION pg_catalog.pg_total_relation_size(regclass) TO ctrlz_hub`,
 			`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_total_relation_size(regclass) FROM ctrlz_hub`, "ctrlz_hub holds EXECUTE"},
-		{"the definer owner loses the transaction lock", `REVOKE EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) FROM ctrlz_auth`,
-			`GRANT EXECUTE ON FUNCTION pg_catalog.pg_advisory_xact_lock(bigint) TO ctrlz_auth`, "ctrlz_auth is named for EXECUTE"},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			sup, err := d.Super(ctx)

@@ -106,11 +106,11 @@ func (r *rig) row(id uuid.UUID) row {
 
 func (r *rig) delivery(id uuid.UUID, phone, purpose string) sms.OTPDelivery {
 	r.t.Helper()
-	var ct []byte
-	if err := r.env.DB.Scan(r.env.Ctx, `SELECT delivery_ct FROM ctrlz.otp_challenges WHERE id = $1`, []any{id}, &ct); err != nil {
+	var ct, hash []byte
+	if err := r.env.DB.Scan(r.env.Ctx, `SELECT delivery_ct, code_hash FROM ctrlz.otp_challenges WHERE id = $1`, []any{id}, &ct, &hash); err != nil {
 		r.t.Fatal(err)
 	}
-	d, err := sms.OpenOTP(r.ring, phone, purpose, ct)
+	d, err := sms.OpenOTP(r.ring, phone, purpose, hash, ct)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -120,8 +120,10 @@ func (r *rig) delivery(id uuid.UUID, phone, purpose string) sms.OTPDelivery {
 func (r *rig) counter(scope, key string) int {
 	r.t.Helper()
 	var n int
-	if err := r.env.DB.Scan(r.env.Ctx, `SELECT COALESCE((SELECT count FROM ctrlz.sms_counters
-	  WHERE day = (now() AT TIME ZONE 'Asia/Tehran')::date AND scope = $1 AND key = $2), 0)`, []any{scope, key}, &n); err != nil {
+	// The global count is sixteen shard rows ('all' and 'all:1' to 'all:15', db-r18-2): the counter of the
+	// world is their sum, and any other key is its own row.
+	if err := r.env.DB.Scan(r.env.Ctx, `SELECT COALESCE((SELECT sum(count) FROM ctrlz.sms_counters
+	  WHERE day = (now() AT TIME ZONE 'Asia/Tehran')::date AND scope = $1 AND (key = $2 OR ($1 = 'global' AND $2 = 'all' AND key LIKE 'all:%'))), 0)`, []any{scope, key}, &n); err != nil {
 		r.t.Fatal(err)
 	}
 	return n
@@ -342,7 +344,7 @@ func TestSignupAndInvite(t *testing.T) {
 
 func TestUnavailableGatewayRefusesBeforeAnyCap(t *testing.T) {
 	r := newRig(t, "")
-	r.env.Exec(t, `UPDATE ctrlz.sms_gateways SET breaker_open_until = now() + interval '1 minute'`)
+	r.env.Exec(t, `UPDATE ctrlz.sms_gateways SET role = 'disabled'`) // no routed gateway: configuration alone says SMS is down since round 18 (sms-r18-2); an open breaker no longer does
 	for _, p := range []string{r.env.A.Phone, "+989129990000"} {
 		if _, err := r.req(p, otp.Login); !errors.Is(err, otp.ErrSMSUnavailable) {
 			t.Errorf("%s: %v", p, err)
@@ -354,7 +356,7 @@ func TestUnavailableGatewayRefusesBeforeAnyCap(t *testing.T) {
 	if _, err := r.svc.RequestForSession(r.env.Ctx, otp.ForPhoneOld, r.env.A.Phone, "fa", ip); !errors.Is(err, otp.ErrSMSUnavailable) {
 		t.Errorf("phone old: %v", err)
 	}
-	if _, err := r.svc.RequestNewPhone(r.env.Ctx, "+989127770000", "fa", ip); !errors.Is(err, otp.ErrSMSUnavailable) {
+	if _, err := r.svc.RequestNewPhone(r.env.Ctx, r.env.A.Tenant, "+989127770000", "fa", ip); !errors.Is(err, otp.ErrSMSUnavailable) {
 		t.Errorf("phone new: %v", err)
 	}
 	var n int
@@ -502,11 +504,11 @@ func TestSessionBoundRequests(t *testing.T) {
 
 	// The new number: a free one gets a real message, one that belongs to someone
 	// else gets a decoy, so no SMS reaches a third party and the answers match.
-	free, err := r.svc.RequestNewPhone(r.env.Ctx, "+989127770000", "fa", ip)
+	free, err := r.svc.RequestNewPhone(r.env.Ctx, r.env.A.Tenant, "+989127770000", "fa", ip)
 	if err != nil {
 		t.Fatal(err)
 	}
-	taken, err := r.svc.RequestNewPhone(r.env.Ctx, r.env.B.Phone, "fa", ip)
+	taken, err := r.svc.RequestNewPhone(r.env.Ctx, r.env.A.Tenant, r.env.B.Phone, "fa", ip)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,9 +615,9 @@ func TestCrossTenant(t *testing.T) {
 	if d := r.delivery(cha.ID, a, "login"); d.Template != "otp" {
 		t.Error("A's payload")
 	}
-	var ct []byte
-	_ = r.env.DB.Scan(r.env.Ctx, `SELECT delivery_ct FROM ctrlz.otp_challenges WHERE id = $1`, []any{cha.ID}, &ct)
-	if _, err := sms.OpenOTP(r.ring, b, "login", ct); err == nil {
+	var ct, hash []byte
+	_ = r.env.DB.Scan(r.env.Ctx, `SELECT delivery_ct, code_hash FROM ctrlz.otp_challenges WHERE id = $1`, []any{cha.ID}, &ct, &hash)
+	if _, err := sms.OpenOTP(r.ring, b, "login", hash, ct); err == nil {
 		t.Error("A's sealed code opened under B's phone")
 	}
 	// Both users are untouched by the requests.
@@ -652,17 +654,24 @@ func (r *rig) another(code string) *otp.Service {
 	return svc
 }
 
-// TestGlobalCapHoldsWithParallelCallers is the "Global cost burn" row of 18.5:
-// the daily cap is a hard limit even when many callers ask at once, because the
-// check and the increment are one statement in auth_otp_issue. Each caller has
-// its own phone and its own network, so no other cap can be the one that stops
-// them.
+// TestGlobalCapHoldsWithParallelCallers is the "Global cost burn" row of 18.5. Since 0055 (db-r18-2) the
+// global count is the sum of sixteen shard rows read without a lock, so the daily cap is not exact when many
+// callers ask at once: callers that all read the sum below the cap before the first commits each add one, and
+// the excess is bounded by the requests in flight (caps.Entry.Slack of otp.global). What must hold: nobody
+// is refused below the cap, every accepted request is counted once (the sum and the queue agree), the
+// excess never passes the callers in flight, and once the burst has committed the cap holds exactly: the
+// next request is refused. The bound is measured: at most flight requests are in progress at any time (a
+// semaphore), and a request that is accepted past the cap read a sum below it before the cap-th commit, so
+// all those requests were in flight together at that instant: accepted <= cap + flight - 1 (db-r18-19; the
+// first form checked only that every caller was either accepted or refused, which is true for any code). Each caller has its own phone and its own network, so no other cap can be the
+// one that stops them.
 func TestGlobalCapHoldsWithParallelCallers(t *testing.T) {
 	r := newRig(t, "")
 	const cap = 12
 	r.env.Exec(t, `UPDATE ctrlz.system_settings SET registration_mode = 'open', otp_cap_global = $1, otp_soft_pct = 100`, cap)
 
-	const callers = 48
+	const callers, flight = 48, 8
+	slots := make(chan struct{}, flight)
 	var wg sync.WaitGroup
 	var ok, limited, other atomic.Int32
 	start := make(chan struct{})
@@ -671,6 +680,8 @@ func TestGlobalCapHoldsWithParallelCallers(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
+			slots <- struct{}{}
+			defer func() { <-slots }()
 			_, err := r.svc.Request(r.env.Ctx, otp.Request{
 				Phone: fmt.Sprintf("+98912777%04d", i), Purpose: otp.Signup, Locale: "fa",
 				IP: netip.MustParseAddr(fmt.Sprintf("198.51.%d.7", 100+i)),
@@ -690,15 +701,22 @@ func TestGlobalCapHoldsWithParallelCallers(t *testing.T) {
 	if other.Load() != 0 {
 		t.Fatalf("%d requests failed for another reason than the cap", other.Load())
 	}
-	if ok.Load() != cap || limited.Load() != callers-cap {
-		t.Fatalf("%d accepted and %d refused, want %d and %d", ok.Load(), limited.Load(), cap, callers-cap)
+	if ok.Load()+limited.Load() != callers || ok.Load() < cap {
+		t.Fatalf("%d accepted and %d refused of %d callers: nobody may be refused below the cap of %d", ok.Load(), limited.Load(), callers, cap)
 	}
-	if got := r.counter("global", "all"); got != cap {
-		t.Fatalf("the global counter is %d, want %d", got, cap)
+	if ok.Load() > cap+flight-1 {
+		t.Fatalf("%d requests were accepted with a cap of %d and %d in flight at most: the excess passed the requests in flight", ok.Load(), cap, flight)
+	}
+	if got := r.counter("global", "all"); got != int(ok.Load()) {
+		t.Fatalf("the global counter is %d, want %d (every accepted request counts once)", got, ok.Load())
+	}
+	r.pastCooldown()
+	if _, err := r.svc.Request(r.env.Ctx, otp.Request{Phone: "+989127779999", Purpose: otp.Signup, Locale: "fa", IP: netip.MustParseAddr("198.51.99.7")}); !errors.Is(err, otp.ErrLimited) {
+		t.Fatalf("a request after the burst has committed was not refused at the cap: %v", err)
 	}
 	var sealed int
 	r.env.Scan(t, `SELECT count(*) FROM ctrlz.otp_challenges WHERE phone_e164 LIKE '+98912777%' AND delivery_ct IS NOT NULL`, nil, &sealed)
-	if sealed != cap {
-		t.Fatalf("%d messages are queued for the worker, want %d", sealed, cap)
+	if sealed != int(ok.Load()) {
+		t.Fatalf("%d messages are queued for the worker, want %d (one for every accepted request)", sealed, ok.Load())
 	}
 }

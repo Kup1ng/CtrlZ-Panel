@@ -97,7 +97,7 @@ func TestLockOrderIsEnforcedAtRuntime(t *testing.T) {
 			if _, err := g.AdminNoticeAppendAll(adminnotice.Notice{Kind: adminnotice.SMSGatewayChanged, At: time.Now()}); err != nil {
 				return err
 			}
-			if _, err := g.SMSGatewaySetCredentials(uuid.MustParse("00000000-0000-7000-8000-0000000000f1"), []byte("ct"), "ab12"); err != nil {
+			if _, err := g.SMSGatewayStageCredentials(uuid.MustParse("00000000-0000-7000-8000-0000000000f1"), []byte("ct"), "ab12"); err != nil {
 				return err
 			}
 			_, err := g.AuditAppend(store.AuditEntry{At: time.Now(), AdminID: adminSeed, Action: "sms.gateway.change", Canonical: []byte("x")})
@@ -323,7 +323,7 @@ func globalWriters() []writer {
 				return err
 			}
 			step()
-			if _, err := g.SMSGatewaySetCredentials(e.gateway, []byte("ct"), "ab12"); err != nil {
+			if _, err := g.SMSGatewayStageCredentials(e.gateway, []byte("ct"), "ab12"); err != nil {
 				return err
 			}
 			step()

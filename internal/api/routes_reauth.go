@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"slices"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -82,12 +84,27 @@ func (s *Server) Reauth(ctx context.Context, req gen.ReauthRequestObject) (gen.R
 		return nil, err
 	}
 	b := *req.Body
-	cookies, err := floored(ctx, floorVerify, func(ctx context.Context) ([]*http.Cookie, error) { return s.reauth(ctx, p, b) })
+	target, opID, err := s.stepUpTarget(b.For)
+	if err != nil {
+		return nil, err
+	}
+	res, err := floored(ctx, floorVerify, func(ctx context.Context) (reauthResult, error) { return s.reauth(ctx, p, b, target, opID) })
 	if err != nil {
 		return nil, apiError(err)
 	}
-	setCookies(ctx, cookies...)
+	if target != "" {
+		// A token for one request: no window, no rotation, no cookie (p1-auth 3.5a).
+		return gen.Reauth201JSONResponse{StepUpMadeJSONResponse: stepUpMade(res.token, res.until)}, nil
+	}
+	setCookies(ctx, res.cookies...)
 	return gen.Reauth204Response{}, nil
+}
+
+// reauthResult is what a reauth made: the rotated cookies of an opened window, or the token of a step-up (never both).
+type reauthResult struct {
+	cookies []*http.Cookie
+	token   secret.String
+	until   time.Time
 }
 
 // reauthHash is the hash a reauth password is checked against: the session
@@ -110,10 +127,11 @@ func reauthHash(want credgen.Stamp, login store.UserLogin, found bool) secret.St
 	return login.PasswordHash
 }
 
-func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRequest) ([]*http.Cookie, error) {
+func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRequest, target string, opID audit.StepUpFor) (reauthResult, error) {
+	var none reauthResult
 	f, err := s.reauthFacts(ctx, p)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	ip := httpx.ClientIPFrom(ctx)
 	var method audit.Method       // what has been proved so far
@@ -123,11 +141,11 @@ func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRe
 	if f.hasPassword {
 		method = audit.MethodPassword
 		if pwCharge, err = s.throttle.ChargeProof(ctx, throttle.ReauthSession, throttle.Who{Session: p.SessionID}); err != nil {
-			return nil, err
+			return none, err
 		}
 		login, found, err := s.auth.UserByPhone(ctx, f.user.Phone)
 		if err != nil {
-			return nil, err
+			return none, err
 		}
 		stored := reauthHash(f.user.Stamp(), login, found)
 		ok, err := s.verifyStored(ctx, secret.New(deref(b.Password)), stored)
@@ -138,11 +156,11 @@ func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRe
 				// (tenant-r6-8; the same rule as proof.Spec.Refund, for a route that is not a Spec).
 				_ = s.throttle.Refund(context.WithoutCancel(ctx), throttle.ReauthSession, throttle.Who{Session: p.SessionID})
 			}
-			return nil, err
+			return none, err
 		}
 		if !ok {
 			s.reauthFailed(ctx, p, method)
-			return nil, errInvalidCredentials()
+			return none, errInvalidCredentials()
 		}
 		if !f.hasTOTP {
 			_ = s.throttle.Clear(ctx, throttle.ReauthSession, throttle.Who{Session: p.SessionID})
@@ -157,14 +175,14 @@ func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRe
 		// Only the user scope: a signed-in caller has a subject, and a network scope is
 		// never charged by a request that carries a verified proof (budget-keying).
 		if err := s.throttle.Charge(ctx, throttle.ReauthSession, throttle.Who{Session: p.SessionID}); err != nil {
-			return nil, err
+			return none, err
 		}
 		if b.OtpChallengeId == nil {
-			return nil, otp.ErrInvalid
+			return none, otp.ErrInvalid
 		}
 		if err := s.otp.Check(ctx, *b.OtpChallengeId, f.user.Phone, otp.Login, deref(b.OtpCode)); err != nil {
 			s.reauthFailed(ctx, p, audit.MethodOTP)
-			return nil, err
+			return none, err
 		}
 		_ = s.throttle.Clear(ctx, throttle.ReauthSession, throttle.Who{Session: p.SessionID})
 	}
@@ -174,10 +192,10 @@ func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRe
 	var fc factorCharge
 	if f.hasTOTP {
 		if fc, err = s.chargeFactor(ctx, throttle.ReauthSession, "", throttle.Who{Session: p.SessionID}, p.UserID, pwCharge, deref(b.TotpCode), deref(b.RecoveryCode)); err != nil {
-			return nil, err
+			return none, err
 		}
 	}
-	var cookies []*http.Cookie
+	var out reauthResult
 	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
 		// The proof asked for was decided from a read before the password check, and the
 		// password was verified against the row of that read. If any credential moved
@@ -198,11 +216,20 @@ func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRe
 			}
 			method = method.WithSecondFactor(audit.MethodOf(m))
 		}
-		out, err := s.d.Sessions.Apply(tx, session.EventReauth, session.Actor{User: p.UserID, Session: p.SessionID})
+		if target != "" {
+			// A step-up proof (p1-auth 3.5a): the same factors, the same locks and the same refusals as the call that opens the
+			// window, and then a token in the session's slot instead of reauth_at. No event is applied, so no cookie rotates.
+			out.token, out.until, err = s.stepUp(tx, p, target)
+			if err != nil {
+				return err
+			}
+			return audit.Tenant(tx, p.UserID, ip, audit.ReauthOK{Method: method, For: opID})
+		}
+		applied, err := s.d.Sessions.Apply(tx, session.EventReauth, session.Actor{User: p.UserID, Session: p.SessionID})
 		if err != nil {
 			return err
 		}
-		cookies = issuedCookies(out)
+		out.cookies = issuedCookies(applied)
 		return audit.Tenant(tx, p.UserID, ip, audit.ReauthOK{Method: method})
 	})
 	if err != nil {
@@ -217,10 +244,10 @@ func (s *Server) reauth(ctx context.Context, p session.Principal, b gen.ReauthRe
 			}
 			s.reauthFailed(ctx, p, method.WithSecondFactor(tried))
 		}
-		return nil, err
+		return none, err
 	}
 	fc.clear(ctx)
-	return cookies, nil
+	return out, nil
 }
 
 // ReauthOtpRequest is POST /auth/reauth/otp/request (spec 3.5): a code to the
@@ -244,7 +271,7 @@ func (s *Server) ReauthOtpRequest(ctx context.Context, _ gen.ReauthOtpRequestReq
 	if err != nil {
 		return nil, apiError(err)
 	}
-	return gen.ReauthOtpRequest202JSONResponse{OtpIssuedJSONResponse: otpIssued(ch)}, nil
+	return gen.ReauthOtpRequest202JSONResponse{SessionOtpIssuedJSONResponse: sessionOtpIssued(ch)}, nil
 }
 
 // reauthPayload is the ticket payload of a passkey_reauth ticket: the WebAuthn
@@ -253,12 +280,25 @@ type reauthPayload struct {
 	SessionID uuid.UUID       `json:"session_id,omitempty"`
 	ResetHash string          `json:"reset_hash,omitempty"`
 	WebAuthn  json.RawMessage `json:"webauthn"`
+	// For and ForID are the request a step-up token is to be made for and its operation id (p1-auth 3.5a). The begin decides them,
+	// so the finish makes exactly what the begin asked for, and a ticket cannot be turned into a window by a client that drops them.
+	For   string `json:"for,omitempty"`
+	ForID string `json:"for_id,omitempty"`
 }
 
 // ReauthPasskeyBegin is POST /auth/reauth/passkey/begin (spec 7.6). It never
 // calls the discoverable flow: the user is known from the session.
-func (s *Server) ReauthPasskeyBegin(ctx context.Context, _ gen.ReauthPasskeyBeginRequestObject) (gen.ReauthPasskeyBeginResponseObject, error) {
+func (s *Server) ReauthPasskeyBegin(ctx context.Context, req gen.ReauthPasskeyBeginRequestObject) (gen.ReauthPasskeyBeginResponseObject, error) {
 	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// The named request is checked first (proof-before-work): a target off the list makes no ceremony and no ticket.
+	var forTarget *gen.StepUpTarget
+	if req.Body != nil {
+		forTarget = req.Body.For
+	}
+	target, opID, err := s.stepUpTarget(forTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +317,7 @@ func (s *Server) ReauthPasskeyBegin(ctx context.Context, _ gen.ReauthPasskeyBegi
 	if err != nil {
 		return nil, apiError(err)
 	}
-	c, err := s.ceremony(ctx, ticket.Issue{Kind: store.TicketPasskeyReauth, Tenant: p.TenantID, User: p.UserID}, reauthPayload{SessionID: p.SessionID, WebAuthn: begin.Session}, begin.Options)
+	c, err := s.ceremony(ctx, ticket.Issue{Kind: store.TicketPasskeyReauth, Tenant: p.TenantID, User: p.UserID}, reauthPayload{SessionID: p.SessionID, WebAuthn: begin.Session, For: target, ForID: string(opID)}, begin.Options)
 	if err != nil {
 		return nil, err
 	}
@@ -294,39 +334,43 @@ func (s *Server) ReauthPasskeyFinish(ctx context.Context, req gen.ReauthPasskeyF
 	if req.Body != nil {
 		body = *req.Body
 	}
-	cookies, err := floored(ctx, floorVerify, func(ctx context.Context) ([]*http.Cookie, error) {
+	res, err := floored(ctx, floorVerify, func(ctx context.Context) (reauthResult, error) {
 		return s.reauthPasskeyFinish(ctx, p, req.Params.XCtrlzTicket, body)
 	})
 	if err != nil {
 		return nil, apiError(err)
 	}
-	setCookies(ctx, cookies...)
+	if !res.token.IsZero() {
+		return gen.ReauthPasskeyFinish201JSONResponse{StepUpMadeJSONResponse: stepUpMade(res.token, res.until)}, nil
+	}
+	setCookies(ctx, res.cookies...)
 	return gen.ReauthPasskeyFinish204Response{}, nil
 }
 
-func (s *Server) reauthPasskeyFinish(ctx context.Context, p session.Principal, tick string, body []byte) ([]*http.Cookie, error) {
+func (s *Server) reauthPasskeyFinish(ctx context.Context, p session.Principal, tick string, body []byte) (reauthResult, error) {
+	var none reauthResult
 	inst, err := s.passkeys.Get(ctx)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	ip := httpx.ClientIPFrom(ctx)
 	// A scope of its own: an assertion cannot be walked, so it has no ceiling, and it must not spend the one the
 	// password and the code of the same session share (round 9, primitives-r9-4).
 	if err := s.throttle.Charge(ctx, throttle.ReauthPasskey, throttle.Who{Session: p.SessionID}); err != nil {
-		return nil, err
+		return none, err
 	}
 	tk, ok, err := s.tickets.Take(ctx, tick, store.TicketPasskeyReauth)
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	if !ok {
-		return nil, errTicketInvalid()
+		return none, errTicketInvalid()
 	}
 	var pl reauthPayload
 	if json.Unmarshal(tk.Payload, &pl) != nil || tk.Tenant != p.TenantID || tk.User != p.UserID || pl.SessionID != p.SessionID || pl.ResetHash != "" {
-		return nil, passkey.ErrInvalid
+		return none, passkey.ErrInvalid
 	}
-	var cookies []*http.Cookie
+	var out reauthResult
 	refused := false
 	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
 		pu, creds, review, err := s.passkeyUserTx(tx, inst, p.UserID)
@@ -347,23 +391,35 @@ func (s *Server) reauthPasskeyFinish(ctx context.Context, p session.Principal, t
 			refused = !used
 			return err
 		}
-		out, err := s.d.Sessions.Apply(tx, session.EventReauth, session.Actor{User: p.UserID, Session: p.SessionID})
+		if pl.For != "" {
+			// The id was written by our own begin from the document; a text off the list means a corrupt ticket and no token is made.
+			forID, ok := audit.ParseStepUpFor(pl.ForID)
+			if !ok {
+				return errors.New("api: passkey reauth ticket carries an unknown step-up operation")
+			}
+			out.token, out.until, err = s.stepUp(tx, p, pl.For)
+			if err != nil {
+				return err
+			}
+			return audit.Tenant(tx, p.UserID, ip, audit.ReauthOK{Method: audit.MethodPasskey, For: forID})
+		}
+		applied, err := s.d.Sessions.Apply(tx, session.EventReauth, session.Actor{User: p.UserID, Session: p.SessionID})
 		if err != nil {
 			return err
 		}
-		cookies = issuedCookies(out)
+		out.cookies = issuedCookies(applied)
 		return audit.Tenant(tx, p.UserID, ip, audit.ReauthOK{Method: audit.MethodPasskey})
 	})
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	if refused {
-		return nil, passkey.ErrInvalid
+		return none, passkey.ErrInvalid
 	}
 	// The owner's authenticator answered: the run of guesses at the password and the code ends as well.
 	_ = s.throttle.Clear(ctx, throttle.ReauthPasskey, throttle.Who{Session: p.SessionID})
 	_ = s.throttle.Clear(ctx, throttle.ReauthSession, throttle.Who{Session: p.SessionID})
-	return cookies, nil
+	return out, nil
 }
 
 // useCredential applies the counter rule of 7.5 step 3 in the transaction. false
@@ -409,9 +465,9 @@ func (s *Server) ChangePassword(ctx context.Context, req gen.ChangePasswordReque
 	if err != nil {
 		return nil, err
 	}
-	// The one-time password just proved knowledge, so a restricted session needs
-	// no reauth window, for as long as it is live; every other session needs one (4.4).
-	// One row of the table says which (internal/auth/credstate).
+	// Every change asks for a step-up token made for it (D88, p1-auth 3.5a), whatever the window says. The one-time password just
+	// proved knowledge, so a restricted session opened by it needs none, for as long as it is live (4.4). One row of the table says
+	// which (internal/auth/credstate).
 	//
 	// The waiver is for a session that OPENED with the one-time password, and that is read here
 	// as well as in the transaction: a session opened by an SMS code or a passkey is restricted
@@ -420,17 +476,37 @@ func (s *Server) ChangePassword(ctx context.Context, req gen.ChangePasswordReque
 	// second factor for an answer that was already known (tenant-r7-5, rule proof-before-work:
 	// decide whether the caller may proceed before the heavy work).
 	v := credstate.Named(credstate.Tenant, "changePassword", f.user.State)
-	if !s.d.Sessions.ReauthFresh(p.ReauthAt) && !(v == credstate.FreshUnlessPassword && f.sessionMethod == "password") {
-		return nil, errReauth()
+	stepUp := ""
+	if req.Params.XCtrlzStepUp != nil {
+		stepUp = *req.Params.XCtrlzStepUp
 	}
-	// A session that is not fresh and has a second factor is asked for a code inside the
+	hasToken := stepUp != ""
+	if !hasToken && !(v == credstate.FreshUnlessPassword && f.sessionMethod == "password") {
+		return nil, errStepUpRequired()
+	}
+	// A token is looked at, not spent, before anything is paid for (rule proof-before-work, tenant-r7-5 and -r9-2; AU2-r1-2): a value
+	// that is no live token for this route gets the refusal here, as a request with no token does, and not after a strength check and an
+	// Argon2 hash. The spend itself stays in the transaction below, after the hash, so a weak password keeps its token (3.5a).
+	if hasToken {
+		var live bool
+		if err := s.readTenant(ctx, p.TenantID, func(tx store.Tx) (err error) {
+			live, err = s.d.Sessions.PeekStepUp(tx, p.SessionID, stepUp, "POST /account/password")
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		if !live {
+			return nil, errStepUpRequired()
+		}
+	}
+	// A request with no token is the waived one (above), and a waived session that has a second factor is asked for a code inside the
 	// transaction (decided under the row lock); the attempt is counted here, before it opens,
-	// for every request that may be asked. The code is then looked at without being spent, BEFORE the
+	// for every request that may be asked. A token was made with the factors already (3.5a), so it asks for no code. The code is then looked at without being spent, BEFORE the
 	// scoring and the hash (rule proof-before-work, as in the reset): a request with no code, or one that
 	// cannot be right, used to pay for both, and a slot of the signed-in gate, before it ended here (round 9,
 	// tenant-r9-2). The transaction below is still the check that decides.
 	var fc factorCharge
-	if f.user.TOTPEnabledAt != nil && !s.d.Sessions.ReauthFresh(p.ReauthAt) {
+	if f.user.TOTPEnabledAt != nil && !hasToken {
 		if deref(b.TotpCode) == "" {
 			// No code is a wrong code and spends nothing (chargeFactor); nothing is read for it either.
 			return nil, apiError(totp.ErrInvalid)
@@ -481,23 +557,39 @@ func (s *Server) ChangePassword(ctx context.Context, req gen.ChangePasswordReque
 		if !ok || me.RevokedAt != nil {
 			return httpx.SessionExpired()
 		}
-		fresh := s.d.Sessions.ReauthFresh(p.ReauthAt)
+		// The token is spent here and not by the pipeline (session-setup): after the strength check and the hash above, so a weak
+		// password keeps it, and inside this transaction, so any refusal below (and a rollback) gives it back.
+		//
+		// It is spent by the rotation below, not by an UPDATE of its own: the rotation clears the slot in the statement that moves
+		// token_hash. A write of the session row here would come before Apply asks for the tickets, and tickets rank below sessions
+		// (internal/lockrank), so the store refuses it as a lock order violation (it answered 500 on every change). The read is made
+		// under the user's row lock, taken first above, so two changes of one account meet one after the other: the second finds the slot
+		// already cleared by the first's commit, and a token serves one change.
+		proved := false
+		if hasToken {
+			live, err := s.d.Sessions.PeekStepUp(tx, p.SessionID, stepUp, "POST /account/password")
+			if err != nil {
+				return err
+			}
+			if !live {
+				return errStepUpRequired()
+			}
+			proved = true
+		}
 		// The one-time password must still be live: its proof does not outlast it,
 		// and a Remember me session can (round 2, tenant-r2-6).
 		verdict := credstate.Named(credstate.Tenant, "changePassword", lock.State)
 		waived := verdict == credstate.FreshUnlessPassword && me.AuthMethod == "password"
-		if !verdict.Permits() || (!fresh && !waived) {
-			return errReauth()
+		if !verdict.Permits() || (!proved && !waived) {
+			return errStepUpRequired()
 		}
 		locked, _, err := tx.User(p.UserID)
 		if err != nil {
 			return err
 		}
-		// A fresh reauth already proved the second factor (3.5), so asking for a
-		// code again protects nothing: POST /account/totp/disable needs only the
-		// same window. A waived reauth proved no second factor, so it is asked
-		// for here (review round 1, tenant-r1-4 and -13).
-		if waived && !fresh && locked.TOTPEnabledAt != nil {
+		// A token made with the factors already proved the second factor (3.5a), so asking for a code again protects nothing. A waived
+		// session proved no second factor, so it is asked for here (review round 1, tenant-r1-4 and -13).
+		if !proved && waived && locked.TOTPEnabledAt != nil {
 			if _, err := s.secondFactor(tx, fc, p.UserID, deref(b.TotpCode), ""); err != nil {
 				return err
 			}
@@ -546,6 +638,16 @@ func (s *Server) ListSessions(ctx context.Context, _ gen.ListSessionsRequestObje
 		if err != nil {
 			return err
 		}
+		// The list is the newest sessions and the caller's own may be older than all of them: it is still shown,
+		// in the place of the oldest listed (it is older still, so the order holds), and the count stays inside
+		// the maxItems of the document.
+		if len(rows) == store.SessionListLimit && !slices.ContainsFunc(rows, func(r store.SessionRow) bool { return r.ID == p.SessionID }) {
+			if cur, ok, err := tx.SessionByID(p.SessionID); err != nil {
+				return err
+			} else if ok {
+				rows[len(rows)-1] = cur
+			}
+		}
 		for _, r := range rows {
 			ip := ""
 			if r.IP != nil {
@@ -591,6 +693,9 @@ func (s *Server) DeleteSession(ctx context.Context, req gen.DeleteSessionRequest
 		if !ok || me.RevokedAt != nil {
 			return httpx.SessionExpired()
 		}
+		// D89 (2): the window a login opens counts here. A live window already allows worse (a phone change, an authenticator), and a
+		// stricter rule (a reauth made after this session began) would need a schema change: created_at is the database clock and
+		// reauth_at the application's. This route is not on D88's every-time list, so no step-up token is asked.
 		if target.CreatedAt.After(me.CreatedAt) && !s.d.Sessions.ReauthFresh(p.ReauthAt) {
 			return errReauth()
 		}

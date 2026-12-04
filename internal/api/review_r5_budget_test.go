@@ -39,6 +39,7 @@ func TestEveryBoundScopeIsChargedByItsRoute(t *testing.T) {
 	inv := f.plantInvite("+989125550001", time.Hour, false)
 	// one is the session of a driver whose scope is keyed on the session; its prep makes it.
 	var one *client
+	var lockedProfile string
 
 	type driver struct {
 		scope throttle.Scope
@@ -67,6 +68,12 @@ func TestEveryBoundScopeIsChargedByItsRoute(t *testing.T) {
 		// clock moves a minute between attempts).
 		"reauth": {scope: throttle.ReauthSession, prep: func() func() { one = f.makeSession(A.Tenant, A.User); return nil }, send: func(int) *resp {
 			return one.post("/auth/reauth", map[string]any{"password": "wrong-Password-9999"})
+		}},
+		// Delete Account charges the same scope once per request before it looks at the phone, the password or the code (P5 7.4). The
+		// code is left out, so the one charge of the attempt is the whole count.
+		"deleteAccount": {scope: throttle.ReauthSession, prep: func() func() { one = reauthed(); return nil }, send: func(int) *resp {
+			f.env.Exec(t, `UPDATE ctrlz.sessions SET reauth_at = $2 WHERE user_id = $1`, A.User, f.ck.now()) // the clock moves between attempts
+			return one.post("/account:delete", map[string]any{"phone": A.Phone, "password": "wrong-Password-9999", "keep_analytics": true})
 		}},
 		"resetPasskeyFinish": {scope: throttle.ResetPasskeyUser, send: func(int) *resp {
 			c := f.client()
@@ -113,6 +120,29 @@ func TestEveryBoundScopeIsChargedByItsRoute(t *testing.T) {
 				f.env.Exec(t, `UPDATE ctrlz.sessions SET reauth_at = $2 WHERE user_id = $1`, A.User, f.ck.now()) // the clock moves between attempts
 				b, _, _ := c.startChange(fmt.Sprintf("+98912888%04d", i))
 				return c.post("/account/phone/change/"+b.RequestID+"/confirm", map[string]any{"old_code": wrong, "new_code": wrong})
+			}},
+		// The lock password of a profile (P2 spec 7): every attempt counts on the tenant-wide scope before it hashes or verifies, the unlock
+		// also on the scope of its profile. The profile is the tenant's own; the password is the one the lock was set with or a wrong one.
+		"lockProfile": {scope: throttle.ProfileLockTenant,
+			prep: func() func() {
+				one = reauthed()
+				lockedProfile = one.mustProfile("Budget lock", "custom").ID.String()
+				return nil
+			},
+			send: func(i int) *resp {
+				f.env.Exec(t, `UPDATE ctrlz.sessions SET reauth_at = $2 WHERE user_id = $1`, A.User, f.ck.now()) // the clock moves between attempts
+				return one.post("/profiles/"+lockedProfile+"/lock", map[string]any{"password": "lock-password-1"})
+			}},
+		"unlockProfile": {scope: throttle.ProfileUnlock,
+			prep: func() func() {
+				one = reauthed()
+				f.clearThrottle() // the lock below is an attempt of the tenant's hourly budget, which the lock driver spent
+				lockedProfile = one.mustProfile("Budget unlock", "custom").ID.String()
+				one.post("/profiles/"+lockedProfile+"/lock", map[string]any{"password": "lock-password-1"}).want(204, "")
+				return nil
+			},
+			send: func(i int) *resp {
+				return one.post("/profiles/"+lockedProfile+"/unlock", map[string]any{"password": "wrong-password-1"})
 			}},
 		"totpConfirm": {scope: throttle.TOTPSession,
 			prep: func() func() {

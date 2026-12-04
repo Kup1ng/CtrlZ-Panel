@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"sort"
 	"sync"
 
 	"github.com/google/uuid"
@@ -50,6 +51,15 @@ type built struct {
 	// the gateway row, where every worker reads it (sms-r12-3), and heldOf judges it against this
 	// entry's ctSum.
 	rev uint64 // the number of this build, see sms.Gateway.Revision
+
+	// wrote says this process wrote the unusable judgement for these credentials and the commit went
+	// through; yielded says that the row stopped saying so while this build still has no sender, which
+	// only a worker whose key ring opens the credentials does (sms-r16-18). A worker that yielded writes
+	// no more for these credentials: two rings that disagree used to write and take back the judgement
+	// against each other on every reload, and since the poll reloads with no traffic, for the whole
+	// overlap of a rolling key rotation. Both live in this entry, so a restart or new credentials (a new
+	// sum, a new entry) start clean.
+	wrote, yielded bool
 }
 
 // NewSource returns a Source. db must be opened as ctrlz_worker.
@@ -115,9 +125,23 @@ func (s *Source) snapshot(gws []store.WorkerGateway, tpls []store.WorkerProvider
 		// list of reasons here to forget a new one from.
 		switch {
 		case b.sender == nil && !bytes.Equal(w.UnusableCTSum, b.ctSum[:]):
-			marks = append(marks, usableMark{id: w.ID, provider: w.Provider, problem: b.problem, sum: b.ctSum})
-		case b.sender != nil && w.UnusableCTSum != nil:
-			marks = append(marks, usableMark{id: w.ID, provider: w.Provider, usable: true})
+			if b.problem == sms.CodeCredentialsUnreadable && b.wrote && !b.yielded {
+				// This process wrote the judgement and the row no longer holds it, with no sender built
+				// here: another worker, whose key ring opens these credentials, took it back. Each is right
+				// about its own ring and the credentials in the row are the newer ring's, so this worker
+				// leaves the row to it instead of writing again on every reload (sms-r16-18). Nothing else
+				// changes here: the gateway still has no sender and is passed over by this worker.
+				b.yielded = true
+				s.built[w.ID] = b
+				s.log.Info("sms gateway judgement left to a worker whose key ring opens the credentials", logattr.ID("gateway", w.ID), logattr.Enum("provider", sms.ParseProvider(w.Provider)))
+			}
+			if !b.yielded {
+				marks = append(marks, usableMark{id: w.ID, provider: w.Provider, problem: b.problem, sum: b.ctSum})
+			}
+		case b.sender != nil && bytes.Equal(w.UnusableCTSum, b.ctSum[:]):
+			// Only a judgement about THESE credentials is taken back (sms-r16-2). One that names
+			// others counts for nothing in the database and is not this build's to touch.
+			marks = append(marks, usableMark{id: w.ID, provider: w.Provider, sum: b.ctSum, usable: true})
 		}
 	}
 	for id := range s.built {
@@ -133,18 +157,21 @@ func (s *Source) snapshot(gws []store.WorkerGateway, tpls []store.WorkerProvider
 	return snap, marks
 }
 
-// recordUsable writes the marks in one transaction. Rows are taken in the order Load listed them
-// (by role, then the database's), the same on every worker; the statements are conditional, so two
-// workers that agree write once and one that disagrees cannot overwrite a judgement about other
-// credentials.
+// recordUsable writes the marks in one transaction. The gateway rows are taken in id order, the
+// order recordGateways (the record transaction of every send) takes them in and the one rule 1
+// names for rows of one table (sms-r16-7): Load lists them by role, which puts the fallback before
+// the primary whatever their ids, so the two writers used to meet in opposite orders and one could
+// be aborted with 40P01. The statements are conditional, so two workers that agree write once and
+// one that disagrees cannot overwrite a judgement about other credentials.
 func (s *Source) recordUsable(ctx context.Context, marks []usableMark) {
 	if len(marks) == 0 {
 		return
 	}
+	marks = byGatewayID(marks)
 	err := s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
 		for _, m := range marks {
 			if m.usable {
-				won, err := g.GatewayUsable(m.id)
+				won, err := g.GatewayUsable(m.id, m.sum[:])
 				if err != nil {
 					return err
 				}
@@ -166,6 +193,24 @@ func (s *Source) recordUsable(ctx context.Context, marks []usableMark) {
 	})
 	if err != nil && ctx.Err() == nil {
 		s.log.Warn("sms gateway judgement not recorded", logattr.Enum("error_class", errClass(err)))
+	}
+	if err == nil {
+		s.noteWritten(marks)
+	}
+}
+
+// noteWritten remembers, per build, that the judgement for its credentials was committed, which is
+// what lets a later load tell "the row was taken back by someone else" from "my write has not
+// happened yet" (sms-r16-18). A write that failed leaves the flag unset, so it is tried again and
+// never mistaken for a take-back.
+func (s *Source) noteWritten(marks []usableMark) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, m := range marks {
+		if b, ok := s.built[m.id]; ok && !m.usable && b.ctSum == m.sum {
+			b.wrote = true
+			s.built[m.id] = b
+		}
 	}
 }
 
@@ -291,4 +336,12 @@ func (s *Source) RecordHold(g store.GlobalTx, a sms.Attempt) error {
 		}
 	}
 	return nil
+}
+
+// byGatewayID returns the marks in gateway id order, the lock order of the rows of sms_gateways
+// (sms-r16-7). It copies, so no caller's slice is reordered under it.
+func byGatewayID(marks []usableMark) []usableMark {
+	out := append([]usableMark(nil), marks...)
+	sort.SliceStable(out, func(i, j int) bool { return bytes.Compare(out[i].id[:], out[j].id[:]) < 0 })
+	return out
 }

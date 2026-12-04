@@ -6,6 +6,7 @@ import (
 	"embed"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"net"
 	"strconv"
 	"time"
@@ -63,6 +64,10 @@ type ValkeyConfig struct {
 	Password secret.String // empty for none
 	// DialTimeout bounds one connection attempt (default 1 s).
 	DialTimeout time.Duration
+	// Log is where the client cache says a dial that panics or keeps failing (cachex.Config.Log is
+	// required, round 16, tenant-r16-12). Nil means slog.Default(): never silent. The lines carry the
+	// cache name, a count and a class, never an address or an error text.
+	Log *slog.Logger
 	// IndexKey, when set, is a sorted set the scripts keep of every bucket key they write, scored
 	// by the time the key expires, and the only way ResetIndexed finds keys to delete. It is set for
 	// the admin service so that `ctrlz-admin unlock` can clear the admin's buckets without SCAN: SCAN
@@ -108,9 +113,13 @@ func NewValkey(cfg ValkeyConfig) *Valkey {
 		cfg.DialTimeout = time.Second
 	}
 	v := &Valkey{cfg: cfg, take: newScript(lua("take.lua")), give: newScript(lua("give.lua")), newClient: valkey.NewClient}
+	log := cfg.Log
+	if log == nil {
+		log = slog.Default()
+	}
 	v.client = cachex.New(cachex.Config[valkey.Client]{
-		Load: v.dial,
-		// A client that has connected reconnects by itself, so it never expires.
+		Load:       v.dial,
+		Log:        log,
 		RetryAfter: valkeyRetryAfter,
 		// The dial does not take the context; this only frees the flight bookkeeping
 		// of a driver that one day does.

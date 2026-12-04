@@ -54,7 +54,8 @@ func gatewayRow(r store.SMSGatewayRow) gen.SmsGatewayRow {
 	// noop has no credentials to be configured with: its row existing is enough.
 	out := gen.SmsGatewayRow{
 		Provider: gen.SmsProvider(r.Provider), Role: gen.SmsGatewayRowRole(r.Role), Configured: r.Configured || r.Provider == noop.Provider,
-		CostPerMessage: r.CostPerMessage, LastOkAt: timePtr(r.LastOKAt), LastErrorAt: timePtr(r.LastErrorAt),
+		PendingConfirmation: ptr(r.Pending),
+		CostPerMessage:      r.CostPerMessage, LastOkAt: timePtr(r.LastOKAt), LastErrorAt: timePtr(r.LastErrorAt),
 		BreakerOpenUntil: timePtr(r.BreakerOpenUntil),
 	}
 	if r.Hint != "" {
@@ -108,7 +109,11 @@ func (s *Server) ListSmsGateways(ctx context.Context, _ gen.ListSmsGatewaysReque
 
 // PutSmsGateway is PUT /sms/gateways/{provider} (spec 15.2). Credentials are
 // checked for shape, sealed under sms_cred at once, and never returned; the id
-// of the row is in the AAD, so it is made before the insert.
+// of the row is in the AAD, so it is made before the insert. They are saved as
+// PENDING and carry nothing until the owner runs `ctrlz-admin sms confirm` on
+// the server (admin-r18-1, D64 sms-gateway-takeover, spec 10.8): a session that
+// was taken, with one fresh code, can no longer point every tenant's codes at a
+// provider account of its own.
 func (s *Server) PutSmsGateway(ctx context.Context, req gen.PutSmsGatewayRequestObject) (gen.PutSmsGatewayResponseObject, error) {
 	if req.Body == nil {
 		return nil, httpx.BadRequest()
@@ -151,6 +156,7 @@ func (s *Server) PutSmsGateway(ctx context.Context, req gen.PutSmsGatewayRequest
 		return nil, errValidation("body", "empty")
 	}
 	var row gen.SmsGatewayRow
+	var fingerprint string
 	err = s.global(ctx, func(g store.GlobalTx) error {
 		// The admin rows come first, then the gateway, and the audit lock last: the one
 		// lock order of internal/lockrank (users and admin_users, then the settings
@@ -174,8 +180,16 @@ func (s *Server) PutSmsGateway(ctx context.Context, req gen.PutSmsGatewayRequest
 			if err != nil {
 				return err
 			}
-			if _, err := g.SMSGatewaySetCredentials(id, ct, hint); err != nil {
+			staged, err := g.SMSGatewayStageCredentials(id, ct, hint)
+			if err != nil {
 				return err
+			}
+			fingerprint = store.SMSCredentialsFingerprint(ct)
+			if !staged {
+				// A pair already waits for the console (db-r19-2). Replacing it would let a later PUT
+				// (a thief's) take the place of the one the owner is about to confirm by a hint the
+				// stager chooses. Returning rolls the whole PUT back, the banner included: nothing changed.
+				return errValidation("credentials", "pending_exists")
 			}
 		}
 		if b.CostPerMessage != nil {
@@ -207,7 +221,28 @@ func (s *Server) PutSmsGateway(ctx context.Context, req gen.PutSmsGatewayRequest
 	if err != nil {
 		return nil, err
 	}
+	if fingerprint != "" {
+		// Only this response carries it (admin-r20-3): the console confirms a pair by it, so a pair that
+		// someone else staged first cannot be confirmed by an owner who never saw it.
+		row.PendingFingerprint = &fingerprint
+	}
 	return gen.PutSmsGateway200JSONResponse(row), nil
+}
+
+// notConfiguredCode names why a role could not be given: unconfirmed credentials, or none at all.
+func (s *Server) notConfiguredCode(g store.GlobalTx, role, primary, fallback string) string {
+	provider := primary
+	if role == "fallback" {
+		provider = fallback
+	}
+	if pending, err := g.SMSPendingGateways(); err == nil {
+		for _, p := range pending {
+			if p.Provider == provider {
+				return "pending_confirmation"
+			}
+		}
+	}
+	return "not_configured"
 }
 
 // PutSmsRouting is PUT /sms/routing. sms_gateways_role_uq cannot be deferred, so
@@ -263,7 +298,10 @@ func (s *Server) PutSmsRouting(ctx context.Context, req gen.PutSmsRoutingRequest
 			// A named gateway that does not exist or holds no credentials. The
 			// transaction rolls back, so the clear step is undone. The field is the
 			// role of the gateway that failed, not always the primary.
-			return errValidation(failed, "not_configured")
+			// Credentials that wait for the console are not credentials: the same refusal,
+			// with a code that says what to do (the routing never reaches an unconfirmed
+			// gateway, admin-r18-1).
+			return errValidation(failed, s.notConfiguredCode(g, failed, primary, fallback))
 		}
 		// A newly routed gateway without a price would make a set money cap inert.
 		if err := requirePriceUnderCap(g, "primary"); err != nil {
@@ -455,8 +493,10 @@ func (s *Server) ListSmsTemplates(ctx context.Context, _ gen.ListSmsTemplatesReq
 }
 
 // PutSmsTemplate is PUT /sms/templates/{key}/{locale}. It changes the text we
-// ask the provider to approve; it does not need a fresh code because it changes
-// no credential and no route.
+// ask the provider to approve, and so the text of every code sent on the official
+// sender line: with a copied cookie and no authenticator a thief could write
+// "read this code to the caller" there, so it needs a fresh code like the rest of
+// the SMS page (admin-r18-3).
 func (s *Server) PutSmsTemplate(ctx context.Context, req gen.PutSmsTemplateRequestObject) (gen.PutSmsTemplateResponseObject, error) {
 	if req.Body == nil {
 		return nil, httpx.BadRequest()

@@ -16,6 +16,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/netkey"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/reqledger"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 type ctxKey int
@@ -27,6 +28,8 @@ const (
 	keyReqHeader
 	keyDeferred
 	keyHeld
+	keyLinkDead
+	keyAnswer
 )
 
 // DefaultBodyLimit is the request body limit of spec 2.3 step 4. Only the
@@ -158,6 +161,24 @@ func BodyLimit(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// bodyLimitOf is the limit BodyLimit (or SetBodyLimit) put on a body. A body
+// that has none (a test's) reports false.
+func bodyLimitOf(rc io.ReadCloser) (int64, bool) {
+	switch b := rc.(type) {
+	case *limitedBody:
+		return b.limit, true
+	}
+	return 0, false
+}
+
+// declaredTooLarge says whether the client declared a body above the limit. Such a request is refused at once with 413:
+// the limit only cuts the bytes as they are read, and a buffer sized from a declared length that nobody checked is a
+// memory the client chooses, before it has sent a byte (p2-B3-r6-1, r6-3).
+func declaredTooLarge(r *http.Request) bool {
+	lim, ok := bodyLimitOf(r.Body)
+	return ok && r.ContentLength > lim
 }
 
 // SetBodyLimit changes the limit BodyLimit set. Call it before the body is read.
@@ -312,14 +333,31 @@ func sameHost(got, want string) bool {
 	return got == strings.Trim(want, "[]") || got == "["+strings.Trim(want, "[]")+"]"
 }
 
-// HostCheck refuses a request whose Host is not the service's own. want is
-// called per request, because the panel host can be set in the database after
-// start (domain_settings.panel_host). An empty answer refuses everything: a
-// service that does not know its own host must not guess.
-func HostCheck(want func(context.Context) string) func(http.Handler) http.Handler {
+// HostSource says which Host the service answers to. It is called per request, because the panel
+// host can be set in the database after start (domain_settings.panel_host). An error means the
+// service cannot tell right now (its configuration is too old to vouch for, round 16, tenant-r16-5):
+// the request is answered 503 like any other dependency fault, and never 400, which says the CALLER is
+// wrong and would hide an outage from every 5xx alert. A caller that went away while the source was
+// being asked gets the bare 499 and not a 503 (writeFault): that is the caller's doing, and a crowd of
+// clients that give up during a slow start must not read as server faults (round 17, tenant-r17-8).
+type HostSource func(context.Context) (string, error)
+
+// StaticHost is a HostSource for a host that never changes.
+func StaticHost(host string) HostSource {
+	return func(context.Context) (string, error) { return host, nil }
+}
+
+// HostCheck refuses a request whose Host is not the service's own. An empty answer refuses
+// everything: a service that does not know its own host must not guess.
+func HostCheck(want HostSource) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !sameHost(r.Host, want(r.Context())) {
+			h, err := want(r.Context())
+			if err != nil {
+				writeFault(w, r, err)
+				return
+			}
+			if !sameHost(r.Host, h) {
 				Write(w, r, BadRequest())
 				return
 			}
@@ -342,7 +380,16 @@ func safeMethod(m string) bool {
 // Origin is present on a non-safe request its host must be the service's own.
 // A request with neither header (curl, a server) passes both, which is right:
 // it carries no ambient credentials a third-party page could have attached.
-func CSRF(want func(context.Context) string) func(http.Handler) http.Handler {
+//
+// httpsOnly is the negation of Pipeline.PlainHTTPOrigin (true everywhere but a development run): the Origin must
+// then be an https origin too, not only carry the service's host (tenant-r18-13). Both layers above compare the host
+// and nothing else, so a browser that sends no Sec-Fetch-Site and has no HSTS entry yet could be
+// shown a plain http page of the panel's own host by an on-path attacker, and that page's Origin
+// (http://<host>) is "the service's own" by the host alone, while the session cookie is attached by
+// SameSite=Lax without schemes. The service is only ever served over https behind the gateway, so
+// an http Origin on a non-safe request is never an honest one. With httpsOnly false (a development
+// run over plain http, which the zero value of the pipeline never is) the scheme is not judged.
+func CSRF(want HostSource, httpsOnly bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		cop := http.NewCrossOriginProtection()
 		cop.SetDenyHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -352,7 +399,16 @@ func CSRF(want func(context.Context) string) func(http.Handler) http.Handler {
 			if !safeMethod(r.Method) {
 				if origin := r.Header.Get("Origin"); origin != "" {
 					u, err := url.Parse(origin)
-					if err != nil || !sameHost(u.Host, want(r.Context())) {
+					if err != nil {
+						Write(w, r, New(http.StatusForbidden, CodeCSRFRejected))
+						return
+					}
+					h, herr := want(r.Context())
+					if herr != nil {
+						writeFault(w, r, herr)
+						return
+					}
+					if !sameHost(u.Host, h) || (httpsOnly && u.Scheme != "https") {
 						Write(w, r, New(http.StatusForbidden, CodeCSRFRejected))
 						return
 					}
@@ -377,7 +433,10 @@ func Outbox(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// The book of the request (reqledger) is installed here, for every route, so a charge and a
 		// refund of the same request meet in it whatever route made them (primitives-r6-2).
-		ctx := reqledger.With(context.WithValue(r.Context(), keyHeader, w.Header()))
+		// The scope of the request (store.WithRequestScope) is the runtime half of the one-connection rule: a
+		// call that asks for a second connection while a transaction of this request holds one is refused,
+		// whatever context it was handed (tenant-r18-8).
+		ctx := reqledger.With(store.WithRequestScope(context.WithValue(r.Context(), keyHeader, w.Header())))
 		ctx = context.WithValue(ctx, keyReqHeader, r.Header)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -419,7 +478,7 @@ func DeferredRefusal(ctx context.Context) *Error {
 
 // heldProof is what the pipeline keeps for a class with budget.Bucket.HeldProof: the proof the request
 // carries (a device marker whose seal checked) and a function that charges its buckets, and for a class with
-// HeldInvite the function that charges a live invite's.
+// HeldInvite the function that charges an invite link whose signature checked.
 type heldProof struct {
 	marker       bool
 	settle       func() *Error
@@ -434,8 +493,8 @@ func HeldCarried(ctx context.Context) bool {
 }
 
 // InviteProofHolds is called by the handler of a class with budget.Bucket.HeldInvite once it has shown that
-// the invite the request carries is live. It charges the invite's own buckets and gives back the plain
-// network token (when the pipeline took one), so a live invite is neither spent nor refused by the bucket
+// the invite link the request carries opens (a signature that checks, D67). It charges the invite's own buckets and gives back the plain
+// network token (when the pipeline took one), so an invite link that opens is neither spent nor refused by the bucket
 // strangers on its network fill. It returns the refusal of the invite's buckets, or nil. For a class without
 // HeldInvite it returns the refusal the pipeline handed over (DeferredRefusal) and charges nothing.
 func InviteProofHolds(ctx context.Context, inviteID string) *Error {
@@ -502,4 +561,30 @@ func (h Health) Handler() http.Handler {
 		return http.NotFoundHandler()
 	}
 	return loopbackOnly(h.h)
+}
+
+// MarkLinkDead tells the pipeline that the share or download link value of the request names no live row (no row, or a tenant
+// that is not active): from now on the value is refused at the door, with no lookup, until the set forgets it (P3 7.1). It
+// does nothing for a request that carries no such value. A value that is merely used up, revoked or past its expiry is dead
+// as well, but only a lookup that found no row at all is reported here: the others cost one lookup each and are bounded by the
+// row's own public-link budget.
+func MarkLinkDead(ctx context.Context) {
+	if m, ok := ctx.Value(keyLinkDead).(*linkDeadMark); ok {
+		m.set.add(m.key)
+	}
+}
+
+// linkDeadMark is what the pipeline keeps in the context for a route that carries a link value: the set to mark and the key to mark
+// it under. A value and not a function, so no code of the pipeline runs in a goroutine of the handler's choosing.
+type linkDeadMark struct {
+	set *deadSet
+	key string
+}
+
+// FromBrowser says whether the request carries a header that only a browser adds (Sec-Fetch-Site, or Origin on a POST). A script such as
+// curl on a router sends neither. The claim route reads it to ask a browser for the proof of a pause between its two presses (P3 7.5)
+// and not a script.
+func FromBrowser(ctx context.Context) bool {
+	h, _ := ctx.Value(keyReqHeader).(http.Header)
+	return h.Get("Sec-Fetch-Site") != "" || h.Get("Origin") != ""
 }

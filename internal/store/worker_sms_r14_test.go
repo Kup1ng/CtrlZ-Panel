@@ -10,13 +10,15 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
-// Review round 14, SMS area (sms-r14-2). sms_available is what the login page reads to offer the
-// one-time code. A gateway whose login the provider refused is held (0043): no call to it can
-// succeed. Before 0046 only the breaker timestamp reached auth_public_config, so every time a pause
-// lapsed the flag read true again for a gateway known to be held, and one user per pause was told
-// 202 for a code that could not arrive. blocked_now (which held_now became in 0048) is what the function reads now: the hold still
-// names the credentials the row has.
-func TestAHeldRoutedGatewayDoesNotMakeSMSAvailable(t *testing.T) {
+// Review round 18, SMS area (sms-r18-2, D64 sms-available-oracle, migration 0057). The public flag
+// sms_available is what the login page reads to offer the one-time code, and anyone can read it. In
+// rounds 14 and 15 it followed what the SENDS did (a refused login holds a gateway, three failures open
+// a breaker), and only a real OTP row, which exists only for a phone with an account, ever reaches a
+// gateway: a stranger who asked for a code for a phone and watched the flag fall learned that the phone
+// has an account. It is computed from configuration alone now: a routed gateway (primary or fallback)
+// whose credentials exist and that the worker has not judged unusable for them. The breaker, the hold and
+// blocked_now stay the router's own view and no public output reads them.
+func TestNoSendOutcomeMovesThePublicSMSFlag(t *testing.T) {
 	f := newFixture(t)
 	super := f.superConn(t)
 	admin := f.db.Store(f.ctx, t, store.RoleAdmin)
@@ -48,78 +50,91 @@ func TestAHeldRoutedGatewayDoesNotMakeSMSAvailable(t *testing.T) {
 		}
 		return cfg.SMSAvailable
 	}
-	hold := func(id uuid.UUID, ct string) {
+	blocked := func(id uuid.UUID) (b bool) {
 		t.Helper()
+		if err := super.QueryRow(f.ctx, `SELECT blocked_now FROM ctrlz.sms_gateways WHERE id = $1`, id).Scan(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if !available() {
+		t.Fatal("two working routed gateways read as unavailable")
+	}
+
+	// A hold of a refused login on every routed gateway: the router's view moves, the public flag does not.
+	for id, ct := range map[uuid.UUID]string{pri: "sealed-pri", fb: "sealed-fb"} {
 		f.global(t, worker, func(g store.GlobalTx) {
 			if w, err := g.GatewayHold(id, sum(ct), code); err != nil || !w.Yes() {
 				t.Fatalf("hold: %v %v", w, err)
 			}
 		})
 	}
-	// Every pause is over, as it is each time the flag is read after a lapse: only the hold can
-	// make the answer false.
-	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.sms_gateways SET breaker_open_until = NULL, consecutive_failures = 0`); err != nil {
+	if !blocked(pri) || !blocked(fb) {
+		t.Fatal("a held gateway is not blocked for the router; the internal view must keep following the hold")
+	}
+	if !available() {
+		t.Fatal("a hold of a refused login moved the public flag: a stranger could read from it whether a request left a real row")
+	}
+
+	// Breakers open on every routed gateway, and a pause that lapses: the same.
+	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.sms_gateways SET consecutive_failures = 3, breaker_open_until = now() + interval '10 minutes'`); err != nil {
 		t.Fatal(err)
 	}
 	if !available() {
-		t.Fatal("two working routed gateways read as unavailable")
+		t.Fatal("open breakers moved the public flag")
 	}
-	// One held gateway leaves the other able to send.
-	hold(pri, "sealed-pri")
-	if !available() {
-		t.Fatal("a held primary made the fallback unavailable")
-	}
-	// Both held: nothing can send, with every breaker closed.
-	hold(fb, "sealed-fb")
-	if available() {
-		t.Fatal("both routed gateways are held and sms_available is true; a code would be promised that cannot arrive")
-	}
-	// A pause that lapses does not change that.
 	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.sms_gateways SET breaker_open_until = now() - interval '1 second'`); err != nil {
 		t.Fatal(err)
 	}
-	if available() {
-		t.Fatal("a lapsed pause made held gateways available again")
+	if !available() {
+		t.Fatal("lapsed breakers moved the public flag")
 	}
-	// Saving other credentials ends the hold of that gateway with no write to the hold columns.
+
+	// What does move it is configuration. The worker's judgement of unreadable credentials (written
+	// whatever any user asked), no credentials, and a role that is not routed.
+	for _, id := range []uuid.UUID{pri, fb} {
+		ct := map[uuid.UUID]string{pri: "sealed-pri", fb: "sealed-fb"}[id]
+		f.global(t, worker, func(g store.GlobalTx) {
+			if w, err := g.GatewayUnusable(id, sum(ct)); err != nil || !w.Yes() {
+				t.Fatalf("judgement: %v %v", w, err)
+			}
+		})
+	}
+	if available() {
+		t.Fatal("both routed gateways are judged unusable for their credentials and the flag still offers a code")
+	}
+	// Saving other credentials ends the judgement of that gateway with no write of its column.
 	f.global(t, admin, func(g store.GlobalTx) {
-		if ok, _ := g.SMSGatewaySetCredentials(pri, []byte("sealed-pri-2"), "1234"); !ok {
+		if ok, _ := activate(g, pri, "sms_ir", []byte("sealed-pri-2"), "1234"); !ok {
 			t.Fatal("credentials")
 		}
 	})
 	if !available() {
-		t.Fatal("new credentials did not end the hold")
+		t.Fatal("new credentials did not end the judgement")
 	}
-	// A hold that names credentials the row no longer has (the PUT ran after the call began, then
-	// the columns were written by a stale worker) does not count, even if the columns say held.
-	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.sms_gateways SET held_ct_sum = $2, held_code = '10' WHERE id = $1`, pri, sum("sealed-pri")); err != nil {
+	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.sms_gateways SET role = 'disabled'`); err != nil {
 		t.Fatal(err)
 	}
-	if !available() {
-		t.Fatal("a hold made for other credentials counted")
-	}
-	// The same gateway held for its current credentials, and an accepted test send lifting it.
-	hold(pri, "sealed-pri-2")
 	if available() {
-		t.Fatal("both held again and available")
+		t.Fatal("no routed gateway at all reads as available")
 	}
-	f.global(t, worker, func(g store.GlobalTx) {
-		if w, err := g.GatewayRelease(pri, sum("sealed-pri-2")); err != nil || !w.Yes() {
-			t.Fatalf("release: %v %v", w, err)
+}
+
+// The role that runs the function can read nothing of the sends: a column that says whether sends failed
+// is the channel itself, so the definer role holds only what the configuration answer needs (0057).
+func TestThePublicConfigRoleCannotReadTheBreakerOrTheHold(t *testing.T) {
+	f := newFixture(t)
+	super := f.superConn(t)
+	for _, c := range []struct {
+		col  string
+		want bool
+	}{{"provider", true}, {"role", true}, {"unusable_now", true}, {"breaker_open_until", false}, {"blocked_now", false}, {"consecutive_failures", false}, {"held_code", false}, {"credentials_ct", false}} {
+		var got bool
+		if err := super.QueryRow(f.ctx, `SELECT has_column_privilege('ctrlz_auth', 'ctrlz.sms_gateways', $1, 'SELECT')`, c.col).Scan(&got); err != nil {
+			t.Fatal(err)
 		}
-	})
-	if !available() {
-		t.Fatal("an accepted test send did not make the gateway available again")
-	}
-	// A gateway with no role does not count whatever it holds, and a held one with a role closed
-	// by its breaker still reads closed: the new term only removes, it adds nothing.
-	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.sms_gateways SET role = 'disabled' WHERE id = $1`, pri); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.sms_gateways SET breaker_open_until = now() + interval '1 minute' WHERE id = $1`, fb); err != nil {
-		t.Fatal(err)
-	}
-	if available() {
-		t.Fatal("a closed breaker on the only routed gateway read as available")
+		if got != c.want {
+			t.Errorf("ctrlz_auth SELECT on sms_gateways.%s = %v, want %v", c.col, got, c.want)
+		}
 	}
 }

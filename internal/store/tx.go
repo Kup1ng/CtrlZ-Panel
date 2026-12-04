@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -120,6 +121,18 @@ func (t Tx) BatchID() uuid.UUID { return t.batch }
 // DB gives generated code its handle on the transaction.
 func (t Tx) DB() DBTX { return txDB{t.tx} }
 
+// setLockWaitSQL sets lock_timeout for this transaction only (the third argument is true).
+const setLockWaitSQL = `SELECT pg_catalog.set_config('lock_timeout', $1, true)`
+
+// lockWaitText writes a duration as milliseconds, the unit lock_timeout takes without a suffix problem.
+func lockWaitText(d time.Duration) string {
+	ms := d.Milliseconds()
+	if ms < 1 {
+		ms = 1
+	}
+	return strconv.FormatInt(ms, 10) + "ms"
+}
+
 const setTenantSQL = `SELECT pg_catalog.set_config('ctrlz.tenant_id', $1, true)`
 
 // clearTenantSQL masks any session-level value of the setting for the length of
@@ -149,13 +162,27 @@ func (s *Store) WithTenant(ctx context.Context, tenant uuid.UUID, opts TxOpts, f
 	if ctx.Value(txMarker{}) != nil {
 		return ErrNested
 	}
-	batch, err := uuid.NewV7()
-	if err != nil {
-		return fmt.Errorf("store: batch id: %w", err)
+	// A caller that walks several tenants in one run (the registration sweep, P3 spec 4.4) passes the run's batch id, so
+	// the endpoint_set rows of every tenant it changes carry one batch_id and the compiler emits one config entry for the
+	// run. Everyone else gets a batch of its own.
+	batch := opts.Batch
+	if batch == uuid.Nil {
+		var err error
+		if batch, err = uuid.NewV7(); err != nil {
+			return fmt.Errorf("store: batch id: %w", err)
+		}
 	}
 	return s.run(ctx, opts, func(ctx context.Context, tx *guardTx) error {
 		if _, err := tx.Exec(ctx, setTenantSQL, tenant.String()); err != nil {
 			return sanitize(err)
+		}
+		if opts.LockWait > 0 {
+			// Transaction-local, like the tenant setting: the connection goes back to the pool with its own
+			// lock_timeout. Every lock statement of the transaction waits at most this long, so a request
+			// queued behind a job or a twin frees its pooled connection at once (spec 3.1).
+			if _, err := tx.Exec(ctx, setLockWaitSQL, lockWaitText(opts.LockWait)); err != nil {
+				return sanitize(err)
+			}
 		}
 		return fn(Tx{tx: tx, ctx: ctx, tenant: tenant, batch: batch})
 	})
@@ -195,6 +222,9 @@ func (s *Store) WithGlobal(ctx context.Context, opts TxOpts, fn func(GlobalTx) e
 
 // run is the shared transaction shell.
 func (s *Store) run(ctx context.Context, opts TxOpts, body func(context.Context, *guardTx) error) (err error) {
+	if scopeBusy(ctx) { // a request holds one connection at a time, whatever context the caller was given (scope.go)
+		return ErrNested
+	}
 	s.asked.Add(1)
 	bctx, release := s.acquireCtx(ctx)
 	tx, err := s.pool.BeginTx(bctx, opts.pgx())
@@ -202,6 +232,8 @@ func (s *Store) run(ctx context.Context, opts TxOpts, body func(context.Context,
 	if err != nil {
 		return sanitize(err)
 	}
+	// Lowered last (deferred first), after the commit or the rollback has returned the connection.
+	defer scopeHold(ctx)()
 	inner := context.WithValue(ctx, txMarker{}, struct{}{})
 	done := false
 	defer func() {

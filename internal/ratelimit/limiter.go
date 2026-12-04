@@ -88,6 +88,17 @@ type Subject struct {
 	// SessionID is the id of the session the cookie belongs to. It survives a rotation of the
 	// cookie, which Session does not, so a class charged on both cannot be reset by rotating.
 	SessionID string
+	// Tenant is the tenant id of a live session, for the class that counts a whole tenant (bulk-write-tenant). It is read
+	// from the resolved principal, never from the request.
+	Tenant string
+	// Link is the id of the row a share link or a download link names, read from a value whose tag checked (internal/auth/bearer).
+	// The public-link class counts on it and on nothing else: not on the network, which a stranger with dead values could
+	// fill for every honest holder behind the same carrier address (P3 7.1).
+	Link string
+	// Token is the id of the API token a bearer value names, read from a value whose tag and expiry checked (internal/auth/bearer).
+	// The token-read, token-write and token-miss classes count on it and on nothing else: not on the network, and not on the tenant,
+	// so the dead values of one token never refuse another (P3 6.3).
+	Token string
 	// TokenSession is the id of the session a cookie opens, read from the body its tag covers
 	// (session.Manager.Screen). The session-miss class counts on it and on nothing else: not on the account,
 	// or the dead cookies of one session would refuse every other session of it (round 8, tenant-r8-3).
@@ -170,6 +181,14 @@ func (l *Limiter) slots(c Class, s Subject) []slot {
 		if s.Wide != "" {
 			add("w", s.Wide, WideFactor)
 		}
+	case ByLink:
+		if s.Link != "" {
+			add("l", s.Link, 1)
+		}
+	case ByToken:
+		if s.Token != "" {
+			add("k", s.Token, 1)
+		}
 	case BySession:
 		if s.Session != "" {
 			add("s", s.Session, 1)
@@ -179,6 +198,9 @@ func (l *Limiter) slots(c Class, s Subject) []slot {
 		}
 		if s.SessionID != "" {
 			add("i", s.SessionID, 1)
+		}
+		if s.Tenant != "" {
+			add("T", s.Tenant, 1)
 		}
 	}
 	return out

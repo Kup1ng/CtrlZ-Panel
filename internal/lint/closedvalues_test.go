@@ -63,7 +63,7 @@ var slogConstructors = map[string]bool{
 // grammarHelpers are the logattr functions that take a plain string or an any. Each
 // one checks its argument against a fixed grammar and reduces it to a fixed word when
 // it does not fit; a new one needs a reviewer to add its name here.
-var grammarHelpers = map[string]bool{"RequestID": true, "Release": true, "TypeName": true}
+var grammarHelpers = map[string]bool{"RequestID": true, "Release": true, "TypeName": true, "FewDigits": true}
 
 func isSlogPkg(p *types.Package) bool { return p != nil && p.Path() == "log/slog" }
 

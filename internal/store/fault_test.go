@@ -715,3 +715,81 @@ func TestIdleInTransactionTimeoutAnswersConnectionLost(t *testing.T) {
 		t.Errorf("the next transaction after the timeout: %v", err)
 	}
 }
+
+// TestReleasedConnectionLosesItsSessionSettings is P6 9.8 (T-535) against a real Postgres. A session-level
+// setting that got past the SQL lint (here: the tenant setting itself, and two timeouts) would scope the
+// next request on the pooled connection. With one connection in the pool the next acquire is the same
+// backend, so a leak cannot hide. Tenant A's request leaves the settings; tenant B's request, run next,
+// sees none of them, and the settings of the role and of the startup packet (jit = off) are still there.
+func TestReleasedConnectionLosesItsSessionSettings(t *testing.T) {
+	f := newFixture(t)
+	for _, role := range []store.Role{store.RoleTenant, store.RoleWorker} {
+		t.Run(string(role), func(t *testing.T) {
+			s := oneConn(t, f, role)
+			before, err := s.RawSetting(f.ctx, "statement_timeout")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for name, value := range map[string]string{
+				"ctrlz.tenant_id":   f.A.Tenant.String(),
+				"statement_timeout": "7s",
+				"lock_timeout":      "7s",
+				"jit":               "on",
+			} {
+				if err := s.SetSessionSetting(f.ctx, name, value); err != nil {
+					t.Fatalf("set %s: %v", name, err)
+				}
+			}
+			if left, err := s.RawTenantSetting(f.ctx); err != nil || left != "" {
+				t.Errorf("tenant setting after the release = %q, %v; want none", left, err)
+			}
+			for name, want := range map[string]string{"statement_timeout": before, "lock_timeout": "", "jit": "off"} {
+				got, err := s.RawSetting(f.ctx, name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if name == "lock_timeout" {
+					// The role may carry its own lock_timeout; what matters is that it is not the planted 7 s (a value that cannot fail the reset itself).
+					if got == "7s" {
+						t.Errorf("lock_timeout kept the planted value %q", got)
+					}
+					continue
+				}
+				if got != want {
+					t.Errorf("%s after the release = %q, want %q", name, got, want)
+				}
+			}
+			if role != store.RoleTenant {
+				return
+			}
+			// The two-tenant half: tenant B's transaction on the same connection is scoped to B and sees
+			// none of A's rows, and no setting of A's request is left behind after it.
+			if err := s.SetSessionSetting(f.ctx, "ctrlz.tenant_id", f.A.Tenant.String()); err != nil {
+				t.Fatal(err)
+			}
+			err = s.WithTenant(f.ctx, f.B.Tenant, store.TxOpts{}, func(tx store.Tx) error {
+				var seen string
+				if err := tx.DB().QueryRow(tx.Context(), "SELECT COALESCE(pg_catalog.current_setting('ctrlz.tenant_id', true), '')").Scan(&seen); err != nil {
+					return err
+				}
+				if seen != f.B.Tenant.String() {
+					t.Errorf("tenant B's transaction ran as %q", seen)
+				}
+				var others int
+				if err := tx.DB().QueryRow(tx.Context(), "SELECT count(*) FROM ctrlz.profiles WHERE tenant_id = $1", f.A.Tenant).Scan(&others); err != nil {
+					return err
+				}
+				if others != 0 {
+					t.Errorf("tenant B read %d rows of tenant A", others)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if left, err := s.RawTenantSetting(f.ctx); err != nil || left != "" {
+				t.Errorf("tenant setting after B's transaction = %q, %v; want none", left, err)
+			}
+		})
+	}
+}

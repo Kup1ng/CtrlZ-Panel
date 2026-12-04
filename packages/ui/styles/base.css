@@ -70,3 +70,24 @@ html.dark .switch:not([data-selected="true"], [aria-checked="true"]) .switch__th
   background-color: color-mix(in oklab, var(--foreground) 45%, var(--default));
   box-shadow: none;
 }
+
+/*
+ * T-465, spec 8.11. With reduced motion asked for, nothing of ours or of HeroUI's moves: the stock button, switch, search field, sidebar
+ * and dialog all carry their own transitions (0.1 to 0.3s), and a lint rule reads only our classes, so the one rule that holds the
+ * promise is this one. The floor is 0.01ms and not 0: an element with a zero-length animation still fires its `animationend`, which is what
+ * React Aria waits for before it takes a closing dialog or sheet out of the page, and a transition still ends in one step. The spinner and
+ * the skeleton are the two loops that 8.11 allows, because they say "working" and are not decoration.
+ * motion.spec.ts measures it on the shell, a row, the dialog and the sheet.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.spinner, .spinner *, .skeleton, .skeleton *),
+  *:not(.spinner, .spinner *, .skeleton, .skeleton *)::before,
+  *:not(.spinner, .spinner *, .skeleton, .skeleton *)::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

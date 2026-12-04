@@ -8,6 +8,7 @@ import (
 	"go/types"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Rule one-primitive-per-key, the typed reading of every use of the keyring's six operations
@@ -23,23 +24,17 @@ import (
 //     and every use is resolved by the type checker (a use that is not resolved is a use the lint
 //     cannot judge, which is a failure and not a pass);
 //  2. the context of a seal or an open is the result of an AAD function that, by its declaration,
-//     takes the row's identity (a uuid.UUID, or one of the listed exceptions), returns []byte, and
-//     uses every parameter, or a variable that holds only such results and is never written after;
+//     returns a keyring.Context made by keyring.RowContext or keyring.DigestContext from every one of
+//     its parameters, or a variable that holds only such results and is never written after;
 //  3. the (domain, label) pair of the labelled operations is read from constant values, not from the
 //     name of an identifier.
 
-// ringMethodNames are the six operations of *keyring.Ring that bind a value to a key.
+// ringMethodNames are the seven operations (Sign joined with D67, so a signing pair is judged like a MAC pair) of *keyring.Ring that bind a value to a key.
 func ringMethodNames() map[string]bool {
-	return map[string]bool{"Seal": true, "Open": true, "SealLabeled": true, "OpenLabeled": true, "MAC": true, "VerifyMAC": true}
+	return map[string]bool{"Seal": true, "Open": true, "SealLabeled": true, "OpenLabeled": true, "MAC": true, "VerifyMAC": true, "Sign": true}
 }
 
 const keyringPkg = module + "/internal/keyring"
-
-// aadWithoutRowID lists the AAD functions that take no uuid.UUID, each with the reason. A function
-// stays on the list only while it takes none: a new one needs a reviewer.
-var aadWithoutRowID = map[string]string{
-	"otpAAD": "an OTP delivery payload is sealed before any row of its own exists and is bound to the phone and the purpose the challenge row holds (spec 5.2)",
-}
 
 // ringUse is one use of a method of *keyring.Ring outside the keyring.
 type ringUse struct {
@@ -47,6 +42,7 @@ type ringUse struct {
 	sel  *ast.SelectorExpr
 	call *ast.CallExpr // set when sel is the function of this call, nil for a method value or expression
 	name string
+	site string // the declaration that holds the use, "file::Func" (sites_test.go)
 }
 
 // declRef is a function declaration with the file it is in.
@@ -65,6 +61,7 @@ type keyringWorld struct {
 	// unresolved are selectors named like a ring method whose type the checker could not give.
 	unresolved []unresolvedUse
 	aadVars    map[types.Object]bool
+	flow       flowFacts
 }
 
 type unresolvedUse struct {
@@ -127,7 +124,7 @@ func newKeyringWorld(fset *token.FileSet, files []file) (*keyringWorld, bool) {
 			}
 			if sel, ok := n.(*ast.SelectorExpr); ok {
 				if name, ok := ringMethod(info, sel); ok {
-					u := ringUse{f: f, sel: sel, name: name}
+					u := ringUse{f: f, sel: sel, name: name, site: enclosingSite(f.path, stack)}
 					i := len(stack) - 1
 					for i >= 0 {
 						if _, paren := stack[i].(*ast.ParenExpr); !paren {
@@ -400,120 +397,757 @@ func (w *keyringWorld) aadCall(e ast.Expr) string {
 	if why := w.aadDeclProblem(d); why != "" {
 		return "the AAD function " + fn.Name() + " " + why
 	}
-	// An AAD function called with nothing but constants binds to nothing either.
-	allConst := len(c.Args) > 0
-	for _, a := range c.Args {
-		if tv, ok := w.info.Types[a]; !ok || tv.Value == nil {
-			// nil and uuid.Nil are as fixed as a literal.
-			isNil := false
-			switch x := unparen(a).(type) {
-			case *ast.Ident:
-				isNil = x.Name == "nil"
-			case *ast.SelectorExpr:
-				isNil = x.Sel.Name == "Nil"
-			}
-			if !isNil {
-				allConst = false
-			}
+	// The arguments are judged one by one by an allow list (round 16, primitives-r16-7). The check
+	// of rounds 12 to 15 refused a call only when ALL its arguments were constants, nil or a
+	// selector named Nil, so one fixed value next to a real one (rowAAD(tenant, uuid.Nil)), a fixed
+	// value that is not named Nil (uuid.UUID{}, uuid.Max, a package-level MustParse) or the same id
+	// twice (UserAAD(tenant, tenant)) passed, and each seals every row of a tenant under one
+	// context, which a writer of the column copies a ciphertext it knows the plaintext of between.
+	// A call with no argument binds nothing: the loop below leaves anyBound false and the call fails.
+	//
+	// Every argument that is a uuid.UUID is a row's identity and must be bound (a fixed identity
+	// makes every row of a tenant one context); the other arguments (a phone, a provider, a label) may
+	// be constants, but at least one argument of the call must be bound, or the context is a fixed
+	// string. No two bound arguments are the same expression.
+	//
+	// Which parameter is a uuid.UUID is read from the AAD function's declaration (its import of
+	// github.com/google/uuid), because the type checker of this lint does not load third-party
+	// packages and cannot type an argument as one.
+	uuidParam := aadUUIDParams(d)
+	seen, anyBound := map[string]bool{}, false
+	for i, a := range c.Args {
+		bound := w.argIsRowBound(a)
+		anyBound = anyBound || bound
+		if i < len(uuidParam) && uuidParam[i] && !bound {
+			return "the AAD function " + fn.Name() + " is called with " + types.ExprString(a) + " for a uuid.UUID, which is not a value taken from a variable of the calling function (a constant, a literal, a package-level value or a call that holds none), so it binds the value to no row"
 		}
+		if !bound {
+			continue
+		}
+		key := w.canon(a, 0)
+		if seen[key] {
+			return "the AAD function " + fn.Name() + " is called with " + key + " twice, so two of its inputs are one value and the context does not tell the rows of a tenant apart"
+		}
+		seen[key] = true
 	}
-	if allConst || len(c.Args) == 0 {
-		return "the AAD function " + fn.Name() + " is called with constants only, which binds the value to no row"
+	if !anyBound {
+		return "the AAD function " + fn.Name() + " is called with fixed values only, which binds the value to no row"
 	}
 	return ""
 }
 
-// aadDeclProblem judges the declaration of an AAD function: what it takes, what it gives, and that
-// every parameter reaches the bytes it returns.
+// aadUUIDParams says, for each parameter of an AAD function in order, whether it is declared as a
+// github.com/google/uuid.UUID.
+func aadUUIDParams(d declRef) []bool {
+	imports := fileImports(d.f.ast)
+	var out []bool
+	for _, p := range d.fd.Type.Params.List {
+		n := max(1, len(p.Names))
+		for range n {
+			out = append(out, isUUIDType(p.Type, imports))
+		}
+	}
+	return out
+}
+
+// argIsRowBound is the allow list for one argument of an AAD call: it must be read from a variable
+// that a row supplies, or from a field, element, method or conversion of one, or be a call that is
+// handed such a value. A constant, a literal, a function literal, a package-level variable or
+// constant (uuid.Nil, uuid.Max, a package-level MustParse) and a call that is given none of them are
+// fixed values, and a value that is fixed is the same for every row.
 //
-// The body is one return statement and nothing else (round 14, primitives-r14-2 and -4). The earlier
-// reading collected the names of every identifier in the body and called a parameter used when its
-// name occurred, so `_ = id; return []byte("x")`, a comparison, a shadowing local or a field of the
-// same name passed with a constant result. A function that only returns an expression has nowhere to
-// hide a blank use, a second return or a local that rewrites the result, and the question "does the
-// parameter reach the result" is then read from the checker's own objects. Round 15
-// (primitives-r15-2): the returned expression is judged by an allow list (aadExprProblem), not by a
-// list of shapes to refuse. It may be made of constant strings, parameters, +, append, string and
-// []byte conversions, p[:] and uuid.UUID.String(), and nothing else; a call of any other function
-// (one that drops its argument), a bounded slice (cut to nothing), another method of the id (the
-// same number for every row) or an index is a shape the rule has not read, and it fails closed.
-// Each parameter object must then be carried by that expression, and a parameter that is not, or
-// a function the rule cannot read, fails.
+// A local variable or a parameter is not bound because it is a variable (round 16, primitives-r16-17:
+// `fixed := uuid.Nil; rowAAD(a, fixed)` and a wrapper `func seal(id uuid.UUID)` called with uuid.Nil
+// passed that reading). It is judged by where it gets its value, through the type checker's objects:
+//   - a local is bound only if EVERY assignment to it (a definition, an assignment, a var with a
+//     value, a range over a collection) is bound; a local that is only declared and filled through a
+//     pointer (Scan, Unmarshal) is read from outside and is bound;
+//   - a parameter of a declared function is bound only if EVERY call that can reach it passes a
+//     bound argument for it: a direct call, a call of an interface method of the same name and
+//     signature, and, for a function that is also used as a value, a call of a func value of its
+//     signature (the same name and signature is an over-approximation, so it is the stricter side).
+//     A function that no such call reaches (an entry point, a handler the framework calls) takes its
+//     arguments from outside this repository's text, and a value that arrives from outside is not a
+//     value written here as a constant, so its parameter is bound;
+//   - the receiver and the parameters of a function literal are values the enclosing code or the
+//     store hands in from a row, and are bound;
+//   - a call of a function or method that this repository declares and that returns a uuid.UUID is bound
+//     only if every value the declaration returns in that position is bound (so a method that returns
+//     a constant is as fixed as the constant); a library function, an interface method and a func
+//     value are judged by their receiver and arguments only.
+//
+// Two arguments that are the same value are found through copies: a local that is only a copy of an
+// expression is replaced by it before the arguments are compared (`t := tenant; UserAAD(t, tenant)`).
+// What is not found is two values that are equal at run time and written as different expressions
+// (two rows read twice from one query); the AAD function's own declaration check and the review of
+// the call stand there.
+func (w *keyringWorld) argIsRowBound(e ast.Expr) bool {
+	return w.argBound(e, newBindMemo())
+}
+
+func (w *keyringWorld) argBound(e ast.Expr, memo *bindMemo) bool {
+	e = unparen(e)
+	if tv, ok := w.info.Types[e]; ok && tv.Value != nil {
+		return false
+	}
+	switch x := e.(type) {
+	case *ast.Ident:
+		v, ok := w.info.Uses[x].(*types.Var)
+		// A package-level variable has the package scope as its parent; a field has none.
+		if !ok || v.IsField() || v.Parent() == nil || v.Pkg() == nil || v.Parent() == v.Pkg().Scope() {
+			return false
+		}
+		return w.varBound(v, memo)
+	case *ast.SelectorExpr:
+		if isPackageName(w.info, x.X) {
+			return false
+		}
+		return w.argBound(x.X, memo)
+	case *ast.StarExpr:
+		return w.argBound(x.X, memo)
+	case *ast.IndexExpr:
+		return w.argBound(x.X, memo)
+	case *ast.SliceExpr:
+		return w.argBound(x.X, memo)
+	case *ast.UnaryExpr:
+		return w.argBound(x.X, memo)
+	case *ast.CompositeLit:
+		// A struct or array built from variables carries what they hold; a literal of constants
+		// (uuid.UUID{}, uuid.UUID{1, 2, ...}) is fixed.
+		for _, el := range x.Elts {
+			if kv, ok := el.(*ast.KeyValueExpr); ok {
+				el = kv.Value
+			}
+			if w.argBound(el, memo) {
+				return true
+			}
+		}
+		return false
+	case *ast.CallExpr:
+		if tv, ok := w.info.Types[x.Fun]; ok && tv.IsType() {
+			return len(x.Args) == 1 && w.argBound(x.Args[0], memo)
+		}
+		if w.freshID(x) {
+			return true
+		}
+		if bound, judged := w.resultsBound(x, memo); judged {
+			return bound
+		}
+		if w.uuidMust(x) {
+			return len(x.Args) == 1 && w.argBound(x.Args[0], memo)
+		}
+		if sel, ok := unparen(x.Fun).(*ast.SelectorExpr); ok && !isPackageName(w.info, sel.X) && w.argBound(sel.X, memo) {
+			return true
+		}
+		for _, a := range x.Args {
+			if w.argBound(a, memo) {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// uuidFunc names a function of github.com/google/uuid called as uuid.X(...), or "".
+func (w *keyringWorld) uuidFunc(c *ast.CallExpr) string {
+	sel, ok := unparen(c.Fun).(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	id, ok := unparen(sel.X).(*ast.Ident)
+	if !ok {
+		return ""
+	}
+	pn, ok := w.info.Uses[id].(*types.PkgName)
+	if !ok || pn.Imported().Path() != "github.com/google/uuid" {
+		return ""
+	}
+	return sel.Sel.Name
+}
+
+// freshID says whether c is one of the generators of github.com/google/uuid that return a new random
+// or time-ordered value on every call. An id made in Go before the insert (the outbox row, a
+// gateway) is the identity of its own row: it differs from every other row's, which is what the seal
+// context needs. The list is closed; a function that parses or builds a fixed value (MustParse,
+// FromBytes, NewSHA1, NewMD5, the Nil and Max values) is not on it.
+func (w *keyringWorld) freshID(c *ast.CallExpr) bool {
+	switch w.uuidFunc(c) {
+	case "New", "NewRandom", "NewRandomFromReader", "NewV6", "NewV7":
+		return true
+	}
+	return false
+}
+
+// uuidMust says whether c is uuid.Must(x), whose result is as bound as x.
+func (w *keyringWorld) uuidMust(c *ast.CallExpr) bool { return w.uuidFunc(c) == "Must" }
+
+// bindMemo is the state of one judgement: the answer for each variable (nil while it is being judged)
+// and the declared functions whose results are being judged.
+type bindMemo struct {
+	vars  map[*types.Var]*bool
+	funcs map[token.Pos]bool
+}
+
+func newBindMemo() *bindMemo {
+	return &bindMemo{vars: map[*types.Var]*bool{}, funcs: map[token.Pos]bool{}}
+}
+
+// resultsBound judges a call of a function or method declared in this repository whose results
+// include a uuid.UUID: the call is bound only if every value the declaration returns in that
+// position is (round 16 fix gate, primitives-r16-17: a method of a variable that returns a constant
+// is as fixed as the constant). judged is false for a callee the repository does not declare (a
+// library, an interface method, a func value) and for one that returns no uuid.UUID, which keep the
+// rule that a call is bound when it is handed a bound value.
+func (w *keyringWorld) resultsBound(c *ast.CallExpr, memo *bindMemo) (bound, judged bool) {
+	fn, ok := w.calleeObj(c.Fun).(*types.Func)
+	if !ok {
+		return false, false
+	}
+	d, ok := w.decls[fn.Origin().Pos()]
+	if !ok || d.fd.Body == nil || d.fd.Type.Results == nil {
+		return false, false
+	}
+	imports := fileImports(d.f.ast)
+	var idx []int
+	i := 0
+	for _, r := range d.fd.Type.Results.List {
+		for range max(1, len(r.Names)) {
+			if isUUIDType(r.Type, imports) {
+				idx = append(idx, i)
+			}
+			i++
+		}
+	}
+	nres := i
+	if len(idx) == 0 {
+		return false, false
+	}
+	if memo.funcs[fn.Origin().Pos()] {
+		return true, true // a function met again while it is being judged rests on its other returns
+	}
+	memo.funcs[fn.Origin().Pos()] = true
+	defer delete(memo.funcs, fn.Origin().Pos())
+	bound = true
+	ast.Inspect(d.fd.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.ReturnStmt:
+			switch {
+			case len(x.Results) == 0:
+				// A naked return gives the named results as the body left them.
+			case len(x.Results) == 1 && nres > 1:
+				bound = bound && w.argBound(x.Results[0], memo) // return f(): the call's own judgement
+			default:
+				for _, k := range idx {
+					if k < len(x.Results) && !w.argBound(x.Results[k], memo) {
+						bound = false
+					}
+				}
+			}
+		}
+		return true
+	})
+	return bound, true
+}
+
+// canon is the text of an expression with every local variable that is only a copy of another
+// expression replaced by that expression, and every variable named by its declaration, so two
+// spellings of one value (`t := tenant; UserAAD(t, tenant)`) and two variables of one name in
+// different scopes are told right.
+func (w *keyringWorld) canon(e ast.Expr, depth int) string {
+	e = unparen(e)
+	switch x := e.(type) {
+	case *ast.Ident:
+		if v, ok := w.info.Uses[x].(*types.Var); ok && !v.IsField() {
+			w.flow.once.Do(w.buildFlow)
+			if _, isParam := w.flow.params[v]; !isParam && len(w.flow.assigns[v]) == 1 && depth < 16 {
+				switch unparen(w.flow.assigns[v][0]).(type) {
+				case *ast.Ident, *ast.SelectorExpr, *ast.StarExpr, *ast.IndexExpr, *ast.CallExpr:
+					return w.canon(w.flow.assigns[v][0], depth+1)
+				}
+			}
+			return fmt.Sprintf("%s#%d", x.Name, v.Pos())
+		}
+		return x.Name
+	case *ast.SelectorExpr:
+		return w.canon(x.X, depth) + "." + x.Sel.Name
+	case *ast.StarExpr:
+		return "*" + w.canon(x.X, depth)
+	case *ast.IndexExpr:
+		return w.canon(x.X, depth) + "[" + types.ExprString(x.Index) + "]"
+	case *ast.CallExpr:
+		var parts []string
+		for _, a := range x.Args {
+			parts = append(parts, w.canon(a, depth))
+		}
+		return w.canon(x.Fun, depth) + "(" + strings.Join(parts, ",") + ")"
+	}
+	return types.ExprString(e)
+}
+
+// varBound judges a local variable or parameter by where its value comes from. A variable met again
+// while it is being judged (a loop, a recursive call) is assumed bound: the answer then rests on the
+// other assignments, and a cycle alone supplies no fixed value.
+func (w *keyringWorld) varBound(v *types.Var, memo *bindMemo) bool {
+	if r, ok := memo.vars[v]; ok {
+		return r == nil || *r
+	}
+	memo.vars[v] = nil
+	res := w.varBoundUncached(v, memo)
+	memo.vars[v] = &res
+	return res
+}
+
+func (w *keyringWorld) varBoundUncached(v *types.Var, memo *bindMemo) bool {
+	w.flow.once.Do(w.buildFlow)
+	if p, ok := w.flow.params[v]; ok {
+		calls := append([]*ast.CallExpr(nil), w.flow.calls[p.fn]...)
+		if p.sig != "" {
+			calls = append(calls, w.flow.viaIface[p.sig]...)
+			if w.flow.asValue[p.fn] {
+				calls = append(calls, w.flow.viaValue[p.sig]...)
+			}
+		}
+		for _, c := range calls {
+			if p.idx >= len(c.Args) || (len(c.Args) == 1 && p.count > 1) {
+				return false
+			}
+			if !w.argBound(c.Args[p.idx], memo) {
+				return false
+			}
+		}
+		return true
+	}
+	if lp, ok := w.flow.litParams[v]; ok {
+		// A function literal is judged by the calls the text shows it receiving, like a declared
+		// function; a literal handed to another function is called from outside and has none.
+		for _, c := range w.flow.litCalls[lp.lit] {
+			if lp.idx >= len(c.Args) || (len(c.Args) == 1 && lp.count > 1) || !w.argBound(c.Args[lp.idx], memo) {
+				return false
+			}
+		}
+		return true
+	}
+	// A local declared with no value is zero, and is read from outside only if its address is taken
+	// (Scan, Unmarshal, UnmarshalText); with no assignment and no address it is the zero id of every
+	// row (round 17, primitives-r17-7).
+	if w.flow.declaredOnly[v] && len(w.flow.assigns[v]) == 0 && !w.flow.addr[v] {
+		return false
+	}
+	for _, rhs := range w.flow.assigns[v] {
+		if !w.argBound(rhs, memo) {
+			return false
+		}
+	}
+	return true
+}
+
+// paramRef says which parameter of which declared function a variable is.
+type paramRef struct {
+	fn         types.Object
+	idx, count int
+	sig        string // name and signature without receiver, for a method; signature for a function
+}
+
+// flowFacts is what varBound reads: for every variable the expressions assigned to it, for every
+// parameter of a declared function its position, and for every declared function the calls that name
+// it and whether it is also used as a value (a method value, a function handed on), which hides
+// callers.
+type flowFacts struct {
+	once    sync.Once
+	assigns map[*types.Var][]ast.Expr
+	params  map[*types.Var]paramRef
+	calls   map[types.Object][]*ast.CallExpr
+	asValue map[types.Object]bool
+	// viaIface are the calls of an interface method, keyed by "name signature"; viaValue the calls
+	// of a func value, keyed by signature.
+	viaIface map[string][]*ast.CallExpr
+	viaValue map[string][]*ast.CallExpr
+	// declaredOnly are the locals written `var x T` with no value, addr those whose address is taken
+	// (&x, or a method with a pointer receiver called on x, or on a field of it): the only way such a
+	// local is ever filled from outside the text. litParams are the parameters of function literals,
+	// litCalls the calls a literal is known to receive (called where it is written, or called through
+	// the one local it was assigned to); a literal that is handed to another function is called from
+	// outside the text and has no known call (round 17, primitives-r17-7).
+	declaredOnly map[*types.Var]bool
+	addr         map[*types.Var]bool
+	litParams    map[*types.Var]litParam
+	litCalls     map[*ast.FuncLit][]*ast.CallExpr
+	varCalls     map[*types.Var][]*ast.CallExpr
+}
+
+// litParam is a parameter of a function literal: which literal, its position and the parameter count.
+type litParam struct {
+	lit        *ast.FuncLit
+	idx, count int
+}
+
+// rootVar is the variable an addressable expression is part of: x for x, x.f, x[i] and (x).
+func (w *keyringWorld) rootVar(e ast.Expr) *types.Var {
+	for {
+		switch x := unparen(e).(type) {
+		case *ast.SelectorExpr:
+			if isPackageName(w.info, x.X) {
+				return nil
+			}
+			e = x.X
+		case *ast.IndexExpr:
+			e = x.X
+		case *ast.Ident:
+			o := w.info.Uses[x]
+			if o == nil {
+				o = w.info.Defs[x]
+			}
+			v, _ := o.(*types.Var)
+			return v
+		default:
+			return nil
+		}
+	}
+}
+
+// sigKey is a signature without its receiver, as text.
+func sigKey(sig *types.Signature) string {
+	return types.NewSignatureType(nil, nil, nil, sig.Params(), sig.Results(), sig.Variadic()).String()
+}
+
+// calleeObj resolves the function a call names, through a selector, a parenthesis or an explicit
+// instantiation, or nil.
+func (w *keyringWorld) calleeObj(fun ast.Expr) types.Object {
+	for {
+		switch f := unparen(fun).(type) {
+		case *ast.IndexExpr:
+			fun = f.X
+			continue
+		case *ast.IndexListExpr:
+			fun = f.X
+			continue
+		case *ast.Ident:
+			return w.info.Uses[f]
+		case *ast.SelectorExpr:
+			if s := w.info.Selections[f]; s != nil {
+				return s.Obj()
+			}
+			return w.info.Uses[f.Sel]
+		}
+		return nil
+	}
+}
+
+func (w *keyringWorld) buildFlow() {
+	fl := &w.flow
+	fl.assigns = map[*types.Var][]ast.Expr{}
+	fl.params = map[*types.Var]paramRef{}
+	fl.calls = map[types.Object][]*ast.CallExpr{}
+	fl.asValue = map[types.Object]bool{}
+	fl.viaIface = map[string][]*ast.CallExpr{}
+	fl.viaValue = map[string][]*ast.CallExpr{}
+	fl.declaredOnly = map[*types.Var]bool{}
+	fl.addr = map[*types.Var]bool{}
+	fl.litParams = map[*types.Var]litParam{}
+	fl.litCalls = map[*ast.FuncLit][]*ast.CallExpr{}
+	fl.varCalls = map[*types.Var][]*ast.CallExpr{}
+	varOf := func(e ast.Expr) *types.Var {
+		id, ok := unparen(e).(*ast.Ident)
+		if !ok {
+			return nil
+		}
+		o := w.info.Defs[id]
+		if o == nil {
+			o = w.info.Uses[id]
+		}
+		v, _ := o.(*types.Var)
+		return v
+	}
+	add := func(l ast.Expr, rhs ast.Expr) {
+		if v := varOf(l); v != nil {
+			fl.assigns[v] = append(fl.assigns[v], rhs)
+		}
+	}
+	direct := map[types.Object]int{}
+	for _, f := range w.files {
+		if f.test {
+			continue
+		}
+		ast.Inspect(f.ast, func(n ast.Node) bool {
+			switch x := n.(type) {
+			case *ast.FuncDecl:
+				fo := w.info.Defs[x.Name]
+				if fo == nil || x.Type.Params == nil {
+					return true
+				}
+				sigKeyOf := ""
+				if sig, ok := fo.Type().(*types.Signature); ok {
+					sigKeyOf = sigKey(sig)
+					if sig.Recv() != nil {
+						sigKeyOf = fo.Name() + " " + sigKeyOf
+					}
+				}
+				count := 0
+				for _, p := range x.Type.Params.List {
+					count += max(1, len(p.Names))
+				}
+				i := 0
+				for _, p := range x.Type.Params.List {
+					if len(p.Names) == 0 {
+						i++
+						continue
+					}
+					for _, name := range p.Names {
+						if v, ok := w.info.Defs[name].(*types.Var); ok {
+							fl.params[v] = paramRef{fo, i, count, sigKeyOf}
+						}
+						i++
+					}
+				}
+			case *ast.FuncLit:
+				count := 0
+				for _, p := range x.Type.Params.List {
+					count += max(1, len(p.Names))
+				}
+				i := 0
+				for _, p := range x.Type.Params.List {
+					if len(p.Names) == 0 {
+						i++
+						continue
+					}
+					for _, name := range p.Names {
+						if v, ok := w.info.Defs[name].(*types.Var); ok {
+							fl.litParams[v] = litParam{x, i, count}
+						}
+						i++
+					}
+				}
+			case *ast.UnaryExpr:
+				if x.Op == token.AND {
+					if v := w.rootVar(x.X); v != nil {
+						fl.addr[v] = true
+					}
+				}
+			case *ast.CallExpr:
+				// The calls a function literal can be known to receive, and the pointer-receiver methods
+				// that fill a variable in place.
+				if lit, ok := unparen(x.Fun).(*ast.FuncLit); ok {
+					fl.litCalls[lit] = append(fl.litCalls[lit], x)
+				} else if id, ok := unparen(x.Fun).(*ast.Ident); ok {
+					if v, ok := w.info.Uses[id].(*types.Var); ok {
+						fl.varCalls[v] = append(fl.varCalls[v], x)
+					}
+				}
+				if sel, ok := unparen(x.Fun).(*ast.SelectorExpr); ok {
+					if sl := w.info.Selections[sel]; sl != nil && sl.Kind() == types.MethodVal {
+						if sig, ok := sl.Obj().Type().(*types.Signature); ok && sig.Recv() != nil {
+							if _, ptr := sig.Recv().Type().(*types.Pointer); ptr {
+								if v := w.rootVar(sel.X); v != nil {
+									fl.addr[v] = true
+								}
+							}
+						}
+					}
+				}
+				if fo, ok := w.calleeObj(x.Fun).(*types.Func); ok {
+					fo = fo.Origin()
+					fl.calls[fo] = append(fl.calls[fo], x)
+					direct[fo]++
+					if sig, ok := fo.Type().(*types.Signature); ok && sig.Recv() != nil {
+						if _, iface := sig.Recv().Type().Underlying().(*types.Interface); iface {
+							k := fo.Name() + " " + sigKey(sig)
+							fl.viaIface[k] = append(fl.viaIface[k], x)
+						}
+					}
+				} else if tv, ok := w.info.Types[x.Fun]; ok && !tv.IsType() && !tv.IsBuiltin() {
+					if sig, ok := tv.Type.Underlying().(*types.Signature); ok {
+						fl.viaValue[sigKey(sig)] = append(fl.viaValue[sigKey(sig)], x)
+					}
+				}
+			case *ast.AssignStmt:
+				for i, l := range x.Lhs {
+					switch {
+					case len(x.Rhs) == len(x.Lhs):
+						add(l, x.Rhs[i])
+					case len(x.Rhs) == 1:
+						add(l, x.Rhs[0])
+					}
+				}
+			case *ast.ValueSpec:
+				if len(x.Values) == 0 {
+					for _, name := range x.Names {
+						if v, ok := w.info.Defs[name].(*types.Var); ok {
+							fl.declaredOnly[v] = true
+						}
+					}
+				}
+				for i, name := range x.Names {
+					switch {
+					case len(x.Values) == len(x.Names):
+						add(name, x.Values[i])
+					case len(x.Values) == 1:
+						add(name, x.Values[0])
+					}
+				}
+			case *ast.RangeStmt:
+				for _, e := range []ast.Expr{x.Key, x.Value} {
+					if e != nil {
+						add(e, x.X)
+					}
+				}
+			}
+			return true
+		})
+	}
+	// A literal assigned to a local is called wherever the local is called.
+	for v, rhss := range fl.assigns {
+		for _, rhs := range rhss {
+			if lit, ok := unparen(rhs).(*ast.FuncLit); ok {
+				fl.litCalls[lit] = append(fl.litCalls[lit], fl.varCalls[v]...)
+			}
+		}
+	}
+	// Every use of a declared function that is not the function of a direct call is a use as a value.
+	for _, o := range w.info.Uses {
+		if fo, ok := o.(*types.Func); ok {
+			direct[fo.Origin()]--
+		}
+	}
+	for o, n := range direct {
+		if n != 0 {
+			fl.asValue[o] = true
+		}
+	}
+}
+
+// aadDeclProblem judges the declaration of an AAD function. Since round 18 (primitives-r18-13) the
+// bytes of a context are made by one construction, keyring.RowContext or keyring.DigestContext, which
+// owns the encoding and refuses the zero id and the parts that carry nothing; so what is left for the
+// lint to judge is only what the construction cannot see, that the function really builds its context
+// from what it is given. An AAD function returns exactly one keyring.Context, in one return statement
+// that is a call of one of the two constructors (the type has no other way to be made), and every
+// parameter is carried into the call: the identity argument (the ids of RowContext, written as a slice
+// literal of parameters, or the digest of DigestContext, a parameter) and the parts, which are constant
+// strings or parameters. A parameter that is not carried, a part that is a call or an expression, and a
+// body of any other shape fails closed, so a reviewer adds a shape here on purpose. The rows' identity
+// is required by the constructors themselves (at least one id, or a digest and a part), so there is no
+// list of exceptions: the OTP delivery names its row by the hash of its own code (DigestContext).
 func (w *keyringWorld) aadDeclProblem(d declRef) string {
 	fd := d.fd
 	if fd.Body == nil {
 		return "has no body"
 	}
 	res := fd.Type.Results
-	if res == nil || len(res.List) != 1 || len(res.List[0].Names) > 1 || !isByteSlice(res.List[0].Type) {
-		return "does not return exactly one []byte"
+	if res == nil || len(res.List) != 1 || len(res.List[0].Names) > 1 || !w.isKeyringContext(res.List[0].Type) {
+		return "does not return exactly one keyring.Context"
 	}
-	imports := fileImports(d.f.ast)
 	var params []*ast.Ident
-	rowID := false
 	for _, p := range fd.Type.Params.List {
 		if len(p.Names) == 0 {
 			return "has an unnamed parameter, which it cannot use"
 		}
 		params = append(params, p.Names...)
-		if sel, ok := p.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "UUID" {
-			if id, ok := sel.X.(*ast.Ident); ok && imports[id.Name] == "github.com/google/uuid" {
-				rowID = true
-			}
-		}
 	}
 	if len(params) == 0 {
-		return "takes no parameter, so it returns the same bytes for every row"
-	}
-	if !rowID {
-		if _, listed := aadWithoutRowID[fd.Name.Name]; !listed {
-			return "takes no uuid.UUID (the row's identity) and is not in aadWithoutRowID"
-		}
+		return "takes no parameter, so it returns the same context for every row"
 	}
 	if len(fd.Body.List) != 1 {
-		return "is not one return statement: an AAD function returns an expression of its parameters and does nothing else"
+		return "is not one return statement: an AAD function returns a keyring.Context built from its parameters and does nothing else"
 	}
 	ret, ok := fd.Body.List[0].(*ast.ReturnStmt)
 	if !ok || len(ret.Results) != 1 {
 		return "is not one return statement of one expression"
 	}
-	// The expression is judged by an allow list that fails closed (round 15, primitives-r15-2). The
-	// rounds before judged it by a deny list of shapes (a func literal, a comparison, len), and each
-	// round a new shape slipped through: a call of a function that drops its argument, a slice cut to
-	// nothing, a method of the id that returns the same number for every row. What binds a context to
-	// its row is the bytes of the parameters, so the expression may be made of those bytes and of
-	// constants, joined, converted and appended, and of nothing else.
-	paramType := map[types.Object]ast.Expr{}
-	for _, p := range fd.Type.Params.List {
-		for _, n := range p.Names {
-			if o := w.info.Defs[n]; o != nil {
-				paramType[o] = p.Type
-			}
+	call, ok := unparen(ret.Results[0]).(*ast.CallExpr)
+	if !ok {
+		return "returns something other than a call of keyring.RowContext or keyring.DigestContext"
+	}
+	ctor := w.keyringConstructor(call.Fun)
+	if ctor == "" {
+		return "returns something other than a call of keyring.RowContext or keyring.DigestContext, the only makers of a Context"
+	}
+	if call.Ellipsis != token.NoPos || len(call.Args) == 0 {
+		return "calls " + ctor + " with a spread or with no argument"
+	}
+	isParam := map[types.Object]bool{}
+	for _, p := range params {
+		if o := w.info.Defs[p]; o != nil && p.Name != "_" {
+			isParam[o] = true
 		}
 	}
 	reached := map[types.Object]bool{}
-	if why := w.aadExprProblem(ret.Results[0], paramType, imports, reached); why != "" {
-		return "returns an expression the rule cannot read (" + why + "): an AAD function returns only its parameters' bytes, constants, + , append, []byte and string conversions, p[:] and uuid.UUID.String()"
+	param := func(e ast.Expr) (types.Object, bool) {
+		id, ok := unparen(e).(*ast.Ident)
+		if !ok {
+			return nil, false
+		}
+		o := w.info.Uses[id]
+		return o, o != nil && isParam[o]
+	}
+	switch ctor {
+	case "RowContext":
+		lit, ok := unparen(call.Args[0]).(*ast.CompositeLit)
+		if !ok || len(lit.Elts) == 0 {
+			return "calls RowContext with ids that are not a slice literal of at least one parameter"
+		}
+		for _, e := range lit.Elts {
+			o, ok := param(e)
+			if !ok {
+				return "calls RowContext with an id that is not a parameter (a constant or an expression is one id for every row)"
+			}
+			reached[o] = true
+		}
+	case "DigestContext":
+		o, ok := param(call.Args[0])
+		if !ok {
+			return "calls DigestContext with a digest that is not a parameter"
+		}
+		reached[o] = true
+		if len(call.Args) < 2 {
+			return "calls DigestContext with no part"
+		}
+	}
+	for _, a := range call.Args[1:] {
+		if tv, ok := w.info.Types[a]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+			continue
+		}
+		o, ok := param(a)
+		if !ok {
+			return "passes " + types.ExprString(a) + " as a part, which is neither a constant string nor a parameter"
+		}
+		reached[o] = true
 	}
 	for _, p := range params {
-		o := w.info.Defs[p]
-		if p.Name == "_" || o == nil {
-			return "ignores a parameter (a blank one), so two rows can give the same bytes"
+		if p.Name == "_" {
+			return "ignores a parameter (a blank one), so two rows can give the same context"
 		}
-		if !reached[o] {
-			return "does not return anything built from its parameter " + p.Name + ", so two rows can give the same bytes"
+		if o := w.info.Defs[p]; o == nil || !reached[o] {
+			return "does not carry its parameter " + p.Name + " into the context, so two rows can give the same one"
 		}
 	}
 	return ""
 }
 
-func isByteSlice(e ast.Expr) bool {
-	at, ok := e.(*ast.ArrayType)
-	if !ok || at.Len != nil {
+// isKeyringContext says whether a type expression is keyring.Context, read from the checker.
+func (w *keyringWorld) isKeyringContext(e ast.Expr) bool {
+	tv, ok := w.info.Types[e]
+	if !ok || tv.Type == nil {
 		return false
 	}
-	id, ok := at.Elt.(*ast.Ident)
-	return ok && (id.Name == "byte" || id.Name == "uint8")
+	n, ok := types.Unalias(tv.Type).(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == keyringPkg && n.Obj().Name() == "Context"
+}
+
+// keyringConstructor names the function of package keyring a call's function is, when it is one of
+// the two makers of a Context, and "" otherwise.
+func (w *keyringWorld) keyringConstructor(fun ast.Expr) string {
+	sel, ok := unparen(fun).(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	fn, ok := w.info.Uses[sel.Sel].(*types.Func)
+	if !ok || fn.Pkg() == nil || fn.Pkg().Path() != keyringPkg || (fn.Name() != "RowContext" && fn.Name() != "DigestContext") {
+		return ""
+	}
+	return fn.Name()
 }
 
 // contextIndex is the position of the context argument of the four operations that take one.
@@ -534,99 +1168,6 @@ func (w *keyringWorld) stringConst(e ast.Expr) (string, bool) {
 		return "", false
 	}
 	return constant.StringVal(tv.Value), true
-}
-
-// aadExprProblem judges one expression of an AAD function's return against the allow list and
-// records the parameters whose bytes it carries. It returns "" for an expression made only of:
-//
-//   - a constant string;
-//   - a parameter;
-//   - a + of two allowed expressions;
-//   - a conversion to string or []byte of one allowed expression;
-//   - append of allowed expressions;
-//   - p[:] of a parameter with no bounds (a bound could cut the bytes to nothing);
-//   - p.String() of a parameter of type uuid.UUID (the one method whose result is the whole id).
-//
-// Anything else (a call of any other function, a method, an index, a composite literal, a slice
-// with a bound, a comparison) returns its kind, so a shape nobody thought of fails and a reviewer
-// adds it here on purpose.
-func (w *keyringWorld) aadExprProblem(e ast.Expr, params map[types.Object]ast.Expr, imports map[string]string, reached map[types.Object]bool) string {
-	e = unparen(e)
-	if tv, ok := w.info.Types[e]; ok && tv.Value != nil {
-		if tv.Value.Kind() == constant.String {
-			return ""
-		}
-		return "a constant that is not a string"
-	}
-	param := func(x ast.Expr) (types.Object, bool) {
-		id, ok := unparen(x).(*ast.Ident)
-		if !ok {
-			return nil, false
-		}
-		o := w.info.Uses[id]
-		_, isParam := params[o]
-		return o, o != nil && isParam
-	}
-	switch x := e.(type) {
-	case *ast.Ident:
-		if o, ok := param(x); ok {
-			reached[o] = true
-			return ""
-		}
-		return "the name " + x.Name + " is not a parameter"
-	case *ast.BinaryExpr:
-		if x.Op != token.ADD {
-			return "an operator other than +"
-		}
-		if why := w.aadExprProblem(x.X, params, imports, reached); why != "" {
-			return why
-		}
-		return w.aadExprProblem(x.Y, params, imports, reached)
-	case *ast.SliceExpr:
-		o, ok := param(x.X)
-		if !ok || x.Low != nil || x.High != nil || x.Max != nil {
-			return "a slice that is not p[:] of a parameter"
-		}
-		reached[o] = true
-		return ""
-	case *ast.CallExpr:
-		if tv, ok := w.info.Types[x.Fun]; ok && tv.IsType() {
-			if len(x.Args) != 1 || !stringOrBytes(tv.Type) {
-				return "a conversion to something other than string or []byte"
-			}
-			return w.aadExprProblem(x.Args[0], params, imports, reached)
-		}
-		if id, ok := unparen(x.Fun).(*ast.Ident); ok {
-			if _, builtin := w.info.Uses[id].(*types.Builtin); builtin && id.Name == "append" {
-				for _, a := range x.Args {
-					if why := w.aadExprProblem(a, params, imports, reached); why != "" {
-						return why
-					}
-				}
-				return ""
-			}
-		}
-		if sel, ok := unparen(x.Fun).(*ast.SelectorExpr); ok && sel.Sel.Name == "String" && len(x.Args) == 0 {
-			if o, ok := param(sel.X); ok && isUUIDType(params[o], imports) {
-				reached[o] = true
-				return ""
-			}
-		}
-		return "a call of a function or method that is not on the list"
-	}
-	return fmt.Sprintf("%T", e)
-}
-
-// stringOrBytes says whether t is string or []byte, the two conversions an AAD function may make.
-func stringOrBytes(t types.Type) bool {
-	switch u := t.Underlying().(type) {
-	case *types.Basic:
-		return u.Kind() == types.String
-	case *types.Slice:
-		b, ok := u.Elem().Underlying().(*types.Basic)
-		return ok && b.Kind() == types.Uint8
-	}
-	return false
 }
 
 // isUUIDType says whether a parameter's declared type is github.com/google/uuid.UUID, read from the

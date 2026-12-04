@@ -108,11 +108,18 @@ type Config struct {
 	// section 13, item 1). Empty means the compiler job is not enabled.
 	CompilerPassword secret.String
 
-	// ProofKey is the key the hub derives UDP proof codes from (contract 3.5).
-	// Hub only: it lives in a Docker secret mounted into that one service, and
-	// is never in Postgres or in another role, so a tenant that reads any table
-	// still cannot compute the code that went to somebody else's address.
-	ProofKey secret.String
+	// ArtifactsDir is the directory of the content-addressed artifact store the compiler writes (P4 6.5), the `artifacts`
+	// volume under Compose. Worker only; the compiler job needs it and the compiler pool both.
+	ArtifactsDir string
+
+	// CHPreviewPassword is the secret of the ClickHouse user ctrlz_preview (P5 3.4, 9): the worker's filter mode preview reads the raw log
+	// through the one analytics reader, at CHAddr. Worker only; the preview and CHAddr come together or not at all, and none leaves the
+	// previews to the sweep, which ends them as interrupted. The user is not configurable: the janitor (CHUser) has a secret of its own.
+	CHPreviewPassword secret.String
+
+	// DDNSResolver is the DoT or DoH server of the DDNS job (P4 8), a tls:// or https:// URL; empty uses the worker's pinned resolvers (CTRLZ_WORKER_DNS1 to 3).
+	// Worker only. It is parsed strictly where it is used (internal/worker/periodic).
+	DDNSResolver string
 
 	// Env is production (the default), dev or test. Only test may run without
 	// key files (see keyring wiring in runtime.go); anything else is a start
@@ -129,6 +136,10 @@ type Config struct {
 	// overridden by domain_settings.panel_host.
 	PanelHost string
 	AdminHost string
+	// D82AckTenants is the tenants D82 may end Plain DNS for, migrate only (D82_ACK_TENANTS in the deploy settings).
+	D82AckTenants string
+	// ClaimHost is the name of the claim link, api only (D82, P3 7.5). Empty: the service has no claim link.
+	ClaimHost string
 
 	// ValkeyAddr is host:port of the rate limit store; empty means none. Its
 	// password is read from a file like the other secrets. Valkey is optional at
@@ -143,6 +154,23 @@ type Config struct {
 	// pick its own address for every per-network limit (review round 3, admin-r3-13).
 	TrustedProxies []netip.Prefix
 
+	// SpoolDir is the api's spool directory for the heavy operations (CTRLZ_SPOOL_DIR, spec 6.5): a disk volume, never a
+	// tmpfs, whose pages would count as the container's memory. It is required outside the test environment, emptied at start
+	// and must be writable.
+	SpoolDir string
+
+	// CHAddr, CHUser and CHPassword say how the process reaches ClickHouse (CTRLZ_CH_ADDR, CTRLZ_CH_USER, CTRLZ_CH_PASSWORD_FILE). The api
+	// reads as the user ctrlz_api (p5-analytics 6.1): with no address it has no statistics, every analytics statement is analytics_unavailable
+	// and nothing else changes (3.4). The worker is the janitor, ctrlz_janitor (7.3): all three empty leaves the nightly removal off, which is
+	// how a deployment without analytics runs, and the account job of 7.4 runs either way since it touches Postgres only. The two roles
+	// never share a process. The password is read from its file and never printed.
+	CHAddr     string
+	CHUser     string
+	CHPassword secret.String
+	// SmallProfile is the Compose profile "small" (CTRLZ_PROFILE=small): the analytics admission point takes the smaller numbers of
+	// 6.2 (6 turns, 50 streams, 3 Postgres slots).
+	SmallProfile bool
+
 	// NoopSMSFile is where the noop SMS gateway appends messages. dev and test
 	// only: it exists so a flow test can read an OTP, and a deployment that set
 	// it would write codes to disk.
@@ -151,7 +179,28 @@ type Config struct {
 	// Argon2 is read for api and admin, the roles that hash passwords (4.1).
 	Argon2 password.Settings
 
+	// Hub is the node port of the hub role; it is off (zero) for every other role and for a hub with no
+	// CTRLZ_HUB_HOST.
+	Hub HubConfig
+
+	// Install is the admin's view of the hub: the host and the two read-only volumes the install command is made
+	// from. Zero for every other role.
+	Install InstallConfig
+
+	// Intake is the admin's view of the two intake public keys an uploaded certificate key is sealed to. Zero for every other role.
+	Intake IntakeConfig
+
 	ShutdownTimeout time.Duration
+}
+
+// SpoolDirProblem is the refusal of an api that has no spool directory outside the test environment (spec 6.5 property 11). It
+// is asked where the api is built and not in LoadConfig, so that the other refusals of a start (the keys, the hashing
+// settings) are the ones a person sees first.
+func (c Config) SpoolDirProblem() error {
+	if c.Role == RoleAPI && c.SpoolDir == "" && c.Env != EnvTest {
+		return errors.New("CTRLZ_SPOOL_DIR is required for the api outside the test environment")
+	}
+	return nil
 }
 
 // Getenv is os.Getenv, replaceable in tests.
@@ -164,7 +213,9 @@ type Getenv func(string) string
 //	CTRLZ_DB_SSLMODE               disable (default) or require
 //	CTRLZ_DB_PASSWORD_FILE         file holding this role's password
 //	CTRLZ_DB_COMPILER_PASSWORD_FILE  worker only: the compiler role's password
-//	CTRLZ_PROOF_KEY_FILE           hub only: the proof_key secret
+//	CTRLZ_ARTIFACTS_DIR              worker only: the directory of the artifact store the compiler writes
+//	CTRLZ_DDNS_RESOLVER              worker only: tls://host or https://host/path, the resolver of the DDNS job (default: the worker's pinned resolvers (CTRLZ_WORKER_DNS1 to 3))
+//	CTRLZ_CLAIM_HOST               api only: the name of the claim link (D82, P3 7.5), an A record with no AAAA
 //	CTRLZ_DB_MAX_CONNS             pool size
 //	CTRLZ_ENV                      production (default), dev or test
 //	CTRLZ_KEK_DIR                  directory of kek_<domain> key files (spec 8)
@@ -172,6 +223,7 @@ type Getenv func(string) string
 //	CTRLZ_PANEL_HOST, CTRLZ_ADMIN_HOST     the hostnames of the api and admin services
 //	CTRLZ_VALKEY_ADDR, _PASSWORD_FILE      rate limit store (optional)
 //	CTRLZ_TRUSTED_PROXY            api and admin: addresses or prefixes allowed to set X-Forwarded-For (required in production)
+//	CTRLZ_SPOOL_DIR                api: the spool directory of the heavy operations (required outside test)
 //	CTRLZ_NOOP_SMS_FILE                    dev and test only
 func LoadConfig(role Role, getenv Getenv) (Config, error) {
 	c := Config{
@@ -202,6 +254,23 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 			return Config{}, err
 		}
 		c.ValkeyPassword = pw
+	}
+	if role == RoleAPI {
+		c.SpoolDir = getenv("CTRLZ_SPOOL_DIR")
+		c.CHAddr = getenv("CTRLZ_CH_ADDR")
+		c.CHUser = orDefault(getenv("CTRLZ_CH_USER"), "ctrlz_api")
+		c.SmallProfile = getenv("CTRLZ_PROFILE") == "small"
+		if c.CHAddr != "" {
+			f := getenv("CTRLZ_CH_PASSWORD_FILE")
+			if f == "" {
+				return Config{}, errors.New("CTRLZ_CH_ADDR is set but CTRLZ_CH_PASSWORD_FILE is not")
+			}
+			pw, err := secret.FromFile(f)
+			if err != nil {
+				return Config{}, err
+			}
+			c.CHPassword = pw
+		}
 	}
 	if f := getenv("CTRLZ_NOOP_SMS_FILE"); f != "" {
 		if c.Env == EnvProduction {
@@ -243,21 +312,65 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 		}
 		c.CompilerPassword = pw
 	}
-	if f := getenv("CTRLZ_PROOF_KEY_FILE"); f != "" {
-		if role != RoleHub {
-			return Config{}, errors.New("CTRLZ_PROOF_KEY_FILE is for the hub only")
+	if d := getenv("CTRLZ_ARTIFACTS_DIR"); d != "" {
+		if role != RoleWorker {
+			return Config{}, errors.New("CTRLZ_ARTIFACTS_DIR is for the worker only")
 		}
-		k, err := secret.FromFile(f)
+		c.ArtifactsDir = d
+	}
+	if f := getenv("CTRLZ_CH_PREVIEW_PASSWORD_FILE"); f != "" {
+		if role != RoleWorker {
+			return Config{}, errors.New("CTRLZ_CH_PREVIEW_PASSWORD_FILE is for the worker only")
+		}
+		pw, err := secret.FromFile(f)
 		if err != nil {
 			return Config{}, err
 		}
-		c.ProofKey = k
+		c.CHPreviewPassword = pw
+	}
+	if d := getenv("CTRLZ_DDNS_RESOLVER"); d != "" {
+		if role != RoleWorker {
+			return Config{}, errors.New("CTRLZ_DDNS_RESOLVER is for the worker only")
+		}
+		c.DDNSResolver = d
+	}
+	if a := getenv("CTRLZ_CH_ADDR"); a != "" && role == RoleWorker {
+		f := getenv("CTRLZ_CH_PASSWORD_FILE")
+		if f == "" {
+			return Config{}, errors.New("CTRLZ_CH_ADDR is set but CTRLZ_CH_PASSWORD_FILE is not")
+		}
+		pw, err := secret.FromFile(f)
+		if err != nil {
+			return Config{}, err
+		}
+		c.CHAddr, c.CHUser, c.CHPassword = a, orDefault(getenv("CTRLZ_CH_USER"), "ctrlz_janitor"), pw
+	}
+	if t := getenv("CTRLZ_D82_ACK_TENANTS"); t != "" {
+		if role != RoleMigrate {
+			return Config{}, errors.New("CTRLZ_D82_ACK_TENANTS is for the migrator only")
+		}
+		c.D82AckTenants = t
+	}
+	if h := getenv("CTRLZ_CLAIM_HOST"); h != "" {
+		if role != RoleAPI {
+			return Config{}, errors.New("CTRLZ_CLAIM_HOST is for the api only")
+		}
+		c.ClaimHost = h
 	}
 	if c.DBHost != "" && c.DBPassword.IsZero() {
 		return Config{}, errors.New("CTRLZ_DB_HOST is set but CTRLZ_DB_PASSWORD_FILE is not")
 	}
 	if role == RoleMigrate && c.DBHost == "" {
 		return Config{}, errors.New("migrate needs CTRLZ_DB_HOST")
+	}
+	if err := loadIntakeConfig(role, getenv, &c); err != nil {
+		return Config{}, err
+	}
+	if err := loadHubConfig(role, getenv, &c); err != nil {
+		return Config{}, err
+	}
+	if c.Hub.Enabled() && c.DBHost == "" {
+		return Config{}, errors.New("the hub node port needs CTRLZ_DB_HOST")
 	}
 	return c, nil
 }
@@ -310,14 +423,26 @@ func parseEnv(s string) (Env, error) {
 // KeyDomains are the key domains this role holds (spec 2.1). The split is the
 // point of the design: a compromised api cannot read SMS credentials, and a
 // compromised worker cannot read TOTP seeds. hub and migrate hold none.
+//
+// The api holds doh_token from P3 (AUTH 8.1, P3 11.5): it seals the DoH token of every new Endpoint and opens it for every
+// resolver view, so a deployment without that key file must fail at start and not answer 500 at the first Endpoint.
 func (r Role) KeyDomains() []string {
 	switch r {
 	case RoleAPI:
-		return []string{keyring.DomainUserTOTP, keyring.DomainOTPDelivery, keyring.DomainAuthMAC}
+		return []string{keyring.DomainUserTOTP, keyring.DomainOTPDelivery, keyring.DomainAuthMAC, keyring.DomainDOHToken}
 	case RoleAdmin:
-		return []string{keyring.DomainAdminTOTP, keyring.DomainSMSCred, keyring.DomainAdminMAC}
+		return []string{keyring.DomainAdminTOTP, keyring.DomainSMSCred, keyring.DomainAdminMAC, keyring.DomainInviteSign}
 	case RoleWorker:
 		return []string{keyring.DomainSMSCred, keyring.DomainOTPDelivery}
+	}
+	return nil
+}
+
+// PublicDomains are the signing domains whose public half this role holds (spec 8.3, D67). The api opens
+// invite links and can never make one: it gets pub_invite_sign, which is no secret, and not the key.
+func (r Role) PublicDomains() []string {
+	if r == RoleAPI {
+		return []string{keyring.DomainInviteSign}
 	}
 	return nil
 }

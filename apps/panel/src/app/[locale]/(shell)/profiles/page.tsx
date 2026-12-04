@@ -1,4 +1,5 @@
-import {StubPage} from "@ctrlz/ui/shell/StubPage.tsx";
+import {ProfilesListScreen} from "@ctrlz/ui/profiles/ProfilesListScreen.tsx";
+import {ReauthProvider} from "@ctrlz/ui/auth/ReauthDialog.tsx";
 import {getTranslations} from "next-intl/server";
 
 export async function generateMetadata() {
@@ -6,16 +7,12 @@ export async function generateMetadata() {
   return {title: t("nav.profiles")};
 }
 
-// Stub of a later phase (spec 8.9). Its owner phase replaces this file.
-export default async function Page() {
-  const t = await getTranslations("shell");
+// This page is under no frame, so it has its own ReauthProvider: a sensitive write (a lock password, a token) can answer reauth_required.
+// Lane P2a fills ProfilesListScreen (packages/ui/src/screens/lanes.ts).
+export default function Page() {
   return (
-    <StubPage
-      icon="profiles"
-      title={t("nav.profiles")}
-      subtitle={t("pages.profiles.subtitle")}
-      helpKey="profiles"
-      withOnboarding
-    />
+    <ReauthProvider>
+      <ProfilesListScreen />
+    </ReauthProvider>
   );
 }

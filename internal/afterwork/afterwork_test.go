@@ -24,12 +24,14 @@ func TestWorkKeepsTheValuesAndLosesTheCancellation(t *testing.T) {
 		err      error
 		deadline bool
 	}
+	requestEnded := make(chan struct{})
 	ok := q.Go(ctx, func(c context.Context) {
-		time.Sleep(20 * time.Millisecond) // the request ends first
+		<-requestEnded // the request ends first: the task reads its context only after cancel()
 		got.val, got.err = c.Value(ctxKey{}), c.Err()
 		_, got.deadline = c.Deadline()
 	})
 	cancel()
+	close(requestEnded)
 	if !ok {
 		t.Fatal("a task was refused by an empty queue")
 	}

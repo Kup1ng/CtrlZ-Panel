@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
@@ -93,7 +95,7 @@ func TestDeriveIsPinned(t *testing.T) {
 
 func TestSealOpenRoundTrip(t *testing.T) {
 	r := mustRing(t, map[string][]uint16{DomainUserTOTP: {1}})
-	aad := []byte("tenant\x00user")
+	aad := tc("tenant-user")
 	ct, err := r.Seal(DomainUserTOTP, aad, []byte("seed-bytes"))
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +135,7 @@ func TestSealOpenRoundTrip(t *testing.T) {
 func TestOpenFailsTheSameWay(t *testing.T) {
 	r := mustRing(t, map[string][]uint16{DomainUserTOTP: {1}, DomainSMSCred: {1}})
 	other := mustRing(t, map[string][]uint16{DomainUserTOTP: {2}})
-	aad := []byte("row-1")
+	aad := tc("row-1")
 	ct, _ := r.Seal(DomainUserTOTP, aad, []byte("secret-seed"))
 
 	flip := func(i int) []byte { c := bytes.Clone(ct); c[i] ^= 1; return c }
@@ -157,7 +159,7 @@ func TestOpenFailsTheSameWay(t *testing.T) {
 			t.Errorf("%s: err = %v, want ErrOpen", name, err)
 		}
 	}
-	if _, err := r.Open(DomainUserTOTP, []byte("row-2"), ct); err != ErrOpen {
+	if _, err := r.Open(DomainUserTOTP, tc("row-2"), ct); err != ErrOpen {
 		t.Errorf("another row's aad: %v", err)
 	}
 	if _, err := other.Open(DomainUserTOTP, aad, ct); err != ErrOpen {
@@ -182,7 +184,7 @@ func TestOpenFailsTheSameWay(t *testing.T) {
 
 // mustSealOther seals under another domain with the same context and key
 // number, to prove the domain is bound into the AAD and the key.
-func mustSealOther(t *testing.T, r *Ring, aad []byte) []byte {
+func mustSealOther(t *testing.T, r *Ring, aad Context) []byte {
 	t.Helper()
 	ct, err := r.Seal(DomainSMSCred, aad, []byte("secret-seed"))
 	if err != nil {
@@ -193,7 +195,7 @@ func mustSealOther(t *testing.T, r *Ring, aad []byte) []byte {
 
 func TestLabeledSubkeys(t *testing.T) {
 	r := mustRing(t, map[string][]uint16{DomainAuthMAC: {1}})
-	aad := []byte("ctx")
+	aad := tc("ctx")
 	ct, err := r.SealLabeled(DomainAuthMAC, LabelDevice, aad, []byte("payload"))
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +269,7 @@ func TestMAC(t *testing.T) {
 // and removing key 1 early makes old rows fail with the generic error.
 func TestRotation(t *testing.T) {
 	d := DomainUserTOTP
-	aad := []byte("row")
+	aad := tc("row")
 	one := mustRing(t, map[string][]uint16{d: {1}})
 	both := mustRing(t, map[string][]uint16{d: {1, 2}})
 	two := mustRing(t, map[string][]uint16{d: {2}})
@@ -321,8 +323,8 @@ func TestLoadMatchesFromRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	derived := mustRing(t, map[string][]uint16{DomainUserTOTP: {1}, DomainAuthMAC: {1}})
-	ct, _ := derived.Seal(DomainUserTOTP, []byte("a"), []byte("x"))
-	if _, err := loaded.Open(DomainUserTOTP, []byte("a"), ct); err != nil {
+	ct, _ := derived.Seal(DomainUserTOTP, tc("a"), []byte("x"))
+	if _, err := loaded.Open(DomainUserTOTP, tc("a"), ct); err != nil {
 		t.Errorf("a key file and the derivation must agree: %v", err)
 	}
 	if !bytes.Equal(loaded.MAC(DomainAuthMAC, LabelOTP, []byte("m")), derived.MAC(DomainAuthMAC, LabelOTP, []byte("m"))) {
@@ -427,8 +429,8 @@ func TestRotateAppendsTheNextNumber(t *testing.T) {
 	}
 	// The appended key is the one the root derives for that number.
 	want := mustRing(t, map[string][]uint16{DomainUserTOTP: {3}})
-	ct, _ := want.Seal(DomainUserTOTP, []byte("c"), []byte("x"))
-	if _, err := loaded.Open(DomainUserTOTP, []byte("c"), ct); err != nil {
+	ct, _ := want.Seal(DomainUserTOTP, tc("c"), []byte("x"))
+	if _, err := loaded.Open(DomainUserTOTP, tc("c"), ct); err != nil {
 		t.Errorf("rotated key differs from the derivation: %v", err)
 	}
 	// A file for another domain is refused.
@@ -493,12 +495,12 @@ func TestEphemeral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ct, _ := r.Seal(DomainUserTOTP, []byte("c"), []byte("x"))
-	if _, err := r.Open(DomainUserTOTP, []byte("c"), ct); err != nil {
+	ct, _ := r.Seal(DomainUserTOTP, tc("c"), []byte("x"))
+	if _, err := r.Open(DomainUserTOTP, tc("c"), ct); err != nil {
 		t.Error(err)
 	}
 	r2, _ := NewEphemeral(DomainUserTOTP)
-	if _, err := r2.Open(DomainUserTOTP, []byte("c"), ct); err == nil {
+	if _, err := r2.Open(DomainUserTOTP, tc("c"), ct); err == nil {
 		t.Error("two ephemeral rings share a key")
 	}
 	if _, err := NewEphemeral("bogus"); err == nil {
@@ -508,7 +510,7 @@ func TestEphemeral(t *testing.T) {
 
 func TestSealRefusesHugeInput(t *testing.T) {
 	r := mustRing(t, map[string][]uint16{DomainUserTOTP: {1}})
-	if _, err := r.Seal(DomainUserTOTP, []byte("c"), make([]byte, maxPlain+1)); err != ErrSeal {
+	if _, err := r.Seal(DomainUserTOTP, tc("c"), make([]byte, maxPlain+1)); err != ErrSeal {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -519,12 +521,12 @@ func TestConcurrentUse(t *testing.T) {
 	for i := range 8 {
 		go func() {
 			for j := range 50 {
-				aad := []byte(fmt.Sprint(i, j))
+				aad := tc(fmt.Sprint(i, j))
 				ct, err := r.Seal(DomainUserTOTP, aad, []byte("v"))
 				if err == nil {
 					_, err = r.Open(DomainUserTOTP, aad, ct)
 				}
-				r.MAC(DomainAuthMAC, LabelOTP, aad)
+				r.MAC(DomainAuthMAC, LabelOTP, aad.Bytes())
 				if err != nil {
 					done <- err
 					return
@@ -646,7 +648,7 @@ func TestIdentifyProvesWhichRootAFileCameFrom(t *testing.T) {
 // unregistered label is refused by both.
 func TestEveryLabelHasOnePrimitive(t *testing.T) {
 	r := mustRing(t, map[string][]uint16{DomainAuthMAC: {1}, DomainAdminMAC: {1}})
-	aad := []byte("ctx")
+	aad := tc("ctx")
 	labels := []string{LabelOTP, LabelThrottle, LabelDevice, LabelAdminDevice, LabelSession, LabelCeremony}
 	for _, l := range labels {
 		d := domainOfLabel(t, l)
@@ -709,7 +711,7 @@ func TestEveryDomainHasOneMode(t *testing.T) {
 		numbers[d] = []uint16{1}
 	}
 	r := mustRing(t, numbers)
-	aad, plain := []byte("ctx"), []byte("secret")
+	aad, plain := tc("ctx"), []byte("secret")
 	for _, d := range Domains() {
 		m, ok := ModeOf(d)
 		if !ok {
@@ -740,6 +742,13 @@ func TestEveryDomainHasOneMode(t *testing.T) {
 			}
 			if !macPanics || verifies {
 				t.Errorf("%s: a sealed domain made or verified a MAC: its key is an AES key", d)
+			}
+		case ModeSigning:
+			if uerr == nil || lerr == nil {
+				t.Errorf("%s: a signing domain sealed: its key is an Ed25519 seed", d)
+			}
+			if !macPanics || verifies {
+				t.Errorf("%s: a signing domain made or verified a MAC", d)
 			}
 		case ModeLabeled:
 			if uerr == nil {
@@ -785,7 +794,7 @@ func TestEveryLabelIsUsedOnlyUnderTheDomainsUsesListsIt(t *testing.T) {
 		numbers[d] = []uint16{1}
 	}
 	r := mustRing(t, numbers)
-	aad := []byte("ctx")
+	aad := tc("ctx")
 	listed := map[[2]string]bool{}
 	for _, u := range Uses() {
 		listed[[2]string{u.Domain, u.Label}] = true
@@ -832,49 +841,8 @@ func TestEveryLabelIsUsedOnlyUnderTheDomainsUsesListsIt(t *testing.T) {
 	}
 }
 
-// TestAnEmptyContextBindsNothingAndIsRefused is primitives-r12-3. A ciphertext sealed with no
-// context opens under every row that holds a copy, so the keyring refuses it at the seal and at the
-// open, for every domain and for the labelled form. The test also checks that the refusal is not the
-// only reason an open fails: the same ciphertext opens with the context it was sealed with.
-func TestAnEmptyContextBindsNothingAndIsRefused(t *testing.T) {
-	numbers := map[string][]uint16{}
-	for _, d := range Domains() {
-		numbers[d] = []uint16{1}
-	}
-	r := mustRing(t, numbers)
-	for _, d := range Domains() {
-		m, _ := ModeOf(d)
-		for _, empty := range [][]byte{nil, {}} {
-			if m == ModeSealed {
-				if _, err := r.Seal(d, empty, []byte("x")); !errors.Is(err, ErrSeal) {
-					t.Errorf("%s: Seal with context %#v = %v, want ErrSeal", d, empty, err)
-				}
-				good, err := r.Seal(d, []byte("row"), []byte("x"))
-				if err != nil {
-					t.Fatalf("%s: %v", d, err)
-				}
-				if _, err := r.Open(d, empty, good); !errors.Is(err, ErrOpen) {
-					t.Errorf("%s: Open with context %#v = %v, want ErrOpen", d, empty, err)
-				}
-				if got, err := r.Open(d, []byte("row"), good); err != nil || string(got.Reveal()) != "x" {
-					t.Errorf("%s: the ciphertext does not open with its own context: %v", d, err)
-				}
-				continue
-			}
-			label := LabelDevice
-			if d == DomainAdminMAC {
-				label = LabelAdminDevice
-			}
-			if _, err := r.SealLabeled(d, label, empty, []byte("x")); !errors.Is(err, ErrSeal) {
-				t.Errorf("%s: SealLabeled with context %#v = %v, want ErrSeal", d, empty, err)
-			}
-			good, err := r.SealLabeled(d, label, []byte("row"), []byte("x"))
-			if err != nil {
-				t.Fatalf("%s: %v", d, err)
-			}
-			if _, err := r.OpenLabeled(d, label, empty, good); !errors.Is(err, ErrOpen) {
-				t.Errorf("%s: OpenLabeled with context %#v = %v, want ErrOpen", d, empty, err)
-			}
-		}
-	}
-}
+// tc is a test context: the ring's own constructor over a fixed row id, so a test that is not about
+// the context still seals under a real one.
+func tc(part string) Context { return RowContext([]uuid.UUID{testRow}, part) }
+
+var testRow = uuid.MustParse("0b6c1d1e-6c1f-4a52-9d6c-3f3c0f4f9a11")

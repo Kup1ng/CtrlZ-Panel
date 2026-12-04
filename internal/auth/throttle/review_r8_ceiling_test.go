@@ -340,3 +340,33 @@ func TestACeilingGroupIsSplitByWhatProvedTheFirstStepAndEndedByAnySuccess(t *tes
 		}
 	}
 }
+
+// TestARefusedHitTellsTheRefusalHook is tenant-r18-6: every window that refuses (the short one and the long
+// ceiling) calls the hook with the bucket and nothing else, and an allowed hit does not. The hook is what the
+// server turns into the refusal count of budget.Refusals, so that the network bucket numbers can be set from data.
+func TestARefusedHitTellsTheRefusalHook(t *testing.T) {
+	tc := ceilingCases(t)[0]
+	env := authtest.New(t, cluster)
+	svc := ceilingService(t, env, tc.admin)
+	b, _ := budget.FindScope(string(tc.scope))
+	var told []string
+	svc = svc.WithRefusalHook(func(b budget.Bucket) { told = append(told, b.Name) })
+	ctx := reqledger.With(context.Background())
+	who := tc.who()
+	refused := 0
+	for i := 0; i < b.Max+3; i++ {
+		if err := svc.Charge(ctx, tc.scope, who); errors.Is(err, throttle.ErrTooMany) {
+			refused++
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if refused != 3 || len(told) != refused {
+		t.Fatalf("%d refusals and the hook was told %d times (%v)", refused, len(told), told)
+	}
+	for _, n := range told {
+		if n != b.Name {
+			t.Errorf("the hook was told %q, want the bucket %q", n, b.Name)
+		}
+	}
+}

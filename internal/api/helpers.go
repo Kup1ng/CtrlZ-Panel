@@ -136,6 +136,11 @@ func errValidation(field, code string) *httpx.Error {
 	return httpx.New(http.StatusUnprocessableEntity, httpx.CodeValidationFailed).WithFields(httpx.FieldError{Name: field, Code: code})
 }
 func errReauth() *httpx.Error { return httpx.New(http.StatusForbidden, httpx.CodeReauthRequired) }
+
+// errStepUpRequired is the refusal of a route that asks for a single-use proof every time (p1-auth 3.5a).
+func errStepUpRequired() *httpx.Error {
+	return httpx.New(http.StatusForbidden, httpx.CodeStepUpRequired)
+}
 func errSuspended() *httpx.Error {
 	return httpx.New(http.StatusForbidden, httpx.CodeAccountSuspended)
 }
@@ -192,6 +197,15 @@ func (s *Server) readTenant(ctx context.Context, tenant uuid.UUID, fn func(store
 	return apiError(s.d.Store.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true}, fn))
 }
 
+// readTenantSnapshot is readTenant at REPEATABLE READ: every statement of fn sees the one snapshot the first one
+// took. A read that is made of several statements which must agree (the notification list asks for the page, the
+// counts and the notices shown apart, and each leaves out what another shows) uses it, so a notice made or read
+// between two of them cannot fall out of the response or be in it twice (review dec-c-r2-2). A read-only
+// transaction at this level cannot fail with a serialization error, so no retry is owed.
+func (s *Server) readTenantSnapshot(ctx context.Context, tenant uuid.UUID, fn func(store.Tx) error) error {
+	return apiError(s.d.Store.WithTenant(ctx, tenant, store.TxOpts{ReadOnly: true, Isolation: store.RepeatableRead}, fn))
+}
+
 // ---------------------------------------------------------------------------
 // Pagination (spec 14.2)
 
@@ -207,9 +221,14 @@ func pageLimit(l *int) int {
 	return min(max(*l, 1), maxLimit)
 }
 
-// encodeCursor is the opaque form of a sort key: base64url of "time|id".
-func encodeCursor(at time.Time, id uuid.UUID) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(at.UnixMicro(), 10) + "|" + id.String()))
+// encodeCursor is the opaque form of a sort key: base64url of "time|id|tenant". The tenant is part of it so
+// that a cursor names a position in ONE tenant's list: it names a row (id) and a request that carries the
+// cursor of another tenant is refused (decodeCursor) before any code can resolve that row, whatever a later
+// change does with it (round 17, tenant-r17-6 and -11: the cursor was a row reference the isolation harness
+// could not see, because it is neither a uuid nor named like an id). It is a position and not a proof, so it
+// carries no MAC. The longest form is 16+1+36+1+36 = 90 bytes, 120 characters, inside the 128 of the schema. The rules list has its own, longer cursor (encodeRuleCursor, parameter RuleCursor, up to 572 characters).
+func encodeCursor(tenant uuid.UUID, at time.Time, id uuid.UUID) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(at.UnixMicro(), 10) + "|" + id.String() + "|" + tenant.String()))
 }
 
 // A cursor time outside this range cannot have come from encodeCursor: every
@@ -222,9 +241,10 @@ const (
 	cursorMaxMicro int64 = 7258118400000000
 )
 
-// decodeCursor reads one back. An empty cursor is the first page; a cursor that
-// does not decode is 400 bad_request.
-func decodeCursor(c *string) (store.Cursor, error) {
+// decodeCursor reads one back for the tenant that sends it. An empty cursor is the first page; a cursor that
+// does not decode, or was made for another tenant, or has the two-part form of before round 17, is 400
+// bad_request.
+func decodeCursor(c *string, tenant uuid.UUID) (store.Cursor, error) {
 	if c == nil || *c == "" {
 		return store.Cursor{}, nil
 	}
@@ -232,8 +252,12 @@ func decodeCursor(c *string) (store.Cursor, error) {
 	if err != nil {
 		return store.Cursor{}, httpx.BadRequest()
 	}
-	us, id, ok := strings.Cut(string(raw), "|")
-	if !ok {
+	parts := strings.Split(string(raw), "|")
+	if len(parts) != 3 {
+		return store.Cursor{}, httpx.BadRequest()
+	}
+	us, id := parts[0], parts[1]
+	if owner, err := uuid.Parse(parts[2]); err != nil || owner != tenant {
 		return store.Cursor{}, httpx.BadRequest()
 	}
 	n, err := strconv.ParseInt(us, 10, 64)

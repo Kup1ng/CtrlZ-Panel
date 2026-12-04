@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -13,22 +14,25 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/app"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/resolvguard"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // queueOTP puts a sealed code for a phone in the queue, the way auth_otp_issue
 // does, and returns its id.
 func queueOTP(t *testing.T, ctx context.Context, d *testpg.DB, ring *keyring.Ring, phone, code string) uuid.UUID {
 	t.Helper()
-	ct, err := sms.SealOTP(ring, phone, "login", sms.OTPDelivery{Template: "otp", Locale: "fa", Code: secret.New(code)})
+	hash := []byte("not-a-real-hash-0123456789abcdef")
+	ct, err := sms.SealOTP(ring, phone, "login", hash, sms.OTPDelivery{Template: "otp", Locale: "fa", Code: secret.New(code)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tenant := d.Store(ctx, t, store.RoleTenant)
-	res, err := tenant.Auth().OTPIssue(ctx, phone, "login", []byte("not-a-real-hash-0123456789abcdef"), ct, netip.MustParseAddr("198.51.100.7"), false)
+	res, err := tenant.Auth().OTPIssue(ctx, phone, "login", hash, ct, netip.MustParseAddr("198.51.100.7"), false)
 	if err != nil || !res.Allowed {
 		t.Fatalf("OTPIssue: %+v %v", res, err)
 	}
@@ -79,11 +83,7 @@ func TestWorkerRoleSendsQueuedSMS(t *testing.T) {
 	vars["CTRLZ_NOOP_SMS_FILE"] = out
 	_, stop, log := start(t, app.RoleWorker, vars)
 
-	deadline := time.Now().Add(15 * time.Second)
-	for sealed(t, ctx, d, id) && time.Now().Before(deadline) {
-		time.Sleep(200 * time.Millisecond)
-	}
-	if sealed(t, ctx, d, id) {
+	if !testwait.Holds(15*time.Second, 200*time.Millisecond, func() bool { return !sealed(t, ctx, d, id) }) {
 		t.Fatalf("the worker did not send within 15 s:\n%s", log.String())
 	}
 	b, err := os.ReadFile(out)
@@ -93,11 +93,7 @@ func TestWorkerRoleSendsQueuedSMS(t *testing.T) {
 
 	// A second code queued while it runs goes out on the notification or the poll.
 	id2 := queueOTP(t, ctx, d, ring, "+989127654321", "864200")
-	deadline = time.Now().Add(10 * time.Second)
-	for sealed(t, ctx, d, id2) && time.Now().Before(deadline) {
-		time.Sleep(200 * time.Millisecond)
-	}
-	if sealed(t, ctx, d, id2) {
+	if !testwait.Holds(10*time.Second, 200*time.Millisecond, func() bool { return !sealed(t, ctx, d, id2) }) {
 		t.Error("a code queued while the worker runs was not sent")
 	}
 
@@ -134,16 +130,11 @@ func TestWorkerInProductionTreatsNoopAsDisabled(t *testing.T) {
 	vars["CTRLZ_ENV"] = "production"
 	_, stop, log := start(t, app.RoleWorker, vars)
 
-	deadline := time.Now().Add(15 * time.Second)
 	var alerts int
-	for time.Now().Before(deadline) {
+	if !testwait.Holds(15*time.Second, 200*time.Millisecond, func() bool {
 		_ = d.Scan(ctx, `SELECT count(*) FROM ctrlz.alerts WHERE kind = 'sms_gateway' AND params ->> 'code' = 'noop_in_production'`, nil, &alerts)
-		if alerts > 0 {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	if alerts != 1 {
+		return alerts > 0
+	}) || alerts != 1 {
 		t.Fatalf("no alert for a noop gateway in production (%d):\n%s", alerts, log.String())
 	}
 	if !sealed(t, ctx, d, id) && !gaveUp(t, ctx, d, id) {
@@ -177,5 +168,108 @@ func TestWorkerRefusesToStartWithoutItsKeys(t *testing.T) {
 	_, err := runRole(t, app.RoleWorker, map[string]string{"CTRLZ_ENV": "production", "CTRLZ_KEK_DIR": dir})
 	if err == nil || !strings.Contains(err.Error(), "otp_delivery") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// TestWorkerResolverCheckRefusesTheHostNamespace: a production worker whose Docker resolv.conf forwards from the host namespace
+// does not start, and a dev run keeps the machine's own resolver (p6-ops 9.5).
+func TestWorkerResolverCheckRefusesTheHostNamespace(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "resolv.conf")
+	bad := "nameserver 127.0.0.11\noptions ndots:0\n\n# ExtServers: [host(127.0.0.1)]\n"
+	if err := os.WriteFile(p, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.CheckWorkerResolversForTest(app.EnvProduction, p); err == nil {
+		t.Error("a production worker with a host-namespace forward was accepted")
+	}
+	if err := app.CheckWorkerResolversForTest(app.EnvDev, p); err != nil {
+		t.Errorf("a dev run was refused: %v", err)
+	}
+	good := "nameserver 127.0.0.11\n\n# ExtServers: [192.0.2.53]\n"
+	if err := os.WriteFile(p, []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.CheckWorkerResolversForTest(app.EnvProduction, p); err != nil {
+		t.Errorf("a pinned resolver was refused: %v", err)
+	}
+}
+
+// TestStartWorkerMakesTheResolverCheckFirst: startWorker itself, not only the helper, refuses a host-namespace forward. The
+// runtime, the stores and the log are nil because the check must return before any of them is touched; a later edit that moves
+// the check behind them would panic here instead of passing.
+func TestStartWorkerMakesTheResolverCheckFirst(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "resolv.conf")
+	bad := "nameserver 127.0.0.11\n\n# ExtServers: [host(127.0.0.1)]\n"
+	if err := os.WriteFile(p, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := app.StartWorkerForTest(context.Background(), app.Config{Env: app.EnvProduction}, p, nil, nil, nil, nil)
+	if !errors.Is(err, resolvguard.ErrHostForward) {
+		t.Errorf("err = %v, want resolvguard.ErrHostForward", err)
+	}
+}
+
+// TestWorkerPreviewIsAskedForByItsSecret holds the join of two lanes: CTRLZ_CH_ADDR is the janitor's address and the preview's,
+// so an address alone is a janitor-only worker (it must start), and only the preview secret asks for the preview.
+func TestWorkerPreviewIsAskedForByItsSecret(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("pw\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	base := map[string]string{"CTRLZ_DB_HOST": "db", "CTRLZ_DB_PASSWORD_FILE": write("db")}
+	with := func(extra map[string]string) app.Config {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		cfg, err := app.LoadConfig(app.RoleWorker, env(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	janitor := map[string]string{"CTRLZ_CH_ADDR": "clickhouse:9000", "CTRLZ_CH_USER": "ctrlz_janitor", "CTRLZ_CH_PASSWORD_FILE": write("janitor")}
+	preview := map[string]string{"CTRLZ_CH_PREVIEW_PASSWORD_FILE": write("preview")}
+
+	if on, err := app.PreviewWantedForTest(with(nil)); on || err != nil {
+		t.Errorf("no ClickHouse: on=%v err=%v, want off", on, err)
+	}
+	if on, err := app.PreviewWantedForTest(with(janitor)); on || err != nil {
+		t.Errorf("janitor only: on=%v err=%v, want off and no error", on, err)
+	}
+	both := map[string]string{"CTRLZ_ARTIFACTS_DIR": dir}
+	for k, v := range janitor {
+		both[k] = v
+	}
+	for k, v := range preview {
+		both[k] = v
+	}
+	cfg := with(both)
+	if cfg.CHUser != "ctrlz_janitor" || cfg.CHPassword.IsZero() || cfg.CHPreviewPassword.IsZero() || cfg.CHAddr != "clickhouse:9000" {
+		t.Errorf("the two ClickHouse secrets did not both load: %+v", cfg.CHUser)
+	}
+	if on, err := app.PreviewWantedForTest(cfg); !on || err != nil {
+		t.Errorf("preview with its address and artifacts: on=%v err=%v", on, err)
+	}
+	// A preview secret with no artifacts directory, or with no address, is a half configuration.
+	noArts := map[string]string{}
+	for k, v := range janitor {
+		noArts[k] = v
+	}
+	for k, v := range preview {
+		noArts[k] = v
+	}
+	if _, err := app.PreviewWantedForTest(with(noArts)); err == nil {
+		t.Error("a preview secret with no artifacts directory was accepted")
+	}
+	if _, err := app.PreviewWantedForTest(with(preview)); err == nil {
+		t.Error("a preview secret with no address was accepted")
 	}
 }

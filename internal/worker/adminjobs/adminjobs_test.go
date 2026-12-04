@@ -169,25 +169,24 @@ func TestRPChangeBackToTheOldIDDoesNotReviveCredentials(t *testing.T) {
 	}
 }
 
-func TestRegistrationTransitionCountsAndFinishes(t *testing.T) {
+// D82: a change of the registration mode no longer reports or touches claims (no claim is unproven or in grace), so the job finishes as
+// done with every count at zero and leaves the seeded claims as they were.
+func TestRegistrationTransitionFinishesAndTouchesNoClaim(t *testing.T) {
 	r := newRig(t, adminjobs.Config{})
+	before := r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE state = 'active'`)
 	id := r.queue(adminjobs.KindRegistrationTransition, map[string]any{"from": "closed", "to": "open", "grace_days": 7})
 	r.runOnce()
 	state, p := r.job(id)
-	// The seed gives each tenant one active claim with no proof.
-	if state != "done" || p["tenants"] != float64(2) || p["claims"] != float64(2) {
-		t.Errorf("%s %v", state, p)
+	if state != "done" {
+		t.Fatalf("%s %v", state, p)
 	}
-	// P1 changes no claim.
-	if r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE state <> 'active'`) != 0 {
+	for _, k := range []string{"tenants", "claims", "graced", "suspended", "restored", "released"} {
+		if p[k] != float64(0) {
+			t.Errorf("%s is %v, want 0: %v", k, p[k], p)
+		}
+	}
+	if before == 0 || r.count(`SELECT count(*) FROM ctrlz.ip_claims WHERE state = 'active'`) != before {
 		t.Error("a claim was changed")
-	}
-	// With none, it is {claims: 0} as 11.2 says.
-	r.env.Exec(t, `UPDATE ctrlz.ip_claims SET proven_at = now()`)
-	id2 := r.queue(adminjobs.KindRegistrationTransition, map[string]any{})
-	r.runOnce()
-	if state, p := r.job(id2); state != "done" || p["claims"] != float64(0) {
-		t.Errorf("%s %v", state, p)
 	}
 }
 

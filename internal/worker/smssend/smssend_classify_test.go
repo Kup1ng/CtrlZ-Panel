@@ -2,14 +2,12 @@ package smssend_test
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"testing"
 
 	"github.com/google/uuid"
 
-	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/otp"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sms/classify"
@@ -20,12 +18,13 @@ import (
 // round 5; spec 9.7). internal/sms/classify has the pure matrix over every failure;
 // this one runs the real worker over the real tables for a representative failure of
 // each scope, one or two routed gateways, and a breaker that is closed or already open,
-// and asks what the login page asks: sms_available.
+// and asks what the router may still use (the breaker and the hold) and, since round 18
+// (sms-r18-2), that the public sms_available flag did not move.
 //
-// The expectation is the truth table of 9.7, written here by hand: sms_available is
-// false exactly when every routed gateway is either already open or failing in a scope
-// that says the whole gateway cannot deliver (gateway, ambiguous). A failure about one
-// template, one message or one number never turns OTP off, because a breaker is per
+// The expectation is the truth table of 9.7, written here by hand: no routed gateway can
+// be used exactly when every one is either already open or failing in a scope that says
+// the whole gateway cannot deliver (gateway, ambiguous). A failure about one template,
+// one message or one number never closes the router to a gateway, because a breaker is per
 // gateway and the other purposes would go with it.
 
 type shape struct {
@@ -129,7 +128,7 @@ func TestSMSAvailabilityFollowsTheScopeOfTheFailures(t *testing.T) {
 		priID := r.env.AddGateway(t, r.ring, authtest.Gateway{Provider: "sms_ir", Role: "primary", Credentials: `{"api_key":"` + canaryIRKey + `"}`})
 		shapesByID := map[uuid.UUID]shape{priID: c.primary}
 		counted := func(s classify.Scope) bool { return s == classify.Gateway || s == classify.Ambiguous }
-		wantAvailable := !counted(c.primary.scope)
+		wantRoutable := !counted(c.primary.scope)
 		if c.fall != nil {
 			fbID := r.env.AddGateway(t, r.ring, authtest.Gateway{Provider: "melipayamak", Role: "fallback",
 				Credentials: `{"username":"canary-user","password":"` + canaryMeliPW + `"}`})
@@ -137,8 +136,8 @@ func TestSMSAvailabilityFollowsTheScopeOfTheFailures(t *testing.T) {
 			if c.fbOpen {
 				r.env.Exec(t, `UPDATE ctrlz.sms_gateways SET breaker_open_until = now() + interval '1 hour', consecutive_failures = 3 WHERE id = $1`, fbID)
 			}
-			// available while any routed gateway is closed and not failing in a counted scope
-			wantAvailable = (!c.fbOpen && !counted(c.fall.scope)) || !counted(c.primary.scope)
+			// routable while any routed gateway is closed and not failing in a counted scope
+			wantRoutable = (!c.fbOpen && !counted(c.fall.scope)) || !counted(c.primary.scope)
 		}
 		src := shapedSource{inner: smssend.NewSource(r.worker, r.ring, senderEnv(r.noopFile), slog.New(slog.NewJSONHandler(io.Discard, nil))), shapes: shapesByID}
 		src.inner.(*smssend.Source).Build = r.build
@@ -157,14 +156,14 @@ func TestSMSAvailabilityFollowsTheScopeOfTheFailures(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if cfg.SMSAvailable != wantAvailable {
-			t.Errorf("%s: sms_available = %v, want %v", name, cfg.SMSAvailable, wantAvailable)
-		}
-		// When it reads false the request is refused, as the login page promises.
+		// The scope of a failure decides what the ROUTER may still use, which is the breaker and the hold:
+		// the table of this test. The public flag is configuration alone since round 18 (sms-r18-2) and
+		// is the same in every cell, because no send moves it; that it is true here is the property.
 		if !cfg.SMSAvailable {
-			if _, err := r.otp.Request(r.env.Ctx, otp.Request{Phone: r.env.A.Phone, Purpose: otp.Login, Locale: "fa", IP: ip}); !errors.Is(err, otp.ErrSMSUnavailable) {
-				t.Errorf("%s: a request while sms_available is false: %v", name, err)
-			}
+			t.Errorf("%s: sms_available = false: a failed send moved the public flag", name)
+		}
+		if routable := r.count(`SELECT count(*) FROM ctrlz.sms_gateways WHERE role IN ('primary', 'fallback') AND (breaker_open_until IS NULL OR breaker_open_until <= now()) AND NOT blocked_now`) > 0; routable != wantRoutable {
+			t.Errorf("%s: a routed gateway can still be used = %v, want %v", name, routable, wantRoutable)
 		}
 	}
 }

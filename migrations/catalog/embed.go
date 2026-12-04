@@ -6,5 +6,5 @@ package catalogfixtures
 
 import "embed"
 
-//go:embed *.yaml
+//go:embed *.yaml *.golden
 var FS embed.FS

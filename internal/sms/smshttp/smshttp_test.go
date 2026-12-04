@@ -3,11 +3,15 @@ package smshttp_test
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -245,5 +249,60 @@ func TestDoRefusesAnythingButHTTPSToItsOwnHost(t *testing.T) {
 	req, _ := http.NewRequest("GET", secure.URL, nil)
 	if _, err := smshttp.Do(c, req); err != nil {
 		t.Errorf("https to its own host: %v", err)
+	}
+}
+
+// certPEM is the certificate a test server presents, as a PEM file's text.
+func certPEM(srv *httptest.Server) []byte {
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+}
+
+// TestProductionRootsAreOneFileAndNeverEmptyHanded (sms-r17-12): the pool of the production client is
+// built from the bundle at one path, and a bundle that cannot be read is a pool that trusts nothing, not
+// the system pool.
+func TestProductionRootsAreOneFileAndNeverEmptyHanded(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	dir := t.TempDir()
+	good := filepath.Join(dir, "bundle.crt")
+	junk := filepath.Join(dir, "junk.crt")
+	if err := os.WriteFile(good, certPEM(srv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(junk, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	empty := x509.NewCertPool()
+	if p := smshttp.ProductionRoots(good); p == nil || p.Equal(empty) {
+		t.Error("a bundle with a certificate gave an empty pool")
+	}
+	for name, path := range map[string]string{"missing": filepath.Join(dir, "absent.crt"), "junk": junk} {
+		if p := smshttp.ProductionRoots(path); p == nil || !p.Equal(empty) {
+			t.Errorf("%s bundle: pool is %v, want a non-nil pool that trusts nothing", name, p)
+		}
+	}
+}
+
+// TestTheProductionClientNeverFallsBackToTheSystemRoots: with no pool in the options, the wrapped client
+// still holds a pool of its own (a nil pool is the system pool, which reads SSL_CERT_FILE and
+// SSL_CERT_DIR), and a server whose certificate those variables name is refused.
+func TestTheProductionClientNeverFallsBackToTheSystemRoots(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "hello") }))
+	defer srv.Close()
+	file := filepath.Join(t.TempDir(), "extra.crt")
+	if err := os.WriteFile(file, certPEM(srv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", file)
+	t.Setenv("SSL_CERT_DIR", filepath.Dir(file))
+	u, _ := url.Parse(srv.URL)
+	c := smshttp.NewClient(u.Host, smshttp.Options{Total: 2 * time.Second})
+	tr, ok := smshttp.HTTPClient(c).Transport.(*http.Transport)
+	if !ok || tr.TLSClientConfig == nil || tr.TLSClientConfig.RootCAs == nil {
+		t.Fatal("the production client holds no pool of its own, so it uses the system roots")
+	}
+	req, _ := http.NewRequest("GET", srv.URL, nil)
+	if resp, err := smshttp.Do(c, req); err == nil {
+		t.Fatalf("the client trusted a certificate named by SSL_CERT_FILE: %+v", resp)
 	}
 }

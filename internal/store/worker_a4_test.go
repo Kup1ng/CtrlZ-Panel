@@ -96,40 +96,6 @@ func TestWorkerProviderTemplatesAndOutboxRetryLater(t *testing.T) {
 	}
 }
 
-// UnprovenClaims counts the caller's tenant only: the seed gives each tenant one
-// active claim with no proof, and each count is 1.
-func TestUnprovenClaimsCountsOneTenant(t *testing.T) {
-	f := newFixture(t)
-	super := f.superConn(t)
-	worker := f.db.Store(f.ctx, t, store.RoleWorker)
-	count := func(tenant uuid.UUID) (n int) {
-		f.inTenant(t, worker, tenant, func(tx store.Tx) {
-			var err error
-			if n, err = tx.UnprovenClaims(); err != nil {
-				t.Fatal(err)
-			}
-		})
-		return n
-	}
-	if count(f.A.Tenant) != 1 || count(f.B.Tenant) != 1 {
-		t.Fatalf("A %d, B %d", count(f.A.Tenant), count(f.B.Tenant))
-	}
-	// Proving A's claim changes A's count and not B's.
-	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.ip_claims SET proven_at = now() WHERE tenant_id = $1`, f.A.Tenant); err != nil {
-		t.Fatal(err)
-	}
-	if count(f.A.Tenant) != 0 || count(f.B.Tenant) != 1 {
-		t.Errorf("after proving A's claim: A %d, B %d", count(f.A.Tenant), count(f.B.Tenant))
-	}
-	// A suspended claim is not "active".
-	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE tenant_id = $1`, f.B.Tenant); err != nil {
-		t.Fatal(err)
-	}
-	if count(f.B.Tenant) != 0 {
-		t.Error("a suspended claim counted")
-	}
-}
-
 func TestRegisterUserWithNoPasswordStoresNull(t *testing.T) {
 	f := newFixture(t)
 	super := f.superConn(t)

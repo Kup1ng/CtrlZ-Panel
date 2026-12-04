@@ -1,19 +1,14 @@
-import manifest from "../logos/manifest.json" with {type: "json"};
+import {LOGO_PATHS} from "./logoTable.generated.ts";
 
-export type LogoEntry = {slug: string; source: string; licence: string; licenceUrlAsText: string};
-
-const entries: readonly LogoEntry[] = manifest;
-const slugs = new Set(entries.map((e) => e.slug));
-
-// A slug that does not match this can never become a URL, so a remote address is impossible.
-const SLUG = /^[a-z0-9-]+$/;
-
-export function hasLogo(slug: string): boolean {
-  return SLUG.test(slug) && slugs.has(slug);
+// The table is the only source of a logo (it is built from logos/*.svg, scripts/logos.mjs), so a slug that is not a key of it draws a
+// monogram. A Map, so a name such as "constructor" is no logo.
+export function hasLogo(logo: string | null | undefined): boolean {
+  return typeof logo === "string" && LOGO_PATHS.has(logo);
 }
 
-export function logoSrc(slug: string): string | null {
-  return hasLogo(slug) ? `/logos/${slug}.svg` : null;
+/** The `d` of the logo's one path on a 24 grid, or undefined when the service has no logo. */
+export function logoPath(logo: string | null | undefined): string | undefined {
+  return typeof logo === "string" ? LOGO_PATHS.get(logo) : undefined;
 }
 
 const segmenter = typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter(undefined, {granularity: "grapheme"}) : null;

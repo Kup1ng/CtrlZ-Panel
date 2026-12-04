@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/admission"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/afterwork"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/otp"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
@@ -85,12 +86,14 @@ type frig struct {
 	h      http.Handler
 	hasher *password.Hasher
 	keys   *keyring.Ring
+	signer *keyring.Ring // the invite_sign key whose public half the api of this rig holds (the admin service of a test)
 	codes  *codeLog
 	logs   *strings.Builder
 	ipSeq  int
 	deps   Deps
 	after  *afterwork.Queue // the production queue of work owed after a floor; a test waits on it before it reads the rows
 	health httpx.Health
+	srv    *Server // the server behind h, for the tests that read a decision off it directly
 }
 
 type frigOpts struct {
@@ -106,6 +109,8 @@ func newFrig(t *testing.T, o frigOpts) *frig {
 	m := session.NewManager(st, session.DefaultPolicy(), ck.now)
 	logs := &strings.Builder{}
 	f := &frig{t: t, env: env, st: st, ck: ck, m: m, hasher: authtest.FastHasher(t), keys: authtest.APIKeys(t), codes: &codeLog{}, logs: logs}
+	var invites *keyring.PublicRing
+	f.signer, invites = authtest.InviteRings(t)
 	if err := m.WithKeys(f.keys, keyring.DomainAuthMAC); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +124,7 @@ func newFrig(t *testing.T, o frigOpts) *frig {
 	f.deps = Deps{
 		Log: slog.New(slog.NewJSONHandler(logs, nil)), Store: st, Sessions: m,
 		Limiter: ratelimit.New(ratelimit.Config{Service: ratelimit.Tenant, LocalOnly: true, Now: ck.now}),
-		Keys:    f.keys, Hasher: f.hasher, PanelHost: host, Strict: true, Now: ck.now,
+		Keys:    f.keys, Invites: invites, Hasher: f.hasher, PanelHost: host, ClaimHost: claimHostName, Strict: true, Now: ck.now,
 		OTPOptions: []otp.Option{otp.WithCodeSource(f.codes.next)},
 	}
 	f.after = afterwork.New(0, 0, 0)
@@ -139,11 +144,11 @@ func (f *frig) setLimiter(l *ratelimit.Limiter) {
 	f.t.Helper()
 	d := f.deps
 	d.Limiter = l
-	h, err := New(d, f.health)
+	h, srv, err := build(d, f.health)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.h = h
+	f.h, f.srv = h, srv
 }
 
 func (f *frig) setPassword(tenant, user uuid.UUID, pw string) {
@@ -182,6 +187,16 @@ type client struct {
 	ip  string
 	jar map[string]*http.Cookie
 	hdr map[string]string
+	// lockSent says the body of the last request carried lock_passwords, which a token request never may (P3 3.3): the cross-tenant
+	// replay of a token (TestTokenCrossTenant) expects that request refused as token_not_allowed and not as the 404 of the id.
+	lockSent bool
+	// keepLoginWindow leaves the reauth window a login opens (D88). The flow tests were written when no login opened one, and
+	// they walk the 403 reauth_required of a fresh session, so by default the client closes the window of the session a
+	// login has just made; the tests of D88 itself set this.
+	keepLoginWindow bool
+	// noStepUp stops the client from making the step-up token of an every-time route by itself (autoStepUp): the tests of
+	// p1-auth 3.5a set it and make the token the way a user does.
+	noStepUp bool
 }
 
 func (f *frig) client() *client {
@@ -237,6 +252,7 @@ func (c *client) do(method, path string, body any, extra ...map[string]string) *
 	t := c.f.t
 	t.Helper()
 	var rd io.Reader
+	c.lockSent = false
 	switch b := body.(type) {
 	case nil:
 	case []byte:
@@ -248,10 +264,16 @@ func (c *client) do(method, path string, body any, extra ...map[string]string) *
 		if err != nil {
 			t.Fatal(err)
 		}
+		c.lockSent = bytes.Contains(raw, []byte(`"lock_passwords"`))
 		rd = bytes.NewReader(raw)
 	}
 	req := httptest.NewRequest(method, "/api/v1"+path, rd)
 	req.Host = host
+	if path == "/public/claim-link" {
+		// The one route of the claim host (P3 7.5): the gate answers the one 404 on any other host and without the transport header Caddy sets.
+		req.Host = claimHostName
+		req.Header.Set("X-Ctrlz-Proto", "HTTP/2.0")
+	}
 	req.Header.Set("X-Forwarded-For", c.ip)
 	req.Header.Set("User-Agent", "flow-test")
 	if rd != nil {
@@ -269,6 +291,11 @@ func (c *client) do(method, path string, body any, extra ...map[string]string) *
 	for _, ck := range c.jar {
 		req.AddCookie(&http.Cookie{Name: ck.Name, Value: ck.Value})
 	}
+	if req.Header.Get(stepUpHeader) == "" {
+		if tok := c.autoStepUp(method, path); tok != "" {
+			req.Header.Set(stepUpHeader, tok)
+		}
+	}
 	w := httptest.NewRecorder()
 	start := time.Now()
 	c.f.h.ServeHTTP(w, req)
@@ -280,6 +307,7 @@ func (c *client) do(method, path string, body any, extra ...map[string]string) *
 			c.jar[ck.Name] = ck
 		}
 	}
+	c.closeLoginWindow(path, r)
 	return r
 }
 
@@ -331,10 +359,16 @@ type meBody struct {
 		EnforcePasskey        bool    `json:"enforce_passkey"`
 		EnforceLiftAt         *string `json:"enforce_lift_at"`
 		PasskeyReviewRequired bool    `json:"passkey_review_required"`
+		ReauthUntil           string  `json:"reauth_until"`
 	} `json:"security"`
 	Tenant struct {
-		ID     uuid.UUID `json:"id"`
-		Status string    `json:"status"`
+		ID          uuid.UUID `json:"id"`
+		Status      string    `json:"status"`
+		AccountCode string    `json:"account_code"`
+		Cleanup     struct {
+			ClientDays *int `json:"client_days"`
+			IpDays     *int `json:"ip_days"`
+		} `json:"cleanup"`
 	} `json:"tenant"`
 }
 
@@ -396,4 +430,35 @@ func (c *client) cookieValues() []string {
 		out = append(out, ck.Value)
 	}
 	return out
+}
+
+// withAdmission gives the frig an admission point the test can reach (to take a tenant's place) and rebuilds the handler
+// over it.
+func (f *frig) withAdmission() *admission.Admission {
+	f.t.Helper()
+	adm, err := admission.New(admission.Config{Dir: f.t.TempDir()})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.deps.Admission = adm
+	f.setLimiter(f.deps.Limiter)
+	return adm
+}
+
+// closeLoginWindow clears the reauth window of the session a login has just opened, unless the client keeps it. The
+// session is found by its own cookie, so a login of another tenant running at the same moment can never be the row
+// that is cleared. Every login route is listed by prefix, so a new one is closed too.
+func (c *client) closeLoginWindow(path string, r *resp) {
+	if c.keepLoginWindow || (r.Code != 200 && r.Code != 201) || !(strings.HasPrefix(path, "/auth/login/") || path == "/auth/passkey/login/finish" || path == "/auth/register") {
+		return
+	}
+	ck := r.cookie(session.CookieSession)
+	if ck == nil || ck.Value == "" || ck.MaxAge < 0 {
+		return // no session came of it (mfa_required, passkey_required)
+	}
+	info, ok, err := c.f.m.Lookup(c.f.env.Ctx, ck.Value)
+	if err != nil || !ok {
+		c.f.t.Fatalf("the session of a login cannot be found to close its window: ok=%v err=%v", ok, err)
+	}
+	c.f.env.Exec(c.f.t, `UPDATE ctrlz.sessions SET reauth_at = NULL WHERE id = $1`, info.SessionID)
 }

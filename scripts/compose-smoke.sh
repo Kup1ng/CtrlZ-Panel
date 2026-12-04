@@ -8,9 +8,9 @@
 # container was started. Then run the network checks of spec 17.2.
 #
 # Needs Docker and the image (docker build -f deploy/docker/Dockerfile -t ctrlz/panel:dev .).
-# Starts every service of the Compose file that runs on its own: postgres, valkey, clickhouse,
-# migrate, api, admin, worker, hub, caddy and the two web placeholders. Round 8 started only the
-# Go services and caddy, so the Valkey ACL line, the ClickHouse wrapper and the hub never ran,
+# Starts every service of the Compose file that runs on its own: postgres, the two Valkey servers
+# (valkey-api, valkey-admin), clickhouse, migrate, api, admin, worker, hub, caddy and the two web
+# containers (the busybox placeholder, see below). Round 8 started only the Go services and caddy, so the Valkey ACL line, the ClickHouse wrapper and the hub never ran,
 # the secret canary searched the logs of containers that never read those secrets, and the
 # console's Valkey clear only ever met a Valkey that was not there (round 9, admin-r9-4). Everything
 # is removed at the end, including the volumes of the throw-away project.
@@ -29,6 +29,16 @@ fail() { echo "compose-smoke: $*" >&2; exit 1; }
 
 docker image inspect "$image" >/dev/null 2>&1 || fail "image $image not found; build it first (docker build -f deploy/docker/Dockerfile -t $image .)"
 
+# The Go CI has no token and no CDN, so it cannot build the web images (deploy/docker/web.Dockerfile). The two web
+# containers run the busybox placeholder instead, through ci-placeholder.yml: this run judges the Go services, the
+# networks and the secrets, and the real web images are the business of scripts/ci-web.sh. The placeholder image
+# is the one the Compose file pins by digest for caddy-init, the one place that names it (round 16, admin-r16-9),
+# as a literal with no variable to override it (round 17, admin-r17-6): read it from there. The stack has pulled it
+# by now; a docker run says --pull never like every docker run of this script.
+bb=$(awk '/^  caddy-init:/ {f=1; next} f && /^    image:/ {print $2; exit}' deploy/compose/docker-compose.yml)
+[ -n "$bb" ] || fail "the Compose file has no image for caddy-init"
+docker image inspect "$bb" >/dev/null 2>&1 || docker pull -q "$bb" >/dev/null || fail "the placeholder image $bb is not on this machine and could not be pulled"
+
 # A path Docker Desktop on Windows can mount; on Linux the path is already right.
 host_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
 
@@ -43,12 +53,16 @@ envfile="$work/env"
   grep -v '^#' deploy/compose/.env.example | grep -v '^$' | grep -v '^CTRLZ_HTTP_PORT\|^CTRLZ_HTTPS_PORT\|^CTRLZ_IMAGE'
   grep -v '^#' deploy/compose/profiles/small.env | grep -v '^$'
   echo "CTRLZ_IMAGE=$image"
+  echo "CTRLZ_WEB_PANEL_IMAGE=$bb"
+  echo "CTRLZ_WEB_ADMIN_IMAGE=$bb"
   echo "CTRLZ_HTTP_PORT=$http_port"
   echo "CTRLZ_HTTPS_PORT=$https_port"
   echo "CTRLZ_SECRETS_DIR=$(host_path "$secrets")"
+  # The worker's pinned resolver (docker-compose.yml): TEST-NET-1, which answers nothing. The smoke resolves no outside name.
+  echo "CTRLZ_WORKER_DNS1=192.0.2.53"
 } > "$envfile"
 
-dc() { docker compose -p "$project" -f deploy/compose/docker-compose.yml --env-file "$(host_path "$envfile")" "$@"; }
+dc() { docker compose -p "$project" -f deploy/compose/docker-compose.yml -f deploy/compose/ci-placeholder.yml --env-file "$(host_path "$envfile")" "$@"; }
 
 cleanup() {
   docker rm -f "${project}-bootstrap" "${project}-reset" "${project}-tty" "${project}-tty-init" "${project}-unlock" >/dev/null 2>&1 || true
@@ -58,12 +72,21 @@ cleanup() {
 trap cleanup EXIT
 
 sh scripts/gen-secrets.sh "$secrets" >/dev/null || fail "gen-secrets failed"
-for f in kek_root kek_user_totp kek_admin_totp kek_sms_cred kek_otp_delivery kek_auth_mac kek_admin_mac; do
+for f in kek_root kek_user_totp kek_admin_totp kek_sms_cred kek_otp_delivery kek_auth_mac kek_admin_mac kek_doh_token kek_invite_sign pub_invite_sign; do
   [ -s "$secrets/$f" ] || fail "gen-secrets did not make $f"
 done
 
 echo "compose-smoke: starting the stack"
-dc up -d >/dev/null 2>&1 || { dc logs --no-color --tail 40 2>&1 | sed 's/^/  /' >&2; fail "docker compose up failed"; }
+# stderr goes to a file and its tail is shown on failure: compose reports a failed pull, a refused port or a
+# dependency that exited there and nowhere else, and when nothing had started yet `dc logs` is empty (run
+# 47022308732 failed with no text at all). Compose prints names, states and daemon errors, not the values of
+# the env file, so the tail is safe to show.
+dc up -d >/dev/null 2>"$work/up.err" || {
+  tail -n 30 "$work/up.err" 2>/dev/null | cut -c1-300 | sed 's/^/  /' >&2
+  dc ps -a 2>&1 | sed 's/^/  /' >&2 || true
+  dc logs --no-color --tail 40 2>&1 | sed 's/^/  /' >&2
+  fail "docker compose up failed"
+}
 
 wait_healthy() { # service
   i=0
@@ -81,7 +104,24 @@ wait_healthy() { # service
 # Every long-running service that holds a secret: the three Go roles that read keys, the hub, and the
 # three stores whose start lines (the Valkey ACL line, the ClickHouse wrapper, the Postgres init) are
 # the places a careless echo would leave a password in a log.
-for s in api admin worker hub valkey clickhouse; do wait_healthy "$s"; done
+for s in api admin worker hub valkey-api valkey-admin clickhouse; do wait_healthy "$s"; done
+# The ClickHouse one-shot (P5 3.4) runs beside the stack and nothing waits for it, so it is waited for here: it must
+# have applied the migrations as ctrlz_migrator and exited 0. It is also the consumer of the migrator's secret
+# in the canary below, so its log has to exist.
+wait_exit0() { # service
+  i=0
+  while [ $i -lt 120 ]; do
+    cid=$(dc ps -a -q "$1" 2>/dev/null || true)
+    if [ -n "$cid" ]; then
+      st=$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$cid" 2>/dev/null || echo none)
+      [ "$st" = "exited 0" ] && return 0
+    fi
+    i=$((i + 1)); sleep 2
+  done
+  dc logs --no-color --tail 30 "$1" 2>&1 | sed 's/^/  /' >&2
+  fail "$1 did not finish with exit 0"
+}
+wait_exit0 migrate-analytics
 
 # Production mode: the roles run on their key files, not on throw-away keys. Each service must have
 # printed its own start line, so a container that is up but silent (or never started) fails here and
@@ -90,8 +130,10 @@ expect_start() { # service ERE
   dc logs --no-color "$1" 2>&1 | grep -Eq -- "$2" || fail "$1 logged no start line"
 }
 for s in api admin worker hub; do expect_start "$s" '"msg":"started"|database connected'; done
-expect_start valkey 'the ACL file is written'
+expect_start valkey-api 'the ACL file is written'
+expect_start valkey-admin 'the ACL file is written'
 expect_start clickhouse 'the user file is written'
+expect_start migrate-analytics 'migrate-analytics: ok'
 expect_start postgres 'database system is ready to accept connections'
 
 # Through the front door: the panel's public configuration, and the admin API
@@ -100,6 +142,22 @@ cfg=$(curl -sk --resolve "panel.localhost:$https_port:127.0.0.1" "https://panel.
 echo "$cfg" | grep -q 'registration_mode' || fail "GET /auth/config through Caddy: $cfg"
 code=$(curl -sk -o /dev/null -w '%{http_code}' --resolve "admin.localhost:$https_port:127.0.0.1" "https://admin.localhost:$https_port/api/v1/me" || true)
 [ "$code" = "401" ] || fail "GET /me on the admin host without a session gave $code"
+
+# The claim host (P3 7.5): curl, which sends Accept */*, gets the command text for a machine without a browser, and a browser's Accept gets the page. Neither
+# presses. The value has the shape of a link and is not one, which is the point: the text is static and reads nothing from the api. The host name is the
+# default of the Compose file (verify.localhost) and is printed in the text from the same variable as the site address.
+claim=abcdefabcdefabcdefabcdefab
+claim_get() { curl -sk --resolve "verify.localhost:$https_port:127.0.0.1" "$@" "https://verify.localhost:$https_port/c/$claim" || true; }
+claim_text=$(claim_get -H 'Accept: */*' -D "$work/claim-headers")
+grep -qi '^content-type: text/plain; charset=utf-8' "$work/claim-headers" || fail "the claim host gave curl no text/plain: $(head -c 300 "$work/claim-headers")"
+grep -qi '^cache-control: no-store' "$work/claim-headers" || fail "the claim host's command text is cacheable"
+echo "$claim_text" | grep -qF -e "-d '{\"link\":\"$claim\"}' https://verify.localhost/api/v1/public/claim-link" || fail "the claim host's text lacks the unconfirmed press: $claim_text"
+echo "$claim_text" | grep -qF "If this is not your code, stop here." || fail "the claim host's text lacks the account code warning: $claim_text"
+echo "$claim_text" | grep -qF "curl -4 -sS -H 'Content-Type: application/json' -d '{\"link\":\"$claim\",\"confirm\":true}' https://verify.localhost/api/v1/public/claim-link"   || fail "the claim host's text lacks the curl line: $claim_text"
+echo "$claim_text" | grep -qF "wget -O- --header='Content-Type: application/json'" || fail "the claim host's text lacks the wget line: $claim_text"
+claim_page=$(claim_get -H 'Accept: text/html,application/xhtml+xml,*/*;q=0.8')
+echo "$claim_page" | grep -q '<script>' || fail "the claim host gave a browser no page: $(echo "$claim_page" | head -c 300)"
+echo "$claim_page" | grep -q 'wrote nothing' && fail "the claim host gave a browser the command text"
 
 # The CLI. Without --out-file it must refuse as a usage error and write nothing
 # (10.1). The old rule asked whether stdout was a terminal and guessed from the
@@ -111,14 +169,14 @@ shape='[A-Z2-7]{24}'
 if dc run -T --rm admin ctrlz-admin bootstrap --username smoke-admin >"$work/refused" 2>&1; then fail "bootstrap without --out-file succeeded"; fi
 grep -q -- "--out-file" "$work/refused" || fail "the refusal did not point at --out-file"
 
-# 'docker run -t' (the CLI is PID 1 on a terminal), with an init process (PID 7,
+# 'docker run --pull never -t' (the CLI is PID 1 on a terminal), with an init process (PID 7,
 # parent 1), and 'docker exec -t' (a terminal outside the log): all refuse, and what
 # the logging driver recorded says so and holds no password.
 tty="${project}-tty"
-if docker run -t --name "$tty" --network none "$image" ctrlz-admin reset-password --user smoke-admin >/dev/null 2>&1; then fail "reset-password on a terminal as PID 1 succeeded without --out-file"; fi
+if docker run --pull never -t --name "$tty" --network none "$image" ctrlz-admin reset-password --user smoke-admin >/dev/null 2>&1; then fail "reset-password on a terminal as PID 1 succeeded without --out-file"; fi
 docker logs "$tty" 2>&1 | grep -q -- "--out-file" || fail "the PID 1 terminal refusal did not point at --out-file"
 tty_init="${project}-tty-init"
-if docker run -t --init --name "$tty_init" --network none "$image" ctrlz-admin reset-password --user smoke-admin >/dev/null 2>&1; then fail "reset-password on a terminal under an init process succeeded without --out-file"; fi
+if docker run --pull never -t --init --name "$tty_init" --network none "$image" ctrlz-admin reset-password --user smoke-admin >/dev/null 2>&1; then fail "reset-password on a terminal under an init process succeeded without --out-file"; fi
 docker logs "$tty_init" 2>&1 | grep -q -- "--out-file" || fail "the init-process terminal refusal did not point at --out-file"
 admin_cid=$(dc ps -q admin)
 [ -n "$admin_cid" ] || fail "no admin container to exec in"
@@ -133,8 +191,7 @@ dc run -T --name "${project}-reset" -v "$(host_path "$out"):/out" admin ctrlz-ad
 # read (Docker Desktop hides this, a Linux runner does not). Read them as root in a
 # throw-away container, so the script does not depend on the host's user (review
 # round 3, admin-r3-6).
-bb="${PLACEHOLDER_IMAGE:-busybox:1.37}"
-read_out() { docker run --rm -v "$(host_path "$out"):/out:ro" "$bb" cat "/out/$1" || fail "could not read $1 from the out directory"; }
+read_out() { docker run --pull never --rm -v "$(host_path "$out"):/out:ro" "$bb" cat "/out/$1" || fail "could not read $1 from the out directory"; }
 pw1=$(read_out bootstrap | sed 's/^[^:]*: //')
 pw2=$(read_out reset | sed 's/^[^:]*: //')
 [ ${#pw1} -ge 16 ] && [ ${#pw2} -ge 16 ] || fail "the one-time passwords are too short to be real"
@@ -222,16 +279,22 @@ done
 # start line that printed it fails the smoke. The sed pattern is the one TestMaintainPasswordCanary pins.
 runtime="$work/runtime-secrets"
 mkdir -p "$runtime"
-dc exec -T valkey sh -c 'sed -n "s/^user maint on >\([^ ]*\) .*/\1/p" /tmp/users.acl' | tr -d '\r\n' > "$runtime/valkey_password_maint"
-[ "$(wc -c < "$runtime/valkey_password_maint")" -ge 32 ] || fail "the maintenance password could not be read out of the valkey container; the canary would not look for it"
-echo "valkey_password_maint valkey $svclogs/valkey" >> "$consumers"
+# Each zone's server makes a maintenance password of its own (round 16, admin-r16-6).
+for zone in api admin; do
+  dc exec -T "valkey-$zone" sh -c 'sed -n "s/^user maint on >\([^ ]*\) .*/\1/p" /tmp/users.acl' | tr -d '\r\n' > "$runtime/valkey_password_maint_$zone"
+  [ "$(wc -c < "$runtime/valkey_password_maint_$zone")" -ge 32 ] || fail "the maintenance password could not be read out of the valkey-$zone container; the canary would not look for it"
+  echo "valkey_password_maint_$zone valkey-$zone $svclogs/valkey-$zone" >> "$consumers"
+done
 export CTRLZ_CANARY_RUNTIME_DIR="$runtime"
 export CTRLZ_CANARY_CONSUMERS="$consumers"
 # Secret files that no running container reads, each with its reason. kek_root is never mounted: the owner
-# copies it off the server and `keys derive` reads it from the host (8.3). kek_cert_wrap and kek_doh_token
-# belong to the certificate and endpoint features of later phases, which no service of the stack reads
-# yet; the day one does, the entry goes and the check requires that container's log.
-export CTRLZ_CANARY_UNCONSUMED="kek_root kek_cert_wrap kek_doh_token"
+# copies it off the server and `keys derive` reads it from the host (8.3). kek_cert_wrap belongs to the certificate
+# feature of a later phase, which no service of the stack reads
+# yet; the day one does, the entry goes and the check requires that container's log. policy_key_pub is a public
+# file that only `ctrlz root init` reads, run by the owner on the host and not as a service. web_intake_key is
+# read by domain-apply alone, a service of the `tools` profile, which `dc config` leaves out and this smoke does
+# not start; if the smoke starts that profile, the entry goes with it.
+export CTRLZ_CANARY_UNCONSUMED="kek_root kek_cert_wrap policy_key_pub web_intake_key"
 sh scripts/secret-canary.sh "$secrets" "$logs" "$work/rows" "$work/refused" "$work/exec.out" "$work/bootstrap.stdout" "$work/reset.stdout" "$work/bootstrap.stderr" "$work/reset.stderr" || fail "a secret of the stack is in a log, a row or an output (named above)"
 for pw in "$pw1" "$pw2"; do
   grep -qF -- "$pw" "$logs" && fail "a one-time password is in a docker log"
@@ -242,20 +305,36 @@ done
 hash=$(db "SELECT password_hash FROM ctrlz.admin_users WHERE username = 'smoke-admin'")
 [ -n "$hash" ] && grep -qF -- "$hash" "$logs" && fail "the admin password hash is in a docker log"
 
+# --- ipv6 check begin (internal/lint TestComposeSmokeIPv6CheckDoesNotSkipUnderCI runs this block alone)
 # An IPv6 client must reach the services under its own address, not Docker's
 # gateway: with an IPv4-only ingress network the userland proxy would hand every IPv6
 # client over as one address and every per-network limit would be shared (review round
-# 3, admin-r3-10). It needs a global IPv6 address on the host to try; without one the
-# check says so and is skipped, so a pass on such a host is not a pass for IPv6.
-v6=$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)
-if [ -n "$v6" ]; then
-  curl -sk -g -o /dev/null -X POST -H 'Content-Type: application/json' -d '{"username":"smoke-v6","password":"not-the-password"}' \
-    --resolve "admin.localhost:$https_port:[$v6]" "https://admin.localhost:$https_port/api/v1/auth/login" || true
+# 3, admin-r3-10). The address to try is an input, CTRLZ_SMOKE_IPV6 (a global or unique-local
+# address of this host, the CI job adds one to lo), and not a guess (admin-r16-3). A skip reads as a
+# pass in a summary, so under CTRLZ_CI nothing is skipped: a missing or unusable address fails the
+# smoke. Only a developer run, with CTRLZ_CI unset, may skip, and the output says SKIPPED. A developer
+# run with no address given still looks for a global address on the host, as before; a CI run does not
+# guess, because a guess that works on one runner and not on the next is the gap this closes.
+v6=${CTRLZ_SMOKE_IPV6:-}
+if [ -z "$v6" ] && [ -z "${CTRLZ_CI:-}" ]; then
+  v6=$(ip -6 -o addr show scope global 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n 1 || true)
+fi
+ipv6_skip() { # reason
+  if [ -n "${CTRLZ_CI:-}" ]; then
+    fail "$1; under CTRLZ_CI the IPv6 source-address check has to run: set CTRLZ_SMOKE_IPV6 to an IPv6 address of this host"
+  fi
+  echo "compose-smoke: SKIPPED the IPv6 source-address check: $1"
+}
+if [ -z "$v6" ]; then
+  ipv6_skip "no IPv6 address was given in CTRLZ_SMOKE_IPV6 and this host has no global one"
+elif ! curl -sk -g -o /dev/null -X POST -H 'Content-Type: application/json' -d '{"username":"smoke-v6","password":"not-the-password"}' \
+    --resolve "admin.localhost:$https_port:[$v6]" "https://admin.localhost:$https_port/api/v1/auth/login"; then
+  ipv6_skip "the address $v6 is not usable: the stack could not be reached through it"
+else
   seen6=$(db "SELECT host(ip) FROM ctrlz.audit_log WHERE action = 'admin.login_failed' AND ip IS NOT NULL ORDER BY id DESC LIMIT 1")
   [ "$seen6" = "$v6" ] || fail "a request over IPv6 reached the admin service as $seen6, not as $v6"
-else
-  echo "compose-smoke: this host has no global IPv6 address; the IPv6 source-address check is skipped"
 fi
+# --- ipv6 check end
 
 export CTRLZ_COMPOSE_ENV="$(host_path "$envfile")"
 sh scripts/compose-net-test.sh "$project" || fail "network checks failed"

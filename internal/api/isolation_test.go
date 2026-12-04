@@ -2,8 +2,12 @@ package api
 
 import (
 	"encoding/base32"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -48,6 +52,7 @@ type tn struct {
 	announceID string
 	invite     string // the invite code a person would type
 	notes      []string
+	sc         *scn // the profile scenario of the P2 routes (p2scenario_test.go)
 }
 
 // note remembers an identifier of this tenant that must never show up in the other's answers.
@@ -60,6 +65,8 @@ type isoEnv struct {
 	n   [2]*tn
 	seq int
 	db  *isolation.Tenants
+	// an is the scripted statistics reader of the analytics fixtures (isolation_analytics_test.go).
+	an *fakeAnalytics
 }
 
 func newIsoEnv(f *frig) *isoEnv {
@@ -102,6 +109,9 @@ func (e *isoEnv) reset(w isolation.Who) {
 		before = `DELETE FROM ctrlz.auth_throttle; TRUNCATE ctrlz.sms_counters;`
 	}
 	e.db.Reset(w, before)
+	// What an Endpoint case left (a group, a client, an Endpoint of its own, the rows hung on it) is not a table the harness resets, and a
+	// call that changes B only would leave A and B in different states for the next case, whatever that case is (isolation_access_test.go).
+	e.cleanEndpointTables(w)
 	// The phone is back, so a number the change moved to is free again.
 	*n = tn{who: w, pw: n.pw, newPhone: n.newPhone, invPhone: n.invPhone}
 }
@@ -203,6 +213,14 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 	A := f.env.A
 	b := func() *tn { return e.n[isolation.B] }
 	a := func() *tn { return e.n[isolation.A] }
+	// begin starts a new ceremony for n and returns its ticket. A Cross call that needs a ticket of its own makes one here and
+	// leaves the ticket Arrange made alone, because a ceremony ticket dies with its first answer and the real call comes
+	// after the Cross calls (round 16, tenant-r16-13: one Cross call per place of a row id).
+	begin := func(n *tn, path string) string {
+		var cer ceremonyBody
+		n.sess.post(path, nil).want(200, "").json(&cer)
+		return cer.Ticket
+	}
 	each := func(fn func(n *tn)) func(w isolation.Who) { return func(w isolation.Who) { fn(e.n[w]) } }
 	nothing := each(func(*tn) {})
 	anon := func() *client { return f.client() }
@@ -213,9 +231,11 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 	reauthed := each(func(n *tn) { n.sess = e.session(n, true) })
 	plain := each(func(n *tn) { n.sess = e.session(n, false) })
 
-	return map[string]isolation.Fixture{
+	fixes := map[string]isolation.Fixture{
 		"getAuthConfig": {Effect: isolation.Shows, Status: 200, Arrange: nothing,
 			Call: func() isolation.Result { return result(anon().get("/auth/config")) }},
+		"getPublicFreeDns": {Effect: isolation.Shows, Status: 200, Arrange: nothing,
+			Call: func() isolation.Result { return result(anon().get("/public/free-dns")) }},
 		"loginPassword": {Effect: isolation.Changes, Status: 200, Arrange: nothing,
 			Call: func() isolation.Result {
 				return result(anon().post("/auth/login/password", e.forged(map[string]any{"phone": bPhone(), "password": pwB})))
@@ -320,10 +340,25 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			Call:        func() isolation.Result { return result(b().sess.reauthPasskey(b().key)) },
 			CrossStatus: 401,
 			CrossMay:    []string{"auth_tickets"},
+			// B's own session row too: the call carries a step-up token of B's own (the client makes it), and the pipeline spends it before
+			// the handler looks at the ids, so a refused call still uses it up (p1-auth 3.5a: a token serves one request, whatever the answer). The slot ends empty, but its two writes
+			// fire touch_updated_at, so the row differs by that column.
+			CrossBMay:   []string{"auth_tickets", "sessions"},
 			CrossReason: "a ceremony ticket dies with its first answer; the 256 bit ticket is held by its owner alone",
 			Cross: func() isolation.Result {
-				return result(b().sess.postT("/auth/reauth/passkey/finish", a().ticket, a().body))
-			}},
+				return result(b().sess.postT("/auth/reauth/passkey/finish", begin(b(), "/auth/reauth/passkey/begin"), a().body))
+			},
+			CrossAt: map[string]func() isolation.Result{"header:X-Ctrlz-Ticket": func() isolation.Result {
+				return result(b().sess.postT("/auth/reauth/passkey/finish", begin(a(), "/auth/reauth/passkey/begin"), b().body))
+			},
+				// The body of A carries A's id, rawId and userHandle together, so B's session and ticket with it
+				// put A's value in each of the three places the document marks as naming a row (tenant-r17-19).
+				"body:rawId": func() isolation.Result {
+					return result(b().sess.postT("/auth/reauth/passkey/finish", begin(b(), "/auth/reauth/passkey/begin"), a().body))
+				},
+				"body:response.userHandle": func() isolation.Result {
+					return result(b().sess.postT("/auth/reauth/passkey/finish", begin(b(), "/auth/reauth/passkey/begin"), a().body))
+				}}},
 		"register": {Effect: isolation.Changes, Status: 201,
 			Arrange: each(func(n *tn) {
 				// An invite works in every mode (spec 11.1); the account it makes is a third tenant.
@@ -376,9 +411,43 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			Call: func() isolation.Result {
 				return result(b().sess.do("PATCH", "/account/preferences", e.forged(map[string]any{"locale": "en"})))
 			}},
+		// P5 7.1, 7.2, 7.4. Each is B's own account: the retention, the floors and purges, the stored results, the sessions and the links of A
+		// stay as they were, and the harness puts B's rows of those tables back (internal/authtest/isolation contentTables).
+		"setRetention": {Effect: isolation.Changes, Status: 200, Arrange: reauthed,
+			Call: func() isolation.Result {
+				return result(b().sess.do("PUT", "/account/retention", e.forged(map[string]any{"raw_days": 30, "aggregate_months": 12, "confirm": true})))
+			}},
+		"clearAccountAnalytics": {Effect: isolation.Changes, Status: 204, Arrange: reauthed,
+			Call: func() isolation.Result {
+				return result(b().sess.do("POST", "/account/analytics/clear", e.forged(map[string]any{"confirm": true})))
+			}},
+		"deleteAccount": {Effect: isolation.Changes, Status: 204, Arrange: reauthed,
+			Call: func() isolation.Result {
+				return result(b().sess.do("POST", "/account:delete", e.forged(map[string]any{"phone": bPhone(), "password": pwB, "keep_analytics": false})))
+			}},
 		"setHomeCountries": {Effect: isolation.Changes, Status: 200, Arrange: plain,
 			Call: func() isolation.Result {
 				return result(b().sess.do("PUT", "/account/home-countries", e.forged(map[string]any{"countries": []string{"DE"}})))
+			}},
+		"setCleanup": {Effect: isolation.Changes, Status: 200, Arrange: plain,
+			Call: func() isolation.Result {
+				return result(b().sess.do("PUT", "/account/cleanup", e.forged(map[string]any{"client_days": 30, "ip_days": nil})))
+			}},
+		// POST /feedback (P3 9.2): B's message is B's row, and A's feedback_items stay as they were (the digest covers the table).
+		// The context of a report names an Endpoint and a Profile by id: A's ids are a 404 for B at each place, sorted body:context.endpoint_id
+		// (Cross), body:context.profile_id (CrossAt), and a refused report stores nothing for either tenant (review P5C-r1-7).
+		"createFeedback": {Effect: isolation.Changes, Status: 201, Arrange: plain,
+			Call: func() isolation.Result {
+				return result(b().sess.post("/feedback", e.forged(map[string]any{"kind": "false_positive", "body": "please add a dark theme", "context": map[string]any{"domain": "example.com", "action": "block"}})))
+			},
+			CrossStatus: 404,
+			Cross: func() isolation.Result {
+				return result(b().sess.post("/feedback", map[string]any{"kind": "false_positive", "body": "x", "context": map[string]any{"endpoint_id": A.Endpoint.String()}}))
+			},
+			CrossAt: map[string]func() isolation.Result{
+				"body:context.profile_id": func() isolation.Result {
+					return result(b().sess.post("/feedback", map[string]any{"kind": "false_positive", "body": "x", "context": map[string]any{"profile_id": A.Profile.String()}}))
+				},
 			}},
 		"getLimits": {Effect: isolation.Shows, Status: 200, Arrange: plain,
 			Call: func() isolation.Result { return result(b().sess.get("/account/limits")) }},
@@ -457,13 +526,29 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			Call: func() isolation.Result {
 				return result(b().sess.postT("/account/passkeys/finish", b().ticket, b().body))
 			},
-			// B's session replays A's ticket and A's attestation: the ticket is A's, so the finish is refused.
+			// One call for each place a row id is taken (Op.Locations): the credential id of the body, then the ticket header.
+			// B's session answers its OWN new ceremony with A's attestation (A's id in the body, B's ticket), and answers
+			// A's new ceremony with B's own attestation (A's ticket, B's id in the body).
 			CrossStatus: 401,
 			CrossMay:    []string{"auth_tickets"},
+			// B's own session row too: passkeyFinish is on D88's every-time list, so the call carries a step-up token of B's own (the
+			// client makes it) and the pipeline spends it before the handler looks at the ids (p1-auth 3.5a: a token serves one request,
+			// whatever the answer). Both writes of the slot touch updated_at of B's session; nothing of A's is read or moved.
+			CrossBMay:   []string{"auth_tickets", "sessions"},
 			CrossReason: "a ceremony ticket dies with its first answer; the 256 bit ticket is held by its owner alone",
 			Cross: func() isolation.Result {
-				return result(b().sess.postT("/account/passkeys/finish", a().ticket, a().body))
-			}},
+				return result(b().sess.postT("/account/passkeys/finish", begin(b(), "/account/passkeys/begin"), a().body))
+			},
+			CrossAt: map[string]func() isolation.Result{"header:X-Ctrlz-Ticket": func() isolation.Result {
+				return result(b().sess.postT("/account/passkeys/finish", begin(a(), "/account/passkeys/begin"), b().body))
+			},
+				// As above: A's whole body carries A's id, rawId and userHandle (tenant-r17-19).
+				"body:rawId": func() isolation.Result {
+					return result(b().sess.postT("/account/passkeys/finish", begin(b(), "/account/passkeys/begin"), a().body))
+				},
+				"body:response.userHandle": func() isolation.Result {
+					return result(b().sess.postT("/account/passkeys/finish", begin(b(), "/account/passkeys/begin"), a().body))
+				}}},
 		"reviewPasskeys": {Effect: isolation.Changes, Status: 204,
 			Arrange: each(func(n *tn) {
 				n.sess = e.session(n, true)
@@ -481,6 +566,9 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			}},
 		"deletePasskey": {Effect: isolation.Changes, Status: 204, Arrange: each(func(n *tn) { e.addKey(n); n.sess = e.session(n, true) }),
 			CrossStatus: 404,
+			// B's own session row changes: the token the call carried is spent before the handler answers 404 (p1-auth 3.5a).
+			CrossBMay:   []string{"sessions"},
+			CrossReason: "the refused call spends the step-up token B made for it: both writes of the slot touch updated_at of B's own session row",
 			Cross:       func() isolation.Result { return result(b().sess.do("DELETE", "/account/passkeys/"+a().passkeyID, nil)) },
 			Call:        func() isolation.Result { return result(b().sess.do("DELETE", "/account/passkeys/"+b().passkeyID, nil)) }},
 		"setPasskeyEnforcement": {Effect: isolation.Changes, Status: 200, Arrange: each(func(n *tn) { e.addKey(n); n.sess = e.session(n, true) }),
@@ -495,7 +583,12 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 				n.note(n.notifID)
 			}),
 			Sees: func() []string { return []string{b().notifID} },
-			Call: func() isolation.Result { return result(b().sess.get("/notifications")) }},
+			Call: func() isolation.Result { return result(b().sess.get("/notifications")) },
+			// The cursor names a row (the last of a page) and carries its tenant: A's cursor on B's list is refused.
+			CrossStatus: 400,
+			Cross: func() isolation.Result {
+				return result(b().sess.get("/notifications?cursor=" + a().cursorOf(e.f.env.A.Tenant)))
+			}},
 		"readNotification": {Effect: isolation.Changes, Status: 204,
 			Arrange: each(func(n *tn) {
 				tenant, _, _ := user(n)
@@ -514,8 +607,12 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 					[]any{tenant, "only for tenant " + n.who.String()}, &n.announceID)
 				n.note(n.announceID)
 			}),
-			Sees: func() []string { return []string{"only for tenant B"} },
-			Call: func() isolation.Result { return result(b().sess.get("/announcements")) }},
+			Sees:        func() []string { return []string{"only for tenant B"} },
+			Call:        func() isolation.Result { return result(b().sess.get("/announcements")) },
+			CrossStatus: 400,
+			Cross: func() isolation.Result {
+				return result(b().sess.get("/announcements?cursor=" + a().cursorOf(e.f.env.A.Tenant)))
+			}},
 		"readAnnouncement": {Effect: isolation.Changes, Status: 204,
 			Arrange: each(func(n *tn) {
 				tenant, _, _ := user(n)
@@ -528,6 +625,30 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 			CrossStatus: 404,
 			Cross:       func() isolation.Result { return result(b().sess.post("/announcements/"+a().announceID+"/read", nil)) }},
 	}
+	// The P2 routes: one scenario table drives their fixtures, the structural walks and the flow tests (p2scenario_test.go).
+	for id, fx := range e.p2Fixtures() {
+		if _, dup := fixes[id]; dup {
+			f.t.Fatalf("%s has two fixtures", id)
+		}
+		fixes[id] = fx
+	}
+	// The Endpoint routes keep their fixtures in a file of their own (isolation_endpoints_test.go).
+	maps.Copy(fixes, e.endpointFixtures())
+	// The access routes (Dynamic DNS hosts, Authorized IPs, claims) have theirs in isolation_access_test.go.
+	maps.Copy(fixes, e.accessFixtures())
+	// The Resolver view, the generators and the links likewise (isolation_links_test.go).
+	maps.Copy(fixes, e.linkFixtures())
+	// The API token routes have theirs in isolation_tokens_test.go.
+	maps.Copy(fixes, e.tokenFixtures())
+	// The branded block page routes have theirs in isolation_blockpage_test.go.
+	maps.Copy(fixes, e.blockPageFixtures())
+	// The statistics and Activity Log routes have theirs in isolation_analytics_test.go.
+	maps.Copy(fixes, e.analyticsFixtures())
+	// The filter mode preview routes have theirs in isolation_preview_test.go.
+	maps.Copy(fixes, e.previewFixtures())
+	// The Domain Test routes have theirs in isolation_domaintests_test.go.
+	maps.Copy(fixes, e.domainTestFixtures())
+	return fixes
 }
 
 // TestIsolation is T-386 and spec 18.1, rule isolation-success-coverage: one harness over
@@ -539,6 +660,7 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 func TestIsolation(t *testing.T) {
 	f := newFrig(t, frigOpts{passkey: true})
 	e := newIsoEnv(f)
+	e.installIsolationAnalytics()
 
 	docOps, err := apispec.Parse(apidoc.Tenant(), ratelimit.Tenant)
 	if err != nil {
@@ -547,7 +669,7 @@ func TestIsolation(t *testing.T) {
 	var ops []isolation.Op
 	takes := opsThatTakeAnID(t)
 	for _, op := range docOps {
-		ops = append(ops, isolation.Op{ID: op.ID, Method: op.Method, Takes: takes[op.ID]})
+		ops = append(ops, isolation.Op{ID: op.ID, Method: op.Method, Takes: strings.Join(takes[op.ID], ", "), Locations: takes[op.ID]})
 	}
 	A := f.env.A
 	isolation.Run(t, ops, e.fixtures(), isolation.Hooks{
@@ -556,7 +678,10 @@ func TestIsolation(t *testing.T) {
 		Shape:  e.db.Shape,
 		Leaks: func() []string {
 			a := e.n[isolation.A]
-			return append([]string{A.Tenant.String(), A.User.String(), strings.TrimPrefix(A.Phone, "+98"), "only for tenant A"}, a.notes...)
+			leaks := append([]string{A.Tenant.String(), A.User.String(), strings.TrimPrefix(A.Phone, "+98"), "only for tenant A"}, a.notes...)
+			// Every primary key A owns in the tables the services write, read from the catalog (tenant-r18-11): a
+			// row of A that no fixture noted is still looked for in B's answers.
+			return append(leaks, e.db.OwnIDs(isolation.A)...)
 		},
 		ACookie: func() string { return A.Session },
 		Before:  func(w isolation.Who) any { return e.credGen(e.n[w]) },
@@ -593,7 +718,15 @@ func TestIsolation(t *testing.T) {
 				f.env.Exec(t, `UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL WHERE id = $1`, B.User)
 			}
 		}
+		// The loop moves the clock a minute for each operation, and a session ends after two hours of idle (3.3). The document has
+		// more operations than that, so the two sessions are made again well before they run out, and an operation late in the list
+		// is judged by a live session as an early one is (the restricted-session refusal, not session_expired).
+		born := f.ck.now()
 		for _, op := range docOps {
+			if f.ck.now().Sub(born) > 30*time.Minute {
+				restricted, plain = e.session(e.n[isolation.B], false), e.session(e.n[isolation.B], false)
+				born = f.ck.now()
+			}
 			// The request is the generated baseline of the operation: it satisfies the schema,
 			// so it reaches the gate under test and not the check of the pipeline before it.
 			base, ok := baselines[op.ID]
@@ -621,17 +754,37 @@ func TestIsolation(t *testing.T) {
 			if r := call(c); r.Code != 401 || r.code() != "session_expired" {
 				t.Errorf("%s without a cookie: %d %s", op.ID, r.Code, r.Body)
 			}
-			// An admin cookie and an API token are no session on this host.
+			// An admin cookie is no session on this host.
 			adm := f.client()
 			adm.jar[session.CookieAdmin] = &http.Cookie{Name: session.CookieAdmin, Value: "x"}
-			adm.hdr["Authorization"] = "Bearer czt_junk"
 			if r := call(adm); r.Code != 401 || r.code() != "session_expired" {
-				t.Errorf("%s with an admin cookie and a token: %d %s", op.ID, r.Code, r.Body)
+				t.Errorf("%s with an admin cookie: %d %s", op.ID, r.Code, r.Body)
+			}
+			// A bearer is read before any cookie (P3 6.3 steps 1 and 3): an operation that takes no token
+			// refuses it 403 token_not_allowed, and one that takes a token reads the junk value as a token that
+			// was never issued, 401 token_invalid. Neither is a session, and the admin cookie changes nothing.
+			tok := f.client()
+			tok.jar[session.CookieAdmin] = &http.Cookie{Name: session.CookieAdmin, Value: "x"}
+			tok.hdr["Authorization"] = "Bearer czt_junk"
+			wantStatus, wantCode := 403, "token_not_allowed"
+			if op.Token == "read" || op.Token == "write" {
+				wantStatus, wantCode = 401, "token_invalid"
+			}
+			if r := call(tok); r.Code != wantStatus || r.code() != wantCode {
+				t.Errorf("%s with an admin cookie and a token: %d %s, want %d %s", op.ID, r.Code, r.Body, wantStatus, wantCode)
 			}
 			if op.Auth == apispec.Reauth {
-				if r := call(plain); r.Code != 403 || r.code() != "reauth_required" {
-					t.Errorf("%s with a stale reauth: %d %s", op.ID, r.Code, r.Body)
+				// A route of D88's every-time list asks for a token made for it and never reads the window (p1-auth 3.5a); the
+				// client would make that token by itself, so it is told not to.
+				want := "reauth_required"
+				if op.StepUp {
+					want = "step_up_required"
 				}
+				plain.noStepUp = true
+				if r := call(plain); r.Code != 403 || r.code() != want {
+					t.Errorf("%s with a stale reauth: %d %s, want %s", op.ID, r.Code, r.Body, want)
+				}
+				plain.noStepUp = false
 			}
 			if op.Auth == apispec.Session || op.Auth == apispec.Reauth {
 				oneTime(true)
@@ -660,6 +813,11 @@ func TestIsolation(t *testing.T) {
 		f.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = $1`, B.Tenant)
 		defer f.env.Exec(t, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, B.Tenant)
 
+		type walked struct {
+			c  *client
+			at time.Time
+		}
+		walk := map[bool]walked{}
 		for _, op := range docOps {
 			if op.Auth == apispec.None {
 				continue
@@ -668,8 +826,17 @@ func TestIsolation(t *testing.T) {
 			if !ok {
 				t.Fatalf("%s has no generated baseline", op.ID)
 			}
-			// A session that satisfies the class of the operation, so only the tenant's state can refuse it.
-			c := e.session(e.n[isolation.B], op.Auth == apispec.Reauth)
+			// A session that satisfies the class of the operation, so only the tenant's state can refuse it. One session of each
+			// class serves the whole walk: an account holds at most caps.MaxSessions live sessions and a login past it ends the
+			// oldest, which is the remembered browser of this case, so a session for each of the operations of the document (72
+			// with the profile routes) ended its refresh cookie. A logout ends the session that made it, so the next operation opens another.
+			reauth := op.Auth == apispec.Reauth
+			// Every operation spends a minute of the fake clock and a session is
+			// renewed after five of them (the window, 2 h, is never the limit): about 17 of each class in all, far below the cap.
+			if w, ok := walk[reauth]; !ok || f.ck.now().Sub(w.at) > 5*time.Minute {
+				walk[reauth] = walked{e.session(e.n[isolation.B], reauth), f.ck.now()}
+			}
+			c := walk[reauth].c
 			var body any
 			if base.Body != nil {
 				body = base.Body
@@ -684,6 +851,7 @@ func TestIsolation(t *testing.T) {
 				if r.Code != 204 {
 					t.Errorf("POST /auth/logout for a suspended tenant: %d %s", r.Code, r.Body)
 				}
+				delete(walk, reauth)
 			default:
 				if r.Code != 403 || r.code() != "account_suspended" {
 					t.Errorf("%s %s (%s) for a suspended tenant: %d %s, want 403 account_suspended", op.Method, op.Path, op.ID, r.Code, r.Body)
@@ -708,13 +876,17 @@ func TestIsolation(t *testing.T) {
 
 // opsThatTakeAnID reads the document for the operations whose caller names a row by a value
 // the client chooses (rule isolation-success-coverage, tenant-r5-5 and tenant-r6-3, -11): a path
-// parameter, a query parameter or a request body property (at any depth) named id or ending in _id
-// on an operation that needs a session, or the ticket header of such an operation, whose ticket
-// belongs to one user. The body and the query were not read before, so a session route that took a
-// row id there (reauth's otp_challenge_id) needed no Cross call and a future one would not either.
-// A ticket, a challenge or an invite a caller holds with no session is a bearer proof and is not
-// listed.
-func opsThatTakeAnID(t *testing.T) map[string]string {
+// parameter, a query parameter or a request body property (at any depth) that is an id on an operation
+// that needs a session, or the ticket header of such an operation, whose ticket belongs to one user. A
+// ticket, a challenge or an invite a caller holds with no session is a bearer proof and is not listed.
+//
+// Round 16 (tenant-r16-13): "is an id" was a NAME (id, or ending in _id), so a session route that took
+// `{"credential": <uuid>}` needed no Cross call. It is now the SCHEMA: a value of format uuid, or a
+// pattern that is the document's uuid pattern, is a row reference whatever it is called, and the name
+// test stays as a second way in (a name that says id is listed even where the schema is a plain
+// string, because a missed row is the worse error). Every place is listed, not the first, and the
+// harness asks for a Cross call for each (isolation.Op.Locations, Fixture.CrossAt).
+func opsThatTakeAnID(t *testing.T) map[string][]string {
 	t.Helper()
 	doc, err := openapi3.NewLoader().LoadFromData(apidoc.Tenant())
 	if err != nil {
@@ -728,73 +900,280 @@ func opsThatTakeAnID(t *testing.T) map[string]string {
 	for _, op := range auth {
 		needsSession[op.ID] = op.Auth != apispec.None
 	}
-	out := map[string]string{}
-	for p, item := range doc.Paths.Map() {
+	return idLocations(doc, needsSession)
+}
+
+// idLocations is opsThatTakeAnID over a loaded document, so that a test can feed it a made-up one.
+//
+// Round 16 (tenant-r16-24): a parameter was a location only in path, query and the one ticket header, so a
+// session route that took a uuid in another header or in a cookie needed no Cross call. Every parameter is
+// judged whatever its `in:` is, by the schema of the parameter (or of its content), at any depth.
+func idLocations(doc *openapi3.T, needsSession map[string]bool) map[string][]string {
+	out := map[string][]string{}
+	for _, item := range doc.Paths.Map() {
 		for _, op := range item.Operations() {
+			session := needsSession[op.OperationID]
+			var locs []string
 			params := append(openapi3.Parameters{}, item.Parameters...)
 			params = append(params, op.Parameters...)
 			for _, pr := range params {
+				if pr.Value == nil {
+					continue
+				}
+				name := pr.Value.Name
+				base := pr.Value.In + ":" + name
 				switch {
-				case pr.Value == nil:
+				case pr.Value.In == "path" && !session && notRowRef(pr.Value.Schema):
+					// A bearer value in the path of a route with no session (the link of an Apple profile download, P3 7.1) is a proof its
+					// holder owns, like a ticket in a body: there is no session of B to put A's value beside, and whoever holds it is its
+					// owner. The document says so by marking the string x-ctrlz-rowref false; an unmarked path parameter is still a row.
 				case pr.Value.In == "path":
-					out[op.OperationID] = "a path id (" + p + ")"
-				case pr.Value.In == "header" && pr.Value.Name == "X-Ctrlz-Ticket" && needsSession[op.OperationID]:
-					out[op.OperationID] = "a ticket that belongs to the session's user"
-				case pr.Value.In == "query" && needsSession[op.OperationID] && isIDName(pr.Value.Name):
-					out[op.OperationID] = "a query id (" + pr.Value.Name + ")"
+					// A path value the document itself marks x-ctrlz-rowref false is the key of a global catalog row (a
+					// filter id, a service slug) and no tenant owns it, so there is no id of "another tenant" to put there
+					// (P2, B8). A path value with no mark, or marked true, is a place a row id is taken.
+					if v, marked := rowRefMarked(pr.Value.Schema); marked && !v && !isUUIDSchema(pr.Value.Schema) {
+						continue
+					}
+					locs = append(locs, base)
+				case !session:
+					// A ticket, a challenge or an invite a caller holds with no session is a bearer proof.
+				case pr.Value.In == "header" && name == "X-Ctrlz-Ticket":
+					locs = append(locs, base)
+				default:
+					if isIDName(name) {
+						locs = append(locs, base)
+					}
+					roots := []*openapi3.SchemaRef{pr.Value.Schema}
+					for _, mt := range pr.Value.Content {
+						roots = append(roots, mt.Schema)
+					}
+					for _, root := range roots {
+						for _, p := range schemaRefs(root, true) {
+							locs = append(locs, base+p)
+						}
+					}
 				}
 			}
-			if name := bodyID(op); name != "" && needsSession[op.OperationID] {
-				out[op.OperationID] = "a body id (" + name + ")"
+			if session {
+				locs = append(locs, bodyIDs(op)...)
+			}
+			if len(locs) > 0 {
+				sort.Strings(locs)
+				out[op.OperationID] = slices.Compact(locs)
 			}
 		}
 	}
 	return out
 }
 
+// uuidPattern is the pattern the document gives a uuid (api/openapi.yaml, the *uuid anchor).
+const uuidPattern = `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
+
+// isUUIDSchema says a value is a uuid: it is declared as one, or it is held to the pattern of one.
+func isUUIDSchema(s *openapi3.SchemaRef) bool {
+	return s != nil && s.Value != nil && (s.Value.Format == "uuid" || s.Value.Pattern == uuidPattern)
+}
+
+// rowRefMark is the extension that classifies a string input of a session operation (round 17, tenant-r17-6 and
+// -11). Round 16 found a row reference by its schema (a uuid) or its name (id), and said "a value that is a row
+// reference but is neither is not found". That is a detector with a hole, so it is now an allow list: every
+// string input of a session operation is a uuid, an enum, or carries this mark, true for a value that names a row
+// (the harness then asks for a Cross call at that place) and false for one that does not (a password, a code, a
+// label, a part of a WebAuthn answer). A string with no mark fails TestEverySessionStringIsClassified, so a
+// handle, a token or a cursor of any name and shape is a decision somebody wrote in the document.
+const rowRefMark = "x-ctrlz-rowref"
+
+// rowRefMarked returns the value of the mark, and whether the schema carries one that is a boolean.
+func rowRefMarked(s *openapi3.SchemaRef) (value, ok bool) {
+	if s == nil || s.Value == nil {
+		return false, false
+	}
+	v, present := s.Value.Extensions[rowRefMark]
+	if !present {
+		return false, false
+	}
+	// kin-openapi keeps an extension as raw JSON until it is read.
+	switch x := v.(type) {
+	case bool:
+		return x, true
+	case json.RawMessage:
+		var b bool
+		if json.Unmarshal(x, &b) == nil {
+			return b, true
+		}
+	}
+	return false, false
+}
+
+// isRowRefSchema says a value names a row: a uuid, or a string the document marks as one.
+func isRowRefSchema(s *openapi3.SchemaRef) bool {
+	if isUUIDSchema(s) {
+		return true
+	}
+	v, ok := rowRefMarked(s)
+	return ok && v
+}
+
+// unclassifiedStrings lists every string input of an operation that needs a session (a parameter's schema or
+// content, a request body, at any depth) that is neither a uuid, nor an enum or a constant, nor marked. A type
+// list that includes "string" (a nullable string) counts as a string.
+func unclassifiedStrings(doc *openapi3.T, needsSession map[string]bool) []string {
+	var out []string
+	for _, item := range doc.Paths.Map() {
+		for _, op := range item.Operations() {
+			if !needsSession[op.OperationID] {
+				continue
+			}
+			type root struct {
+				name string
+				ref  *openapi3.SchemaRef
+			}
+			var roots []root
+			params := append(openapi3.Parameters{}, item.Parameters...)
+			params = append(params, op.Parameters...)
+			for _, pr := range params {
+				if pr.Value == nil {
+					continue
+				}
+				base := pr.Value.In + ":" + pr.Value.Name
+				roots = append(roots, root{base, pr.Value.Schema})
+				for _, mt := range pr.Value.Content {
+					roots = append(roots, root{base, mt.Schema})
+				}
+			}
+			if op.RequestBody != nil && op.RequestBody.Value != nil {
+				for _, mt := range op.RequestBody.Value.Content {
+					roots = append(roots, root{"body", mt.Schema})
+				}
+			}
+			for _, r := range roots {
+				seen := map[*openapi3.Schema]bool{}
+				var walk func(s *openapi3.SchemaRef, path string)
+				walk = func(s *openapi3.SchemaRef, path string) {
+					if s == nil || s.Value == nil || seen[s.Value] {
+						return
+					}
+					seen[s.Value] = true
+					defer delete(seen, s.Value)
+					sv := s.Value
+					isString := sv.Type != nil && sv.Type.Includes("string")
+					closed := len(sv.Enum) > 0 || sv.Const != nil
+					if _, marked := rowRefMarked(s); isString && !closed && !isUUIDSchema(s) && !marked {
+						out = append(out, op.OperationID+" "+r.name+path)
+					}
+					for _, sub := range subSchemas(sv) {
+						walk(sub.ref, path+sub.seg)
+					}
+				}
+				walk(r.ref, "")
+			}
+		}
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
+
 // isIDName says a property or parameter name is one that names a row.
 func isIDName(n string) bool { return n == "id" || strings.HasSuffix(n, "_id") }
 
-// bodyID returns the first property of the request body, at any depth, that names a row.
-func bodyID(op *openapi3.Operation) string {
+// bodyIDs returns every property of the request body, at any depth, that is a row reference, as
+// "body:outer.inner" (an array item adds "[]", a map value "{}").
+func bodyIDs(op *openapi3.Operation) []string {
 	if op.RequestBody == nil || op.RequestBody.Value == nil {
-		return ""
+		return nil
 	}
+	var found []string
+	for _, mt := range op.RequestBody.Value.Content {
+		for _, p := range schemaRefs(mt.Schema, false) {
+			found = append(found, "body:"+strings.TrimPrefix(p, "."))
+		}
+	}
+	return found
+}
+
+// subSchema is a schema one keyword below another, and the path segment that keyword adds to a location: a
+// property name adds ".name", an array item (items, prefixItems) adds "[]", an additionalProperties value
+// adds "{}", and a combinator (allOf, oneOf, anyOf, not, if, then, ...) adds nothing.
+type subSchema struct {
+	ref *openapi3.SchemaRef
+	seg string
+}
+
+var (
+	schemaRefType  = reflect.TypeOf((*openapi3.SchemaRef)(nil))
+	schemaRefsType = reflect.TypeOf(openapi3.SchemaRefs{})
+	boolSchemaType = reflect.TypeOf(openapi3.BoolSchema{})
+)
+
+// subSchemas finds every schema below s by reflection over the fields of openapi3.Schema, so a keyword the
+// library has or adds (additionalProperties, prefixItems, patternProperties, unevaluatedItems, not, ...) is
+// walked without a line here (tenant-r16-24: the walk was a list of the keywords somebody remembered). A field
+// whose type holds a SchemaRef in a shape this function does not read is an error and not a pass.
+func subSchemas(s *openapi3.Schema) []subSchema {
+	var out []subSchema
+	v := reflect.ValueOf(s).Elem()
+	for i := 0; i < v.NumField(); i++ {
+		f, name := v.Field(i), v.Type().Field(i).Name
+		seg := ""
+		switch name {
+		case "Items", "PrefixItems":
+			seg = "[]"
+		case "AdditionalProperties":
+			seg = "{}"
+		}
+		switch f.Type() {
+		case schemaRefType:
+			if !f.IsNil() {
+				out = append(out, subSchema{f.Interface().(*openapi3.SchemaRef), seg})
+			}
+		case schemaRefsType:
+			for j := 0; j < f.Len(); j++ {
+				out = append(out, subSchema{f.Index(j).Interface().(*openapi3.SchemaRef), seg})
+			}
+		case boolSchemaType:
+			if b := f.Interface().(openapi3.BoolSchema); b.Schema != nil {
+				out = append(out, subSchema{b.Schema, seg})
+			}
+		default:
+			if f.Kind() == reflect.Map && f.Type().Elem() == schemaRefType {
+				for _, k := range f.MapKeys() {
+					out = append(out, subSchema{f.MapIndex(k).Interface().(*openapi3.SchemaRef), "." + k.String()})
+				}
+			} else if strings.Contains(f.Type().String(), "SchemaRef") || strings.Contains(f.Type().String(), "BoolSchema") {
+				panic("the schema walk does not read the field " + name + " of type " + f.Type().String() + ": teach it, do not skip it")
+			}
+		}
+	}
+	return out
+}
+
+// schemaRefs returns the path of every row reference at or below a schema: a value of format uuid or of the
+// document's uuid pattern, whatever it is called, and a property whose name says id (only on a property). The
+// root counts when rootCounts is set (a parameter whose own schema is a uuid). Paths start with the first
+// segment, "" for the root itself.
+func schemaRefs(root *openapi3.SchemaRef, rootCounts bool) []string {
+	var found []string
 	seen := map[*openapi3.Schema]bool{}
-	var walk func(s *openapi3.SchemaRef) string
-	walk = func(s *openapi3.SchemaRef) string {
+	var walk func(s *openapi3.SchemaRef, path string, isRoot bool)
+	walk = func(s *openapi3.SchemaRef, path string, isRoot bool) {
 		if s == nil || s.Value == nil || seen[s.Value] {
-			return ""
+			return
 		}
 		seen[s.Value] = true
-		names := make([]string, 0, len(s.Value.Properties))
-		for n := range s.Value.Properties {
-			names = append(names, n)
+		defer delete(seen, s.Value)
+		if (!isRoot || rootCounts) && isRowRefSchema(s) {
+			found = append(found, path)
 		}
-		sort.Strings(names)
-		for _, n := range names {
-			if isIDName(n) {
-				return n
+		for _, sub := range subSchemas(s.Value) {
+			p := path + sub.seg
+			if strings.HasPrefix(sub.seg, ".") && isIDName(sub.seg[1:]) {
+				found = append(found, p)
 			}
-			if got := walk(s.Value.Properties[n]); got != "" {
-				return got
-			}
-		}
-		for _, group := range [][]*openapi3.SchemaRef{s.Value.AllOf, s.Value.OneOf, s.Value.AnyOf} {
-			for _, sub := range group {
-				if got := walk(sub); got != "" {
-					return got
-				}
-			}
-		}
-		return walk(s.Value.Items)
-	}
-	for _, mt := range op.RequestBody.Value.Content {
-		if got := walk(mt.Schema); got != "" {
-			return got
+			walk(sub.ref, p, false)
 		}
 	}
-	return ""
+	walk(root, "", true)
+	return found
 }
 
 // credGen is credential_gen of the tenant's user.
@@ -831,4 +1210,21 @@ func (e *isoEnv) ownerKeepsTheirMarker(ops []apispec.Operation) func(id string, 
 		}
 		return []string{fmt.Sprintf("%s moved the credential generation of the account from %d to %d and gave the browser no device marker for the new one", id, before, g)}
 	}
+}
+
+// cursorOf is the cursor of a page that ends at the row this tenant's fixture planted (a notification, or an
+// announcement), as the tenant that was given it would have received it.
+func (n *tn) cursorOf(tenant uuid.UUID) string {
+	id := n.notifID
+	if id == "" {
+		id = n.announceID
+	}
+	return encodeCursor(tenant, time.Now(), uuid.MustParse(id))
+}
+
+// notRowRef says the schema carries the mark x-ctrlz-rowref with the value false: a decision written in the document that the
+// string names no row.
+func notRowRef(s *openapi3.SchemaRef) bool {
+	v, ok := rowRefMarked(s)
+	return ok && !v
 }

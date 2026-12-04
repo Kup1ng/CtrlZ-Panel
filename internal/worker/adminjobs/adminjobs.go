@@ -21,11 +21,13 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -68,6 +70,11 @@ type Config struct {
 	// tenants. Nothing in production sets them.
 	BeforeStart func(store.AdminJob)
 	AfterPage   func(tenantsDone int)
+	// BeforeFinish is a test seam for the moment between the end of a handler and the transaction that ends its job.
+	BeforeFinish func(store.AdminJob)
+	// SweepBudget bounds the tenants one periodic registration sweep walks; default 50,000. A test seam as well: the next run
+	// resumes after the last tenant of the one before.
+	SweepBudget int
 }
 
 // Runner polls admin_jobs and runs what it finds.
@@ -81,9 +88,18 @@ type Runner struct {
 	backoff  []time.Duration
 	now      func() time.Time
 	failures map[uuid.UUID]failure
+	holder   string // this worker's name in the lease of the periodic sweep
 
-	beforeStart func(store.AdminJob)
-	afterPage   func(int)
+	// sweepBudget and sweepAfter are the periodic sweep's bound and where the last bounded run stopped (Nil when it ended the list). They
+	// live in memory like failures: a restarted worker starts at the first tenant, which costs one repeated slice, and a worker that
+	// holds the lease takes up from where it left off, so every tenant is reached within a few runs.
+	sweepBudget int // unused after D82; kept for the Config field
+	sweepMu     sync.Mutex
+	sweepAfter  uuid.UUID
+
+	beforeStart  func(store.AdminJob)
+	afterPage    func(int)
+	beforeFinish func(store.AdminJob)
 }
 
 // failure is what the runner remembers of a job that failed. It lives in memory
@@ -99,8 +115,8 @@ func New(c Config) (*Runner, error) {
 	if c.Store == nil || c.Log == nil {
 		return nil, errors.New("adminjobs: store and log are required")
 	}
-	r := &Runner{db: c.Store, log: c.Log, poll: c.Poll, maxFail: c.MaxFailures, page: c.Page, failures: map[uuid.UUID]failure{}, backoff: c.Backoff, now: c.Now,
-		beforeStart: c.BeforeStart, afterPage: c.AfterPage}
+	r := &Runner{db: c.Store, log: c.Log, poll: c.Poll, maxFail: c.MaxFailures, page: c.Page, failures: map[uuid.UUID]failure{}, holder: sweepHolder(), backoff: c.Backoff, now: c.Now,
+		beforeStart: c.BeforeStart, afterPage: c.AfterPage, beforeFinish: c.BeforeFinish, sweepBudget: c.SweepBudget}
 	if r.poll <= 0 {
 		r.poll = 5 * time.Second
 	}
@@ -119,6 +135,10 @@ func New(c Config) (*Runner, error) {
 	r.handlers = map[string]Handler{
 		KindRegistrationTransition: r.registrationTransition,
 		KindWebauthnRPChange:       r.webauthnRPChange,
+		KindPairChange:             r.pairChange,
+		KindDomainChange:           r.domainChange,
+		KindNodeRevoked:            r.nodeRevoked,
+		KindLocationsChanged:       r.locationsChanged,
 	}
 	for k, h := range c.Handlers {
 		r.handlers[k] = h
@@ -130,12 +150,25 @@ func New(c Config) (*Runner, error) {
 func (r *Runner) Run(ctx context.Context) error {
 	tick := time.NewTicker(r.poll)
 	defer tick.Stop()
-	for {
-		if n, err := r.RunOnce(ctx); err != nil && ctx.Err() == nil {
-			r.log.Warn("admin jobs failed", logattr.Enum("error_class", errClass(err)))
-		} else if n > 0 {
-			r.log.Info("admin jobs ran", logattr.Int("count", n))
+	// The registration sweep has its own cadence and its own goroutine: it walks every tenant and must not hold back the poll
+	// for jobs (P3 spec 4.4).
+	done := make(chan struct{})
+	safego.Go(r.log, unitSweep, func() {
+		defer close(done)
+		sweep := time.NewTicker(SweepEvery)
+		defer sweep.Stop()
+		for {
+			r.runSweepOnce(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-sweep.C:
+			}
 		}
+	})
+	defer func() { <-done }()
+	for {
+		r.pass(ctx)
 		select {
 		case <-ctx.Done():
 			return nil
@@ -143,6 +176,30 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 	}
 }
+
+// pass is one poll. It keeps its own panic (a handler met a row shape it did not expect): the job stays
+// running as a crash leaves it, the next poll resumes it (every handler is safe to run again), and the process
+// does not end under the SMS rows that another unit of the worker holds in flight (sms-r17-17).
+func (r *Runner) pass(ctx context.Context) {
+	defer safego.Keep(r.log, unitPass)
+	if n, err := r.RunOnce(ctx); err != nil && ctx.Err() == nil {
+		r.log.Warn("admin jobs failed", logattr.Enum("error_class", errClass(err)))
+	} else if n > 0 {
+		r.log.Info("admin jobs ran", logattr.Int("count", n))
+	}
+}
+
+// logUnit names the unit that kept a panic: a closed type so a log line can carry it.
+type logUnit string
+
+const (
+	unitPass    logUnit = "pass"
+	unitHandler logUnit = "handler"
+	unitSweep   logUnit = "sweep"
+)
+
+// Valid reports membership.
+func (u logUnit) Valid() bool { return u == unitPass || u == unitHandler || u == unitSweep }
 
 func errClass(err error) logattr.ErrClass {
 	switch {
@@ -206,15 +263,26 @@ func (r *Runner) run(ctx context.Context, j store.AdminJob) error {
 		delete(r.failures, j.ID)
 		return nil
 	}
+	var lastProgress []byte
 	report := func(p any) {
 		b, err := json.Marshal(p)
 		if err != nil {
 			return
 		}
+		lastProgress = b
 		// Progress is for the operator. A failure to store it must not stop the job.
 		_ = r.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.AdminJobProgress(j.ID, b) })
 	}
-	final, err := h(ctx, j, report)
+	// A handler that panics is a failed run like any other (sms-r18-5): the panic is kept by safego.Run,
+	// which returns after the handler has unwound (a transaction it held has rolled back), and the
+	// failure is counted below, takes the backoff and ends the job as failed after maxFail runs. Kept
+	// at pass() alone it unwound the whole RunOnce loop before the count, so the same job came first
+	// again on every poll with no backoff and every job behind it never ran.
+	var final any
+	var err error
+	if safego.Run(r.log, unitHandler, func() { final, err = h(ctx, j, report) }) {
+		final, err = nil, errHandlerPanicked
+	}
 	if errors.Is(err, errSuperseded) {
 		// Someone else finished the job while this run walked the tenants. What
 		// this run did before it noticed was done under the job's own parameters
@@ -228,9 +296,23 @@ func (r *Runner) run(ctx context.Context, j store.AdminJob) error {
 		}
 		f := r.failures[j.ID]
 		f.count++
+		if p4Kind(j.Kind) && (errors.Is(err, store.ErrRetry) || errors.Is(err, store.ErrConnection)) && !errors.Is(err, errBadParams) && f.count >= r.maxFail {
+			// A lock race, a deadlock or a lost database connection (a restart, a failover) is not a reason to give up on a
+			// job nobody queues again: a revoked node cannot be revoked a second time, and the tenants after the busy one
+			// would keep what the node learned. The job stays running at the longest backoff, and an admin is told. Only a
+			// bad parameter or a fault of the program ends it as failed (J12-r2-6).
+			f.count = r.maxFail
+			f.retry = r.now().Add(r.backoff[len(r.backoff)-1])
+			r.failures[j.ID] = f
+			r.alertJob(ctx, j, reasonJobStuck)
+			return err
+		}
 		if errors.Is(err, errBadParams) || f.count >= r.maxFail {
 			delete(r.failures, j.ID)
-			return errors.Join(err, r.finish(ctx, j.ID, "failed", map[string]string{"error": failureCode(err)}))
+			if p4Kind(j.Kind) {
+				r.alertJob(ctx, j, reasonJobFailed)
+			}
+			return errors.Join(err, r.finish(ctx, j.ID, "failed", failedProgress(lastProgress, j.Kind, err)))
 		}
 		step := f.count - 1
 		if step >= len(r.backoff) {
@@ -241,7 +323,25 @@ func (r *Runner) run(ctx context.Context, j store.AdminJob) error {
 		return err // left running: a later poll runs it again, after the backoff
 	}
 	delete(r.failures, j.ID)
-	return r.finish(ctx, j.ID, "done", final)
+	if r.beforeFinish != nil {
+		r.beforeFinish(j)
+	}
+	var holds func(store.GlobalTx) (bool, error)
+	if dp, ok := final.(DomainProgress); ok {
+		holds = func(g store.GlobalTx) (bool, error) { return stateStillHolds(g, dp) }
+	}
+	return r.finishIf(ctx, j.ID, "done", final, holds)
+}
+
+// failedProgress is the progress a failed job keeps: what the last run reported (the list of rows a revoke kept is read from
+// it) and the class of the failure beside it.
+func failedProgress(last []byte, kind string, err error) map[string]any {
+	out := map[string]any{}
+	if len(last) > 0 && p4Kind(kind) {
+		_ = json.Unmarshal(last, &out)
+	}
+	out["error"] = failureCode(err)
+	return out
 }
 
 // failureCode is the fixed text kept in the job's progress: a class, never an
@@ -250,6 +350,8 @@ func failureCode(err error) string {
 	switch {
 	case errors.Is(err, errBadParams):
 		return "bad_params"
+	case errors.Is(err, errHandlerPanicked):
+		return "panic"
 	case errors.Is(err, store.ErrConnection):
 		return "connection"
 	}
@@ -257,11 +359,27 @@ func failureCode(err error) string {
 }
 
 func (r *Runner) finish(ctx context.Context, id uuid.UUID, state string, progress any) error {
+	return r.finishIf(ctx, id, state, progress, nil)
+}
+
+// finishIf ends a job like finish, but first asks holds, in the same transaction, whether what the run settled on still stands.
+// When it does not, the job is left running and the next poll walks it again; that is not a failure and is not counted.
+func (r *Runner) finishIf(ctx context.Context, id uuid.UUID, state string, progress any, holds func(store.GlobalTx) (bool, error)) error {
 	b, err := json.Marshal(progress)
 	if err != nil {
 		b = []byte("{}")
 	}
 	return r.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		if holds != nil {
+			ok, err := holds(g)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				r.log.Info("the state moved after the last pass, so the job is walked again", logattr.ID("job", id))
+				return nil
+			}
+		}
 		ended, err := g.AdminJobFinish(id, state, b)
 		if err != nil {
 			return err
@@ -279,6 +397,10 @@ func (r *Runner) finish(ctx context.Context, id uuid.UUID, state string, progres
 // ran it. It is not a failure and is not counted as one.
 var errSuperseded = errors.New("adminjobs: job already finished")
 
+// errHandlerPanicked is what a run reports when its handler panicked: a failure to count and retry,
+// not a bad job (the handler is written to be run again, so the job may still succeed).
+var errHandlerPanicked = errors.New("adminjobs: handler panicked")
+
 // errBadParams is a job whose parameters cannot be read. Running it again would
 // not help, so it ends as failed at once.
 var errBadParams = errors.New("adminjobs: bad parameters")
@@ -287,24 +409,56 @@ var errBadParams = errors.New("adminjobs: bad parameters")
 // reporting after every page. A tenant that fails stops the walk with the error:
 // the job is left running and the whole walk runs again, which is safe.
 func (r *Runner) forEachTenant(ctx context.Context, fn func(store.Tx) error, after func(done int)) error {
-	cursor := uuid.Nil
+	_, _, err := r.forEachTenantWith(ctx, store.TxOpts{}, walk{}, fn, after)
+	return err
+}
+
+// walk shapes one pass over the tenants.
+type walk struct {
+	// After is the tenant the pass starts after (Nil for the first).
+	After uuid.UUID
+	// Bound is the most tenants the pass runs (0 for none).
+	Bound int
+	// SkipRetry lets a tenant whose transaction lost a race or a lock (store.ErrRetry) be passed over, so one tenant that keeps
+	// failing does not stop every tenant after it in id order. The pass still ends with that error once it has walked what it
+	// should, so a job that must reach every tenant is not reported as done and runs again.
+	SkipRetry bool
+}
+
+// forEachTenantWith is forEachTenant with the options of each tenant's transaction (the sweep gives them one batch id) and the
+// shape of w. It returns the last tenant it ran, and more when it stopped at its bound with tenants left: the caller keeps last
+// and starts there next time, so a bound never leaves the same tenants for every run.
+func (r *Runner) forEachTenantWith(ctx context.Context, opts store.TxOpts, w walk, fn func(store.Tx) error, after func(done int)) (last uuid.UUID, more bool, err error) {
+	cursor := w.After
+	last = w.After
 	done := 0
+	var retried error
 	for {
 		var ids []uuid.UUID
 		if err := r.db.WithGlobal(ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
 			ids, err = g.TenantIDs(cursor, r.page)
 			return err
 		}); err != nil {
-			return err
+			return last, false, err
 		}
 		if len(ids) == 0 {
-			return nil
+			return last, false, retried
 		}
 		for _, id := range ids {
-			if err := r.db.WithTenant(ctx, id, store.TxOpts{}, fn); err != nil {
-				return err
+			if err := r.db.WithTenant(ctx, id, opts, fn); err != nil {
+				if !w.SkipRetry || !errors.Is(err, store.ErrRetry) || ctx.Err() != nil {
+					return last, false, err
+				}
+				if retried == nil {
+					retried = err
+				}
 			}
+			last = id
 			done++
+			if w.Bound > 0 && done >= w.Bound {
+				after(done)
+				return last, true, retried
+			}
 		}
 		after(done)
 		if r.afterPage != nil {
@@ -379,35 +533,6 @@ func (r *Runner) webauthnRPChange(ctx context.Context, j store.AdminJob, report 
 		prog.Users += len(users)
 		prog.Enforced += int(cleared)
 		return nil
-	}, func(done int) {
-		prog.Tenants = done
-		report(prog)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return prog, nil
-}
-
-// ---------------------------------------------------------------------------
-// registration_transition (11.2)
-
-// RegistrationProgress is the progress of a registration transition.
-type RegistrationProgress struct {
-	Tenants int `json:"tenants"`
-	Claims  int `json:"claims"`
-}
-
-// registrationTransition counts the unproven claims and finishes. P1 builds no
-// grace and no suspension: no route can create an ip_claim before P3, so the
-// count is 0 and the job is safe with nothing else to do. P3 replaces this
-// handler with the sweep of 11.5 through Config.Handlers.
-func (r *Runner) registrationTransition(ctx context.Context, _ store.AdminJob, report Report) (any, error) {
-	var prog RegistrationProgress
-	err := r.forEachTenant(ctx, func(tx store.Tx) error {
-		n, err := tx.UnprovenClaims()
-		prog.Claims += n
-		return err
 	}, func(done int) {
 		prog.Tenants = done
 		report(prog)

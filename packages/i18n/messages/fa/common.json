@@ -1,6 +1,12 @@
 {
   "appName": "Ctrl Z",
   "close": "بستن",
+  "discard": {
+    "title": "تغییرات کنار گذاشته شود؟",
+    "text": "آنچه اینجا وارد کرده‌اید هنوز ذخیره نشده است.",
+    "keep": "ادامه ویرایش",
+    "discard": "کنار گذاشتن"
+  },
   "cancel": "انصراف",
   "save": "ذخیره",
   "saving": "در حال ذخیره",
@@ -48,5 +54,25 @@
   "count": {
     "items": "{count, plural, one {# مورد} other {# مورد}}",
     "selected": "{count, plural, one {# مورد انتخاب شد} other {# مورد انتخاب شد}}"
-  }
+  },
+  "copyNamed": "کپی {name}",
+  "selection": {
+    "barLabel": "کارهای روی موردهای انتخاب‌شده",
+    "selectAll": "انتخاب همه",
+    "selectAllAria": "انتخاب همهٔ {count, plural, one {# مورد} other {# مورد}}",
+    "clear": "برداشتن انتخاب",
+    "allMatching": "همهٔ موردهای این فهرست انتخاب شد",
+    "everyMatching": "همهٔ موارد منطبق"
+  },
+  "calendar": {
+    "date": "تاریخ",
+    "time": "ساعت",
+    "apply": "اعمال",
+    "clear": "پاک کردن",
+    "today": "امروز",
+    "previous": "ماه قبل",
+    "next": "ماه بعد",
+    "dateTime": "تاریخ و ساعت"
+  },
+  "copyFailed": "کپی نشد. دوباره تلاش کنید یا مقدار را دستی انتخاب کنید."
 }

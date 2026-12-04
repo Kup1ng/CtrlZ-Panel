@@ -31,6 +31,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/sweepbatch"
 )
@@ -89,21 +90,21 @@ func New(c Config) (*Sweeper, error) {
 // once at start, so a worker that was down for a while catches up at once. They
 // are apart because the slow sweep walks every tenant and can take minutes: on
 // one goroutine it would hold back the fast tick, and an OTP that expired unsent
-// would stay unrefunded for as long. The two go statements are written out, one
+// would stay unrefunded for as long. The two safego.Go calls are written out, one
 // per cadence, because internal/lint TestBoundedSweeps reads them: a goroutine that
 // reached both would put the slow walk back in front of the fast refund.
 func (s *Sweeper) Run(ctx context.Context) error {
 	s.log.Info("sweep started")
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() {
+	safego.Go(s.log, sweepFast, func() {
 		defer wg.Done()
 		s.every(ctx, sweepFast, s.fast, func(ctx context.Context) error { _, err := s.Fast(ctx); return err })
-	}()
-	go func() {
+	})
+	safego.Go(s.log, sweepSlow, func() {
 		defer wg.Done()
 		s.every(ctx, sweepSlow, s.slow, func(ctx context.Context) error { _, err := s.Slow(ctx); return err })
-	}()
+	})
 	wg.Wait()
 	return nil
 }
@@ -140,6 +141,9 @@ const (
 func (k sweepKind) Valid() bool { return k == sweepFast || k == sweepSlow }
 
 func (s *Sweeper) logResult(ctx context.Context, kind sweepKind, f func() error) {
+	// One run keeps its own panic: the loop goes on at its next tick, and the process does not end under
+	// the rows another unit of the worker holds in flight (sms-r17-17).
+	defer safego.Keep(s.log, kind)
 	if err := f(); err != nil && ctx.Err() == nil {
 		// The joined error holds store errors, which are already sanitised.
 		s.log.Warn("sweep failed", logattr.Enum("sweep", kind), logattr.Enum("error_class", errClass(err)))
@@ -272,6 +276,10 @@ func (s *Sweeper) Slow(ctx context.Context) (SlowResult, error) {
 			r.Tenant.PhoneChanges += c.PhoneChanges
 			r.Tenant.Audit += c.Audit
 			r.Tenant.PendingTOTP += c.PendingTOTP
+			r.Tenant.ShareLinks += c.ShareLinks
+			r.Tenant.DownloadLinks += c.DownloadLinks
+			r.Tenant.DomainTests += c.DomainTests
+			r.Tenant.PreviewResults += c.PreviewResults
 		}
 		after = ids[len(ids)-1]
 		if len(ids) < s.page {
@@ -323,6 +331,14 @@ func (s *Sweeper) sweepTenant(ctx context.Context, tenant uuid.UUID) (store.Tena
 			c.Audit = total
 		case store.TenantSweepPendingTOTP:
 			c.PendingTOTP = total
+		case store.TenantSweepShareLinks:
+			c.ShareLinks = total
+		case store.TenantSweepDownloadLinks:
+			c.DownloadLinks = total
+		case store.TenantSweepDomainTests:
+			c.DomainTests = total
+		case store.TenantSweepPreviewResults:
+			c.PreviewResults = total
 		}
 	}
 	return c, errors.Join(errs...)

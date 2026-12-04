@@ -39,7 +39,10 @@
 // literal or a Scope constant that has none.
 package budget
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 // Service is the process a bucket belongs to. The values are those of
 // ratelimit.Service.
@@ -105,8 +108,13 @@ const (
 	PartTokenSession Part = "token_session" // the id of the session a cookie opens, read from the body its tag covers (session.Manager.Screen); live or dead
 	PartMarker       Part = "marker"        // the random id inside a device marker whose seal checked
 	PartAdminSession Part = "admin_session" // the id of an admin session whose cookie checked and that is live
-	PartInvite       Part = "invite"        // the id of an invite that exists and is live
+	PartInvite       Part = "invite"        // the id inside an invite link whose signature checked
 	PartUserSession  Part = "user_session"  // the id of a tenant session whose cookie checked and that is live (session.Principal.SessionID)
+	PartTenant       Part = "tenant"        // the tenant id of a live session (the bulk-write day budget, the lock budget of a tenant, spec 7.1, 8.1)
+	PartProfile      Part = "profile"       // a profile of the session's own tenant: the tenant id with the profile id (the unlock scope, spec 7.2)
+	PartChallenge    Part = "challenge"     // the id of an OTP challenge whose tag checked (otp.Service.OpenChallenge)
+	PartLink         Part = "link"          // the id of the row a share link or an Apple profile download link names, read from the value whose tag checked (internal/auth/bearer, P3 7.1)
+	PartToken        Part = "token"         // the id of the API token a bearer value names, read from the value whose tag checked (internal/auth/bearer, P3 6.2, 6.3)
 )
 
 // IsNetwork says the part is made from the client address.
@@ -207,12 +215,12 @@ type Bucket struct {
 	// place (round 8, tenant-r8-4).
 	HeldProof Part
 
-	// HeldInvite: for a HeldProof class, says a live invite takes the network's place as well (round 9, tenant-r9-1).
-	// The invite is the one proof that has no seal the pipeline can open: it is a token that names a row, and
-	// only the handler can read it. So the pipeline hands over the plain refusal of a request with no marker too
+	// HeldInvite: for a HeldProof class, says an invite link whose signature checks takes the network's place as well
+	// (round 9, tenant-r9-1; D67). The pipeline cannot open the link of an otp request (the purpose and the token are
+	// in the body, and the handler reads them), so it hands over the plain refusal of a request with no marker too
 	// (it costs the schema check and the decode, in process, and no I/O), and the handler asks
-	// httpx.InviteProofHolds once the invite is shown live: the invite's own buckets (keyed on the invite id, the
-	// ProofPart keys of the class) are charged, the plain token is given back, and a token that is not live gets the
+	// httpx.InviteProofHolds once the link is opened in process: the invite's own buckets (keyed on the invite id, the
+	// ProofPart keys of the class) are charged, the plain token is given back, and a token that does not open gets the
 	// plain bucket's answer. A request that is not an invite request is answered with the refusal before anything is
 	// read. Without it a closed-mode invitee on a carrier /24 that strangers had filled could not get the code that
 	// registration needs (rule budget-keying: a network bucket never refuses a live proof).
@@ -304,6 +312,10 @@ func All() []Bucket {
 		// ---- tenant rate classes (spec 14.1) ----
 		{Layer: RateClass, Service: Tenant, Name: "public-read", Source: Network, Parts: []Part{PartNetwork, PartWide}, Limits: perMin(60),
 			NoProof: "GET /auth/config is public and asks for nothing, so there is nothing a request could prove"},
+		// The page without a login reads it from the browser, behind carrier NAT where a /24 is shared by many people, so it
+		// has a class of its own at ten times public-read's number (p4-nodes 9.3, Plan T-556). Open, like every read class.
+		{Layer: RateClass, Service: Tenant, Name: "public-free-dns", Source: Network, Parts: []Part{PartNetwork, PartWide}, Limits: perMin(600),
+			NoProof: "GET /public/free-dns is public and asks for nothing, so there is nothing a request could prove"},
 		{Layer: RateClass, Service: Tenant, Name: "auth", Source: Network, Parts: []Part{PartNetwork, PartWide}, Limits: perMin(20),
 			ProofPart: PartMarker},
 		{Layer: RateClass, Service: Tenant, Name: "otp-send", Source: Network, Parts: []Part{PartNetwork, PartWide},
@@ -315,12 +327,77 @@ func All() []Bucket {
 			HeldProof: PartMarker, HeldInvite: true,
 			Deferred: "whether the marker holds for the account of the phone asked for is known only once the handler has read " +
 				"the phone and the account, so the pipeline charges the plain bucket and hands the refusal over; a request whose " +
-				"marker holds, and a live invite (purpose invite, the only way into a closed registration), is let through on its own buckets and given its plain token back, every other is refused"},
+				"marker holds, and an invite link whose signature checks (purpose invite, the only way into a closed registration; the row is read after, and a used or revoked one still passes here), is let through on its own buckets and given its plain token back, every other is refused"},
 		{Layer: RateClass, Service: Tenant, Name: "otp-send-user", Source: Subject, Parts: []Part{PartSession},
 			Limits: []Limit{{Max: 5, Per: time.Minute}, {Max: 30, Per: time.Hour}}, FailClosed: true},
 		{Layer: RateClass, Service: Tenant, Name: "user-read", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(300)},
 		{Layer: RateClass, Service: Tenant, Name: "user-write", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(60)},
 		{Layer: RateClass, Service: Tenant, Name: "sensitive", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(10)},
+		// Import, Duplicate, Upload and both batch routes (spec 8.1): 10 a minute per session, and 200 a day per tenant, so the
+		// replays and job results a tenant keeps for 24 hours are bounded however many sessions it holds. The tenant bucket is
+		// charged by the pipeline once the session resolved, before the bulk gate and the body.
+		{Layer: RateClass, Service: Tenant, Name: "bulk-write", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(10)},
+		{Layer: RateClass, Service: Tenant, Name: "bulk-write-tenant", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 200, Per: d24}}},
+		// Claim links (D82, P3 7.5). claim-link-value is the class of the public press: a value whose tag checks is charged to its own hash,
+		// 30 a minute, by both presses, and to no network bucket (a value is minted only by its tenant, so what a stranger holds is values
+		// that fail). claim-link-endpoint is the bound on how fast a leaked link can move the claims of one Endpoint, 20 an hour, charged by
+		// a confirmed press after the lookup, on the id of the Endpoint (the key slot named tenant carries it); it is the process's own bucket
+		// (ratelimit.LocalBudget), so Valkey down changes nothing.
+		{Layer: RateClass, Service: Tenant, Name: "claim-link-value", Source: Proof, Parts: []Part{PartLink}, Limits: perMin(30)},
+		{Layer: RateClass, Service: Tenant, Name: "claim-link-endpoint", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 20, Per: time.Hour}}},
+		// claim-link-tenant bounds the rows a tenant can write by confirmed presses whatever Endpoint it presses: a move writes a row and
+		// releases one, so a loop over its own 50 Endpoints would otherwise write 1000 rows an hour (each also marks endpoint_set and wakes the
+		// compiler). Charged beside claim-link-endpoint, by the tenant id, in the process's own bucket.
+		{Layer: RateClass, Service: Tenant, Name: "claim-link-tenant", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 60, Per: time.Hour}}},
+		// POST /feedback (P3 9.1, T-125): 20 a day per tenant from any of its sessions, so a tenant cannot fill feedback_items however many
+		// sessions it holds. Charged by the pipeline after user-write (x-ctrlz-rate-also), on the tenant of the live session.
+		{Layer: RateClass, Service: Tenant, Name: "feedback", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 20, Per: d24}}},
+		// The analytics routes (p5-analytics 8.1, D31). analytics-read is the route's own class for Statistics and the Activity Log
+		// (120 a minute for each session or token: a page sends up to about 20 widgets), realtime-open the class of the stream route
+		// (20 a minute for each session, so a client that reconnects in a loop is slowed before it meets the place limit). All three are
+		// open when Valkey is down: they only bound reads, and the admission point (internal/admission) bounds what a tenant can hold.
+		// analytics-export is the day budget of a tenant for the CSV export, 10 an hour from any of its sessions, charged by the
+		// pipeline after the operation's own class (x-ctrlz-rate-also).
+		{Layer: RateClass, Service: Tenant, Name: "analytics-read", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(120)},
+		{Layer: RateClass, Service: Tenant, Name: "realtime-open", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(20)},
+		{Layer: RateClass, Service: Tenant, Name: "analytics-export", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 10, Per: time.Hour}}},
+		// Clear Analytics (P5 8.1): 30 a day per tenant, charged beside sensitive by both clear routes. A clear opens or raises one purge row
+		// and moves a floor, so the cap bounds the churn a stolen session can cause; Valkey down Open, like every read class of P5.
+		{Layer: RateClass, Service: Tenant, Name: "analytics-clear", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 30, Per: d24}}},
+		// POST /profiles/{id}/filters/{filter_id}/preview (P5 8.1, 9.1): 20 a day per tenant from any of its sessions. A preview reads the raw log,
+		// runs the compiler and judges up to 50,000 names on the worker, one at a time for the whole install, so the bound is the tenant's and
+		// not the session's. Charged by the pipeline after user-write (x-ctrlz-rate-also). Open when Valkey is down, as the other P5 classes
+		// (8.1): the unique index of the job table still keeps one running job for each tenant.
+		{Layer: RateClass, Service: Tenant, Name: "filter-preview", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 20, Per: d24}}},
+		// POST /domain-tests (P5 8.1, 10.2): 30 a minute per tenant from any of its sessions, charged by the pipeline after user-write
+		// (x-ctrlz-rate-also). Open when Valkey is down, like feedback: the table bounds itself (two running tests, the sweep after ten minutes).
+		{Layer: RateClass, Service: Tenant, Name: "domain-test", Source: Subject, Parts: []Part{PartTenant}, Limits: perMin(30)},
+		// Share and download links (P3 7.1, 7.2, 9.1). The three public routes carry a bearer value whose tag the pipeline checks
+		// with no I/O; a value that checks is charged to the row it names, 30 a minute, and no network bucket is charged
+		// (a value is minted only by its tenant, so what a stranger holds is dead values, which cost at most this a minute per
+		// row and are bounded in number by link-create). The create routes of a link are `link-write` (60 a minute per session,
+		// as user-write) and the tenant's day budget `link-create`, 200 a day, which bounds the rows whose values can pass the
+		// check; Valkey down refuses (503 service_unavailable) because a bound that fails open is no bound.
+		{Layer: RateClass, Service: Tenant, Name: "public-link", Source: Proof, Parts: []Part{PartLink}, Limits: perMin(30)},
+		{Layer: RateClass, Service: Tenant, Name: "link-write", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(60)},
+		{Layer: RateClass, Service: Tenant, Name: "link-create", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 200, Per: d24}}, FailClosed: true},
+		// The block page (P4b 13.2). `page-write` is built as `link-write` with `link-create`: PUT /profiles/{id}/block-page is a session
+		// class of 60 a minute, and `page-create` is the tenant's day budget of 200 writes, closed for the same reason link-create is. A page
+		// write reaches the hub as a new profile blob and a new page blob on every node of the pair, so the day budget bounds that
+		// fan-out whatever the number of the tenant's sessions (D31).
+		{Layer: RateClass, Service: Tenant, Name: "page-write", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(60)},
+		{Layer: RateClass, Service: Tenant, Name: "page-create", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 200, Per: d24}}, FailClosed: true},
+		// API tokens (P3 6.2, 6.3, 9.1). A bearer value whose tag and expiry check names its row, and that id is the key of the three
+		// classes the pipeline charges before any lookup: the class of the operation (token-read or token-write), then token-miss, which
+		// is given back for a token that proves live, so a holder of dead values spends only what each value's own row allows and never
+		// a budget that another token shares. token-tenant is the one bound a tenant's tokens share (600 a minute), charged once the lookup
+		// found the tenant. token-create (20 a day per tenant) bounds how many ids can ever pass the check, and is closed for the same
+		// reason link-create is: a bound that fails open is no bound.
+		{Layer: RateClass, Service: Tenant, Name: "token-miss", Source: Proof, Parts: []Part{PartToken}, Limits: perMin(30)},
+		{Layer: RateClass, Service: Tenant, Name: "token-read", Source: Proof, Parts: []Part{PartToken}, Limits: perMin(300)},
+		{Layer: RateClass, Service: Tenant, Name: "token-write", Source: Proof, Parts: []Part{PartToken}, Limits: perMin(60)},
+		{Layer: RateClass, Service: Tenant, Name: "token-tenant", Source: Subject, Parts: []Part{PartTenant}, Limits: perMin(600)},
+		{Layer: RateClass, Service: Tenant, Name: "token-create", Source: Subject, Parts: []Part{PartTenant}, Limits: []Limit{{Max: 20, Per: d24}}, FailClosed: true},
 		{Layer: RateClass, Service: Tenant, Name: "session-lookup", Source: Proof, Parts: []Part{PartCookie}, Limits: perMin(120)},
 		// What dead cookies can cost in lookups once the dead set has forgotten some: one budget per session, taken
 		// before the lookup and given back unless the session is gone for good (round 7, primitives-r7-6; keyed on the
@@ -420,21 +497,30 @@ func All() []Bucket {
 			Max: 5, Window: m15, ResetOnSuccess: true,
 			NoCeiling: noCeilingPasskey},
 		{Layer: Throttle, Service: Tenant, Name: "otp_verify_net", Source: Network, Parts: []Part{PartNetwork},
-			Max: 30, Window: m15,
-			NoProof: "only the public OTP routes charge it, and the code being checked is the only proof they have; a " +
-				"signed-in route is bounded by reauth_session and never charges it, and a register with an invite " +
-				"counts on the invite instead"},
-		{Layer: Throttle, Service: Tenant, Name: "invite_net", Source: Network, Parts: []Part{PartNetwork},
-			Max: 10, Window: m15, ProofBucket: "invite_use"},
-		// The IPv6 /48 of invite_net (round 11, tenant-r11-4): a /48 holds 65,536 /64s, each of which would otherwise
-		// be a network of its own, with its own ten tries and its own row in auth_throttle. Charged before invite_net,
-		// and a refusal by it ends the charge, so a rotator spends its /48 and writes no row per /64 after that. Four
-		// times the /64's limit, as every Wide bucket is. Stored under invite_net like login_marker is stored under
-		// login_phone: the key is an HMAC over the scope's own name, and the database needs no new name.
-		{Layer: Throttle, Service: Tenant, Name: "invite_net48", Store: "invite_net", Source: Network, Parts: []Part{PartWide},
-			Max: 40, Window: m15, ProofBucket: "invite_use"},
+			Max: 30, Window: m15, ProofBucket: "otp_verify_challenge"},
+		// What a code check counts on once the challenge id it carries has shown its tag (D64 nat-proof-tag, round 19): the
+		// challenge, not the network, so strangers on a carrier /24 cannot refuse an honest user who holds a challenge. It is
+		// keyed on the challenge and not on the phone it names: anybody can ask a challenge for any phone, so a phone's own
+		// bucket would let a stranger who knows a number refuse its owner. Stored under otp_verify_net like login_marker is
+		// stored under login_phone: the key is an HMAC over the scope's own name.
+		{Layer: Throttle, Service: Tenant, Name: "otp_verify_challenge", Store: "otp_verify_net", Source: Proof, Parts: []Part{PartChallenge},
+			Max: 30, Window: m15},
+		// Every use of an invite link whose signature checks (D67), keyed on the id inside it. A link that does not check
+		// is refused in process with no row, so there is no scope for a bad token: the network class of the route bounds
+		// what a stranger can ask. The database scope stays "invite_net", the name its CHECK knows.
 		{Layer: Throttle, Service: Tenant, Name: "invite_use", Store: "invite_net", Source: Proof, Parts: []Part{PartInvite},
 			Max: 30, Window: m15},
+
+		// The password of a locked profile (spec 7.2): five failures in 15 minutes per profile, keyed on the tenant of the
+		// session and the profile, so another tenant's attempts land in its own bucket. A success clears it.
+		{Layer: Throttle, Service: Tenant, Name: "profile_unlock", Source: Subject, Parts: []Part{PartProfile},
+			Max: 5, Window: m15, ResetOnSuccess: true, SessionReach: true,
+			NoCeiling: "the lock password is a convenience of the account's own user, bounded as a whole by profile_lock_tenant (20 attempts an hour for the tenant, never cleared by a success), so a walk over one profile is bounded by that"},
+		// Every lock and unlock attempt of a tenant (spec 7.1), charged before any hash or verify, that no success clears:
+		// lock and unlock cycles from many sessions of one tenant stop here, and another tenant's login keeps its gate slot.
+		{Layer: Throttle, Service: Tenant, Name: "profile_lock_tenant", Source: Subject, Parts: []Part{PartTenant},
+			Max: 20, Window: time.Hour, SessionReach: true,
+			NoCeiling: "it is itself the long budget: 20 attempts an hour for the whole tenant, and no success clears it"},
 
 		// ---- admin throttle scopes (spec 10.2) ----
 		{Layer: Throttle, Service: Admin, Name: "admin_login", Source: Subject, Narrow: true, Parts: []Part{PartUsername, PartNetwork},
@@ -465,24 +551,43 @@ func All() []Bucket {
 	}
 }
 
-// Find returns the bucket of a layer, service and name.
-func Find(l Layer, s Service, name string) (Bucket, bool) {
+// bucketKey is how the index finds a bucket.
+type bucketKey struct {
+	l    Layer
+	s    Service
+	name string
+}
+
+// registryIndex is All() built once. All is a literal that allocates about sixty buckets with their parts, limits and reasons
+// on every call, and Find and BucketName.Valid sit on the path of every refused request, which is the path a flood takes
+// (tenant-r19-4). The index is read-only: nothing writes to it after it is built, and its buckets share their slices with the
+// one copy, so a caller must not change what Find returns (no caller does; All still hands out a copy of its own).
+var registryIndex = sync.OnceValue(func() (idx struct {
+	by    map[bucketKey]Bucket
+	all   []Bucket // every bucket in order, for BucketName.Valid (a scan of the names and no allocation)
+	scope map[string]Bucket
+}) {
+	idx.by, idx.scope = map[bucketKey]Bucket{}, map[string]Bucket{}
 	for _, b := range All() {
-		if b.Layer == l && b.Service == s && b.Name == name {
-			return b, true
+		if _, seen := idx.scope[b.Name]; !seen && b.Layer == Throttle {
+			idx.scope[b.Name] = b // the first, as the loop it replaces found it
 		}
+		idx.by[bucketKey{b.Layer, b.Service, b.Name}] = b
+		idx.all = append(idx.all, b)
 	}
-	return Bucket{}, false
+	return idx
+})
+
+// Find returns the bucket of a layer, service and name. The slices of the result belong to the registry: read them, do not change them.
+func Find(l Layer, s Service, name string) (Bucket, bool) {
+	b, ok := registryIndex().by[bucketKey{l, s, name}]
+	return b, ok
 }
 
 // FindScope returns the throttle scope of that name in either service.
 func FindScope(name string) (Bucket, bool) {
-	for _, b := range All() {
-		if b.Layer == Throttle && b.Name == name {
-			return b, true
-		}
-	}
-	return Bucket{}, false
+	b, ok := registryIndex().scope[name]
+	return b, ok
 }
 
 // Group returns the throttle scopes of a ceiling group.
@@ -549,53 +654,6 @@ func Gates() []GateBucket {
 			NoSubject: "admin accounts are made at the console by the owner and the gate has one slot, so a bound per account would be a bound on the owner"},
 		{Service: Tenant, Name: "argon2", Proofs: []Part{PartMarker, PartSession}, PerSubject: true},
 	}
-}
-
-// NetPool is a bucket that bounds work in flight, per source network and for the process, and is not a counter in a
-// store: a few slots that a request takes for the length of one read and gives back (round 11, tenant-r11-4; the
-// pool twin of GateBucket). It is registered here for the reason every network bucket is: one declaration, one key
-// source, and a test that drives it the way a stranger would (internal/budget
-// TestAbuseANetworkPoolIsBoundedPerNetworkPer48AndForTheProcess, generated for every row). Round 10 built one by hand
-// in internal/api that bounded a /24 or a /64 and nothing wider, so one IPv6 /48 (65,536 /64s) held every slot of
-// the process.
-//
-// A request takes, in this order and without ever waiting, one place of its network (the /24 of an IPv4 address, the
-// /64 of an IPv6 one), one place of its /48 (IPv6 only) and one slot of the process; a refusal at any step gives back
-// everything the earlier steps took, tokens included, so a refused request costs the network nothing but the
-// refusal. internal/netpool is the only implementation, and internal/lint
-// TestNoCodeKeysAnythingOnTheNetworkOutsideTheRegistry holds every other file to it.
-type NetPool struct {
-	Service Service
-	Name    string
-	// Slots is the number of reads the whole process holds at once, a little more than the networks it expects.
-	Slots int
-	// Concurrency is how many reads one network, and one /48, holds at a time.
-	Concurrency int
-	// Burst and Refill are a network's token bucket: Burst reads at once, Refill more a second. A /48 has WideFactor
-	// times both, and the same Concurrency, so the whole allocation of one subscriber is one source, as everywhere.
-	Burst      int
-	Refill     float64
-	WideFactor int
-	// Why says what the pool protects, for the reader of the registry.
-	Why string
-}
-
-// NetPools returns every network pool. A function, as All is.
-func NetPools() []NetPool {
-	return []NetPool{
-		{Service: Tenant, Name: "invite-read", Slots: 8, Concurrency: 1, Burst: 30, Refill: 2, WideFactor: 4,
-			Why: "the read of an invite for a code request that the otp-send bucket of the network refused (spec 5.3): one indexed read and one throttle write per well-shaped token, which only the handler can tell from a live one"},
-	}
-}
-
-// FindNetPool returns the pool of that service and name.
-func FindNetPool(s Service, name string) (NetPool, bool) {
-	for _, p := range NetPools() {
-		if p.Service == s && p.Name == name {
-			return p, true
-		}
-	}
-	return NetPool{}, false
 }
 
 // groupTOTP is the CeilingGroup of the tenant's second-factor scopes: one run of guesses at one account's code.

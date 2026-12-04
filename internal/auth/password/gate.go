@@ -192,6 +192,17 @@ func subjectFrom(ctx context.Context) string { s, _ := ctx.Value(subjectKey{}).(
 // mark to order its queues); it exists so a test can state which requests are in the lane.
 func IsProved(ctx context.Context) bool { return provedFrom(ctx) }
 
+// Waiting is how many requests wait for a slot in the proved lane and in the plain queue. It reads
+// the two queues under the lock and changes nothing. A test uses it to know that a request has taken
+// its place in the line, so it can hold the slots by construction and then order the arrivals, where
+// the earlier form relied on a slow hash and a sleep to build the same pressure (round 16,
+// tenant-r16-1: that form passed with the lane removed on a fast runner).
+func (g *Gate) Waiting() (proved, plain int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.proved), len(g.plain)
+}
+
 // waiter is a request that waits for a slot. granted is set under Gate.mu by whoever hands it
 // the slot, so a waiter that gave up at the same moment finds out whether it owns one.
 type waiter struct {

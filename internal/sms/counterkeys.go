@@ -20,8 +20,10 @@ type CounterKey struct {
 //
 // ip is the address of the request (already unmapped from ::ffff:). trusted says the
 // request came from a known device: it counts on its own phone key and leaves the shared
-// ones alone. A decoy is listed too (without the global key) because the test compares
-// it with what the function wrote.
+// ones alone. A decoy is listed too, without the global key: the function probes and
+// locks one shard of the global count (one of sixteen, chosen at random, since 0055 db-r18-2) for a decoy
+// as well and may create it at count zero (0052, tenant-r16-11), but it counts nothing there, so the list
+// names the rows that moved a count and the catalog test leaves a zero global shard out when it compares.
 func OTPCounterKeys(phone string, ip netip.Addr, trusted, decoy bool) []CounterKey {
 	ip = ip.Unmap()
 	var keys []CounterKey

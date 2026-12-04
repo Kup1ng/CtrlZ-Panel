@@ -108,7 +108,7 @@ func TestRegistryRowsFollowTheKeySourceRule(t *testing.T) {
 		for _, p := range b.Parts {
 			switch p {
 			case budget.PartNetwork, budget.PartWide, budget.PartPhone, budget.PartUsername, budget.PartUser,
-				budget.PartAdmin, budget.PartSession, budget.PartCookie, budget.PartTokenSession, budget.PartMarker, budget.PartInvite, budget.PartAdminSession, budget.PartUserSession:
+				budget.PartAdmin, budget.PartSession, budget.PartCookie, budget.PartTokenSession, budget.PartMarker, budget.PartInvite, budget.PartAdminSession, budget.PartUserSession, budget.PartTenant, budget.PartProfile, budget.PartChallenge, budget.PartLink, budget.PartToken:
 			default:
 				t.Errorf("%s has a key part %q that is not in the closed set", id, p)
 			}
@@ -190,6 +190,11 @@ func TestEveryOperationIsChargedToASuitableClass(t *testing.T) {
 			switch {
 			case b.Source == budget.Network && op.Auth.NeedsSession():
 				t.Errorf("%s %s carries a session and is charged to the network class %s", tc.svc, op.ID, op.Rate)
+			case b.Source == budget.Proof && len(b.Parts) == 1 && b.Parts[0] == budget.PartLink && op.Auth.NeedsSession():
+				t.Errorf("%s %s carries a session and is charged to the link class %s", tc.svc, op.ID, op.Rate)
+			case b.Source == budget.Proof && len(b.Parts) == 1 && b.Parts[0] == budget.PartLink && !op.Auth.NeedsSession():
+				// The one proof class a route with no session may use: the bearer value of a share or download link, whose tag
+				// the pipeline checks with no I/O and whose row id is the key (P3 7.1). Narrow on purpose: only that part.
 			case b.Source != budget.Network && !op.Auth.NeedsSession():
 				t.Errorf("%s %s carries no session and is charged to the %s class %s", tc.svc, op.ID, b.Source, op.Rate)
 			}
@@ -574,4 +579,19 @@ func TestNoBudgetOfACookieIsKeyedOnTheAccount(t *testing.T) {
 	if seen == 0 {
 		t.Fatal("no row is keyed on a cookie: the test proves nothing")
 	}
+}
+
+// TestPasskeyLoginFinishIsNotBoundByARow is tenant-r18-10. The ceremony ticket of the passkey login is sealed
+// and stateless (ticket.OpenCeremony: one HMAC, no row, no attempt counted), so the registry may not claim a
+// counter on a row for it: that was the false reason this test pins. The bound is the signature itself.
+func TestPasskeyLoginFinishIsNotBoundByARow(t *testing.T) {
+	for _, v := range budget.Verifies() {
+		if v.Service == budget.Tenant && v.Op == "passkeyLoginFinish" {
+			if v.Bound != budget.BoundEntropy {
+				t.Fatalf("passkeyLoginFinish is classified %v; a sealed ceremony ticket has no row to count on", v.Bound)
+			}
+			return
+		}
+	}
+	t.Fatal("passkeyLoginFinish is not classified")
 }

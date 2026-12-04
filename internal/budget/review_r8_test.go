@@ -22,7 +22,9 @@ func TestEveryScopeAProofHolderChargesHasALongCeilingOrAReason(t *testing.T) {
 		}
 		for _, p := range b.Parts {
 			switch p {
-			case budget.PartUser, budget.PartAdmin, budget.PartUserSession, budget.PartAdminSession:
+			case budget.PartUser, budget.PartAdmin, budget.PartUserSession, budget.PartAdminSession,
+				// The tenant and the profile of a live session: charged only by a holder of a session (P2 spec 7).
+				budget.PartTenant, budget.PartProfile:
 				continue
 			default:
 				return false

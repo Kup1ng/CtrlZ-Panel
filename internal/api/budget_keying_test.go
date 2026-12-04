@@ -57,7 +57,7 @@ func TestSignedInOTPRoutesAreNotChargedToTheNetwork(t *testing.T) {
 	for i := 0; i < 35; i++ {
 		s := f.client()
 		s.ip = shared
-		s.post("/auth/login/otp", map[string]any{"phone": A.Phone, "challenge_id": uuid.NewString(), "code": "000000"})
+		s.post("/auth/login/otp", map[string]any{"phone": A.Phone, "challenge_id": junkValue(t), "code": "000000"})
 		if i%10 == 9 {
 			f.ck.add(time.Minute)
 		}

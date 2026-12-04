@@ -1,9 +1,12 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // The SMS side of the admin service (spec 15.2): gateways, routing, templates,
@@ -19,6 +22,7 @@ type SMSGatewayRow struct {
 	Provider         string // sms_ir, melipayamak or noop
 	Role             string // primary, fallback or disabled
 	Configured       bool
+	Pending          bool // new credentials wait for `ctrlz-admin sms confirm` and carry nothing yet
 	Hint             string
 	CostPerMessage   *string // numeric as text, nil until the owner gives prices
 	LastOKAt         *time.Time
@@ -27,7 +31,7 @@ type SMSGatewayRow struct {
 	BreakerOpenUntil *time.Time
 }
 
-const qSMSGateways = `SELECT id, provider, role, credentials_ct IS NOT NULL, COALESCE(hint, ''), cost_per_message::text,
+const qSMSGateways = `SELECT id, provider, role, credentials_ct IS NOT NULL, credentials_pending_ct IS NOT NULL, COALESCE(hint, ''), cost_per_message::text,
   last_ok_at, last_error_at, COALESCE(last_error_code, ''), breaker_open_until
 FROM ctrlz.sms_gateways ORDER BY provider`
 
@@ -41,7 +45,7 @@ func (g GlobalTx) SMSGateways() ([]SMSGatewayRow, error) {
 	var out []SMSGatewayRow
 	for rows.Next() {
 		var r SMSGatewayRow
-		if err := rows.Scan(&r.ID, &r.Provider, &r.Role, &r.Configured, &r.Hint, &r.CostPerMessage, &r.LastOKAt,
+		if err := rows.Scan(&r.ID, &r.Provider, &r.Role, &r.Configured, &r.Pending, &r.Hint, &r.CostPerMessage, &r.LastOKAt,
 			&r.LastErrorAt, &r.LastErrorCode, &r.BreakerOpenUntil); err != nil {
 			return nil, sanitize(err)
 		}
@@ -64,20 +68,146 @@ func (g GlobalTx) SMSGatewayEnsure(candidate uuid.UUID, provider string) (uuid.U
 	return id, sanitize(err)
 }
 
-const qSMSGatewaySetCredentials = `UPDATE ctrlz.sms_gateways SET credentials_ct = $2, hint = $3, consecutive_failures = 0, breaker_open_until = NULL,
-  held_ct_sum = NULL, held_code = NULL, unusable_ct_sum = NULL
-WHERE id = $1`
+// qSMSGatewayStageCredentials saves credentials as PENDING: nothing that sends, routes or judges a
+// gateway reads credentials_pending_ct, so a PUT changes what the owner will be asked to confirm and
+// nothing a tenant's code travels through (admin-r18-1, D64 sms-gateway-takeover). The active
+// credentials, their breaker state and the worker's judgement of them are left as they are.
+//
+// It writes only while nothing is pending (db-r19-2). The console confirms by a hint the stager
+// chooses (the last four characters of a username, or nothing for a short key), so a later PUT that
+// replaced the owner's pending pair under the same hint would be promoted by the confirmation the
+// owner typed for their own. A gateway with a pending pair therefore refuses a second one until the
+// console confirms or discards it. The guard is a second constant piece so that the first piece ends
+// where it did for the mutants that edit it.
+const qSMSGatewayStageCredentials = `UPDATE ctrlz.sms_gateways SET credentials_pending_ct = $2, pending_hint = $3 WHERE id = $1` +
+	` AND credentials_pending_ct IS NULL`
 
-// SMSGatewaySetCredentials stores sealed credentials and the plain hint (the
-// last four characters of the sms.ir key or of the Melipayamak username, never
-// derived from a password). New credentials close the breaker: the old failures
-// were about the old ones.
-func (g GlobalTx) SMSGatewaySetCredentials(id uuid.UUID, credentialsCT []byte, hint string) (bool, error) {
-	tag, err := g.tx.Exec(g.ctx, qSMSGatewaySetCredentials, id, credentialsCT, emptyNull(hint))
+// SMSGatewayStageCredentials stores sealed credentials and the plain hint (the last four characters
+// of the sms.ir key or of the Melipayamak username, never derived from a password) as the pending
+// pair of the gateway. It returns false, and changes nothing, when the gateway already has a pending
+// pair: only the console ends one (SMSGatewayConfirmCredentials, SMSGatewayDiscardPending; a lint
+// that reads the callers: TestOnlyTheConsoleActivatesGatewayCredentials). The caller turns false
+// into a refusal that names the cause.
+func (g GlobalTx) SMSGatewayStageCredentials(id uuid.UUID, credentialsCT []byte, hint string) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qSMSGatewayStageCredentials, id, credentialsCT, emptyNull(hint))
 	if err != nil {
 		return false, sanitize(err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// qSMSGatewayDiscardPending drops the pending pair without activating it. It is the console's way to
+// free a gateway for a new PUT, which refuses while a pair waits. Like the activation it is the
+// console's alone: a route that could discard and stage again would put the silent overwrite back
+// with two lines. A non-NULL $2 names the ciphertext the caller judged, so a pair that changed
+// after the judgement is left alone: at READ COMMITTED the update waits for a row lock and then
+// evaluates this predicate against the newest version of the row (admin-r22-1).
+const qSMSGatewayDiscardPending = `UPDATE ctrlz.sms_gateways SET credentials_pending_ct = NULL, pending_hint = NULL
+WHERE id = $1 AND credentials_pending_ct IS NOT NULL AND ($2::bytea IS NULL OR credentials_pending_ct = $2::bytea)
+RETURNING id`
+
+// SMSGatewayDiscardPending removes the pending credentials of a provider and leaves the active ones.
+// It returns the gateway's id, and false when nothing was pending. A non-nil judgedCT is the ciphertext
+// the caller judged, and the pair is removed only while it is still that one: the discard of a pair
+// that was replaced since returns false and changes nothing. The caller that judges runs at READ
+// COMMITTED: it writes an audit row in the same transaction, and a snapshot transaction reads a stale
+// head of the audit chain and forks it (admin-r22-1), so the guard is the ciphertext and not the
+// isolation level. nil discards whatever waits (`sms discard`).
+func (g GlobalTx) SMSGatewayDiscardPending(provider string, judgedCT []byte) (uuid.UUID, bool, error) {
+	gw, _, found, err := g.SMSGatewayByProvider(provider)
+	if err != nil || !found {
+		return uuid.Nil, false, err
+	}
+	var id uuid.UUID
+	if err := g.tx.QueryRow(g.ctx, qSMSGatewayDiscardPending, gw, judgedCT).Scan(&id); err != nil {
+		if err == pgx.ErrNoRows {
+			return uuid.Nil, false, nil
+		}
+		return uuid.Nil, false, sanitize(err)
+	}
+	return id, true, nil
+}
+
+// SMSCredentialsFingerprint names a sealed pair by the first 8 bytes of the SHA-256 of its ciphertext,
+// in hex. A PUT that staged a pair returns it to the session that sent the PUT and to no one else, and
+// the console's confirmation needs it (admin-r20-3): the hint is chosen by whoever stages and can be
+// read from the active hint of the page, so it cannot tell the owner's pair from a thief's. An owner
+// whose own PUT was refused holds no fingerprint and can only discard. It reveals nothing of the
+// credentials: the ciphertext carries a random nonce, and the digest is not reversible. The statement
+// that confirms computes the same value in SQL (qSMSGatewayConfirm).
+func SMSCredentialsFingerprint(ct []byte) string {
+	sum := sha256.Sum256(ct)
+	return hex.EncodeToString(sum[:8])
+}
+
+// qSMSGatewayConfirm copies the pending pair over the active one, only while the hint and the
+// fingerprint the operator typed are the pending pair's. The hint guards against confirming the wrong
+// gateway's pair by a typo; it is not what stops a thief's later PUT, which cannot replace a pending
+// pair at all (qSMSGatewayStageCredentials, db-r19-2), and it is chosen by whoever stages, so it does
+// not stop a thief who stages first either: the fingerprint does, because only the session whose PUT
+// staged the pair was told it (admin-r20-3). New credentials close the
+// breaker: the old failures were about the old ones. The worker's judgement that no sender can be
+// built (unusable_ct_sum) is NOT written here (sms-r17-9): it names the digest of the ciphertext it was
+// made for, so new credentials end it with no write, and a second writer of the column would break the
+// yield of a worker that reads "cleared" as "a worker whose key ring opens these credentials took it
+// back" (internal/lint TestOnlyTheListedStatementsWriteTheGatewayJudgement).
+const qSMSGatewayConfirm = `UPDATE ctrlz.sms_gateways SET credentials_ct = credentials_pending_ct, hint = pending_hint,
+  credentials_pending_ct = NULL, pending_hint = NULL, consecutive_failures = 0, breaker_open_until = NULL,
+  held_ct_sum = NULL, held_code = NULL
+WHERE id = $1 AND credentials_pending_ct IS NOT NULL AND pending_hint IS NOT DISTINCT FROM $2
+  AND encode(substr(sha256(credentials_pending_ct), 1, 8), 'hex') = $3
+RETURNING id`
+
+// SMSGatewayConfirmCredentials makes the pending credentials of a provider the active ones. It
+// returns the gateway's id, and false when the provider has nothing pending or the hint or the
+// fingerprint is not the pending pair's. It is the console's act (D12): no route of the admin API
+// calls it.
+func (g GlobalTx) SMSGatewayConfirmCredentials(provider, hint, fingerprint string) (uuid.UUID, bool, error) {
+	// The row is named by id: a statement that names it by provider could touch several rows as far as the
+	// lock-order lint can tell (the provider is unique, but the unique index is not what it reads).
+	gw, _, found, err := g.SMSGatewayByProvider(provider)
+	if err != nil || !found {
+		return uuid.Nil, false, err
+	}
+	var id uuid.UUID
+	if err := g.tx.QueryRow(g.ctx, qSMSGatewayConfirm, gw, emptyNull(hint), fingerprint).Scan(&id); err != nil {
+		if err == pgx.ErrNoRows {
+			return uuid.Nil, false, nil
+		}
+		return uuid.Nil, false, sanitize(err)
+	}
+	return id, true, nil
+}
+
+// SMSPendingGateway is a gateway that waits for the owner's confirmation, as `ctrlz-admin sms
+// pending` shows it: the provider and the hint, never the credentials. ID names the gateway in the
+// audit row that staged the pair.
+type SMSPendingGateway struct {
+	ID        uuid.UUID
+	Provider  string
+	Hint      string
+	HasActive bool
+}
+
+const qSMSPendingGateways = `SELECT id, provider, COALESCE(pending_hint, ''), credentials_ct IS NOT NULL
+FROM ctrlz.sms_gateways WHERE credentials_pending_ct IS NOT NULL ORDER BY provider`
+
+// SMSPendingGateways lists what waits for a confirmation.
+func (g GlobalTx) SMSPendingGateways() ([]SMSPendingGateway, error) {
+	rows, err := g.tx.Query(g.ctx, qSMSPendingGateways)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []SMSPendingGateway
+	for rows.Next() {
+		var r SMSPendingGateway
+		if err := rows.Scan(&r.ID, &r.Provider, &r.Hint, &r.HasActive); err != nil {
+			return nil, sanitize(err)
+		}
+		out = append(out, r)
+	}
+	return out, sanitize(rows.Err())
 }
 
 const qSMSGatewaySetCost = `UPDATE ctrlz.sms_gateways SET cost_per_message = $2::numeric WHERE id = $1`
@@ -93,14 +223,14 @@ func (g GlobalTx) SMSGatewaySetCost(id uuid.UUID, cost *string) (bool, error) {
 }
 
 const qSMSRoutingClear = `UPDATE ctrlz.sms_gateways SET role = 'disabled'
-WHERE provider = ANY ($1::text[]) OR role = ANY ($2::text[])`
+WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.sms_gateways WHERE provider = ANY ($1::text[]) OR role = ANY ($2::text[])` + orderedUpdate + `))`
 
 // The noop gateway has no credentials to hold (senders.CheckCredentials refuses
 // them), so its row existing is what "configured" means for it, as in the
 // gateway list. The route refuses noop outside dev and test (15.2), so this
 // clause cannot route a production OTP into a file.
 const qSMSRoutingAssign = `UPDATE ctrlz.sms_gateways SET role = $2
-WHERE provider = $1 AND (credentials_ct IS NOT NULL OR provider = 'noop')`
+WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.sms_gateways WHERE provider = $1 AND (credentials_ct IS NOT NULL OR provider = 'noop')` + orderedUpdate + `))`
 
 // SMSRoutingSet assigns primary and fallback in one transaction. sms_gateways_role_uq
 // is a partial unique index and cannot be deferred, so a single swapping UPDATE
@@ -313,7 +443,7 @@ func (g GlobalTx) SMSPriceMissingUnderCap() (bool, error) {
 // NewOutbox is the input of SMSOutboxInsert.
 type NewOutbox struct {
 	ID          uuid.UUID // generated by the caller: it is in the AAD of ParamsCT
-	Kind        string    // invite or test
+	Kind        string    // notice or test
 	GatewayID   uuid.UUID // the nil uuid lets the router choose
 	Phone       string
 	TemplateKey string

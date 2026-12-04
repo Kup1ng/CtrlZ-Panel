@@ -30,16 +30,20 @@ func TestAReauthWindowEarnedBeforeTheAuthenticatorDoesNotSurviveEnrolling(t *tes
 	seed := secret.NewBytes(raw)
 	c.post("/account/totp/confirm", map[string]any{"code": codeAt(seed, time.Now()), "saved": true}).want(200, "")
 
-	// The new cookie is the one an attacker would hold. Neither route may take it without a code.
-	c.post("/account/totp/disable", nil).want(403, "reauth_required")
-	c.post("/account/password", map[string]any{"new_password": "an-entirely-different-passphrase-7"}).want(403, "reauth_required")
+	// The new cookie is the one an attacker would hold. The window the old one had is gone, and neither route takes it without a
+	// proof made with the code (D88, p1-auth 3.5a).
+	c.probeWindow(A.Phone).want(403, "reauth_required")
+	c.noStepUp = true
+	c.post("/account/totp/disable", nil).want(403, "step_up_required")
+	c.post("/account/password", map[string]any{"new_password": "an-entirely-different-passphrase-7"}).want(403, "step_up_required")
 	if f.count(`SELECT count(*) FROM ctrlz.users WHERE id = $1 AND totp_enabled_at IS NOT NULL`, A.User) != 1 {
 		t.Fatal("TOTP was switched off with no code")
 	}
 
-	// A reauth that carries the code opens the window again and the routes serve.
-	c.reauthTOTP(pwA, seed)
-	c.post("/account/totp/disable", nil).want(200, "")
+	// A proof made with the code serves the route once.
+	f.freeStep(A.Tenant)
+	tok := c.mustStepUp("POST", "/account/totp/disable", map[string]any{"password": pwA, "totp_code": codeAt(seed, time.Now())})
+	c.withToken("POST", "/account/totp/disable", tok, nil).want(200, "")
 }
 
 // TestNoStrangerWhoHoldsOneProofCanKeepTheOwnersRecoveryCodeRefused is tenant-r10-2, the recovery half of

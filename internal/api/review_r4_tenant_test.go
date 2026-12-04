@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/password"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/pwstrength"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
@@ -106,47 +105,38 @@ func TestPasskeyFinishesRaceForTheLastSlot(t *testing.T) {
 // TestRegisterNeverScoresOnTheSignedInGate is tenant-r4-2 and -6. Whoever calls
 // POST /auth/register has a right code at best and no account, so its scoring
 // runs on the gate of the other route whose caller has proved nothing, and never
-// on the one that signed-in password change and the admin routes share. The
-// signed-in gate here has one slot and no patience and is kept busy by scorings
-// of its own; a registration with a right code still succeeds.
+// on the one that signed-in password change and the admin routes share.
+//
+// Round 16 (tenant-r16-4): the signed-in gate used to be kept busy by three goroutines scoring a long
+// password and a 30 ms sleep, which on a fast host ended before register ran, so a register that scored on
+// the wrong gate passed. The test now takes the signed-in gate's only slot itself (no patience, so a
+// register on that gate answers 503 at once) and requires the registration to succeed on the other gate:
+// it needs no timing, and it fails when register scores on s.strength (mutant
+// proof-before-work-register-scores-on-the-signed-in-gate). The reset twin does the same below.
 func TestRegisterNeverScoresOnTheSignedInGate(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	f.setMode("open")
 	signedIn := pwstrength.NewWithLimit(1, time.Nanosecond)
-	f.deps.Strength = signedIn
+	anon := pwstrength.NewWithLimit(1, 5*time.Second)
+	f.deps.Strength, f.deps.StrengthUnauthenticated = signedIn, anon
 	f.setLimiter(f.deps.Limiter)
 
-	// A long, non-repeating l33t password keeps a scoring slot busy for a while.
-	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%^&*"
-	busy := make([]rune, 100)
-	for i, x := 0, 7; i < len(busy); i++ {
-		x = (x*31 + 17) % len(alphabet)
-		busy[i] = rune(alphabet[(x+i*5)%len(alphabet)])
-	}
 	c := f.client()
 	var iss issued
 	c.requestOTP("09125550992", "signup", nil).want(202, "").json(&iss)
 	code := f.codes.Last()
 
-	busyPW, _ := password.Typed(secretString(string(busy)))
-	var wg sync.WaitGroup
-	var held atomic.Int32
-	for range 3 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range 3 {
-				if _, err := signedIn.Check(f.env.Ctx, busyPW, pwstrength.Input{}, 0); err == nil {
-					held.Add(1)
-				}
-			}
-		}()
+	release, err := signedIn.Gate().Acquire(f.env.Ctx)
+	if err != nil {
+		t.Fatal(err) // the pressure is built by construction; no slot, no test
 	}
-	time.Sleep(30 * time.Millisecond)
+	defer release()
 	c.post("/auth/register", map[string]any{"phone": "09125550992", "challenge_id": iss.ID, "code": code, "password": "Marble-Island-Copper-6620"}).want(201, "")
-	wg.Wait()
-	if held.Load() == 0 {
-		t.Fatal("the signed-in gate was never held: the test proves nothing")
+	if signedIn.Scorings() != 1 { // the one Acquire above; register never asked this gate
+		t.Errorf("the signed-in gate was asked %d times, only the test's own hold is expected", signedIn.Scorings())
+	}
+	if anon.Scorings() == 0 {
+		t.Error("register did not score on the gate of callers who have proved nothing")
 	}
 }
 

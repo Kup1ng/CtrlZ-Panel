@@ -8,8 +8,12 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "build:check": "node scripts/build.mjs --check",
-    "test": "vitest run --passWithNoTests"
+    "build:check": "node scripts/build.mjs --check && node scripts/flags.mjs --check && node scripts/logos.mjs --check",
+    "test": "vitest run --passWithNoTests",
+    "flags": "node scripts/flags.mjs",
+    "flags:check": "node scripts/flags.mjs --check",
+    "logos": "node scripts/logos.mjs",
+    "logos:check": "node scripts/logos.mjs --check"
   },
   "dependencies": {
     "@hugeicons/core-free-icons": "4.4.0",
@@ -17,6 +21,7 @@
     "react": "19.3.1"
   },
   "devDependencies": {
+    "simple-icons": "16.38.1",
     "vitest": "5.1.0"
   }
 }

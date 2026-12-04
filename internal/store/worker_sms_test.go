@@ -37,7 +37,8 @@ func TestWorkerDrainsOTPsAndRefunds(t *testing.T) {
 	}
 	counter := func(scope, key string) int {
 		var n int
-		_ = super.QueryRow(f.ctx, "SELECT count FROM ctrlz.sms_counters WHERE day = (now() AT TIME ZONE 'Asia/Tehran')::date AND scope = $1 AND key = $2", scope, key).Scan(&n)
+		// The global count is sixteen shard rows since 0055 (db-r18-2): the counter of the world is their sum.
+		_ = super.QueryRow(f.ctx, "SELECT COALESCE(sum(count), 0) FROM ctrlz.sms_counters WHERE day = (now() AT TIME ZONE 'Asia/Tehran')::date AND scope = $1 AND (key = $2 OR ($1 = 'global' AND $2 = 'all' AND key LIKE 'all:%'))", scope, key).Scan(&n)
 		return n
 	}
 	if counter("global", "all") != 1 || counter("phone", "+989121110031") != 1 || counter("phone", "+989121110032") != 1 {
@@ -186,7 +187,7 @@ func TestWorkerOutboxGatewaysAndAlerts(t *testing.T) {
 		if gw, err = g.SMSGatewayEnsure(uuid.New(), "sms_ir"); err != nil {
 			t.Fatal(err)
 		}
-		if ok, _ := g.SMSGatewaySetCredentials(gw, []byte("sealed"), "1234"); !ok {
+		if ok, _ := activate(g, gw, "sms_ir", []byte("sealed"), "1234"); !ok {
 			t.Fatal("credentials")
 		}
 		if ok, err := g.SMSRoutingSet("sms_ir", ""); err != nil || !ok {
@@ -196,7 +197,7 @@ func TestWorkerOutboxGatewaysAndAlerts(t *testing.T) {
 	ids := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
 	f.global(t, admin, func(g store.GlobalTx) {
 		for i, id := range ids {
-			if err := g.SMSOutboxInsert(store.NewOutbox{ID: id, Kind: "invite", Phone: "+98912111004" + string(rune('0'+i)), TemplateKey: "invite", Locale: "fa", ParamsCT: []byte("ct")}); err != nil {
+			if err := g.SMSOutboxInsert(store.NewOutbox{ID: id, Kind: "test", Phone: "+98912111004" + string(rune('0'+i)), TemplateKey: "otp", Locale: "fa", ParamsCT: []byte("ct")}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -319,9 +320,10 @@ func TestWorkerOutboxGatewaysAndAlerts(t *testing.T) {
 	if read(); breaker == nil || time.Until(*breaker) > 15*time.Minute+time.Second {
 		t.Errorf("the breaker passed 15 minutes: %v", breaker)
 	}
-	// The login page knows SMS is down while the only gateway's breaker is open.
-	if cfg, _ := f.db.Store(f.ctx, t, store.RoleTenant).Auth().PublicConfig(f.ctx); cfg.SMSAvailable {
-		t.Error("sms_available with an open breaker")
+	// The public flag does not follow the breaker (sms-r18-2): only a real row reaches a gateway, so a
+	// flag that fell with the breaker would say whether a request left a real row.
+	if cfg, _ := f.db.Store(f.ctx, t, store.RoleTenant).Auth().PublicConfig(f.ctx); !cfg.SMSAvailable {
+		t.Error("sms_available fell with an open breaker, which tells a phone with an account from one without")
 	}
 	f.global(t, worker, func(g store.GlobalTx) {
 		if err := g.GatewayOK(gw); err != nil {
@@ -332,7 +334,7 @@ func TestWorkerOutboxGatewaysAndAlerts(t *testing.T) {
 		t.Error("a success did not close the breaker")
 	}
 	if cfg, _ := f.db.Store(f.ctx, t, store.RoleTenant).Auth().PublicConfig(f.ctx); !cfg.SMSAvailable {
-		t.Error("sms_available is false with a closed breaker")
+		t.Error("sms_available is false with a configured gateway")
 	}
 
 	// Alerts: one open alert per kind and key; an ack lets the next failure alert.
@@ -699,7 +701,7 @@ func TestOTPClaimCeilingEndsAnExhaustedRowOnceAndTheSweepSkipsLiveClaims(t *test
 	}
 	globalCount := func() int {
 		var n int
-		if err := super.QueryRow(f.ctx, "SELECT COALESCE((SELECT count FROM ctrlz.sms_counters WHERE scope = 'global' AND key = 'all' AND day = (now() AT TIME ZONE 'Asia/Tehran')::date), 0)").Scan(&n); err != nil {
+		if err := super.QueryRow(f.ctx, "SELECT COALESCE((SELECT sum(count) FROM ctrlz.sms_counters WHERE scope = 'global' AND (key = 'all' OR key LIKE 'all:%') AND day = (now() AT TIME ZONE 'Asia/Tehran')::date), 0)").Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
@@ -774,7 +776,7 @@ func TestOutboxClaimCeilingAndFailStale(t *testing.T) {
 	}
 	var id uuid.UUID
 	if err := super.QueryRow(f.ctx, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale, params_ct, attempts)
-VALUES ('invite', '+989121110062', 'invite', 'fa', '\x01', $1) RETURNING id`, store.OutboxMaxAttempts).Scan(&id); err != nil {
+VALUES ('test', '+989121110062', 'otp', 'fa', '\x01', $1) RETURNING id`, store.OutboxMaxAttempts).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	f.global(t, worker, func(g store.GlobalTx) {
@@ -819,7 +821,7 @@ func TestOutboxFailStaleWaitsForALiveClaimPastTheHour(t *testing.T) {
 	}
 	var id uuid.UUID
 	if err := super.QueryRow(f.ctx, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale, params_ct, attempts, created_at, claimed_until)
-VALUES ('invite', '+989121110063', 'invite', 'fa', '\x01', 3, now() - interval '61 minutes', now() + interval '10 seconds') RETURNING id`).Scan(&id); err != nil {
+VALUES ('test', '+989121110063', 'otp', 'fa', '\x01', 3, now() - interval '61 minutes', now() + interval '10 seconds') RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	f.global(t, worker, func(g store.GlobalTx) {
@@ -839,7 +841,7 @@ VALUES ('invite', '+989121110063', 'invite', 'fa', '\x01', 3, now() - interval '
 
 	// With the claim gone, the same age ends the row as a timeout.
 	if err := super.QueryRow(f.ctx, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale, params_ct, attempts, created_at)
-VALUES ('invite', '+989121110064', 'invite', 'fa', '\x01', 3, now() - interval '61 minutes') RETURNING id`).Scan(&id); err != nil {
+VALUES ('test', '+989121110064', 'otp', 'fa', '\x01', 3, now() - interval '61 minutes') RETURNING id`).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
 	f.global(t, worker, func(g store.GlobalTx) {
@@ -912,7 +914,7 @@ func TestGatewayHoldBindsToTheSealedCredentials(t *testing.T) {
 		if gw, err = g.SMSGatewayEnsure(uuid.New(), "sms_ir"); err != nil {
 			t.Fatal(err)
 		}
-		if ok, _ := g.SMSGatewaySetCredentials(gw, []byte("sealed-1"), "1234"); !ok {
+		if ok, _ := activate(g, gw, "sms_ir", []byte("sealed-1"), "1234"); !ok {
 			t.Fatal("credentials")
 		}
 	})
@@ -988,7 +990,7 @@ func TestGatewayHoldBindsToTheSealedCredentials(t *testing.T) {
 		t.Fatal("hold")
 	}
 	f.global(t, admin, func(g store.GlobalTx) {
-		if ok, _ := g.SMSGatewaySetCredentials(gw, []byte("sealed-2"), "1234"); !ok {
+		if ok, _ := activate(g, gw, "sms_ir", []byte("sealed-2"), "1234"); !ok {
 			t.Fatal("credentials")
 		}
 	})

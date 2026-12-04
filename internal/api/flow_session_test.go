@@ -5,7 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/getkin/kin-openapi/openapi3"
+
+	apidoc "github.com/Kup1ng/CtrlZ-Panel/api"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 type sessionRow struct {
@@ -100,9 +104,13 @@ func TestSessionsRefreshAndReauth(t *testing.T) {
 		stale.jar[session.CookieSession] = &oldCookie
 		stale.get("/me").want(401, "session_expired")
 		// The window is open now: a reauth route works, and ends with the window.
-		c.post("/account/totp/disable", nil).want(409, "totp_not_enabled") // a reauth route: the gate passes, the route answers
-		f.ck.add(11 * time.Minute)
-		c.post("/account/totp/disable", nil).want(403, "reauth_required")
+		c.probeWindow(A.Phone).want(422, "validation_failed") // a reauth route: the gate passes, the route answers
+		// D88: the window is two hours, fixed. A request inside it slides the idle limit, so the session is alive when the
+		// window ends, and the end is the window's and not the session's.
+		f.ck.add(session.ProofWindow - 30*time.Minute)
+		c.probeWindow(A.Phone).want(422, "validation_failed")
+		f.ck.add(31 * time.Minute)
+		c.probeWindow(A.Phone).want(403, "reauth_required")
 	})
 
 	t.Run("a user with a password cannot reauth by SMS", func(t *testing.T) {
@@ -199,7 +207,7 @@ func TestRefresh(t *testing.T) {
 		}
 		c.get("/me").want(200, "")
 		// A refresh never inherits a reauth window.
-		c.post("/account/totp/disable", nil).want(403, "reauth_required")
+		c.probeWindow(A.Phone).want(403, "reauth_required")
 
 		// A second tab holding the old cookie inside the 10 second grace gets 204
 		// with no cookies; after the grace the same cookie ends the family.
@@ -235,9 +243,12 @@ func TestPasswordChange(t *testing.T) {
 	keep.mustLogin(A.Phone, pwA)
 	c.loginPassword(A.Phone, pwA, true).want(200, "")
 
-	// A reauth window is needed first.
-	c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "reauth_required")
+	// A step-up token is needed first (D88, p1-auth 3.5a): the window does not serve this route.
+	c.noStepUp = true
+	c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
 	c.reauthPassword(pwA).want(204, "")
+	c.post("/account/password", map[string]any{"new_password": newPw}).want(403, "step_up_required")
+	c.noStepUp = false
 
 	t.Run("a weak password is refused with a reason", func(t *testing.T) {
 		r := c.post("/account/password", map[string]any{"new_password": "short"}).want(422, "password_weak")
@@ -253,7 +264,7 @@ func TestPasswordChange(t *testing.T) {
 	})
 
 	t.Run("success rotates this session and ends the others", func(t *testing.T) {
-		f.env.Exec(t, `INSERT INTO ctrlz.api_tokens (tenant_id, user_id, name, kind, token_hash, token_prefix) VALUES ($1, $2, 'x', 'read', '\x0a0b'::bytea, 'czt_x')`, A.Tenant, A.User)
+		f.env.Exec(t, `INSERT INTO ctrlz.api_tokens (tenant_id, user_id, name, kind, token_hash, token_prefix, expires_at) VALUES ($1, $2, 'x', 'read', '\x0a0b'::bytea, 'czt_x', now() + interval '1 day')`, A.Tenant, A.User)
 		old := *c.jar[session.CookieSession]
 		r := c.post("/account/password", map[string]any{"new_password": newPw}).want(204, "")
 		if r.cookie(session.CookieSession) == nil || r.cookie(session.CookieRefresh) == nil {
@@ -297,4 +308,76 @@ func TestPasswordChange(t *testing.T) {
 			t.Fatal("the expiry and the flag must clear together")
 		}
 	})
+}
+
+// TestTheSessionListIsBoundedAndKeepsTheCallersOwn is tenant-r17-2. Nothing caps the live sessions of an
+// account, and GET /account/sessions read and serialised every row, which broke the maxItems of the
+// document (1000) and let one account make the shared API and database carry tens of thousands. The list is
+// the newest SessionListLimit sessions; the caller's own is shown even when it is older than all of them;
+// another tenant's account is not in it; and the constant is the document's own bound.
+func TestTheSessionListIsBoundedAndKeepsTheCallersOwn(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A, B := f.env.A, f.env.B
+	doc, err := openapi3.NewLoader().LoadFromData(apidoc.Tenant())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := doc.Components.Schemas["SessionList"].Value.Properties["sessions"].Value.MaxItems; got == nil || *got != uint64(store.SessionListLimit) {
+		t.Fatalf("the document bounds SessionList.sessions at %v and the store at %d: they are one number", got, store.SessionListLimit)
+	}
+	// The oldest session is the one the caller holds; 1005 newer ones follow it.
+	own := f.makeSession(A.Tenant, A.User)
+	bs := f.makeSession(B.Tenant, B.User)
+	bBefore := len(bs.sessions())
+	// The rows are written with SQL: since tenant-r18-2 a login past caps.MaxSessions ends the oldest session of the
+	// account, which would end the caller's own one before the list is read, and the list bound is the guard of a
+	// state that has to hold whatever else keeps the table small (a row written outside the login, a lowered cap).
+	f.env.Exec(t, `INSERT INTO ctrlz.sessions (tenant_id, user_id, token_hash, idle_expires_at, absolute_expires_at, last_seen_at, created_at)
+		SELECT $1, $2, sha256(convert_to('bulk-' || g, 'UTF8')), '2100-01-01', '2100-01-01', now(),
+		       (SELECT min(created_at) FROM ctrlz.sessions WHERE tenant_id = $1 AND user_id = $2) + make_interval(secs => g)
+		FROM generate_series(1, $3) g`, A.Tenant, A.User, store.SessionListLimit+5)
+	rows := own.sessions()
+	if len(rows) != store.SessionListLimit {
+		t.Fatalf("%d sessions listed, want %d", len(rows), store.SessionListLimit)
+	}
+	if cur := current(rows); cur.ID == "" {
+		t.Error("the caller's own session, older than the 1000 newest, is not in its list")
+	} else if rows[len(rows)-1].ID != cur.ID {
+		t.Error("the caller's own session is older than all the rest and must be last")
+	}
+	for i := 1; i < len(rows); i++ {
+		if rows[i-1].CreatedAt < rows[i].CreatedAt {
+			t.Fatalf("the list is not newest first at %d", i)
+			break
+		}
+	}
+	// The other tenant's account lists what it had before and none of the 1005 of tenant A.
+	if got := bs.sessions(); len(got) != bBefore || current(got).ID == "" {
+		t.Errorf("tenant B lists %d sessions, want the %d it had", len(got), bBefore)
+	}
+}
+
+// TestALoginOpensTheReauthWindowAndARefreshClosesIt is D88 over HTTP: a user who has just signed in with the password
+// of an account that has no authenticator reaches a reauth route at once, and an SMS login of the same account (it has a
+// password) does not. A refresh still clears the window: the refresh cookie lives 30 days and is a different, weaker proof
+// than the session cookie, so whoever holds only it must not inherit a proof the owner gave (3.4 step 4).
+func TestALoginOpensTheReauthWindowAndARefreshClosesIt(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A := f.env.A
+
+	c := f.client()
+	c.keepLoginWindow = true
+	c.loginPassword(A.Phone, pwA, true).want(200, "")
+	// The gate passes and the route answers: no password was asked after the login.
+	c.probeWindow(A.Phone).want(422, "validation_failed")
+
+	// A browser restart leaves only the refresh cookie; the session it brings back has no window.
+	c.forget(session.CookieSession)
+	c.post("/auth/refresh", nil).want(204, "")
+	c.probeWindow(A.Phone).want(403, "reauth_required")
+
+	// The default client closes the window of a login, so the other flows keep walking the 403.
+	d := f.client()
+	d.mustLogin(A.Phone, pwA)
+	d.probeWindow(A.Phone).want(403, "reauth_required")
 }

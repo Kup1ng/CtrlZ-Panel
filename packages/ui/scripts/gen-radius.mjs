@@ -57,6 +57,7 @@ function controlBlock(row) {
   const base = body(row.height.base);
   if (row.setsHeight) base.push("height: var(--control-h);");
   base.push(`${radiusProp}: ${RADIUS};`);
+  for (const prop of row.innerRadiusProps ?? []) base.push(`${prop}: ${RADIUS};`);
   out.push(`  ${row.selector} {\n${base.map((l) => `    ${l}`).join("\n")}\n  }`);
   for (const [name, width] of BREAKPOINTS) {
     const h = row.height[name];
@@ -80,7 +81,6 @@ export async function render() {
   for (const row of rows) {
     if (seen.has(row.selector)) throw new Error(`radius.table.ts: duplicate selector ${row.selector}`);
     seen.add(row.selector);
-    if (row.pendingOwner) continue;
     if (row.kind === "control") {
       if (!row.height || row.height.base === undefined) throw new Error(`${row.selector}: a control row needs height.base`);
       blocks.push(`  /* ${row.source} */\n${controlBlock(row)}`);

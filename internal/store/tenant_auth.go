@@ -1,6 +1,7 @@
 package store
 
 import (
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"time"
@@ -36,14 +37,6 @@ func clipUserAgent(ua string) string {
 		r = r[:maxUserAgent]
 	}
 	return string(r)
-}
-
-// addrArg is NULL for an invalid address.
-func addrArg(ip netip.Addr) any {
-	if !ip.IsValid() {
-		return nil
-	}
-	return ip.Unmap()
 }
 
 // nilUUID is NULL for the nil uuid.
@@ -324,9 +317,9 @@ func (t Tx) TOTPStepAccept(id uuid.UUID, step int64) (Won, error) {
 	return wonRows(tag), nil
 }
 
-const qRecoveryDelete = `DELETE FROM ctrlz.recovery_codes WHERE tenant_id = $1 AND user_id = $2`
+const qRecoveryDelete = `DELETE FROM ctrlz.recovery_codes WHERE tenant_id = $1 AND id = ANY (ARRAY(SELECT id FROM ctrlz.recovery_codes WHERE tenant_id = $1 AND user_id = $2` + orderedDelete + `))`
 const qRecoveryInsert = `INSERT INTO ctrlz.recovery_codes (tenant_id, user_id, code_hash)
-SELECT $1, $2, h FROM unnest($3::bytea[]) AS h`
+SELECT $1, $2, h FROM unnest($3::bytea[]) AS h ORDER BY h`
 
 // RecoveryCodesReplace deletes the user's recovery codes and stores the given
 // hashes (SHA-256 of the canonical text). Pass none to only delete.
@@ -341,8 +334,39 @@ func (t Tx) RecoveryCodesReplace(user uuid.UUID, hashes [][]byte) error {
 	return sanitize(err)
 }
 
+// qHadRecoveryCodes reads the fact "this account was issued a set of recovery codes before" from two sources that
+// cover the two ways a set is lost, and needs no column of its own:
+//   - the codes themselves, used or not: the operator path (keytool_totp_declare_lost, a lost key) clears the seed
+//     but leaves the rows, so an account in that state still holds a set whatever the age of its enrolment, and the
+//     audit log may by then have forgotten it. Only a disable deletes them, and that writes the row below.
+//   - the audit log of the two actions that touch a TOTP in force, the confirm that made it (totp.enable) and the
+//     disable that deleted the set (totp.disable). ctrlz_tenant holds SELECT and INSERT on the log and only the
+//     retention sweep deletes, past 365 days (qSweepAudit). A thief who disables TOTP leaves a totp.disable row a
+//     moment before they confirm a new one, so for the 365 days after the disable it holds whatever the age of
+//     the enrolment it ended. A thief who disables and then waits past the retention with no second factor on the
+//     account finds the log swept and the codes already deleted, and their confirm reads as a first enrolment:
+//     the same state as an account that never had TOTP, which is the owner's open question.
+//
+// user_id is the author of the audit row; for these two actions it is the account itself.
+const qHadRecoveryCodes = `SELECT EXISTS (SELECT 1 FROM ctrlz.recovery_codes WHERE tenant_id = $1 AND user_id = $2)
+OR EXISTS (SELECT 1 FROM ctrlz.tenant_audit_log
+WHERE tenant_id = $1 AND user_id = $2 AND action IN ('totp.enable', 'totp.disable'))`
+
+// HadRecoveryCodes says whether the account was ever issued recovery codes that a later set replaces: the confirm
+// of a TOTP set-up is then a regeneration of the codes and tells the owner so (spec 12.3, D70), and the confirm
+// of an account that never had any is a first enrolment and tells nobody. Call it BEFORE the confirm writes its
+// own audit row, which would otherwise answer yes, and under the user lock the confirm already holds, so two
+// confirms of one account cannot both read "never".
+func (t Tx) HadRecoveryCodes(user uuid.UUID) (bool, error) {
+	var had bool
+	if err := t.tx.QueryRow(t.ctx, qHadRecoveryCodes, t.tenant, user).Scan(&had); err != nil {
+		return false, sanitize(err)
+	}
+	return had, nil
+}
+
 const qRecoveryUse = `UPDATE ctrlz.recovery_codes SET used_at = now()
-WHERE tenant_id = $1 AND user_id = $2 AND code_hash = $3 AND used_at IS NULL`
+WHERE tenant_id = $1 AND used_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.recovery_codes WHERE tenant_id = $1 AND user_id = $2 AND code_hash = $3 AND used_at IS NULL` + orderedUpdate + `))`
 
 // RecoveryCodeUse spends a recovery code. A win means accepted; the UPDATE is
 // the decision, so two parallel requests with one code cannot both win.
@@ -384,21 +408,24 @@ type NewSession struct {
 	AuthMethod        string // password, otp or passkey
 	IP                netip.Addr
 	UserAgent         string
+	// ReauthAt opens the reauth window at creation, for a login that has just proved what a reauth of the account would
+	// ask (D88, spec 3.5). Nil leaves the window closed. It is written from the application clock, like every reauth_at.
+	ReauthAt *time.Time
 	// At is the application clock at creation. It stamps last_seen_at, which the
 	// session list shows and a touch moves, on the same clock as the expiries.
 	At time.Time
 }
 
 const qSessionCreate = `INSERT INTO ctrlz.sessions
-  (id, tenant_id, user_id, token_hash, remember_me, idle_expires_at, absolute_expires_at, restricted, auth_method, ip, user_agent, last_seen_at)
-VALUES (COALESCE($12::uuid, uuidv7()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+  (id, tenant_id, user_id, token_hash, remember_me, idle_expires_at, absolute_expires_at, restricted, auth_method, ip, user_agent, last_seen_at, reauth_at)
+VALUES (COALESCE($12::uuid, uuidv7()), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $13::timestamptz)
 RETURNING id`
 
 // SessionCreate inserts a session and returns its id.
 func (t Tx) SessionCreate(s NewSession) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := t.tx.QueryRow(t.ctx, qSessionCreate, t.tenant, s.UserID, s.TokenHash, s.RememberMe, s.IdleExpiresAt,
-		s.AbsoluteExpiresAt, s.Restricted, s.AuthMethod, addrArg(s.IP), emptyNull(clipUserAgent(s.UserAgent)), s.At, nilUUID(s.ID)).Scan(&id)
+		s.AbsoluteExpiresAt, s.Restricted, s.AuthMethod, addrArg(s.IP), emptyNull(clipUserAgent(s.UserAgent)), s.At, nilUUID(s.ID), s.ReauthAt).Scan(&id)
 	return id, sanitize(err)
 }
 
@@ -424,7 +451,7 @@ const sessionColumns = `id, user_id, remember_me, idle_expires_at, absolute_expi
 
 func scanSession(r pgx.Row) (s SessionRow, err error) {
 	err = r.Scan(&s.ID, &s.UserID, &s.RememberMe, &s.IdleExpiresAt, &s.AbsoluteExpiresAt, &s.RevokedAt, &s.LastSeenAt,
-		&s.CreatedAt, &s.Restricted, &s.ReauthAt, &s.AuthMethod, &s.IP, &s.UserAgent)
+		&s.CreatedAt, &s.Restricted, &s.ReauthAt, &s.AuthMethod, scanAddr(&s.IP), &s.UserAgent)
 	return s, err
 }
 
@@ -437,14 +464,54 @@ func (t Tx) SessionByID(id uuid.UUID) (SessionRow, bool, error) {
 	return s, ok, err
 }
 
-const qSessionsList = `SELECT ` + sessionColumns + ` FROM ctrlz.sessions
-WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL AND absolute_expires_at > $3 AND idle_expires_at > $3
-ORDER BY created_at DESC, id DESC`
+// The live rule (question 17, spec 3.3). One text, read by the cap, the list, the ended count and the refresh, so
+// that the four can never disagree about which sessions exist. The parameter order is the same everywhere: $1 the
+// tenant, $3 the application clock; $2 is whatever the statement is about (the user, or the session id). The
+// fragments name the session s, and the refresh token of the EXISTS r.
+//
+// A session is open when it is not revoked and inside its absolute limit. It is live when it is open and either
+// inside its idle limit or still revivable: a Remember me session past its idle limit has a refresh token that
+// POST /auth/refresh would accept, so the cap counts it and the list shows it, and an owner who sees an unknown
+// device can end it. This is not the gate of a session cookie, which stays closed past the idle limit (Check).
+const qSessionOpen = `s.revoked_at IS NULL AND s.absolute_expires_at > $3`
 
-// SessionsList returns the user's live sessions at the application time now,
-// newest first.
+// qRefreshUsable is the part of the refresh check that is a property of the row alone: the cookie's own hash and
+// the family-reuse rules are the caller's.
+const qRefreshUsable = `r.rotated_at IS NULL AND r.revoked_at IS NULL AND r.expires_at > $3`
+
+const qSessionLive = qSessionOpen + ` AND (s.idle_expires_at > $3 OR EXISTS (SELECT 1 FROM ctrlz.refresh_tokens r
+  WHERE r.tenant_id = $1 AND r.session_id = s.id AND ` + qRefreshUsable + `))`
+
+const qSessionsList = `SELECT ` + sessionColumns + ` FROM ctrlz.sessions s
+WHERE s.tenant_id = $1 AND s.user_id = $2 AND ` + qSessionLive + `
+ORDER BY s.created_at DESC, s.id DESC
+LIMIT $4`
+
+const qSessionLiveByID = `SELECT EXISTS (SELECT 1 FROM ctrlz.sessions s WHERE s.tenant_id = $1 AND s.id = $2 AND ` + qSessionLive + `)`
+
+// SessionLive reports whether one session of the tenant is live by the rule above at the application time now.
+// The refresh route asks it under the session row lock, in place of its own comparison of two columns, so that
+// a session the list shows and the cap counts is a session a refresh can bring back (question 17).
+func (t Tx) SessionLive(id uuid.UUID, now time.Time) (bool, error) {
+	var live bool
+	if err := t.tx.QueryRow(t.ctx, qSessionLiveByID, t.tenant, id, now).Scan(&live); err != nil {
+		return false, sanitize(err)
+	}
+	return live, nil
+}
+
+// SessionListLimit is the most sessions one list returns, and is the maxItems of SessionList.sessions in
+// api/openapi.yaml (a test holds the two together). A login past caps.MaxSessions ends the oldest session of the
+// account (tenant-r18-2), so a live account holds few; the list still must not read and serialise every row of
+// an account that holds tens of thousands by any other way (a lowered cap, rows written outside the login;
+// round 17, tenant-r17-2). It is the newest ones: the caller adds
+// its own session when that is older than all of them (ListSessions).
+const SessionListLimit = 1000
+
+// SessionsList returns the user's newest live sessions at the application time now, newest first, at most
+// SessionListLimit of them.
 func (t Tx) SessionsList(user uuid.UUID, now time.Time) ([]SessionRow, error) {
-	rows, err := t.tx.Query(t.ctx, qSessionsList, t.tenant, user, now)
+	rows, err := t.tx.Query(t.ctx, qSessionsList, t.tenant, user, now, SessionListLimit)
 	if err != nil {
 		return nil, sanitize(err)
 	}
@@ -484,10 +551,11 @@ const (
 const qSessionRotate = `UPDATE ctrlz.sessions
 SET token_hash = $3, idle_expires_at = $4, last_seen_at = $7::timestamptz,
     reauth_at = CASE $5::text WHEN 'set' THEN $7::timestamptz WHEN 'clear' THEN NULL ELSE reauth_at END,
-    restricted = restricted AND NOT $6::boolean
+    restricted = restricted AND NOT $6::boolean,
+    step_up_hash = NULL, step_up_target = NULL, step_up_until = NULL
 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL`
 const qSessionRotateRefresh = `UPDATE ctrlz.refresh_tokens SET revoked_at = now()
-WHERE tenant_id = $1 AND session_id = $2 AND revoked_at IS NULL`
+WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND session_id = $2 AND revoked_at IS NULL` + orderedUpdate + `))`
 
 // SessionRotate gives a session a new token (3.7): the old cookie is dead at
 // commit, and every refresh token of the session is revoked, so a stolen refresh
@@ -525,7 +593,8 @@ func (t Tx) SessionReauthClear(user, id uuid.UUID) error {
 }
 
 const qSessionRefreshToken = `UPDATE ctrlz.sessions
-SET token_hash = $3, idle_expires_at = $4, last_seen_at = $5, reauth_at = NULL
+SET token_hash = $3, idle_expires_at = $4, last_seen_at = $5, reauth_at = NULL,
+    step_up_hash = NULL, step_up_target = NULL, step_up_until = NULL
 WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND absolute_expires_at > $5`
 
 // SessionRefreshToken is the session half of POST /auth/refresh (3.4): a new
@@ -540,8 +609,56 @@ func (t Tx) SessionRefreshToken(id uuid.UUID, newHash []byte, idleExpiresAt, now
 	return tag.RowsAffected() == 1, nil
 }
 
+// The step-up slot of a session (p1-auth 3.5a): one unspent token, bound to the session row, to the method and the path it was made
+// for, and to five minutes of the application clock. A rotation and a refresh clear it in their own statements (above), so a token
+// lives only with the cookie it was made under. The put names that cookie (token_hash in the WHERE clause), so a proof that finished after a
+// rotation or a refresh moved the session to another cookie writes nothing and leaves no token on a row its caller cannot use.
+const qSessionStepUpPut = `UPDATE ctrlz.sessions SET step_up_hash = $3, step_up_target = $4, step_up_until = $5
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND token_hash = $6::bytea`
+
+// SessionStepUpPut stores the token a reauth call made for target, replacing an unspent one. cookie is the hash of the session cookie the
+// call was resolved with. false for a revoked or foreign session, and for one that has moved to another cookie since.
+func (t Tx) SessionStepUpPut(id uuid.UUID, cookie, hash []byte, target string, until time.Time) (bool, error) {
+	if len(cookie) == 0 {
+		return false, nil
+	}
+	tag, err := t.tx.Exec(t.ctx, qSessionStepUpPut, t.tenant, id, hash, target, until, cookie)
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// The spend is one conditional UPDATE, so two requests with one token cannot both pass: the second finds the slot already cleared (or
+// waits on the row lock and then finds it). The tenant, the session id, the hash, the target and the clock all sit in the WHERE clause,
+// so a token of another tenant, session, route or age spends nothing and leaves the slot as it was.
+const qSessionStepUpSpend = `UPDATE ctrlz.sessions SET step_up_hash = NULL, step_up_target = NULL, step_up_until = NULL
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND step_up_hash = $3 AND step_up_target = $4 AND step_up_until > $5
+RETURNING id`
+
+// SessionStepUpSpend consumes the token if it is the session's own, for target, and not past now (the application clock). It reports
+// whether it did.
+func (t Tx) SessionStepUpSpend(id uuid.UUID, hash []byte, target string, now time.Time) (bool, error) {
+	var got uuid.UUID
+	err := t.tx.QueryRow(t.ctx, qSessionStepUpSpend, t.tenant, id, hash, target, now).Scan(&got)
+	return notFound(err)
+}
+
+// The peek is the spend's WHERE clause as a read: it changes nothing. A route that must look at the proof before it pays for heavy work and
+// spends it only after (changePassword: the strength check and the hash come first, so a weak password keeps the token) asks it first.
+const qSessionStepUpPeek = `SELECT true FROM ctrlz.sessions
+WHERE tenant_id = $1 AND id = $2 AND revoked_at IS NULL AND step_up_hash = $3 AND step_up_target = $4 AND step_up_until > $5`
+
+// SessionStepUpPeek says whether SessionStepUpSpend would spend now. It is an answer for the moment: the spend decides.
+func (t Tx) SessionStepUpPeek(id uuid.UUID, hash []byte, target string, now time.Time) (bool, error) {
+	var got bool
+	err := t.tx.QueryRow(t.ctx, qSessionStepUpPeek, t.tenant, id, hash, target, now).Scan(&got)
+	return notFound(err)
+}
+
 const qSessionRevoke = `UPDATE ctrlz.sessions SET revoked_at = now() WHERE tenant_id = $1 AND user_id = $2 AND id = $3 AND revoked_at IS NULL`
-const qSessionRevokeRefresh = `UPDATE ctrlz.refresh_tokens SET revoked_at = now() WHERE tenant_id = $1 AND session_id = $2 AND revoked_at IS NULL`
+const qSessionRevokeRefresh = `UPDATE ctrlz.refresh_tokens SET revoked_at = now()
+WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND session_id = $2 AND revoked_at IS NULL` + orderedUpdate + `))`
 
 // SessionRevoke ends one session of the user, with its refresh tokens. false for
 // a session that is not the user's, already revoked or unknown.
@@ -564,12 +681,12 @@ func (t Tx) SessionRevoke(user, id uuid.UUID) (bool, error) {
 // under the user row lock of the caller, so the number can differ from what the
 // revocation ends only by a session that expires between them, which the response
 // does not promise to the second.
-const qSessionsLiveOthers = `SELECT count(*) FROM ctrlz.sessions
-WHERE tenant_id = $1 AND user_id = $2 AND id <> $3 AND revoked_at IS NULL AND idle_expires_at > $4 AND absolute_expires_at > $4`
+const qSessionsLiveOthers = `SELECT count(*) FROM ctrlz.sessions s
+WHERE s.tenant_id = $1 AND s.user_id = $2 AND s.id <> $4 AND ` + qSessionLive
 const qSessionsRevokeOthers = `UPDATE ctrlz.sessions SET revoked_at = now()
-WHERE tenant_id = $1 AND user_id = $2 AND id <> $3 AND revoked_at IS NULL`
+WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.sessions WHERE tenant_id = $1 AND user_id = $2 AND id <> $3 AND revoked_at IS NULL` + orderedUpdate + `))`
 const qRefreshRevokeOthers = `UPDATE ctrlz.refresh_tokens SET revoked_at = now()
-WHERE tenant_id = $1 AND user_id = $2 AND session_id <> $3 AND revoked_at IS NULL`
+WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND user_id = $2 AND session_id <> $3 AND revoked_at IS NULL` + orderedUpdate + `))`
 
 // SessionsRevokeOthers ends every session of the user except keep, with their
 // refresh tokens, and returns how many live ones that was (the ended_sessions
@@ -577,7 +694,7 @@ WHERE tenant_id = $1 AND user_id = $2 AND session_id <> $3 AND revoked_at IS NUL
 // them, the current one included (log out all).
 func (t Tx) SessionsRevokeOthers(user, keep uuid.UUID, now time.Time) (int, error) {
 	var n int
-	if err := t.tx.QueryRow(t.ctx, qSessionsLiveOthers, t.tenant, user, keep, now).Scan(&n); err != nil {
+	if err := t.tx.QueryRow(t.ctx, qSessionsLiveOthers, t.tenant, user, now, keep).Scan(&n); err != nil {
 		return 0, sanitize(err)
 	}
 	if _, err := t.tx.Exec(t.ctx, qSessionsRevokeOthers, t.tenant, user, keep); err != nil {
@@ -589,7 +706,73 @@ func (t Tx) SessionsRevokeOthers(user, keep uuid.UUID, now time.Time) (int, erro
 	return n, nil
 }
 
-const qAPITokensRevoke = `UPDATE ctrlz.api_tokens SET revoked_at = now() WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL`
+// qSessionsTrimPick chooses the live sessions of one user that are not among the newest $4 (created_at, then id,
+// newest first), on the application clock $3. It only reads: a statement reads one clock, and the revocation
+// stamps the database clock (the same two statements as SessionsRevokeOthers, qSessionsLiveOthers and
+// qSessionsRevokeOthers). The live rule is evaluated once, under the row number, so the cap cannot disagree with
+// itself about a session in one statement.
+const qSessionsTrimPick = `SELECT q.id FROM (
+  SELECT s.id, row_number() OVER (ORDER BY s.created_at DESC, s.id DESC) AS rn FROM ctrlz.sessions s
+  WHERE s.tenant_id = $1 AND s.user_id = $2 AND ` + qSessionLive + `
+) q WHERE q.rn > $4 ORDER BY q.id`
+
+// qSessionsTrim ends the picked sessions, locking the rows in key order like every multi-row write (rule lock-order),
+// and gives back the ids it ended so that their refresh tokens end in the next statement (sessions, then refresh
+// tokens, in rank order).
+const qSessionsTrim = `UPDATE ctrlz.sessions SET revoked_at = now()
+WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.sessions WHERE tenant_id = $1 AND id = ANY ($2::uuid[]) AND revoked_at IS NULL` + orderedUpdate + `))
+RETURNING id`
+const qSessionsTrimRefresh = `UPDATE ctrlz.refresh_tokens SET revoked_at = now()
+WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND session_id = ANY ($2::uuid[]) AND revoked_at IS NULL` + orderedUpdate + `))`
+
+// sessionIDs reads the rows of a statement that returns session ids, one per row. The statement is a constant at the
+// call (the SQL lint reads it there), so the rows come in and not the text.
+func sessionIDs(rows pgx.Rows, err error) ([]uuid.UUID, error) {
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, sanitize(err)
+		}
+		out = append(out, id)
+	}
+	return out, sanitize(rows.Err())
+}
+
+// SessionsTrim is the cap on live sessions per account (tenant-r18-2, D64 session-cap; caps.MaxSessions): it
+// keeps the newest keep live sessions of the user and ends every older one, with its refresh tokens, and returns
+// the ids it ended. It ends the OLDEST and never refuses the new login: refusing at the cap would let a holder of
+// the password lock the owner out of the front door, while the oldest session is the one the owner is least
+// likely to be using. The user row lock is taken here, so two logins of one user trim one after the other (the
+// second counts the first's commit), and the caller needs no lock of its own. Call it after the new session is
+// inserted, so the new one is among the newest and the order of writes stays sessions, then refresh tokens.
+func (t Tx) SessionsTrim(user uuid.UUID, keep int, now time.Time) ([]uuid.UUID, error) {
+	if keep < 1 {
+		return nil, ErrConstraint // trimming to nothing would end the session being opened
+	}
+	if _, ok, err := t.UserLock(user); err != nil || !ok {
+		return nil, err
+	}
+	picked, err := sessionIDs(t.tx.Query(t.ctx, qSessionsTrimPick, t.tenant, user, now, int32(keep)))
+	if err != nil || len(picked) == 0 {
+		return nil, err
+	}
+	ended, err := sessionIDs(t.tx.Query(t.ctx, qSessionsTrim, t.tenant, picked))
+	if err != nil || len(ended) == 0 {
+		return nil, err
+	}
+	if _, err := t.tx.Exec(t.ctx, qSessionsTrimRefresh, t.tenant, ended); err != nil {
+		return nil, sanitize(err)
+	}
+	return ended, nil
+}
+
+const qAPITokensRevoke = `UPDATE ctrlz.api_tokens SET revoked_at = now()
+WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.api_tokens WHERE tenant_id = $1 AND user_id = $2 AND revoked_at IS NULL` + orderedUpdate + `))`
 
 // APITokensRevoke revokes the user's API tokens (a password or phone change
 // does, R44). It returns how many it revoked.
@@ -652,9 +835,11 @@ func (t Tx) RefreshRevoked(id uuid.UUID) (bool, error) {
 	return !found || revoked, err
 }
 
-const qRefreshRevokeFamily = `UPDATE ctrlz.refresh_tokens SET revoked_at = now() WHERE tenant_id = $1 AND family_id = $2 AND revoked_at IS NULL`
+const qRefreshRevokeFamily = `UPDATE ctrlz.refresh_tokens SET revoked_at = now()
+WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND family_id = $2 AND revoked_at IS NULL` + orderedUpdate + `))`
 const qRefreshRevokeFamilySession = `UPDATE ctrlz.sessions SET revoked_at = now()
-WHERE tenant_id = $1 AND id IN (SELECT session_id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND family_id = $2) AND revoked_at IS NULL`
+WHERE tenant_id = $1 AND revoked_at IS NULL AND id = ANY (ARRAY(SELECT id FROM ctrlz.sessions WHERE tenant_id = $1 AND revoked_at IS NULL
+     AND id IN (SELECT session_id FROM ctrlz.refresh_tokens WHERE tenant_id = $1 AND family_id = $2)` + orderedUpdate + `))`
 
 // RefreshRevokeFamily is the answer to reuse of a refresh token: the whole
 // family and its session end.
@@ -873,6 +1058,27 @@ type Notification struct {
 	Link      string
 	ReadAt    *time.Time
 	CreatedAt time.Time
+	// Security is true for a kind of SecurityNoticeKinds. Markable says whether the session that asked may mark
+	// it read: always for an ordinary notice, and for a security notice only from a session made after it
+	// (question 19, spec 12.3).
+	Security bool
+	Markable bool
+}
+
+// SecurityNoticeKinds is the one list of the notices that report a change a thief could make to keep access
+// (question 19, tenant-r19-3): a passkey added and the recovery codes replaced. A function and not a variable
+// so that no caller can edit the list the SQL and the page read.
+func SecurityNoticeKinds() []string {
+	return []string{"passkey_added", "recovery_codes_regenerated"}
+}
+
+func isSecurityNotice(kind string) bool {
+	for _, k := range SecurityNoticeKinds() {
+		if k == kind {
+			return true
+		}
+	}
+	return false
 }
 
 const qNotificationAdd = `INSERT INTO ctrlz.notifications (tenant_id, kind, severity, params) VALUES ($1, $2, $3, $4)`
@@ -880,12 +1086,44 @@ const qNotificationAdd = `INSERT INTO ctrlz.notifications (tenant_id, kind, seve
 // NotificationAdd writes a notice in the transaction that changes the thing it
 // reports (a credential event, a stale passkey). params is JSON. It returns no
 // id: the worker holds INSERT on the table without SELECT, and RETURNING needs it.
+// A security notice is written by SecurityNoticeAdd, which does return the id.
 func (t Tx) NotificationAdd(kind, severity string, params []byte) error {
 	if params == nil {
 		params = []byte("{}")
 	}
 	_, err := t.tx.Exec(t.ctx, qNotificationAdd, t.tenant, kind, severity, params)
 	return sanitize(err)
+}
+
+const qSecurityNoticeAdd = `INSERT INTO ctrlz.notifications (tenant_id, kind, severity, params) VALUES ($1, $2, 'info', '{}') RETURNING id`
+
+// SecurityNoticeAdd writes one of the security notices and returns its id, which is what the SMS of the notice
+// is keyed on (SecurityNoticeSMS). A kind that is not on the list is a programming error and refused here, so a
+// notice that would be shown as ordinary cannot be written through this door.
+func (t Tx) SecurityNoticeAdd(kind string) (uuid.UUID, error) {
+	if !isSecurityNotice(kind) {
+		return uuid.Nil, ErrConstraint
+	}
+	var id uuid.UUID
+	if err := t.tx.QueryRow(t.ctx, qSecurityNoticeAdd, t.tenant, kind).Scan(&id); err != nil {
+		return uuid.Nil, sanitize(err)
+	}
+	return id, nil
+}
+
+const qSecurityNoticeSMS = `SELECT ctrlz_fn.tenant_notice_sms($1, $2, $3)`
+
+// SecurityNoticeSMS queues the one SMS of a security notice to the verified phone of the user, through a definer
+// function that names neither phone nor text (spec 12.3). It reports whether a message was queued: false when
+// the account has no verified phone, the day's cap of notice messages is spent, the notice was already
+// answered, or the notice is not the tenant's. Call it AFTER the audit row of the same transaction: the outbox
+// ranks after the audit log (internal/lockrank), and the function counts that row.
+func (t Tx) SecurityNoticeSMS(user, notice uuid.UUID, cap int) (bool, error) {
+	var queued bool
+	if err := t.tx.QueryRow(t.ctx, qSecurityNoticeSMS, user, notice, int32(cap)).Scan(&queued); err != nil {
+		return false, sanitize(err)
+	}
+	return queued, nil
 }
 
 // Cursor is the sort key of the last row of a page: the caller encodes it as
@@ -902,15 +1140,31 @@ func (c Cursor) args() (any, any) {
 	return c.At, c.ID
 }
 
-const qNotificationsPage = `SELECT id, kind, severity, params, COALESCE(link, ''), read_at, created_at
-FROM ctrlz.notifications
-WHERE tenant_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
-ORDER BY created_at DESC, id DESC LIMIT $4`
+// qApartSet is the ids of the unread security notices that SecurityNotices returns: the newest
+// SecurityNoticeListLimit of them. The page and the count leave out exactly this set, so a notice is left out
+// of the list ONLY when it is shown in security_items. An unread security notice older than the newest fifty (a
+// thief can make that many in minutes) stays in the list, reachable by paging, and is not in a place that no
+// response carries (review dec-c-r1-7). $1 tenant, $2 the kinds, $3 the limit.
+const qApartSet = `SELECT a.id FROM ctrlz.notifications a
+  WHERE a.tenant_id = $1 AND a.read_at IS NULL AND a.kind = ANY ($2::text[])
+  ORDER BY a.created_at DESC, a.id DESC LIMIT $3`
 
-// NotificationsPage returns up to limit notices, newest first, after the cursor.
-func (t Tx) NotificationsPage(after Cursor, limit int) ([]Notification, error) {
+// A security notice that is read, or that is past the fifty shown apart, is in the list like any other. Its
+// markable flag is the rule of qNotificationRead for the asking session $7: an ordinary or a read notice is
+// markable, a security notice that is unread only from a session made after it.
+const qNotificationsPage = `SELECT n.id, n.kind, n.severity, n.params, COALESCE(n.link, ''), n.read_at, n.created_at,
+  (NOT (n.kind = ANY ($2::text[])) OR n.read_at IS NOT NULL
+   OR EXISTS (SELECT 1 FROM ctrlz.sessions s WHERE s.tenant_id = $1 AND s.id = $7 AND s.created_at > n.created_at))
+FROM ctrlz.notifications n
+WHERE n.tenant_id = $1 AND ($4::timestamptz IS NULL OR (n.created_at, n.id) < ($4::timestamptz, $5::uuid))
+  AND n.id NOT IN (` + qApartSet + `)
+ORDER BY n.created_at DESC, n.id DESC LIMIT $6`
+
+// NotificationsPage returns up to limit notices that are not shown apart, newest first, after the cursor, with
+// Markable set for the asking session.
+func (t Tx) NotificationsPage(after Cursor, limit int, session uuid.UUID) ([]Notification, error) {
 	at, id := after.args()
-	rows, err := t.tx.Query(t.ctx, qNotificationsPage, t.tenant, at, id, int32(limit))
+	rows, err := t.tx.Query(t.ctx, qNotificationsPage, t.tenant, SecurityNoticeKinds(), int32(SecurityNoticeListLimit), at, id, int32(limit), session)
 	if err != nil {
 		return nil, sanitize(err)
 	}
@@ -918,34 +1172,119 @@ func (t Tx) NotificationsPage(after Cursor, limit int) ([]Notification, error) {
 	var out []Notification
 	for rows.Next() {
 		var n Notification
-		if err := rows.Scan(&n.ID, &n.Kind, &n.Severity, &n.Params, &n.Link, &n.ReadAt, &n.CreatedAt); err != nil {
+		if err := rows.Scan(&n.ID, &n.Kind, &n.Severity, &n.Params, &n.Link, &n.ReadAt, &n.CreatedAt, &n.Markable); err != nil {
 			return nil, sanitize(err)
 		}
+		n.Security = isSecurityNotice(n.Kind)
 		out = append(out, n)
 	}
 	return out, sanitize(rows.Err())
 }
 
-const qNotificationsUnread = `SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND read_at IS NULL`
+// The unread count is the one of the list: every unread notice that is not shown apart.
+const qNotificationsUnread = `SELECT count(*) FROM ctrlz.notifications n
+WHERE n.tenant_id = $1 AND n.read_at IS NULL AND n.id NOT IN (` + qApartSet + `)`
 
-// NotificationsUnread counts unread notices over all rows, not one page.
+// NotificationsUnread counts the unread notices that are not shown apart, over all rows, not one page.
 func (t Tx) NotificationsUnread() (int, error) {
 	var n int
-	if err := t.tx.QueryRow(t.ctx, qNotificationsUnread, t.tenant).Scan(&n); err != nil {
+	if err := t.tx.QueryRow(t.ctx, qNotificationsUnread, t.tenant, SecurityNoticeKinds(), int32(SecurityNoticeListLimit)).Scan(&n); err != nil {
 		return 0, sanitize(err)
 	}
 	return n, nil
 }
 
-const qNotificationRead = `UPDATE ctrlz.notifications SET read_at = COALESCE(read_at, now()) WHERE tenant_id = $1 AND id = $2`
+// SecurityNoticeListLimit is the most unread security notices one page carries (the maxItems of
+// NotificationPage.security_items). The count beside the list says how many there are.
+const SecurityNoticeListLimit = 50
 
-// NotificationRead marks a notice read; false when it is not the tenant's.
-func (t Tx) NotificationRead(id uuid.UUID) (bool, error) {
-	tag, err := t.tx.Exec(t.ctx, qNotificationRead, t.tenant, id)
+// qSecurityNotices is the unread security notices of the tenant with, for each, whether the asking session
+// $2 was made after it. Both times are the database's (created_at defaults), so no clock of the application is
+// compared with one of the database.
+const qSecurityNotices = `SELECT n.id, n.kind, n.severity, n.params, COALESCE(n.link, ''), n.read_at, n.created_at,
+  EXISTS (SELECT 1 FROM ctrlz.sessions s WHERE s.tenant_id = $1 AND s.id = $2 AND s.created_at > n.created_at)
+FROM ctrlz.notifications n
+WHERE n.tenant_id = $1 AND n.read_at IS NULL AND n.kind = ANY ($3::text[])
+ORDER BY n.created_at DESC, n.id DESC LIMIT $4`
+
+// SecurityNotices returns the unread security notices, newest first, with Markable set for the asking session.
+func (t Tx) SecurityNotices(session uuid.UUID) ([]Notification, error) {
+	rows, err := t.tx.Query(t.ctx, qSecurityNotices, t.tenant, session, SecurityNoticeKinds(), int32(SecurityNoticeListLimit))
 	if err != nil {
-		return false, sanitize(err)
+		return nil, sanitize(err)
 	}
-	return tag.RowsAffected() == 1, nil
+	defer rows.Close()
+	var out []Notification
+	for rows.Next() {
+		var n Notification
+		if err := rows.Scan(&n.ID, &n.Kind, &n.Severity, &n.Params, &n.Link, &n.ReadAt, &n.CreatedAt, &n.Markable); err != nil {
+			return nil, sanitize(err)
+		}
+		n.Security = true
+		out = append(out, n)
+	}
+	return out, sanitize(rows.Err())
+}
+
+// qSecurityNoticesUnread counts the set SecurityNotices returns and no more. A notice past the newest fifty is in
+// the list and in NotificationsUnread, so counting it here too would make a badge that adds the two count it twice
+// (review dec-c-r2-1). The count is therefore at most SecurityNoticeListLimit, and equals len(security_items).
+const qSecurityNoticesUnread = `SELECT count(*) FROM (` + qApartSet + `) apart`
+
+// SecurityNoticesUnread counts the unread security notices shown apart: the newest SecurityNoticeListLimit of them.
+func (t Tx) SecurityNoticesUnread() (int, error) {
+	var n int
+	if err := t.tx.QueryRow(t.ctx, qSecurityNoticesUnread, t.tenant, SecurityNoticeKinds(), int32(SecurityNoticeListLimit)).Scan(&n); err != nil {
+		return 0, sanitize(err)
+	}
+	return n, nil
+}
+
+// NoticeRead is the answer of NotificationRead.
+type NoticeRead int
+
+// The answers.
+const (
+	// NoticeUnknown: no such notice in this tenant.
+	NoticeUnknown NoticeRead = iota
+	// NoticeMarked: the notice is read now (or was).
+	NoticeMarked
+	// NoticeLocked: a security notice that the asking session may not mark, because it existed when the notice
+	// was made.
+	NoticeLocked
+)
+
+// The condition is in the one UPDATE and not in the handler, so a caller that forgot to ask cannot mark a
+// security notice from the wrong session. The session must be made after the notice (sessions.created_at is the
+// database's and a rotation or a refresh keeps it). A security notice that is already read is marked again from
+// any session and nothing changes, as for an ordinary one: the page says markable for it, so the endpoint must
+// agree (review dec-c-r1-1).
+const qNotificationRead = `UPDATE ctrlz.notifications n SET read_at = COALESCE(n.read_at, now())
+WHERE n.tenant_id = $1 AND n.id = $2
+  AND (NOT (n.kind = ANY ($4::text[])) OR n.read_at IS NOT NULL
+       OR EXISTS (SELECT 1 FROM ctrlz.sessions s WHERE s.tenant_id = $1 AND s.id = $3 AND s.created_at > n.created_at))`
+
+const qNotificationExists = `SELECT EXISTS (SELECT 1 FROM ctrlz.notifications WHERE tenant_id = $1 AND id = $2)`
+
+// NotificationRead marks a notice read on behalf of a session. A security notice is marked only by a session
+// made after it (question 19, spec 12.3); the answer tells a notice that is not the tenant's from one that is
+// locked, which the handler turns into 404 and 409.
+func (t Tx) NotificationRead(id, session uuid.UUID) (NoticeRead, error) {
+	tag, err := t.tx.Exec(t.ctx, qNotificationRead, t.tenant, id, session, SecurityNoticeKinds())
+	if err != nil {
+		return NoticeUnknown, sanitize(err)
+	}
+	if tag.RowsAffected() == 1 {
+		return NoticeMarked, nil
+	}
+	var exists bool
+	if err := t.tx.QueryRow(t.ctx, qNotificationExists, t.tenant, id).Scan(&exists); err != nil {
+		return NoticeUnknown, sanitize(err)
+	}
+	if exists {
+		return NoticeLocked, nil
+	}
+	return NoticeUnknown, nil
 }
 
 // AnnouncementItem is an announcement with the user's read flag.
@@ -1059,8 +1398,8 @@ func (t Tx) TenantStatus() (string, error) {
 	return s, nil
 }
 
-// Limits is one value per column of entitlement_defaults: the tenant's override
-// where it has one, the default otherwise.
+// Limits is one value per limit column of plans: the tenant's own override in tenant_entitlements
+// where it has one, the value of its plan otherwise (D56, spec P3 2.4).
 type Limits struct {
 	MaxProfiles            int
 	MaxEndpoints           int
@@ -1075,19 +1414,15 @@ type Limits struct {
 	MaxIPClaims            int
 }
 
-const qLimits = `SELECT COALESCE(te.max_profiles, d.max_profiles), COALESCE(te.max_endpoints, d.max_endpoints),
-  COALESCE(te.max_clients_per_endpoint, d.max_clients_per_endpoint), COALESCE(te.max_authorized_ips, d.max_authorized_ips),
-  COALESCE(te.max_api_tokens, d.max_api_tokens), COALESCE(te.max_rules_per_request, d.max_rules_per_request),
-  COALESCE(te.max_rules_per_profile, d.max_rules_per_profile), COALESCE(te.max_wildcards_per_profile, d.max_wildcards_per_profile),
-  COALESCE(te.max_realtime_sessions, d.max_realtime_sessions), COALESCE(te.max_publishes_per_hour, d.max_publishes_per_hour),
-  COALESCE(te.max_ip_claims, d.max_ip_claims)
-FROM ctrlz.entitlement_defaults d
-LEFT JOIN ctrlz.tenant_entitlements te ON te.tenant_id = $1`
+const qLimits = `SELECT max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request,
+  max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims
+FROM ctrlz_fn.tenant_plan()`
 
-// Limits reads the tenant's effective quotas.
+// Limits reads the tenant's effective quotas. ctrlz_fn.tenant_plan() applies the order: the tenant's own
+// value, then its plan's.
 func (t Tx) Limits() (Limits, error) {
 	var l Limits
-	err := t.tx.QueryRow(t.ctx, qLimits, t.tenant).Scan(&l.MaxProfiles, &l.MaxEndpoints, &l.MaxClientsPerEndpoint,
+	err := t.tx.QueryRow(t.ctx, qLimits).Scan(&l.MaxProfiles, &l.MaxEndpoints, &l.MaxClientsPerEndpoint,
 		&l.MaxAuthorizedIPs, &l.MaxAPITokens, &l.MaxRulesPerRequest, &l.MaxRulesPerProfile, &l.MaxWildcardsPerProfile,
 		&l.MaxRealtimeSessions, &l.MaxPublishesPerHour, &l.MaxIPClaims)
 	return l, sanitize(err)
@@ -1120,4 +1455,45 @@ func (t Tx) RecoveryCodeLive(user uuid.UUID, hash []byte) (bool, error) {
 		return false, sanitize(err)
 	}
 	return live, nil
+}
+
+const qSessionHoldsCookie = `SELECT (revoked_at IS NULL AND token_hash = $3::bytea) FROM ctrlz.sessions WHERE tenant_id = $1 AND id = $2`
+
+// SessionHoldsCookie says the session is not revoked and still has the token whose hash the request was resolved with. A
+// rotation (a password change, a phone change, a reauth) gives the session a new token and keeps its id and its revoked_at, so
+// "not revoked" alone does not tell a request resolved before the change from one resolved after it. An empty hash holds for
+// nothing. A route that must not outlive a credential change reads this under UserLock (P3 6.4).
+func (t Tx) SessionHoldsCookie(id uuid.UUID, hash []byte) (bool, error) {
+	if len(hash) == 0 {
+		return false, nil
+	}
+	var holds bool
+	err := t.tx.QueryRow(t.ctx, qSessionHoldsCookie, t.tenant, id, hash).Scan(&holds)
+	ok, err := notFound(err)
+	return ok && holds, err
+}
+
+const qNotificationAddKeyed = `INSERT INTO ctrlz.notifications (tenant_id, kind, severity, params) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`
+
+// NotificationAddKeyed writes a notice whose params carry a "key" (the unique index of migration 0101 on tenant, kind and key), and
+// writes nothing when the tenant already has that key: the claim notices (D82) are one row per Endpoint an hour.
+func (t Tx) NotificationAddKeyed(kind, severity string, params map[string]string) error {
+	b, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
+	_, err = t.tx.Exec(t.ctx, qNotificationAddKeyed, t.tenant, kind, severity, b)
+	return sanitize(err)
+}
+
+const qAccountCode = `SELECT account_code FROM ctrlz.tenants WHERE id = $1`
+
+// AccountCode reads the six characters the claim link page shows (P3 7.5): the account compares them with its own, so the person who
+// opens a link sent by someone else sees that it is not theirs.
+func (t Tx) AccountCode() (string, error) {
+	var s string
+	if err := t.tx.QueryRow(t.ctx, qAccountCode, t.tenant).Scan(&s); err != nil {
+		return "", sanitize(err)
+	}
+	return s, nil
 }

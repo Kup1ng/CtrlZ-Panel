@@ -72,14 +72,18 @@ func (s *Server) ResetVerify(ctx context.Context, req gen.ResetVerifyRequestObje
 	}
 	b := *req.Body
 	out, err := floored(ctx, floorVerify, func(ctx context.Context) (gen.ResetVerified, error) {
-		if err := s.throttle.OTPVerifyHit(ctx, httpx.ClientIPFrom(ctx)); err != nil {
+		challenge, tagged := s.otp.OpenChallenge(b.ChallengeId) // the zero ref for an id that does not check (D64 nat-proof-tag)
+		if err := s.throttle.OTPVerifyHit(ctx, httpx.ClientIPFrom(ctx), challenge.ID); err != nil {
 			return gen.ResetVerified{}, err
 		}
 		e164, err := phone.Normalize(b.Phone)
 		if err != nil {
 			return gen.ResetVerified{}, errInvalidPhone()
 		}
-		if err := s.otp.Check(ctx, b.ChallengeId, e164, otp.Reset, b.Code); err != nil {
+		if !tagged {
+			return gen.ResetVerified{}, s.untaggedChallenge(b.ChallengeId)
+		}
+		if err := s.otp.Check(ctx, challenge.ID, e164, otp.Reset, b.Code); err != nil {
 			return gen.ResetVerified{}, err
 		}
 		u, found, err := s.auth.UserByPhone(ctx, e164)
@@ -110,12 +114,12 @@ func (s *Server) ResetVerify(ctx context.Context, req gen.ResetVerifyRequestObje
 		if err != nil {
 			return gen.ResetVerified{}, err
 		}
-		raw, _ := json.Marshal(resetPayload{OTP: b.ChallengeId})
+		raw, _ := json.Marshal(resetPayload{OTP: challenge.ID})
 		t, err := s.tickets.Put(ctx, ticket.Issue{Kind: store.TicketReset, Tenant: u.TenantID, User: u.UserID, Payload: raw})
 		if err != nil {
 			return gen.ResetVerified{}, err
 		}
-		s.refundOTPVerify(ctx, httpx.ClientIPFrom(ctx)) // a right code is not a guess (tenant-r5-3)
+		s.refundOTPVerify(ctx, httpx.ClientIPFrom(ctx), challenge.ID) // a right code is not a guess (tenant-r5-3)
 		return gen.ResetVerified{Ticket: t.Token.Reveal(), SecondFactor: factor}, nil
 	})
 	if err != nil {

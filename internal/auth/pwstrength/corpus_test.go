@@ -54,7 +54,7 @@ const (
 	// The CPU budget of the corpus: the number of candidates it may hold, and the
 	// wall time it may take on a machine that is not starved. A gate that got slower
 	// fails here before it hurts a login.
-	maxCandidates = 7000 // 6000 before the phone separator family (round 13): about 1000 candidates that return early
+	maxCandidates = 7800 // 6000 before the phone separator family (round 13): about 1000 candidates that return early; 7000 before the Persian families (round 18): about 600 more
 	minCandidates = 4000
 	corpusTime    = 2 * time.Minute
 
@@ -398,6 +398,8 @@ func buildCorpus(t testing.TB, chk *pwstrength.Checker) []candidate {
 	}
 	// The user's own phone number with something between its digits (round 13, primitives-r13-4).
 	tag("", 0, phoneSeparatedRules())
+	// Persian words in Persian letters, typed blind on a US keyboard and in Finglish (round 18, primitives-r18-1).
+	all = append(all, persianRules(t, rng)...)
 
 	// Keep what reaches the strength check, drop duplicates.
 	seen := map[string]bool{}
@@ -427,6 +429,8 @@ func TestCorpusIsBounded(t *testing.T) {
 		"row walk", "row walk reversed", "column or zigzag walk", "repeat x2", "near repeat, last character changed",
 		"near repeat, one character between", "digit in the middle", "year and a symbol", "padding tail", "isiri9147:", "kbdfa:", "composed:",
 		"walk root:", "invisible character", "phone separated by",
+		"persian: word and 123456", "persian: word typed twice", "persian: half-space inside the word", "persian: Arabic yeh and kaf",
+		"persian: typed blind on a US keyboard, ISIRI 9147", "persian: two common words", "persian: three common words", "persian: Finglish word and 123456",
 	} {
 		if !slices.ContainsFunc(c, func(x candidate) bool { return strings.Contains(x.how, how) }) {
 			t.Errorf("no candidate of the family %q", how)

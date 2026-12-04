@@ -2,7 +2,7 @@
 # create roles or databases, or replicate. Only ctrlz_auth and ctrlz_backfill
 # cannot log in.
 #
-# conn_limit and settings are the role defaults of bootstrap/10-cluster.sql
+# conn_limit and settings are the role defaults of bootstrap/15-role-bounds.sql
 # with the values of the TEST profile (testpg psqlVars): the connection limits
 # and the three timeouts come from the Compose profile in a real install, and
 # only the shape is the same. Losing a line of ALTER ROLE ... SET or a
@@ -16,14 +16,21 @@ roles:
   ctrlz_worker: {login: true, conn_limit: 20, settings: {search_path: "pg_catalog, ctrlz", statement_timeout: "60s", lock_timeout: "10s", idle_in_transaction_session_timeout: "120s", transaction_timeout: "120s"}}
   ctrlz_admin: {login: true, conn_limit: 20, settings: {search_path: "pg_catalog, ctrlz", statement_timeout: "60s", lock_timeout: "10s", idle_in_transaction_session_timeout: "120s", transaction_timeout: "120s"}}
   ctrlz_keytool: {login: true, conn_limit: 20, settings: {search_path: "pg_catalog, ctrlz", statement_timeout: "60s", lock_timeout: "10s", idle_in_transaction_session_timeout: "120s", transaction_timeout: "120s"}}
+  # The login of the one-shot domain-apply container only (P4 3.2 item 6, 10.4): it reads domain_settings and the two web
+  # certificates and writes the applied_* columns, nothing else.
+  ctrlz_domain_apply: {login: true, conn_limit: 20, settings: {search_path: "pg_catalog, ctrlz", statement_timeout: "60s", lock_timeout: "10s", idle_in_transaction_session_timeout: "120s", transaction_timeout: "120s"}}
   ctrlz_auth:     {login: false, conn_limit: -1, settings: {}}
   ctrlz_backfill: {login: false, conn_limit: -1, settings: {}}
+  # Owner of the definer functions that act for the tenant of the call (db-r18-1). It has no policy but
+  # tenant_isolation, and no grant beyond what those functions read and write.
+  ctrlz_scoped:   {login: false, conn_limit: -1, settings: {}}
 
 # pg_auth_members: exactly these, and nothing else. The migrator can SET ROLE
 # to them but does not inherit their rights.
 memberships:
   - {role: ctrlz_auth,     member: ctrlz_migrator, inherit: false, set: true, admin: false}
   - {role: ctrlz_backfill, member: ctrlz_migrator, inherit: false, set: true, admin: false}
+  - {role: ctrlz_scoped,   member: ctrlz_migrator, inherit: false, set: true, admin: false}
 
 # Owners of schemas.
 schema_owners:
@@ -31,6 +38,21 @@ schema_owners:
   ctrlz_fn: ctrlz_auth
   ctrlz_ext: ctrlz_migrator
   river: ctrlz_migrator
+
+# A function of these schemas may also belong to this one other role (db-r18-1): the definer functions of ctrlz_fn
+# are ctrlz_auth's or ctrlz_scoped's, and which is judged per function against functions.yaml (check 10).
+function_owners:
+  ctrlz_fn: ctrlz_scoped
+
+# Owner of the database (10-cluster.sql: CREATE DATABASE ... OWNER ctrlz_migrator). The objects of a
+# schema belong to the owner of that schema above, every one of them, of every kind (relations,
+# functions, types, operators, operator classes and families, collations, conversions, text search
+# objects, statistics objects, extensions: db-r17-11, db-r17-15; reachcheck.WrongOwners). There is
+# no second map to keep: a schema listed above is asked for everything, and ctrlz_fn, which holds
+# the definer functions, is owned by ctrlz_auth as are they. An owner holds every right on an object
+# whatever its ACL says, so ownership is judged by catalog check 09 and, on every start, by
+# reachcheck.JudgeBootstrapState.
+database_owner: ctrlz_migrator
 
 # Extensions.
 extensions: [btree_gist, plpgsql]

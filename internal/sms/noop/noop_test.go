@@ -105,7 +105,7 @@ func TestUnwritableFileIsATransientFailure(t *testing.T) {
 	n, _ := noop.New("test", filepath.Join(t.TempDir(), "no-such-dir", "x.jsonl"))
 	_, err := n.Send(context.Background(), sms.Message{To: "+989121234567"}, sms.ProviderTemplate{})
 	var e *sms.Error
-	if !errors.As(err, &e) || e.Class != sms.Transient {
+	if !errors.As(err, &e) || e.Class() != sms.Transient {
 		t.Errorf("%v", err)
 	}
 }

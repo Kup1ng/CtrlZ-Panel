@@ -110,7 +110,8 @@ func TestPasskey(t *testing.T) {
 		if !cfg.PK {
 			t.Fatal("passkey_enabled should be true")
 		}
-		owner.post("/account/passkeys/begin", nil).want(403, "reauth_required")
+		// Class session since AU2: begin writes only a ticket, and the proof is asked for at finish (p1-auth 3.5a).
+		owner.post("/account/passkeys/begin", nil).want(200, "")
 		owner.reauthPassword(pwA).want(204, "")
 		bOwner.reauthPassword(pwB).want(204, "")
 
@@ -131,6 +132,13 @@ func TestPasskey(t *testing.T) {
 		owner.addPasskey(aKey).want(401, "passkey_invalid")
 
 		bOwner.addPasskey(bKey).want(201, "")
+		// Adding a passkey tells the owner (tenant-r18-5): one notice each, in the tenant that added it. The refused
+		// second attempt of A above wrote none (it is the same transaction as the credential).
+		for name, tenant := range map[string]any{"A": A.Tenant, "B": B.Tenant} {
+			if n := f.count(`SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = $1 AND kind = 'passkey_added'`, tenant); n != 1 {
+				t.Errorf("tenant %s has %d passkey_added notices, want 1", name, n)
+			}
+		}
 		for _, row := range bOwner.passkeys() {
 			if row.ID == added.Passkey.ID {
 				t.Fatal("B lists A's passkey")
@@ -139,10 +147,20 @@ func TestPasskey(t *testing.T) {
 		bOwner.do("PATCH", "/account/passkeys/"+added.Passkey.ID, map[string]any{"name": "mine"}).want(404, "not_found")
 		bOwner.do("DELETE", "/account/passkeys/"+added.Passkey.ID, nil).want(404, "not_found")
 
-		owner.do("PATCH", "/account/passkeys/"+added.Passkey.ID, map[string]any{"name": "  "}).want(422, "validation_failed")
+		owner.do("PATCH", "/account/passkeys/"+added.Passkey.ID, map[string]any{"name": "  "}).want(400, "bad_request")                    // blank: the schema now refuses it before the handler (tenant-r18-3)
 		owner.do("PATCH", "/account/passkeys/"+added.Passkey.ID, map[string]any{"name": strings.Repeat("a", 65)}).want(400, "bad_request") // the schema, before the handler (rule boundary-input)
 		owner.do("PATCH", "/account/passkeys/"+added.Passkey.ID, map[string]any{"name": "Laptop"}).want(200, "")
-		if m := owner.me(); m.Security.Passkeys != 2 { // the seed's row counts
+		// primitives-r18-3: the half-space of the Persian keyboard is let through by the schema and dropped from the
+		// name by the handler; a name that is only half-spaces is empty and refused.
+		owner.do("PATCH", "/account/passkeys/"+added.Passkey.ID, map[string]any{"name": "لپ\u200cتاپ"}).want(200, "")
+		for _, row := range owner.passkeys() {
+			if row.ID == added.Passkey.ID && row.Name != "لپتاپ" {
+				t.Fatalf("the stored name is %q", row.Name)
+			}
+		}
+		owner.do("PATCH", "/account/passkeys/"+added.Passkey.ID, map[string]any{"name": "\u200c\u200c"}).want(422, "validation_failed")
+		owner.do("PATCH", "/account/passkeys/"+added.Passkey.ID, map[string]any{"name": "a\u200bb"}).want(400, "bad_request") // another invisible character is still refused by the schema
+		if m := owner.me(); m.Security.Passkeys != 2 {                                                                        // the seed's row counts
 			t.Fatalf("me.passkeys = %d", m.Security.Passkeys)
 		}
 	})
@@ -170,6 +188,32 @@ func TestPasskey(t *testing.T) {
 		cb.passkeyLogin(bKey).want(200, "")
 		if m := cb.me(); m.User.ID != B.User || m.Tenant.ID != B.Tenant {
 			t.Fatal("B's passkey did not give B's session")
+		}
+	})
+
+	// T-106: a passkey with user verification is two factors in one gesture, so a user with TOTP on gets a
+	// session from it with no mfa ticket, while the password path of the same user still asks for the code.
+	t.Run("a passkey login needs no second step for a user with TOTP", func(t *testing.T) {
+		f.enableTOTP(A.Tenant, A.User)
+		t.Cleanup(func() {
+			f.env.Exec(t, `UPDATE ctrlz.users SET totp_secret_ct = NULL, totp_enabled_at = NULL, totp_last_step = NULL WHERE id = $1`, A.User)
+		})
+		c := f.client()
+		r := c.passkeyLogin(aKey).want(200, "")
+		var res loginBody
+		r.json(&res)
+		if res.Status != "authenticated" || res.Ticket != "" || r.cookie(session.CookieSession) == nil {
+			t.Fatalf("passkey login of a TOTP user = %+v, want authenticated with a session cookie and no ticket", res)
+		}
+		if m := c.me(); m.User.ID != A.User || !m.Security.TOTPEnabled {
+			t.Fatalf("me = %+v", m)
+		}
+		// The password path of the same user still asks for the second factor and sets no session.
+		f.clearThrottle()
+		r = f.client().loginPassword(A.Phone, pwA, false).want(200, "")
+		r.json(&res)
+		if res.Status != "mfa_required" || res.Ticket == "" || r.cookie(session.CookieSession) != nil {
+			t.Fatalf("password login of a TOTP user = %+v, want mfa_required", res)
 		}
 	})
 

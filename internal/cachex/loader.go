@@ -12,7 +12,8 @@
 //   - A value past its TTL is served stale while one load revalidates it; only the caller
 //     that starts the load waits, and for at most StaleWait.
 //   - After a failed load nobody loads again for RetryAfter, so an outage costs one query
-//     per interval and not one per request. The last good value keeps being served.
+//     per interval and not one per request. The last good value keeps being served until
+//     the bound of the cache's Name (StalenessOf) is passed, and not for ever.
 //   - Invalidate counts a generation. A load remembers the generation it started under, and
 //     its result counts as current only if no Invalidate came meanwhile: the value is
 //     served, but the next Get loads again, so an Invalidate during a load is never lost.
@@ -34,6 +35,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
 )
 
 // Name is which cache a log line is about. It is a closed set, so a line can say it without a
@@ -45,15 +47,70 @@ const (
 	NameAuthConfig  Name = "auth_config"
 	NameValkey      Name = "valkey_client"
 	NameSMSSnapshot Name = "sms_router"
+	NameFreeDNS     Name = "free_dns_public"
+	// NameCatalogNames is the English names of the catalogue filters and services that a statistics list and a log row show.
+	NameCatalogNames Name = "catalog_names"
 )
 
-// Valid reports membership.
+// Names lists every cache. TestEveryNameHasOneStalenessRow reads the constants above from the source and
+// requires each to be here, so a cache added later cannot skip the table below.
+func Names() []Name {
+	return []Name{NameAuthConfig, NameValkey, NameSMSSnapshot, NameFreeDNS, NameCatalogNames}
+}
+
+// Valid reports membership. It is a switch over the constants because the lint of closed string types reads
+// exactly that shape; TestEveryNameHasOneStalenessRow requires every Name to be Valid and listed in Names.
 func (n Name) Valid() bool {
 	switch n {
-	case NameAuthConfig, NameValkey, NameSMSSnapshot:
+	case NameAuthConfig, NameValkey, NameSMSSnapshot, NameFreeDNS, NameCatalogNames:
 		return true
 	}
 	return false
+}
+
+// Staleness is what a cache does with its last good value while every reload fails: it serves it for
+// MaxStale and then refuses (ErrStale), or it serves it for ever and Forever says why that is safe.
+// Exactly one of the two is set.
+type Staleness struct {
+	MaxStale time.Duration
+	Forever  string
+}
+
+// StalenessOf is the one place the choice is made, and it is made per cache Name, not per call site: a
+// call site used to pass a bound or a free sentence, and any non-empty sentence let the cache of a security
+// decision keep its last value for ever with nobody told (round 17, tenant-r17-12; the same shape as the
+// free-text kind column of admin-r9-5). A new cache needs a Name, and a Name needs a row here, so the
+// choice is a diff of this function that review reads next to what the cache holds. A cache that holds a
+// decision (which gateway may send, whether registration is open, which host is trusted) is bounded; only a
+// handle that holds no decision may serve for ever.
+func StalenessOf(n Name) Staleness {
+	switch n {
+	case NameAuthConfig:
+		// The value decides whether registration is open, whether SMS and Passkey are on and which host and
+		// origins are trusted, so an operator who closed registration must not find it still open an hour
+		// later because a refresh has been failing with nobody told (round 15, tenant-r15-4; round 16,
+		// tenant-r16-5). Twenty refresh intervals: an outage of a few minutes costs nothing.
+		return Staleness{MaxStale: 10 * time.Minute}
+	case NameSMSSnapshot:
+		// Which gateways are enabled, their roles and credentials: a gateway the operator has just disabled
+		// or whose key was rotated must not keep being used because the reload keeps failing (round 16,
+		// tenant-r16-12). Past it a send answers ErrNoSnapshot and the row waits for the next claim.
+		return Staleness{MaxStale: 10 * time.Minute}
+	case NameFreeDNS:
+		// The switch and the two addresses of the page without a login (p4-nodes 9.3): an operator who switched free DNS
+		// off must not find the page still telling people to use it because a refresh has been failing. The pages
+		// themselves keep their last answer for five minutes (T-557), so this is the same order of time.
+		return Staleness{MaxStale: 5 * time.Minute}
+	case NameCatalogNames:
+		// A label, not a decision: a name that is hours old costs nothing, and past the bound the page shows the bare id, which is
+		// what it shows before the first load. The bound is long so an outage of Postgres does not blank every name.
+		return Staleness{MaxStale: 24 * time.Hour}
+	case NameValkey:
+		// A client that has connected reconnects by itself, so it never expires, and the value is a handle
+		// and not a decision: a stale one cannot keep anything in force that an operator changed.
+		return Staleness{Forever: "a connected client reconnects by itself and holds no decision"}
+	}
+	panic("cachex: no staleness row for cache " + string(n))
 }
 
 // logEvery is the quietest a kind of line is: a source that keeps failing is retried every
@@ -61,7 +118,7 @@ func (n Name) Valid() bool {
 // says how many events it stands for.
 const logEvery = time.Minute
 
-// ErrStale is what Get returns when the last good value is older than Config.MaxStale and no load
+// ErrStale is what Get returns when the last good value is older than the bound of its Name (StalenessOf) and no load
 // has replaced it: the cache would rather answer with an error than with a value it cannot vouch
 // for any more (round 15, tenant-r15-4).
 var ErrStale = errors.New("cachex: the last good value is too old to serve")
@@ -96,23 +153,17 @@ type Config[T any] struct {
 	// LoadTimeout bounds one load (default 5 s).
 	LoadTimeout time.Duration
 	// StaleWait is the longest the caller that starts a revalidation waits for it while a
-	// stale value exists. Zero serves the stale value at once.
+	// stale value exists. Zero serves the stale value at once (past the TTL, and past MaxStale it refuses at once).
 	StaleWait time.Duration
-	// MaxStale bounds how long the last good value is served while every reload fails. Past it
-	// Get returns ErrStale (or the error of the load that is run) and not the old value. Zero
-	// means unbounded, which is right for a client that reconnects by itself and for a snapshot
-	// whose staleness is harmless; a value that gates a security decision (the public
-	// configuration: is registration open, is Passkey on) sets it, because a source that keeps
-	// failing would otherwise keep an old decision in force with nobody told (round 15,
-	// tenant-r15-4).
-	MaxStale time.Duration
 	// Now is the clock for the TTL, the pause and the log pacing (default time.Now). It must not
 	// panic: the goroutine that loads reads it after a panic of the source too.
 	Now func() time.Time
-	// Name and Log say which cache a line is about and where it goes. A load that panics, a
-	// refresh that fails and a value refused as too old are each said at most once a minute (a
-	// nil Log says nothing). Only the cache's name, the type of a panic value, the class of a
-	// failure and a count are logged, never the value or the error text.
+	// Name and Log say which cache a line is about and where it goes, and both are required: a cache
+	// that fails or panics without a line is a cache nobody can see fail (round 16, tenant-r16-12: the
+	// Valkey client and the SMS router had a name and no logger, so sayPanic, sayFailed and sayStale
+	// wrote nothing for them). A load that panics, a refresh that fails and a value refused as too old
+	// are each said at most once a minute. Only the cache's name, the type of a panic value, the
+	// class of a failure and a count are logged, never the value or the error text.
 	Name Name
 	Log  *slog.Logger
 	// Release is called with a value that Reset drops, and with the result of a load that
@@ -124,6 +175,9 @@ type Config[T any] struct {
 // Loader caches one value of type T.
 type Loader[T any] struct {
 	cfg Config[T]
+	// maxStale is the bound of the cache's Name in the one table of staleness (StalenessOf); a call site
+	// does not pass it.
+	maxStale time.Duration
 
 	mu      sync.Mutex
 	val     T
@@ -142,11 +196,15 @@ type Loader[T any] struct {
 
 // flight is one load in progress. val and err are written before done is closed.
 type flight[T any] struct {
-	done  chan struct{}
-	gen   uint64
-	epoch uint64
-	val   T
-	err   error
+	// waiters counts the callers parked on this flight (wait adds and removes itself). It exists so that a
+	// test waits on the condition "the others have joined" and not on a clock (round 17, tenant-r17-13); no
+	// decision of the loader reads it.
+	waiters atomic.Int32
+	done    chan struct{}
+	gen     uint64
+	epoch   uint64
+	val     T
+	err     error
 	// once makes finish idempotent: the load closes done on its own path, and the deferred guard
 	// closes it when a panic skipped that.
 	once sync.Once
@@ -157,6 +215,15 @@ func New[T any](cfg Config[T]) *Loader[T] {
 	if cfg.Load == nil {
 		panic("cachex: Config.Load is required")
 	}
+	// The choices a cache must make are refused here, at construction, and not left to a default: a
+	// cache with no logger or no staleness decision cannot be built, so no call site can leave them out
+	// (the construction form of rule cache-loader; TestNewRefusesAConfigThatLeavesAChoiceOut).
+	if !cfg.Name.Valid() {
+		panic("cachex: Config.Name must be a member of the closed set of cache names")
+	}
+	if cfg.Log == nil {
+		panic("cachex: Config.Log is required")
+	}
 	if cfg.RetryAfter <= 0 {
 		cfg.RetryAfter = defaultRetryAfter
 	}
@@ -166,11 +233,7 @@ func New[T any](cfg Config[T]) *Loader[T] {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	log := cfg.Log
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
-	return &Loader[T]{cfg: cfg, log: log}
+	return &Loader[T]{cfg: cfg, log: cfg.Log, maxStale: StalenessOf(cfg.Name).MaxStale}
 }
 
 // expired says a current value is past its TTL. The caller holds mu.
@@ -194,7 +257,9 @@ func (l *Loader[T]) lastGood() (T, error) {
 func (l *Loader[T]) start() *flight[T] {
 	f := &flight[T]{done: make(chan struct{}), gen: l.gen, epoch: l.epoch}
 	l.flight = f
-	go l.run(f)
+	// Started through safego (rule goroutine-recover): run keeps its own panic as a failed load below,
+	// and the helper is the backstop for the lines that guard cannot reach.
+	safego.Go(l.log, l.cfg.Name, func() { l.run(f) })
 	return f
 }
 
@@ -308,6 +373,8 @@ func (l *Loader[T]) sayStale(age time.Duration) {
 // wait waits for a flight, for at most limit when limit is positive, and for ctx. It
 // reports whether the flight finished.
 func wait[T any](ctx context.Context, f *flight[T], limit time.Duration) (finished bool, err error) {
+	f.waiters.Add(1)
+	defer f.waiters.Add(-1)
 	var timeout <-chan time.Time
 	if limit > 0 {
 		t := time.NewTimer(limit)
@@ -340,7 +407,7 @@ func (l *Loader[T]) Get(ctx context.Context) (T, error) {
 	for {
 		l.mu.Lock()
 		now := l.cfg.Now()
-		if l.have && l.cfg.MaxStale > 0 && now.Sub(l.at) >= l.cfg.MaxStale {
+		if l.have && l.maxStale > 0 && now.Sub(l.at) >= l.maxStale {
 			// Every reload since the value was good has failed (or none ran), and the value is
 			// older than the caller of this cache can vouch for: it is not served. A caller gets
 			// the answer of a load that runs now, or ErrStale during the pause after a failure.
@@ -355,8 +422,20 @@ func (l *Loader[T]) Get(ctx context.Context) (T, error) {
 				f = l.start()
 			}
 			l.mu.Unlock()
-			if _, err := wait(ctx, f, 0); err != nil {
-				return zero, err
+			// The wait is bounded like the one of a stale value (StaleWait): every request of the process,
+			// the Host check of an anonymous one included, comes through here while the source is down, and
+			// each used to wait out the whole flight (LoadTimeout) with nothing to serve (round 16,
+			// tenant-r16-5). Zero StaleWait means no wait: the refusal is the answer.
+			var finished bool
+			if l.cfg.StaleWait > 0 {
+				var err error
+				if finished, err = wait(ctx, f, l.cfg.StaleWait); err != nil {
+					return zero, err
+				}
+			}
+			if !finished {
+				l.sayStale(age)
+				return zero, ErrStale
 			}
 			if f.err != nil {
 				if !errors.Is(f.err, ErrReset) {
@@ -386,10 +465,14 @@ func (l *Loader[T]) Get(ctx context.Context) (T, error) {
 			}
 			f = l.start()
 			l.mu.Unlock()
-			if finished, _ := wait(ctx, f, l.cfg.StaleWait); finished && f.err == nil {
-				return f.val, nil
+			// wait() reads a limit of zero as "no limit", so a zero StaleWait must not reach it: it means the stale value is
+			// served at once, and the caller that starts the load is not held for the whole of it (C12-r3-1).
+			if l.cfg.StaleWait > 0 {
+				if finished, _ := wait(ctx, f, l.cfg.StaleWait); finished && f.err == nil {
+					return f.val, nil
+				}
 			}
-			return stale, nil // the wait ran out, the caller left, or the load failed
+			return stale, nil // no wait, the wait ran out, the caller left, or the load failed
 		}
 		if f == nil {
 			f = l.start()
@@ -469,6 +552,18 @@ func (l *Loader[T]) Reset() {
 	if had && l.cfg.Release != nil {
 		l.cfg.Release(v)
 	}
+}
+
+// Waiting is the number of callers parked on the load in flight (the one that started it included), for tests:
+// a test that needs "the others have queued behind the load" waits until it is that many, and not for a time.
+func (l *Loader[T]) Waiting() int {
+	l.mu.Lock()
+	f := l.flight
+	l.mu.Unlock()
+	if f == nil {
+		return 0
+	}
+	return int(f.waiters.Load())
 }
 
 // Loading reports whether a load is in flight, for tests.

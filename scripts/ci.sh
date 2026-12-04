@@ -2,11 +2,26 @@
 # Local CI for the Panel repository. Fails on the first problem.
 #   scripts/ci.sh          everything, including the container tests (needs Docker)
 #   scripts/ci.sh -short   skip the tests that start Postgres
+#
+# A full run (no -short) also runs the Compose smoke, and it runs under CTRLZ_CI=1, where a check that needs
+# something of the host fails and does not skip. The smoke's IPv6 source-address check needs an IPv6 address
+# of this host in CTRLZ_SMOKE_IPV6 (a global or unique-local one; the CI job adds one to the loopback
+# interface), and this script stops at the start when it is not set, so a host without IPv6 learns it at once
+# and not after the tests. On such a host run `scripts/ci.sh -short`, and the smoke on its own
+# (scripts/compose-smoke.sh without CTRLZ_CI, where the IPv6 check says SKIPPED).
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 short=""
 [ "${1:-}" = "-short" ] && short="-short"
 gobin=$(go env GOPATH)/bin
+
+# See the header: under CTRLZ_CI the smoke's IPv6 check cannot skip, so the input it needs is checked first
+# (admin-r16-29; TestCIScriptAsksForTheIPv6InputBeforeItExportsCTRLZ_CI holds the order).
+if [ -z "$short" ] && [ -z "${CTRLZ_SMOKE_IPV6:-}" ]; then
+  echo "ci: CTRLZ_SMOKE_IPV6 is not set. The Compose smoke runs under CTRLZ_CI and its IPv6 check cannot skip:" >&2
+  echo "ci: set it to an IPv6 address of this host, or run scripts/ci.sh -short (see the header)." >&2
+  exit 1
+fi
 
 # The host compiler must be the one go.mod pins, before anything is judged with it.
 "$here/scripts/go-pin-check.sh"
@@ -71,8 +86,20 @@ baseline="$here/scripts/proto-baseline/image.binpb"
 
 # The Panel module.
 cd "$here"
-test -z "$(gofmt -l cmd internal tools migrations)" || { echo "gofmt: run gofmt -w"; gofmt -l cmd internal tools migrations; exit 1; }
+# Every Go file of the tree, not the four directories somebody listed: deploy/ and api/ held Go that no gofmt
+# gate read (round 18, admin-r18-9). git knows the tree, new files included; internal/lint
+# TestEveryGoFileIsFormatted is the same question without git, which the published tree check also asks.
+gofiles() { git ls-files --cached --others --exclude-standard -- '*.go' 2>/dev/null || find . -name '*.go' -not -path '*/node_modules/*' -not -path './.git/*'; }
+unformatted=$(gofiles | xargs gofmt -l)
+test -z "$unformatted" || { echo "gofmt: run gofmt -w"; echo "$unformatted"; exit 1; }
 go run ./tools/genmig -check
+# A published migration is frozen (rules.md rule 27, db-r16-28): the manifest may only grow against the
+# copy the last published snapshot carried. The publisher passes that snapshot's applied.sum here; without
+# it the Go test TestTheManifestOnlyGrowsAgainstTheEarlierCopyTheRepositoryCarries compares with git
+# history (CTRLZ_CI=1 makes a missing history a failure).
+if [ -n "${CTRLZ_EARLIER_MANIFEST:-}" ]; then
+  go run ./tools/genmig -against "$CTRLZ_EARLIER_MANIFEST" ${CTRLZ_MANIFEST_ALLOW:+-allow "$CTRLZ_MANIFEST_ALLOW"}
+fi
 go build ./...
 # The server code of both APIs is generated from the OpenAPI documents (spec 2.2).
 # Regenerate into a temporary file and compare, so a document edit without
@@ -112,14 +139,15 @@ fi
 # time floors and the Argon2 gate) and ran into 40 minutes at -p 4 on a loaded machine,
 # panicking with a test that was only 6 s in. Nothing hung; the budget was too small.
 # Raise it again here, not per test: the oracle states must not be made parallel, as
-# they compare durations and contention would manufacture differences.
+# they compare durations and contention would manufacture differences. After the Valkey sweep tests
+# (auth-valkey-sweep) internal/lint alone took 51 minutes on a quiet machine and 116 on a loaded one, so 180.
 # -p: each container package starts its own Postgres (and Valkey); at the default
 # of one package per CPU Docker Desktop timed out starting them (A7). Raise it on
 # a bigger machine with CTRLZ_TEST_PACKAGES.
 # CTRLZ_CI makes a test that needs something of the host (a second address) fail and not skip, so a
 # host that lacks it cannot read as a pass (rule 28, admin-r12-2).
 export CTRLZ_CI=1
-go test -count=1 -timeout "${CTRLZ_TEST_TIMEOUT:-100m}" -p "${CTRLZ_TEST_PACKAGES:-4}" $short ./...
+go test -count=1 -timeout "${CTRLZ_TEST_TIMEOUT:-180m}" -p "${CTRLZ_TEST_PACKAGES:-4}" $short ./...
 
 # Rule tests-that-cannot-fail (P1 auth review, round 5): break the code with each edit of
 # mutants.yaml in a scratch copy of the tree and require the named tests to fail. A mutant

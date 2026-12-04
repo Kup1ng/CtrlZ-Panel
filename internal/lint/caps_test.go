@@ -476,7 +476,11 @@ func registryProblems(entries []caps.Entry, bounds []caps.Bound, methods map[str
 	registered := map[string]bool{}
 	for _, e := range entries {
 		for _, s := range e.Settings {
-			registered[s] = true
+			// The *_cap* net asks about the columns it can name; a limit called anything else is found by
+			// the catalog's discovery by type (internal/store/catalogtest, check 26), not by this spelling.
+			if strings.Contains(s, "_cap") {
+				registered[s] = true
+			}
 		}
 	}
 	for _, c := range columns {
@@ -498,7 +502,15 @@ func registryProblems(entries []caps.Entry, bounds []caps.Bound, methods map[str
 
 // sharedCompareProblems applies rule 4 to every constant SQL text that reaches a
 // database call.
+// limitStatementAllowed and limitStatementUsed are the allow list of caps.LimitStatements and the
+// entries a run met; an entry nothing met is a free pass kept for later and fails (sms-r16-4).
+var limitStatementAllowed, limitStatementUsed = map[string]caps.LimitStatement{}, map[string]bool{}
+
 func sharedCompareProblems(fset *token.FileSet, files []file) []string {
+	limitStatementAllowed, limitStatementUsed = map[string]caps.LimitStatement{}, map[string]bool{}
+	for _, s := range limitStatementsSource() {
+		limitStatementAllowed[s.Pkg+"."+s.Const] = s
+	}
 	info, ok := typeInfo(fset, files)
 	if !ok {
 		return []string{"type information unavailable"}
@@ -524,6 +536,16 @@ func sharedCompareProblems(fset *token.FileSet, files []file) []string {
 			if bad := caps.UnsharedCompare(constant.StringVal(tv.Value)); bad != "" {
 				out = append(out, fmt.Sprintf("%s:%d: SQL compares a cap with %q; use %s", f.path, fset.Position(call.Pos()).Line, bad, caps.Shared+"spent, cap)"))
 			}
+			if col := limitRead(constant.StringVal(tv.Value)); col != "" {
+				name, key := constName(info, call.Args[idx]), constKey(info, call.Args[idx])
+				if s, ok := limitStatementAllowed[key]; ok && key != "" && s.Digest == limitDigest(constant.StringVal(tv.Value)) {
+					limitStatementUsed[key] = true
+				} else if ok && key != "" {
+					out = append(out, fmt.Sprintf("%s:%d: constant %s is listed in caps.LimitStatements but its text is not the one that was reviewed; read it again, and if it still only reads or writes the limit set its Digest to %s", f.path, fset.Position(call.Pos()).Line, name, limitDigest(constant.StringVal(tv.Value))))
+				} else {
+					out = append(out, fmt.Sprintf("%s:%d: SQL (%s) reads %s outside every call of %s; call it, or list the constant in caps.LimitStatements with the reason it only reads or writes the value", f.path, fset.Position(call.Pos()).Line, orLiteral(name), col, caps.Shared+"spent, cap)"))
+				}
+			}
 			return true
 		})
 	}
@@ -545,6 +567,21 @@ func TestCapsAndEndingsRule(t *testing.T) {
 	}
 	for _, p := range sharedCompareProblems(fset, files) {
 		t.Error(p)
+	}
+	if info, ok := typeInfo(fset, files); ok {
+		for _, p := range registryGateProblems(files, info, caps.Entries()) {
+			t.Error(p)
+		}
+	} else {
+		t.Error("type information unavailable")
+	}
+	for _, s := range caps.LimitStatements() {
+		if strings.TrimSpace(s.Reason) == "" {
+			t.Errorf("caps.LimitStatements: %s has no reason", s.Const)
+		}
+		if !limitStatementUsed[s.Pkg+"."+s.Const] {
+			t.Errorf("caps.LimitStatements lists %s of %s, which no SQL constant of the module is, or whose digest is wrong: remove the entry", s.Const, s.Pkg)
+		}
 	}
 	// The Won rule must have looked at something.
 	wonCalls := 0
@@ -653,11 +690,40 @@ func TestSharedCapCompareCanFail(t *testing.T) {
 		bad       int
 	}{
 		{"the shared expression", `const q = "UPDATE t SET c = c + 1 WHERE NOT ctrlz.cap_reached(c, (SELECT s.x_cap FROM s))"; func f() { db.Exec(ctx, q) }`, 0},
-		{"a count compared with a cap", `const q = "UPDATE t SET c = c + 1 WHERE c < (SELECT s.sms_outbox_cap_daily FROM s)"; func f() { db.Exec(ctx, q) }`, 1},
-		{"a cost compared with a cap", `const q = "SELECT cost >= s.sms_cost_cap_daily FROM s"; func f() { db.Exec(ctx, q) }`, 1},
-		{"the cap on the left", `const q = "SELECT 1 FROM s WHERE s.otp_cap_ip <= 3"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a count compared with a cap", `const q = "UPDATE t SET c = c + 1 WHERE c < (SELECT s.sms_outbox_cap_daily FROM s)"; func f() { db.Exec(ctx, q) }`, 2},
+		{"a cost compared with a cap", `const q = "SELECT cost >= s.sms_cost_cap_daily FROM s"; func f() { db.Exec(ctx, q) }`, 2},
+		{"the cap on the left", `const q = "SELECT 1 FROM s WHERE s.otp_cap_ip <= 3"; func f() { db.Exec(ctx, q) }`, 2},
 		{"a text with no cap", `const q = "SELECT 1 WHERE a < b"; func f() { db.Exec(ctx, q) }`, 0},
+		// sms-r17-10: judged limit by limit, and a whole row of a limit table names none.
+		{"cap_reached for one limit, another compared by hand", `const q = "SELECT 1 WHERE ctrlz.cap_reached(n, (SELECT otp_cap_ip FROM t)) AND m < (SELECT sms_outbox_cap_daily FROM t)"; func f() { db.Exec(ctx, q) }`, 2},
+		{"one limit, only inside the shared call", `const q = "SELECT 1 WHERE ctrlz.cap_reached(n, (SELECT otp_cap_ip FROM t))"; func f() { db.Exec(ctx, q) }`, 0},
+		{"a star over a limit table", `const q = "SELECT * FROM ctrlz.system_settings"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a row function over a limit table", `const q = "SELECT to_jsonb(s) FROM ctrlz.system_settings s"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a returning star on an entitlement table", `const q = "UPDATE ctrlz.tenant_entitlements SET x = 1 RETURNING *"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a qualified star over a limit table", `const q = "SELECT s.* FROM ctrlz.plans s"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a count star is no row", `const q = "SELECT count(*) FROM ctrlz.system_settings"; func f() { db.Exec(ctx, q) }`, 0},
+		{"a bare alias is the row", `const q = "SELECT s FROM ctrlz.system_settings s"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a cast of the alias", `const q = "SELECT s::text FROM ctrlz.system_settings s"; func f() { db.Exec(ctx, q) }`, 1},
+		{"TABLE of a limit table", `const q = "TABLE ctrlz.system_settings"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a non-limit column of a limit table", `const q = "SELECT registration_mode FROM ctrlz.system_settings"; func f() { db.Exec(ctx, q) }`, 0},
+		{"a star over another table", `const q = "SELECT * FROM ctrlz.users"; func f() { db.Exec(ctx, q) }`, 0},
 		{"a constant built from parts", `const part = "(SELECT s.x_cap FROM s)"; const q = "SELECT 1 WHERE c >= " + part; func f() { db.Exec(ctx, q) }`, 1},
+		// sms-r16-4: no spelling of a comparison is looked for; any text that names a limit and does not call
+		// the shared expression is refused unless its constant is on caps.LimitStatements.
+		{"a limit compared through a CTE alias", `const q = "WITH s AS (SELECT sms_outbox_cap_daily AS c FROM t) SELECT 1 WHERE n < (SELECT c FROM s)"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a limit under BETWEEN", `const q = "SELECT 1 WHERE n BETWEEN 0 AND (SELECT otp_cap_ip FROM t)"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a limit in a GREATEST", `const q = "SELECT GREATEST(otp_cap_net24, 0) - n FROM t"; func f() { db.Exec(ctx, q) }`, 1},
+		{"a text written at the call", `func f() { db.Exec(ctx, "SELECT sms_outbox_cap_daily FROM t") }`, 1},
+		{"a constant nobody listed", `const qUnlisted = "SELECT sms_outbox_cap_daily FROM t"; func f() { db.Exec(ctx, qUnlisted) }`, 1},
+		{"a column that is not a limit", `const q = "SELECT open_grace_days FROM t"; func f() { db.Exec(ctx, q) }`, 0},
+		// sms-r16-29: a listed statement is the declared object with the reviewed text, not a name.
+		{"a constant on the list with its reviewed text", `const qListed = "SELECT sms_outbox_cap_daily FROM t"; func f() { db.Exec(ctx, qListed) }`, 0},
+		{"a listed constant edited to compare by hand", `const qListed = "SELECT 1 FROM t WHERE n < (SELECT sms_outbox_cap_daily FROM t)"; func f() { db.Exec(ctx, qListed) }`, 2},
+		{"a listed constant re-indented is the same statement", `const qListed = "SELECT   sms_outbox_cap_daily    FROM t"; func f() { db.Exec(ctx, qListed) }`, 0},
+	}
+	defer func(f func() []caps.LimitStatement) { limitStatementsSource = f }(limitStatementsSource)
+	limitStatementsSource = func() []caps.LimitStatement {
+		return []caps.LimitStatement{{Const: "qListed", Pkg: "internal/store", Digest: limitDigest("SELECT sms_outbox_cap_daily FROM t"), Reason: "planted"}}
 	}
 	for _, c := range cases {
 		fset := token.NewFileSet()
@@ -668,6 +734,209 @@ func TestSharedCapCompareCanFail(t *testing.T) {
 		fs := []file{{path: "internal/store/x.go", ast: af}, filler(t, fset)}
 		if got := sharedCompareProblems(fset, fs); len(got) != c.bad {
 			t.Errorf("%s: %d problems %v, want %d", c.name, len(got), got, c.bad)
+		}
+	}
+}
+
+// constName is the name of the constant an argument is, or "" for a literal or any other
+// expression: the allow list names a statement by its declaration, so a text written at the call
+// can never be on it.
+func constName(info *types.Info, e ast.Expr) string {
+	var id *ast.Ident
+	switch x := e.(type) {
+	case *ast.Ident:
+		id = x
+	case *ast.SelectorExpr:
+		id = x.Sel
+	case *ast.ParenExpr:
+		return constName(info, x.X)
+	default:
+		return ""
+	}
+	if c, ok := info.Uses[id].(*types.Const); ok {
+		return c.Name()
+	}
+	return ""
+}
+
+func orLiteral(name string) string {
+	if name == "" {
+		return "a text written at the call"
+	}
+	return "constant " + name
+}
+
+// constKey is "<package path under the module>.<name>" of the constant an argument is, or "": the
+// allow list names a statement by the object it is declared as, so a constant of another package
+// with the same name is another statement (sms-r16-29).
+func constKey(info *types.Info, e ast.Expr) string {
+	var id *ast.Ident
+	switch x := e.(type) {
+	case *ast.Ident:
+		id = x
+	case *ast.SelectorExpr:
+		id = x.Sel
+	case *ast.ParenExpr:
+		return constKey(info, x.X)
+	default:
+		return ""
+	}
+	c, ok := info.Uses[id].(*types.Const)
+	if !ok || c.Pkg() == nil {
+		return ""
+	}
+	return strings.TrimPrefix(c.Pkg().Path(), module+"/") + "." + c.Name()
+}
+
+// limitDigest is the digest a caps.LimitStatement pins: the SHA-256 of the statement with its white
+// space collapsed, so a re-indented statement is the same and an edited one is not.
+func limitDigest(sql string) string { return caps.Digest(sql) }
+
+// registryGateProblems asks of every store method a registry entry names as the decision of a cap
+// that it reaches a statement calling ctrlz.cap_reached (sms-r16-26). The registry named the gates of
+// a cap, but nothing read them: a gate that stopped calling the shared expression (the money gate of
+// the OTP claim, once) was reported by the race harness and a mutant only. Now the statement the
+// method runs is found from the method's own body, by the constants it references (go/types objects),
+// and one of them must call the shared expression. Entries that set a limit through a Settings column
+// are judged; a Consts entry (a Go constant) and a single-use entry have no column to compare.
+func registryGateProblems(files []file, info *types.Info, entries []caps.Entry) []string {
+	bodies := map[string]*ast.FuncDecl{}
+	for _, f := range files {
+		if f.test || !strings.HasPrefix(f.path, "internal/store/") || strings.Count(strings.TrimPrefix(f.path, "internal/store/"), "/") > 0 {
+			continue
+		}
+		for _, d := range f.ast.Decls {
+			fd, ok := d.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || len(fd.Recv.List) == 0 || fd.Body == nil {
+				continue
+			}
+			recv := ""
+			switch t := fd.Recv.List[0].Type.(type) {
+			case *ast.Ident:
+				recv = t.Name
+			case *ast.StarExpr:
+				if id, ok := t.X.(*ast.Ident); ok {
+					recv = id.Name
+				}
+			}
+			bodies[recv+"."+fd.Name.Name] = fd
+		}
+	}
+	var out []string
+	for _, e := range entries {
+		if e.Kind != caps.Cap || len(e.Settings) == 0 {
+			continue
+		}
+		for _, m := range append(append([]string(nil), e.Wins...), e.Rows...) {
+			fd := bodies[m]
+			if fd == nil {
+				continue // a method that does not exist is registryProblems' to say
+			}
+			calls := false
+			ast.Inspect(fd.Body, func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				if c, ok := info.Uses[id].(*types.Const); ok && c.Val().Kind() == constant.String && strings.Contains(constant.StringVal(c.Val()), caps.Shared) {
+					calls = true
+				}
+				return !calls
+			})
+			if !calls {
+				out = append(out, fmt.Sprintf("caps: entry %s names %s as a gate of %s, and no SQL constant the method uses calls %s", e.Name, m, strings.Join(e.Settings, ", "), caps.Shared+"spent, cap)"))
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// limitStatementsSource is the registry the lint reads; a can-fail test swaps it to plant an entry
+// whose digest it can compute, and puts it back.
+var limitStatementsSource = caps.LimitStatements
+
+// TestListedLimitStatementIsOfItsPackage: the same name and the same text in another package is
+// another statement (sms-r16-29).
+func TestListedLimitStatementIsOfItsPackage(t *testing.T) {
+	defer func(f func() []caps.LimitStatement) { limitStatementsSource = f }(limitStatementsSource)
+	text := "SELECT sms_outbox_cap_daily FROM t"
+	limitStatementsSource = func() []caps.LimitStatement {
+		return []caps.LimitStatement{{Const: "qListed", Pkg: "internal/store", Digest: limitDigest(text), Reason: "planted"}}
+	}
+	const header = "package pkg\nimport \"context\"\ntype DB struct{}\nfunc (DB) Exec(context.Context, string, ...any) {}\nvar ctx = context.Background()\nvar db DB\n"
+	for path, want := range map[string]int{"internal/store/x.go": 0, "internal/admin/x.go": 1} {
+		fset := token.NewFileSet()
+		af, err := parser.ParseFile(fset, path, header+`const qListed = "`+text+`"; func f() { db.Exec(ctx, qListed) }`, parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sharedCompareProblems(fset, []file{{path: path, ast: af}, filler(t, fset)}); len(got) != want {
+			t.Errorf("%s: %d problems %v, want %d", path, len(got), got, want)
+		}
+	}
+}
+
+// TestRegistryGateCheckCanFail: a method a Cap entry names as its gate whose statement does not call
+// the shared expression is reported, and one that does is not (sms-r16-26).
+func TestRegistryGateCheckCanFail(t *testing.T) {
+	const store = "package store\ntype GlobalTx struct{}\ntype Won struct{}\n"
+	cases := []struct {
+		name, src string
+		want      int
+	}{
+		{"a gate that calls the shared expression", "const qGate = `SELECT 1 WHERE NOT ctrlz.cap_reached(0, 1)`\nfunc (GlobalTx) Gate() Won { _ = qGate; return Won{} }", 0},
+		{"a gate that compares by hand", "const qGate = `SELECT 1 WHERE 0 < 1`\nfunc (GlobalTx) Gate() Won { _ = qGate; return Won{} }", 1},
+		{"a gate that runs no statement of its own", "func (GlobalTx) Gate() Won { return Won{} }", 1},
+	}
+	entries := []caps.Entry{{Name: "x", Kind: caps.Cap, Settings: []string{"x_cap"}, Wins: []string{"GlobalTx.Gate"}}}
+	for _, c := range cases {
+		fset := token.NewFileSet()
+		af, err := parser.ParseFile(fset, "internal/store/x.go", store+c.src, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		fs := []file{{path: "internal/store/x.go", ast: af}}
+		info, ok := typeInfo(fset, fs)
+		if !ok {
+			t.Fatalf("%s: no type information", c.name)
+		}
+		if got := registryGateProblems(fs, info, entries); len(got) != c.want {
+			t.Errorf("%s: %d problems %v, want %d", c.name, len(got), got, c.want)
+		}
+	}
+}
+
+// limitRead is what a Go statement reads of the limits outside ctrlz.cap_reached: a limit column named
+// beside the call, or a whole row of a limit table (sms-r17-10; caps.ReadsLimit and WholeRowOfLimitTable).
+func limitRead(sql string) string {
+	if col := caps.ReadsLimit(sql); col != "" {
+		return "the limit " + col
+	}
+	// What stands inside the call is judged too (sms-r18-11): ReadsLimit cuts each call out with its arguments.
+	if p := caps.SharedArgsProblem(sql); p != "" {
+		return p
+	}
+	if row := caps.WholeRowOfLimitTable(sql); row != "" {
+		return row
+	}
+	return ""
+}
+
+// TestLimitReadSeesInsideTheSharedCompare (sms-r18-11): ReadsLimit cuts each call of ctrlz.cap_reached out
+// with its arguments, so the Go lint asks what stands inside the call separately; a statement that compares a
+// limit by hand inside it is a finding, and the argument shapes the store uses are not.
+func TestLimitReadSeesInsideTheSharedCompare(t *testing.T) {
+	bad := "SELECT 1 WHERE ctrlz.cap_reached(CASE WHEN $1 > (SELECT s.otp_cap_global FROM ctrlz.system_settings s) THEN 1 ELSE 0 END, 1)"
+	if limitRead(bad) == "" {
+		t.Error("a limit compared by hand inside the call was not seen")
+	}
+	for _, good := range []string{
+		"SELECT NOT ctrlz.cap_reached(count(*), $3::int) FROM ctrlz.webauthn_credentials WHERE tenant_id = $1",
+		"SELECT NOT ctrlz.cap_reached(0, (SELECT s.sms_outbox_cap_daily FROM ctrlz.system_settings s)) AS room",
+	} {
+		if got := limitRead(good); got != "" {
+			t.Errorf("a plain call of the shared expression was refused: %s", got)
 		}
 	}
 }

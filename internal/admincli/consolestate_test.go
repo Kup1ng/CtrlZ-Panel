@@ -58,6 +58,7 @@ var consoleCommandKinds = map[string]consoleKind{
 	"rekey":          {kindAudited, "rewrites sealed values (admin_users.totp_secret_ct, sms_gateways.credentials_ct) and writes key.rekeyed in the same transaction whatever the other values did"},
 	"audit-note":     {kindAudited, "the row is the whole change"},
 	"audit":          {kindReads, "verifies the chain and changes nothing"},
+	"sms":            {kindAudited, "pending reads; confirm makes pending gateway credentials the active ones and discard drops them, each writing sms.gateway_change in the same transaction"},
 }
 
 func TestEveryConsoleCommandSaysWhetherItClearsTheThrottle(t *testing.T) {
@@ -260,6 +261,11 @@ var consoleSamples = map[string][]consoleSample{
 	"audit-note": {
 		{"a rotation", nil, []string{"audit-note", "key.rotated", "--domain", "admin_totp", "--key-number", "2"}, 0, true},
 	},
+	"sms": {
+		{"pending", func(t *testing.T, r *rig) { plantPending(t, r, "1234") }, []string{"sms", "pending"}, 0, false},
+		{"confirm", func(t *testing.T, r *rig) { plantPending(t, r, "1234") }, []string{"sms", "confirm", "sms_ir", "--hint", "1234", "--fingerprint", "{fp}"}, 0, true},
+		{"discard", func(t *testing.T, r *rig) { plantPending(t, r, "1234") }, []string{"sms", "discard", "sms_ir"}, 0, true},
+	},
 	"audit": {
 		{"verify", nil, []string{"audit", "verify"}, 0, false},
 	},
@@ -291,7 +297,13 @@ func TestEveryNonThrottleConsoleCommandKeepsItsKind(t *testing.T) {
 				}
 				r.seedLockOutState()
 				state0, audit0 := r.consoleStateSnapshot()
-				if code := r.run(s.args...); code != s.code {
+				args := append([]string(nil), s.args...)
+				for i, a := range args {
+					if a == "{fp}" {
+						args[i] = r.pendingFP() // the fingerprint of the pair the setup planted
+					}
+				}
+				if code := r.run(args...); code != s.code {
 					t.Fatalf("exit %d, want %d; stderr %q", code, s.code, r.errb.String())
 				}
 				state1, audit1 := r.consoleStateSnapshot()

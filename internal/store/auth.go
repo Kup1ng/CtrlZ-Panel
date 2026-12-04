@@ -38,7 +38,7 @@ func (s *Store) Auth() AuthLookups { return AuthLookups{s: s} }
 // of Tx or GlobalTx instead, and a throttle hit, which must outlive a rollback, is made
 // before the transaction opens.
 func one[T any](ctx context.Context, s *Store, sql string, scan func(pgx.Row) (T, error), args ...any) (T, bool, error) {
-	if ctx.Value(txMarker{}) != nil {
+	if ctx.Value(txMarker{}) != nil || scopeBusy(ctx) { // the marker sees the chain, the scope sees the request (scope.go)
 		var zero T
 		return zero, false, ErrNested
 	}
@@ -151,7 +151,7 @@ FROM ctrlz_fn.auth_token_by_hash($1)`
 // TokenByHash finds an API token by the SHA-256 of its value.
 func (a AuthLookups) TokenByHash(ctx context.Context, hash []byte) (TokenInfo, bool, error) {
 	return one(ctx, a.s, qTokenByHash, func(r pgx.Row) (v TokenInfo, err error) {
-		err = r.Scan(&v.TenantID, &v.UserID, &v.TokenID, &v.Kind, &v.AllowedIPs, &v.TenantStatus, &v.RevokedAt)
+		err = r.Scan(&v.TenantID, &v.UserID, &v.TokenID, &v.Kind, scanPrefixes(&v.AllowedIPs), &v.TenantStatus, &v.RevokedAt)
 		return v, err
 	}, hash)
 }
@@ -301,19 +301,43 @@ const qOTPIssue = `SELECT id, allowed FROM ctrlz_fn.auth_otp_issue($1, $2, $3, $
 // it counts on its own phone key and passes the soft breaker. Decoys pass
 // false.
 func (a AuthLookups) OTPIssue(ctx context.Context, phone, purpose string, codeHash, deliveryCT []byte, ip netip.Addr, trusted bool) (OTPIssued, error) {
-	var ipArg any
-	if ip.IsValid() {
-		ipArg = ip.Unmap()
-	}
-	v, _, err := one(ctx, a.s, qOTPIssue, func(r pgx.Row) (v OTPIssued, err error) {
-		var id *uuid.UUID
-		err = r.Scan(&id, &v.Allowed)
-		if id != nil {
-			v.ID = *id
-		}
-		return v, err
-	}, phone, purpose, codeHash, deliveryCT, ipArg, trusted)
+	v, _, err := one(ctx, a.s, qOTPIssue, scanOTPIssued, phone, purpose, codeHash, deliveryCT, addrArg(ip), trusted)
 	return v, err
+}
+
+// scanOTPIssued reads the one row of auth_otp_issue. A refusal answers a NULL id, which stays the nil uuid.
+func scanOTPIssued(r pgx.Row) (v OTPIssued, err error) {
+	var id *uuid.UUID
+	err = r.Scan(&id, &v.Allowed)
+	if id != nil {
+		v.ID = *id
+	}
+	return v, err
+}
+
+// OTPIssueForTenant is OTPIssue made inside the transaction of one tenant, on that transaction's one connection
+// (no second connection is taken, so it cannot nest). It exists for the one challenge that has an owner before it has
+// an account: the code for the NEW number of a phone change (question 15, migration 0061). auth_otp_issue stamps
+// otp_challenges.tenant_id itself, from the account of the phone for the other purposes and from the setting of the
+// transaction for phone_new; the function that completes the change reads the challenge as ctrlz_scoped, which sees
+// only the rows of the tenant of its setting, so a phone_new code issued with no setting could never be used.
+// The caller is the tenant API, so the refusals of the caps and the cooldown are answered as for OTPIssue (Allowed
+// false, nothing stored) and the transaction commits with nothing in it.
+func (a AuthLookups) OTPIssueForTenant(ctx context.Context, tenant uuid.UUID, phone, purpose string, codeHash, deliveryCT []byte, ip netip.Addr, trusted bool) (OTPIssued, error) {
+	// The same refusal as every single-statement call (one): a request holds one connection at a time, and this call
+	// opens a transaction of its own, so a context that already belongs to one (or to a busy request scope) is refused
+	// before the tenant is even looked at.
+	if scopeBusy(ctx) || ctx.Value(txMarker{}) != nil {
+		return OTPIssued{}, ErrNested
+	}
+	var out OTPIssued
+	err := a.s.WithTenant(ctx, tenant, TxOpts{}, func(tx Tx) error {
+		var err error
+		args := []any{phone, purpose, codeHash, deliveryCT, addrArg(ip), trusted}
+		out, err = scanOTPIssued(tx.tx.QueryRow(tx.ctx, qOTPIssue, args...))
+		return sanitize(err)
+	})
+	return out, err
 }
 
 const qOTPCheck = `SELECT outcome FROM ctrlz_fn.auth_otp_check($1, $2, $3, $4)`
@@ -353,9 +377,11 @@ type LinkInfo struct {
 	ParamsHash []byte
 	ExpiresAt  time.Time
 	UsesLeft   int
+	// TenantStatus is the status of the link's tenant (7.1): a link of a tenant that is not active answers like an unknown one.
+	TenantStatus string
 }
 
-const qShareByHash = `SELECT tenant_id, endpoint_id, client, expires_at, uses_left FROM ctrlz_fn.auth_share_by_hash($1)`
+const qShareByHash = `SELECT tenant_id, endpoint_id, client, expires_at, uses_left, status FROM ctrlz_fn.auth_share_by_hash($1)`
 
 // ShareByHash resolves /s/<token>. The caller then spends one use inside
 // WithTenant, with WHERE uses < max_uses.
@@ -363,7 +389,7 @@ func (a AuthLookups) ShareByHash(ctx context.Context, hash []byte) (LinkInfo, bo
 	return one(ctx, a.s, qShareByHash, func(r pgx.Row) (v LinkInfo, err error) {
 		var client *string
 		var left int32
-		err = r.Scan(&v.TenantID, &v.EndpointID, &client, &v.ExpiresAt, &left)
+		err = r.Scan(&v.TenantID, &v.EndpointID, &client, &v.ExpiresAt, &left, &v.TenantStatus)
 		if client != nil {
 			v.Client = *client
 		}
@@ -372,13 +398,13 @@ func (a AuthLookups) ShareByHash(ctx context.Context, hash []byte) (LinkInfo, bo
 	}, hash)
 }
 
-const qDownloadByHash = `SELECT tenant_id, endpoint_id, params_hash, expires_at, uses_left FROM ctrlz_fn.auth_download_by_hash($1)`
+const qDownloadByHash = `SELECT tenant_id, endpoint_id, params_hash, expires_at, uses_left, status FROM ctrlz_fn.auth_download_by_hash($1)`
 
 // DownloadByHash resolves /p/<token>.
 func (a AuthLookups) DownloadByHash(ctx context.Context, hash []byte) (LinkInfo, bool, error) {
 	return one(ctx, a.s, qDownloadByHash, func(r pgx.Row) (v LinkInfo, err error) {
 		var left int32
-		err = r.Scan(&v.TenantID, &v.EndpointID, &v.ParamsHash, &v.ExpiresAt, &left)
+		err = r.Scan(&v.TenantID, &v.EndpointID, &v.ParamsHash, &v.ExpiresAt, &left, &v.TenantStatus)
 		v.UsesLeft = int(left)
 		return v, err
 	}, hash)
@@ -392,7 +418,7 @@ type PublicConfig struct {
 	RPID             string // empty until a Passkey RP ID is set
 	AllowedOrigins   []string
 	PasskeyEnabled   bool
-	SMSAvailable     bool // at least one assigned gateway has a closed breaker
+	SMSAvailable     bool // a routed gateway with usable credentials exists: configuration alone, never a send's outcome (sms-r18-2)
 	// OTPCooldown is system_settings.otp_cooldown_s, the wait between two codes for one phone (10 s to 1 h,
 	// an admin setting). The 202 of a code request says it as resend_after_s and the 429 otp_limited as
 	// Retry-After, the same for every phone, so it says nothing about an account (round 8, tenant-r8-2).
@@ -632,4 +658,23 @@ func (a AuthLookups) ThrottleRefund(ctx context.Context, scope string, key []byt
 func scanOne(r pgx.Row) (n int, err error) {
 	err = r.Scan(&n)
 	return n, err
+}
+
+// ClaimLinkInfo is what the claim link route learns from a value whose tag checked (P3 7.5 step 5): the tenant, the Endpoint, whether
+// the tenant is active, and the account code the link page shows. No column of users is read on this path.
+type ClaimLinkInfo struct {
+	TenantID     uuid.UUID
+	EndpointID   uuid.UUID
+	TenantStatus string
+	AccountCode  string
+}
+
+const qClaimLinkByHash = `SELECT tenant_id, endpoint_id, tenant_status, account_code FROM ctrlz_fn.auth_claim_link_by_hash($1)`
+
+// ClaimLinkByHash resolves a claim link by the SHA-256 of its value. found is false for a value no Endpoint holds.
+func (a AuthLookups) ClaimLinkByHash(ctx context.Context, hash []byte) (ClaimLinkInfo, bool, error) {
+	return one(ctx, a.s, qClaimLinkByHash, func(r pgx.Row) (v ClaimLinkInfo, err error) {
+		err = r.Scan(&v.TenantID, &v.EndpointID, &v.TenantStatus, &v.AccountCode)
+		return v, err
+	}, hash)
 }

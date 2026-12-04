@@ -2,8 +2,11 @@ package sms_test
 
 import (
 	"context"
+	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,11 +27,11 @@ import (
 
 func TestErrorFormatHoldsNothingElse(t *testing.T) {
 	e := sms.NewError("sms_ir", sms.Auth, sms.StatusCode("401"))
-	if e.Error() != "sms: sms_ir auth unknown" {
+	if e.Error() != "sms: sms_ir unknown" {
 		t.Fatalf("a status the table does not name must read unknown, got %q", e.Error())
 	}
 	e = sms.NewError("sms_ir", sms.Recipient, sms.StatusCode("104"))
-	if e.Error() != "sms: sms_ir recipient 104" {
+	if e.Error() != "sms: sms_ir 104" {
 		t.Fatalf("got %q", e.Error())
 	}
 	// Whatever a caller manages to put in the parts (the lint forbids it, but a test or a
@@ -38,7 +41,7 @@ func TestErrorFormatHoldsNothingElse(t *testing.T) {
 	if e.Code != sms.CodeUnknown || e.Provider != sms.ProviderOther {
 		t.Fatalf("off-list parts survived: %q %q", e.Provider, e.Code)
 	}
-	if got := e.Error(); got != "sms: unknown config unknown" {
+	if got := e.Error(); got != "sms: unknown unknown" {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -75,19 +78,24 @@ func TestClassNames(t *testing.T) {
 }
 
 func TestTemplateSet(t *testing.T) {
-	for _, k := range []string{"otp", "otp_reset", "otp_phone", "invite"} {
+	for _, k := range []string{"otp", "otp_reset", "otp_phone"} {
 		if n, ok := sms.PlaceholderCount(k); !ok || n != 1 {
 			t.Errorf("%s: %d %v", k, n, ok)
 		}
 	}
-	if n, ok := sms.PlaceholderCount("account_exists"); !ok || n != 0 {
-		t.Errorf("account_exists: %d %v", n, ok)
+	for _, k := range []string{"account_exists", "notice_passkey", "notice_recovery"} {
+		if n, ok := sms.PlaceholderCount(k); !ok || n != 0 {
+			t.Errorf("%s: %d %v", k, n, ok)
+		}
+	}
+	if sms.ValidTemplate("invite") {
+		t.Error("the invite template is gone: an invite is never sent by SMS (D67)")
 	}
 	if sms.ValidTemplate("welcome") {
 		t.Error("an unknown key is valid")
 	}
-	if len(sms.Templates()) != 5 {
-		t.Error("five templates")
+	if len(sms.Templates()) != 6 {
+		t.Error("six templates")
 	}
 }
 
@@ -95,11 +103,12 @@ func TestTemplateSet(t *testing.T) {
 // TestTheSeedsAreTheMigrationsBodies ties it to the migrations that really
 // build the rows (0011 and the guarded updates of 0041), so neither can drift alone.
 var seededBodies = map[string][2]string{
-	"otp":            {"کد تایید Ctrl Z: {code}. اعتبار ۵ دقیقه؛ آن را به کسی ندهید.", "Ctrl Z code: {code}. Valid for 5 minutes. Do not share it."},
-	"otp_reset":      {"کد بازیابی رمز Ctrl Z: {code}. اگر شما نخواستید، نادیده بگیرید.", "Ctrl Z password reset code: {code}. Ignore this if you did not ask for it."},
-	"otp_phone":      {"کد تغییر شماره Ctrl Z: {code}. اگر شما نبودید، رمز را عوض کنید.", "Ctrl Z phone change code: {code}. If this was not you, change your password."},
-	"invite":         {"شما به Ctrl Z دعوت شده‌اید. کد دعوت: {code}. این کد را در صفحه دعوت پنل وارد کنید.", "You are invited to Ctrl Z. Invite code: {code}. Enter it on the panel's invite page."},
-	"account_exists": {"برای این شماره قبلا حساب Ctrl Z ساخته شده است. از صفحه ورود یا فراموشی رمز استفاده کنید.", "This number already has a Ctrl Z account. Use the login or forgot password page."},
+	"otp":             {"کد تایید Ctrl Z: {code}. اعتبار ۵ دقیقه؛ آن را به کسی ندهید.", "Ctrl Z code: {code}. Valid for 5 minutes. Do not share it."},
+	"otp_reset":       {"کد بازیابی رمز Ctrl Z: {code}. اگر شما نخواستید، نادیده بگیرید.", "Ctrl Z password reset code: {code}. Ignore this if you did not ask for it."},
+	"otp_phone":       {"کد تغییر شماره Ctrl Z: {code}. اگر شما نبودید، رمز را عوض کنید.", "Ctrl Z phone change code: {code}. If this was not you, change your password."},
+	"account_exists":  {"برای این شماره قبلا حساب Ctrl Z ساخته شده است. از صفحه ورود یا فراموشی رمز استفاده کنید.", "This number already has a Ctrl Z account. Use the login or forgot password page."},
+	"notice_passkey":  {"Passkey تازه ثبت شد. شما نبودید؟ رمز Ctrl Z را بازیابی کنید.", "Ctrl Z: a passkey was added to your account. If this was not you, use the forgot password page."},
+	"notice_recovery": {"کدهای بازیابی Ctrl Z عوض شد. شما نبودید؟ کدها و رمز را عوض کنید.", "Ctrl Z: your recovery codes were replaced. If this was not you, make new codes and change your password."},
 }
 
 func TestCheckBody(t *testing.T) {
@@ -224,31 +233,37 @@ func TestPayloadsBindToTheirRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ct, err := sms.SealOTP(ring, "+989121234567", "login", sms.OTPDelivery{Template: "otp", Locale: "fa", Code: secret.New("012345")})
+	hash := []byte("0123456789abcdef0123456789abcdef")
+	ct, err := sms.SealOTP(ring, "+989121234567", "login", hash, sms.OTPDelivery{Template: "otp", Locale: "fa", Code: secret.New("012345")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(ct), "012345") {
 		t.Error("the code is in the ciphertext in clear")
 	}
-	d, err := sms.OpenOTP(ring, "+989121234567", "login", ct)
+	d, err := sms.OpenOTP(ring, "+989121234567", "login", hash, ct)
 	if err != nil || d.Code.Reveal() != "012345" || d.Template != "otp" || d.Locale != "fa" {
 		t.Fatalf("%+v %v", d, err)
 	}
 	// The phone and the purpose are in the AAD: a ciphertext moved to another row
 	// does not open.
-	if _, err := sms.OpenOTP(ring, "+989121234568", "login", ct); err == nil {
+	if _, err := sms.OpenOTP(ring, "+989121234568", "login", hash, ct); err == nil {
 		t.Error("opened under another phone")
 	}
-	if _, err := sms.OpenOTP(ring, "+989121234567", "reset", ct); err == nil {
+	if _, err := sms.OpenOTP(ring, "+989121234567", "reset", hash, ct); err == nil {
 		t.Error("opened under another purpose")
 	}
-	if _, err := sms.SealOTP(ring, "+98", "login", sms.OTPDelivery{Template: "nope", Locale: "fa"}); err == nil {
+	if _, err := sms.SealOTP(ring, "+98", "login", hash, sms.OTPDelivery{Template: "nope", Locale: "fa"}); err == nil {
 		t.Error("sealed an unknown template")
+	}
+	// The hash of the row is in the context too (primitives-r18-2): a ciphertext copied onto a
+	// challenge of the same phone and purpose, which holds another code, does not open.
+	if _, err := sms.OpenOTP(ring, "+989121234567", "login", []byte("another-hash-0123456789abcdef-x"), ct); err == nil {
+		t.Error("opened under another row's code hash")
 	}
 	// A different key, as after a lost key file, gives the one generic error.
 	other, _ := keyring.NewEphemeral(keyring.DomainOTPDelivery, keyring.DomainSMSCred)
-	if _, err := sms.OpenOTP(other, "+989121234567", "login", ct); !errors.Is(err, keyring.ErrOpen) {
+	if _, err := sms.OpenOTP(other, "+989121234567", "login", hash, ct); !errors.Is(err, keyring.ErrOpen) {
 		t.Errorf("wrong key: %v", err)
 	}
 
@@ -353,7 +368,7 @@ func newRig(t *testing.T) *rig {
 func (r *rig) set() {
 	tpls := map[sms.TemplateRef]sms.ProviderTemplate{}
 	for _, g := range []sms.Gateway{r.priGW, r.fbGW} {
-		for _, k := range []string{"otp", "otp_reset", "otp_phone", "invite"} {
+		for _, k := range []string{"otp", "otp_reset", "otp_phone"} {
 			tpls[sms.TemplateRef{Gateway: g.ID, Key: k, Locale: "fa"}] = sms.ProviderTemplate{ID: "100", ParamNames: []string{"CODE"}}
 		}
 		tpls[sms.TemplateRef{Gateway: g.ID, Key: "account_exists", Locale: "fa"}] = sms.ProviderTemplate{ID: "101"}
@@ -395,7 +410,7 @@ func TestRouterFallsBackOnEveryClassButRecipient(t *testing.T) {
 			t.Fatal(err)
 		}
 		a, ok := out.Accepted()
-		if !ok || a.Provider != "melipayamak" || len(out.Attempts) != 2 || out.Attempts[0].Err.Class != c {
+		if !ok || a.Provider != "melipayamak" || len(out.Attempts) != 2 || out.Attempts[0].Err.Class() != c {
 			t.Errorf("%s: %+v", c, out)
 		}
 	}
@@ -410,7 +425,7 @@ func TestRouterStopsOnRecipient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := out.Accepted(); ok || r.fb.calls != 0 || len(out.Attempts) != 1 || out.Last().Class != sms.Recipient {
+	if _, ok := out.Accepted(); ok || r.fb.calls != 0 || len(out.Attempts) != 1 || out.Last().Class() != sms.Recipient {
 		t.Fatalf("a refused number went on to the fallback: %+v fb=%d", out, r.fb.calls)
 	}
 }
@@ -455,7 +470,7 @@ func TestRouterHonoursBreakerAndSkipsSilently(t *testing.T) {
 	r.priGW.BreakerOpenUntil, r.fbGW.BreakerOpenUntil = &u2, &u2
 	r.set()
 	out, err = r.router.Send(context.Background(), req)
-	if err != nil || len(out.Attempts) != 0 || out.Last().Code != "no_gateway" || out.Last().Class != sms.Transient {
+	if err != nil || len(out.Attempts) != 0 || out.Last().Code != "no_gateway" || out.Last().Class() != sms.Transient {
 		t.Fatalf("both open: %+v %v", out, err)
 	}
 }
@@ -504,7 +519,7 @@ func TestRouterLocalProblems(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Attempts) != 2 || !out.Attempts[0].Local || out.Attempts[0].Err.Class != sms.Config || out.Attempts[0].Err.Code != "credentials_unreadable" {
+	if len(out.Attempts) != 2 || !out.Attempts[0].Local || out.Attempts[0].Err.Class() != sms.Config || out.Attempts[0].Err.Code != "credentials_unreadable" {
 		t.Fatalf("an unreadable gateway: %+v", out.Attempts)
 	}
 	// The whole gateway is unusable, so the worker counts it toward the breaker
@@ -578,7 +593,7 @@ func TestRouterKeepsLastSnapshotWhenReloadFails(t *testing.T) {
 	r.src.mu.Lock()
 	r.src.err = errors.New("db down")
 	r.src.mu.Unlock()
-	*r.now = r.now.Add(time.Hour) // stale: forces a reload
+	*r.now = r.now.Add(5 * time.Minute) // stale: forces a reload, and still inside the bound on an old snapshot
 	out, err := r.router.Send(context.Background(), req)
 	if err != nil {
 		t.Fatalf("a failed reload stopped sending: %v", err)
@@ -626,7 +641,7 @@ func TestRouterDropsTextOfAForeignError(t *testing.T) {
 	}
 	out, _ := r.router.Send(context.Background(), req)
 	e := out.Attempts[0].Err
-	if e.Class != sms.Transient || strings.Contains(e.Error(), "SECRET") || strings.Contains(e.Error(), "https") {
+	if e.Class() != sms.Transient || strings.Contains(e.Error(), "SECRET") || strings.Contains(e.Error(), "https") {
 		t.Errorf("a driver's own error text got through: %v", e)
 	}
 }
@@ -1105,7 +1120,8 @@ func bodyUpdates(t *testing.T, file string) map[string][2]string {
 }
 
 // effectiveBodies is what a migrated database holds: the seed of 0011 with the guarded updates of
-// 0041 on top, key/locale to body.
+// 0041 on top, without the two invite rows 0062 deletes and with the four notice rows it adds (and the advice of
+// 0064 on top of them), key/locale to body.
 func effectiveBodies(t *testing.T) map[string]string {
 	t.Helper()
 	seed := seedRows(t, "0011_auth.sql")
@@ -1125,6 +1141,32 @@ func effectiveBodies(t *testing.T) map[string]string {
 			t.Errorf("0041 guards %s with a text that 0011 does not seed, so the update matches nothing", k)
 		}
 		eff[k] = u[0]
+	}
+	// 0062 (D67 and question 19): an invite is never sent by SMS, and a security notice is.
+	delete(eff, "invite/fa")
+	delete(eff, "invite/en")
+	notices := seedRows(t, "0062_notice_sms.sql")
+	if len(notices) != 4 {
+		t.Fatalf("0062 seeds %d templates, spec 9.4 lists the four of the two notices", len(notices))
+	}
+	for k, v := range notices {
+		eff[k] = v
+	}
+	// 0064 (review dec-c-r2-3): the advice of the two notices names an action that evicts the thief. Each update
+	// guards with the text 0062 seeded, so an operator's edit is never overwritten, and its guard must match
+	// what 0062 really seeds or it is dead.
+	advice := bodyUpdates(t, "0064_notice_sms_advice.sql")
+	if len(advice) != 4 {
+		t.Fatalf("0064 updates %d bodies, the two notices have four", len(advice))
+	}
+	for k, u := range advice {
+		if notices[k] != u[1] {
+			t.Errorf("0064 guards %s with a text that 0062 does not seed, so the update matches nothing", k)
+		}
+		eff[k] = u[0]
+	}
+	if len(eff) != 12 {
+		t.Fatalf("a migrated database holds %d templates, spec 9.4 lists 12", len(eff))
 	}
 	return eff
 }
@@ -1160,7 +1202,7 @@ func TestTheSeedsAreTheMigrationsBodies(t *testing.T) {
 func TestOTPBodiesFitOnePart(t *testing.T) {
 	code := secret.New(strings.Repeat("7", otp.CodeLength))
 	eff := effectiveBodies(t)
-	for _, key := range []string{"otp", "otp_reset", "otp_phone"} {
+	for _, key := range []string{"otp", "otp_reset", "otp_phone", "notice_passkey", "notice_recovery"} {
 		// Both the table of spec 9.4 and the bodies a migrated database holds.
 		for src, bodies := range map[string][2]string{
 			"spec 9.4":   {seededBodies[key][0], seededBodies[key][1]},
@@ -1278,7 +1320,7 @@ func TestScrubbedDropsAnInviteCodeWrittenAnotherWay(t *testing.T) {
 // overwrites an edit, so after one save nothing judged the effective body and the single price the
 // owner enters for an OTP message stopped covering it (a 150 character body is three parts, and
 // sms_cost_cap_daily would count a third of the spend).
-func TestCheckBodyLengthBoundsTheThreeOTPBodiesAndNothingElse(t *testing.T) {
+func TestCheckBodyLengthBoundsTheOnePartBodiesAndNothingElse(t *testing.T) {
 	long := strings.Repeat("a", 150) + " {code}"
 	for _, c := range []struct {
 		name, key, locale, body string
@@ -1293,7 +1335,10 @@ func TestCheckBodyLengthBoundsTheThreeOTPBodiesAndNothingElse(t *testing.T) {
 		{"en body with a Persian letter is UCS-2", "otp", "en", "کد {code}", false},
 		{"en body of exactly 160 units", "otp", "en", strings.Repeat("a", 153) + " {code}", true},
 		{"en body of 161 units", "otp", "en", strings.Repeat("a", 154) + " {code}", false},
-		{"invite is not an OTP body", "invite", "fa", strings.Repeat("ا", 200) + " {code}", true},
+		{"account_exists is two parts and not bounded here", "account_exists", "fa", strings.Repeat("ا", 200), true},
+		{"a notice of 200 letters is two parts", "notice_passkey", "fa", strings.Repeat("ا", 200), false},
+		{"the notice_recovery seed fits", "notice_recovery", "fa", seededBodies["notice_recovery"][0], true},
+		{"the notice_passkey seed fits in English", "notice_passkey", "en", seededBodies["notice_passkey"][1], true},
 	} {
 		err := sms.CheckBodyLength(c.key, c.locale, c.body, otp.CodeLength)
 		if (err == nil) != c.ok {
@@ -1301,6 +1346,85 @@ func TestCheckBodyLengthBoundsTheThreeOTPBodiesAndNothingElse(t *testing.T) {
 		}
 		if err != nil && !errors.Is(err, sms.ErrBodyTooLong) {
 			t.Errorf("%s: %v is not ErrBodyTooLong", c.name, err)
+		}
+	}
+}
+
+// The snapshot holds which gateways are enabled and their credentials, so a reload that keeps failing
+// does not keep it in force for ever: past the bound a send answers ErrNoSnapshot, and the refusal is
+// said (round 16, tenant-r16-12). A gateway the operator disabled during the outage is not used.
+func TestRouterStopsSendingWithASnapshotTooOldToVouchFor(t *testing.T) {
+	r := newRig(t)
+	var logs strings.Builder
+	r.router = sms.NewRouter(r.src, classify.Routing{}, sms.WithClock(func() time.Time { return *r.now }), sms.WithLog(slog.New(slog.NewTextHandler(&logs, nil))))
+	if _, err := r.router.Send(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	r.src.mu.Lock()
+	r.src.err = errors.New("db down")
+	r.src.mu.Unlock()
+	*r.now = r.now.Add(time.Hour)
+	if _, err := r.router.Send(context.Background(), req); !errors.Is(err, sms.ErrNoSnapshot) {
+		t.Fatalf("a send with a snapshot an hour old and a source that fails = %v, want ErrNoSnapshot", err)
+	}
+	if !strings.Contains(logs.String(), "cache=sms_router") || strings.Contains(logs.String(), "db down") {
+		t.Errorf("the refusal was not said by name, or the error text leaked:\n%s", logs.String())
+	}
+}
+
+// sms-r16-19: the text of a failure carries no class. The class is read only in classify, and a
+// string cannot be followed by a lint, so it is not put in one: for every class and a spread of
+// codes, the text holds neither the word of the class nor its number.
+func TestAnErrorTextCarriesNoClass(t *testing.T) {
+	for c := sms.Transient; c <= sms.Blacklisted; c++ {
+		for _, code := range []sms.Code{sms.CodeUnknown, sms.CodeTimeout, sms.CodeNoGateway, sms.HTTPCode(503), sms.StatusCode("104")} {
+			text := sms.NewError(sms.ProviderOther, c, code).Error()
+			if strings.Contains(text, c.String()) && !strings.Contains(string(code), c.String()) {
+				t.Errorf("the text of a %s failure holds its class: %q", c, text)
+			}
+		}
+	}
+	// What is stored in a status column is another matter and keeps its bytes: "class:code".
+	if got := sms.NewError(sms.ProviderOther, sms.Auth, sms.HTTPCode(401)).Status().String(); got != "auth:http_401" {
+		t.Fatalf("the status column text changed: %q", got)
+	}
+}
+
+// sms-r16-19: no fmt verb prints the fields of an Error (the class is one of them).
+func TestNoFormatVerbPrintsTheClassOfAnError(t *testing.T) {
+	e := sms.NewError(sms.ProviderOther, sms.Auth, sms.HTTPCode(401))
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%d", "%q", "%x"} {
+		got := fmt.Sprintf(verb, e)
+		if strings.Contains(got, "auth") || strings.Contains(got, "Class") {
+			t.Errorf("%s prints the class: %q", verb, got)
+		}
+	}
+	if got := fmt.Sprintf("%v", struct{ Err *sms.Error }{e}); strings.Contains(got, "auth") {
+		t.Errorf("a struct holding an Error prints the class: %q", got)
+	}
+}
+
+// sms-r17-8: the class of an Error is unexported, so no encoder prints it. Round 16 closed the text and
+// the fmt verbs and left the exported field to encoding/json and encoding/xml.
+func TestAnErrorEncodesNoClass(t *testing.T) {
+	type holder struct {
+		Err *sms.Error
+		N   int
+	}
+	for c := sms.Transient; c <= sms.Blacklisted; c++ {
+		e := sms.NewError(sms.ProviderOther, c, sms.CodeTimeout)
+		for name, v := range map[string]any{"error": e, "struct holding it": holder{Err: e}, "an attempt": sms.Attempt{Err: e}} {
+			j, err := json.Marshal(v)
+			if err != nil {
+				t.Fatalf("%s: json: %v", name, err)
+			}
+			if strings.Contains(strings.ToLower(string(j)), c.String()) || strings.Contains(string(j), "Class") {
+				t.Errorf("json of %s (%s) holds the class: %s", name, c, j)
+			}
+			x, err := xml.Marshal(v)
+			if err == nil && (strings.Contains(strings.ToLower(string(x)), c.String()) || strings.Contains(string(x), "Class")) {
+				t.Errorf("xml of %s (%s) holds the class: %s", name, c, x)
+			}
 		}
 	}
 }

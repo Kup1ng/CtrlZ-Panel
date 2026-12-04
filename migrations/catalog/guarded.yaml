@@ -45,13 +45,26 @@ write:
   # worker held UPDATE (status, deleted_at) and could undo a suspension or lock a healthy
   # tenant out (db-r5-6); the purge, when P5 builds it, is a definer function.
   tenants:
-    free: [home_countries, raw_retention_days, aggregate_retention_months, created_at, updated_at]
+    free: [home_countries, raw_retention_days, aggregate_retention_months, client_cleanup_days, ip_cleanup_days, created_at, updated_at]
     declared:
       admin: [status, admin_hold]
+      # The end of an account (P5 7.4): the worker sets the sequence that the purge waits for, on a tenant that is deleting (the policies
+      # worker_purge_seq and worker_purge_seq_bound). tenant_begin_delete writes status, deleted_at and delete_analytics and clears purge_seq
+      # as ctrlz_scoped, which cannot log in: this check judges login roles only, so that reach is held by grants.yaml and the grants golden
+      # of ctrlz_scoped, and a line for it here is reported as a reach that no role holds.
+      worker: [purge_seq]
   sessions:
     free: [last_seen_at, created_at, updated_at, ip, user_agent]
     declared:
       tenant: "*"
+  # The lock (P2 spec 2.2 item 11, 3.1): its five columns change only through Lock and Unlock of
+  # the tenant API, and through the admin removal of a lock P7 builds (declared as held). The
+  # content columns are written by the guard of internal/profiles, which is code, not a grant.
+  profiles:
+    free: [tenant_id, id, name, kind, version, disabled_until, compiled_hash, created_at, updated_at]
+    declared:
+      tenant: [lock_state, lock_message, lock_password_hash, locked_by, locked_at]
+      admin: [lock_state, lock_message, lock_password_hash, locked_by, locked_at]
   refresh_tokens:
     free: [created_at, updated_at]
     declared:
@@ -96,7 +109,7 @@ write:
   invites:
     free: [created_at]
     declared:
-      admin: [token_hash, phone_e164, locale, created_by, expires_at, revoked_at]
+      admin: [id, token_hash, phone_e164, locale, created_by, expires_at, revoked_at]
   # No login role holds anything on these two: the functions of ctrlz_fn do.
   auth_tickets:
     free: []
@@ -105,14 +118,17 @@ write:
     free: []
     declared: {}
   # The code hash and its attempts are ctrlz_auth's. The sender keeps the sealed
-  # delivery copy and its claim, and nothing else.
+  # delivery copy and its claim, and writes nothing else. It READS the code hash: see the read
+  # section below (primitives-r18-14).
   otp_challenges:
     free: [created_at]
     declared:
       worker: [delivery_ct, delivery_claimed_until, delivery_attempts]
   # The admin queues a test message with the columns of store.qSMSOutboxInsert; the
   # state, the attempt count, the claim and the send time are the worker's and take
-  # their defaults when the admin inserts (sms-r4-7).
+  # their defaults when the admin inserts (sms-r4-7). The one other writer is ctrlz_fn.tenant_notice_sms, which is
+  # owned by the NOLOGIN ctrlz_scoped (not a login role, so not judged here): its INSERT is a line of grants.yaml and
+  # an entry of scopedGlobalReach, and it takes neither a phone nor a text from its caller.
   sms_outbox:
     free: [created_at]
     declared:
@@ -139,8 +155,11 @@ read:
     totp_secret_ct: [admin]
   admin_sessions:
     token_hash: [admin]
+    # AU2 (p1-auth 3.5a): the hash of a step-up token, read back by the admin service like token_hash.
+    step_up_hash: [admin]
   sessions:
     token_hash: [tenant]
+    step_up_hash: [tenant]
   refresh_tokens:
     token_hash: [tenant]
   api_tokens:
@@ -156,8 +175,13 @@ read:
   auth_tickets:
     token_hash: []
     payload: []
+  # The sender reads the code hash back for one reason: the sealed delivery copy is bound to the
+  # hash of its own row (P1 auth review round 18, primitives-r18-2, D64 otp-aad-row), so the
+  # sender cannot open a copy that was moved onto another challenge. The sender holds no auth_mac
+  # key and reads the code in the clear when it opens the copy, so the hash gives it nothing it
+  # could not already compute and no way to test a guess.
   otp_challenges:
-    code_hash: []
+    code_hash: [worker]
     delivery_ct: [worker]
   # The raw keys are phones, networks and addresses, decoys included, and "<phone>|trusted"
   # says a request came from a known device. The sender holds SELECT because its statements read
@@ -181,6 +205,10 @@ read:
   # and the compiler first, stays out, and a new reach fails check 22.
   sms_gateways:
     credentials_ct: [admin, worker]
+    # The credentials a PUT saved and the console has not confirmed (0055): sealed the same way, readable by
+    # the same two roles for the same reasons (rekey re-seals them, `keys status` counts them, and the worker
+    # reads the row with a table-level SELECT), and selected by no sender (admin-r18-1).
+    credentials_pending_ct: [admin, worker]
 
 # Trail tables: the evidence of what happened to an account. A login role may append,
 # and may not UPDATE or DELETE a row unless declared here. `update` maps a role to
@@ -265,7 +293,10 @@ credential_gen:
 # held DELETE on tenants, db-r5-6), or empty admin_users so that the console bootstrap hands
 # a fresh account to whoever calls it (the admin held it, db-r5-1).
 delete:
-  tenants: {}
+  # fn:<name> names a SECURITY DEFINER function of functions.yaml (inert_delete) that deletes from the table; a role is named by its short name. The one
+  # DELETE on tenants in the system is the purge of an account that is deleting (P5 3.3, 7.4); no login role holds DELETE on it.
+  tenants:
+    "fn:worker_purge_tenant": "the purge of an account that is deleting, a day old, past its purge sequence and not held, one statement under the policy auth_purge (P5 7.4)"
   users: {}
   admin_users: {}
   auth_tickets: {}
@@ -276,6 +307,8 @@ delete:
   refresh_tokens:
     tenant: "rotation and logout remove the user's own refresh tokens of its tenant"
     worker: "the retention sweep, a day past the expiry (qSweepRefresh)"
+  profiles:
+    tenant: "the Delete route removes an unlocked profile of its own tenant (P2 spec 3.3)"
   api_tokens:
     tenant: "a user deletes its own API tokens"
   webauthn_credentials:
@@ -312,33 +345,38 @@ delete:
 # nobody decided on. This file is a separate section from `read` only because clocks.yaml
 # covers the tables of `read` and `write`, and those are the auth tables.
 secrets:
-  # The sealed key of a certificate. The hub serves it to nodes, the worker renews it and the
-  # admin issues it (certificates are the panel-node trust, spec PS 7).
+  # The sealed key of a certificate. Only the hub reads it back, to serve it to nodes (certificates are the
+  # panel-node trust, spec PS 7). The admin issues and the worker renews, and both only WRITE a sealed key: an
+  # INSERT or an UPDATE of the column needs no SELECT on it, so neither holds one (P1 auth review round 18,
+  # db-r18-11: the same class as the sealed SMS credentials, a role that never opens a sealed secret does not
+  # read it, because the day the P6 key ring is mounted in its container a compromised process could open every
+  # node's TLS key with no trace). A role that must read it back adds itself here with the reason.
   certificates:
-    wrapped_key_ct: [admin, hub, worker]
+    wrapped_key_ct: [domain_apply, hub]
   # The sealed DoH token of an Endpoint, and the hash the resolver looks it up by.
   endpoints:
     doh_token_ct: [tenant]
     doh_token_hash: [compiler]
+    # D82: the sealed claim link and the hash it is looked up by; the tenant makes, shows and rotates it, and
+    # ctrlz_auth (NOLOGIN) finds it by hash.
+    claim_link_ct: [tenant]
+    claim_link_hash: [tenant]
     # The id in the address of the Endpoint: whoever knows it can use the Endpoint's profile, so
     # it is a capability like the token, and its readers are a reviewed list (db-r6-3).
     resolver_id: [compiler, tenant]
-  # The hub writes the hash of the TXT code it derived and never reads it back; the claim
-  # function compares it as ctrlz_auth.
-  ip_proof_challenges:
-    txt_code_hash: []
+    # The resolver id the last Apple profile was built for (T-248), kept to tell that a rotation made the profile
+    # stale. A copy of a capability, so it is read by the tenant alone; the compiler has no use for it.
+    apple_profile_resolver_id: [tenant]
   # The hash of a node's one-time enrollment token.
   node_enrollments:
     token_hash: [admin, hub]
-  # The sealed invite parameters (the invite token among them) that only the sender opens.
+  # The sealed value of a test send, which only the sender opens. A message of kind notice has none (a CHECK).
   sms_outbox:
     params_ct: [worker]
-  # The hash of the password that unlocks a locked profile. The compiler and the worker read
-  # it only because P0 gave them table-level SELECT on profiles; neither needs it. Declared as
-  # held (this round pins the reach, it does not rewrite P0 grants), and the day a migration
-  # narrows them to S(-lock_password_hash) this entry fails as stale and shrinks.
+  # The hash of the password that unlocks a locked profile. Only the unlock route reads it
+  # (P2 migration 0070 narrowed the compiler and the worker to every other column).
   profiles:
-    lock_password_hash: [compiler, tenant, worker]
+    lock_password_hash: [tenant]
   # The hash key of a throttle line: an HMAC of a phone, an address or an account, which only the
   # definer functions of ctrlz_auth read and write (db-r6-10).
   auth_throttle:
@@ -348,12 +386,11 @@ secrets:
   idempotency_keys:
     response: [tenant]
   # A fragment of the proxy configuration of a node location: the outbound it names carries
-  # the credentials of the upstream (P3), so it is decided as a secret before the P3 code exists. The four
-  # roles hold table-level SELECT from P0, declared as held; P3 narrows them to what each needs,
-  # and the entry then fails as stale and shrinks.
+  # the credentials of the exit. Only the admin, which writes it, and the hub, which sends it to the node,
+  # read it; the compiler and the worker keep four columns of the table (P4b 3.2 item 3, migration 0105),
+  # and last-good is on the node, so the column is gone.
   node_location_configs:
-    fragment: [admin, compiler, hub, worker]
-    last_good_fragment: [admin, compiler, hub, worker]
+    fragment: [admin, hub]
 
 # Personal data (P1 auth review round 7, finding db-r7-5): the columns that record a phone
 # number, an address or a user agent, so which person did what from where. They hold no
@@ -384,6 +421,14 @@ personal:
     isp: [tenant, worker]
   # The device behind a client row. ClientRecord (policy.proto) carries none of the three, so the
   # compiler holds none (0037).
+  # The domain a person asked the node to resolve and the address the test was asked from (P5 10): the tenant's own, and the hub's, which sends the test to a node.
+  domain_tests:
+    qname: [hub, tenant]
+    source_ip: [hub, tenant]
+  # The names a change of a filter mode would have changed in the tenant's own recent queries (P5 9): what a person's devices asked for. The tenant reads
+  # it and the worker that computed it writes and removes it; the table is UNLOGGED and removed an hour after it was made (review P5C-r1-6).
+  filter_preview_results:
+    result: [tenant, worker]
   clients:
     hostname: [tenant, worker]
     ip: [tenant, worker]
@@ -394,13 +439,11 @@ personal:
   invites:
     phone_e164: [admin]
   # The prefix a tenant claimed. ClaimRecord (policy.proto) carries it, the admin approves a wide
-  # claim by reading it, ctrlz_auth (a NOLOGIN role, so not listed) makes and moves claims, and the worker
-  # reaches the table for the grace sweep.
+  # claim by reading it, and ctrlz_auth (a NOLOGIN role, so not listed) makes and moves claims. The worker
+  # moves claims through ip_claim_sweep only (D82); it reads the prefix of an active or grace claim for one reason, the daily
+  # cleanup of authorized addresses, which never removes an address that lies in such a prefix (P5 7.5, migration 0115).
   ip_claims:
     cidr: [admin, compiler, tenant, worker]
-  # Nobody reads the address that observed a challenge: the claim function compares it as ctrlz_auth.
-  ip_proof_challenges:
-    observed_ip: []
   # Which address asked a code for which phone, and how the address was judged. The sender reads the
   # phone it sends to and nothing else of the row (sms-r6-2 took ip and trusted away); only ctrlz_auth
   # and its functions read the address.
@@ -410,6 +453,11 @@ personal:
     trusted: []
   phone_change_requests:
     new_phone_e164: [tenant]
+  # The expanded builder request of an Apple profile link holds the network names (SSIDs) the tenant chose to
+  # exclude, so where its people are (home, office). Only the tenant reads it; the auth and worker column lists
+  # leave it out, and a later grant to another role must be a personal-data decision.
+  profile_download_tokens:
+    params: [tenant]
   # The EDNS client subnet a tenant chose to send upstream: the tenant types the network it wants to look
   # like, which can be its own. Read by the tenant and by the compiler that writes it into the policy. The worker holds the
   # P0 table-level SELECT for its location availability job (declared as held, to narrow when that job
@@ -424,9 +472,10 @@ personal:
     phone_e164: [worker]
   # The domain a visitor of a tenant asked to have unblocked: behaviour of the tenant's people.
   unblock_requests:
-    qname: [tenant]
+    qname: [hub, tenant]
   tenant_audit_log:
-    ip: [tenant]
+    # The worker reads the addresses of the last 90 days: cleanup never removes an address that a login came from (P5 7.5).
+    ip: [tenant, worker]
   users:
     phone_e164: [admin, tenant]
 
@@ -434,7 +483,7 @@ personal:
 personal_open:
   locations:
     city: "the city of a point of presence the operator owns; infrastructure, not a person"
-  entitlement_defaults:
+  plans:
     max_authorized_ips: "a limit on how many addresses a tenant may authorize, a count; no address is stored in it"
   profile_options:
     block_custom_v4: "the address a tenant chose to answer a blocked name with; a setting, not the address of a person"
@@ -459,6 +508,14 @@ personal_open:
     max_authorized_ips: "a limit on how many addresses a tenant may authorize, a count; no address is stored in it"
   node_enrollments:
     bound_ip: "the address of a node the operator owns that an enrollment token is bound to; infrastructure, not a person"
+    dns_bind_ip: "the address the enrolling node says it listens on; infrastructure of the operator, not a person"
+    dns_advertised_ip: "the address the enrolling node says it is reached on; infrastructure of the operator, not a person"
+    proxy_bind_ip: "the address the enrolling node says its proxy listens on; infrastructure of the operator, not a person"
+    proxy_advertised_ip: "the address the enrolling node says its proxy is reached on; infrastructure of the operator, not a person"
+    free_bind_ip: "the address the enrolling node says its free DNS listens on; infrastructure of the operator, not a person"
+    free_advertised_ip: "the address the enrolling node says its free DNS is reached on; infrastructure of the operator, not a person"
+    enrolled_from: "the source address of the node's Enroll call, which the admin compares with the host; infrastructure of the operator, not a person"
+    hostname: "the host name the enrolling node reports for itself; a host of the operator, not a person"
   node_upstreams:
     address: "the address of an upstream resolver the operator configured; infrastructure, not a person"
     bootstrap_ip: "the address of an upstream resolver the operator configured; infrastructure, not a person"
@@ -467,17 +524,27 @@ personal_open:
     dns_bind_ip: "the address a node of the operator listens on; infrastructure, not a person"
     proxy_advertised_ip: "the address of a node the operator owns, published for the proxy; infrastructure, not a person"
     proxy_bind_ip: "the address a node of the operator listens on for the proxy; infrastructure, not a person"
+    free_advertised_ip: "the address of a node the operator owns, published for free DNS; infrastructure, not a person"
+    free_bind_ip: "the address a node of the operator listens on for free DNS; infrastructure, not a person"
+  node_addresses_retired:
+    address: "an address of a node the operator owned and gave up, kept to refuse it another role; infrastructure, not a person"
 
 # Columns whose name looks secret and that any role with the table may read, with the
 # reason. They are digests of public or the caller's own data, or links in a hash chain.
 read_open:
   # Numeric columns are decided by name too (db-r7-5): an integer can hold a code or a PIN. These
   # hold none.
+  clients:
+    label_hash: "the first 16 bytes of the SHA-256 of the client label (identity.ClientHash), the key under which the analytics rows name a client; it is a digest of a label the tenant reads in clear, and opens nothing"
+  tenants:
+    account_code: "the six characters a link page shows so a person can recognise the account (P3 4.6 item 7); random, not unique, not secret and no personal data, and the tenant reads it in its own header"
+  endpoints:
+    claim_link_key: "the number of the auth_mac line the claim link was tagged under, which ctrlz-admin keys status counts (P3 7.5 Key line); a small integer that opens nothing"
   admin_users:
     credential_gen: "a counter that moves when a credential changes; it proves that something changed and reveals nothing of the credential"
   users:
     credential_gen: "a counter that moves when a credential changes; it proves that something changed and reveals nothing of the credential"
-  entitlement_defaults:
+  plans:
     max_api_tokens: "a limit, the number of API tokens a tenant may hold"
   tenant_entitlements:
     max_api_tokens: "a limit, the number of API tokens a tenant may hold"
@@ -508,6 +575,8 @@ read_open:
     key: "the name of an Endpoint type in the catalog (a closed vocabulary)"
   locations:
     country_code: "an ISO country code of a node location"
+  policy_artifacts:
+    page_hash: "the SHA-256 of the block page a profile blob names; nodes download both blobs, so the digest is public to them and opens nothing"
   rules:
     rule_key: "the normalised match key of a custom rule, the tenant's own domain or address"
   sms_deliveries:
@@ -536,6 +605,10 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
     columns: [kind, params, progress, state]
+  admin_sessions:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "the one request a step-up token is for (a method and a path of the admin API with the id of a row of the operator's own); the address and user agent are the separate personal columns"
+    columns: [step_up_target]
   admin_users:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "an operator account name and a notice code; the name identifies an operator, not a tenant's person, and its readers are fixed by the admin grants"
@@ -568,14 +641,21 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the source of an authorization; the prefix and where it is are the personal columns cidr, city and isp"
     columns: [source]
+  # input is the validated items of a queued Import, Upload or batch (the tenant's own rules, never a
+  # secret: a document holds no lock password), cleared when the job ends. error is a closed code and
+  # JSON pointers of schema member names.
   batch_jobs:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
-    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [kind, result, state]
+    no_personal: "the tenant's own configuration, labels and statuses; no column is a phone, an address, a device or network name or a place, and a label is what the tenant typed for its own object"
+    columns: [error, input, kind, result, state]
   block_pages:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the tenant's own configuration, labels and statuses; no column is a phone, an address, a device or network name or a place, and a label is what the tenant typed for its own object"
     columns: [message, title, unblock_mode, unblock_url]
+  block_roots:
+    why: "a public certificate and the digest of its key, which every node and the tenant may read; the key itself is derived from block_root_key at each use and stored nowhere (P4b 10.3)"
+    no_personal: "the root certificate of an account's block page, which names the account by a digest and holds no person's data"
+    columns: [cert_der, spki_sha256]
   bundles:
     why: "public content and its digest, which nodes and tenants read freely; no credential (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -600,6 +680,10 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
     columns: [pattern]
+  catalog_no_redirect_domain:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [pattern, scope]
   catalog_protected_domains:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -631,7 +715,7 @@ open:
   certificates:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [kind, state]
+    columns: [kind, names, source, state]
   clients:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "labels, aliases and a closed source of a device row; the device's host name is the personal column hostname and its address ip"
@@ -647,7 +731,7 @@ open:
   domain_settings:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [admin_host, dns_zone, panel_host, prev_dns_zone]
+    columns: [admin_host, applied_admin_host, applied_panel_host, dns_zone, panel_host, prev_dns_zone]
   endpoint_ddns_hosts:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the last resolution error text; the host name and the addresses it resolved to are the personal columns hostname and last_ips"
@@ -659,7 +743,7 @@ open:
   endpoint_types:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [name_en, name_fa]
+    columns: [icon, name_en, name_fa]
   endpoints:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the tenant's own configuration, labels and statuses; no column is a phone, an address, a device or network name or a place, and a label is what the tenant typed for its own object"
@@ -671,7 +755,23 @@ open:
   filter_preview_jobs:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [filter_id, from_mode, result_ref, status, to_mode]
+    columns: [error, filter_id, from_mode, status, to_mode]
+  domain_tests:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "the tenant's own client label, a closed state, the answers a resolver gave for the name the tenant typed and an error code; the name and the address it was asked from are the personal columns qname and source_ip"
+    columns: [client_label, error, result, state]
+  analytics_purges:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "closed scope and reason words of a request to remove analytics rows; the rows it is about carry random ids only"
+    columns: [reason, scope]
+  analytics_ingest_state:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned state of the ingest of the two streams (a closed state word and the name of the stream); no tenant data"
+    columns: [state, stream]
+  analytics_read_floors:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "the closed scope word of a floor (raw or all)"
+    columns: [scope]
   geoip_versions:
     why: "public content and its digest, which nodes and tenants read freely; no credential (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -688,10 +788,6 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the proof method, the source and the state of a claim; the claimed prefix is the personal column cidr"
     columns: [proof_method, source, state]
-  ip_proof_challenges:
-    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
-    no_personal: "a label and a closed protocol name; the observed address is the personal column observed_ip"
-    columns: [label, observed_protocol]
   job_outbox:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -704,6 +800,30 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "a point of presence the operator owns (a city of a node), not a place of a person"
     columns: [label]
+  free_dns_counters:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "counts by transport, outcome and rcode of the Plain DNS queries of sources with no identity; no name and no address (SC 5.2a)"
+    columns: [outcome, protocol]
+  node_dns_requests:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [kind, reason, state]
+  node_dns_state:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [drain_state, f3_unmet]
+  node_addresses_retired:
+    why: "the role of an address a node gave up, one of three closed words"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [role]
+  node_spki_retired:
+    why: "the SHA-256 of a node key that was admitted once; a public digest"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [spki_sha256]
+  pair_event_state:
+    why: "the signed PairTable of the hub's last event, which every node receives; no credential"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [last_table]
   node_certs:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -711,11 +831,15 @@ open:
   node_enrollments:
     why: "the public fingerprint of the node key and the state; the token is token_hash (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [key_fingerprint, state]
+    columns: [cert_der, csr_der, key_fingerprint, node_version, os_release, spki_sha256, state]
+  node_location_config_state:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [error, fragment_sha256, state]
   node_location_configs:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [note, tag]
+    columns: [accepted_unknown, note, schema_version, tag]
   node_quarantine:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -731,7 +855,7 @@ open:
   nodes:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [cert_serial, name, resolve_mode, spki_sha256, status, version_info]
+    columns: [cert_serial, name, prev_cert_serial, resolve_mode, spki_sha256, status, version_info, xray_fetch_version]
   notifications:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "a closed kind, severity, an in-app link and closed params of a notice the user reads in their own account"
@@ -740,10 +864,18 @@ open:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the purpose of a code; the phone and the address that asked are the separate personal columns"
     columns: [purpose]
+  plans:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [name]
   policy_artifacts:
     why: "public content and its digest, which nodes and tenants read freely; no credential (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
     columns: [hash, kind, store_ref]
+  proxy_settings:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [grant_width, probe_urls]
   policy_outbox:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -778,8 +910,8 @@ open:
     columns: [action, comment, match_kind, target_host, target_kind]
   sessions:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
-    no_personal: "the authentication method of a session; the address and user agent are the separate personal columns"
-    columns: [auth_method]
+    no_personal: "the authentication method of a session and the one request a step-up token is for (a method and a path of our own API, with the id of a row of the caller's own); the address and user agent are the separate personal columns"
+    columns: [auth_method, step_up_target]
   setup_share_tokens:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the tenant's own configuration, labels and statuses; no column is a phone, an address, a device or network name or a place, and a label is what the tenant typed for its own object"
@@ -795,7 +927,7 @@ open:
   sms_gateways:
     why: "the provider name, role, sender, an at most 8 character hint to tell gateways apart, and held_ct_sum and unusable_ct_sum, the SHA-256 of the sealed credentials a hold or the worker's judgement that no sender can be built was made for (digests of ciphertext, which open nothing); the credentials are credentials_ct (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [hint, held_ct_sum, provider, role, sender, unusable_ct_sum]
+    columns: [hint, held_ct_sum, pending_hint, provider, role, sender, unusable_ct_sum]
   sms_outbox:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "message kind, locale, state and the last gateway error; the phone it goes to is the separate personal column phone_e164"
@@ -852,6 +984,13 @@ open:
 # and no other. Each predicate must be the one the role's policy states, and the proof with
 # seeded rows is TestTheWorkerRoleSeesTheGlobalCounterRowsOnly.
 row_bound:
+  # The sealed key of a certificate is read by the hub (the rows of the CAs and uploaded wildcards it serves to
+  # nodes) and by ctrlz_domain_apply (the two web certificates it installs); the policies hub_read and
+  # domain_apply_read say which rows (P4 3.2 item 5). The admin issues and the worker renews and neither reads
+  # the key back (db-r18-11).
+  certificates:
+    hub: "kind = ANY (ARRAY['wildcard'::text, 'node_ca'::text, 'zone_ca'::text])"
+    domain_apply: "kind = ANY (ARRAY['panel'::text, 'admin'::text, 'wildcard'::text])"
   sms_counters:
     worker: "scope = 'global'"
   # The sender's statements touch only the rows that carry a sealed code (claim, clear, expiry,
@@ -879,22 +1018,16 @@ all_rows:
   # Operator-owned infrastructure: the panel-node trust, the nodes' proxy configuration and the SMS
   # gateways. A row is a certificate, an enrollment, a location or a gateway of the operator, not
   # about a tenant or a person, and each reader below works on every one of them.
-  certificates:
-    admin: "the admin issues and lists every certificate of the panel-node trust"
-    hub: "the hub serves each node's certificate to it"
-    worker: "the worker renews every certificate before it expires"
   node_enrollments:
     admin: "the admin issues enrollments and lists every one"
     hub: "the hub verifies the token of whichever node enrolls"
   node_location_configs:
-    admin: "declared as held from P0 (the entry of secrets above); P3 narrows it and this entry goes"
-    compiler: "declared as held from P0 (the entry of secrets above); P3 narrows it and this entry goes"
-    hub: "declared as held from P0 (the entry of secrets above); P3 narrows it and this entry goes"
-    worker: "declared as held from P0 (the entry of secrets above); P3 narrows it and this entry goes"
+    admin: "the admin writes and lists every config of every node (fragments included) in the location tabs"
+    hub: "the hub sends each node the fragments of its own enabled configs, read again when nodes.xray_rev moved (P4b 11)"
   sms_gateways:
     admin: "the admin manages every gateway of the operator and tests its credentials"
     worker: "the sender chooses among all gateways by role and breaker, and sends through whichever is up"
-  # The outbox holds messages queued to be sent (an admin test message, an invite), not decoys:
+  # The outbox holds messages queued to be sent (an admin test message, the notice of a security change), not decoys:
   # every row is one the sender sends.
   sms_outbox:
     worker: "every row is a queued message the sender has to send; a decoy never enters the outbox"
@@ -904,5 +1037,7 @@ all_rows:
   # these roles do not, so the reason is written here and not left to the policy (db-r10-2).
   users:
     admin: "the Users page lists every tenant's users to the operators (GET /users, filtered by phone prefix, no log data), and the invite and recovery flows look a user up across tenants; the policy is admin_read"
+  domain_tests:
+    hub: "the hub looks for the queued tests of every tenant and sends each to a node of the pair, and writes the result back (the policies hub_domain_tests_read and hub_domain_tests_answer); a test names a domain a person typed, so it is UNLOGGED and removed ten minutes after it was asked"
   ip_claims:
     admin: "the claims page lists every claim of every tenant to the operators and releases or suspends one (admin_read); a claim is a cidr, and an overlap across tenants is what the console exists to show"

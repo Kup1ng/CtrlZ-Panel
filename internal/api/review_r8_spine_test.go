@@ -2,8 +2,10 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -352,4 +354,46 @@ func TestParallelRequestsThatReachTheTransactionBeyondThePoolDoNotStall(t *testi
 			}
 		}
 	})
+}
+
+// TestTheOTPCapsReportTheirRefusals is tenant-r18-19: a code request that the resend cooldown or a daily cap turns away
+// is counted and written at 1, 2, 4, ..., like the buckets of the registry, so the OTP caps are set from data at the
+// P4b gate (D64 net-bucket-numbers). The line carries the cap name and the count and no phone, address or challenge.
+func TestTheOTPCapsReportTheirRefusals(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	f.clearOTP()
+	const unknownPhone = "09127776655"
+	c := f.client()
+	post := func(phone string) *resp {
+		return c.post("/auth/otp/request", map[string]any{"phone": phone, "purpose": "login", "locale": "fa"})
+	}
+	post(f.env.A.Phone).want(202, "")
+	post(f.env.A.Phone).want(429, "otp_limited")
+	post(unknownPhone).want(202, "")
+	post(unknownPhone).want(429, "otp_limited") // a decoy is refused and counted like a real account
+	var counts []int
+	for _, line := range strings.Split(f.logs.String(), "\n") {
+		if !strings.Contains(line, "the OTP caps refused a code request") {
+			continue
+		}
+		var rec struct {
+			Cap      string `json:"cap"`
+			Refusals int    `json:"refusals"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("not a JSON line: %q", line)
+		}
+		if rec.Cap != "otp_issue" {
+			t.Errorf("the line names the cap %q, want otp_issue", rec.Cap)
+		}
+		counts = append(counts, rec.Refusals)
+	}
+	if fmt.Sprint(counts) != "[1 2]" {
+		t.Errorf("lines for the counts %v after 2 refusals, want [1 2]", counts)
+	}
+	for _, leak := range []string{f.env.A.Phone, unknownPhone, "989127776655", c.ip} {
+		if strings.Contains(f.logs.String(), leak) {
+			t.Errorf("the log holds %q", leak)
+		}
+	}
 }

@@ -27,6 +27,16 @@ if [ -e "$dir/.env" ] && [ "$force" -ne 1 ]; then
   echo ".env exists; use --force to replace it" >&2
   exit 1
 fi
+# --force replaces the whole file from .env.example and a profile, so the host names, ports and secret directory
+# of an install that is upgrading would be lost with no way back (round 17 fix gate, admin-r17-25). The old file
+# is kept first, under the first free name .env.bak, .env.bak.2, ...; a backup is never overwritten.
+if [ -e "$dir/.env" ]; then
+  bak="$dir/.env.bak"
+  n=1
+  while [ -e "$bak" ]; do n=$((n + 1)); bak="$dir/.env.bak.$n"; done
+  cp -p "$dir/.env" "$bak"
+  echo "the old .env is kept as $bak; copy your host names, ports and secret directory back from it" >&2
+fi
 {
   cat "$dir/.env.example"
   echo

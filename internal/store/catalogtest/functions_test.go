@@ -63,12 +63,9 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 		{fn: "auth_download_by_hash", hit: []any{bytesOf(a.Download)}, miss: []any{miss}},
 		{fn: "endpoint_pair_ips", guc: &aStr},
 		{fn: "announcements_for_tenant", guc: &aStr},
-		{fn: "ip_claim_check", hit: []any{netip.MustParsePrefix("203.0.113.0/24")}, guc: &aStr},
 		{fn: "ip_claim_release", hit: []any{a.Claim}, guc: &aStr, miss: []any{otherUUID}},
-		// No row at all for a claim that is not the caller's.
-		{fn: "ip_claim_open_challenge", hit: []any{a.Claim}, guc: &aStr, miss: []any{otherUUID}},
-		{fn: "ip_claim_take", hit: []any{a.Claim, nil, otherUUID}, guc: &aStr, miss: []any{otherUUID, nil, otherUUID}},
-		{fn: "ip_claim_request", hit: []any{a.Endpoint, netip.MustParsePrefix("203.0.113.0/24"), "manual"}, guc: &aStr, miss: []any{otherUUID, netip.MustParsePrefix("203.0.113.0/24"), "manual"}},
+		// D82: a press of a link answers one row, not_found for an Endpoint that is not the caller's.
+		{fn: "ip_claim_link", hit: []any{a.Endpoint, netip.MustParseAddr("198.51.100.1"), otherUUID}, guc: &aStr, miss: []any{otherUUID, netip.MustParseAddr("198.51.100.1"), otherUUID}},
 	}
 
 	byName := map[string]catalogtest.SDFunction{}
@@ -123,12 +120,12 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 				if err != nil {
 					t.Fatalf("wrong key: %v", err)
 				}
-				if c.fn == "ip_claim_request" {
+				if c.fn == "ip_claim_link" {
 					// Reports not_found as a row, creating nothing.
 					if rows != 1 {
 						t.Errorf("wrong endpoint returned %d rows, want 1 (not_found)", rows)
 					}
-				} else if c.fn == "ip_claim_release" || c.fn == "ip_claim_take" {
+				} else if c.fn == "ip_claim_release" {
 					if rows != 1 {
 						t.Errorf("wrong claim returned %d rows, want one not_found outcome", rows)
 					}
@@ -151,11 +148,11 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 				if err != nil {
 					t.Fatalf("foreign tenant: %v", err)
 				}
-				if c.fn == "ip_claim_check" || c.fn == "announcements_for_tenant" {
+				if c.fn == "announcements_for_tenant" {
 					if rows != 1 {
-						t.Errorf("a tenant with no claims got %d rows from ip_claim_check, want 1", rows)
+						t.Errorf("a tenant with no announcements got %d rows, want 1", rows)
 					}
-				} else if c.fn == "ip_claim_request" || c.fn == "ip_claim_release" || c.fn == "ip_claim_take" {
+				} else if c.fn == "ip_claim_link" || c.fn == "ip_claim_release" {
 					if rows != 1 { // not_found for someone else's endpoint or claim
 						t.Errorf("a foreign tenant got %d rows, want a single not_found", rows)
 					}
@@ -191,6 +188,42 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 	// audit_lock takes no tenant and returns nothing: its behaviour (refused for every role but
 	// ctrlz_admin, takes the advisory lock, drops it at commit) is in review_r14_reach_test.go.
 	covered["audit_lock"] = true
+	// profile_tenant_lock answers whether it took the tenant's profile-creation lock: TestFunctionIsolation calls it with B's tenant
+	// (true) and with no tenant (false, nothing locked), and the max_profiles driver of internal/store TestCapsRaceHarness
+	// shows that the lock serialises racing creators.
+	covered["profile_tenant_lock"] = true
+
+	// tenant_plan answers the caller's plan and effective limits: TestPlansReach (as the tenant and the worker, A and B on two plans,
+	// no setting, the roles with no EXECUTE) and TestCapReadersTakeTheTenantsOwnPlan; the isolation fixture puts each tenant on a plan of its own name.
+	covered["tenant_plan"] = true
+
+	// keytool_audit_key_event writes one row of the admin chain for the key tool: its refusals are in
+	// review_r18_admin_test.go (TestTheKeyToolCanWriteTwoKindsOfAuditRowAndNothingElse), and the chain it writes is
+	// verified with the Go verifier by internal/admincli TestKeyStatusAndRekey (admin-r18-6, -7).
+	covered["keytool_audit_key_event"] = true
+	// The P4 functions (migration 0100): the two advisory locks of the node constraint triggers are driven by
+	// TestP4NodePairsOnePeer and TestP4UpstreamLoops (EXECUTE for the admin alone, the lock that serialises two commits),
+	// config_log_lock by TestP4ConfigLogLock (the compiler and the worker, the roles refused, the lock that serialises two transactions),
+	// free_dns_public by TestP4FreeDNS (the shape of its row in four states of the global pair, the roles that may not call it),
+	// (P4b, 0105) node_alert_close by TestP4bNodeAlertClose and (0106) hub_alert_close by TestP4HubAlertClose.
+	for _, name := range []string{"node_pairs_lock", "node_upstreams_lock", "config_log_lock", "free_dns_public", "node_alert_close", "hub_alert_close"} {
+		covered[name] = true
+	}
+	// D82 (migration 0107): the lookup by the hash of a claim link, the sweep and the admin range have their calls in the fixtures of
+	// TestFunctionIsolation (own tenant, the tenant it finds or touches, and what each leaves of the other), and ip_claim_link is in the table above.
+	for _, name := range []string{"auth_claim_link_by_hash", "ip_claim_sweep", "ip_claim_admin_add"} {
+		covered[name] = true
+	}
+	// P5 (migration 0108), the end of an account: tenant_begin_delete (from active only, never while an admin holds the account or one of its
+	// Endpoints or claims, B's call leaves A) is driven by TestP5BeginDelete, and worker_purge_tenant (one DELETE whose WHERE holds every
+	// condition, and the two exceptions it raises) by TestP5PurgeTenant; both have a two-tenant call in the fixtures of TestFunctionIsolation.
+	for _, name := range []string{"tenant_begin_delete", "worker_purge_tenant"} {
+		covered[name] = true
+	}
+	// tenant_notice_sms queues the SMS of a security notice (question 19): its two-tenant call is the fixture of
+	// TestFunctionIsolation, its refusals are in internal/api TestASecurityNoticeQueuesOneSMSToTheAccountPhone, and its
+	// cap is raced by internal/store TestCapsRaceHarness (entry notice.sms).
+	covered["tenant_notice_sms"] = true
 	for _, name := range []string{"auth_register_user", "auth_otp_issue", "auth_otp_consume", "auth_otp_check", "admin_create_user", "admin_one_time_state", "admin_reissue_one_time_password", "admin_throttle_hit", "admin_throttle_refund",
 		"admin_throttle_reset", "admin_account_bootstrap", "admin_account_reset", "admin_account_set_password", "admin_account_totp_enable", "tenant_set_password", "keytool_totp_declare_lost", "worker_passkeys_mark_stale", "worker_enforce_clear_without_live", "worker_sweep_throttle", "worker_sweep_tickets", "worker_sweep_pending_totp", "worker_sweep_sms_deliveries", "worker_sweep_sms_counters", "worker_sweep_otp_challenges", "keytool_totp_replace", "admin_totp_replace", "admin_revoke_user_sessions", "admin_sms_stats", "auth_phone_change_complete", "auth_phone_mark_verified", "auth_public_config", "auth_throttle_hit",
 		"auth_throttle_refund", "auth_throttle_reset", "auth_ticket_peek", "auth_ticket_put", "auth_ticket_take", "auth_tickets_revoke", "auth_user_flags"} {
@@ -261,6 +294,13 @@ func TestRegisterUser(t *testing.T) {
 		good := otpRow(h, tx, phone, "signup", ago(time.Minute))
 		if rows, _ := call(tx, phone, nil, &good); rows != 0 {
 			t.Errorf("closed registration created a user")
+		}
+		// Invite mode (T-112, T-331): a plain signup is refused here too, with an OTP that would
+		// open the same door in open mode. Only an invite passes (below), so the function itself
+		// holds the line and not just the route in front of it.
+		setMode(tx, "invite")
+		if rows, _ := call(tx, phone, nil, &good); rows != 0 {
+			t.Errorf("invite mode registered a plain signup")
 		}
 
 		setMode(tx, "open")
@@ -695,7 +735,7 @@ func TestMigratorSeesNothing(t *testing.T) {
 			t.Errorf("the migrator sees %d rows in %s", n, tbl)
 		}
 	}
-	if _, err := conn.Exec(h.ctx, "INSERT INTO ctrlz.tenants (id) VALUES (gen_random_uuid())"); !isRLSViolation(err) {
+	if _, err := conn.Exec(h.ctx, "INSERT INTO ctrlz.tenants (id, plan_id) SELECT gen_random_uuid(), p.id FROM ctrlz.plans p WHERE p.is_default"); !isRLSViolation(err) {
 		t.Errorf("the migrator inserted a tenant: %v", err)
 	}
 

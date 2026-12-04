@@ -3,6 +3,7 @@
 //
 //	go run ./.github/ci/plan plan  -out plan.json   compute the shards
 //	go run ./.github/ci/plan prove -in  plan.json   recompute the universe and check the file against it
+//	  [-outputs $GITHUB_OUTPUT]                     and read the matrices the jobs run back from the step outputs
 //	go run ./.github/ci/plan local-mutants          the workspace mutant ids, comma separated
 //
 // Why it exists. The local CI runs one `go test ./...` and one `tools/mutants` over the
@@ -96,19 +97,43 @@ type Weights struct {
 		DockerBaseline int `json:"docker_baseline"`
 		DockerRun      int `json:"docker_run"`
 	} `json:"mutant"`
-	APIRestSeconds   int `json:"api_rest"`
-	APISplitSeconds  int `json:"api_split"`
-	PackageShardSecs int `json:"package_shard_target"`
-	MutantShardSecs  int `json:"mutant_shard_target"`
-	MaxPackageShards int `json:"max_package_shards"`
-	MaxMutantShards  int `json:"max_mutant_shards"`
+	// MutantSeconds is the measured cost of one mutant (all of its must_fail runs, as if run alone), for the few
+	// whose cost is far from the class default: a Valkey or Postgres start-up that the test waits for makes one mutant
+	// worth ten (CI review round 13, ci-r13-7). An id that no longer exists is ignored.
+	MutantSeconds    map[string]int `json:"mutant_seconds"`
+	APIRestSeconds   int            `json:"api_rest"`
+	APISplitSeconds  int            `json:"api_split"`
+	PackageShardSecs int            `json:"package_shard_target"`
+	MutantShardSecs  int            `json:"mutant_shard_target"`
+	MaxPackageShards int            `json:"max_package_shards"`
+	MaxMutantShards  int            `json:"max_mutant_shards"`
+	// The job bound of a shard is derived from the measured wall time, not from the serial estimate: TimeoutFactor times
+	// WallPercent[kind] percent of the shard's estimate, at least TimeoutFloorMinutes. The old bound (the estimate over
+	// 20, plus 30 minutes, up to 240) was 8 to 15 times the real wall time, so a shard that hung was found hours late
+	// (CI review round 16, ci-r16-1). It only fails a run: the shard's own timeouts sit five minutes under it.
+	TimeoutFactor       int            `json:"timeout_factor"`
+	TimeoutFloorMinutes int            `json:"timeout_floor_minutes"`
+	WallPercent         map[string]int `json:"wall_percent"`
 }
 
 func defaultWeights() Weights {
 	w := Weights{DefaultPlain: 15, DefaultDocker: 90, APIRestSeconds: 3300, APISplitSeconds: 150,
 		PackageShardSecs: 900, MutantShardSecs: 1500, MaxPackageShards: 6, MaxMutantShards: 6}
 	w.Mutant.PlainBaseline, w.Mutant.PlainRun, w.Mutant.DockerBaseline, w.Mutant.DockerRun = 20, 12, 70, 45
+	// Without a measurement the bound is generous: the wall time of a shard is taken as 1 to 3 times its estimate.
+	w.TimeoutFactor, w.TimeoutFloorMinutes = 3, 20
+	w.WallPercent = map[string]int{"packages": 100, "api-rest": 150, "api-split": 300, "mutants": 100}
 	return w
+}
+
+// timeoutMinutes is the job bound of one shard of a kind (packages, api-rest, api-split, mutants) with the given estimate.
+func (w Weights) timeoutMinutes(kind string, weightSecs int) int {
+	secs := float64(w.TimeoutFactor) * float64(w.WallPercent[kind]) / 100 * float64(weightSecs)
+	m := int(math.Ceil(secs / 60))
+	if m < w.TimeoutFloorMinutes {
+		m = w.TimeoutFloorMinutes
+	}
+	return m
 }
 
 func loadWeights(root string) Weights {
@@ -124,6 +149,9 @@ func loadWeights(root string) Weights {
 	// Only the keys the file sets replace the defaults.
 	if f.TestPackages != nil {
 		w.TestPackages = f.TestPackages
+	}
+	if f.MutantSeconds != nil {
+		w.MutantSeconds = f.MutantSeconds
 	}
 	set := func(dst *int, v int) {
 		if v > 0 {
@@ -142,18 +170,29 @@ func loadWeights(root string) Weights {
 	set(&w.MutantShardSecs, f.MutantShardSecs)
 	set(&w.MaxPackageShards, f.MaxPackageShards)
 	set(&w.MaxMutantShards, f.MaxMutantShards)
+	set(&w.TimeoutFactor, f.TimeoutFactor)
+	set(&w.TimeoutFloorMinutes, f.TimeoutFloorMinutes)
+	for k, v := range f.WallPercent {
+		if v > 0 {
+			w.WallPercent[k] = v
+		}
+	}
 	return w
 }
 
 func main() {
 	if len(os.Args) < 2 {
-		fatalf("usage: plan (plan|prove|local-mutants) [-out file | -in file]")
+		fatalf("usage: plan (plan|prove|local-mutants) [-out file | -in file [-outputs step-output-file]]")
 	}
 	cmd := os.Args[1]
 	file := "plan.json"
+	outputs := ""
 	for i := 2; i+1 < len(os.Args); i++ {
 		if os.Args[i] == "-out" || os.Args[i] == "-in" {
 			file = os.Args[i+1]
+		}
+		if os.Args[i] == "-outputs" {
+			outputs = os.Args[i+1]
 		}
 	}
 	root, err := os.Getwd()
@@ -193,7 +232,13 @@ func main() {
 		if err := json.Unmarshal(b, &p); err != nil {
 			fatalf("%s: %v", file, err)
 		}
-		if problems := prove(root, &p); len(problems) > 0 {
+		problems := prove(root, &p)
+		// -outputs: the step-output file that `plan` wrote on the runner. The matrices the jobs
+		// run are read back from it and compared with the plan (ci-r6-2).
+		if outputs != "" {
+			problems = append(problems, proveOutputs(&p, outputs)...)
+		}
+		if len(problems) > 0 {
 			fmt.Fprintln(os.Stderr, "plan: the partition is NOT proven:")
 			for _, s := range problems {
 				fmt.Fprintln(os.Stderr, "  - "+s)
@@ -266,6 +311,174 @@ func listPackages(root, module string) []pkgInfo {
 	return pkgs
 }
 
+// ignoredTestFileReasons are the _test.go files that go leaves out on the runner and that are
+// known and accepted, each with its reason. A test file that go leaves out (a _windows_test.go
+// suffix on a Linux runner, or a build tag nobody sets) is in no package's test list, so no
+// shard runs it, the planner cannot see it and shardrun cannot report on it: it is a test that
+// silently never runs, which is what prove exists to catch (CI review round 3, ci-r3-1).
+// A function, not a var: internal/lint forbids package-level mutable state in every .go file.
+func ignoredTestFileReasons() map[string]string {
+	return map[string]string{
+		"internal/api/timing_test.go": "build tag timing: opt-in duration probes, not run by scripts/ci.sh either",
+	}
+}
+
+// unbuiltTestFiles lists the _test.go files of the tree that no package of `go list ./...` builds
+// on this machine, as paths relative to the module root. The list of what exists comes from the
+// file system and the list of what is built from go's TestGoFiles and XTestGoFiles, so a test file
+// is refused for whatever reason go leaves it out: a GOOS suffix, a build tag, a name that starts
+// with "_" or "." (go drops such a file without reporting it in IgnoredGoFiles), or a directory go
+// does not list. An earlier version read IgnoredGoFiles and so missed the silent cases (CI review
+// round 9, ci-r9-4). The walk skips only what go never reads and nothing else: testdata, vendor,
+// node_modules, .git, and the directory of a module of its own (strayModules refuses every one
+// but shared/, which has its own run). Directories that start with "." or "_" are searched, so a
+// test file there is refused too: go never runs it.
+func unbuiltTestFiles(root, module string) []string {
+	out, err := run(root, "list", "-f", `{{.ImportPath}}|{{join .TestGoFiles ","}},{{join .XTestGoFiles ","}}`, "./...")
+	if err != nil {
+		fatalf("go list ./... (test files): %v", err)
+	}
+	built := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		ip, names, ok := strings.Cut(strings.TrimSpace(line), "|")
+		if !ok {
+			continue
+		}
+		dir := rel(module, ip)
+		for _, f := range strings.Split(names, ",") {
+			switch {
+			case f == "":
+			case dir == ".":
+				built[f] = true
+			default:
+				built[dir+"/"+f] = true
+			}
+		}
+	}
+	var files []string
+	err = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		r, _ := filepath.Rel(root, path)
+		r = filepath.ToSlash(r)
+		if d.IsDir() {
+			if r == "." {
+				return nil
+			}
+			switch d.Name() {
+			case ".git", "testdata", "vendor", "node_modules":
+				return filepath.SkipDir
+			}
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), "_test.go") && !built[r] {
+			files = append(files, r)
+		}
+		return nil
+	})
+	if err != nil {
+		fatalf("walking the tree for test files: %v", err)
+	}
+	sort.Strings(files)
+	return files
+}
+
+// unlistedGoDirs walks the tree for directories that hold a .go file and that `go list ./...`
+// does not list. go list drops a package with no buildable file on this runner (every file is
+// _windows.go, or every file sits behind a build tag) without a word, and its IgnoredGoFiles
+// never shows it either, because that field belongs to a package that is listed. Such a
+// directory is in no shard and in no proof, and its tests never run (CI review round 4,
+// ci-r4-1). A directory is accepted only when every one of its .go files is named in `known`.
+// The walk skips what `./...` itself skips (testdata, names starting with "." or "_", vendor), a
+// directory of a module of its own (its own go.mod: `./...` stops there too; strayModules refuses
+// every one but shared/), and node_modules (JS packages carry
+// no Go that this module builds).
+func unlistedGoDirs(root string, listed map[string]bool, known map[string]string) ([]string, error) {
+	files := map[string][]string{} // directory relative to the root -> its .go files
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		r, _ := filepath.Rel(root, path)
+		r = filepath.ToSlash(r)
+		if d.IsDir() {
+			if r == "." {
+				return nil
+			}
+			n := d.Name()
+			if n == "testdata" || n == "vendor" || n == "node_modules" || strings.HasPrefix(n, ".") || strings.HasPrefix(n, "_") {
+				return filepath.SkipDir
+			}
+			if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".go") {
+			dir := filepath.ToSlash(filepath.Dir(r))
+			files[dir] = append(files[dir], r)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var bad []string
+	for dir, fs := range files {
+		if listed[dir] {
+			continue
+		}
+		allKnown := true
+		for _, f := range fs {
+			if _, ok := known[f]; !ok {
+				allKnown = false
+			}
+		}
+		if !allKnown {
+			bad = append(bad, dir)
+		}
+	}
+	sort.Strings(bad)
+	return bad, nil
+}
+
+// strayModules lists the go.mod files of the tree that are not the root module's or shared/'s.
+// A fail-closed list and not a skip (CI review round 8, ci-r8-2): a module of its own is not in
+// `go list ./...` of the root or of shared, so its tests are in no shard and in no job, and the
+// walks above that skipped it never saw it. A new module is a reviewed change that adds a job for
+// it and then names it here, as in .github/ci/gofiles.sh, which holds the same list for the Node
+// and for shared/. What go itself never reads (testdata, vendor, node_modules) and .git are not
+// searched.
+func strayModules(root string) ([]string, error) {
+	var bad []string
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "testdata", "vendor", "node_modules":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.Name() != "go.mod" {
+			return nil
+		}
+		r, _ := filepath.Rel(root, path)
+		if r = filepath.ToSlash(r); r != "go.mod" && r != "shared/go.mod" {
+			bad = append(bad, r)
+		}
+		return nil
+	})
+	sort.Strings(bad)
+	return bad, err
+}
+
 func rel(module, importPath string) string {
 	if importPath == module {
 		return "."
@@ -311,6 +524,84 @@ func listTests(root, pkg string) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// timingOnlyTests are the tests that only the build tag timing adds to a package: go test -tags timing -list minus
+// go test -list. No shard compiles the tag, so the nightly job (.github/ci/timing.sh) is the one place they run, and a
+// test of a tagged file that the job does not name would be accepted by ignoredTestFileReasons (a rule by file) and run
+// nowhere (CI review round 22, ci-r22-1). The list comes from go, as the other lists do.
+func timingOnlyTests(root, pkg string) []string {
+	out, err := run(root, "test", "-short", "-count=1", "-tags", "timing", "-list", ".*", "./"+pkg)
+	if err != nil {
+		fatalf("go test -tags timing -list %s: %v\n%s", pkg, err, out)
+	}
+	base := toSet(listTests(root, pkg))
+	var only []string
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
+		if listedTest.MatchString(l) && !base[l] {
+			only = append(only, l)
+		}
+	}
+	sort.Strings(only)
+	return only
+}
+
+// timingProblems is check 0b: every test that the tag timing adds to a package holding a file of known (the accepted
+// test files) is named in rules= of timing.sh, and no such package but internal/api exists, because timing.sh lists
+// that one only. known is a parameter so that a second package can be tried (ci-r23-1).
+func timingProblems(root string, known map[string]string) []string {
+	var out []string
+	script, scriptErr := os.ReadFile(filepath.Join(root, ".github", "ci", "timing.sh"))
+	named := timingRules(script)
+	for _, pkg := range ignoredTestPackages(known) {
+		only := timingOnlyTests(root, pkg)
+		if len(only) > 0 && scriptErr != nil {
+			out = append(out, fmt.Sprintf("%s are built only with the tag timing and .github/ci/timing.sh, the job that runs them, cannot be read: %v", strings.Join(only, ", "), scriptErr))
+		}
+		for _, n := range only {
+			switch {
+			case pkg != "internal/api":
+				out = append(out, fmt.Sprintf("%s of %s is built only with the tag timing, and no shard runs it: .github/ci/timing.sh runs the tests of internal/api only, so teach it this package before accepting the file in ignoredTestFileReasons", n, pkg))
+			case !named[n]:
+				out = append(out, fmt.Sprintf("%s is built only with the tag timing, and no shard runs it: name it in rules= of .github/ci/timing.sh as %s:<samples that make it a measurement>, or it is accepted by ignoredTestFileReasons and run nowhere", n, n))
+			}
+		}
+	}
+	return out
+}
+
+// ignoredTestPackages are the directories of the files that ignoredTestFileReasons accepts, sorted and without repeats.
+func ignoredTestPackages(known map[string]string) []string {
+	seen := map[string]bool{}
+	var dirs []string
+	for f := range known {
+		d := f[:strings.LastIndex(f, "/")+1]
+		d = strings.TrimSuffix(d, "/")
+		if !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	sort.Strings(dirs)
+	return dirs
+}
+
+// timingRules reads the tests that rules= of timing.sh names the way the shell does: the quoted value of the last
+// assignment that starts a line (a comment is no assignment), split into words, each word exactly Name:digits. Anything
+// else in the file, a mention in a comment included, names nothing (ci-r23-1).
+func timingRules(script []byte) map[string]bool {
+	named := map[string]bool{}
+	all := regexp.MustCompile(`(?m)^[ \t]*rules="([^"]*)"`).FindAllSubmatch(script, -1)
+	if len(all) == 0 {
+		return named
+	}
+	for _, w := range strings.Fields(string(all[len(all)-1][1])) {
+		if name, n, ok := strings.Cut(w, ":"); ok && name != "" && n != "" && strings.Trim(n, "0123456789") == "" {
+			named[name] = true
+		}
+	}
+	return named
 }
 
 // isOracleEntry names the entry points of the tests that drive an oracle state: the world of
@@ -513,19 +804,19 @@ func buildPlan(root string) *Plan {
 				s.NeedsImage = true
 			}
 		}
-		s.TimeoutMinutes = clamp(bin.Weight/60*3+30, 45, 180)
+		s.TimeoutMinutes = w.timeoutMinutes("packages", bin.Weight)
 		p.TestShards = append(p.TestShards, s)
 	}
 	// With every test split out there is no rest to run, and a rest shard with an empty list
 	// would be a shard that judges nothing (shardrun refuses it).
 	if len(p.API.RestTests) > 0 {
 		p.TestShards = append(p.TestShards, TestShard{ID: "api-rest", Kind: "api-rest", Packages: []string{"./" + apiPkg}, Skip: p.API.RestSkip,
-			Tests: p.API.RestTests, Parallel: 1, TimeoutMinutes: 150, Weight: w.APIRestSeconds, NeedsImage: dirMentionsImage(apiDir)})
+			Tests: p.API.RestTests, Parallel: 1, TimeoutMinutes: w.timeoutMinutes("api-rest", w.APIRestSeconds), Weight: w.APIRestSeconds, NeedsImage: dirMentionsImage(apiDir)})
 	}
 	for _, n := range p.API.Split {
 		p.TestShards = append(p.TestShards, TestShard{ID: "api-" + strings.TrimPrefix(n, "Test"), Kind: "api-split",
 			Packages: []string{"./" + apiPkg}, Run: "^" + regexp.QuoteMeta(n) + "$", Tests: []string{n},
-			Parallel: 1, TimeoutMinutes: 45, Weight: w.APISplitSeconds, NeedsImage: dirMentionsImage(apiDir)})
+			Parallel: 1, TimeoutMinutes: w.timeoutMinutes("api-split", w.APISplitSeconds), Weight: w.APISplitSeconds, NeedsImage: dirMentionsImage(apiDir)})
 	}
 	// The longest first: a matrix starts its jobs in order, and max-parallel keeps the rest waiting.
 	sort.SliceStable(p.TestShards, func(i, j int) bool { return p.TestShards[i].Weight > p.TestShards[j].Weight })
@@ -667,6 +958,9 @@ func planMutants(work []mutantEntry, w Weights) []MutantShard {
 		}
 	}
 	cost := func(m mutantEntry) (run int) {
+		if v := w.MutantSeconds[m.ID]; v > 0 {
+			return v
+		}
 		for range m.MustFail {
 			if m.Docker {
 				run += w.Mutant.DockerRun
@@ -757,7 +1051,7 @@ func planMutants(work []mutantEntry, w Weights) []MutantShard {
 		if len(b.Items) == 0 {
 			continue
 		}
-		s := MutantShard{Groups: len(b.Items), Jobs: 2, Weight: b.Weight, TimeoutMinutes: clamp(b.Weight/60*3+30, 45, 240)}
+		s := MutantShard{Groups: len(b.Items), Jobs: 2, Weight: b.Weight, TimeoutMinutes: w.timeoutMinutes("mutants", b.Weight)}
 		for _, it := range b.Items {
 			s.IDs = append(s.IDs, it.Members...)
 		}
@@ -781,11 +1075,66 @@ func prove(root string, p *Plan) []string {
 		add("the plan is for module %q, this tree is %q", p.Module, module)
 	}
 
-	// 1. Packages. Every package of go list ./... is in exactly one shard, except the one
-	// package that is cut by test, which is in the api shards only.
+	// 0. A test file that go leaves out on this runner is a test no shard runs. Only the ones
+	// named in ignoredTestFileReasons, with a reason, are accepted.
+	known := ignoredTestFileReasons()
+	for _, f := range unbuiltTestFiles(root, module) {
+		if _, ok := known[f]; !ok {
+			add("%s is a test file that go does not build on this runner (a GOOS suffix such as _windows_test.go, a build tag, a name or a directory that starts with _ or ., or a directory go does not list), so no shard runs it: rename it, or name it with a reason in ignoredTestFileReasons", f)
+		}
+	}
+
+	// 0b. A test that only the tag timing builds runs in the nightly job and nowhere else: that job must name every one
+	// of them, or a test added to a file that ignoredTestFileReasons accepts by name would be accepted here and run
+	// nowhere (ci-r22-1). timing.sh derives what it runs from go and refuses a test it has no rule for; this is the
+	// same question asked at the commit that adds the test, and not a night later. The packages asked are the ones that
+	// hold a file of ignoredTestFileReasons (the only way a tagged test file passes check 0), so a second package with
+	// a tagged file is found, and refused because timing.sh runs internal/api only (ci-r23-1).
+	for _, m := range timingProblems(root, known) {
+		add("%s", m)
+	}
+
 	universe := listPackages(root, module)
+	listed := map[string]bool{}
+	for _, k := range universe {
+		listed[k.Rel] = true
+	}
+	// A directory with Go files that go list leaves out altogether (no buildable file on this
+	// runner) is invisible to the check above, which only reads the packages that are listed.
+	dirs, err := unlistedGoDirs(root, listed, known)
+	if err != nil {
+		add("walking the tree for Go directories: %v", err)
+	}
+	for _, d := range dirs {
+		add("%s holds Go files but is not a package of go list ./... on this runner (every file is excluded by a GOOS suffix or a build tag), so no shard runs its tests: rename the files, or name each with a reason in ignoredTestFileReasons", d)
+	}
+	// A module of its own is in no `go list ./...`, so the walk above skips its directory and
+	// no shard runs it: only the root and shared/ are modules of this repository (ci-r8-2).
+	mods, err := strayModules(root)
+	if err != nil {
+		add("walking the tree for go.mod files: %v", err)
+	}
+	for _, m := range mods {
+		add("%s is a Go module that no job runs (the root and shared/ are the only ones): add a job for it, and then name it in strayModules and in .github/ci/gofiles.sh", m)
+	}
+
+	// 1. Packages. Every package of go list ./... is in exactly one shard, except the one
+	// package that is cut by test, which is in the api shards only. A shard is one of the three
+	// kinds the planner makes: a kind nobody reads would be in no count below, and a packages
+	// shard with a -run, a -skip or a list of tests would run fewer tests than its packages hold
+	// and still be "in exactly one shard" (CI review round 8, ci-r8-1). shardrun refuses the same
+	// shapes (shapeProblem), as the second lock.
 	seen := map[string]int{}
 	for _, s := range p.TestShards {
+		switch s.Kind {
+		case "packages":
+			if s.Run != "" || s.Skip != "" || len(s.Tests) > 0 {
+				add("shard %s is a packages shard and carries a -run, a -skip or a list of tests (run %q, skip %q, %d tests), so it would run fewer tests than its packages hold", s.ID, s.Run, s.Skip, len(s.Tests))
+			}
+		case "api-split", "api-rest":
+		default:
+			add("shard %s has the unknown kind %q: no check below reads it", s.ID, s.Kind)
+		}
 		if s.Kind != "packages" {
 			continue
 		}
@@ -1039,6 +1388,108 @@ func equalSets(a, b []string) bool {
 }
 
 // ---- outputs --------------------------------------------------------------------------
+
+// proveOutputs checks the file that emitOutputs wrote, which is what the workflow really runs
+// (the jobs read the matrices from it, not from plan.json). prove() judges plan.json only, so
+// without this a dropped entry, a shard attached to the wrong id or a placeholder used while
+// shards exist in the one hop between the plan and the matrices would leave a shard out of the run
+// with the proof saying ok (CI review round 6, ci-r6-2). It shares no code with emitOutputs: it
+// reads the lines back and compares them with the plan, which prove has already judged against the
+// tree. GitHub keeps the last value when a name repeats, so a name that appears twice is refused
+// rather than guessed at.
+func proveOutputs(p *Plan, file string) []string {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return []string{fmt.Sprintf("the step outputs %s cannot be read: %v", file, err)}
+	}
+	vals := map[string][]string{}
+	for _, line := range strings.Split(string(b), "\n") {
+		k, v, ok := strings.Cut(strings.TrimRight(line, "\r"), "=")
+		if ok {
+			vals[k] = append(vals[k], v)
+		}
+	}
+	var bad []string
+	add := func(f string, a ...any) { bad = append(bad, fmt.Sprintf(f, a...)) }
+	one := func(name string) (string, bool) {
+		v := vals[name]
+		if len(v) != 1 {
+			add("the step outputs hold %d lines named %s, there must be exactly one", len(v), name)
+			return "", false
+		}
+		return v[0], true
+	}
+	count := func(name string, want int) {
+		if v, ok := one(name); ok && v != fmt.Sprint(want) {
+			add("output %s is %q, the plan has %d", name, v, want)
+		}
+	}
+	count("test_shards", len(p.TestShards))
+	count("mutant_shards", len(p.MutantShards))
+	count("local_mutants", len(p.LocalMutants))
+
+	type entry struct {
+		ID      string          `json:"id"`
+		Timeout int             `json:"timeout"`
+		Shard   json.RawMessage `json:"shard"`
+	}
+	// matrix compares one output with the shards of the plan: want[i] is the id, timeout and
+	// canonical JSON of shard i, and the empty list must come out as the single placeholder.
+	matrix := func(name string, want []entry) {
+		line, ok := one(name)
+		if !ok {
+			return
+		}
+		var m struct {
+			Include []entry `json:"include"`
+		}
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			add("output %s is not a matrix: %v", name, err)
+			return
+		}
+		if len(want) == 0 {
+			if len(m.Include) != 1 || m.Include[0].ID != "none" {
+				add("output %s must be the single placeholder \"none\" when the plan has no shard, it has %d entries", name, len(m.Include))
+			}
+			return
+		}
+		if len(m.Include) != len(want) {
+			add("output %s has %d entries, the plan has %d shards", name, len(m.Include), len(want))
+			return
+		}
+		for i, w := range want {
+			g := m.Include[i]
+			if g.ID != w.ID || g.Timeout != w.Timeout {
+				add("output %s entry %d is %q (timeout %d), the plan's shard is %q (timeout %d)", name, i, g.ID, g.Timeout, w.ID, w.Timeout)
+				continue
+			}
+			var shard any
+			if err := json.Unmarshal(g.Shard, &shard); err != nil {
+				add("output %s entry %s: shard is not JSON: %v", name, g.ID, err)
+				continue
+			}
+			canon, _ := json.Marshal(shard)
+			var planShard any
+			_ = json.Unmarshal(w.Shard, &planShard)
+			wantCanon, _ := json.Marshal(planShard)
+			if !bytes.Equal(canon, wantCanon) {
+				add("output %s entry %s carries a shard that differs from the plan's shard of that id", name, g.ID)
+			}
+		}
+	}
+	var tw, mw []entry
+	for _, s := range p.TestShards {
+		sb, _ := json.Marshal(s)
+		tw = append(tw, entry{s.ID, s.TimeoutMinutes, sb})
+	}
+	for _, s := range p.MutantShards {
+		sb, _ := json.Marshal(s)
+		mw = append(mw, entry{s.ID, s.TimeoutMinutes, sb})
+	}
+	matrix("test_matrix", tw)
+	matrix("mutant_matrix", mw)
+	return bad
+}
 
 type matrixEntry struct {
 	ID      string `json:"id"`

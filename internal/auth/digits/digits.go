@@ -83,10 +83,12 @@ func PasteMark(r rune) bool {
 // was dead code for the marks it was written for because the schema refused them first).
 const PastePattern = `^(?:[^\p{C}]|\p{Cf}|[\t\n\r])*$`
 
-// PasteContentPattern is PastePattern for an identifier an admin types: the first character
-// that is not a paste mark is not a separator either, so an empty value, a blank one and one
-// made only of marks never reach a keyed step (as the `content` pattern does for the rest).
-const PasteContentPattern = `^(?:\p{Cf}|[\t\n\r])*[^\p{C}\p{Z}](?:[^\p{C}]|\p{Cf}|[\t\n\r])*$`
+// PasteContentPattern is PastePattern for a typed code, phone or token that must be there: it needs a
+// character that is neither a paste mark nor a separator, so an empty value, a blank one and one
+// made only of marks never reach a keyed step (as the `content` pattern does for the rest). Marks AND
+// separators may come before it: the fold drops both, and a phone pasted with a leading space
+// worked on the `pasted` pattern and must keep working (round 18, tenant-r18-20).
+const PasteContentPattern = `^(?:\p{Cf}|\p{Z}|[\t\n\r])*[^\p{C}\p{Z}](?:[^\p{C}]|\p{Cf}|[\t\n\r])*$`
 
 // MaxTypedBytes bounds the raw bytes of a typed code before the fold runs (NFKC can expand one
 // code point into eighteen). Every typed code refuses what is longer and none truncates it

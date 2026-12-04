@@ -10,9 +10,11 @@ import (
 
 // The 20 second claim of an OTP row is the promise that nobody else sends or ends the row
 // while a worker is sending it. It starts when the claim statement runs, and not when the
-// claim transaction began: that transaction first ends the exhausted rows, which refunds the
-// global counter and can wait for lock_timeout on it, and a lease that began before the wait
-// would have been spent before the send started (sms-r6-7).
+// claim transaction began: that transaction first ends the exhausted rows and can wait for
+// lock_timeout on a counter row before it claims (the refund of an unsent code takes a shard
+// of the global count that nobody holds and never waits since 0055, so the wait here is the
+// cost the transaction adds itself), and a lease that began before the wait would have been
+// spent before the send started (sms-r6-7).
 func TestTheClaimLeaseStartsWhenTheClaimRunsNotWhenTheTransactionBegan(t *testing.T) {
 	f := newFixture(t)
 	tenant := f.db.Store(f.ctx, t, store.RoleTenant)
@@ -31,8 +33,12 @@ func TestTheClaimLeaseStartsWhenTheClaimRunsNotWhenTheTransactionBegan(t *testin
 	if err != nil || !fresh.Allowed {
 		t.Fatal(fresh, err)
 	}
-	// One row has used its three claims: the claim transaction ends it first, and its refund
-	// needs the global row, which another transaction holds for a while.
+	// One row has used its three claims: the claim transaction ends it first, then adds a price to the
+	// day's spend, which needs the global row 'all' that another transaction holds for a while. The row is
+	// made first: the issue function picks one of sixteen shards at random and may not have made this one.
+	if _, err := super.Exec(f.ctx, `INSERT INTO ctrlz.sms_counters (day, scope, key, count) VALUES ((now() AT TIME ZONE 'Asia/Tehran')::date, 'global', 'all', 0) ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := super.Exec(f.ctx, "UPDATE ctrlz.otp_challenges SET delivery_attempts = 3 WHERE id = $1", spent.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -54,6 +60,9 @@ func TestTheClaimLeaseStartsWhenTheClaimRunsNotWhenTheTransactionBegan(t *testin
 	err = worker.WithGlobal(f.ctx, store.TxOpts{}, func(g store.GlobalTx) error {
 		if n, err := g.OTPEndExhausted(3); err != nil || n != 1 {
 			t.Errorf("OTPEndExhausted: %d %v", n, err)
+		}
+		if err := g.CountersAddCost("0"); err != nil {
+			return err
 		}
 		var err error
 		claimed, err = g.OTPClaim(5, 3)

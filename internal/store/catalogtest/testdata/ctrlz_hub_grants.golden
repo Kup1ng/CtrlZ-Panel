@@ -1,24 +1,39 @@
+execute ctrlz.client_label_hash(p_label text)
 execute ctrlz.current_tenant_id()
+execute ctrlz_fn.hub_alert_close(p_kind text, p_key text)
+execute ctrlz_fn.node_alert_close(p_kind text, p_node uuid)
+policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy analytics_read_floors hub_ingest SELECT PERMISSIVE using=true check=-
 policy analytics_read_floors tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy announcement_reads tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy api_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy authorized_ips hub_secure_dns_only INSERT RESTRICTIVE using=- check=(source = 'secure_dns'::text)
 policy authorized_ips tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy batch_jobs tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy block_pages tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy block_roots hub_issue UPDATE PERMISSIVE using=true check=true
+policy block_roots hub_read SELECT PERMISSIVE using=true check=-
+policy block_roots tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy certificates hub_issue INSERT PERMISSIVE using=- check=((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))
+policy certificates hub_read SELECT PERMISSIVE using=(kind = ANY (ARRAY['wildcard'::text, 'node_ca'::text, 'zone_ca'::text])) check=-
+policy certificates hub_retire UPDATE PERMISSIVE using=((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text)) check=((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))
 policy clients tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy domain_tests hub_domain_tests_answer UPDATE PERMISSIVE using=true check=true
+policy domain_tests hub_domain_tests_read SELECT PERMISSIVE using=true check=-
+policy domain_tests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoint_ddns_hosts tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoint_groups tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy endpoints hub_index SELECT PERMISSIVE using=true check=-
 policy endpoints tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy feedback_items tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy filter_preview_jobs tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy filter_preview_results tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy idempotency_keys tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy ip_claims tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
-policy ip_proof_challenges hub_label SELECT PERMISSIVE using=true check=-
-policy ip_proof_challenges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy job_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy notifications tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy policy_outbox hub_endpoint_set_only INSERT RESTRICTIVE using=- check=((aggregate_type = 'endpoint_set'::text) AND (aggregate_id = tenant_id))
 policy policy_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_download_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy profile_filters tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -35,14 +50,29 @@ policy setup_share_tokens tenant_isolation ALL PERMISSIVE using=(tenant_id = ctr
 policy tenant_assets tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenant_audit_log tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy tenant_entitlements tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy tenants hub_ingest SELECT PERMISSIVE using=true check=-
 policy tenants tenant_isolation ALL PERMISSIVE using=(id = ctrlz.current_tenant_id()) check=(id = ctrlz.current_tenant_id())
 policy unblock_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 schema ctrlz USAGE
+schema ctrlz_fn USAGE
+table activity_coverage INSERT
+table activity_coverage SELECT
+table activity_coverage UPDATE
+table admin_jobs INSERT (kind, params)
 table alerts INSERT
-table authorized_ips SELECT (cidr, endpoint_id, id, last_seen_at, tenant_id)
+table analytics_gaps INSERT
+table analytics_gaps SELECT
+table analytics_ingest_state INSERT
+table analytics_ingest_state SELECT
+table analytics_ingest_state UPDATE
+table analytics_read_floors SELECT (cleared_at, endpoint_id, scope, tenant_id)
+table authorized_ips INSERT (cidr, endpoint_id, last_seen_at, learned_by_node_id, source, tenant_id)
+table authorized_ips SELECT (cidr, endpoint_id, id, last_seen_at, source, tenant_id)
 table authorized_ips UPDATE (last_seen_at)
+table block_roots SELECT
+table block_roots UPDATE (cert_der, not_after, not_before, spki_sha256)
 table bundles SELECT
 table catalog_common_domains SELECT
 table catalog_filter SELECT
@@ -56,22 +86,30 @@ table catalog_service_alias SELECT
 table catalog_service_category SELECT
 table catalog_service_domain SELECT
 table catalog_versions SELECT
-table certificates SELECT (chain_pem, id, kind, not_after, state, wrapped_key_ct)
-table clients INSERT (endpoint_id, first_seen_at, label, last_seen_at, source, tenant_id)
-table clients SELECT (endpoint_id, id, label, last_seen_at, tenant_id)
+table certificates INSERT (chain_pem, kind, names, not_after, not_before, source, state)
+table certificates SELECT (chain_pem, id, kind, names, not_after, not_before, source, state, wrapped_key_ct)
+table certificates UPDATE (state)
+table clients INSERT (created_by_node_id, endpoint_id, first_seen_at, label, last_seen_at, source, tenant_id)
+table clients SELECT (endpoint_id, id, label, last_seen_at, source, tenant_id)
 table clients UPDATE (last_seen_at)
 table config_log SELECT
 table config_snapshot SELECT
 table domain_settings SELECT
+table domain_tests SELECT
+table domain_tests UPDATE (error, node_id, result, state)
 table endpoint_types SELECT
-table endpoints SELECT (first_query_at, id, last_query_at, pair_override_node_a, pair_override_node_b, pair_version, tenant_id)
-table endpoints UPDATE (first_query_at, last_query_at)
+table endpoints SELECT (activity_lossy_at, authorize_secure_dns, first_query_at, id, last_query_at, pair_override_node_a, pair_override_node_b, pair_version, tenant_id)
+table endpoints UPDATE (activity_lossy_at, first_query_at, last_query_at)
+table free_dns_counter_batches INSERT
+table free_dns_counter_batches SELECT
+table free_dns_counters INSERT
+table free_dns_counters SELECT
+table free_dns_counters UPDATE
+table free_dns_settings SELECT (enabled, version)
 table geoip_versions SELECT
 table hub_endpoint_index SELECT
 table ip_claims SELECT (endpoint_id, id, last_seen_at, tenant_id)
 table ip_claims UPDATE (last_seen_at)
-table ip_proof_challenges SELECT (consumed_at, expires_at, id, label, observed_at, tenant_id)
-table ip_proof_challenges UPDATE (observed_at, observed_ip, observed_protocol, txt_code_hash)
 table job_outbox INSERT
 table leases INSERT
 table leases SELECT
@@ -81,9 +119,16 @@ table locations SELECT
 table node_certs INSERT
 table node_certs SELECT
 table node_certs UPDATE
-table node_enrollments INSERT
+table node_dns_requests SELECT
+table node_dns_requests UPDATE (decided_at, reason, state)
+table node_dns_state INSERT (drain_since, drain_state, f3_due_at, f3_unmet, node_id)
+table node_dns_state SELECT
+table node_dns_state UPDATE (drain_since, drain_state, f3_due_at, f3_unmet)
 table node_enrollments SELECT
-table node_enrollments UPDATE
+table node_enrollments UPDATE (cert_der, csr_der, dns_advertised_ip, dns_bind_ip, enrolled_at, enrolled_from, free_advertised_ip, free_bind_ip, hostname, key_fingerprint, node_version, os_release, proxy_advertised_ip, proxy_bind_ip, spki_sha256, state)
+table node_location_config_state INSERT
+table node_location_config_state SELECT
+table node_location_config_state UPDATE
 table node_location_configs SELECT
 table node_pairs SELECT
 table node_quarantine INSERT
@@ -92,9 +137,15 @@ table node_quarantine UPDATE
 table node_resolver_rules SELECT
 table node_upstreams SELECT
 table nodes SELECT
-table nodes UPDATE (applied_seq, cert_serial, last_heartbeat_at, version_info)
+table nodes UPDATE (applied_seq, cert_serial, dns_flap_until, dns_hold, dns_last_failback_at, dns_withdrawn, last_heartbeat_at, prev_cert_serial, role_held, version_info)
+table pair_event_state SELECT
+table pair_event_state UPDATE (last_table, version)
 table policy_artifacts SELECT
+table policy_outbox INSERT (aggregate_id, aggregate_type, batch_id, tenant_id)
 table profile_presets SELECT
+table proxy_settings SELECT
 table public_settings SELECT
+table tenants SELECT (aggregate_retention_months, id, raw_retention_days, status)
 table unblock_requests INSERT
+table unblock_requests SELECT (created_at, endpoint_id, qname, status)
 table update_status SELECT

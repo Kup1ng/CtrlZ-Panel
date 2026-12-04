@@ -61,7 +61,9 @@ func checkDeleteReach(ctx context.Context, q Querier, g GuardedFile, roles []str
 	}
 	for t, m := range g.Delete {
 		for r, why := range m {
-			if !contains(allRoles(), r) {
+			// fn:<name> is a SECURITY DEFINER function that deletes from the table (inert_delete in functions.yaml), not a role; check 23 judges it
+			// (deleteFunctionFindings).
+			if !strings.HasPrefix(r, "fn:") && !contains(allRoles(), r) {
 				out = append(out, fmt.Sprintf("guarded.yaml: delete.%s: unknown role %q", t, r))
 			}
 			if len(strings.TrimSpace(why)) < 15 {
@@ -179,8 +181,8 @@ func checkSecretNames(g GuardedFile, cols map[string][]column) []string {
 				out = append(out, fmt.Sprintf("guarded.yaml: %s.%s (%s) has a secret-looking name and no entry; give its readers under read or secrets, or the reason it is open under read_open", table, c.Name, c.Type))
 			case personalName(c) && !personalNamed(table, c.Name) && !named(table, c.Name):
 				out = append(out, fmt.Sprintf("guarded.yaml: %s.%s (%s) looks like personal data (a phone, an address or a user agent) and has no entry; give its readers under personal, or the reason it is open under personal_open", table, c.Name, c.Type))
-			case !secretName(c) && !personalName(c) && freeForm(c) && !named(table, c.Name) && !openIn(table, c.Name):
-				out = append(out, fmt.Sprintf("guarded.yaml: %s.%s (%s) is a free-form column with no decision; list it under open (it holds no credential) or, if it does, under read or secrets with its readers", table, c.Name, c.Type))
+			case !secretName(c) && !personalName(c) && freeForm(c) && !named(table, c.Name) && !personalNamed(table, c.Name) && !openIn(table, c.Name):
+				out = append(out, fmt.Sprintf("guarded.yaml: %s.%s (%s) is a free-form column with no decision; list it under open (it holds no credential), under personal with its readers (it holds what a person put there) or, if it holds a credential, under read or secrets with its readers", table, c.Name, c.Type))
 			}
 		}
 	}

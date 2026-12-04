@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -100,6 +101,11 @@ type aresp struct {
 
 func (r *aresp) json(v any) {
 	r.t.Helper()
+	// Unmarshal into a value that already holds an earlier answer keeps every field the new answer omits, and reuses the elements of a
+	// slice, so a test that decodes twice into one variable would read the first answer's omitted fields in the second.
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Pointer && !rv.IsNil() {
+		rv.Elem().Set(reflect.Zero(rv.Elem().Type()))
+	}
 	if err := json.Unmarshal(r.Body, v); err != nil {
 		r.t.Fatalf("not JSON (status %d): %q", r.Code, r.Body)
 	}
@@ -136,6 +142,9 @@ type browser struct {
 	r   *rig
 	ip  string
 	jar map[string]*http.Cookie
+	// noStepUp stops the browser from making the step-up token of an every-time route by itself (autoStepUp): the tests of
+	// p1-auth 3.5a set it and make the token the way an admin does.
+	noStepUp bool
 }
 
 var ipSeq struct {
@@ -164,6 +173,19 @@ func (b *browser) call(method, path string, body any, hdr ...map[string]string) 
 func (b *browser) callOn(h http.Handler, host, method, path string, body any, hdr ...map[string]string) *aresp {
 	tt := b.tb()
 	tt.Helper()
+	// Here and not in call: a test that serves the request through its own handler (callOn with a handler built for the case) asks for the
+	// same proof, so it gets the same stand-in for the dialog.
+	own := false
+	for _, m := range hdr {
+		if m[stepUpHeader] != "" {
+			own = true
+		}
+	}
+	if !own && host == adminHost {
+		if tok := b.autoStepUp(method, path); tok != "" {
+			hdr = append(hdr, map[string]string{stepUpHeader: tok})
+		}
+	}
 	var rd io.Reader
 	switch v := body.(type) {
 	case nil:
@@ -235,7 +257,7 @@ func (b *browser) mustLogin(seed secret.Bytes) {
 	}
 }
 
-// fresh opens the five minute window with a code.
+// fresh opens the fresh window with a code.
 func (b *browser) fresh(seed secret.Bytes) {
 	b.tb().Helper()
 	b.r.freeStep(b.tb())
@@ -307,4 +329,12 @@ func (r *rig) assertQuiet(t *testing.T, secrets ...string) {
 			t.Error("the log holds a one-time password")
 		}
 	}
+}
+
+// ageFresh makes the TOTP check of every admin session d older than it is. The window (D88: two hours) is longer
+// than the 15 minute idle life of an admin session, so a test cannot walk the clock past it with one session: the
+// stamp is what the gate reads, and moving it is the same as the time having passed.
+func (r *rig) ageFresh(t *testing.T, d time.Duration) {
+	t.Helper()
+	r.env.Exec(t, `UPDATE ctrlz.admin_sessions SET totp_verified_at = totp_verified_at - make_interval(secs => $1)`, d.Seconds())
 }

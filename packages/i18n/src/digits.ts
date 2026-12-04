@@ -23,10 +23,11 @@ export function toAsciiDigits(s: string): string {
 }
 
 /**
- * Folds the Arabic forms of yeh and kaf to the Persian ones, so a search typed
- * on an Arabic keyboard finds Persian text. For client-side search only. Never
- * apply it to a password: it would change what the user typed.
+ * Folds the Arabic forms of yeh and kaf to the Persian ones, and every digit to 0-9, so a search typed
+ * on an Arabic keyboard finds Persian text, and "7" finds a name written with ۷ (an English keyboard
+ * is the one most people have, and the app draws numbers in the language's own digits). Apply it to both the
+ * text and the query. For client-side search only. Never apply it to a password: it would change what the user typed.
  */
 export function normalizeFaSearch(s: string): string {
-  return s.replaceAll("ي", "ی").replaceAll("ك", "ک");
+  return toAsciiDigits(s.replaceAll("ي", "ی").replaceAll("ك", "ک"));
 }

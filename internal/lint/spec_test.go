@@ -45,6 +45,43 @@ var factTables = []string{
 	"routes-tenant", "routes-admin", "admin-fresh", "coverage", "functions",
 }
 
+// withP4Audit adds the rows of the table audit-admin-p4 of the P4 spec (docs/specs/p4-nodes.md 9.1) to the admin audit
+// table of AUTH 13.2: the registry is one list, and the events of the P4 routes are written beside their routes.
+// The P4 table has the columns of the AUTH one.
+func withP4Audit(t *testing.T, base specTable) specTable {
+	t.Helper()
+	p4, problems := markedTables(readSpecFile(t, "p4-nodes.md"))
+	if len(problems) > 0 {
+		t.Fatal(strings.Join(problems, "\n"))
+	}
+	extra, ok := p4["audit-admin-p4"]
+	if !ok {
+		t.Fatal("the P4 spec has no table marked <!-- spec-fact: audit-admin-p4 -->")
+	}
+	out := base
+	out.rows = append(append([][]string(nil), base.rows...), extra.rows...)
+	out.lines = append(append([]int(nil), base.lines...), extra.lines...)
+	return out
+}
+
+// withP4bAudit adds the rows of the table audit-admin-p4b of the P4b spec (docs/specs/p4b-proxy.md 13.1) the same way: the events of the
+// Xray config and proxy settings routes are written beside their routes. The table has the columns of the AUTH one.
+func withP4bAudit(t *testing.T, base specTable) specTable {
+	t.Helper()
+	p4b, problems := markedTables(readSpecFile(t, "p4b-proxy.md"))
+	if len(problems) > 0 {
+		t.Fatal(strings.Join(problems, "\n"))
+	}
+	extra, ok := p4b["audit-admin-p4b"]
+	if !ok {
+		t.Fatal("the P4b spec has no table marked <!-- spec-fact: audit-admin-p4b -->")
+	}
+	out := base
+	out.rows = append(append([][]string(nil), base.rows...), extra.rows...)
+	out.lines = append(append([]int(nil), base.lines...), extra.lines...)
+	return out
+}
+
 // proseSections are the sections whose prose may not repeat a life of keyring.Uses.
 var proseSections = []string{"8.1", "8.2", "8.3", "8.4", "8.5"}
 
@@ -85,12 +122,40 @@ func TestSpecFactTables(t *testing.T) {
 		})
 	}
 	run("audit-tenant", compareAudit(tables["audit-tenant"], tenantAudit, false))
-	run("audit-admin", compareAudit(tables["audit-admin"], adminAudit, true))
+	run("audit-admin", compareAudit(withP4bAudit(t, withP4Audit(t, tables["audit-admin"])), adminAudit, true))
 	run("keyring-domains", compareDomains(tables["keyring-domains"], keyring.Domains()))
 	run("keyring-uses", compareUses(tables["keyring-uses"], keyring.Uses()))
 	run("keyring-prose", compareLifetimeProse(sections, keyring.Uses()))
 	run("grants", compareGrants(tables["grants"], grants, grantTables(lines, grants)))
 	run("routes-tenant", compareRoutes(tables["routes-tenant"], tenantRoutes(t)))
+	// The P2 routes are compared against their own table in the P2 spec (docs/specs/p2-profiles.md 8.2).
+	p2lines := readSpecFile(t, "p2-profiles.md")
+	p2tables, p2problems := markedTables(p2lines)
+	if _, ok := p2tables["routes-profiles"]; !ok {
+		p2problems = append(p2problems, "the P2 spec has no table marked <!-- spec-fact: routes-profiles -->")
+	}
+	if len(p2problems) > 0 {
+		t.Fatal("\n" + strings.Join(p2problems, "\n"))
+	}
+	run("routes-profiles", compareRoutes(p2tables["routes-profiles"], profileRoutes(t)))
+	// The P3 routes are compared against their own table in the P3 spec (docs/specs/p3-endpoints.md 9.2).
+	p3tables, p3problems := markedTables(readSpecFile(t, "p3-endpoints.md"))
+	if _, ok := p3tables["routes-endpoints"]; !ok {
+		p3problems = append(p3problems, "the P3 spec has no table marked <!-- spec-fact: routes-endpoints -->")
+	}
+	if len(p3problems) > 0 {
+		t.Fatal("\n" + strings.Join(p3problems, "\n"))
+	}
+	run("routes-endpoints", compareEndpointRoutes(p3tables["routes-endpoints"], endpointRoutes(t)))
+	// The block page routes are compared against their own table in the P4b spec (docs/specs/p4b-proxy.md 13.2).
+	p4btables, p4bproblems := markedTables(readSpecFile(t, "p4b-proxy.md"))
+	if _, ok := p4btables["routes-block-page"]; !ok {
+		p4bproblems = append(p4bproblems, "the P4b spec has no table marked <!-- spec-fact: routes-block-page -->")
+	}
+	if len(p4bproblems) > 0 {
+		t.Fatal("\n" + strings.Join(p4bproblems, "\n"))
+	}
+	run("routes-block-page", compareRoutes(p4btables["routes-block-page"], blockPageRoutes(t)))
 	run("routes-admin", compareRoutes(tables["routes-admin"], adminRoutes(t)))
 	run("admin-fresh", compareFresh(tables["admin-fresh"], adminRoutes(t)))
 	ix := buildTestIndex(t)
@@ -160,7 +225,7 @@ func TestSpecFactsCanFail(t *testing.T) {
 	expectFail("a params cell emptied", compareAudit(edit(at, rowOf(at, 0, "`login.ok`"), 1, ""), tenantAudit, false))
 	expectFail("an event row dropped", compareAudit(drop(at, rowOf(at, 0, "`register`")), tenantAudit, false))
 	expectFail("an event the code lacks", compareAudit(edit(at, rowOf(at, 0, "`register`"), 0, "`registerr`"), tenantAudit, false))
-	aa := tables["audit-admin"]
+	aa := withP4Audit(t, tables["audit-admin"])
 	expectFail("a target changed", compareAudit(edit(aa, rowOf(aa, 0, "`invite.revoke`"), aa.column("Target"), "`tenant:<id>`"), adminAudit, true))
 	expectFail("invite.revoke params no longer none", compareAudit(edit(aa, rowOf(aa, 0, "`invite.revoke`"), aa.column("Params"), "`send_sms`"), adminAudit, true))
 
@@ -208,6 +273,16 @@ func TestSpecFactsCanFail(t *testing.T) {
 	}
 	grownRoutes["GET /new"] = routeFact{Key: "GET /new", Auth: "none", Rate: "public-read", Status: "204"}
 	expectFail("a route added to the document", compareRoutes(rt, grownRoutes))
+	// The P3 table: a class changed, a route dropped from the table or added to the document must each be noticed.
+	p3, _ := markedTables(readSpecFile(t, "p3-endpoints.md"))
+	re := p3["routes-endpoints"]
+	endpointsNow := endpointRoutes(t)
+	pair := rowOf(re, 0, "`/endpoints/{id}/schedule`")
+	expectFail("an endpoint route's token changed", compareEndpointRoutes(edit(re, pair, re.column("Token"), "read, read"), endpointsNow))
+	expectFail("an endpoint route's rate changed", compareEndpointRoutes(edit(re, pair, re.column("Rate"), "ur, sn"), endpointsNow))
+	expectFail("an endpoint route's auth changed", compareEndpointRoutes(edit(re, pair, re.column("Auth"), "r"), endpointsNow))
+	expectFail("an endpoint route dropped", compareEndpointRoutes(drop(re, pair), endpointsNow))
+	expectFail("a row with a value for neither one nor each method", compareEndpointRoutes(edit(re, pair, re.column("Token"), "read, write, none"), endpointsNow))
 	ra := tables["routes-admin"]
 	expectFail("an admin route's auth changed", compareRoutes(edit(ra, rowOf(ra, 0, "PUT `/settings/registration`"), ra.column("Auth"), "`admin`"), adminRoutesNow))
 

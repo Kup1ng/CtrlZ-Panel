@@ -320,10 +320,10 @@ func TestAuthLookups(t *testing.T) {
 	if p, ok, err := a.PasskeyByCredential(f.ctx, []byte(f.A.Passkey)); err != nil || !ok || p.RPID != "example.test" {
 		t.Errorf("PasskeyByCredential: %+v %v %v", p, ok, err)
 	}
-	if l, ok, err := a.ShareByHash(f.ctx, []byte(f.A.Share)); err != nil || !ok || l.EndpointID != f.A.Endpoint || l.Client != "default" || l.UsesLeft != 10 {
+	if l, ok, err := a.ShareByHash(f.ctx, []byte(f.A.Share)); err != nil || !ok || l.EndpointID != f.A.Endpoint || l.Client != "default" || l.UsesLeft != 10 || l.TenantStatus != "active" {
 		t.Errorf("ShareByHash: %+v %v %v", l, ok, err)
 	}
-	if l, ok, err := a.DownloadByHash(f.ctx, []byte(f.B.Download)); err != nil || !ok || l.TenantID != f.B.Tenant || l.UsesLeft != 1 {
+	if l, ok, err := a.DownloadByHash(f.ctx, []byte(f.B.Download)); err != nil || !ok || l.TenantID != f.B.Tenant || l.UsesLeft != 3 || l.TenantStatus != "active" {
 		t.Errorf("DownloadByHash: %+v %v %v", l, ok, err)
 	}
 
