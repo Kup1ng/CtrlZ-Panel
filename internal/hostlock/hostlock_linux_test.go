@@ -151,3 +151,19 @@ func TestLockFileThatIsALinkIsNotFollowed(t *testing.T) {
 		t.Errorf("the link's target was written: %q", b)
 	}
 }
+
+// A holder that lets go after the last poll and before the deadline must not make the waiter fail: the wait ends with
+// one more try.
+func TestAcquireTriesOnceMoreWhenTheWaitEnds(t *testing.T) {
+	p := lockPath(t)
+	first, err := Acquire(context.Background(), p, "a", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(120*time.Millisecond, func() { _ = first.Release() })
+	l, err := Acquire(context.Background(), p, "b", 150*time.Millisecond)
+	if err != nil {
+		t.Fatalf("the lock was free before the deadline: %v", err)
+	}
+	_ = l.Release()
+}

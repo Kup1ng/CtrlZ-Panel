@@ -553,3 +553,26 @@ func TestRootInstallJudgesTheGrantByThePrivateKeyNotAStalePublicFile(t *testing.
 		t.Errorf("root.json is not version 2")
 	}
 }
+
+// A lock that cannot be opened is a failure and not "busy, try later": a wrapper reads 31 as the second.
+func TestLockPathProblemExitsFailedNotBusy(t *testing.T) {
+	b := newBox(t)
+	target := filepath.Join(filepath.Dir(b.lock), "elsewhere")
+	if err := os.WriteFile(target, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, b.lock); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if got := b.run(false, "keys", "--out", b.out); got != ExitFailed || !strings.Contains(b.stderr.String(), "symbolic link") {
+		t.Errorf("symlinked lock: exit %d, %q", got, b.stderr.String())
+	}
+	b2 := newBox(t)
+	b2.lock = filepath.Join(b2.lock, "no-dir", "lock")
+	if err := os.WriteFile(filepath.Dir(filepath.Dir(b2.lock)), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := b2.run(false, "keys", "--out", b2.out); got != ExitFailed {
+		t.Errorf("unopenable lock: exit %d, %q", got, b2.stderr.String())
+	}
+}

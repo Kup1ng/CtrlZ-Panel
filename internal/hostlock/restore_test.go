@@ -34,6 +34,10 @@ func TestRestoreOpenStates(t *testing.T) {
 		{"finished_at zero", write("j.json", `{"finished_at":0}`), true},
 		{"finished_at object", write("k.json", `{"finished_at":{}}`), true},
 		{"finished_at blank", write("l.json", `{"finished_at":"  "}`), true},
+		{"finished_at pending", write("m.json", `{"finished_at":"pending"}`), true},
+		{"finished_at false string", write("n.json", `{"finished_at":"false"}`), true},
+		{"finished_at not a time", write("o.json", `{"finished_at":"2026-12-01"}`), true},
+		{"finished_at with fraction", write("p.json", `{"finished_at":"2026-12-01T10:00:00.123456789+03:30"}`), false},
 	}
 	for _, c := range cases {
 		got, err := RestoreOpen(c.path)

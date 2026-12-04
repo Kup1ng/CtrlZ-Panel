@@ -156,7 +156,13 @@ func guarded(ctx context.Context, env Env, name string, needRestoreClosed bool, 
 	lock, err := hostlock.Acquire(ctx, env.LockPath, "ctrlz-host "+name, env.LockWait)
 	if err != nil {
 		fmt.Fprintf(env.Stderr, "ctrlz-host %s: %v\n", name, err)
-		return ExitLockBusy
+		// Only a lock another command holds is "busy, try later": a wrapper reads 31 that way. A symlink at the lock path,
+		// an unwritable /run or a cancelled context is a failure, and says so.
+		var held *hostlock.HeldError
+		if errors.As(err, &held) {
+			return ExitLockBusy
+		}
+		return ExitFailed
 	}
 	defer lock.Release()
 	if needRestoreClosed {

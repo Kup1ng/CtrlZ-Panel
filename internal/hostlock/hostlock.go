@@ -71,28 +71,58 @@ func Acquire(ctx context.Context, path, command string, wait time.Duration) (*Lo
 	tick := time.NewTicker(pollEvery)
 	defer tick.Stop()
 	for {
-		switch err := tryLock(f); {
-		case err == nil:
-			if err := writeHolder(f, command); err != nil {
+		l, err := take(f, command)
+		if l != nil || !errors.Is(err, errBusy) {
+			if l == nil {
 				_ = f.Close()
-				return nil, err
 			}
-			return &Lock{f: f}, nil
-		case !errors.Is(err, errBusy):
-			_ = f.Close()
-			return nil, err
+			return l, err
 		}
 		select {
 		case <-ctx.Done():
-			holder := readHolder(f)
-			_ = f.Close()
 			if cerr := context.Cause(ctx); errors.Is(cerr, context.Canceled) {
+				_ = f.Close()
 				return nil, cerr
 			}
+			// The wait ran out between two polls: a holder that let go in that gap must not make this command fail, so
+			// the lock is tried once more before it is reported as held.
+			l, err := take(f, command)
+			if l != nil || !errors.Is(err, errBusy) {
+				if l == nil {
+					_ = f.Close()
+				}
+				return l, err
+			}
+			holder := readHolderSettled(f)
+			_ = f.Close()
 			return nil, &HeldError{Holder: holder}
 		case <-tick.C:
 		}
 	}
+}
+
+// take makes one try. It returns the lock, errBusy while another command holds it, or the error that ended the try.
+func take(f *os.File, command string) (*Lock, error) {
+	if err := tryLock(f); err != nil {
+		return nil, err
+	}
+	if err := writeHolder(f, command); err != nil {
+		return nil, err
+	}
+	return &Lock{f: f}, nil
+}
+
+// readHolderSettled reads the holder's name, and reads again a few times while it is empty: the holder writes its name
+// after it takes the lock (Truncate, then WriteAt) and clears it as it lets go, so an empty read is usually a moment
+// in between and not a lock that names nobody.
+func readHolderSettled(f *os.File) string {
+	for i := 0; i < 5; i++ {
+		if h := readHolder(f); h != "" {
+			return h
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return readHolder(f)
 }
 
 // Release gives the lock up. The holder's name goes first: a lock nobody holds must not name a command.
@@ -159,7 +189,10 @@ func RestoreOpen(path string) (bool, error) {
 	case nil:
 		return true, nil
 	case string:
-		return strings.TrimSpace(v) == "", nil
+		// Only a time closes a restore. "pending", "false" or "TBD" is a placeholder in a string, as false or 0 is one
+		// in another type, and fails closed the same way.
+		_, perr := time.Parse(time.RFC3339, strings.TrimSpace(v))
+		return perr != nil, nil
 	default:
 		// false, 0 or an object is a placeholder a restore left, not a time: fail closed like every other doubt.
 		return true, nil
