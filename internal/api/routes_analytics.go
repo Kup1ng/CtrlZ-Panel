@@ -138,10 +138,14 @@ func (s *Server) GetAnalyticsStatus(ctx context.Context, _ gen.GetAnalyticsStatu
 		return nil, analyticsError(err)
 	}
 	var out gen.AnalyticsStatus
-	switch acc.IngestState {
-	case "delayed":
+	switch {
+	case acc.IngestSilent:
+		// No state row, or one the hub has not refreshed for 90 s: nobody measured the ingest, so it is not ok. The admin Overview
+		// judges the same rows by the same rule ("Not reporting"); here it is unavailable, as the statistics are not being stored.
+		out.State = gen.AnalyticsStatusState("unavailable")
+	case acc.IngestState == "delayed":
 		out.State = gen.AnalyticsStatusState("delayed")
-	case "stopped":
+	case acc.IngestState == "stopped":
 		// 8.9: the ingest is stopped, which the page shows as unavailable.
 		out.State = gen.AnalyticsStatusState("unavailable")
 	default:

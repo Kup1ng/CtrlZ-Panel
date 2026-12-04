@@ -100,6 +100,8 @@ type Access struct {
 	Gaps []time.Time
 	// IngestState is "ok", "delayed" or "stopped".
 	IngestState string
+	// IngestSilent is true when the hub has written no state or has stopped writing it (older than 90 s). Only the status route reads it.
+	IngestSilent bool
 	// NewestTS is the newest time the hub has inserted (zero when none), and MaxRealtime the tenant's Real-Time places. Both are for the
 	// status and stream routes and no query reads them.
 	NewestTS    time.Time

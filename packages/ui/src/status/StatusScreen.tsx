@@ -32,7 +32,10 @@ export function StatusScreen() {
   const probe = usePanelProbe();
   const data = probe.data;
   const analytics = useAnalyticsStatus();
-  const analyticsState = analytics.data ? analyticsLevel(analytics.data.state) : "unknown";
+  // TanStack keeps the last good `data` when a later refetch fails, so the data alone would go on saying "Working" after the route has
+  // stopped answering. A failed last read is "not reported", and the old answer and its time are not shown beside it.
+  const analyticsData = analytics.isError ? undefined : analytics.data;
+  const analyticsState = analyticsData ? analyticsLevel(analyticsData.state) : "unknown";
   const level: Level = !data ? "unknown" : !data.reachable ? "down" : data.degraded ? "degraded" : "ok";
 
   return (
@@ -79,7 +82,7 @@ export function StatusScreen() {
             text={t(`statusPage.rows.analytics.text.${analyticsState}`)}
             level={analyticsState}
             label={t(`statusPage.rows.analytics.level.${analyticsState}`)}
-            detail={analytics.data?.newest_ts ? t("statusPage.rows.analytics.newest", {when: f.dateTime(analytics.data.newest_ts * 1000)}) : undefined}
+            detail={analyticsData?.newest_ts ? t("statusPage.rows.analytics.newest", {when: f.dateTime(analyticsData.newest_ts * 1000)}) : undefined}
             loading={analytics.isPending}
           />
         </ul>

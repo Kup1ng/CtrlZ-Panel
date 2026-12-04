@@ -683,6 +683,37 @@ func TestAnalyticsStatusIsTheTenants(t *testing.T) {
 	}
 }
 
+// D1-r1-5: a hub that wrote no state or has stopped writing it is not "ok" on the status route, whatever state its last row holds.
+// The fake keeps an Access per tenant, so B below also shows that the answer is built from the caller's own Access.
+func TestAnalyticsStatusIsNeverOkWhenTheHubIsSilent(t *testing.T) {
+	r := newAnalyticsRig(t)
+	A := r.f.env.A
+	r.an.access[A.Tenant] = analytics.Access{RawDays: 7, AggMonths: 12, MaxRealtime: 1, IngestState: "ok", IngestSilent: true}
+	var st struct {
+		State string `json:"state"`
+	}
+	r.a.get("/analytics/status").want(200, "").json(&st)
+	if st.State != "unavailable" {
+		t.Errorf("a silent hub with a last row of ok shows %q, want unavailable", st.State)
+	}
+	// Silence outranks a delayed row too: a delay that nobody has refreshed is as unmeasured as an ok.
+	r.an.access[A.Tenant] = analytics.Access{RawDays: 7, AggMonths: 12, MaxRealtime: 1, IngestState: "delayed", IngestSilent: true}
+	r.a.get("/analytics/status").want(200, "").json(&st)
+	if st.State != "unavailable" {
+		t.Errorf("a silent hub with a last row of delayed shows %q, want unavailable", st.State)
+	}
+	r.an.access[A.Tenant] = analytics.Access{RawDays: 7, AggMonths: 12, MaxRealtime: 1, IngestState: "ok", IngestSilent: true}
+	r.b.get("/analytics/status").want(200, "").json(&st)
+	if st.State != "ok" {
+		t.Errorf("B's state is %q while only A's Access is silent", st.State)
+	}
+	r.an.access[A.Tenant] = analytics.Access{RawDays: 7, AggMonths: 12, MaxRealtime: 1, IngestState: "ok"}
+	r.a.get("/analytics/status").want(200, "").json(&st)
+	if st.State != "ok" {
+		t.Errorf("a hub that reports shows %q, want ok", st.State)
+	}
+}
+
 // C12-r1-6: the page reopens its stream by itself every 30 minutes, so the open of a stream must not slide the idle limit of the
 // session; a request of the person's own still does.
 func TestAStreamDoesNotSlideTheIdleLimit(t *testing.T) {

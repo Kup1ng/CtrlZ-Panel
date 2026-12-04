@@ -256,6 +256,7 @@ func Bounds() []Bound {
 		{"maxNotices", "trim of one column, read and written under the admin row locks (qAdminNoticeRows)"},
 		{"maxTransports", "length of one request field"},
 		{"MaxSafeInteger", "largest counter the API shows (2^53-1), compared with a number in hand (hubdomtest drops a result whose config_seq or catalog_version is beyond it); nothing shared that racing actors could spend"},
+		{"maxSafeInt", "largest count the Overview shows for a node's spool (2^53-1, the schema's maximum), compared with a number in hand that the hub wrote into the Heartbeat summary (internal/adminapi parseVersionInfo); a read, nothing shared that racing actors could spend"},
 		{"MaxJitter", "random delay bound"},
 		{"MaxLength", "length of one request field"},
 		{"MaxBytes", "length of one request field"},

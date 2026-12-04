@@ -107,7 +107,7 @@
       }
     },
     "scope": "This page shows whether the panel answers and how statistics are being stored. The state of the DNS service is not reported here.",
-    "note": "While this page is open and someone is at it, the check repeats every 30 seconds. It does not keep your session alive."
+    "note": "While this page is open and someone is at it, the panel check repeats every 30 seconds and the statistics check every 60 seconds. The panel check does not keep your session alive. The statistics check is an ordinary request, so for a while after your last input it can."
   },
   "tokens": {
     "empty": "You have not made a token yet.",

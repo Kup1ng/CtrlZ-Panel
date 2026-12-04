@@ -160,6 +160,27 @@ for (const {lang, dir} of LANGS) {
       await expect(analytics.getByTestId("status-chip")).not.toContainText(A("statusPage.rows.analytics.level.ok"));
     });
 
+    // D1-r1-2: TanStack keeps the last good data when a later read fails, so a row driven by the data alone would stay green.
+    test("P5 8.9: a read that succeeded and then fails turns the row to Not reported and hides the old time", async ({page, context, baseURL}) => {
+      let failing = false;
+      const newest = Math.floor(Date.now() / 1000) - 60;
+      await openProfiles(context, baseURL, {
+        handlers: {
+          ...analyticsHandlers(),
+          "GET /analytics/status": () => (failing ? {status: 500, body: {code: "internal", message: "x", request_id: "r-3"}} : {body: statusFixture({state: "ok", newest_ts: newest})}),
+        },
+      });
+      await page.goto(statusPath(lang));
+      const analytics = page.locator('[data-status-row="analytics"]');
+      await expect(analytics.getByTestId("status-chip")).toContainText(A("statusPage.rows.analytics.level.ok"));
+      await expect(analytics).toContainText(A("statusPage.rows.analytics.newest", {when: ""}).trim());
+      failing = true;
+      await page.getByRole("button", {name: A("statusPage.checkNow")}).click();
+      await expect(analytics.getByTestId("status-chip")).toContainText(A("statusPage.rows.analytics.level.unknown"));
+      await expect(analytics.getByTestId("status-chip")).not.toContainText(A("statusPage.rows.analytics.level.ok"));
+      await expect(analytics).not.toContainText(A("statusPage.rows.analytics.newest", {when: ""}).trim());
+    });
+
     test("T-125: the probe is the public config route, so the page does not keep the session alive by asking", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(statusPath(lang));
