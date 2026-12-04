@@ -7,6 +7,7 @@ import (
 	"go/token"
 	"go/types"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -58,14 +59,16 @@ import (
 // toolcmd.Go and toolcmd.Git, which judge the verb, the flags and the environment by value, and expose no field
 // of the command to reassign. A program added here is a reviewed line.
 var execPrograms = map[string]string{
-	"touch": "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
+	"touch":  "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
+	"mkfifo": "the tests of internal/bundleroot and internal/hub/hubinstall plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
 }
 
-// execProgramFile narrows a program of execPrograms to the one file that may start it (HA-r1-2): touch is the drop-in test's
+// execProgramFile narrows a program of execPrograms to the files that may start it (HA-r1-2): touch is the drop-in test's
 // and nobody else's, so a later hub or node file that runs it with a path it was given still fails the lint. A program with no
 // entry here may be started by any file.
-var execProgramFile = map[string]string{
-	"touch": "internal/hub/hubtrust/nts_dropin_test.go",
+var execProgramFile = map[string][]string{
+	"touch":  {"internal/hub/hubtrust/nts_dropin_test.go"},
+	"mkfifo": {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go"},
 }
 
 // execFromVariable are the files that start the host shell through a variable (found with LookPath), each with
@@ -240,8 +243,8 @@ func execProblems(path, src string) []string {
 					if _, ok := execPrograms[prog]; !ok {
 						out = append(out, pos(x)+"exec."+sel.Sel.Name+" starts "+strconv.Quote(prog)+", which is not on execPrograms (go and git go through toolcmd.Go and toolcmd.Git, a container runtime through deploy.Docker or deploy.DockerRun)")
 					}
-					if only, ok := execProgramFile[prog]; ok && path != only {
-						out = append(out, pos(x)+"exec."+sel.Sel.Name+" starts "+strconv.Quote(prog)+", which only "+only+" may start (execProgramFile)")
+					if only, ok := execProgramFile[prog]; ok && !slices.Contains(only, path) {
+						out = append(out, pos(x)+"exec."+sel.Sel.Name+" starts "+strconv.Quote(prog)+", which only "+strings.Join(only, ", ")+" may start (execProgramFile)")
 					}
 					return true
 				}

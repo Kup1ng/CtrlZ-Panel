@@ -371,7 +371,7 @@ services:
     # The preview job and the janitor are two ClickHouse users, one secret each (P5 3.4). The rest is P6's (p6-ops 3.3): acme_key (X25519, seals the
     # ACME account keys and EAB values) with its public half, catalog_key (Ed25519, signs the geoip and dnsroot manifests), egress_proxy (one line or
     # empty: the proxy of internal/fetch) and the public halves of the two intake keys, to which an issued key is sealed. The worker is the one
-    # service that mounts each of the three private files and mounts no *_intake_key (internal/lint TestComposeWorkerHoldsTheP6Secrets).
+    # service that mounts each of the three private files and mounts no *_intake_key (internal/lint TestComposeHostMountsAreThoseOfTheSpec).
     secrets: [pg_worker_password, pg_compiler_password, clickhouse_preview_password, clickhouse_janitor_password, kek_sms_cred, kek_otp_delivery, acme_key, acme_key_pub, catalog_key, egress_proxy, wildcard_intake_pub, web_intake_pub]
     # The host directories of p6-ops 3.3, at the same path inside. The worker parses hostile data and writes five of them: the bundles, the
     # catalogue files and the GeoIP files (the other services read them through one os.Root), the inbox it takes uploads from, and hostfw, where

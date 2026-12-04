@@ -25,6 +25,15 @@ var ErrNotRegular = errors.New("bundleroot: not a regular file")
 // ErrTooLarge is returned for a file over the limit the caller gave.
 var ErrTooLarge = errors.New("bundleroot: file over its limit")
 
+// ErrTooManyEntries is returned for a directory that lists more than MaxEntries names.
+var ErrTooManyEntries = errors.New("bundleroot: directory over its entry limit")
+
+// MaxEntries is the most names ReadDir lists. The directories read through a Tree hold a few dozen release versions; a worker that
+// fills one with more is not releasing anything.
+const MaxEntries = 4096
+
+const readBatch = 256
+
 // Tree is a directory read through os.Root. It holds no descriptor: every call opens and closes the mount point, so a Tree made before
 // the directory exists works once it does. It satisfies fs.FS and fs.ReadDirFS.
 type Tree struct{ dir string }
@@ -106,9 +115,21 @@ func (t *Tree) ReadDir(name string) ([]fs.DirEntry, error) {
 		return nil, err
 	}
 	defer f.Close()
-	ents, err := f.ReadDir(-1)
-	if err != nil {
-		return nil, err
+	// Read in batches and stop at MaxEntries: ReadDir(-1) of a directory the worker filled with a million names would be one large
+	// allocation in the hub (O2b-r2-1). A directory over the cap is an error, not a cut list, so which entries are seen never depends on
+	// the order the file system happens to give them.
+	var ents []fs.DirEntry
+	for {
+		batch, err := f.ReadDir(readBatch)
+		ents = append(ents, batch...)
+		if len(ents) > MaxEntries {
+			return nil, &fs.PathError{Op: "readdir", Path: name, Err: ErrTooManyEntries}
+		}
+		if errors.Is(err, io.EOF) {
+			return ents, nil
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
-	return ents, nil
 }

@@ -16,6 +16,7 @@ package hubinstall
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -58,6 +60,10 @@ const (
 	TokenRecheck  = 30 * time.Second
 	cacheTTL      = 30 * time.Second
 	maxCached     = 8
+	// maxCandidates is how many version directories newest() tries, highest first, and maxBad how many failed versions are remembered.
+	// The worker writes the directory, so neither the list nor the number of failing manifests is the operator's (O2b-r2-1).
+	maxCandidates = 8
+	maxBad        = 64
 	maxRoot       = 1 << 20
 	maxEnvelope   = manifest.MaxEnvelope
 )
@@ -106,7 +112,10 @@ type Handler struct {
 	root       *signv1.Root
 	rootJSON   []byte
 	bundles    map[uint64]*cachedBundle
-	recheck    time.Duration
+	// bad remembers for cacheTTL a version whose manifest was read and failed a check, so a directory the worker filled with garbage costs one
+	// verification in that time and not one for each request.
+	bad     map[uint64]stamp
+	recheck time.Duration
 }
 
 // stamp is a time in a type of its own: a struct that holds a mutex and a time.Time reads to the cache lint
@@ -136,6 +145,7 @@ func New(cfg Config) *Handler {
 		staticSrc:  hublimit.NewCounts(StaticPerSource),
 		bytes:      hublimit.NewKeyed(BundleBytesPerSec, 2*BundleBytesPerSec, cfg.Now),
 		bundles:    make(map[uint64]*cachedBundle),
+		bad:        make(map[uint64]stamp),
 		recheck:    TokenRecheck,
 	}
 }
@@ -252,54 +262,78 @@ func nodeFile(version uint64, rel string) string {
 
 // bundle loads and verifies the manifest of node bundle version: its signature against the root's
 // bundle grant before it is parsed (manifest.VerifyManifest), and the version it says against the
-// directory it is in.
+// directory it is in. A manifest that was read and failed a check is remembered for cacheTTL (the worker writes the directory, so
+// a flood of garbage manifests would otherwise be read and verified again on every request, O2b-r2-1); a file that is missing or
+// unreadable is not, since that costs one failed open.
 func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 	h.mu.Lock()
-	if c := h.bundles[version]; c != nil && h.cfg.Now().Sub(c.at) < cacheTTL {
+	now := h.cfg.Now()
+	if c := h.bundles[version]; c != nil && now.Sub(c.at) < cacheTTL {
 		h.mu.Unlock()
 		return c, nil
 	}
+	if at, ok := h.bad[version]; ok && now.Sub(at.t) < cacheTTL {
+		h.mu.Unlock()
+		return nil, errors.New("hubinstall: the manifest failed a check a moment ago")
+	}
 	h.mu.Unlock()
+	c, fault, err := h.loadBundle(version)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err != nil {
+		if fault {
+			if len(h.bad) >= maxBad {
+				clear(h.bad)
+			}
+			h.bad[version] = stamp{now}
+		}
+		return nil, err
+	}
+	delete(h.bad, version)
+	if len(h.bundles) >= maxCached {
+		clear(h.bundles)
+	}
+	h.bundles[version] = c
+	return c, nil
+}
+
+// loadBundle reads and checks the manifest; fault is true when the file was read and a check failed.
+func (h *Handler) loadBundle(version uint64) (c *cachedBundle, fault bool, err error) {
 	root, _, err := h.loadRoot()
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	raw, err := h.bundleTree.ReadFile(nodeFile(version, "manifest.json"), maxEnvelope)
 	if err != nil {
-		return nil, err
+		return nil, errors.Is(err, bundleroot.ErrTooLarge) || errors.Is(err, bundleroot.ErrNotRegular), err
 	}
 	env := &signv1.Envelope{}
 	if err := (protojson.UnmarshalOptions{}).Unmarshal(raw, env); err != nil {
-		return nil, errors.New("hubinstall: the manifest does not decode")
+		return nil, true, errors.New("hubinstall: the manifest does not decode")
 	}
 	m, err := manifest.VerifyManifest(env, root, signv1.Kind_KIND_NODE, h.cfg.Now().Unix())
 	if err != nil {
-		return nil, errors.New("hubinstall: the manifest does not verify")
+		return nil, true, errors.New("hubinstall: the manifest does not verify")
 	}
 	if err := manifest.CheckManifestFresh(m, h.cfg.Now().Unix(), 0); err != nil {
-		return nil, errors.New("hubinstall: the manifest is expired")
+		return nil, true, errors.New("hubinstall: the manifest is expired")
 	}
 	if m.GetVersion() != version {
-		return nil, errors.New("hubinstall: the manifest is for another version")
+		return nil, true, errors.New("hubinstall: the manifest is for another version")
 	}
 	if _, err := manifest.NewIndex(m); err != nil {
-		return nil, errors.New("hubinstall: the manifest has no usable index")
+		return nil, true, errors.New("hubinstall: the manifest has no usable index")
 	}
 	sizes := make(map[string]uint64, len(m.GetFiles()))
 	for _, f := range m.GetFiles() {
 		sizes[f.GetPath()] = f.GetSize()
 	}
-	c := &cachedBundle{at: h.cfg.Now(), m: m, sizes: sizes, raw: raw}
-	h.mu.Lock()
-	if len(h.bundles) >= maxCached {
-		clear(h.bundles)
-	}
-	h.bundles[version] = c
-	h.mu.Unlock()
-	return c, nil
+	return &cachedBundle{at: h.cfg.Now(), m: m, sizes: sizes, raw: raw}, false, nil
 }
 
-// newest is the highest version directory under bundles/node whose manifest verifies.
+// newest is the highest version directory under bundles/node whose manifest verifies. It tries at most maxCandidates directories,
+// highest first: a worker that plants more failing ones than that has made the install unavailable, which it could do with eight, and
+// the hub spends no more on it.
 func (h *Handler) newest() (uint64, *cachedBundle, error) {
 	ents, err := h.bundleTree.ReadDir("node")
 	if err != nil {
@@ -313,17 +347,11 @@ func (h *Handler) newest() (uint64, *cachedBundle, error) {
 	}
 	// Highest first: a newer directory whose manifest does not verify (a half-copied release) is skipped,
 	// not served and not allowed to hide the one below it.
-	for len(vs) > 0 {
-		best, at := vs[0], 0
-		for i, v := range vs {
-			if v > best {
-				best, at = v, i
-			}
+	slices.SortFunc(vs, func(a, b uint64) int { return cmp.Compare(b, a) })
+	for _, v := range vs[:min(len(vs), maxCandidates)] {
+		if c, err := h.bundle(v); err == nil {
+			return v, c, nil
 		}
-		if c, err := h.bundle(best); err == nil {
-			return best, c, nil
-		}
-		vs = append(vs[:at], vs[at+1:]...)
 	}
 	return 0, nil, errors.New("hubinstall: no node bundle")
 }

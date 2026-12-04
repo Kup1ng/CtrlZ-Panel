@@ -207,7 +207,7 @@ func TestComposeSecretsAreFiles(t *testing.T) {
 		// hashes, holds all five and is excused below like postgres. spool_key_prev is the hub's alone.
 		"clickhouse_migrator_password": {"migrate-analytics"}, "clickhouse_ingest_password": {"hub"}, "clickhouse_api_password": {"api"},
 		"clickhouse_preview_password": {"worker"}, "clickhouse_janitor_password": {"worker"}, "spool_key_prev": {"hub"},
-		// The three private files of P6 (p6-ops 3.3): `worker` is the only service that mounts each, and the lint below (TestComposeWorkerMountsNoIntakeKey)
+		// The three private files of P6 (p6-ops 3.3): `worker` is the only service that mounts each, and the lint below (TestComposeHostMountsAreThoseOfTheSpec)
 		// holds that it mounts no *_intake_key. acme_key_pub, the public half of the first, is the admin's too and holds no secret.
 		"acme_key": {"worker"}, "catalog_key": {"worker"}, "egress_proxy": {"worker"}, "acme_key_pub": {"worker", "admin"},
 	}

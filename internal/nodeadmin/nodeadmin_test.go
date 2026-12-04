@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -432,5 +433,23 @@ func TestInstallCommandTakesTheRootFromTheTrustDirectoryOnly(t *testing.T) {
 	delete(s.trust, "root.json")
 	if _, err := installer(t, s).Command("TOKEN-43-CHARS", testAddrs, now); !errors.Is(err, ErrNoInstall) {
 		t.Fatalf("a root was read from the bundles directory: %v", err)
+	}
+}
+
+// O2b-r2-1: the worker writes the bundles directory, so scriptHash tries at most maxCandidates version directories, highest first.
+//
+// Fails if: scriptHash verifies every directory (version 1 is found below eight garbage ones).
+func TestInstallCommandTriesAtMostMaxCandidatesDirectories(t *testing.T) {
+	now := time.Now()
+	s := writeBundle(t, now, []uint64{1}, false)
+	for v := 2; v < 2+maxCandidates-1; v++ {
+		s.bundles["node/"+strconv.Itoa(v)+"/manifest.json"] = &fstest.MapFile{Data: []byte(`{"payloadType":"x"}`)}
+	}
+	if _, err := installer(t, s).Command("T", testAddrs, now); err != nil {
+		t.Fatalf("version 1 is the last candidate and must be reached: %v", err)
+	}
+	s.bundles["node/"+strconv.Itoa(2+maxCandidates-1)+"/manifest.json"] = &fstest.MapFile{Data: []byte(`{"payloadType":"x"}`)}
+	if _, err := installer(t, s).Command("T", testAddrs, now); !errors.Is(err, ErrNoInstall) {
+		t.Fatalf("a ninth candidate was tried: %v", err)
 	}
 }
