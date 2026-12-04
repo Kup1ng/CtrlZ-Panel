@@ -1,0 +1,17 @@
+# After a reboot: a run that was killed outright (power loss, SIGKILL) may have left caddy stopped. --recover starts caddy when
+# the marker file exists and starts the renew timer when it is enabled but not running. After=docker.service because it
+# talks to Docker; Wants= so that a host whose Docker starts late still gets it.
+[Unit]
+Description=Ctrl Z start caddy and the renew timer after an interrupted renewal
+After=docker.service network-online.target
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ctrlz-acme-renew --recover
+# A bound, so that a hung docker cannot hold the boot up for long: the recovery waits 10 s for the run lock and retries the
+# start of caddy a few times, which 300 s covers with room.
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
