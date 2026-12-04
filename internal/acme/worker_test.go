@@ -13,14 +13,15 @@ type fakeLease struct {
 	granted  atomic.Int32
 	released atomic.Int32
 	deny     bool
+	lost     chan struct{}
 }
 
-func (l *fakeLease) Acquire(context.Context) (func(), bool, error) {
+func (l *fakeLease) Acquire(context.Context) (func(), <-chan struct{}, bool, error) {
 	if l.deny {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	l.granted.Add(1)
-	return func() { l.released.Add(1) }, true, nil
+	return func() { l.released.Add(1) }, l.lost, true, nil
 }
 
 // Run takes the lease, ticks, and gives the lease back when the context ends.
@@ -88,5 +89,35 @@ func TestNewLegoConnectorNeedsTheACMEClient(t *testing.T) {
 	}
 	if _, err := New(Config{}); err == nil {
 		t.Fatal("an issuer without a store")
+	}
+}
+
+// O6-r1-13: a lost lease stops the pass in flight and Run asks for the lease again, so two workers never order beside each other
+// and the order the first one left in flight is reset when it holds the lease again.
+func TestRunStopsWhenTheLeaseIsLost(t *testing.T) {
+	h := newHarness(t)
+	lease := &fakeLease{lost: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		Run(ctx, h.iss, lease, nil)
+		close(done)
+	}()
+	waitFor(t, func() bool { return lease.granted.Load() == 1 })
+	close(lease.lost) // the channel stays closed, so every later grant is lost at once
+	waitFor(t, func() bool { return lease.released.Load() >= 1 && lease.granted.Load() >= 2 })
+	cancel()
+	<-done
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("the condition never held")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

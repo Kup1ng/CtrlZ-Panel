@@ -96,7 +96,7 @@ func (s *memStore) NextOrder(_ context.Context, now time.Time) (Order, bool, err
 	defer s.mu.Unlock()
 	var best *Order
 	for _, o := range s.orders {
-		ok := o.State == OrderQueued || (o.State == OrderWaitingNode && !o.NextTryAt.After(now))
+		ok := (o.State == OrderQueued || o.State == OrderWaitingNode) && !o.NextTryAt.After(now)
 		if ok && (best == nil || o.CreatedAt.Before(best.CreatedAt)) {
 			best = o
 		}
@@ -112,7 +112,7 @@ func (s *memStore) RecentOrders(_ context.Context, since time.Time) ([]Order, er
 	defer s.mu.Unlock()
 	var out []Order
 	for _, o := range s.orders {
-		if !o.CreatedAt.Before(since) {
+		if !o.CreatedAt.Before(since) || o.State.Open() {
 			out = append(out, *o)
 		}
 	}

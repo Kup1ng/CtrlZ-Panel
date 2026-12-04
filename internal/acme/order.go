@@ -31,6 +31,24 @@ func (i *Issuer) processOrder(ctx context.Context, st Settings) error {
 	if err != nil || !ok {
 		return err
 	}
+	err = i.processOne(ctx, st, o)
+	if err != nil {
+		// Whatever failed may have left the order in presenting or validating (a store error after the CA issued, say),
+		// and NextOrder never returns those. Reading ResetStuck again at the next Tick puts such an order back in the queue
+		// at once; it touches nothing else, so a failure that left the order elsewhere costs nothing.
+		i.startChecked = false
+	}
+	return err
+}
+
+// hold keeps an order from being taken again before the time. NextOrder skips an order whose next_try_at is ahead, so an
+// order that cannot run now (a CAA query without an answer, a closed gate) never stands in front of the others.
+func (i *Issuer) hold(ctx context.Context, o Order, d time.Duration) error {
+	next := i.now().Add(d)
+	return i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{NextTryAt: &next})
+}
+
+func (i *Issuer) processOne(ctx context.Context, st Settings, o Order) error {
 	accounts, err := i.cfg.Store.ListAccounts(ctx)
 	if err != nil {
 		return err
@@ -49,7 +67,7 @@ func (i *Issuer) processOrder(ctx context.Context, st Settings) error {
 			return i.fail(ctx, o, CodeNotReady, "")
 		}
 	} else if !gateOpen(st, accounts, ca) {
-		return nil // behind a closed gate nothing is a failure: the order waits (5.4)
+		return i.hold(ctx, o, OrderCheck) // behind a closed gate nothing is a failure: the order waits (5.4)
 	}
 	if !i.namesWanted(o, d, st) {
 		return i.fail(ctx, o, CodeNamesUnwanted, "")
@@ -66,10 +84,13 @@ func (i *Issuer) processOrder(ctx context.Context, st Settings) error {
 	if o.Kind != certcheck.Wildcard {
 		switch i.lookupCAA(ctx, d.Host(o.Kind), accounts) {
 		case caaNoAnswer:
-			return nil // holds the order (5.6)
+			return i.hold(ctx, o, CAAUntilSeen) // holds the order (5.6) and lets the others pass
 		case caaMissing:
 			return i.fail(ctx, o, CodeCAAMissing, "")
 		}
+	}
+	if o.Kind != certcheck.Wildcard && d.CurrentZone == "" {
+		return i.hold(ctx, o, OrderCheck) // a host's challenge goes into a live zone (5.3 step 2); with none the order waits
 	}
 	acct, _ := accountOf(accounts, ca)
 	return i.run(ctx, o, acct, st, d)
@@ -93,7 +114,7 @@ func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d 
 	if err != nil {
 		return err
 	}
-	rl := newRelay(i.cfg.Store, o, i.now, i.cfg.Poll)
+	rl := newRelay(i.cfg.Store, o, d.CurrentZone, i.now, i.cfg.Poll)
 	rl.onReady = func(ctx context.Context) {
 		validating := OrderValidating
 		_ = i.cfg.Store.UpdateOrder(ctx, o.ID, OrderUpdate{State: &validating})

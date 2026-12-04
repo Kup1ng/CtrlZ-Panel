@@ -94,10 +94,12 @@ func wantsDirectory(st Settings, ca CA) bool {
 }
 
 // register makes the account (5.2): the key first, saved before the CA is asked, so a crash after registering never loses
-// the key of an account that exists.
+// the key of an account that exists. A lost account (state failed, key cleared by markLost) gets its new key saved the same
+// way and stays `failed` until the CA has registered it: a key in a failed row is the new one of this attempt and is used
+// again by the next pass. Leaving `failed` early would let the pending deactivation of the old kid run with the new key.
 func (i *Issuer) register(ctx context.Context, a Account) error {
 	var key *ecdsa.PrivateKey
-	if len(a.KeyCT) > 0 && a.State != AccountFailed {
+	if len(a.KeyCT) > 0 {
 		der, err := i.cfg.Sealer.Open(a.KeyCT)
 		if err != nil {
 			return i.markLost(ctx, a)
@@ -123,7 +125,6 @@ func (i *Issuer) register(ctx context.Context, a Account) error {
 			return err
 		}
 		key, a.KeyCT = k, ct
-		a.State = AccountTerms // a lost account is registered over the row, so it leaves `failed` only on success
 		if err := i.cfg.Store.SaveAccount(ctx, a); err != nil {
 			return err
 		}
@@ -132,6 +133,12 @@ func (i *Issuer) register(ctx context.Context, a Account) error {
 	info, err := i.cfg.Connector.Directory(ctx, a.CA)
 	if err != nil {
 		a.ErrorCode = codeOf(err)
+		return i.cfg.Store.SaveAccount(ctx, a)
+	}
+	if info.TermsURL != "" && info.TermsURL != a.AcceptedTermsURL {
+		// The admin accepted other terms than the CA publishes now (or the row's own are old): the system accepts no CA
+		// terms by itself (5.2), so it asks for a new acceptance and does not register.
+		a.TermsURL, a.AcceptedTermsURL, a.State = info.TermsURL, "", stateAfterTermsMoved(a)
 		return i.cfg.Store.SaveAccount(ctx, a)
 	}
 	var eab *EAB
@@ -153,7 +160,7 @@ func (i *Issuer) register(ctx context.Context, a Account) error {
 		a.ErrorCode = codeOf(err)
 		if a.ErrorCode == CodeTermsNeeded {
 			// The terms moved under the acceptance: read them again and wait for a new one (5.3 errors).
-			a.TermsURL, a.AcceptedTermsURL, a.State = info.TermsURL, "", AccountTerms
+			a.TermsURL, a.AcceptedTermsURL, a.State = info.TermsURL, "", stateAfterTermsMoved(a)
 		}
 		return i.cfg.Store.SaveAccount(ctx, a)
 	}
@@ -165,6 +172,15 @@ func (i *Issuer) register(ctx context.Context, a Account) error {
 		i.cfg.Store.Close(ctx, AlertRevokePending, string(a.CA)),
 		i.cfg.Store.Close(ctx, AlertTermsChanged, string(a.CA)),
 	)
+}
+
+// stateAfterTermsMoved is the state of an account whose acceptance was withdrawn: `terms`, except for a lost account, which
+// stays `failed` (its pending deactivation is of the old kid and must not run with the new key).
+func stateAfterTermsMoved(a Account) AccountState {
+	if a.State == AccountFailed {
+		return AccountFailed
+	}
+	return AccountTerms
 }
 
 // checkTerms compares a ready account's accepted terms with the directory's, once a day. A change raises

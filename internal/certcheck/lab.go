@@ -12,16 +12,5 @@ import (
 // read is in a release binary.
 const labRootsEnv = "CTRLZ_LAB_ROOTS_FILE"
 
-// addLabRoots adds every certificate of that file to the pool. A file that is missing or does not parse adds nothing:
-// the lab then fails its own check, which is the right place for it.
-func addLabRoots(p *x509.CertPool) {
-	path := os.Getenv(labRootsEnv)
-	if path == "" {
-		return
-	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	p.AppendCertsFromPEM(b)
-}
+// addLabRoots adds every certificate of that file to the pool.
+func addLabRoots(p *x509.CertPool) { addRootsFile(p, os.Getenv(labRootsEnv)) }

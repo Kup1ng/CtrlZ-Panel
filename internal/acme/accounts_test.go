@@ -219,7 +219,9 @@ func TestAKeyThatDoesNotOpenIsALostAccountEndedOnlyByNewTerms(t *testing.T) {
 		t.Fatalf("a lost account moved by itself: %+v", a)
 	}
 	// An acceptance of the stored terms registers a new account over the row and clears the request and the alert.
-	h.store.accounts[LetsEncrypt].AcceptedTermsURL = h.store.accounts[LetsEncrypt].TermsURL
+	// (the row's own terms_url is as old as the account was ready; the admin accepts what the CA publishes now).
+	cur := h.conn.dir[LetsEncrypt].TermsURL
+	h.store.accounts[LetsEncrypt].TermsURL, h.store.accounts[LetsEncrypt].AcceptedTermsURL = cur, cur
 	if err := h.tick(); err != nil {
 		t.Fatal(err)
 	}

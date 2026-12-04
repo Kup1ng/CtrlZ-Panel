@@ -324,3 +324,22 @@ func TestDomainApplyScriptRefusesUnknownArguments(t *testing.T) {
 		t.Errorf("code %d, calls %v", r.code, r.docker)
 	}
 }
+
+// O6-r1-14: the shell check follows the rule of hostlock.RestoreOpen. A restore that writes finished_at as null or empty from its
+// start is open, and so is a file that is not a JSON object.
+func TestCertsScriptReadsFinishedAtLikeHostlock(t *testing.T) {
+	for name, doc := range map[string]string{
+		"null":          `{"started_at":"2026-12-04T03:00:00Z","finished_at":null}`,
+		"empty":         `{"started_at":"2026-12-04T03:00:00Z","finished_at":""}`,
+		"not an object": `finished_at":"2026-12-04T03:10:00Z"`,
+	} {
+		r := runCertsScript(t, certsStub{oneShot: "changed", restoreDoc: doc})
+		if r.code != 0 || len(r.calls("--certs-only")) != 0 || len(r.calls("restart")) != 0 {
+			t.Errorf("%s: an open restore: code %d, calls %v", name, r.code, r.docker)
+		}
+	}
+	r := runCertsScript(t, certsStub{oneShot: "unchanged", restoreDoc: "{\n  \"started_at\": \"x\",\n  \"finished_at\": \"2026-12-04T03:10:00Z\"\n}\n"})
+	if r.code != 0 || len(r.calls("--certs-only")) != 1 {
+		t.Errorf("a finished pretty-printed restore must not stop the run: code %d, calls %v", r.code, r.docker)
+	}
+}

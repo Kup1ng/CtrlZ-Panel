@@ -2,6 +2,7 @@ package acme
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -213,5 +214,26 @@ func TestCodeOfAndDetail(t *testing.T) {
 	}
 	if len(printable("0123456789", 4)) != 4 {
 		t.Fatal("not cut")
+	}
+}
+
+// O6-r1-1: lego wraps what Present returns, and Obtain must hand the order code the relay's own two answers unchanged, or
+// waiting_node and names_unwanted are never reached with the real client.
+func TestObtainErrorKeepsTheRelaysOwnAnswers(t *testing.T) {
+	nn := &NodesNotReadyError{}
+	wrapped := func(err error) error {
+		// The shape of lego's: a per-name error joined into one, wrapped with %w.
+		return fmt.Errorf("obtain: %w", errors.Join(errors.New("error: one or more domains had a problem"), fmt.Errorf("presenting: %w", err)))
+	}
+	var got *NodesNotReadyError
+	if !errors.As(obtainError(wrapped(nn)), &got) || got != nn {
+		t.Fatal("a NodesNotReadyError was turned into a CA error")
+	}
+	if !errors.Is(obtainError(wrapped(errUnwantedName)), errUnwantedName) {
+		t.Fatal("errUnwantedName was turned into a CA error")
+	}
+	var ce *CAError
+	if !errors.As(obtainError(errors.New("other")), &ce) || ce.Kind != FailRefused {
+		t.Fatal("a CA failure is classified")
 	}
 }

@@ -17,7 +17,7 @@ func Run(ctx context.Context, i *Issuer, lease Leaser, onError func(error)) {
 		onError = func(error) {}
 	}
 	for ctx.Err() == nil {
-		release, ok, err := lease.Acquire(ctx)
+		release, lost, ok, err := lease.Acquire(ctx)
 		if err != nil {
 			onError(err)
 		}
@@ -25,12 +25,26 @@ func Run(ctx context.Context, i *Issuer, lease Leaser, onError func(error)) {
 			sleep(ctx, 15*time.Second)
 			continue
 		}
-		hold(ctx, i, onError)
+		// An order a lost lease left in flight is the next holder's to reset, and ours too when we get the lease back.
+		i.startChecked = false
+		hold(ctx, i, lost, onError)
 		release()
 	}
 }
 
-func hold(ctx context.Context, i *Issuer, onError func(error)) {
+func hold(parent context.Context, i *Issuer, lost <-chan struct{}, onError func(error)) {
+	// The pass in flight runs under a context that ends with the lease, so a worker that lost it stops at once.
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	if lost != nil {
+		go func() {
+			select {
+			case <-lost:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+	}
 	t := time.NewTicker(tickEvery)
 	defer t.Stop()
 	for {

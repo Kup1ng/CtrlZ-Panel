@@ -45,13 +45,20 @@ func (i *Issuer) processRevocations(ctx context.Context, st Settings) error {
 			continue
 		}
 		row, ok := byID[rv.CertID]
-		if !ok || row.State == "retired" || row.State == "revoked" {
-			// The row is gone from the active set: an uploaded row is done when the admin retires it (5.5), and an issued one
-			// that is already revoked or retired has nothing left to ask.
-			errs = append(errs, i.finishRevocation(ctx, rv, now, ""))
+		if !ok {
+			// The read is capped (400 rows), so a row missing from it is not a row that is gone: a deleted row takes its
+			// revocation with it (ON DELETE CASCADE). Nothing ends here, whatever the row was.
+			pending[string(certcheck.Wildcard)] = true
 			continue
 		}
 		key := revokeKey(row, d)
+		if row.State == "revoked" || row.State == "retired" && row.Source != SourceIssued {
+			// An uploaded row is done when the admin retires it, because no CA is asked for it (5.5). An issued row ends
+			// only by the CA's answer, and the CA's answer is what set `revoked`; a retired issued row (admin_retire takes
+			// issued rows too) is still revoked at the CA, since its key may be in a thief's hands.
+			errs = append(errs, i.finishRevocation(ctx, rv, now, ""))
+			continue
+		}
 		if row.Source != SourceIssued {
 			pending[key] = true // no CA is asked for an uploaded row: the owner revokes it at its own CA
 			continue

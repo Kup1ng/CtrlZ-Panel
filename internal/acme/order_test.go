@@ -90,8 +90,10 @@ func TestPanelOrderIsSealedToTheWebIntake(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range h.store.challenge {
-		if c.FQDN != "_acme-challenge.panel.example.ir" {
-			t.Errorf("a host's challenge is at its own name (5.6): %s", c.FQDN)
+		// O6-r1-2: the CA looks up _acme-challenge.<host>, which 5.6 CNAMEs into the zone, and the nodes answer only names of
+		// a live zone, so the row is at the zone's name and not at the host's.
+		if c.FQDN != "_acme-challenge.dns.example.ir" {
+			t.Errorf("a host's challenge is at the live zone's name (5.3 step 2): %s", c.FQDN)
 		}
 	}
 }
@@ -437,7 +439,7 @@ func TestRelayRefusesAForeignName(t *testing.T) {
 	h := newHarness(t)
 	id := h.queue(certcheck.Wildcard, PurposeIssue, zoneSet)
 	o := h.orderState(id)
-	r := newRelay(h.store, o, h.clk.now, time.Millisecond)
+	r := newRelay(h.store, o, "dns.example.ir", h.clk.now, time.Millisecond)
 	if err := r.Present(context.Background(), "evil.example.ir", "t", "k"); err == nil {
 		t.Fatal("a foreign name was presented")
 	}

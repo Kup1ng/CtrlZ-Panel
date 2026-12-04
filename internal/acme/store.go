@@ -78,9 +78,13 @@ type Accounts interface {
 type Orders interface {
 	// ResetStuck sets an order left in presenting or validating back to queued (5.3 step 1, at start).
 	ResetStuck(ctx context.Context) error
-	// NextOrder returns the oldest order that is queued, or waiting_node with next_try_at passed.
+	// NextOrder returns the oldest order that is queued or waiting_node and whose next_try_at is null or passed. An order
+	// the issuer cannot run now (a closed gate, a CAA query with no answer) gets a later next_try_at (Issuer.hold), so it
+	// never stands in front of the orders behind it.
 	NextOrder(ctx context.Context, now time.Time) (Order, bool, error)
-	// RecentOrders returns the orders created since the time, the newest first, for the pause and the alert of 5.4.
+	// RecentOrders returns every order that is not done or failed, whatever its age, and the others created since the
+	// time, the newest first, for the pause and the alert of 5.4. An order that waits for a node or a gate for longer
+	// than the window must stay in it, or its alert would close and a second order would be made for the same names.
 	RecentOrders(ctx context.Context, since time.Time) ([]Order, error)
 	// CreateOrder inserts a queued order. ErrOrderOpen when the unique index says so.
 	CreateOrder(ctx context.Context, o NewOrder) (uuid.UUID, error)
@@ -119,10 +123,12 @@ type Alerts interface {
 	Close(ctx context.Context, kind, key string) error
 }
 
-// Leaser is lease `acme` of `leases`: one worker runs the issuer at a time. Acquire returns a release function, or ok
-// false when another holds it.
+// Leaser is lease `acme` of `leases`: one worker runs the issuer at a time. Acquire returns a release function and a channel
+// that is closed when the lease is lost (its TTL lapsed under a stalled database, say), or ok false when another holds it.
+// A nil lost channel is a lease that cannot be lost. Run stops the pass in flight when it is closed, because a second
+// worker may already hold the lease and would otherwise order the same names beside the first.
 type Leaser interface {
-	Acquire(ctx context.Context) (release func(), ok bool, err error)
+	Acquire(ctx context.Context) (release func(), lost <-chan struct{}, ok bool, err error)
 }
 
 // Store is everything the issuer reads and writes.

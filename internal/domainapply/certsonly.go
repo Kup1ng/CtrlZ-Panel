@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -96,11 +97,10 @@ func CertsOnly(ctx context.Context, in Inputs) (changed bool, err error) {
 // the snippet changed. A .prev that is already there is never overwritten: it is the state before the run that was cut off.
 func (t *target) moveSnippet(dir string) (bool, error) {
 	path := snippetPath(dir, t.host)
-	cur, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	cur, exists, err := readSnippet(dir, t.host)
+	if err != nil {
 		return false, fmt.Errorf("read the snippet of the %s host: %w", t.what(), err)
 	}
-	exists := err == nil
 	var want []byte
 	if t.inst != nil {
 		want = []byte(snippetText(t.kind, t.inst.id))
@@ -134,6 +134,48 @@ func (t *target) moveSnippet(dir string) (bool, error) {
 		return false, fmt.Errorf("write the snippet of the %s host: %w", t.what(), err)
 	}
 	return true, nil
+}
+
+// maxSnippet is the size above which a file in the snippet's place is not a snippet of ours: ours are a few hundred bytes.
+const maxSnippet = 16 << 10
+
+// readSnippet returns the bytes of the snippet of the host, copied only when it is a small regular file. Caddy runs with
+// the same user as this tool and writes in this directory, so what stands at the snippet's name is not trusted: a symlink
+// there to a secret that only the one-shot can read (its database password, its intake key) would be copied back into the
+// Caddy volume as the .prev file. Anything that is not a regular file, or is too large, or is replaced by a symlink while
+// it is read, is foreign: it is reported as existing with no content, so the .prev holds nothing of it and the snippet
+// is replaced as one that was never ours.
+func readSnippet(dir, host string) (data []byte, exists bool, err error) {
+	name := snippetName(host)
+	fi, err := os.Lstat(filepath.Join(dir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > maxSnippet {
+		return nil, true, nil
+	}
+	// os.Root refuses a name that leaves the directory, so a swap to a symlink after the Lstat reads nothing outside it.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, false, err
+	}
+	defer root.Close()
+	f, err := root.Open(name)
+	if err != nil {
+		return nil, true, nil
+	}
+	defer f.Close()
+	if st, serr := f.Stat(); serr != nil || !st.Mode().IsRegular() {
+		return nil, true, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxSnippet+1))
+	if err != nil || len(b) > maxSnippet {
+		return nil, true, nil
+	}
+	return b, true, nil
 }
 
 // same says the file holds exactly data.

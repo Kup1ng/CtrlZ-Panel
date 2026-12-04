@@ -375,3 +375,40 @@ func TestRunCertsExitCodesAndOutput(t *testing.T) {
 		t.Fatalf("usage: code %d", code)
 	}
 }
+
+// O6-r1-10: a symlink at the snippet's place (Caddy shares the directory and the user) must not be followed and copied into the
+// Caddy volume as the .prev file. The snippet is replaced as a foreign one, the .prev is empty, and the target is untouched.
+func TestCertsOnlyNeverCopiesTheTargetOfASymlinkedSnippet(t *testing.T) {
+	w := newWorld(t)
+	src := w.applied(w.web("panel.example.ir", "panel", 60*24*time.Hour))
+	secret := filepath.Join(t.TempDir(), "pg_domain_apply_password")
+	const secretText = "not-for-caddy"
+	if err := os.WriteFile(secret, []byte(secretText), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snip := filepath.Join(w.dir, snippetName("panel.example.ir"))
+	if err := os.Remove(snip); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, snip); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	changed, err := w.certsOnly(src)
+	if err != nil || !changed {
+		t.Fatalf("changed %v, err %v", changed, err)
+	}
+	for name, content := range w.files() {
+		if strings.Contains(content, secretText) {
+			t.Fatalf("%s holds the target of the symlink", name)
+		}
+	}
+	if prev, ok := w.files()[snippetName("panel.example.ir")+".prev"]; !ok || prev != "" {
+		t.Fatalf("the kept snippet is %q (present %v), want an empty file", prev, ok)
+	}
+	if b, _ := os.ReadFile(secret); string(b) != secretText {
+		t.Fatal("the target changed")
+	}
+	if fi, err := os.Lstat(snip); err != nil || !fi.Mode().IsRegular() {
+		t.Fatal("the snippet is still a link")
+	}
+}

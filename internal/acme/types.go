@@ -4,7 +4,7 @@
 // It runs in `worker` alone, the one service with a route out. It never opens a database: everything it reads or writes
 // goes through the Store of store.go, which the migration of O2 and the store methods of O2 implement. That seam is the
 // whole of what this package asks of Postgres, so the issuer is tested here against a memory store, and against Pebble
-// on GitHub (pebble_test.go, build tag ctrlz_lab).
+// on GitHub (testdata/pebble_test.go.txt, which waits for the lab job that starts Pebble).
 //
 // The rules that hold the package together, each fixed by the spec:
 //   - a key is made for each certificate in worker memory, sealed to the intake key of its kind and forgotten (5.1);

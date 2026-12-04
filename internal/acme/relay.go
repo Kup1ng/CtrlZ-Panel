@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 )
 
 // challengeLabel is the label of a dns-01 challenge (RFC 8555 8.4).
@@ -18,8 +19,9 @@ const challengeLabel = "_acme-challenge."
 
 // ChallengeFQDN is the name the TXT value is wanted at for an identifier of the order (5.3 step 2): `_acme-challenge.<domain>`,
 // where domain is the identifier without a leading `*.`. For a wildcard order that is `_acme-challenge.<zone>` for the zone
-// and for `*.<zone>`, and `_acme-challenge.verify.<zone>` for `*.verify.<zone>`; for a panel or admin host it is
-// `_acme-challenge.<host>`, which 5.6 points into the zone by a CNAME.
+// and for `*.<zone>`, and `_acme-challenge.verify.<zone>` for `*.verify.<zone>`. A panel or admin host is not named here: the
+// CA looks up `_acme-challenge.<host>`, which 5.6 CNAMEs to `_acme-challenge.<zone>`, and the nodes answer only names of a live
+// zone, so the relay writes the row at the zone's name (newRelay's zone) and not at the host's.
 func ChallengeFQDN(domain string) string {
 	return challengeLabel + strings.TrimPrefix(strings.ToLower(domain), "*.")
 }
@@ -52,14 +54,17 @@ type relay struct {
 	orderID uuid.UUID
 	// allowed are the identifiers the order may be asked about, lower case with no `*.`.
 	allowed map[string]bool
-	now     appclock.Func
-	wait    time.Duration
-	poll    time.Duration
+	// hostZone is the live zone a panel or admin order's challenge is written into (5.3 step 2); empty for a wildcard order,
+	// whose names are in the zone already.
+	hostZone string
+	now      appclock.Func
+	wait     time.Duration
+	poll     time.Duration
 	// onReady runs when the hub said every node answered, so the order can show that validation begins.
 	onReady func(ctx context.Context)
 }
 
-func newRelay(o Orders, order Order, now appclock.Func, poll time.Duration) *relay {
+func newRelay(o Orders, order Order, zone string, now appclock.Func, poll time.Duration) *relay {
 	al := map[string]bool{}
 	for _, n := range order.Names {
 		al[strings.TrimPrefix(strings.ToLower(n), "*.")] = true
@@ -67,7 +72,11 @@ func newRelay(o Orders, order Order, now appclock.Func, poll time.Duration) *rel
 	if poll <= 0 {
 		poll = 500 * time.Millisecond
 	}
-	return &relay{orders: o, orderID: order.ID, allowed: al, now: appclock.Or(now), wait: NodeWait, poll: poll}
+	r := &relay{orders: o, orderID: order.ID, allowed: al, now: appclock.Or(now), wait: NodeWait, poll: poll}
+	if order.Kind != certcheck.Wildcard {
+		r.hostZone = strings.ToLower(zone)
+	}
+	return r
 }
 
 // Present implements Relay.
@@ -76,9 +85,13 @@ func (r *relay) Present(ctx context.Context, domain, _ string, keyAuth string) e
 	if !r.allowed[domain] {
 		return errUnwantedName
 	}
+	fqdn := ChallengeFQDN(domain)
+	if r.hostZone != "" {
+		fqdn = ChallengeFQDN(r.hostZone)
+	}
 	id, err := r.orders.AddChallenge(ctx, NewChallenge{
 		OrderID:   r.orderID,
-		FQDN:      ChallengeFQDN(domain),
+		FQDN:      fqdn,
 		Value:     ChallengeValue(keyAuth),
 		ExpiresAt: r.now().Add(ChallengeLife),
 	})

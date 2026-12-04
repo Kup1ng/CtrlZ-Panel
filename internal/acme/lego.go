@@ -170,7 +170,7 @@ func (s *legoSession) Obtain(ctx context.Context, r ObtainRequest) (string, erro
 	}
 	res, err := s.cl.Certificate.Obtain(ctx, req)
 	if err != nil {
-		return "", classify(err)
+		return "", obtainError(err)
 	}
 	if res == nil || len(res.Certificate) == 0 {
 		return "", &CAError{Kind: FailRefused, Detail: "no certificate in the answer"}
@@ -237,6 +237,21 @@ func (s *legoSession) Deactivate(ctx context.Context) error {
 	return nil
 }
 
+// obtainError is what Obtain hands the order code. lego wraps the error of Present (fmt.Errorf with %w, and a DomainsError
+// that unwraps to each name's error), so the relay's own two answers are found through the chain and returned as they are:
+// the order code reads NodesNotReadyError to put the order in waiting_node and errUnwantedName to end it as names_unwanted,
+// and neither is a word of the CA. Everything else is the CA's and is classified.
+func obtainError(err error) error {
+	var nn *NodesNotReadyError
+	if errors.As(err, &nn) {
+		return nn
+	}
+	if errors.Is(err, errUnwantedName) {
+		return errUnwantedName
+	}
+	return classify(err)
+}
+
 // classify maps what lego returned to a CAError. It reads types and statuses, never the text of an error, because the
 // text of a lego error holds a URL.
 func classify(err error) *CAError { return classifyIn(err, false) }
@@ -252,12 +267,6 @@ func classifyIn(err error, account bool) *CAError {
 	var ce *CAError
 	if errors.As(err, &ce) {
 		return ce
-	}
-	// A relay that gave up on the nodes is ours and ends the order as waiting_node; the order code reads it before it
-	// gets here, but a wrapped one must never look like a CA problem.
-	var nn *NodesNotReadyError
-	if errors.As(err, &nn) {
-		return &CAError{Kind: FailRefused, Detail: "nodes not ready"}
 	}
 	var pd *acme.ProblemDetails
 	if errors.As(err, &pd) {

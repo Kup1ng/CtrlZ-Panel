@@ -66,7 +66,19 @@ fi
 # A restore that is open, or that crashed, owns the host: the database is half back and no service may be started on it (P7 9.6).
 # The timer ends without a change, and a typed run is refused with the same word the other commands use.
 restore_json="${CTRLZ_RESTORE_JSON:-/var/lib/ctrlz-ops/restore.json}"
-if [ -f "$restore_json" ] && ! grep -q '"finished_at"' "$restore_json"; then
+# The rule is the one of internal/hostlock RestoreOpen: open unless the file is a small JSON object whose finished_at is a
+# non-empty string. A null or empty finished_at (a restore writes the key from its start), a file that is not an object, and a
+# file over 1 MiB are open too, so this check never says "finished" where the Go one says "open". The shell cannot parse JSON;
+# it asks for the shape, and a document that only looks finished is the Go check's to refuse at the next typed command.
+restore_open() {
+  [ -e "$restore_json" ] || return 1
+  [ -f "$restore_json" ] || return 0
+  [ "$(wc -c <"$restore_json" | tr -d '[:space:]')" -le 1048576 ] || return 0
+  tr -d '[:space:]' <"$restore_json" | grep -Eq '^\{.*\}$' || return 0
+  tr -d '\n\r' <"$restore_json" | grep -Eq '"finished_at"[[:space:]]*:[[:space:]]*"[^"[:space:]][^"]*"' || return 0
+  return 1
+}
+if restore_open; then
   if [ "$mode" = certs ]; then
     echo "domain-apply: a restore is open; no certificate was applied" >&2
     exit 0
