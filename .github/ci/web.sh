@@ -272,8 +272,20 @@ web_deps() {
 as_web_env() {
   [ "$(id -un)" = "$web_user" ] || fail "as-web runs as $web_user only, through the sudo rule of lock"
   if sudo -n true 2>/dev/null; then fail "as-web: $web_user can use sudo"; fi
+  # sudo's env_reset is not to be relied on: on the first run (47433825448) pnpm read XDG_CONFIG_HOME of the runner's user
+  # here, so the runner image keeps names through sudo. Every exported name is dropped before the few below are set, so
+  # nothing of the runner's environment (paths, GITHUB_*, ACTIONS_*, RUNNER_*, any credential) reaches the tree's code. The
+  # script's own variables are not exported, so env does not list them.
+  for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
+    case "$v" in PWD|OLDPWD|SHLVL) ;; *) unset "$v" 2>/dev/null || true ;; esac
+  done
   PATH="$opt/tool/bin:/usr/local/bin:/usr/bin:/bin"
   HOME="$web_home"
+  XDG_CONFIG_HOME="$web_home/.config"
+  XDG_CACHE_HOME="$web_home/.cache"
+  XDG_DATA_HOME="$web_home/.local/share"
+  XDG_STATE_HOME="$web_home/.local/state"
+  export XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
   RUNNER_TEMP="$web_home/tmp"
   GITHUB_ACTIONS=true
   CI=true
