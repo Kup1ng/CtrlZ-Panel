@@ -70,6 +70,22 @@ describe("alertText", () => {
     }
   });
 
+  // Rows F3 to F6 of the pair table (shared-contract 8a.6) act on one node X, which is whichever node of the pair was withdrawn, so the
+  // title names it; a title that says "the primary node" is wrong when X is the fallback. F4 withdraws X, so its text must not say that
+  // the hub moves nothing (GTP-r1-1, GTP-r1-2).
+  it("names the node in the alerts of a failback, a hold, a release and a forced failback, and says that a hold takes the node out", () => {
+    for (const lang of ["en", "fa"]) {
+      const tree = catalogue(lang) as unknown as Record<string, {title: string; text: string}>;
+      for (const kind of ["failover_failback", "failover_hold", "failover_release", "failover_force_failback"]) {
+        expect(tree[kind].title, `${lang} ${kind}`).toContain("{node}");
+      }
+    }
+    const en = catalogue("en") as unknown as Record<string, {title: string; text: string}>;
+    expect(en.failover_hold.text).not.toMatch(/moves nothing|stay as it is/i);
+    expect(en.failover_hold.text).toMatch(/out of the DNS answer/);
+    expect(en.failover_failback.title).not.toMatch(/primary/i);
+  });
+
   it("falls back to the generic words for a kind of a later phase", () => {
     expect(alertText({kind: "other", params: {}}, known)).toMatchObject({titleKey: "generic.title", textKey: "generic.text"});
     expect(alertText({kind: "tls_expiring", params: {}}, known).titleKey).toBe("generic.title");

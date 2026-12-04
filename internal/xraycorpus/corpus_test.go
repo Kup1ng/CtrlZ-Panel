@@ -27,6 +27,11 @@ func TestAcceptedCorpusPassesXrayRunTest(t *testing.T) {
 	if bin == "" {
 		t.Skipf("%s names no Xray binary", EnvBin)
 	}
+	// The lint (execFromEnv) lets this file start the program of EnvBin and nothing else; a variable that names another program
+	// (a container runtime set by mistake) stops here instead of starting.
+	if base := strings.ToLower(filepath.Base(bin)); base != "xray" && base != "xray.exe" {
+		t.Fatalf("%s must name the xray binary, not %q", EnvBin, filepath.Base(bin))
+	}
 	raw, err := os.ReadFile(filepath.FromSlash("../../shared/fixtures/sharelink/accepted.json"))
 	if err != nil {
 		t.Fatal(err)

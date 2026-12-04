@@ -1,6 +1,7 @@
 package hubproxy
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -41,15 +42,17 @@ func (f *fakeBeats) view(t *testing.T, from, of uuid.UUID, at time.Time, known, 
 }
 
 type rig struct {
-	m      *Monitor
-	beats  *fakeBeats
-	mu     sync.Mutex
-	raised []string
-	ended  []string
-	now    time.Time
-	a, b   uuid.UUID
-	c      uuid.UUID
-	left   []uuid.UUID // when set, the membership: the nodes that have not been revoked
+	m       *Monitor
+	beats   *fakeBeats
+	mu      sync.Mutex
+	raised  []string
+	ended   []string
+	ops     []string // "raise" and "end" in the order the telemetry queue would run them
+	now     time.Time
+	a, b    uuid.UUID
+	c       uuid.UUID
+	onRaise func()      // runs inside Raise, before the raise is queued
+	left    []uuid.UUID // when set, the membership: the nodes that have not been revoked
 }
 
 func newRig(t *testing.T) *rig {
@@ -71,7 +74,13 @@ func newRig(t *testing.T) *rig {
 			if kind != store.HubAlertProxyUnreachable || sev != "warning" || params["key"] != params["node_id"] {
 				t.Errorf("unexpected alert %q %q %v", sev, kind, params)
 			}
+			if r.onRaise != nil {
+				r.mu.Unlock()
+				r.onRaise()
+				r.mu.Lock()
+			}
 			r.raised = append(r.raised, params["key"])
+			r.ops = append(r.ops, "raise")
 			return true
 		},
 		Resolve: func(kind store.HubAlertKind, key string, failed func()) bool {
@@ -81,6 +90,7 @@ func newRig(t *testing.T) *rig {
 				t.Errorf("unexpected kind %q", kind)
 			}
 			r.ended = append(r.ended, key)
+			r.ops = append(r.ops, "end")
 			return true
 		},
 	})
@@ -260,5 +270,60 @@ func TestTheTimedSweepEndsTheAlertOfTheLastNodeToLeave(t *testing.T) {
 	defer r.mu.Unlock()
 	if len(r.ended) != 1 || r.ended[0] != r.a.String() {
 		t.Fatalf("ended %v, want the node that left", r.ended)
+	}
+}
+
+// GTP-r1-5: a sweep that runs between the moment judge marks an alert open and the moment it queues the raise must not end it before it
+// exists. The membership loses the node inside Raise (a revoke while a probe round was in flight), and a timed sweep starts at that
+// moment; it must wait, so the end is queued after the raise and the row is closed. Without the serialization the sweep ran in the gap,
+// the end found no row, and the alert opened after it stayed for good. The short sleep only gives an unserialized sweep time to run.
+func TestASweepInTheGapBetweenMarkAndRaiseEndsTheAlertAfterTheRaise(t *testing.T) {
+	r := newRig(t)
+	r.left = []uuid.UUID{r.a}
+	swept := make(chan struct{})
+	r.onRaise = func() {
+		r.left = []uuid.UUID{}
+		go func() { r.m.Sweep(); close(swept) }()
+		time.Sleep(50 * time.Millisecond)
+	}
+	r.round(3, false)
+	select {
+	case <-swept:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sweep never finished")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.ops) != 2 || r.ops[0] != "raise" || r.ops[1] != "end" {
+		t.Fatalf("queue order %v, want the raise and then the end of the node that left", r.ops)
+	}
+}
+
+// GTP-r1-4: Run is what ends the alert of the last node to leave, so it must tick, sweep and stop with its context.
+func TestRunSweepsOnItsTimerAndStopsWithItsContext(t *testing.T) {
+	r := newRig(t)
+	r.m.cfg.SweepEvery = 5 * time.Millisecond
+	r.left = []uuid.UUID{r.a}
+	r.round(3, false)
+	r.left = []uuid.UUID{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.m.Run(ctx); close(done) }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ended := r.counts(); ended == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("the timer never ended the alert of the node that left")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not stop with its context")
 	}
 }

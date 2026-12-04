@@ -217,20 +217,20 @@
       "text": "None of this node's resolve paths is healthy, so the hub removed its address from the answers. Check the node's upstream servers and its Unbound."
     },
     "failover_failback": {
-      "title": "DNS went back to the primary node",
-      "text": "The primary node is healthy again and the hub put its address back in the answers."
+      "title": "Node {node} is back in the DNS answer",
+      "text": "The node is healthy again and the hub put its address back in the answers."
     },
     "failover_hold": {
-      "title": "Automatic DNS failover is held",
-      "text": "An admin asked the pair to stay as it is. The hub moves nothing until the hold is released."
+      "title": "Node {node} was taken out of DNS and held",
+      "text": "An admin took this node out of the DNS answer and holds it out. It does not return by itself until the hold is released."
     },
     "failover_release": {
-      "title": "The hold on DNS failover was released",
-      "text": "An admin lifted the hold, and the hub decides by itself again."
+      "title": "The hold on node {node} was released",
+      "text": "An admin lifted the hold. The node stays out of the DNS answer until the hub sees it healthy again and puts it back."
     },
     "failover_force_failback": {
-      "title": "A forced failback to the primary node was done",
-      "text": "An admin asked DNS to return to the primary node now, and the hub closed the table that way."
+      "title": "Node {node} was put back in the DNS answer by force",
+      "text": "An admin asked for this node to return now, and the hub cleared its withdrawal and its hold."
     },
     "failover_flapping": {
       "title": "DNS keeps moving between the nodes",

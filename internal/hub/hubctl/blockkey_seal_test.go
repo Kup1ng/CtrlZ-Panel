@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hkdf"
 	"crypto/hpke"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
@@ -79,7 +82,8 @@ func TestTheSealedBlockKeyIsTheIntermediatesAndNeverTheRoots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the node cannot open its block key: %v", err)
 	}
-	// ParsePKCS8PrivateKey refuses trailing bytes, so what was sealed is one key and nothing else.
+	// ParsePKCS8PrivateKey does NOT refuse trailing bytes (it reads the first key and ignores the rest), so parsing alone would pass a
+	// blob that also carried the root's key. The check that what was sealed is one key and nothing else is the re-encoding below.
 	parsed, err := x509.ParsePKCS8PrivateKey(keyDER)
 	if err != nil {
 		t.Fatalf("the sealed bytes are not one PKCS#8 key: %v", err)
@@ -87,6 +91,10 @@ func TestTheSealedBlockKeyIsTheIntermediatesAndNeverTheRoots(t *testing.T) {
 	sealedKey, ok := parsed.(*ecdsa.PrivateKey)
 	if !ok {
 		t.Fatalf("the sealed key is a %T", parsed)
+	}
+
+	if again, err := x509.MarshalPKCS8PrivateKey(sealedKey); err != nil || !bytes.Equal(again, keyDER) {
+		t.Fatalf("the sealed bytes are more than the one key they start with (re-encoding: %v)", err)
 	}
 
 	// The chain is the intermediate then the root, and the sealed key belongs to the first and not to the second.
@@ -116,7 +124,7 @@ func TestTheSealedBlockKeyIsTheIntermediatesAndNeverTheRoots(t *testing.T) {
 	if sealedKey.PublicKey.Equal(rootCert.PublicKey) {
 		t.Fatal("the root's own key was sealed to the node")
 	}
-	if !im.IsCA || !im.MaxPathLenZero || im.NotAfter.After(rootCert.NotAfter) || im.NotAfter.Sub(now) > 8*24*time.Hour {
+	if !im.IsCA || !im.MaxPathLenZero || im.NotAfter.After(rootCert.NotAfter) || im.NotAfter.Sub(now) > hubblock.IntermediateLife+time.Minute {
 		t.Fatalf("the intermediate is a CA %v, path length zero %v, ends %s", im.IsCA, im.MaxPathLenZero, im.NotAfter)
 	}
 
@@ -151,9 +159,22 @@ func TestTheSealedBlockKeyIsTheIntermediatesAndNeverTheRoots(t *testing.T) {
 	if bytes.Contains(cb.WrappedKey, keyDER) || bytes.Contains(cb.ChainPem, keyDER) {
 		t.Fatal("the key is in the clear in the bundle")
 	}
-	scalar := sealedKey.D.Bytes()
+	// The scalar of the tenant's root is the key T-208 says never leaves the hub. It is derived here the way hubblock derives it, and the
+	// derivation is checked against the root certificate, so a change of the derivation fails this test instead of emptying the needle.
+	rootScalar, err := hkdf.Key(sha256.New, secret, nil, "ctrlz-block-root-v1"+string(tenant[:])+string([]byte{0}), 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootPriv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), rootScalar)
+	if err != nil || !rootPriv.PublicKey.Equal(rootCert.PublicKey) {
+		t.Fatalf("the test no longer derives the tenant root's key the way hubblock does: %v", err)
+	}
 	var needles []string
-	for name, b := range map[string][]byte{"key": keyDER, "scalar": scalar, "block_root_key": secret} {
+	// A key that slog or fmt prints as a struct shows D as a decimal big.Int, which no byte encoding finds.
+	for name, d := range map[string]*big.Int{"key scalar (decimal)": sealedKey.D, "root scalar (decimal)": rootPriv.D} {
+		needles = append(needles, name+"|"+d.String())
+	}
+	for name, b := range map[string][]byte{"key": keyDER, "scalar": sealedKey.D.Bytes(), "root scalar": rootScalar, "block_root_key": secret} {
 		needles = append(needles, name+"|"+hex.EncodeToString(b), name+"|"+base64.StdEncoding.EncodeToString(b), name+"|"+base64.RawStdEncoding.EncodeToString(b),
 			name+"|"+base64.URLEncoding.EncodeToString(b), name+"|"+base64.RawURLEncoding.EncodeToString(b))
 	}
