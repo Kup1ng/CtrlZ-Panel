@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/Kup1ng/CtrlZ-Shared/gtable"
 	"github.com/Kup1ng/CtrlZ-Shared/names"
@@ -385,9 +384,11 @@ func TestAWriteBetweenTheAskAndTheClaimCancelsTheJob(t *testing.T) {
 // real statement, and not from a precheck of the worker.
 func TestAResultTheTableRefusesEndsTheRow(t *testing.T) {
 	f := newFx(t)
-	var name string
-	f.scan(t, `SELECT conname FROM pg_constraint WHERE conrelid = 'ctrlz.filter_preview_results'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%octet_length%'`, nil, &name)
-	f.exec(t, `ALTER TABLE ctrlz.filter_preview_results DROP CONSTRAINT `+pgx.Identifier{name}.Sanitize())
+	// The server quotes the name (format %I), so this package needs no pgx import: only internal/store and the harness may have one.
+	f.exec(t, `DO $$ DECLARE c name; BEGIN
+		SELECT conname INTO STRICT c FROM pg_constraint WHERE conrelid = 'ctrlz.filter_preview_results'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%octet_length%';
+		EXECUTE format('ALTER TABLE ctrlz.filter_preview_results DROP CONSTRAINT %I', c);
+	END $$`)
 	f.exec(t, `ALTER TABLE ctrlz.filter_preview_results ADD CONSTRAINT result_tiny CHECK (octet_length(result::text) <= 64)`)
 	f.run.Run(f.ctx, f.A.Tenant, f.jobA)
 	if s, code := f.end(t, f.jobA); s != "failed" || code != "too_large" || f.results(t, f.A.Tenant) != 0 {
