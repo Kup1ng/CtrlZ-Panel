@@ -245,6 +245,7 @@ func Bounds() []Bound {
 		{"maxHomeCountries", "length of one request field, written whole under the user's own row"},
 		{"maxNotices", "trim of one column, read and written under the admin row locks (qAdminNoticeRows)"},
 		{"maxTransports", "length of one request field"},
+		{"MaxSafeInteger", "largest counter the API shows (2^53-1), compared with a number in hand (hubdomtest drops a result whose config_seq or catalog_version is beyond it); nothing shared that racing actors could spend"},
 		{"MaxJitter", "random delay bound"},
 		{"MaxLength", "length of one request field"},
 		{"MaxBytes", "length of one request field"},

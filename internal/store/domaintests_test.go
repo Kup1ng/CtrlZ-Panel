@@ -88,8 +88,8 @@ func TestADomainTestIsTheTenantsAloneAndTheCapIsTwo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.ask(t, f.B.Tenant, f.B.Endpoint, "second.example")
-	// The tenant cannot name an Endpoint of the other tenant: the composite key refuses it.
+	// The tenant cannot name an Endpoint of the other tenant: the composite key refuses it. B has one test running here, so its cap of
+	// two is not reached and the INSERT gets as far as the key; with both places taken the cap would answer first and hide the key.
 	err = f.db.Store(f.ctx, t, store.RoleTenant).WithTenant(f.ctx, f.B.Tenant, store.TxOpts{}, func(tx store.Tx) error {
 		_, _, err := tx.DomainTestCreate(store.DomainTestNew{Endpoint: f.A.Endpoint, QName: "x.example", QType: 1})
 		return err
@@ -97,6 +97,7 @@ func TestADomainTestIsTheTenantsAloneAndTheCapIsTwo(t *testing.T) {
 	if err == nil {
 		t.Fatal("B asked a test on A's Endpoint")
 	}
+	f.ask(t, f.B.Tenant, f.B.Endpoint, "second.example")
 }
 
 func TestTheEndingsOfAGetAreReadWithTheDatabaseClock(t *testing.T) {
