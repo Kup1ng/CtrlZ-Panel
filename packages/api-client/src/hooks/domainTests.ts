@@ -39,9 +39,9 @@ export function useCreateDomainTest() {
 
 /**
  * One test, read every 300 ms while it is queued or sent. Polling stops by itself when the test has ended, and pauses while nobody is at the
- * page (`pollEvery`). The page decides what to do when 12 s pass with no end: the query does not know the time the test began.
+ * page (`pollEvery`). `paused` is the page having given up: the query stays on the id, so the answer it holds is kept, and only the polling stops. The page decides what to do when 12 s pass with no end: the query does not know the time the test began.
  */
-export function useDomainTest(id: string | undefined) {
+export function useDomainTest(id: string | undefined, paused = false) {
   return useQuery({
     queryKey: domainTestKeys.one(id ?? ""),
     queryFn: async ({signal}) => required(await api.GET("/domain-tests/{id}", {params: {path: {id: id!}}, signal})),
@@ -49,6 +49,6 @@ export function useDomainTest(id: string | undefined) {
     retry: shouldRetry,
     // An ended test is final, so it is never read again; a running one is always stale.
     staleTime: (query) => (domainTestEnded(query.state.data) ? Infinity : 0),
-    refetchInterval: (query) => (domainTestEnded(query.state.data) ? false : pollEvery(DOMAIN_TEST_POLL_MS)()),
+    refetchInterval: (query) => (paused || domainTestEnded(query.state.data) ? false : pollEvery(DOMAIN_TEST_POLL_MS)()),
   });
 }

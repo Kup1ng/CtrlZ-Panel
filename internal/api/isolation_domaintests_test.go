@@ -10,7 +10,7 @@ import (
 )
 
 // The isolation fixtures of the Domain Test routes (docs/specs/p5-analytics.md 10.2, 11.1: "B cannot read A's rows"). The seed gives a tenant no
-// test, so Arrange adds one that is done and carries the name of its tenant, which B's own answer shows and A's id must not.
+// finished test, only the queued one that catalogtest.SeedTenant plants so the harness has a row of the table to look for, so Arrange adds one that is done and carries the name of its tenant, which B's own answer shows and A's id must not.
 
 func (e *isoEnv) domainTestFixtures() map[string]isolation.Fixture {
 	f := e.f
@@ -56,6 +56,8 @@ func (e *isoEnv) domainTestFixtures() map[string]isolation.Fixture {
 // name that is an address or a wildcard is a field error.
 func TestDomainTestRoutesRunTheTwoRunningCapAndTheEndings(t *testing.T) {
 	f := newFrig(t, frigOpts{})
+	// The seed plants one queued test per tenant; it would be the first of the two running tests this one counts.
+	f.env.Exec(t, `DELETE FROM ctrlz.domain_tests`)
 	a := f.makeSession(f.env.A.Tenant, f.env.A.User)
 	ep := f.env.A.Endpoint.String()
 	post := func(domain string) *resp {

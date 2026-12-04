@@ -68,6 +68,7 @@ internal/hub
 internal/hub/hubalert
 internal/hub/hubblock
 internal/hub/hubctl
+internal/hub/hubdomtest
 internal/hub/hubenroll
 internal/hub/hubfail
 internal/hub/hubingest

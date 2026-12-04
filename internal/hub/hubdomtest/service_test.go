@@ -91,6 +91,11 @@ func (s *fakeSender) Send(n uuid.UUID, m *hubv1.HubMessage) bool {
 	return true
 }
 
+// held is a Lease that says what it was made with.
+type held bool
+
+func (h held) Held() bool { return bool(h) }
+
 type fixedRoute []uuid.UUID
 
 func (r fixedRoute) Route(uuid.UUID) []uuid.UUID { return r }
@@ -103,7 +108,7 @@ var (
 )
 
 func newSvc(st *fakeStore, sn *fakeSender, route ...uuid.UUID) *Service {
-	s := New(Config{Store: st, Router: fixedRoute(route), Now: time.Now})
+	s := New(Config{Store: st, Router: fixedRoute(route), Lease: held(true), Now: time.Now})
 	s.SetSender(sn)
 	return s
 }
@@ -302,7 +307,7 @@ func TestAResultOlderThanTenSecondsIsNeitherTakenNorWritten(t *testing.T) {
 	st, sn := &fakeStore{}, &fakeSender{up: map[uuid.UUID]bool{nodeA: true}}
 	now := time.Now()
 	var mu sync.Mutex
-	s := New(Config{Store: st, Router: fixedRoute{nodeA}, Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }})
+	s := New(Config{Store: st, Router: fixedRoute{nodeA}, Lease: held(true), Now: func() time.Time { mu.Lock(); defer mu.Unlock(); return now }})
 	s.SetSender(sn)
 	r := row(tenantX)
 	s.dispatch(context.Background(), r)
@@ -412,7 +417,7 @@ func (s *stalledStore) HubDomainTestResult(ctx context.Context, tenant, id, node
 func TestTheReaderNeverWaitsOnAStalledDatabase(t *testing.T) {
 	st := &stalledStore{fakeStore: &fakeStore{}, release: make(chan struct{}), entered: make(chan struct{})}
 	sn := &fakeSender{up: map[uuid.UUID]bool{nodeA: true, nodeB: true}}
-	s := New(Config{Store: st, Router: fixedRoute{nodeA}, Now: time.Now})
+	s := New(Config{Store: st, Router: fixedRoute{nodeA}, Lease: held(true), Now: time.Now})
 	s.SetSender(sn)
 	ctx, stop := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -443,5 +448,60 @@ func TestTheReaderNeverWaitsOnAStalledDatabase(t *testing.T) {
 	}
 	if s.Stats()["drop_queue_full"] == 0 || s.Stats()["drop_unasked"] != 50_000 {
 		t.Fatalf("stats %v", s.Stats())
+	}
+}
+
+// C6-r1-3: only the hub that holds the decider lease polls. A second hub has no stream for most nodes, and what it found queued it would end
+// with no_node while both nodes of the pair are connected to the first.
+func TestAHubWithoutTheLeaseNeitherReadsNorEndsTests(t *testing.T) {
+	st, sn := &fakeStore{queued: []store.HubDomainTest{row(tenantX)}}, &fakeSender{}
+	for name, l := range map[string]Lease{"lease not held": held(false), "no lease": nil} {
+		s := New(Config{Store: st, Router: fixedRoute{nodeA}, Lease: l, Now: time.Now})
+		s.SetSender(sn)
+		s.pollOnce(context.Background())
+		if len(st.limits) != 0 || len(st.noNode) != 0 || len(st.sent) != 0 {
+			t.Fatalf("%s: the poll read %d times, ended %d, sent %d", name, len(st.limits), len(st.noNode), len(st.sent))
+		}
+	}
+	// The same rows, with the lease, are read and (no node having a stream here) ended: the gate is what held it back.
+	s := New(Config{Store: st, Router: fixedRoute{nodeA}, Lease: held(true), Now: time.Now})
+	s.SetSender(sn)
+	s.pollOnce(context.Background())
+	if len(st.noNode) != 1 {
+		t.Fatalf("with the lease the test was not ended: %v", st.noNode)
+	}
+}
+
+// C6-r1-2 and C6-r1-5: a counter above 2^53-1 would be stored and then make every read of the row fail (the schema bounds it there, and the
+// generated type is an int64), so it is dropped like a lost answer and counted.
+func TestAResultWithACounterBeyondTheSchemaIsNotStored(t *testing.T) {
+	for name, set := range map[string]func(*hubv1.DomainTestResult){
+		"config_seq":      func(r *hubv1.DomainTestResult) { r.ConfigSeq = 1 << 63 },
+		"catalog_version": func(r *hubv1.DomainTestResult) { r.CatalogVersion = ^uint64(0) },
+		"just over":       func(r *hubv1.DomainTestResult) { r.ConfigSeq = MaxSafeInteger + 1 },
+	} {
+		st, sn := &fakeStore{}, &fakeSender{up: map[uuid.UUID]bool{nodeA: true}}
+		s := newSvc(st, sn, nodeA)
+		r := row(tenantX)
+		s.dispatch(context.Background(), r)
+		m := result(r.ID)
+		set(m.GetDomainTestResult())
+		s.Offer(nodeA, m)
+		drain(s)
+		if len(st.results) != 0 || s.Stats()["drop_range"] != 1 {
+			t.Fatalf("%s: stored %+v, drop_range %d", name, st.results, s.Stats()["drop_range"])
+		}
+	}
+	// The largest the schema allows is kept.
+	st, sn := &fakeStore{}, &fakeSender{up: map[uuid.UUID]bool{nodeA: true}}
+	s := newSvc(st, sn, nodeA)
+	r := row(tenantX)
+	s.dispatch(context.Background(), r)
+	m := result(r.ID)
+	m.GetDomainTestResult().ConfigSeq, m.GetDomainTestResult().CatalogVersion = MaxSafeInteger, MaxSafeInteger
+	s.Offer(nodeA, m)
+	drain(s)
+	if len(st.results) != 1 {
+		t.Fatalf("a result at the bound was refused: %+v", st.results)
 	}
 }

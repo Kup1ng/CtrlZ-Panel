@@ -162,7 +162,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	// The Domain Test of P5 10.2 reads the results of the Control stream beside the telemetry. It needs the log view (the pair of an Endpoint) and
 	// the domain-test pool; a hub without either takes no test and its poll never starts.
 	if d.Stores.DomainTest != nil && h.view != nil {
-		h.dt = hubdomtest.New(hubdomtest.Config{Store: d.Stores.DomainTest, Router: domainTestRouter{h}, Now: d.Now, Log: d.Log})
+		h.dt = hubdomtest.New(hubdomtest.Config{Store: d.Stores.DomainTest, Router: domainTestRouter{h}, Lease: h.lease, Now: d.Now, Log: d.Log})
 		if intake == nil {
 			intake = h.dt
 		} else {

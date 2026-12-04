@@ -693,6 +693,7 @@ func TestIsolation(t *testing.T) {
 				f.env.Exec(t, `UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL WHERE id = $1`, B.User)
 			}
 		}
+		slidAt := f.ck.now()
 		for _, op := range docOps {
 			// The request is the generated baseline of the operation: it satisfies the schema,
 			// so it reaches the gate under test and not the check of the pipeline before it.
@@ -715,6 +716,14 @@ func TestIsolation(t *testing.T) {
 					t.Errorf("%s read a session cookie", op.ID)
 				}
 				continue
+			}
+			// A request the gate refuses does not slide the idle limit (resolver.Resolve touches after the gate), and every operation spends a
+			// minute of the clock, so the two long-lived sessions of this walk would pass the 2 h idle limit once the document holds about a
+			// hundred and twenty operations. /me passes the gate of both, and slides each.
+			if f.ck.now().Sub(slidAt) > 30*time.Minute {
+				plain.get("/me").want(200, "")
+				restricted.get("/me").want(200, "")
+				slidAt = f.ck.now()
 			}
 			c := f.client()
 			call(c) // no cookie at all

@@ -8,7 +8,7 @@ import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Alert, Input, Label, Skeleton, TextField, FieldError, Description} from "@heroui/react";
 import {Segment} from "@heroui-pro/react";
 import {useTranslations} from "next-intl";
-import {useEffect, useRef, useState} from "react";
+import {useRef, useState} from "react";
 
 import {ClientPicker} from "../../setup/ClientPicker.tsx";
 import {Tech} from "../../data/Tech.tsx";
@@ -26,19 +26,17 @@ import {ReportDialog, type ReportContext} from "../ReportDialog.tsx";
 import {DomainTestResultCard} from "./DomainTestResultCard.tsx";
 import {profileOfSlot, reportContext, reportKind} from "./domainTestModel.ts";
 import {EndpointPicker} from "./EndpointPicker.tsx";
+import {useRunClock} from "./useRunClock.ts";
 
 // /analytics/domain-test (spec p5 10.3, T-303 to T-305). A centred form (domain, Endpoint with search, client, A or AAAA), then one output
 // region that is always the same place on the page: nothing yet, waiting, one of the ended-with-an-error states, or the result card.
 //
-// The page polls `GET /domain-tests/{id}` every 300 ms (the hook) and gives up at 12 s with its own `stopped` state. What it shows of a
+// The page polls `GET /domain-tests/{id}` every 300 ms (the hook) and gives up at 12 s (useRunClock) with its own `stopped` state, which never replaces an answer already read. What it shows of a
 // run is the run as it was sent (`Run`), never what the fields hold now, so editing the domain after a test does not change a result that
 // is on the page.
 
 const PLACEHOLDER = "example.org";
-const SLOW_MS = 3_000;
-const GIVE_UP_MS = 12_000;
-
-type Run = {id: string; domain: string; qtype: "A" | "AAAA"; endpoint: Endpoint; slow: boolean; stopped: boolean};
+type Run = {id: string; domain: string; qtype: "A" | "AAAA"; endpoint: Endpoint};
 
 export function DomainTestScreen() {
   const t = useTranslations("analytics");
@@ -59,22 +57,16 @@ export function DomainTestScreen() {
   const only = all.endpoints.length === 1 && !all.hasNextPage ? all.endpoints[0]! : null;
   const endpoint = chosen ?? only;
 
-  // Polling ends with the page giving up, not only with the test: the hook cannot know the time the run began.
-  const test = useDomainTest(run && !run.stopped ? run.id : undefined);
-  const ended = domainTestEnded(test.data);
-  const waiting = create.isPending || (run !== null && !ended && !run.stopped && !(test.isError && !test.data));
+  // Polling ends with the page giving up, not only with the test: the hook cannot know the time the run began. The query itself stays
+  // on the run's id after that, so an answer already read is never dropped when the page stops waiting.
   const runId = run?.id;
-
-  // The two clocks of a run: after 3 s "taking longer than usual", at 12 s the page stops waiting (the API ends a test by 10 s on its own).
-  useEffect(() => {
-    if (!runId) return;
-    const slow = setTimeout(() => setRun((r) => (r && r.id === runId ? {...r, slow: true} : r)), SLOW_MS);
-    const stop = setTimeout(() => setRun((r) => (r && r.id === runId ? {...r, stopped: true} : r)), GIVE_UP_MS);
-    return () => {
-      clearTimeout(slow);
-      clearTimeout(stop);
-    };
-  }, [runId]);
+  const [gaveUp, setGaveUp] = useState<string | undefined>(undefined);
+  const stopped = runId !== undefined && gaveUp === runId;
+  const test = useDomainTest(runId, stopped);
+  const ended = domainTestEnded(test.data);
+  const waiting = create.isPending || (run !== null && !ended && !stopped && !(test.isError && !test.data));
+  const {refetch} = test;
+  const {slow} = useRunClock(runId, ended, async () => domainTestEnded((await refetch()).data), setGaveUp);
 
   async function submit() {
     if (busy.current || form.blocked || waiting) return;
@@ -85,7 +77,7 @@ export function DomainTestScreen() {
     form.clear();
     try {
       const created = await create.mutateAsync({endpoint_id: endpoint.id, domain: name, qtype, ...(client === "" ? {} : {client})});
-      setRun({id: created.id, domain: name, qtype, endpoint, slow: false, stopped: false});
+      setRun({id: created.id, domain: name, qtype, endpoint});
     } catch (error) {
       form.fail(error);
     } finally {
@@ -190,14 +182,14 @@ export function DomainTestScreen() {
 
         <div aria-live="polite" data-testid="domain-test-output">
           {run === null && !create.isPending ? <p className="text-muted px-1 text-sm">{t("domainTest.idle")}</p> : null}
-          {run !== null || create.isPending ? <Output run={run} test={test} waiting={waiting} /> : null}
+          {run !== null || create.isPending ? <Output run={run} test={test} waiting={waiting} slow={slow} /> : null}
         </div>
       </div>
     </div>
   );
 }
 
-function Output({run, test, waiting}: {run: Run | null; test: ReturnType<typeof useDomainTest>; waiting: boolean}) {
+function Output({run, test, waiting, slow}: {run: Run | null; test: ReturnType<typeof useDomainTest>; waiting: boolean; slow: boolean}) {
   const t = useTranslations("analytics");
   const data = test.data;
 
@@ -206,7 +198,7 @@ function Output({run, test, waiting}: {run: Run | null; test: ReturnType<typeof 
       <div className="bg-surface flex flex-col gap-3 rounded-(--radius-box) p-4 shadow-surface sm:p-5" role="status" data-testid="domain-test-wait">
         <div className="flex flex-col gap-0.5">
           <p className="text-sm font-semibold">{t("domainTest.wait.title")}</p>
-          <p className="text-muted text-sm">{run?.slow ? t("domainTest.wait.slow") : t("domainTest.wait.text")}</p>
+          <p className="text-muted text-sm">{slow ? t("domainTest.wait.slow") : t("domainTest.wait.text")}</p>
         </div>
         <Skeleton className="h-4 w-2/3" />
         <Skeleton className="h-4 w-1/2" />

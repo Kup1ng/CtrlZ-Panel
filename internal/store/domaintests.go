@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Domain Test rows (docs/specs/p5-analytics.md 10.2). The table is UNLOGGED, so the name a person typed reaches no WAL, replica or base
@@ -27,10 +28,10 @@ const (
 	domainTestSentAge   = `interval '10 seconds'`
 )
 
-// The statement counts the tests that are still running by the same two ages the reads use. source_ip is written through text, as every
-// inet of the store is (the driver sends no netip value for the column, and a mask would otherwise be added).
+// The statement counts the tests that are still running by the same two ages the reads use. source_ip is bound through addrArg, the one
+// way the store hands an address to the driver (NULL for none, the unmapped form otherwise).
 const qDomainTestCreate = `INSERT INTO ctrlz.domain_tests (tenant_id, endpoint_id, client_label, qname, qtype, source_ip)
-SELECT $1::uuid, $2::uuid, $3::text, $4::text, $5::smallint, $6::text::inet
+SELECT $1::uuid, $2::uuid, $3::text, $4::text, $5::smallint, $6::inet
 WHERE NOT ctrlz.cap_reached((SELECT count(*) FROM ctrlz.domain_tests
   WHERE tenant_id = $1 AND ((state = 'queued' AND created_at > now() - ` + domainTestQueuedAge + `)
     OR (state = 'sent' AND created_at > now() - ` + domainTestSentAge + `))), $7::int)
@@ -48,16 +49,12 @@ type DomainTestNew struct {
 // DomainTestCreate adds a queued test of the tenant unless it already has MaxRunningDomainTests running. A loss is that cap. The
 // caller holds QuotaLock, so two requests of one tenant are decided one after the other.
 func (t Tx) DomainTestCreate(n DomainTestNew) (uuid.UUID, Won, error) {
-	var label, src *string
+	var label *string
 	if n.Label != "" {
 		label = &n.Label
 	}
-	if n.Source.IsValid() {
-		s := n.Source.Unmap().String()
-		src = &s
-	}
 	var id uuid.UUID
-	w, err := wonRow(t.tx.QueryRow(t.ctx, qDomainTestCreate, t.tenant, n.Endpoint, label, n.QName, n.QType, src, int32(MaxRunningDomainTests)).Scan(&id))
+	w, err := wonRow(t.tx.QueryRow(t.ctx, qDomainTestCreate, t.tenant, n.Endpoint, label, n.QName, n.QType, addrArg(n.Source), int32(MaxRunningDomainTests)).Scan(&id))
 	if err != nil || !w.Yes() {
 		return uuid.Nil, Won{}, err
 	}
@@ -170,7 +167,9 @@ WHERE tenant_id = $1 AND id = $2 AND state = 'queued' AND created_at > now() - `
 // HubDomainTestSent moves a queued test to sent on node, and says whether it did: a test that another hub took, that the sweep removed or
 // that passed its 5 seconds meanwhile is not sent.
 func (s *Store) HubDomainTestSent(ctx context.Context, tenant, id, node uuid.UUID) (bool, error) {
-	return s.hubDomainTestOne(ctx, qHubDomainTestSend, tenant, id, node)
+	return s.hubDomainTestOne(ctx, func(g GlobalTx) (pgconn.CommandTag, error) {
+		return g.tx.Exec(g.ctx, qHubDomainTestSend, tenant, id, node)
+	})
 }
 
 const qHubDomainTestMove = `UPDATE ctrlz.domain_tests SET node_id = $4
@@ -179,7 +178,9 @@ WHERE tenant_id = $1 AND id = $2 AND state = 'sent' AND node_id = $3 AND created
 // HubDomainTestMoved gives a sent test to another node, when the one chosen first could not take the message (its stream ended between the
 // choice and the send). It says whether the row was still the first node's and still running.
 func (s *Store) HubDomainTestMoved(ctx context.Context, tenant, id, from, to uuid.UUID) (bool, error) {
-	return s.hubDomainTestOne(ctx, qHubDomainTestMove, tenant, id, from, to)
+	return s.hubDomainTestOne(ctx, func(g GlobalTx) (pgconn.CommandTag, error) {
+		return g.tx.Exec(g.ctx, qHubDomainTestMove, tenant, id, from, to)
+	})
 }
 
 const qHubDomainTestNoNode = `UPDATE ctrlz.domain_tests SET state = 'failed', error = 'no_node'
@@ -187,7 +188,9 @@ WHERE tenant_id = $1 AND id = $2 AND state IN ('queued', 'sent')`
 
 // HubDomainTestNoNode ends a test that no connected node could take (10.2 step 2).
 func (s *Store) HubDomainTestNoNode(ctx context.Context, tenant, id uuid.UUID) (bool, error) {
-	return s.hubDomainTestOne(ctx, qHubDomainTestNoNode, tenant, id)
+	return s.hubDomainTestOne(ctx, func(g GlobalTx) (pgconn.CommandTag, error) {
+		return g.tx.Exec(g.ctx, qHubDomainTestNoNode, tenant, id)
+	})
 }
 
 // qHubDomainTestResult writes a node's answer to the row it was asked on, while that row is still running. The node is part of the
@@ -205,13 +208,18 @@ func (s *Store) HubDomainTestResult(ctx context.Context, tenant, id, node uuid.U
 		j := string(result)
 		res = &j
 	}
-	return s.hubDomainTestOne(ctx, qHubDomainTestResult, tenant, id, node, errCode, res)
+	return s.hubDomainTestOne(ctx, func(g GlobalTx) (pgconn.CommandTag, error) {
+		return g.tx.Exec(g.ctx, qHubDomainTestResult, tenant, id, node, errCode, res)
+	})
 }
 
-func (s *Store) hubDomainTestOne(ctx context.Context, sql string, args ...any) (bool, error) {
+// hubDomainTestOne runs one of the hub's updates and says whether it changed exactly one row. Each caller names its statement in the
+// Exec call itself and does not pass the text in: the SQL lints read the text of a call, and a helper that took it would be a call they
+// cannot read.
+func (s *Store) hubDomainTestOne(ctx context.Context, run func(GlobalTx) (pgconn.CommandTag, error)) (bool, error) {
 	var n int64
 	err := s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error {
-		tag, err := g.tx.Exec(g.ctx, sql, args...)
+		tag, err := run(g)
 		n = tag.RowsAffected()
 		return sanitize(err)
 	})

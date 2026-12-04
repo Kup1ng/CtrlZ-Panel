@@ -18,6 +18,15 @@ import (
 // The Domain Test rows (docs/specs/p5-analytics.md 10.2, 11.1 "B cannot read A's rows", 11.4 "each state and time of 10.2"). The tenant side runs as
 // ctrlz_tenant under WithTenant, the hub side as ctrlz_hub, each against two seeded tenants that hold tests of the same name.
 
+// newDomainTestFixture is newFixture without the one queued test the seed gives each tenant (catalogtest.SeedTenant, so the isolation harness has
+// a row of the table to look for): it would count against the cap of two running tests and be offered to the hub as a test of its own.
+func newDomainTestFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.run(t, `DELETE FROM ctrlz.domain_tests`)
+	return f
+}
+
 func (f *fixture) ask(t *testing.T, tenant, endpoint uuid.UUID, name string) uuid.UUID {
 	t.Helper()
 	var id uuid.UUID
@@ -53,7 +62,7 @@ func (f *fixture) readTest(t *testing.T, as, tenant uuid.UUID, id uuid.UUID) (st
 }
 
 func TestADomainTestIsTheTenantsAloneAndTheCapIsTwo(t *testing.T) {
-	f := newFixture(t)
+	f := newDomainTestFixture(t)
 	a1 := f.ask(t, f.A.Tenant, f.A.Endpoint, "same.example")
 	b1 := f.ask(t, f.B.Tenant, f.B.Endpoint, "same.example")
 	// B's session reads neither A's row nor its own id as A's.
@@ -91,7 +100,7 @@ func TestADomainTestIsTheTenantsAloneAndTheCapIsTwo(t *testing.T) {
 }
 
 func TestTheEndingsOfAGetAreReadWithTheDatabaseClock(t *testing.T) {
-	f := newFixture(t)
+	f := newDomainTestFixture(t)
 	id := f.ask(t, f.A.Tenant, f.A.Endpoint, "slow.example")
 	f.run(t, `UPDATE ctrlz.domain_tests SET created_at = now() - interval '6 seconds' WHERE id = $1`, id)
 	if r, _ := f.readTest(t, f.A.Tenant, f.A.Tenant, id); r.State != "failed" || r.Error != "no_node" {
@@ -108,7 +117,7 @@ func TestTheEndingsOfAGetAreReadWithTheDatabaseClock(t *testing.T) {
 }
 
 func TestTheHubSendsOneTestOfATenantAtATimeAndWritesTheResultToItsOwnNodeOnly(t *testing.T) {
-	f := newFixture(t)
+	f := newDomainTestFixture(t)
 	hub := f.hubStore(t)
 	a1 := f.ask(t, f.A.Tenant, f.A.Endpoint, "one.example")
 	a2 := f.ask(t, f.A.Tenant, f.A.Endpoint, "two.example")
@@ -173,7 +182,7 @@ func TestTheHubSendsOneTestOfATenantAtATimeAndWritesTheResultToItsOwnNodeOnly(t 
 }
 
 func TestAMovedTestAndANoNodeTest(t *testing.T) {
-	f := newFixture(t)
+	f := newDomainTestFixture(t)
 	hub := f.hubStore(t)
 	id := f.ask(t, f.A.Tenant, f.A.Endpoint, "move.example")
 	n1, n2 := uuid.New(), uuid.New()
@@ -214,7 +223,7 @@ func (f *fixture) run(t *testing.T, sql string, args ...any) {
 // TestTheLargestValidResultIsStoredWholeAndReadBack is 11.4: the biggest result the validator of 10.2 step 4 lets through, all of it quotes (which
 // double in JSON), goes into the column under its 128 KiB CHECK and comes back through the GET's read as it went in.
 func TestTheLargestValidResultIsStoredWholeAndReadBack(t *testing.T) {
-	f := newFixture(t)
+	f := newDomainTestFixture(t)
 	hub := f.hubStore(t)
 	q := strings.Repeat(`"`, wire.MaxDomainTestString)
 	r := &hubv1.DomainTestResult{TestId: make([]byte, 16), DecisionRef: q}

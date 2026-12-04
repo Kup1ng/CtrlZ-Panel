@@ -479,6 +479,7 @@ var netCutAllowed = map[string]string{
 	"internal/endpoints/claims.go#(Env).noticeLinked":       "writes the address a press linked or moved into the owner's notice text and the notice's dedup key (one notice per address and hour); it keys no bucket",
 	"internal/httpx/claimgate.go#ClaimGate":                 "reads Content-Type, Sec-Fetch-Site, Origin and the proto header the front sets, to refuse a request that is not a plain JSON POST on the claim host; no client address is read",
 	"internal/httpx/middleware.go#FromBrowser":              "reads Sec-Fetch-Site and Origin to tell a browser from a script; no client address is read",
+	"internal/hub/hubdomtest/service.go#message":            "writes the source address of a Domain Test into the bytes of the hub message the node reads; the address is the one the tenant's own request came from, kept on the test row and handed to the node as the source of the test; it keys no bucket and is kept nowhere else",
 	"internal/hub/hubrole/hubrole.go#(Check).Role":          "digests the four addresses of one node row (the operator's own hosts, not a client) for the RoleHold a stream is told; it keys no bucket",
 	"internal/hub/hubrole/hubrole.go#(Check).apply":         "digests the four addresses of a node the role check judged (the operator's own hosts, not a client); it keys no bucket",
 	"internal/hub/hubrole/hubrole.go#(Check).runsAddrs":     "digests the four addresses of a node row (the operator's own hosts, not a client) to compare them with the digest the hub sent; it keys no bucket",

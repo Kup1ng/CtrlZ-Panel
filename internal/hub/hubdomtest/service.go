@@ -56,6 +56,9 @@ const (
 	// QueueLen is the length of a node's result queue.
 	QueueLen = 32
 
+	// MaxSafeInteger is the largest counter the API shows (2^53-1: the schema's bound, and the most a browser holds exactly).
+	MaxSafeInteger = 1<<53 - 1
+
 	// dbTimeout bounds one statement of the poll or the writer, so a database that hangs holds its connection for this long and no longer.
 	dbTimeout = 3 * time.Second
 )
@@ -82,10 +85,15 @@ type Router interface {
 	Route(endpoint uuid.UUID) []uuid.UUID
 }
 
+// Lease says whether this hub process is the one that decides for the fleet (hubctl.Lease). Only that process polls: a second hub started by
+// mistake has no stream for most nodes, and a poll that found none would end the tests of the hub that has them with no_node.
+type Lease interface{ Held() bool }
+
 // Config is what a Service is built from.
 type Config struct {
 	Store  Store
 	Router Router
+	Lease  Lease
 	Now    func() time.Time
 	Log    *slog.Logger
 }
@@ -98,7 +106,7 @@ type Service struct {
 	queues *queues
 	wake   chan struct{}
 
-	sent, noNode, dropUnasked, dropFull, dropLate, stored, lostRow, dbFail atomic.Uint64
+	sent, noNode, dropUnasked, dropFull, dropLate, dropRange, stored, lostRow, dbFail atomic.Uint64
 }
 
 type senderBox struct{ s Sender }
@@ -118,7 +126,7 @@ func (s *Service) SetSender(x Sender) { s.send.Store(&senderBox{x}) }
 func (s *Service) Stats() map[string]uint64 {
 	return map[string]uint64{
 		"sent": s.sent.Load(), "no_node": s.noNode.Load(), "drop_unasked": s.dropUnasked.Load(), "drop_queue_full": s.dropFull.Load(),
-		"drop_late": s.dropLate.Load(), "stored": s.stored.Load(), "row_gone": s.lostRow.Load(), "db_failed": s.dbFail.Load(),
+		"drop_late": s.dropLate.Load(), "drop_range": s.dropRange.Load(), "stored": s.stored.Load(), "row_gone": s.lostRow.Load(), "db_failed": s.dbFail.Load(),
 	}
 }
 
@@ -145,6 +153,12 @@ func (s *Service) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 	a, ok := s.table.take(pair{node: node, test: test}, s.cfg.Now())
 	if !ok {
 		s.dropUnasked.Add(1)
+		return
+	}
+	// The API shows both counters as JSON numbers that the schema bounds at 2^53-1 (a browser keeps no more), and the wire validator does not bound
+	// them: a node that sends more would store a row whose every read fails. The pair is taken, so the test ends by timeout like any lost answer.
+	if r.GetConfigSeq() > MaxSafeInteger || r.GetCatalogVersion() > MaxSafeInteger {
+		s.dropRange.Add(1)
 		return
 	}
 	if !s.queues.push(item{tenant: a.tenant, test: test, node: node, at: a.at.t, msg: r}) {
@@ -182,6 +196,9 @@ func (s *Service) pollLoop(ctx context.Context) {
 // pollOnce is one pass of the poll, kept apart so a panic in it costs the pass and not the loop.
 func (s *Service) pollOnce(ctx context.Context) {
 	defer safego.Keep(s.cfg.Log, unitPoll)
+	if s.cfg.Lease == nil || !s.cfg.Lease.Held() {
+		return
+	}
 	now := s.cfg.Now()
 	s.table.prune(now)
 	limit := min(PerPoll, s.table.room())
