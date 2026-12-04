@@ -16,6 +16,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubblock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 // BlockKeySender answers a node's BlockKeyRequest (p4b-proxy 10.3): it signs the short-lived intermediate of an account under the
@@ -25,6 +26,15 @@ type BlockKeySender struct {
 	Server *Server
 	Auth   *hubblock.Authority
 	Now    func() time.Time
+	// Load is where the fresh read of the node's row of Send is made. The request comes from the outside path, which has its own
+	// pool so that a flood of these messages cannot reach any other (11); the Control server's pool is two connections that every
+	// node's config pass shares. Nil reads on the Control server's store, which is correct and only shares that pool.
+	Load ConfigLoader
+}
+
+// ConfigLoader reads the rows of one node's NodeConfig. *store.Store is one, whichever pool it was opened on.
+type ConfigLoader interface {
+	HubConfigLoad(ctx context.Context, id uuid.UUID) (store.HubConfigRead, error)
 }
 
 // Present says spki is the digest of the root key this hub derives for the tenant: a row written under another block_root_key waits
@@ -58,7 +68,11 @@ func (b *BlockKeySender) Send(ctx context.Context, node, tenant uuid.UUID, rootD
 	// request is limited per node and Endpoint before it gets here, so this costs one read for each answer and no more.
 	rctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
-	r, err := s.cfg.Store.HubConfigLoad(rctx, node)
+	var load ConfigLoader = s.cfg.Store
+	if b.Load != nil {
+		load = b.Load
+	}
+	r, err := load.HubConfigLoad(rctx, node)
 	if err != nil {
 		return err
 	}

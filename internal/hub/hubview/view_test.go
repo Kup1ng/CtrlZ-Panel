@@ -478,3 +478,45 @@ func TestPairNodesAreTheKeyedNodesOfTheCurrentPairs(t *testing.T) {
 		t.Fatalf("pair nodes %v: node 2 is revoked and node 4 is in no pair", got)
 	}
 }
+
+// G-PG1-25: a block page key is issued under the current pair only. A node that a pair change or an Endpoint's move took off keeps
+// the 24 h memory of Allowed for its reports, and gets no memory here.
+func TestAllowedNowIsTheCurrentPairOnly(t *testing.T) {
+	v := hubview.New()
+	t0 := time.Unix(1_000_000, 0)
+	e := entry(1, t0.Unix())
+	nodes := []*policyv1.NodeEntry{node(1, false), node(2, false), node(3, false), node(4, false)}
+	e.PairTable = table(1, nodes, pair(1, 1, 2), pair(9, 3, 4))
+	r := rec(0xa)
+	r.PairId = id16(1)
+	e.PutEndpoints = []*policyv1.EndpointRecord{r}
+	v.Apply(e)
+	ep := uid(0xa)
+	if !v.AllowedNow(ep, uid(1)) || !v.AllowedNow(ep, uid(2)) || v.AllowedNow(ep, uid(3)) || v.AllowedNow(uid(0xb), uid(1)) {
+		t.Fatal("the current pair of a known Endpoint")
+	}
+	// The Endpoint's own record moves to pair 9.
+	move := t0.Add(time.Hour)
+	e = entry(2, move.Unix())
+	r = rec(0xa)
+	r.PairId = id16(9)
+	e.PutEndpoints = []*policyv1.EndpointRecord{r}
+	v.Apply(e)
+	if !v.Allowed(ep, uid(1), move.Add(time.Minute)) {
+		t.Fatal("the memory of Allowed is still there, which is the premise of this test")
+	}
+	if v.AllowedNow(ep, uid(1)) || v.AllowedNow(ep, uid(2)) || !v.AllowedNow(ep, uid(3)) || !v.AllowedNow(ep, uid(4)) {
+		t.Fatal("a node moved off the Endpoint is not allowed now, and the new pair is")
+	}
+	// A change of the pair's membership: node 3 leaves pair 9 for node 2.
+	change := move.Add(time.Hour)
+	e = entry(3, change.Unix())
+	e.PairTable = table(1, nodes, pair(1, 1, 2), pair(9, 2, 4))
+	v.Apply(e)
+	if !v.Allowed(ep, uid(3), change.Add(time.Minute)) {
+		t.Fatal("Allowed remembers the table that was replaced")
+	}
+	if v.AllowedNow(ep, uid(3)) || !v.AllowedNow(ep, uid(2)) || !v.AllowedNow(ep, uid(4)) {
+		t.Fatal("only the latest table is in force")
+	}
+}

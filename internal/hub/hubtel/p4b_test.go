@@ -119,6 +119,11 @@ func TestEachFaultRaisesOnceOverTenHeartbeatsAndClosesWhenItEnds(t *testing.T) {
 	}
 	// One fault ends: that kind alone is closed, with the node's id as the key.
 	beat(w, n, func(h *hubv1.Heartbeat) { h.Faults = faults[1:] })
+	if len(ps.closes()) != before {
+		t.Fatal("a fault that ended a moment ago was closed before NodeClearAfter")
+	}
+	w.clk.add(NodeClearAfter)
+	beat(w, n, func(h *hubv1.Heartbeat) { h.Faults = faults[1:] })
 	got := ps.closes()[before:]
 	if len(got) != 1 || got[0] != "nft_failed/"+n.String() {
 		t.Fatalf("closed %v", got)
@@ -193,30 +198,193 @@ func TestLocationDownNeedsTenMinutesAndEndsWhenEveryLocationIsHealthy(t *testing
 	beat(w, n, func(h *hubv1.Heartbeat) {
 		h.Locations = []*hubv1.LocationHealth{{Location: 4, Healthy: true}, {Location: 7, Healthy: true}}
 	})
+	w.clk.add(NodeClearAfter)
+	beat(w, n, func(h *hubv1.Heartbeat) {
+		h.Locations = []*hubv1.LocationHealth{{Location: 4, Healthy: true}, {Location: 7, Healthy: true}}
+	})
 	if got := ps.closes()[before:]; len(got) != 1 || got[0] != "location_down/"+n.String() {
 		t.Fatalf("closed %v", got)
 	}
 }
 
-func TestUpgradeThatDidNotTakeIsTheBlockedAlert(t *testing.T) {
-	w, ps := newP4bWorld(t)
-	n := id(1)
-	beat(w, n, func(h *hubv1.Heartbeat) {
-		h.XrayUpgrade = &hubv1.XrayUpgradeState{Fetched: "v26.11.9", Version: "v26.11.9", Ok: false}
-	})
+func alertCount(ps *p4bStore, kind store.HubAlertKind) int {
 	ps.mu.Lock()
-	got := ps.alerts
-	ps.mu.Unlock()
-	if len(got) != 1 || got[0] != store.HubAlertXrayUpgradeBlocked {
-		t.Fatalf("alerts %v", got)
+	defer ps.mu.Unlock()
+	n := 0
+	for _, k := range ps.alerts {
+		if k == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// G-PG1-19: a version with no success is the first minutes of an upgrade that goes well, as well as one that did not take. It is
+// blocked when the node names the configs the new release refused, or when it has stayed so for UpgradeBlockedAfter.
+func TestUpgradeThatDidNotTakeIsTheBlockedAlert(t *testing.T) {
+	n := id(1)
+	trying := func(h *hubv1.Heartbeat) {
+		h.XrayUpgrade = &hubv1.XrayUpgradeState{Fetched: "v26.11.9", Version: "v26.11.9", Ok: false}
+	}
+	w, ps := newP4bWorld(t)
+	beat(w, n, trying)
+	w.clk.add(UpgradeBlockedAfter - time.Second)
+	beat(w, n, trying)
+	if c := alertCount(ps, store.HubAlertXrayUpgradeBlocked); c != 0 {
+		t.Fatalf("an upgrade in progress was reported blocked (%d)", c)
+	}
+	w.clk.add(time.Second)
+	beat(w, n, trying)
+	if c := alertCount(ps, store.HubAlertXrayUpgradeBlocked); c != 1 {
+		t.Fatalf("an upgrade with no success for %s raised %d alerts, want 1", UpgradeBlockedAfter, c)
+	}
+	// The same upgrade, ending well: no alert at all, however long the switch took before it.
+	w3, ps3 := newP4bWorld(t)
+	beat(w3, n, trying)
+	w3.clk.add(UpgradeBlockedAfter - time.Minute)
+	beat(w3, n, func(h *hubv1.Heartbeat) {
+		h.XrayUpgrade = &hubv1.XrayUpgradeState{Version: "v26.11.9", Ok: true}
+	})
+	w3.clk.add(time.Hour)
+	beat(w3, n, func(h *hubv1.Heartbeat) {
+		h.XrayUpgrade = &hubv1.XrayUpgradeState{Version: "v26.11.9", Ok: true}
+	})
+	if c := alertCount(ps3, store.HubAlertXrayUpgradeBlocked); c != 0 {
+		t.Fatalf("an upgrade that took raised %d alerts", c)
+	}
+	// Failed ids are the node's own word that the release was refused: no wait.
+	w4, ps4 := newP4bWorld(t)
+	beat(w4, n, func(h *hubv1.Heartbeat) {
+		h.XrayUpgrade = &hubv1.XrayUpgradeState{Version: "v26.11.9", FailedIds: [][]byte{bytes16(9)}}
+	})
+	if c := alertCount(ps4, store.HubAlertXrayUpgradeBlocked); c != 1 {
+		t.Fatalf("an upgrade with failed ids raised %d alerts, want 1", c)
 	}
 	// An upgrade that was fetched and not yet tried is not blocked.
 	w2, ps2 := newP4bWorld(t)
 	beat(w2, n, func(h *hubv1.Heartbeat) { h.XrayUpgrade = &hubv1.XrayUpgradeState{Fetched: "v26.11.9"} })
-	ps2.mu.Lock()
-	defer ps2.mu.Unlock()
-	if len(ps2.alerts) != 0 {
-		t.Fatalf("alerts %v for a bundle that waits", ps2.alerts)
+	w2.clk.add(time.Hour)
+	beat(w2, n, func(h *hubv1.Heartbeat) { h.XrayUpgrade = &hubv1.XrayUpgradeState{Fetched: "v26.11.9"} })
+	if c := alertCount(ps2, store.HubAlertXrayUpgradeBlocked); c != 0 {
+		t.Fatalf("a bundle that waits raised %d alerts", c)
+	}
+}
+
+// GP-r1-5: a blocked upgrade with no failed ids stays blocked across a silence long enough for the hub to forget the node. The wait
+// of UpgradeBlockedAfter began again on the return and the alert was closed after NodeClearAfter, then raised as a new row.
+func TestBlockedUpgradeSurvivesTheNodeBeingForgotten(t *testing.T) {
+	n := id(1)
+	trying := func(h *hubv1.Heartbeat) {
+		h.XrayUpgrade = &hubv1.XrayUpgradeState{Fetched: "v26.11.9", Version: "v26.11.9", Ok: false}
+	}
+	w, ps := newP4bWorld(t)
+	beat(w, n, trying)
+	w.clk.add(UpgradeBlockedAfter)
+	beat(w, n, trying)
+	if c := alertCount(ps, store.HubAlertXrayUpgradeBlocked); c != 1 {
+		t.Fatalf("blocked upgrade raised %d alerts, want 1", c)
+	}
+	w.tel.forgetP4b(n) // what ten minutes of silence does
+	base := len(ps.closes())
+	for i := 0; i < 8; i++ {
+		w.clk.add(time.Minute)
+		beat(w, n, trying)
+	}
+	if got := len(ps.closes()) - base; got != 0 {
+		t.Fatalf("the alert of an upgrade that is still blocked was closed %d times after the node returned", got)
+	}
+	if c := alertCount(ps, store.HubAlertXrayUpgradeBlocked); c != 1 {
+		t.Fatalf("a return raised the blocked upgrade again (%d rows)", c)
+	}
+}
+
+// G-PG1-23: a fault that comes and goes costs one row while it comes back inside NodeClearAfter, not an insert and a close for each
+// cycle; an end that lasts is closed, and a return after it is a new row.
+func TestAFlappingFaultCostsOneRowNotOnePerCycle(t *testing.T) {
+	w, ps := newP4bWorld(t)
+	n := id(1)
+	all := []hubv1.NodeFault{hubv1.NodeFault_NODE_FAULT_NFT_FAILED, hubv1.NodeFault_NODE_FAULT_XRAY_DOWN, hubv1.NodeFault_NODE_FAULT_BLOCK_KEY_MISSING,
+		hubv1.NodeFault_NODE_FAULT_GRANTS_FULL, hubv1.NodeFault_NODE_FAULT_XRAY_STUCK}
+	beat(w, n, nil) // the first look closes what an earlier run left
+	base := len(ps.closes())
+	for i := 0; i < 50; i++ {
+		beat(w, n, func(h *hubv1.Heartbeat) { h.Faults = all })
+		w.clk.add(time.Second)
+		beat(w, n, nil)
+		w.clk.add(time.Second)
+	}
+	for _, k := range []store.HubAlertKind{store.HubAlertNFTFailed, store.HubAlertXrayDown, store.HubAlertBlockKeyMissing, store.HubAlertGrantsFull, store.HubAlertXrayStuck} {
+		if c := alertCount(ps, k); c != 1 {
+			t.Fatalf("%s raised %d times over 50 cycles, want 1", k, c)
+		}
+	}
+	if got := len(ps.closes()) - base; got != 0 {
+		t.Fatalf("%d closes while the faults kept coming back", got)
+	}
+	// It ends for good: closed once, after the wait, and a later return is a new row.
+	beat(w, n, nil)
+	w.clk.add(NodeClearAfter)
+	beat(w, n, nil)
+	if got := len(ps.closes()) - base; got != 5 {
+		t.Fatalf("%d closes after the faults ended, want 5", got)
+	}
+	beat(w, n, func(h *hubv1.Heartbeat) { h.Faults = all })
+	if c := alertCount(ps, store.HubAlertXrayDown); c != 2 {
+		t.Fatalf("xray_down raised %d times after it came back, want 2", c)
+	}
+}
+
+// G-PG1-21: the hub reads at most as many locations as a node has configs. A Heartbeat that is valid on the wire can carry 65,536.
+func TestAHeartbeatWithManyLocationsIsReadOnlyToTheBound(t *testing.T) {
+	w, _ := newP4bWorld(t)
+	n := id(1)
+	beat(w, n, func(h *hubv1.Heartbeat) {
+		for i := uint32(0); i < 5000; i++ {
+			h.Locations = append(h.Locations, &hubv1.LocationHealth{Location: i + 1, Healthy: false})
+		}
+	})
+	w.tel.mu.Lock()
+	got := len(w.tel.p4b.down[n])
+	w.tel.mu.Unlock()
+	if got != maxLocationsJudged {
+		t.Fatalf("the hub kept %d locations of the node, want %d", got, maxLocationsJudged)
+	}
+}
+
+// G-PG1-24: a node that has left the membership raises nothing, and what this process raised for it before is ended.
+func TestANodeThatLeftTheMembershipRaisesNothingAndItsAlertsEnd(t *testing.T) {
+	w, ps := newP4bWorld(t)
+	a, b := id(1), id(2)
+	members := []uuid.UUID{a, b}
+	known := true
+	w.tel = New(Config{Trackers: w.tr, Store: ps, Outside: ps, Directory: w.dir, Now: w.clk.now,
+		Live: func() ([]uuid.UUID, bool) { return members, known }})
+	down := func(h *hubv1.Heartbeat) { h.Faults = []hubv1.NodeFault{hubv1.NodeFault_NODE_FAULT_XRAY_DOWN} }
+	beat(w, a, down)
+	beat(w, b, down)
+	if c := alertCount(ps, store.HubAlertXrayDown); c != 2 {
+		t.Fatalf("raised %d times for two live nodes", c)
+	}
+	// B is revoked: its next Heartbeat says every fault, and nothing is raised for it. A third node never was a member.
+	members = []uuid.UUID{a}
+	beat(w, id(3), down)
+	if c := alertCount(ps, store.HubAlertXrayDown); c != 2 {
+		t.Fatalf("a node that is not a member raised an alert (%d)", c)
+	}
+	// What was raised for B before it left is ended by the next pass, with no Heartbeat of B's.
+	before := len(ps.closes())
+	w.tel.BeatPass(context.Background())
+	settleAlerts(w)
+	got := ps.closes()[before:]
+	if len(got) != 1 || got[0] != "xray_down/"+b.String() {
+		t.Fatalf("closed %v, want only B's xray_down", got)
+	}
+	// A hub that has no membership yet knows nothing: it ends nothing.
+	known = false
+	w.tel.BeatPass(context.Background())
+	settleAlerts(w)
+	if len(ps.closes()) != before+1 {
+		t.Fatal("an alert was ended with no membership loaded")
 	}
 }
 
@@ -422,3 +590,5 @@ func TestARaiseTheFullQueueRefusedIsAskedAgainWhileTheFaultLasts(t *testing.T) {
 		t.Fatalf("xray_down raised %d times, want it once while the fault lasts", again)
 	}
 }
+
+func bytes16(b byte) []byte { u := id(b); return u[:] }

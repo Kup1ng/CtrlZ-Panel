@@ -25,7 +25,7 @@ type CatalogSource interface {
 }
 
 // MaxCatalogBytes is the most table bytes one preview holds in memory at once. The worker runs under GOMEMLIMIT of 200 MiB with the
-// compiler and River in the same process, and a file is read whole (Artifacts.Get), so the sum of the tables a job needs is checked
+// compiler and River in the same process, and a file is read whole (Artifacts.Get, into one buffer of the file's size), so the sum of the tables a job needs is checked
 // from the file sizes before the first is read: a tenant that turns on more than this is ended `too_large`, not the worker killed
 // with every other tenant's SMS and compile. The catalogue of P6 maps its files and takes the bound away.
 const MaxCatalogBytes = 128 << 20

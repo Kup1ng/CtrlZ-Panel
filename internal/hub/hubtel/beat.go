@@ -145,6 +145,7 @@ func (t *Telemetry) beatLoop(ctx context.Context) {
 // BeatPass is one pass of that loop; tests call it directly.
 func (t *Telemetry) BeatPass(ctx context.Context) {
 	now := t.cfg.Now()
+	t.sweepGone()
 	for _, n := range t.cfg.Trackers.Nodes() {
 		hb, at, ok := t.cfg.Trackers.Latest(n)
 		if !ok {

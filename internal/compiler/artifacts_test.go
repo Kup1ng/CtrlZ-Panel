@@ -101,3 +101,26 @@ func TestEnsureWritesAgainWhatIsMissingOrCorrupt(t *testing.T) {
 		t.Fatalf("a corrupt file of the right size stayed: %v", err)
 	}
 }
+
+// TestGetReadsIntoOneBufferOfTheFilesSize: the preview's catalogue budgets its memory by the sum of the file sizes, which holds only
+// if reading a file does not also hold a second copy of it while it grows (C5-r2-4). The buffer is the file's size and no more.
+func TestGetReadsIntoOneBufferOfTheFilesSize(t *testing.T) {
+	a, err := NewDirArtifacts(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{0, 1, 4095, 4096, 4097, 3 << 20} {
+		data := make([]byte, n)
+		for i := range data {
+			data[i] = byte(i*7 + 1)
+		}
+		h := sha256Sum(data)
+		if err := a.Put(h, data); err != nil {
+			t.Fatal(err)
+		}
+		got, err := a.Get(h)
+		if err != nil || len(got) != n || cap(got) != n {
+			t.Fatalf("size %d: len %d cap %d, %v", n, len(got), cap(got), err)
+		}
+	}
+}

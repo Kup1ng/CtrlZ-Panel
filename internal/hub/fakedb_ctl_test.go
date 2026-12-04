@@ -19,7 +19,8 @@ func (d *fakeDB) HubConfigLoad(_ context.Context, id uuid.UUID) (store.HubConfig
 		return store.HubConfigRead{}, nil
 	}
 	return store.HubConfigRead{Found: true, Status: n.status, SPKI: n.spki, ResolveMode: "recursive", DNSZone: d.zones.DNSZone,
-		DNSBind: netip.MustParseAddr("10.0.0.5"), DNSAdv: netip.MustParseAddr("203.0.113.5")}, nil
+		DNSBind: netip.MustParseAddr("10.0.0.5"), DNSAdv: netip.MustParseAddr("203.0.113.5"),
+		ProxyBind: netip.MustParseAddr("10.0.0.6"), ProxyAdv: netip.MustParseAddr("203.0.113.6")}, nil
 }
 
 func (d *fakeDB) HubLogHeads(_ context.Context, after uint64, limit int) ([]store.HubLogHead, error) {

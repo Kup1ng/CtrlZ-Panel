@@ -146,9 +146,24 @@ func (d *DirArtifacts) Get(hash []byte) ([]byte, error) {
 	defer f.Close()
 	// The bound is the largest thing the store holds: a table (2 GiB) never goes through Get, a blob or a snapshot
 	// does, and a snapshot is under four times the entry cap.
-	data, err := io.ReadAll(io.LimitReader(f, 1<<30))
+	//
+	// One buffer of exactly the file's size: io.ReadAll grows by copying, so the old and the new buffer are both live for a moment and
+	// a caller that budgets memory by the sum of the file sizes (the preview's catalogue, C5-r2-4) would go over its bound by up to
+	// the size of the largest file. A file that is not the size it was a moment ago is no file this name could have, and the hash
+	// below would refuse it anyway.
+	st, err := f.Stat()
 	if err != nil {
+		return nil, fmt.Errorf("compiler: artifact: %w", err)
+	}
+	if st.Size() > 1<<30 {
+		return nil, errors.New("compiler: artifact does not match its name")
+	}
+	data := make([]byte, st.Size())
+	if _, err := io.ReadFull(f, data); err != nil {
 		return nil, fmt.Errorf("compiler: artifact read: %w", err)
+	}
+	if n, _ := f.Read(make([]byte, 1)); n > 0 {
+		return nil, errors.New("compiler: artifact does not match its name")
 	}
 	if sum := sha256.Sum256(data); string(sum[:]) != string(hash) {
 		return nil, errors.New("compiler: artifact does not match its name")

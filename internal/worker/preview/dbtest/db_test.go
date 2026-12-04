@@ -11,12 +11,12 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"math"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Kup1ng/CtrlZ-Shared/gtable"
 	"github.com/Kup1ng/CtrlZ-Shared/names"
@@ -43,8 +43,8 @@ type reader struct {
 	groups   []analytics.PreviewName
 	accErr   error
 	namesErr error
-	// share is the covered share the fake answers; NaN is what the table's CHECK refuses.
-	share *float64
+	// namesCalls counts the reads of the stream of names, the heavy ClickHouse read, so a test can say a run never made it.
+	namesCalls int
 	// onBlock runs when the stream starts to wait for its context, so a test cancels on the condition and not on a clock.
 	onBlock func()
 	panics  bool
@@ -59,6 +59,7 @@ func (r *reader) Access(context.Context, uuid.UUID) (analytics.Access, error) {
 }
 
 func (r *reader) Names(ctx context.Context, _ uuid.UUID, _ analytics.Access, _ uuid.UUID, _, _ time.Time, _ bool, emit func(analytics.PreviewName) error) (bool, error) {
+	r.namesCalls++
 	if r.panics {
 		panic("the reader fell over")
 	}
@@ -88,9 +89,6 @@ func (r *reader) Series(context.Context, uuid.UUID, analytics.Access, uuid.UUID,
 }
 
 func (r *reader) Coverage(context.Context, uuid.UUID, analytics.Access, uuid.UUID, time.Time, time.Time) (analytics.Coverage, error) {
-	if r.share != nil {
-		return analytics.Coverage{Share: *r.share}, nil
-	}
 	return analytics.Coverage{Share: 0.9}, nil
 }
 
@@ -371,21 +369,62 @@ func TestAWriteBetweenTheAskAndTheClaimCancelsTheJob(t *testing.T) {
 	if s, _ := f.end(t, f.jobA); s != "cancelled" || f.results(t, f.A.Tenant) != 0 {
 		t.Fatalf("the job is %s", s)
 	}
+	// The claim sees it: a job that can only end cancelled must not spend the install's one preview worker on the ClickHouse read (C5-r2-2).
+	if f.rd.namesCalls != 0 {
+		t.Fatalf("the stream of names was read %d times for a job that was already out of date", f.rd.namesCalls)
+	}
 	// B's job is as it was.
 	if s, _ := f.end(t, f.jobB); s != "queued" {
 		t.Fatalf("B's job is %s", s)
 	}
 }
 
-// TestAResultTheTableRefusesEndsTheRow: a value the table's CHECK does not take is the end too_large, written whichever try it comes on,
-// so the tenant's place is free again and no result row is made.
+// TestAResultTheTableRefusesEndsTheRow: a result the table's CHECK does not take is the end too_large, so the tenant's place is free again
+// and no result row is made. The CHECK is 1 MiB and the run keeps 700 KiB under it, so the test lowers the CHECK itself (it is the
+// migrator's table in the test database only) and a result of a few hundred bytes meets it: the refusal comes from the database, on the
+// real statement, and not from a precheck of the worker.
 func TestAResultTheTableRefusesEndsTheRow(t *testing.T) {
 	f := newFx(t)
-	nan := math.NaN()
-	f.rd.share = &nan
+	var name string
+	f.scan(t, `SELECT conname FROM pg_constraint WHERE conrelid = 'ctrlz.filter_preview_results'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%octet_length%'`, nil, &name)
+	f.exec(t, `ALTER TABLE ctrlz.filter_preview_results DROP CONSTRAINT `+pgx.Identifier{name}.Sanitize())
+	f.exec(t, `ALTER TABLE ctrlz.filter_preview_results ADD CONSTRAINT result_tiny CHECK (octet_length(result::text) <= 64)`)
 	f.run.Run(f.ctx, f.A.Tenant, f.jobA)
 	if s, code := f.end(t, f.jobA); s != "failed" || code != "too_large" || f.results(t, f.A.Tenant) != 0 {
 		t.Fatalf("the job is %s %s", s, code)
+	}
+	if s, _ := f.end(t, f.jobB); s != "queued" {
+		t.Fatalf("B's job is %s", s)
+	}
+}
+
+// TestAnOverdueQueuedJobIsEndedInABoundedBatch: the sweep of jobs that waited too long ends the tenant's own queued job only, and none
+// at a limit of 0 (red-2, red-3: the statement is ordered and bounded). A tenant has one active job, so one row is all a batch can hold.
+func TestAnOverdueQueuedJobIsEndedInABoundedBatch(t *testing.T) {
+	f := newFx(t)
+	f.exec(t, `UPDATE ctrlz.filter_preview_jobs SET created_at = now() - interval '2 hours'`)
+	st := f.db.Store(f.ctx, t, store.RoleWorker)
+	end := func(limit int) (n int64) {
+		err := st.WithTenant(f.ctx, f.A.Tenant, store.TxOpts{}, func(tx store.Tx) (e error) {
+			n, e = tx.PreviewEndOverdue(time.Now().Add(-time.Hour), limit)
+			return e
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := end(0); n != 0 {
+		t.Fatalf("a batch of none ended %d", n)
+	}
+	if n := end(10); n != 1 {
+		t.Fatalf("the overdue job ended %d rows", n)
+	}
+	if s, code := f.end(t, f.jobA); s != "failed" || code != "timeout" {
+		t.Fatalf("A's job is %s %s", s, code)
+	}
+	if s, _ := f.end(t, f.jobB); s != "queued" {
+		t.Fatalf("B's job is %s", s)
 	}
 }
 

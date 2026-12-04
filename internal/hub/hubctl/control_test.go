@@ -186,7 +186,8 @@ func (z zoneOnly) Zone() *hubpki.ZoneCA { return z.ca }
 
 func (w *world) active(n *node) {
 	w.st.mu.Lock()
-	w.st.reads[n.id] = store.HubConfigRead{Found: true, Status: "active", SPKI: n.spki(), ResolveMode: "recursive", DNSBind: netip.MustParseAddr("10.0.0.1"), DNSAdv: netip.MustParseAddr("192.0.2.1")}
+	w.st.reads[n.id] = store.HubConfigRead{Found: true, Status: "active", SPKI: n.spki(), ResolveMode: "recursive", DNSBind: netip.MustParseAddr("10.0.0.1"), DNSAdv: netip.MustParseAddr("192.0.2.1"),
+		ProxyBind: netip.MustParseAddr("10.0.0.2"), ProxyAdv: netip.MustParseAddr("192.0.2.2")}
 	w.st.mu.Unlock()
 	w.roll.SetOrder([]uuid.UUID{n.id})
 }
@@ -964,5 +965,39 @@ func TestAReportedVersionCannotLiftTheNextOneOutOfRange(t *testing.T) {
 			n.cancel()
 			<-done
 		})
+	}
+}
+
+// GP-r2-1: the warning for a node with no proxy address names the proxy address, and any other Build error keeps the generic line, so a
+// later edit that drops the sentinel check (or wraps it without %w) fails here instead of sending the operator to the wrong repair.
+func TestTheConfigWarningNamesAMissingProxyAddress(t *testing.T) {
+	for _, c := range []struct {
+		name       string
+		cut        func(*store.HubConfigRead)
+		want, deny string
+	}{
+		{"no proxy address", func(r *store.HubConfigRead) { r.ProxyBind = netip.Addr{} }, "no proxy address", "does not validate"},
+		{"another Build error", func(r *store.HubConfigRead) { r.ResolveMode = "mixed" }, "does not validate", "no proxy address"},
+	} {
+		sink := &logSink{}
+		w := newWorld(t, free{}, func(cfg *hubctl.Config) { cfg.Log = slog.New(slog.NewTextHandler(sink, nil)) })
+		n := newNode(t)
+		w.active(n)
+		w.st.mu.Lock()
+		r := w.st.reads[n.id]
+		c.cut(&r)
+		w.st.reads[n.id] = r
+		w.st.mu.Unlock()
+		w.open(n)
+		n.in <- heartbeat(0)
+		deadline := time.Now().Add(wait)
+		for !strings.Contains(sink.String(), c.want) && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		out := sink.String()
+		if !strings.Contains(out, c.want) || strings.Contains(out, c.deny) {
+			t.Errorf("%s: log is\n%s", c.name, out)
+		}
+		n.cancel()
 	}
 }

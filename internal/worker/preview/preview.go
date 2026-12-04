@@ -161,8 +161,18 @@ func (r *Runner) claim(ctx context.Context, tenant, id uuid.UUID) (job store.Pre
 		if err != nil {
 			return err
 		}
-		if won.Yes() {
-			job, claimed = j, true
+		if !won.Yes() {
+			return nil
+		}
+		job, claimed, e = j, true, end{}
+		// A job asked at an older version of the profile (it waited in the install-wide queue while the tenant edited) can only end
+		// `cancelled` at step 6, so it ends now, before the catalogue and ClickHouse reads of the one preview worker are spent on it (C5-r2-2).
+		v, found, err := tx.PreviewProfileVersion(j.ProfileID)
+		if err != nil {
+			return err
+		}
+		if !found || j.ProfileVersion == nil || v != *j.ProfileVersion {
+			e = end{status: store.PreviewCancelled}
 		}
 		return nil
 	})

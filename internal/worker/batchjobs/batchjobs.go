@@ -426,7 +426,7 @@ func riverConfig(cfg Config, workers *river.Workers) *river.Config {
 // River job finds the row ended and does nothing.
 func (r *Runner) sweepPreviews(ctx context.Context, tenant uuid.UUID, now time.Time) error {
 	if err := r.cfg.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
-		_, e := tx.PreviewEndOverdue(now.Add(-PreviewQueueWait))
+		_, e := tx.PreviewEndOverdue(now.Add(-PreviewQueueWait), sweepBatch)
 		return e
 	}); err != nil {
 		return err

@@ -20,6 +20,7 @@ import {setRuleDraftDomain} from "../rules/ruleDraft.ts";
 import {PreviewChart} from "./PreviewChart.tsx";
 import {PreviewList} from "./PreviewList.tsx";
 import {isPartial, noChange, PREVIEW_NAME_LIMIT, windowAfterRefusal, windowsAfterRefusal} from "./previewModel.ts";
+import {noteRefusedPreviewWindow, refusedPreviewWindow} from "./refusedWindow.ts";
 
 // The preview dialog (spec p5-analytics 9.2, T-151 to T-153), `?filterDialog=preview:<filter>:<mode>[:<job>]`, opened from the mode menu of a profile that
 // has an Endpoint at the Full level (previewModel `previewAccess`).
@@ -63,9 +64,10 @@ function PreviewBody({profileId, profileName, readOnly, dialog, parsed, filterNa
   const start = useStartFilterPreview();
   const job = usePreviewJob(profileId, parsed.filterId, parsed.jobId ?? undefined);
   const folders = useFolders(profileId);
-  const [windowDays, setWindowDays] = useState<number>(7);
-  // The period the API refused as out of range (a tenant whose raw retention is 1 or 3 days): it and the longer ones leave the picker.
-  const [refusedWindow, setRefusedWindow] = useState<number | null>(null);
+  // The period the API refused as out of range (a tenant whose raw retention is 1 or 3 days): it and the longer ones leave the picker. It is read
+  // from the session's memory of earlier openings (refusedWindow.ts), so a refusal is paid for once and not at every opening (C5-r2-3).
+  const [refusedWindow, setRefusedWindow] = useState<number | null>(refusedPreviewWindow);
+  const [windowDays, setWindowDays] = useState<number>(() => (refusedWindow === null ? 7 : windowAfterRefusal(PREVIEW_WINDOWS, refusedWindow)));
   const windows = windowsAfterRefusal(PREVIEW_WINDOWS, refusedWindow);
   const [startError, setStartError] = useState<unknown>(null);
   const [applying, setApplying] = useState(false);
@@ -84,7 +86,8 @@ function PreviewBody({profileId, profileName, readOnly, dialog, parsed, filterNa
       dialog.open(filterDialogValue({kind: "preview", filterId: parsed.filterId, mode: parsed.mode, jobId}));
     } catch (error) {
       if (hasCode(error, "validation_failed") && error.fields?.some((f) => f.name === "/window_days")) {
-        setRefusedWindow(windowDays);
+        noteRefusedPreviewWindow(windowDays);
+        setRefusedWindow(refusedPreviewWindow());
         setWindowDays(windowAfterRefusal(PREVIEW_WINDOWS, windowDays));
       }
       setStartError(error);

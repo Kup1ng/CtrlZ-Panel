@@ -225,15 +225,21 @@ func (t Tx) PreviewEndStale(ids []uuid.UUID) (int, error) {
 	return n, nil
 }
 
+// The rows are picked and locked once, in id order, and at most $3 of them (internal/store/locks.go): a tenant holds one place, so the
+// batch is small, but a sweep must not be an unbounded or unordered writer of a table the API and the preview worker also write. FOR NO KEY
+// UPDATE, not FOR UPDATE, because filter_preview_results holds a foreign key to the row and its insert takes FOR KEY SHARE on it. SKIP LOCKED
+// because a row a worker is claiming this moment is not overdue in any sense that matters, and the next pass finds it.
 const qPreviewEndOverdue = `UPDATE ctrlz.filter_preview_jobs SET status = 'failed', error = 'timeout'
-WHERE tenant_id = $1 AND status = 'queued' AND created_at < $2::timestamptz
-  AND NOT EXISTS (SELECT 1 FROM ctrlz.job_outbox o WHERE o.tenant_id = $1 AND o.kind = 'filter_preview' AND o.args ->> 'job_id' = filter_preview_jobs.id::text)`
+WHERE tenant_id = $1 AND status = 'queued' AND id = ANY (ARRAY(SELECT id FROM ctrlz.filter_preview_jobs
+  WHERE tenant_id = $1 AND status = 'queued' AND created_at < $2::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM ctrlz.job_outbox o WHERE o.tenant_id = $1 AND o.kind = 'filter_preview' AND o.args ->> 'job_id' = filter_preview_jobs.id::text)` +
+	keyOrder + ` LIMIT $3` + lockNoKeyUpdate + ` SKIP LOCKED))`
 
-// PreviewEndOverdue ends the tenant's jobs that have waited in the queue since before the cutoff, `failed` with `timeout`. Previews
+// PreviewEndOverdue ends at most limit of the tenant's jobs that have waited in the queue since before the cutoff, `failed` with `timeout`. Previews
 // run one at a time for the whole install, so a queued job stays live in River as long as the queue is long, and the sweep of rows River
 // has lost would never free the tenant's one place. Only a `queued` row qualifies, so a job a worker has started is never cut off here.
-func (t Tx) PreviewEndOverdue(cutoff time.Time) (int64, error) {
-	tag, err := t.tx.Exec(t.ctx, qPreviewEndOverdue, t.tenant, cutoff)
+func (t Tx) PreviewEndOverdue(cutoff time.Time, limit int) (int64, error) {
+	tag, err := t.tx.Exec(t.ctx, qPreviewEndOverdue, t.tenant, cutoff, int32(limit))
 	return tag.RowsAffected(), sanitize(err)
 }
 
