@@ -289,12 +289,17 @@ as_web_env() {
   if sudo -n true 2>/dev/null; then fail "as-web: $web_user can use sudo"; fi
   # On the first run (47433825448) pnpm read XDG_CONFIG_HOME of the runner's user here. Every exported name is dropped before
   # the few below are set, and a name that survives fails the phase, so nothing that sudo or PAM added (paths, GITHUB_*,
-  # ACTIONS_*, RUNNER_*, any credential) reaches the tree's code. The names, never the values, are printed once.
+  # ACTIONS_*, RUNNER_*, any credential) reaches the tree's code. The names, never the values, are printed once. sudo starts
+  # from env -i, so the shell may have no PATH at all here: the tools of this block are found through a fixed one, set again
+  # (not exported) after the loop has dropped every exported name.
+  PATH=/usr/bin:/bin
   dropped=$(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -v -x -E 'PWD|OLDPWD|SHLVL' | tr '\n' ' ') || true
   echo "web as-web: dropping the names $dropped"
   for v in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'); do
     case "$v" in PWD|OLDPWD|SHLVL) ;; *) unset "$v" 2>/dev/null || true ;; esac
   done
+  PATH=/usr/bin:/bin
+  [ -n "$dropped" ] || fail "as-web: no exported name was listed, so the drop could not have run (sudo with env -i still adds its own)"
   left=$(/usr/bin/env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -v -x -E 'PWD|OLDPWD|SHLVL' | tr '\n' ' ') || true
   [ -z "$left" ] || fail "as-web: names survived the drop: $left"
   PATH="$opt/tool/bin:/usr/local/bin:/usr/bin:/bin"
@@ -453,8 +458,11 @@ as_web_heroui() {
   fi
   stub='"(pre|post)?install": *"'
   if grep -Eq "$stub" "$ipro/package.json"; then rm -rf "$home" "$iso"; fail "heroui: the postinstall exited 0 and the package is still the stub; it printed the lines above"; fi
-  n=$(find "$ipro/dist" -mindepth 1 -maxdepth 1 -type d | wc -l)
-  [ "$n" -ge 20 ] || fail "heroui: the downloaded package has $n folders under dist, not the component folders of HeroUI Pro"
+  # The package holds dist/index.js and one folder per component under dist/components (68 in 1.0.0-beta.11; dist itself
+  # has only components, css, libs, postinstall and utils, which run 47446676591 counted as 5 and refused).
+  [ -f "$ipro/dist/index.js" ] && [ -d "$ipro/dist/components" ] || fail "heroui: the downloaded package has no dist/index.js or no dist/components"
+  n=$(find "$ipro/dist/components" -mindepth 1 -maxdepth 1 -type d | wc -l)
+  [ "$n" -ge 20 ] || fail "heroui: the downloaded package has $n folders under dist/components, not the components of HeroUI Pro"
   # Over the tree's stub. The tree's files are hard links into the pnpm store, so each is removed before the copy, which
   # leaves the store's stub as it was.
   for e in $(ls -A "$ipro"); do
@@ -469,7 +477,7 @@ as_web_heroui() {
   find / /tmp /var/tmp /dev/shm /run -xdev \( -path /proc -o -path /sys \) -prune -o -type f -user "$web_user" -print0 2>/dev/null |
     token_files "$t"
   t=""
-  echo "web heroui: HeroUI Pro ${version:-?} from the pinned closure is in place ($n folders under dist); the token is in no file of $web_user, and no process of $web_user outlived the download"
+  echo "web heroui: HeroUI Pro ${version:-?} from the pinned closure is in place ($n component folders under dist/components); the token is in no file of $web_user, and no process of $web_user outlived the download"
 }
 
 # Reads NUL-separated file names on stdin and fails, naming at most 20, when one holds the token in a form a message could
