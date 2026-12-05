@@ -138,7 +138,11 @@ function TemplateDetail({kind}: {kind: ProfileKind}) {
   const format = useAppFormat();
   const catalog = useCatalogFilters();
   const preset = KIND_PRESETS[kind];
-  if (preset.filters.length === 0 && preset.options.length === 0) return <p className="text-muted text-xs">{t("dialogs.add.nothingOn")}</p>;
+  if (preset.filters.length === 0 && preset.options.length === 0) return (
+      <p className="text-muted text-xs" data-testid="template-detail">
+        {t("dialogs.add.nothingOn")}
+      </p>
+    );
   const nameOf = (id: string) => {
     const found = catalog.data?.find((f) => f.id === id);
     return found ? catalogName(found, locale) : id;

@@ -69,8 +69,8 @@ for (const {lang, dir} of LANGS) {
       await expect(field).toBeFocused();
       await page.keyboard.type("ads");
       await expect(echo(page)).toHaveAttribute("data-query", "ads");
-      // The phone field is the same state: it shows what was typed here.
-      await expect(header(page).locator(".page-header__search-mobile").getByRole("searchbox")).toHaveValue("ads");
+      // The phone field is the same state: it shows what was typed here. It is display: none from md up, where the role query skips it, so its input is read directly.
+      await expect(header(page).locator(".page-header__search-mobile input")).toHaveValue("ads");
       // A second press folds it again, and the filter goes with it: no hidden query is left on the page.
       await button.click();
       await expect(header(page).locator(".page-header__search-inline")).toHaveCount(0);

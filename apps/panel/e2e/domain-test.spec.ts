@@ -169,7 +169,9 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("domain-test-wait")).toHaveCount(0);
     });
 
-    test("an address and a wildcard are refused under the domain field with the words of P2", async ({page, context, baseURL}) => {
+    test("an address and a wildcard are refused under the domain field with the words of P2", async ({page, context, baseURL, guard}) => {
+      // The mock answers 422 and the browser writes each refused call to the console.
+      guard.allowConsole(/status of 422/);
       const mock = await openProfiles(context, baseURL);
       await page.goto(path(lang));
       await run(page, lang, "203.0.113.9");
@@ -189,7 +191,8 @@ for (const {lang, dir} of LANGS) {
       expect(callsTo(mock.calls, "POST", "/domain-tests")).toHaveLength(0);
     });
 
-    test("two tests still running: the answer test_running is shown as the form's error", async ({page, context, baseURL}) => {
+    test("two tests still running: the answer test_running is shown as the form's error", async ({page, context, baseURL, guard}) => {
+      guard.allowConsole(/status of 409/);
       await openProfiles(context, baseURL, {
         handlers: {"POST /domain-tests": {status: 409, body: errorBody("test_running")}},
       });

@@ -110,7 +110,9 @@ for (const {lang, dir} of LANGS) {
       await openList(context, baseURL);
       await page.goto(`${endpointsPath(lang)}?deviceDialog=add`);
       const dialog = dialogOf(page, text("dialogs.add.title"));
-      // Nothing typed: Escape closes it at once.
+      // Nothing typed: Escape closes it at once. The key goes to whatever holds the focus, and a page that has just loaded has not moved it into the dialog yet.
+      await expect(dialog).toBeVisible();
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
       await page.goto(`${endpointsPath(lang)}?deviceDialog=add`);

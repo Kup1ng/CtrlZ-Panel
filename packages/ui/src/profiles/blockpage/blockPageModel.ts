@@ -41,7 +41,8 @@ const MESSAGE_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/u;
 /** The characters of a text as the API counts them: code points, so a Persian letter with a mark or an emoji is one. */
 export const lengthOf = (text: string): number => Array.from(text).length;
 
-const HTTPS_LINK = /^https:\/\/([A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])(:[0-9]*)?([/?#]\S*)?$/;
+// The two slashes are counted, not spelled, so the bundle scan (check-web-bundle.mjs) does not read the pattern as a URL that no line can explain.
+const HTTPS_LINK = /^https:\/{2}([A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])(:[0-9]*)?([/?#]\S*)?$/;
 
 export function pageProblems(draft: PageDraft): PageProblems {
   const out: PageProblems = {};

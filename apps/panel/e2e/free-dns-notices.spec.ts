@@ -74,7 +74,7 @@ for (const {lang, dir} of LANGS) {
     });
 
     test.describe("the route cannot be read", () => {
-      test.use({allowConsole: [/status of (429|5dd)/]});
+      test.use({allowConsole: [/status of (429|5\d\d)/]});
 
       test("T-557: with no good answer (429, then 503) no text that depends on the switch is drawn, and the link of the page stays", async ({page, context, baseURL}) => {
         let status = 429;

@@ -14,6 +14,8 @@ const P = (lang: Lang, key: string, values: Record<string, string | number> = {}
 const link = (lang: Lang, profile: string = PROFILE.home, mode = "balanced") => `${profilePath(lang, profile, "filters")}?filterDialog=preview:malware:${mode}`;
 const dialogOf = (page: Page) => page.getByTestId("filter-preview");
 const run = (page: Page, lang: Lang) => page.getByRole("button", {name: P(lang, "run")}).click();
+// `text()` fills plain arguments only, and this label is an ICU plural in English and a number in Persian, which the page writes in Persian digits.
+const daysName = (lang: Lang, n: number) => (lang === "fa" ? `${new Intl.NumberFormat("fa-IR").format(n)} روز` : `${n} ${n === 1 ? "day" : "days"}`);
 const headline = (page: Page) => page.getByTestId("preview-headline");
 const RESULT = {timeout: 20_000} as const;
 const POST = "POST /profiles/{id}/filters/{filter_id}/preview" as const;
@@ -40,7 +42,7 @@ for (const {lang} of LANGS) {
     test("T-151, T-152: Run asks for the chosen period, shows the share, the numbers, the chart and the changed names, and a reload finds the same job", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(link(lang));
-      await page.getByRole("radio", {name: P(lang, "windowDays", {days: 3})}).click();
+      await page.getByRole("radio", {name: daysName(lang, 3)}).click();
       await run(page, lang);
       await expect(page.getByTestId("preview-running")).toBeVisible();
       await expect(headline(page)).toBeVisible(RESULT);

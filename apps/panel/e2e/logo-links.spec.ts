@@ -2,6 +2,7 @@ import type {Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {err, fieldText} from "./account-support.ts";
+import {message} from "./endpoint-screens-support.ts";
 import {LANGS, openProfiles, profilesPath} from "./profiles-support.ts";
 import {apiDocsPath, apiText, docsPath, logoButton, openLogoMenu, shellText, statusPath} from "./s8-support.ts";
 
@@ -152,12 +153,19 @@ for (const {lang, dir} of LANGS) {
       await expect(box.getByRole("textbox")).toHaveValue("Please add X");
     });
 
-    test("T-125: Escape closes the dialog without sending, and the focus goes back to the menu button", async ({page, context, baseURL}) => {
+    test("T-125: Escape on a typed message asks, Keep leaves it as it was, Discard closes the dialog without sending, and the focus goes back to the menu button", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await open(page);
       await page.getByRole("menuitem", {name: S("logoMenu.contact")}).click();
       await dialog(page).getByRole("textbox").fill("draft");
+      // A typed message is not thrown away by one key (DialogFrame isDirty, FE-10): Escape asks first.
       await page.keyboard.press("Escape");
+      const ask = page.getByRole("alertdialog");
+      await expect(ask).toBeVisible();
+      await ask.getByRole("button", {name: message(lang, "common", "discard.keep")}).click();
+      await expect(dialog(page).getByRole("textbox")).toHaveValue("draft");
+      await page.keyboard.press("Escape");
+      await page.getByRole("alertdialog").getByRole("button", {name: message(lang, "common", "discard.discard")}).click();
       await expect(dialog(page)).toHaveCount(0);
       expect(mock.count("POST /feedback")).toBe(0);
       await expect(logoButton(page, lang)).toBeFocused();

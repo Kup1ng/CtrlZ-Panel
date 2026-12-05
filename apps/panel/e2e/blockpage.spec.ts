@@ -73,7 +73,9 @@ for (const {lang, dir} of LANGS) {
       expect(mock.screens.blockPages.get(PROFILE.home)).toMatchObject({unblock_mode: "custom", unblock_url: "https://help.example.net/unblock"});
     });
 
-    test("a root certificate that is not made yet says so, and the page looks again by itself", async ({page, context, baseURL}) => {
+    test("a root certificate that is not made yet says so, and the page looks again by itself", async ({page, context, baseURL, guard}) => {
+      // The route answers 409 not_ready until the certificate is made, and the browser writes each such answer to the console.
+      guard.allowConsole(/status of 409/);
       const mock = await openProfiles(context, baseURL, {rules: 50});
       mock.screens.options.set(PROFILE.home, {...mock.screens.options.get(PROFILE.home)!, block_response: {mode: "branded"}});
       mock.screens.rootReady = false;

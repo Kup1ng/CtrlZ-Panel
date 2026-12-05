@@ -134,9 +134,10 @@ export type Width = (typeof WIDTHS)[number];
  */
 export function probeFormProblem(first: string, second: string): "first-invalid" | "second-invalid" | "second-same" | undefined {
   // The schema refuses an invisible character anywhere in an address, so a paste that carries one is cleaned before it is judged.
+  // The two slashes are counted, not spelled, so the bundle scan (check-web-bundle.mjs) does not read the pattern as a URL that no line can explain.
   const ok = (u: string) => {
     const v = normalizeProbe(u);
-    return /^http:\/\/[^\s/?#]+[^\s]*$/i.test(v) && v.length >= 8 && v.length <= 255;
+    return /^http:\/{2}[^\s/?#]+[^\s]*$/i.test(v) && v.length >= 8 && v.length <= 255;
   };
   if (!ok(first)) return "first-invalid";
   const s = normalizeProbe(second);

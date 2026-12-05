@@ -731,7 +731,16 @@ test.describe("the guard records a speculation rule set", () => {
       },
       {rules: LIST_RULES},
     );
-    expect((await take(() => guard.consume("external"), 5)).sort()).toEqual([...Array(4).fill(`spec:${EXTERNAL}`), "spec:rules"]);
+    // Chrome on Linux acts on a list rule at once and sends the prefetch and the prerender to the listed origin, which the guard records as the
+    // request it is, beside the `spec:` record of the rule set itself. Those request records come in a number that Chrome decides and at a time
+    // that it decides, so the test waits for the five rule-set records and compares those; the guard failing on a request is proved above.
+    const seen: string[] = [];
+    await expect.poll(() => (seen.push(...guard.consume("external")), seen.filter((e) => e.startsWith("spec:")).length)).toBe(5);
+    // What Chrome sends late is taken too, so that the end-of-test check has nothing left to fail on.
+    await page.waitForTimeout(500);
+    seen.push(...guard.consume("external"));
+    expect(seen.filter((e) => e.startsWith("spec:")).sort()).toEqual([...Array(4).fill(`spec:${EXTERNAL}`), "spec:rules"]);
+    expect(seen.filter((e) => !e.startsWith("spec:") && e !== EXTERNAL)).toEqual([]);
   });
 
   test("and not a script of another type, or an empty rule script", async ({page, guard}) => {

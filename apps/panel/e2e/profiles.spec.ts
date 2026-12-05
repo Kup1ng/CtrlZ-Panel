@@ -437,6 +437,8 @@ for (const {lang, dir} of LANGS) {
       await page.goto(`${profilesPath(lang)}?profileDialog=add`);
       const dialog = dialogNamed(page, lang, "dialogs.add.title");
       await expect(dialog).toBeVisible();
+      // The key goes to whatever holds the focus, and a dialog that has just appeared has not taken it yet.
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
       await page.goto(`${profilesPath(lang)}?profileDialog=add`);

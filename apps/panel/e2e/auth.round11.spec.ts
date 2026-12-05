@@ -192,28 +192,34 @@ for (const {lang, dir} of LANGS) {
         // refusal to the console, and a test that ends there raced the guard's close of that tab (wp8-r11-4, one run in four).
         await route.continue().catch(() => undefined);
       });
-      await page.getByRole("button", {name: T("corner.label")}).click();
-      await page.getByRole("menuitemradio", {name: otherName}).click({noWaitAfter: true});
-      // Playwright waits for a held load before a locator action, so the rest is raw input. Each tab change is a
-      // history.replaceState, which aborts the load's signal in Chrome though the load still commits.
-      // A page that waits for a held load only processes raw input when a frame is produced, and a window that
-      // nobody looks at produces none, so each step asks for one.
-      const frame = () => cdp.send("Page.captureScreenshot", {format: "jpeg", quality: 10});
-      await page.mouse.click(...centre(smsTab));
-      await frame();
-      await page.mouse.click(...centre(passwordTab));
-      await frame();
-      await page.mouse.click(...centre(password));
-      await frame();
-      await page.keyboard.type(STRONG_PASSWORD);
-      await frame();
-      await page.keyboard.press("Enter");
-      await frame();
-      await expect.poll(() => callsTo(mock, "POST", "/auth/login/password").length).toBe(1);
-      await expect.poll(() => callsTo(mock, "POST", "/auth/logout").length).toBe(1);
-      expect(new URL(page.url()).pathname).toBe(`/${lang}/login`);
-      release();
-      await expect.poll(() => new URL(page.url()).pathname).toBe(`/${OTHER}/login`);
+      // The held load is let go whatever happens below: a test that failed with it still held left the page open for the guard's teardown, which then
+      // waited out its whole minute.
+      try {
+        await page.getByRole("button", {name: T("corner.label")}).click();
+        await page.getByRole("menuitemradio", {name: otherName}).click({noWaitAfter: true});
+        // Playwright waits for a held load before a locator action, so the rest is raw input. Each tab change is a
+        // history.replaceState, which aborts the load's signal in Chrome though the load still commits.
+        // A page that waits for a held load only processes raw input when a frame is produced, and a window that
+        // nobody looks at produces none, so each step asks for one.
+        const frame = () => cdp.send("Page.captureScreenshot", {format: "jpeg", quality: 10});
+        await page.mouse.click(...centre(smsTab));
+        await frame();
+        await page.mouse.click(...centre(passwordTab));
+        await frame();
+        await page.mouse.click(...centre(password));
+        await frame();
+        await page.keyboard.type(STRONG_PASSWORD);
+        await frame();
+        await page.keyboard.press("Enter");
+        await frame();
+        await expect.poll(() => callsTo(mock, "POST", "/auth/login/password").length).toBe(1);
+        await expect.poll(() => callsTo(mock, "POST", "/auth/logout").length).toBe(1);
+        expect(new URL(page.url()).pathname).toBe(`/${lang}/login`);
+        release();
+        await expect.poll(() => new URL(page.url()).pathname).toBe(`/${OTHER}/login`);
+      } finally {
+        release();
+      }
     });
   });
 }
