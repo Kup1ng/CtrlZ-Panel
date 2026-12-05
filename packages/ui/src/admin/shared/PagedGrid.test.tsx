@@ -5,13 +5,14 @@ import {describe, expect, it} from "vitest";
 import adminEn from "../../../../i18n/messages/en/admin.json";
 import commonEn from "../../../../i18n/messages/en/common.json";
 import errorsEn from "../../../../i18n/messages/en/errors.json";
+import feedbackEn from "../../../../i18n/messages/en/feedback.json";
 import {PagedGrid} from "./PagedGrid.tsx";
 
 type Row = {id: string};
 
 const render = (props: {isPending?: boolean; isBusy?: boolean; error?: unknown}) =>
   renderToString(
-    <NextIntlClientProvider locale="en" messages={{admin: adminEn, common: commonEn, errors: errorsEn}}>
+    <NextIntlClientProvider locale="en" messages={{admin: adminEn, common: commonEn, errors: errorsEn, feedback: feedbackEn}}>
       <PagedGrid<Row>
         label="Rows"
         columns={[{id: "id", header: "Id", isRowHeader: true, cell: (row: Row) => row.id}]}

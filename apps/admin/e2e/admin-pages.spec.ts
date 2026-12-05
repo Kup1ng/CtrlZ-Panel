@@ -2776,6 +2776,8 @@ for (const {lang, dir} of LANGS) {
     // ---- Audit ----------------------------------------------------------------------------------------------------
 
     test.describe("audit", () => {
+      // A Select's button is named by its value and then its label ("All actions Action"), so the label is the end of the name and not its start.
+      const auditFilter = (page: Page) => page.getByRole("button", {name: new RegExp(` ${A("audit.filter.label")}$`)});
       test("a known action is shown in words with its name under it, its params as labelled values, and nothing as HTML", async ({page, context, baseURL}) => {
         await openAdmin(context, baseURL, {
           handlers: {"GET /audit": {body: {items: [auditFixture({id: 2, action: "node.approve", target: "node:1", params: {renamed: true, slot: 3, tag: "<b>bold</b>"}}), auditFixture({id: 1})]}}},
@@ -2811,13 +2813,13 @@ for (const {lang, dir} of LANGS) {
         await goto(page, "/audit", A("pages.audit.title"));
         const grid = page.getByRole("grid", {name: A("audit.gridLabel")});
         await expect(grid).toContainText(A("audit.actions.admin.login"));
-        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await auditFilter(page).click();
         await expect(page.getByRole("option")).toHaveCount(51);
         await page.getByRole("option", {name: new RegExp(A("audit.actions.user.create"))}).click();
         await expect(grid.getByTestId("audit-action")).toContainText(A("audit.actions.user.create"));
         expect(mock.calls.some((c) => c.path === "/audit" && c.query.get("action") === "user.create")).toBe(true);
         // Back to all.
-        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await auditFilter(page).click();
         await page.getByRole("option", {name: A("audit.filter.all")}).click();
         await expect(grid.getByTestId("audit-action")).toContainText(A("audit.actions.admin.login"));
       });
@@ -2825,7 +2827,7 @@ for (const {lang, dir} of LANGS) {
       test("a filter with no entries says so and offers all actions", async ({page, context, baseURL}) => {
         await openAdmin(context, baseURL, {handlers: {"GET /audit": (c) => ({body: {items: c.query.get("action") ? [] : [auditFixture()]}})}});
         await goto(page, "/audit", A("pages.audit.title"));
-        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await auditFilter(page).click();
         await page.getByRole("option", {name: new RegExp(A("audit.actions.invite.revoke"))}).click();
         await expect(page.getByTestId("grid-empty")).toContainText(A("audit.empty.filterTitle"));
         // The empty state's own button is the way back to every action (AD-r1-3).
@@ -2866,7 +2868,7 @@ for (const {lang, dir} of LANGS) {
         // The first page is still there: a page appends, it does not replace.
         await expect(grid.getByTestId("audit-admin-id")).toHaveText(DELETED);
         // A filter starts again from the first page, with no cursor.
-        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await auditFilter(page).click();
         await page.getByRole("option", {name: new RegExp(A("audit.actions.user.create"))}).click();
         await expect.poll(() => mock.calls.some((c) => c.path === "/audit" && c.query.get("action") === "user.create" && c.query.get("cursor") === null)).toBe(true);
       });

@@ -91,7 +91,8 @@ for (const {lang, dir} of LANGS) {
 
       // The Filter menu names a filter by its wire id and finds it by a mode's name.
       await page.getByTestId("filter-filter").click();
-      await page.getByRole("searchbox").fill("strict");
+      // The page has its own search of domain names; the one that names a filter is in the open menu.
+      await page.getByRole("dialog").getByRole("searchbox").fill("strict");
       await expect(page.getByRole("option", {name: /./})).toHaveCount(1);
       await page.getByRole("option", {name: /./}).click();
       await expect.poll(() => lastLog(mock.calls)?.query.getAll("filter")).toEqual(["3"]);

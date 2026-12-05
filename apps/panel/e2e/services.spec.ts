@@ -254,7 +254,9 @@ for (const {lang, dir} of LANGS) {
       const mock = await openProfiles(context, baseURL);
       const rows = mock.screens.services.get(PROFILE.home)!;
       for (const row of rows) if (row.slug === "telegram" || row.slug === "instagram") row.action = "block";
+      // The fixture has Instagram switched off already, so the two services are set to opposite switches here: one on and one off is what makes two batches.
       rows.find((r) => r.slug === "telegram")!.enabled = false;
+      rows.find((r) => r.slug === "instagram")!.enabled = true;
       await page.goto(profilePath(lang, PROFILE.home, "services"));
       await ready(page);
       await page.getByRole("button", {name: S(lang, "category.setAllAria", {category: C.social})}).click();
