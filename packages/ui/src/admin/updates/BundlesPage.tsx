@@ -128,7 +128,7 @@ function KindGroup({kind, rows, all}: {kind: BundleKind; rows: BundleRow[]; all:
         testId="bundle-confirm"
       >
         <p className="text-sm" data-testid="bundle-effect" data-effect={effect}>
-          {t(`bundles.effect.${effect}` as never, {name, version: shown?.row.version ?? 0})}
+          {t(`bundles.effect.${effect}`, {name, version: shown?.row.version ?? 0})}
         </p>
       </ActionDialog>
     </section>

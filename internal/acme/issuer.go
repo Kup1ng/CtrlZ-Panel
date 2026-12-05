@@ -50,6 +50,7 @@ type Issuer struct {
 	refusedRows  map[uuid.UUID]bool
 	startChecked bool
 	afterIssue   map[uuid.UUID]int // failures after the CA issued, per order (order.go)
+	storeWait    time.Duration     // the grace of each store write after the CA issued; storeGrace, shortened only by a test
 }
 
 // New returns an Issuer.
@@ -66,6 +67,7 @@ func New(cfg Config) (*Issuer, error) {
 		lastARI:     map[uuid.UUID]time.Time{},
 		refusedRows: map[uuid.UUID]bool{},
 		afterIssue:  map[uuid.UUID]int{},
+		storeWait:   storeGrace,
 	}, nil
 }
 

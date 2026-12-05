@@ -143,10 +143,8 @@ func TestACancelAfterIssueStillMarksAFailedStore(t *testing.T) {
 // O6-r2-1.1 and O6-r2-2.1: a FinishOrder that stalls until the grace ends must not take the mark and the hold with it. The
 // mark has its own grace, so the next pass finds a hold and does not ask the CA for a second certificate.
 func TestAStalledFinishStillWritesTheMarkAndHold(t *testing.T) {
-	old := storeGrace
-	storeGrace = 200 * time.Millisecond
-	t.Cleanup(func() { storeGrace = old })
 	h := newHarness(t)
+	h.iss.storeWait = 200 * time.Millisecond
 	h.enable()
 	h.store.honorCtx = true
 	h.store.blockFinish = true

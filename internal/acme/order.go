@@ -17,6 +17,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 )
 
 // orderTimeout bounds one order from the first call to the last. The waits inside it are Present's 120 s for the nodes and
@@ -110,7 +111,7 @@ func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d 
 		// Two certificates are already spent on this order and the write that ends it did not land (a database that was away for
 		// longer than the grace). The row's hold is the one of the first mark and is long past, so only this count stops a third
 		// certificate of the same names (5.4, 5.8). The end is written again, and the CA is not asked.
-		ectx, stop := context.WithTimeout(context.WithoutCancel(ctx), storeGrace)
+		ectx, stop := context.WithTimeout(context.WithoutCancel(ctx), i.storeWait)
 		defer stop()
 		return i.fail(ectx, o, CodeResultInvalid, detailIssued)
 	}
@@ -161,38 +162,47 @@ func (i *Issuer) run(ctx context.Context, o Order, acct Account, st Settings, d 
 	// The CA has issued and the key exists nowhere else. A shutdown or a lost lease that lands here must not stop the store
 	// writes: a certificate that is not stored, or at least marked, is asked for again at the next start (5.8). The cancel is
 	// cut off for a short grace, so a stalled database still ends the pass.
-	sctx, stop := context.WithTimeout(context.WithoutCancel(ctx), storeGrace)
+	sctx, stop := context.WithTimeout(context.WithoutCancel(ctx), i.storeWait)
 	defer stop()
 	if err := i.finish(sctx, o, acct, st, d, key, chain); err != nil {
 		var ps *postStoreError
 		if errors.As(err, &ps) {
 			// FinishOrder committed: the certificate is stored and the order is done. Nothing more is marked on it.
 			delete(i.afterIssue, o.ID)
-			i.reportAfterCancel(ctx, o, ps.err, "acme: the certificate is stored; closing the waiting_node alert failed after a cancel")
+			i.reportAfterCancel(ctx, o, ps.err, true)
 			return ps.err
 		}
 		// The mark gets its own grace: finish may have used up sctx (a lock wait), and a mark written on a dead context
 		// would leave no hold, so the next pass would ask the CA again.
 		err = i.afterIssueFailed(ctx, o, err)
-		i.reportAfterCancel(ctx, o, err, "acme: a certificate was issued and the store write failed after a cancel")
+		i.reportAfterCancel(ctx, o, err, false)
 		return err
 	}
 	delete(i.afterIssue, o.ID)
 	return nil
 }
 
-// storeGrace is how long each store write step after the CA issued may run when the pass is cancelled. A variable so a
-// test can shorten it; nothing else changes it.
-var storeGrace = 30 * time.Second
+// storeGrace is how long each store write step after the CA issued may run when the pass is cancelled. An Issuer holds
+// its own copy (storeWait), so a test can shorten it without a package-level variable.
+const storeGrace = 30 * time.Second
 
 // reportAfterCancel logs the error of the store writes after the CA issued when the pass was cancelled. hold reports a Tick
-// error only while its context lives, and these writes are the ones the operator most needs to hear about. The text of the
-// error is logged as it is returned; it carries no chain or key.
-func (i *Issuer) reportAfterCancel(ctx context.Context, o Order, err error, msg string) {
+// error only while its context lives, and these writes are the ones the operator most needs to hear about. A log line is a
+// constant message and the class of the error (closed-values-in-logs): the text of a store error can name a host or a row.
+// stored says which write failed, so the line never claims a store write failed for a certificate that is stored.
+func (i *Issuer) reportAfterCancel(ctx context.Context, o Order, err error, stored bool) {
 	if err == nil || ctx.Err() == nil || i.cfg.Log == nil {
 		return
 	}
-	i.cfg.Log.Error(msg, "order", o.ID.String(), "error", err.Error())
+	class := logattr.ErrOther
+	if errors.Is(err, context.DeadlineExceeded) {
+		class = logattr.ErrTimeout
+	}
+	if stored {
+		i.cfg.Log.Error("acme: the certificate is stored; closing the waiting_node alert failed after a cancel", logattr.ID("order", o.ID), logattr.Enum("error_class", class))
+		return
+	}
+	i.cfg.Log.Error("acme: a certificate was issued and the store write failed after a cancel", logattr.ID("order", o.ID), logattr.Enum("error_class", class))
 }
 
 // postStoreError is an error of finish after FinishOrder committed. It is not a failure after issuance: the certificate is
@@ -213,7 +223,7 @@ const detailIssued = "issued_unstored"
 // every order costs up to two public certificates and the CA's duplicate-certificate limit would lock the real renewal out.
 // The first failure is marked in the row; the count in memory covers a store that cannot write the mark.
 func (i *Issuer) afterIssueFailed(ctx context.Context, o Order, cause error) error {
-	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), storeGrace)
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), i.storeWait)
 	defer stop()
 	i.afterIssue[o.ID]++
 	if i.afterIssue[o.ID] < 2 && !(o.ErrorCode == CodeResultInvalid && o.ErrorDetail == detailIssued) {

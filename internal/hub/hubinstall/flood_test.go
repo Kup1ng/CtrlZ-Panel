@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -334,27 +335,21 @@ func TestACheckWaitsForAPlace(t *testing.T) {
 		done <- err
 	}()
 	// Release the places only once the request has looked and found them taken, so it is the wait that gets it a place.
-	// It also watches done and a deadline: a bundle() that fails before takeCheck (a broken fixture) must fail this test with its error
-	// at once, not leave it spinning until the package timeout (O2b-r1-1.1, O2b-r1-2.2).
-	deadline := time.After(10 * time.Second)
+	// It also watches done: a bundle() that fails before takeCheck (a broken fixture) must fail this test with its error at once, not
+	// leave it spinning (O2b-r1-1.1, O2b-r1-2.2). The look is a condition (busyLooks), so the loop yields and re-reads it and measures
+	// no time; a request that never looks ends through done, because its own wait is bounded by h.wait.
 	for h.busyLooks.Load() == 0 {
 		select {
 		case err := <-done:
 			t.Fatalf("bundle returned before it looked for a place: %v", err)
-		case <-deadline:
-			t.Fatal("the request never looked for a place")
-		case <-time.After(time.Millisecond):
+		default:
+			runtime.Gosched()
 		}
 	}
 	for _, r := range rels {
 		r()
 	}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("a request that could have waited for a place failed: %v", err)
-		}
-	case <-deadline:
-		t.Fatal("the request did not finish after the places were released")
+	if err := <-done; err != nil {
+		t.Fatalf("a request that could have waited for a place failed: %v", err)
 	}
 }

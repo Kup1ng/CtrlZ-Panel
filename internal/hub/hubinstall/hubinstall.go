@@ -356,14 +356,15 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 
 // busyError is the answer of a request that found no place to check a manifest. Busy() lets a caller that does not import this
 // package (hubxfer) tell it from "no such file" and answer Unavailable, which a node retries.
-type busyError struct{}
+type busyError string
 
-func (busyError) Error() string { return "hubinstall: too many manifests are being checked" }
-func (busyError) Busy() bool    { return true }
+func (e busyError) Error() string { return string(e) }
+func (busyError) Busy() bool      { return true }
 
 // ErrBusy is returned by OpenBundleFile, and by bundle() inside, when every place of checks stayed taken for the wait. It says nothing
 // about the manifest.
-var ErrBusy error = busyError{}
+// It is a constant of a string type and not a variable, so it carries Busy() and is still a sentinel that nothing can reassign.
+const ErrBusy = busyError("hubinstall: too many manifests are being checked")
 
 // takeCheck waits up to h.wait for a place. A check takes milliseconds, so the wait turns the burst at the end of a cache entry
 // (many requests missing together) into a short queue, and only a worker that keeps every place busy makes a request give up.
