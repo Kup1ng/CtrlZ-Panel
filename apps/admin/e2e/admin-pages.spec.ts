@@ -9,6 +9,7 @@ import {
   templateFixture,
 } from "@ctrlz/api-client/testing/adminFixtures.ts";
 import type {Locator, Page} from "@playwright/test";
+import {AUDIT_ACTIONS} from "@ctrlz/ui/admin/audit/auditView.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectNoSecretResidue} from "@ctrlz/ui/testing/secretResidue.ts";
 
@@ -2814,7 +2815,8 @@ for (const {lang, dir} of LANGS) {
         const grid = page.getByRole("grid", {name: A("audit.gridLabel")});
         await expect(grid).toContainText(A("audit.actions.admin.login"));
         await auditFilter(page).click();
-        await expect(page.getByRole("option")).toHaveCount(51);
+        // Every known action and the "all" choice: the count follows the list the page itself knows, which grows with the server's audit actions.
+        await expect(page.getByRole("option")).toHaveCount(AUDIT_ACTIONS.length + 1);
         await page.getByRole("option", {name: new RegExp(A("audit.actions.user.create"))}).click();
         await expect(grid.getByTestId("audit-action")).toContainText(A("audit.actions.user.create"));
         expect(mock.calls.some((c) => c.path === "/audit" && c.query.get("action") === "user.create")).toBe(true);

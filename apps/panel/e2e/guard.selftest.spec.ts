@@ -707,7 +707,13 @@ test.describe("the guard records a speculation rule set", () => {
   test("an inline list rule in the HTML, by origin and never by path or query", async ({page, guard}) => {
     guard.allowConsole(BROWSER_NOISE);
     await open(page, "spec-list");
-    expect(await take(() => guard.consume("external"), 1)).toEqual([`spec:${EXTERNAL}`]);
+    // Chrome on Linux acts on the list rule at once and sends the prefetch to the listed origin, which the guard records as the request it is,
+    // beside the `spec:` record (the same as in the script case below). Their number and time are Chrome's, so the test compares the rule-set
+    // record and takes what comes late, so that the end-of-test check has nothing left to fail on; the guard failing on a request is proved above.
+    const seen = await take(() => guard.consume("external"), 1);
+    seen.push(...(await settled(page, () => guard.consume("external"))));
+    expect(seen.filter((item) => item.startsWith("spec:"))).toEqual([`spec:${EXTERNAL}`]);
+    expect(seen.filter((item) => !item.startsWith("spec:") && item !== EXTERNAL)).toEqual([]);
   });
 
   test("a document rule, which has no URL and works on the page's own links", async ({page, guard}) => {

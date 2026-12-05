@@ -19,7 +19,7 @@ import {
 } from "./activity-log-support.ts";
 import {callsTo} from "./endpoint-screens-support.ts";
 import {ENDPOINT} from "./endpoints-support.ts";
-import {LANGS, PROFILE} from "./profiles-support.ts";
+import {LANGS, PROFILE, text as profileText} from "./profiles-support.ts";
 
 // The Activity Log page (spec p5-analytics 8.7, 11.7) in mock mode, in both languages: the rows, the range, the filters, the search, paging,
 // More Info with Test now, selection with Create rule, Edit log entry, Report, Clear, Export, Real-Time, and the states. The 12-project smoke is
@@ -92,13 +92,19 @@ for (const {lang, dir} of LANGS) {
       // The Filter menu names a filter by its wire id and finds it by a mode's name.
       await page.getByTestId("filter-filter").click();
       // The page has its own search of domain names; the one that names a filter is in the open menu.
-      await page.getByRole("dialog").getByRole("searchbox").fill("strict");
+      // The mode's name is the language's own (Strict, or its Persian name), not its wire id.
+      await page.getByRole("dialog").getByRole("searchbox").fill(profileText(lang, "profiles", "filters.modes.strict.name"));
       await expect(page.getByRole("option", {name: /./})).toHaveCount(1);
       await page.getByRole("option", {name: /./}).click();
       await expect.poll(() => lastLog(mock.calls)?.query.getAll("filter")).toEqual(["3"]);
       await page.keyboard.press("Escape");
       await page.getByTestId("filters-clear").click();
-      await expect.poll(() => lastLog(mock.calls)?.query.getAll("action")).toEqual([]);
+      // The empty set is the view read when the page opened and it is still fresh (30 s), so clearing asks the API for nothing: the proof that the
+      // filters are gone is the address and the buttons, which follow the same state the query is keyed on.
+      await expect(page.getByTestId("filters-clear")).toHaveCount(0);
+      const params = new URL(page.url()).searchParams;
+      expect([params.has("action"), params.has("endpoint"), params.has("filter")]).toEqual([false, false, false]);
+      await expect(page.getByTestId("filter-action")).toHaveAccessibleName(t("filters.action"));
     });
 
     test("T-294: the search is sent after a pause, never lands in the address, and an empty answer says it was filtered", async ({page, context, baseURL}) => {
