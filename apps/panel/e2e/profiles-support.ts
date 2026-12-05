@@ -18,6 +18,8 @@ import enErrors from "../../../packages/i18n/messages/en/errors.json";
 import faErrors from "../../../packages/i18n/messages/fa/errors.json";
 import enServices from "../../../packages/i18n/messages/en/services.json";
 import faServices from "../../../packages/i18n/messages/fa/services.json";
+import enShell from "../../../packages/i18n/messages/en/shell.json";
+import faShell from "../../../packages/i18n/messages/fa/shell.json";
 
 // What the specs of the profile screens (P2) share, in mock mode (spec 17.1): the signed-in tenant with a stateful mock of every
 // route of P2 and P3 (`screenHandlers`), the ids of the fixture, the paths of the screens, and the words of the messages, so a
@@ -48,8 +50,8 @@ export const profilePath = (lang: Lang, id: string, tab: (typeof PROFILE_TABS)[n
 export const folderPath = (lang: Lang, id: string, folderId: string) => `/${lang}/profiles/${id}/custom-rules/${folderId}`;
 
 const MESSAGES = {
-  fa: {profiles: faProfiles, rules: faRules, services: faServices, jobs: faJobs, common: faCommon, analytics: faAnalytics, errors: faErrors},
-  en: {profiles: enProfiles, rules: enRules, services: enServices, jobs: enJobs, common: enCommon, analytics: enAnalytics, errors: enErrors},
+  fa: {profiles: faProfiles, rules: faRules, services: faServices, jobs: faJobs, common: faCommon, analytics: faAnalytics, errors: faErrors, shell: faShell},
+  en: {profiles: enProfiles, rules: enRules, services: enServices, jobs: enJobs, common: enCommon, analytics: enAnalytics, errors: enErrors, shell: enShell},
 } as const;
 type Namespace = keyof (typeof MESSAGES)["en"];
 
