@@ -188,7 +188,8 @@ for (const {lang, dir} of LANGS) {
         const grid = page.getByRole("grid", {name: N("nodes.gridLabel")});
         await expect(grid.getByRole("row")).toHaveCount(5);
         const row = (name: string) => rowOf(grid, name);
-        await expect(row("tehran-1").locator('bdi[dir="ltr"]').first()).toHaveText(w.a.free_advertised_ip!);
+        await expect(row("tehran-1").locator('bdi[dir="ltr"]').first()).toHaveText(w.a.dns_advertised_ip!);
+        await expect(row("tehran-1").locator('bdi[dir="ltr"]').nth(1)).toHaveText(w.a.free_advertised_ip!);
         await expect(row("tehran-1")).toContainText(N("nodes.pair.with", {name: "tehran-2"}));
         await expect(row("shiraz-1")).toContainText(N("nodes.pair.none"));
         await expect(row("tabriz-1")).toContainText(N("health.pending"));
@@ -214,7 +215,7 @@ for (const {lang, dir} of LANGS) {
         const list = page.getByTestId("free-dns-addresses").getByRole("listitem");
         await expect(list).toHaveCount(2);
         await expect(list.nth(0)).toContainText(N("freeDns.addresses.primary"));
-        await expect(list.nth(0).locator('bdi[dir="ltr"]')).toHaveText(w.a.dns_advertised_ip!);
+        await expect(list.nth(0).locator('bdi[dir="ltr"]')).toHaveText(w.a.free_advertised_ip!);
         await expect(list.nth(1)).toContainText(N("freeDns.addresses.fallback"));
         await expect(list.nth(1).locator('bdi[dir="ltr"]')).toHaveText(w.b.free_advertised_ip!);
         const copy = list.nth(0).getByRole("button", {name: N("freeDns.addresses.copy", {role: N("freeDns.addresses.primary")})});

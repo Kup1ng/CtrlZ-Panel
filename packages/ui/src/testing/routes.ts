@@ -115,6 +115,9 @@ export const ADMIN_ROUTES = [
   "/nodes/[id]",
   "/pair",
   "/domain",
+  // The Locations and Xray pages of the proxy (p4b-proxy 14.1), each with its own sidebar entry.
+  "/locations",
+  "/xray",
   "/runbook",
   "/users",
   "/invites",

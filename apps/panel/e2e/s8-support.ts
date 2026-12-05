@@ -53,7 +53,11 @@ export async function openLogoMenu(page: Page, lang: Lang) {
         .catch(() => false);
       if (!shown) await page.getByRole("button", {name: shellText(lang, "sidebar.openMenu")}).click({timeout: 1_000});
       await expect(logoButton(page, lang)).toBeInViewport({timeout: 2_000});
+      // The press is inside the loop: the client's sidebar replaces the server's after hydration, and a button that was found in the panel can be gone
+      // when the press comes (a click that waited for it for the whole test timeout, 2026-12-05). The press that fails is tried again from the top.
+      await logoButton(page, lang).click({timeout: 2_000});
     }).toPass();
+    return;
   }
   await logoButton(page, lang).click();
 }

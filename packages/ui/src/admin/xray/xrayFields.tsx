@@ -1,5 +1,6 @@
 "use client";
 
+import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Checkbox, Chip, Description, FieldError, Input, Label, TextArea, TextField} from "@heroui/react";
 import {useTranslations} from "next-intl";
@@ -39,8 +40,10 @@ export function JsonField({
   plain?: boolean;
 }) {
   const t = useTranslations("nodes");
+  const format = useAppFormat();
   const at = plain || value.trim() === "" ? undefined : jsonErrorInBox(value);
-  const message = error ?? (at ? t("xray.editor.jsonError", {line: at.line, column: at.column}) : undefined);
+  // A plain {line} in a message is written as it is, so the digits of the page's language are made here (Persian digits in fa).
+  const message = error ?? (at ? t("xray.editor.jsonError", {line: format.number(at.line, {useGrouping: false}), column: format.number(at.column, {useGrouping: false})}) : undefined);
   return (
     <TextField name={name} variant="secondary" fullWidth autoComplete="off" isDisabled={isDisabled} isInvalid={message !== undefined} value={value} onChange={onChange}>
       <Label>{label}</Label>

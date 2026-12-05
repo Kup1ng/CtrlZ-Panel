@@ -2,7 +2,7 @@ import {adminUserFixture, alertFixture, gatewayFixture, inviteFixture, templateF
 import type {Locator, Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
-import {adm, allowAdminErrors, err, errText, commonText, gotoShell, LANGS, openAdmin, shellText, typeCode, type Lang, INVITE_CREATED} from "./admin-support.ts";
+import {adm, createTrigger, allowAdminErrors, err, errText, commonText, gotoShell, LANGS, openAdmin, shellText, typeCode, type Lang, INVITE_CREATED} from "./admin-support.ts";
 
 // Spec 17.5 for the admin app (wp10-r1-4): where the focus goes when a dialog opens, that Tab cannot leave it, where the
 // focus returns when it closes, that the arrow keys of a Tabs and of a Segment follow the reading direction, and that Back
@@ -46,7 +46,7 @@ for (const {lang, dir} of LANGS) {
     test("Create user: the focus goes in, Tab stays in, Escape returns it to the button", async ({page, context, baseURL}) => {
       await openAdmin(context, baseURL);
       await goto(page, "/users", A("pages.users.title"));
-      const trigger = page.getByRole("button", {name: A("users.create.open")});
+      const trigger = createTrigger(page, A("users.create.open"));
       await trigger.focus();
       await page.keyboard.press("Enter");
       const dialog = page.getByRole("dialog", {name: A("users.create.title")});
@@ -60,7 +60,7 @@ for (const {lang, dir} of LANGS) {
     test("Create invite: the focus goes in, Tab stays in, Escape returns it to the button", async ({page, context, baseURL}) => {
       await openAdmin(context, baseURL);
       await goto(page, "/invites", A("pages.invites.title"));
-      const trigger = page.getByRole("button", {name: A("invites.create.open")});
+      const trigger = createTrigger(page, A("invites.create.open"));
       await trigger.focus();
       await page.keyboard.press("Enter");
       const dialog = page.getByRole("dialog", {name: A("invites.create.title")});
@@ -157,7 +157,7 @@ for (const {lang, dir} of LANGS) {
     test("the language choice of Create user follows the arrows of the reading direction", async ({page, context, baseURL}) => {
       await openAdmin(context, baseURL);
       await goto(page, "/users", A("pages.users.title"));
-      await page.getByRole("button", {name: A("users.create.open")}).click();
+      await createTrigger(page, A("users.create.open")).click();
       const dialog = page.getByRole("dialog", {name: A("users.create.title")});
       const radios = dialog.getByRole("radio");
       await expect(radios).toHaveCount(2);
@@ -185,7 +185,7 @@ for (const {lang, dir} of LANGS) {
           handlers: {"POST /users": {status: 201, body: {tenant_id: "00000000-0000-4000-8000-0000000000aa", user_id: "00000000-0000-4000-8000-0000000000bb", one_time_password: "fixture-otp-value"}}},
         });
         await goto(page, "/users", A("pages.users.title"));
-        const trigger = page.getByRole("button", {name: A("users.create.open")});
+        const trigger = createTrigger(page, A("users.create.open"));
         await trigger.focus();
         await page.keyboard.press("Enter");
         await page.locator('input[name="phone"]').fill("09121234567");
@@ -205,7 +205,7 @@ for (const {lang, dir} of LANGS) {
           handlers: {"POST /invites": {status: 201, body: INVITE_CREATED}},
         });
         await goto(page, "/invites", A("pages.invites.title"));
-        const trigger = page.getByRole("button", {name: A("invites.create.open")});
+        const trigger = createTrigger(page, A("invites.create.open"));
         await trigger.focus();
         await page.keyboard.press("Enter");
         await page.locator('input[name="phone"]').fill("09351234567");
@@ -510,7 +510,7 @@ for (const {lang, dir} of LANGS) {
         await swallowReactAriaFocus(page);
         await openAdmin(context, baseURL, {handlers: {[spec.post]: spec.reply}});
         await goto(page, spec.path, A(spec.title));
-        const trigger = page.getByRole("button", {name: A(spec.open)});
+        const trigger = createTrigger(page, A(spec.open));
         await trigger.focus();
         await page.keyboard.press("Enter");
         await page.locator('input[name="phone"]').fill(spec.phone);
@@ -729,7 +729,7 @@ for (const {lang, dir} of LANGS) {
         handlers: {"POST /users": {status: 201, body: {tenant_id: "00000000-0000-4000-8000-0000000000aa", user_id: "00000000-0000-4000-8000-0000000000bb", one_time_password: "fixture-otp-value"}}},
       });
       await goto(page, "/users", A("pages.users.title"));
-      await page.getByRole("button", {name: A("users.create.open")}).click();
+      await createTrigger(page, A("users.create.open")).click();
       await page.locator('input[name="phone"]').fill("09121234567");
       await page.getByRole("button", {name: A("users.create.submit"), exact: true}).click();
       await expect(page.getByTestId("one-time-result")).toBeVisible();

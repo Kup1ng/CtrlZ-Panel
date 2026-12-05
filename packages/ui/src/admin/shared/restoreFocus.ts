@@ -227,10 +227,20 @@ export function fieldBefore(note: Element | null): HTMLElement | null {
 export function keepFocus(action: () => unknown, near?: Element | null, prefer?: () => HTMLElement | null | undefined): void {
   const origin = rememberFocus(focusedElement());
   const field = near ? fieldBefore(near) : null;
+  // The answer can re-render the field's form and give it a new element (a draft that moves its baseline), so the field is found again by its name
+  // when the one remembered has left the page; without it the focus went to the first field of the form, which is not the one the note was under.
+  const fieldName = field?.getAttribute("name") ?? null;
+  const fieldForm = field?.closest("form") ?? field?.closest("fieldset, [role=\"dialog\"]") ?? null;
+  const again = (): HTMLElement | null => {
+    if (usable(field)) return field;
+    const container = fieldForm?.isConnected ? fieldForm : null;
+    const found = fieldName && container ? container.querySelector<HTMLElement>(`[name="${CSS.escape(fieldName)}"]`) : null;
+    return usable(found) ? found : null;
+  };
   // `prefer` is asked first, once the action has settled, for a control whose container leaves with it (the last alert of a
   // section that then renders nothing): the remembered scopes are gone, and the first field of the page's wrapper is not where
   // a keyboard user was going.
-  const done = () => restoreFocusAfter(origin, () => prefer?.() || (usable(field) ? field : null));
+  const done = () => restoreFocusAfter(origin, () => prefer?.() || again());
   const result = action();
   if (result && typeof (result as Promise<unknown>).then === "function") void (result as Promise<unknown>).finally(done);
   else done();

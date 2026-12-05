@@ -25,7 +25,7 @@ import {LIVE_ANNOUNCER} from "@ctrlz/ui/testing/axeLogic.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectMatrixPage} from "@ctrlz/ui/testing/matrixAssert.ts";
 
-import {adm, allowAdminErrors, err, type Handlers, type Lang, nodesText, openAdmin, shellText, TOTP_URI} from "./admin-support.ts";
+import {adm, createTrigger, allowAdminErrors, err, type Handlers, type Lang, nodesText, openAdmin, shellText, TOTP_URI} from "./admin-support.ts";
 
 // The smoke case of every admin screen (spec 17.1, 19.2) on all 12 projects (three widths, two languages, two themes): the
 // page renders in the project's language, direction and theme, has no sideways scroll, carries dark text on the accent, and
@@ -506,7 +506,7 @@ const SCREENS: Screen[] = [
     path: "/users",
     ready: heading("pages.users.title"),
     after: async (page, lang) => {
-      await page.getByRole("button", {name: adm(lang, "users.create.open")}).click();
+      await createTrigger(page, adm(lang, "users.create.open")).click();
       await page.locator('input[name="phone"]').fill("09121234567");
       await page.getByRole("button", {name: adm(lang, "users.create.submit"), exact: true}).click();
       await expect(page.getByTestId("one-time-result")).toBeVisible();

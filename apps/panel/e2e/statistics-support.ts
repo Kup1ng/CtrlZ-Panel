@@ -112,12 +112,14 @@ export async function openStatistics(...[context, baseURL, options = {}]: [Param
 
 const MESSAGES = {fa: faAnalytics, en: enAnalytics} as const;
 
-/** The text of `analytics.<path>` in one language, with `{name}` arguments filled in (no ICU plural). */
+/** The text of `analytics.<path>` in one language, with `{name}` arguments and `{n, plural, one {..} other {..}}` filled in. */
 export function analyticsText(lang: Lang, path: string, values: Record<string, string | number> = {}): string {
   let node: unknown = MESSAGES[lang];
   for (const part of path.split(".")) node = (node as Record<string, unknown> | undefined)?.[part];
   if (typeof node !== "string") throw new Error(`analytics.${path} is not a message in ${lang}`);
-  return node.replace(/\{(\w+)(?:,\s*\w+)?\}/g, (_, key: string) => String(values[key] ?? ""));
+  return node
+    .replace(/\{(\w+), plural, one \{([^}]*)\} other \{([^}]*)\}\}/g, (_, key: string, one: string, other: string) => (Number(values[key]) === 1 ? one : other).replace("#", new Intl.NumberFormat(lang === "fa" ? "fa-IR" : "en-US").format(Number(values[key]))))
+    .replace(/\{(\w+)(?:,\s*\w+)?\}/g, (_, key: string) => String(values[key] ?? ""));
 }
 
 /** The calls to one of the analytics routes, in order. */

@@ -401,7 +401,8 @@ for (const {lang, dir} of LANGS) {
       await box.press("Enter");
       await expect(tags).toHaveCount(2);
       await expect(tags.nth(0)).toContainText("mended.test");
-      await expect(tags.nth(1)).toContainText("12.digits.test");
+      // A name keeps the digits it was typed with: Persian digits are valid in an IDN label, and ASCII ones would be a rule for another site (PF round 1, rulesToken.ts).
+      await expect(tags.nth(1)).toContainText("۱۲.digits.test");
       // An IP address stays in the box, with its reason, and Add sends only the names that passed.
       await box.fill("10.0.0.1");
       await box.press("Enter");
@@ -416,7 +417,7 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByRole("button", {name: addButton(lang)}).last().click();
       await expect(dialog).toBeHidden();
       const posts = mock.calls.filter((c) => c.method === "POST" && c.path.endsWith("/rules"));
-      expect((posts[0]!.body as {patterns: string[]}).patterns).toEqual(["mended.test", "12.digits.test"]);
+      expect((posts[0]!.body as {patterns: string[]}).patterns).toEqual(["mended.test", "۱۲.digits.test"]);
     });
 
     test("PF-r2-2: Add with a refused name left in the box sends nothing and says why, and sends the good names once the box is clear", async ({page, context, baseURL}) => {

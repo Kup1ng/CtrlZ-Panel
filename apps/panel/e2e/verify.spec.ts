@@ -197,12 +197,14 @@ test.describe("with a verify origin", () => {
 
     test.describe(`${lang}: switch unknown`, () => {
       test.use({allowConsole: [/status of 5\d\d/]});
-      test("T-557: when the route cannot be read, partial says nothing about free DNS or refusal and keeps the button", async ({page, context, guard}) => {
+      test("T-557: when the route cannot be read, partial keeps its one sentence and the button, and says nothing about free DNS or refusal", async ({page, context, guard}) => {
         const labels = await run(page, context, ["other"], {"GET /public/free-dns": {status: 503, body: {code: "service_unavailable"}}}, {os: PLAIN_OS});
         await expect(status(page)).toHaveAttribute("data-state", "partial");
         const note = page.getByTestId("verify-partial-plain");
         await expect(note.getByRole("button")).toBeVisible();
-        await expect(note.locator("p")).toHaveCount(0);
+        // D82: the text no longer depends on the route. It says only that the device is not told apart from a network no link has claimed, and
+        // names no free DNS address and no refusal, so a route that cannot be read changes nothing in it.
+        await expect(note.locator("p")).toHaveText(s(lang, "verify.unlinked.text"));
         outside(guard, labels);
       });
     });

@@ -138,6 +138,8 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
     return peekRuleDraftDomains();
   });
   useEffect(() => clearRuleDraftDomain(), []);
+  // What came with the link is not something the person typed: Escape on a dialog that still holds only that closes at once.
+  const [seeded] = useState<readonly string[]>(tags);
   const [pending, setPending] = useState("");
   const [geo, setGeo] = useState<GeoRow[]>(geoOfRule ? [{id: 1, ...geoOfRule}] : []);
   const [action, setAction] = useState<Action>(rule?.action ?? defaultAction ?? "block");
@@ -200,7 +202,7 @@ function RuleForm({profileId, profileName, onClose, rule, folders, defaultFolder
   // Something typed or changed: a new rule that has a name, a Geo row, a comment, another action, an expiry or a folder; an edit that would send a patch.
   const dirty = editing
     ? patch !== null && !isEmptyPatch(patch)
-    : tags.length > 0 || pending.trim() !== "" || geo.length > 0 || cleanComment !== "" || action !== (defaultAction ?? "block") || expiry.kind !== "none" || folderId !== (defaultFolderId ?? "");
+    : tags.length !== seeded.length || tags.some((tag, index) => tag !== seeded[index]) || pending.trim() !== "" || geo.length > 0 || cleanComment !== "" || action !== (defaultAction ?? "block") || expiry.kind !== "none" || folderId !== (defaultFolderId ?? "");
 
   const send = async () => {
     if (refusedInBox) return setReveal((n) => n + 1);

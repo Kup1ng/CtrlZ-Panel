@@ -259,7 +259,8 @@ for (const {lang, dir} of LANGS) {
       await ready(page);
       await page.getByRole("button", {name: S(lang, "category.setAllAria", {category: C.social})}).click();
       await page.getByRole("menuitem", {name: text(lang, "rules", "action.bypass")}).click();
-      const confirm = page.getByRole("alertdialog");
+      // A toast is an alertdialog too (role of a React Aria toast), and the answer of the confirm shows one while the question leaves: the question is the one with the dialog slot.
+      const confirm = page.getByRole("alertdialog").and(page.locator("[data-slot=alert-dialog-dialog]"));
       await expect(confirm).toContainText(S(lang, "category.setAllTitle", {category: C.social, action: text(lang, "rules", "action.bypass")}));
       // Cancel writes nothing.
       await confirm.getByRole("button", {name: COMMON[lang].cancel}).click();
