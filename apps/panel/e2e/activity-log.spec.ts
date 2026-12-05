@@ -78,6 +78,8 @@ for (const {lang, dir} of LANGS) {
       await page.getByTestId("filter-action").click();
       await page.getByRole("option", {name: t("action.block")}).click();
       await expect.poll(() => lastLog(mock.calls)?.query.getAll("action")).toEqual(["block"]);
+      // The address follows the choice at once, and the key that closes the list must not undo it: asked before and after.
+      await expect(page).toHaveURL(/action=block/);
       await page.keyboard.press("Escape");
       await expect(page).toHaveURL(/action=block/);
 
@@ -221,7 +223,8 @@ for (const {lang, dir} of LANGS) {
       await page.getByRole("menuitem", {name: t("menu.edit")}).click();
       const offers = page.getByTestId("entry-offers");
       await expect(offers.getByRole("radio")).toHaveCount(3);
-      await offers.getByRole("radio").nth(1).check();
+      // forced: the input of a HeroUI radio is the visually hidden one, the control is drawn by the label beside it (as the other specs do)
+      await offers.getByRole("radio").nth(1).check({force: true});
       await page.getByRole("button", {name: t("entry.continue")}).click();
       const dialog = page.getByRole("dialog");
       await expect(dialog).toContainText("*.shop.example.test");

@@ -126,7 +126,8 @@ for (const {lang, dir} of LANGS) {
     test("the switcher opens the same tab of another profile", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.home, "services"));
-      await page.getByRole("button", {name: lang === "fa" ? "پروفایل" : "Profile", exact: true}).click();
+      // The button is named for what it shows: "Profile: Home".
+      await page.getByRole("button", {name: text(lang, "shell", "profileSwitcher.current", {name: "Home"})}).click();
       await page.getByRole("menuitemradio", {name: "Gaming"}).click();
       await expect(page).toHaveURL(new RegExp(`/profiles/${PROFILE.gaming}/services$`));
     });

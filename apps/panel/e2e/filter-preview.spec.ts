@@ -181,7 +181,8 @@ for (const {lang} of LANGS) {
       // A preview of another tab holds the place.
       mock.screens.previews.set("held", {job: {id: "held", profile_id: PROFILE.home, filter_id: "malware", from_mode: "strict", to_mode: "relaxed", window_days: 7, status: "running", stale: false, created_at: "2026-12-04T08:00:00Z"}, version: "", reads: 0});
       await run(page, lang);
-      await expect(page.getByRole("alert")).toContainText(text(lang, "errors", "job_running"));
+      // Not page.getByRole("alert"): Next's route announcer is an alert too.
+      await expect(dialogOf(page).getByRole("alert")).toContainText(text(lang, "errors", "job_running"));
     });
   });
 }

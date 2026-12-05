@@ -121,8 +121,12 @@ for (const {lang, dir} of LANGS) {
       const ask = page.getByRole("alertdialog");
       await expect(ask).toBeVisible();
       await ask.getByRole("button", {name: message(lang, "common", "discard.keep")}).click();
+      await expect(ask).toBeHidden();
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole("textbox", {name: text("dialogs.fields.names")})).toHaveValue("Typed");
+      // The key goes to whatever holds the focus. The question that has just closed is still on its way out, and the focus has not been given back yet, so a key
+      // pressed at once is the exiting question's and the dialog never asks again.
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press("Escape");
       await page.getByRole("alertdialog").getByRole("button", {name: message(lang, "common", "discard.discard")}).click();
       await expect(dialog).toBeHidden();

@@ -447,10 +447,13 @@ for (const {lang, dir} of LANGS) {
       const question = page.getByRole("alertdialog");
       await expect(question).toContainText(text(lang, "common", "discard.title"));
       await expect(dialog).toBeVisible();
-      // Escape of the question keeps editing.
+      // Escape of the question keeps editing. The key goes to whatever holds the focus, and the question has not taken it yet.
+      await expect.poll(() => question.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press("Escape");
       await expect(question).toBeHidden();
       await expect(dialog.getByRole("textbox", {name: text(lang, "profiles", "dialogs.add.name")})).toHaveValue("Half typed");
+      // And the dialog has not taken it back yet, when the question has only just closed.
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press("Escape");
       await question.getByRole("button", {name: text(lang, "common", "discard.discard")}).click();
       await expect(dialog).toBeHidden();
@@ -559,8 +562,11 @@ for (const {lang, dir} of LANGS) {
       expect(download.suggestedFilename()).toBe("ctrlz-profile-Home.json");
       const saved = JSON.parse(readFileSync((await download.path())!, "utf8")) as {format: string; version: number; name: string};
       expect(saved).toMatchObject({format: "ctrlz-profile", version: 1, name: "Home"});
-      // The document has no id, no lock and no hash.
-      expect(JSON.stringify(saved)).not.toMatch(/lock|hash|tenant/i);
+      // The document has no id, no lock and no hash: judged by the names of its members, since a value may say "block" (an action) or hold a filter's id.
+      const names = (value: unknown): string[] =>
+        Array.isArray(value) ? value.flatMap(names) : value !== null && typeof value === "object" ? Object.entries(value).flatMap(([key, member]) => [key, ...names(member)]) : [];
+      expect(saved).not.toHaveProperty("id");
+      expect(names(saved).filter((name) => /lock|hash|tenant/i.test(name))).toEqual([]);
     });
 
     test("every control of the list and its dialogs is named for its subject", async ({page, context, baseURL}) => {

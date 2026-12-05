@@ -8,7 +8,7 @@ import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {commonText, configurePath, copyName, decodeQr, errorText, platformName, resolversPath} from "./configure-support.ts";
 import {ENDPOINT, endpointActions, endpointPath, endpointsText} from "./endpoints-support.ts";
-import {FOLDER, LANGS, openProfiles, type Lang} from "./profiles-support.ts";
+import {FOLDER, LANGS, openProfiles, text, type Lang} from "./profiles-support.ts";
 import {setupText} from "./setup-support.ts";
 
 // Help Me Configure (`deviceDialog=configure`, spec p3 8.3, 10): the four entries (T-241), every platform of T-243 in both languages with the
@@ -396,6 +396,10 @@ for (const {lang, dir} of LANGS) {
       // and profile of the flow is asked with it. The mock gives a client its own host, `<resolver>-<client>.<zone>`, as the API does (SC 3.2).
       const pickInResolvers = async (page: Page) => {
         await page.goto(resolversPath(lang));
+        // The values load under the picker and the dialog grows when they arrive. A list that is open by then is closed by the library (it closes a list
+        // when its surroundings scroll or move), so the picker is used after them.
+        await expect(dialog(page).getByRole("button", {name: s("resolvers.configureAria", {name: "Home router"})})).toBeVisible();
+        await expect(dialog(page).getByRole("status", {name: text(lang, "common", "loading")})).toHaveCount(0);
         const field = dialog(page).getByRole("combobox", {name: s("client.label")});
         await field.click();
         await page.getByRole("option", {name: "device-3", exact: true}).click();

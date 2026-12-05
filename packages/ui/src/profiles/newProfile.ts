@@ -49,11 +49,23 @@ export function createLeaveClear(clear: () => void): {enter: () => void; leave: 
   };
 }
 
-/** Drops the New mark when the list is left, which is "until the next load" of T-136, and not when StrictMode simulates a leave. */
+/** Whether `pathname` is a page of the profile that the mark names (`/fa/profiles/<id>/filters`). */
+export const isPageOfProfile = (made: string | null, pathname: string): boolean => made !== null && pathname.split("/").includes(made);
+
+/**
+ * Drops the New mark when the list is left for another place, which is "until the next load" of T-136, and not when StrictMode simulates a leave
+ * or when the list is left for the profile that the mark names.
+ */
 export function useClearNewProfileOnLeave(): void {
   const guard = useRef<ReturnType<typeof createLeaveClear> | null>(null);
   useEffect(() => {
-    guard.current ??= createLeaveClear(() => markNewProfile(null));
+    guard.current ??= createLeaveClear(() => {
+      // Add, Import and Duplicate leave the list for the profile they made. Coming back from it is the same visit, so the mark stays; leaving for any
+      // other place ends it.
+      const made = peekNewProfile();
+      if (typeof location !== "undefined" && isPageOfProfile(made, location.pathname)) return;
+      markNewProfile(null);
+    });
     const {enter, leave} = guard.current;
     enter();
     return leave;

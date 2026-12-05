@@ -44,9 +44,14 @@ export function loadYaml() {
   return createRequire(join(store, found, "node_modules", "js-yaml", "package.json"))("js-yaml");
 }
 
-/** The file the page offers for download: the YAML as written, with Unix line endings so the bytes do not depend on the machine that ran the generator. */
+/**
+ * The file the page offers for download: the YAML as written, with Unix line endings so the bytes do not depend on the machine that ran the generator.
+ * It is kept as one string per line and not as one string with its breaks written out: the bundler turns a big JSON module into a JSON.parse of a text
+ * in which every break is a doubled backslash and an n, and the URL scan of scripts/check-web-bundle.mjs reads that after a link (`example: https://...`)
+ * as a path that goes on, which no allow line may vouch for. A line of its own ends in a quote, which is no such thing.
+ */
 export function specOf(yamlText) {
-  return {file: "ctrlz-public-api.yaml", yaml: String(yamlText).replace(/\r\n/g, "\n")};
+  return {file: "ctrlz-public-api.yaml", lines: String(yamlText).replace(/\r\n/g, "\n").split("\n")};
 }
 
 const METHODS = ["get", "put", "post", "patch", "delete"];

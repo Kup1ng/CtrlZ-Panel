@@ -60,7 +60,8 @@ export function DomainTestScreen() {
     try {
       await start({endpoint, domain: name, qtype, client});
     } catch (error) {
-      form.fail(error);
+      // The API names a refused field by its JSON pointer (`/domain`), and the form's fields have no slash.
+      form.fail(error, {rename: {"/domain": "domain", "/endpoint_id": "endpoint"}});
     } finally {
       busy.current = false;
     }
