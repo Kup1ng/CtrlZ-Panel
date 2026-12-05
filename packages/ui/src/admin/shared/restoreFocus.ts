@@ -253,8 +253,9 @@ export function keepFocus(action: () => unknown, near?: Element | null, prefer?:
   const again = (): HTMLElement | null => {
     if (usable(field)) return field;
     const container = fieldForm?.isConnected ? fieldForm : null;
-    const found = fieldName && container ? container.querySelector<HTMLElement>(`[name="${CSS.escape(fieldName)}"]`) : null;
-    return usable(found) ? found : null;
+    // The first match may be a hidden input of the same name (a form that carries a value along), which cannot take the focus: the first usable one is the field.
+    const matches = fieldName && container ? container.querySelectorAll<HTMLElement>(`[name="${CSS.escape(fieldName)}"]`) : [];
+    return [...matches].find(usable) ?? null;
   };
   // `prefer` is asked first, once the action has settled, for a control whose container leaves with it (the last alert of a
   // section that then renders nothing): the remembered scopes are gone, and the first field of the page's wrapper is not where

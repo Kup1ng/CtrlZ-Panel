@@ -3,7 +3,7 @@ import type {ScreenState} from "@ctrlz/api-client/testing/screenMock.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectNoSecretResidue} from "@ctrlz/ui/testing/secretResidue.ts";
 
-import {err, fieldText} from "./account-support.ts";
+import {acc, err, fieldText} from "./account-support.ts";
 import {LANGS, openProfiles} from "./profiles-support.ts";
 import {REAUTH_PASSWORD, apiText, retryLabel, tokenRow, tokensPath} from "./s8-support.ts";
 
@@ -218,7 +218,12 @@ for (const {lang, dir} of LANGS) {
       await page.getByRole("button", {name: A("create.open")}).first().click();
       await dialog(page).getByRole("textbox", {name: A("dialog.name")}).fill("Nope");
       await dialog(page).getByRole("button", {name: A("create.submit")}).click();
-      await page.getByRole("dialog").last().getByRole("button", {name: lang === "fa" ? "انصراف" : "Cancel"}).click();
+      // The step-up dialog opens a moment after the answer. A click on the last dialog of the page, made before it is there, lands on the form's own Cancel,
+      // which is not what the case is about (red-1 of the web job: a run of the fa case that never ended).
+      const eachTime = page.getByRole("dialog", {name: acc(lang, "reauth.eachTime")});
+      await expect(eachTime).toBeVisible();
+      await eachTime.getByRole("button", {name: lang === "fa" ? "انصراف" : "Cancel"}).click();
+      await expect(eachTime).toBeHidden();
       await expect(page.getByRole("dialog").getByRole("textbox", {name: A("dialog.name")})).toHaveValue("Nope");
       expect(mock.count("POST /api-tokens")).toBe(1);
       expect(mock.screens.tokens).toHaveLength(4);

@@ -631,6 +631,21 @@ for (const {lang, dir} of LANGS) {
         await expect.poll(() => mock.calls.filter((c) => c.method === "DELETE").length).toBe(2);
       });
 
+      test("revoke: Escape does not close the confirmation while the call is in flight, so its failure is seen (WF2-r1-2)", async ({page, context, baseURL}) => {
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        await openAdmin(context, baseURL, {handlers: {"GET /invites": {body: {items: [pending]}}, "DELETE /invites/{id}": async () => (await gate, err(404, "not_found"))}});
+        await goto(page, "/invites", A("pages.invites.title"));
+        await page.getByRole("button", {name: A("invites.revoke.row", {phone: "+989350001001"})}).click();
+        const dialog = page.getByRole("alertdialog");
+        await dialog.getByRole("button", {name: A("invites.revoke.confirm")}).click();
+        await expect(dialog.getByRole("button", {name: C("cancel")})).toBeDisabled();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeVisible();
+        release();
+        await expect(dialog.getByRole("alert")).toContainText(errText(lang, "not_found"));
+      });
+
       test("revoke asks, then sends DELETE for that invite", async ({page, context, baseURL}) => {
         const mock = await openAdmin(context, baseURL, {handlers: {"GET /invites": {body: {items: [pending]}}, "DELETE /invites/{id}": {status: 204}}});
         await goto(page, "/invites", A("pages.invites.title"));

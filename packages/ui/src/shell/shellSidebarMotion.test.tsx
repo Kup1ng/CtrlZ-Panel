@@ -49,6 +49,8 @@ describe("the sidebar's first render", () => {
       </QueryClientProvider>,
     );
     expect(html).toContain("/preferences/account");
+    // The attribute is the one the Pro menu puts on the wrapper of an open group (@heroui-pro/react, utils/tree-motion.js: the wrapper is drawn only
+    // when neither reduceMotion nor the user's preference is set, and the server never sees the preference). WF2-r1-4: checked against that source.
     expect(html).not.toContain("data-tree-motion-section");
   });
 });

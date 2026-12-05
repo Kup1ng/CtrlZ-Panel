@@ -534,7 +534,7 @@ web_run() {
     echo
     echo "The tree's code ran as the user $web_user, which cannot reach the runner's processes or root."
     echo
-    if [ "$status" = 0 ]; then echo "Result: steps 1 to 9 passed."; else echo "Result: **failed** (exit $status); the step is the last '== ci-web: step' line of the log."; fi
+    if [ "$status" = 0 ]; then echo "Result: steps 1 to 9 passed."; else echo "Result: **failed** (exit $status); the failed steps are named at the end of the log, under 'ci-web: FAILED' (lines 'ci-web:   step N:'); a tree whose ci-web.sh has no such summary stopped at the last '== ci-web: step' line."; fi
     echo
     echo "Not proved by this job:"
     echo

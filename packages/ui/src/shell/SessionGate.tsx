@@ -15,6 +15,7 @@ import {useLocale, useTranslations} from "next-intl";
 import {useEffect, useRef, type ReactNode} from "react";
 
 import {SectionError} from "../feedback/SectionError.tsx";
+import {useClearNewProfileOnRouteLeave} from "../profiles/newProfile.ts";
 import {useApp} from "../providers/appContext.tsx";
 import {currentNext} from "./currentNext.ts";
 import {onLocaleChange} from "./localeSwitch.ts";
@@ -60,6 +61,7 @@ function PanelGate({children}: {children: ReactNode}) {
   const {status, me, error, retry} = useSession();
 
   useSessionBinding({locale, currentNext: () => currentNext("panel")});
+  useClearNewProfileOnRouteLeave(pathname);
 
   // One writer for the tab: the theme PATCHes go out one at a time, and the server's theme is adopted
   // only while none is pending, so two quick switches end on the last choice (wp4-r6-2).
