@@ -679,7 +679,7 @@ for (const {lang, dir} of LANGS) {
       expect(callsTo(mock.calls, "POST", `/endpoints/${ENDPOINT.laptop}/analytics/clear`).map((c) => c.body)).toEqual([{confirm: true}]);
       // The Edit form under it is as it was: nothing of it was saved.
       await expect(dialog).toBeVisible();
-      expect(callsTo(mock.calls, "PATCH", //endpoints//)).toHaveLength(0);
+      expect(callsTo(mock.calls, "PATCH", /\/endpoints\//)).toHaveLength(0);
     });
 
     test.describe("a failed Rotate", () => {

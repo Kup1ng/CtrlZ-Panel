@@ -20,7 +20,6 @@ export function BlockPagePreview({draft}: {draft: PageDraft}) {
       <figcaption className="text-muted text-xs font-medium">{t("options.blockPage.preview.label")}</figcaption>
       <div className="border-separator bg-background flex min-h-56 flex-col items-center justify-center gap-3 rounded-(--radius-box) border px-4 py-6 text-center">
         {draft.logo !== "" ? (
-          // eslint-disable-next-line @next/next/no-img-element -- a same-origin image the person uploaded, at its own size
           <img src={assetPath(draft.logo)} alt={t("options.blockPage.logo.alt")} className="max-h-16 max-w-40 object-contain" data-testid="preview-logo" />
         ) : (
           <span className="text-muted text-sm font-semibold" data-testid="preview-brand">

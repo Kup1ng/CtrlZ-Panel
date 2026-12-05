@@ -33,9 +33,7 @@ export const sameDraft = (a: PageDraft, b: PageDraft): boolean =>
   (a.mode !== "custom" || a.url.trim() === b.url.trim());
 
 // A control character other than the tab and line break a message may hold (the DB's own CHECKs).
-// eslint-disable-next-line no-control-regex
 const TITLE_CONTROL = /[\u0000-\u001f\u007f]/u;
-// eslint-disable-next-line no-control-regex
 const MESSAGE_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/u;
 
 /** The characters of a text as the API counts them: code points, so a Persian letter with a mark or an emoji is one. */

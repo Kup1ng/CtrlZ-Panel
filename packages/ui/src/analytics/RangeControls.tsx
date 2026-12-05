@@ -3,7 +3,7 @@
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {TIME_ZONE} from "@ctrlz/i18n/locale.ts";
 import {Button, Label, RangeCalendar, TimeField} from "@heroui/react";
-import {CalendarDate, GregorianCalendar, Time, fromDate, toCalendar, toCalendarDate, today, type DateValue} from "@internationalized/date";
+import {GregorianCalendar, Time, fromDate, toCalendar, toCalendarDate, today, type CalendarDate, type DateValue} from "@internationalized/date";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 

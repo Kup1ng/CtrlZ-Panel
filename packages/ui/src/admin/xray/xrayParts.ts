@@ -141,7 +141,7 @@ export function probeFormProblem(first: string, second: string): "first-invalid"
 }
 
 /** A probe address as the route takes it: the scheme in lower case, which is all the schema's pattern lets through, and no blank around it. */
-export const normalizeProbe = (u: string) => u.trim().replace(/^http:\/\//i, "http://");
+export const normalizeProbe = (u: string) => u.trim().replace(/^http:/i, "http:");
 
 const encoder = new TextEncoder();
 const bytesOf = (text: string) => encoder.encode(text).length;

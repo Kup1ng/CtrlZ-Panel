@@ -22,7 +22,6 @@ const args = process.argv.slice(2);
 const check = args.includes("--check");
 const fromIdx = args.indexOf("--from");
 const logoDir = join(root, "logos");
-const tablePath = join(root, "src/logoTable.generated.ts");
 
 // The licences of 8.8. A BSD entry is any `BSD-*` identifier.
 const ALLOWED = (type) => type === "CC0-1.0" || type === "MIT" || type === "Apache-2.0" || /^BSD-[A-Za-z0-9.-]+$/.test(type);

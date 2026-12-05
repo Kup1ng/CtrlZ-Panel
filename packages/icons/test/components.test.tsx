@@ -19,7 +19,7 @@ describe("generated icons", () => {
   const all = Object.entries(registry).flatMap(([group, set]) => Object.entries(set).map(([name, c]) => ({group, name, c})));
 
   it("registers one component per file", () => {
-    expect(all).toHaveLength(69);
+    expect(all).toHaveLength(71);
   });
 
   it("is decorative by default and named on request", () => {
@@ -73,8 +73,8 @@ describe("SubIcon", () => {
 });
 
 describe("Icon (Hugeicons allowlist)", () => {
-  it("covers every name the spec lists for P1, the eight that the P2 and P3 screens added and the five of the P4 admin sidebar", () => {
-    const names = "bell menu search plus more chevron close check help info warning error profiles endpoints analytics statistics activityLog domainTest preferences account api logout sun moon system copy edit trash download key shield phone language users invite sms settings audit filters services rules profileOptions lock unlock upload calendar globe link qr move overview nodes pair domain runbook".split(" ");
+  it("covers every name the spec lists for P1, the eight that the P2 and P3 screens added and the five of the P4 admin sidebar, and the inbox of the unblock requests", () => {
+    const names = "bell menu search plus more chevron close check help info warning error profiles endpoints analytics statistics activityLog domainTest preferences account api logout sun moon system copy edit trash download key shield phone language users invite sms settings audit filters services rules profileOptions lock unlock upload calendar globe link qr move overview nodes pair domain runbook inbox".split(" ");
     expect(Object.keys(general).sort()).toEqual([...names].sort());
     for (const n of names) expect(Array.isArray((general as Record<string, unknown>)[n]), n).toBe(true);
   });

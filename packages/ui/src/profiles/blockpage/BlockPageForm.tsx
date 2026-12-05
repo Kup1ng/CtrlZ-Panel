@@ -36,6 +36,8 @@ import {
 // it is saved. An image that is never saved is swept a day later (P4b 11). PUT replaces the whole page, so every member is sent and an empty one clears.
 
 // The names the API gives the fields (JSON pointers), as this form calls them.
+// The empty field shows the scheme the link must start with: a Latin technical token in both languages, so it is no message.
+const URL_HINT = "https://";
 const RENAME = {"/title": "title", "/message": "message", "/unblock_url": "url", "/logo_asset_id": "logo"} as const;
 
 export function BlockPageForm({profileId, page, readOnly}: {profileId: string; page: BlockPage | undefined; readOnly: boolean}) {
@@ -118,7 +120,6 @@ export function BlockPageForm({profileId, page, readOnly}: {profileId: string; p
             <span className="text-foreground text-sm font-medium">{t("options.blockPage.logo.label")}</span>
             {draft.logo !== "" ? (
               <div className="border-separator flex items-center gap-3 rounded-(--radius-field) border p-2">
-                {/* eslint-disable-next-line @next/next/no-img-element -- a same-origin image the person uploaded */}
                 <img src={assetPath(draft.logo)} alt={t("options.blockPage.logo.current")} className="max-h-12 max-w-32 object-contain" />
                 <Button size="sm" variant="tertiary" isDisabled={pending || readOnly} onPress={() => edit({logo: ""})}>
                   <Icon name="trash" className="size-4" />
@@ -228,7 +229,7 @@ export function BlockPageForm({profileId, page, readOnly}: {profileId: string; p
               onChange={(v) => form.bind("url", (x: string) => edit({url: x})).onChange(v)}
             >
               <Label>{t("options.blockPage.unblock.url")}</Label>
-              <Input dir="ltr" type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://" />
+              <Input dir="ltr" type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder={URL_HINT} />
               <Description>{t("options.blockPage.unblock.urlHint")}</Description>
               <FieldError>{field("url")}</FieldError>
             </TextField>

@@ -8,8 +8,8 @@ import {useEffect, useState, type ReactNode} from "react";
 
 import {Tech} from "../data/Tech.tsx";
 import {PartialBadge, QueryBody, StatCard} from "./StatCard.tsx";
-import {RankedList, type RankedRow} from "./RankedList.tsx";
-import {refineOf, type Chip} from "./statsModel.ts";
+import type {RankedRow} from "./RankedList.tsx";
+import {refineOf} from "./statsModel.ts";
 
 // A card of one list with tabs over it (spec p5-analytics 8.5): the Endpoints card (Trending, Top, Bottom), the four cards of the Blocked,
 // Bypassed and Redirected tabs (most and least), and the Geography card (Sources, Destinations and the two network lists). Each tab asks for

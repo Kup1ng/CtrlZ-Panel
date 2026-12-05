@@ -7,7 +7,7 @@ import {useCreateFolder, useDeleteFolder, useUploadFolderRules, type BatchResult
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
-import {useEffect, useRef, useState} from "react";
+import {useCallback, useEffect, useRef, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {DialogFrame} from "../../dialog/DialogFrame.tsx";
@@ -86,22 +86,24 @@ function UploadForm({onClose, profileId, folderId, folderName = ""}: Omit<Upload
 
   // The latest delete and ids, for the clean-up that runs when the component is gone.
   const latest = useRef({remove: deleteFolder.mutateAsync, profileId});
-  latest.current = {remove: deleteFolder.mutateAsync, profileId};
-  const removeEmpty = () => {
+  // Written after each commit and not in the render body: a render that React throws away must not leave its values in the ref.
+  useEffect(() => {
+    latest.current = {remove: deleteFolder.mutateAsync, profileId};
+  });
+  // Reads refs only, so it is one function for the life of the dialog and the clean-up below can call it with no stale copy.
+  const removeEmpty = useCallback(() => {
     const id = folderToRemove(progress.current);
     if (id === null) return;
     progress.current.made = null;
     void latest.current.remove({profileId: latest.current.profileId, folderId: id}).catch(() => undefined);
-  };
-  const cleanup = useRef(removeEmpty);
-  cleanup.current = removeEmpty;
+  }, []);
   useEffect(() => {
     gone.current = false;
     return () => {
       gone.current = true;
-      cleanup.current();
+      removeEmpty();
     };
-  }, []);
+  }, [removeEmpty]);
 
   const close = () => {
     removeEmpty();

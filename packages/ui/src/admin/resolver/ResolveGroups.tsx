@@ -16,6 +16,9 @@ import {canAddGroup, canAddUpstream, healthState, KINDS, moveItem, newGroup, new
 
 /** The option that stands for "no location": a Select has no empty key. */
 const NO_LOCATION = "direct";
+// Example addresses are Latin technical tokens in both languages, so they are no messages (as DdnsSection.EXAMPLE_HOST).
+const EXAMPLE_UDP_ADDRESS = "198.51.100.9:53";
+const EXAMPLE_DOH_ADDRESS = "dns.example.net/dns-query";
 
 export type FormFields = {fieldMessage: (name: string) => string | undefined; clearField: (name: string) => void};
 
@@ -224,7 +227,7 @@ function UpstreamRow({
           options={KINDS.map((k) => ({id: k, textValue: t(`node.resolve.kinds.${k}`), label: t(`node.resolve.kinds.${k}`)}))}
           onChange={(kind) => onChange({...u, kind: kind as UpstreamDraft["kind"]})}
         />
-        <IpField {...text("address")} label={t(udp ? "node.resolve.upstreams.addressUdp" : "node.resolve.upstreams.address")} placeholder={udp ? "198.51.100.9:53" : "dns.example.net/dns-query"} value={u.address} />
+        <IpField {...text("address")} label={t(udp ? "node.resolve.upstreams.addressUdp" : "node.resolve.upstreams.address")} placeholder={udp ? EXAMPLE_UDP_ADDRESS : EXAMPLE_DOH_ADDRESS} value={u.address} />
         {udp ? null : <IpField {...text("bootstrap_ip")} label={t("node.resolve.upstreams.bootstrap")} description={t("node.resolve.upstreams.bootstrapHint")} placeholder="203.0.113.7" value={u.bootstrap_ip} />}
         {udp ? null : <IpField {...text("tls_name")} label={t("node.resolve.upstreams.tlsName")} description={t("node.resolve.upstreams.tlsNameHint")} value={u.tls_name} />}
         <IpField {...text("timeout_ms")} label={t("node.resolve.upstreams.timeout")} placeholder="2000" value={u.timeout_ms} />
