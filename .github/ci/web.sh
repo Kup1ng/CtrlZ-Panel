@@ -300,7 +300,10 @@ as_web_env() {
   done
   PATH=/usr/bin:/bin
   [ -n "$dropped" ] || fail "as-web: no exported name was listed, so the drop could not have run (sudo with env -i still adds its own)"
-  left=$(/usr/bin/env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -v -x -E 'PWD|OLDPWD|SHLVL' | tr '\n' ' ') || true
+  # dash keeps PATH exported through unset (run 47451457434 listed it after the loop): its value is the fixed one set just
+  # above, not the runner's, and that is what is required of it.
+  [ "$PATH" = /usr/bin:/bin ] || fail "as-web: PATH is not the fixed one after the drop"
+  left=$(/usr/bin/env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | grep -v -x -E 'PWD|OLDPWD|SHLVL|PATH' | tr '\n' ' ') || true
   [ -z "$left" ] || fail "as-web: names survived the drop: $left"
   PATH="$opt/tool/bin:/usr/local/bin:/usr/bin:/bin"
   HOME="$web_home"
