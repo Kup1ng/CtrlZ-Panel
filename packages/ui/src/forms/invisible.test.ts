@@ -108,6 +108,7 @@ describe("every password field is checked before it is sent", () => {
   it("the scan sees the forms it is meant to (a rename cannot empty it)", () => {
     const withFields = files.filter((f) => /<PasswordField\b/.test(readFileSync(path.join(root, f), "utf8")));
     expect(withFields.sort()).toEqual([
+      "account/DeleteAccountDialog.tsx",
       "account/PasswordRow.tsx",
       "admin/auth/AdminLoginFlow.tsx",
       "admin/auth/SetupFlow.tsx",
@@ -264,6 +265,9 @@ describe("every free-text field is cleaned before it is sent", () => {
     "admin/shared/IntegerField.tsx": "parseInteger (integer.ts) accepts digits and grouping only and strips invisible characters, anything else is invalid and never a value, and a number is sent, never the text",
     "admin/nodes/IpField.tsx": "an address is checked by looksLikeIp (nodeParts.ts) against the shape of an IPv4 or IPv6 address, and a zone or host of the domain page by nameProblem (domainParts.ts) against the host name grammar, both ASCII only, so no invisible character passes, and the node name fields next to it use cleanName",
     "admin/domain/PemField.tsx": "the text is a PEM, not a name: pemProblem (domainParts.ts) checks it against the API pattern of a PEM (base64, dashes, spaces and line ends only) before it is sent, so no invisible character passes",
+    "admin/xray/ProxySettingsCard.tsx": "the probe addresses are judged by probeFormProblem and sent through normalizeProbe (xrayParts.ts), which drop every invisible character with stripInvisible",
+    "analytics/domaintest/EndpointPicker.tsx": "the box of a ComboBox: it only filters the list of Endpoints through `q`, whose pattern lets format characters through, and only the chosen Endpoint id is sent",
+    "profiles/blockpage/BlockPageForm.tsx": "pageProblems and writeBody (blockPageModel.ts) clean the title with cleanProse, the message with cleanMultiline and the link with stripInvisible, and the form sends only writeBody",
     "admin/sms/LimitsTab.tsx": "the money cap is checked against the digits-only pattern of the document before it is sent, which no invisible character passes",
     "admin/sms/TemplatesTab.tsx": "the body goes through cleanProse (everything invisible but the half-space is dropped, as the prose pattern allows) and the template id and parameter names are checked against the document's own patterns",
   };

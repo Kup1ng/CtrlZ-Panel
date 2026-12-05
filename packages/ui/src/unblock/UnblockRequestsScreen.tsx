@@ -16,6 +16,7 @@ import {useMemo, useState} from "react";
 
 import {ListRow, ListRowSkeleton, RowList} from "../data/ListRow.tsx";
 import {Tech} from "../data/Tech.tsx";
+import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 import {SectionEmpty} from "../feedback/SectionEmpty.tsx";
 import {SectionError} from "../feedback/SectionError.tsx";
 import {useErrorText} from "../feedback/errorText.ts";
@@ -144,9 +145,9 @@ export function UnblockRequestsScreen() {
                       <Button size="sm" variant="tertiary" isDisabled={patch.isPending} aria-label={`${t("unblock.dismiss")}: ${row.qname}`} onPress={() => dismiss(row)}>
                         {t("unblock.dismiss")}
                       </Button>
-                      <Button size="sm" variant="primary" isDisabled={allow.isPending} aria-label={`${t("unblock.allow")}: ${row.qname}`} onPress={() => allowName(row)}>
+                      <PrimaryButton size="sm" isDisabled={allow.isPending} aria-label={`${t("unblock.allow")}: ${row.qname}`} onPress={() => allowName(row)}>
                         {t("unblock.allow")}
-                      </Button>
+                      </PrimaryButton>
                     </div>
                   ) : (
                     <span className="text-muted text-xs">{t(`unblock.status.${row.status}`)}</span>

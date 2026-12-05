@@ -1,4 +1,5 @@
 import type {BlockPage, BlockPageWrite} from "@ctrlz/api-client/hooks/blockPage.ts";
+import {cleanMultiline, cleanProse, stripInvisible} from "../../forms/invisible.ts";
 
 // The block page form's rules (P4b 10.5, 13.2): what the page checks before it sends, and the body it sends. The API decides last; the same
 // limits are the ones of `block_pages` and of the wire validator (120 characters of title, 2,000 of message, an https link of at most 2,048).
@@ -43,12 +44,13 @@ const HTTPS_LINK = /^https:\/\/([A-Za-z0-9][A-Za-z0-9.-]*|\[[0-9A-Fa-f:.]+\])(:[
 
 export function pageProblems(draft: PageDraft): PageProblems {
   const out: PageProblems = {};
-  if (lengthOf(draft.title) > TITLE_MAX) out.title = "title_long";
+  // Counted as it is sent: the invisible characters the API would refuse are dropped first (the schema counts code points of what arrives).
+  if (lengthOf(cleanProse(draft.title)) > TITLE_MAX) out.title = "title_long";
   else if (TITLE_CONTROL.test(draft.title)) out.title = "title_control";
-  if (lengthOf(draft.message) > MESSAGE_MAX) out.message = "message_long";
+  if (lengthOf(cleanMultiline(draft.message)) > MESSAGE_MAX) out.message = "message_long";
   else if (MESSAGE_CONTROL.test(draft.message)) out.message = "message_control";
   if (draft.mode === "custom") {
-    const url = draft.url.trim();
+    const url = stripInvisible(draft.url).trim();
     if (url === "") out.url = "url_required";
     else if (url.length > URL_MAX) out.url = "url_long";
     else if (!HTTPS_LINK.test(url)) out.url = "url_https";
@@ -59,12 +61,12 @@ export function pageProblems(draft: PageDraft): PageProblems {
 /** The body of the PUT: it replaces the page, so an empty member is left out and so clears. */
 export function writeBody(draft: PageDraft): BlockPageWrite {
   const body: BlockPageWrite = {unblock_mode: draft.mode};
-  const title = draft.title.trim();
-  const message = draft.message.trim();
+  const title = cleanProse(draft.title);
+  const message = cleanMultiline(draft.message);
   if (title !== "") body.title = title;
   if (message !== "") body.message = message;
   if (draft.logo !== "") body.logo_asset_id = draft.logo;
-  if (draft.mode === "custom") body.unblock_url = draft.url.trim();
+  if (draft.mode === "custom") body.unblock_url = stripInvisible(draft.url).trim();
   return body;
 }
 

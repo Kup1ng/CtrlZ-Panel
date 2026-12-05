@@ -37,6 +37,7 @@ export const SCREENS: readonly Screen[] = [
   {lane: "P3b", route: "/preferences/api", page: "(shell)/preferences/api/page.tsx", file: "api/ApiTokensScreen.tsx", component: "ApiTokensScreen", screen: "api-tokens"},
   {lane: "P3b", route: "/docs", page: "(shell)/docs/page.tsx", file: "docs/DocsScreen.tsx", component: "DocsScreen", screen: "docs"},
   {lane: "P3b", route: "/docs/api", page: "(shell)/docs/api/page.tsx", file: "docs/ApiDocsScreen.tsx", component: "ApiDocsScreen", screen: "api-docs"},
+  {lane: "P3b", route: "/docs/certificate", page: "(shell)/docs/certificate/page.tsx", file: "docs/CertGuideScreen.tsx", component: "CertGuideScreen", screen: "cert-guide"},
   {lane: "P3b", route: "/status", page: "(shell)/status/page.tsx", file: "status/StatusScreen.tsx", component: "StatusScreen", screen: "status"},
 ];
 

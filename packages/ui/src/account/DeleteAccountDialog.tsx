@@ -1,7 +1,7 @@
 "use client";
 
 import {hasCode} from "@ctrlz/api-client/errors.ts";
-import {logoutLocal, type Me} from "@ctrlz/api-client/session.ts";
+import {leaveDeletedAccount, type Me} from "@ctrlz/api-client/session.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Button, Description, Label, Radio, RadioGroup} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
@@ -70,7 +70,7 @@ export function DeleteAccountDialog({me, onClose}: {me: Me; onClose: () => void}
       );
       done.current = true;
       // The server ended this session and cleared the cookie with the answer: leave the way a logout does, and tell the other tabs.
-      logoutLocal({queryClient, locale}, {broadcast: true});
+      leaveDeletedAccount({queryClient, locale});
     } catch (error) {
       if (hasCode(error, "totp_step_reused")) {
         setTotp("");

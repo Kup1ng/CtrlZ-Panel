@@ -12,6 +12,7 @@ import {Tech} from "../../data/Tech.tsx";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {AuthForm} from "../../forms/AuthForm.tsx";
+import {cleanName} from "../../forms/invisible.ts";
 import {FormError} from "../../forms/FormError.tsx";
 import {NO_MANAGER} from "../../forms/noAutofill.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
@@ -50,7 +51,8 @@ export function DomainTestScreen() {
 
   async function submit() {
     if (busy.current || form.blocked || waiting) return;
-    const name = domain.trim();
+    // The schema refuses any control or format character in a domain, and a name pasted from a chat often carries a direction mark.
+    const name = cleanName(domain);
     if (name === "") return form.setFieldError("domain", e("fields.required"));
     if (!endpoint) return form.setFieldError("endpoint", e("fields.required"));
     busy.current = true;

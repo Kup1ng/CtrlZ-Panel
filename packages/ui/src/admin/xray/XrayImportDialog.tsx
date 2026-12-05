@@ -13,6 +13,7 @@ import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
 import {useErrorText} from "../../feedback/errorText.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
+import {cleanMultiline, cleanName} from "../../forms/invisible.ts";
 import {EditorActions} from "../../forms/EditorActions.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
 import {IntegerField} from "../shared/IntegerField.tsx";
@@ -87,7 +88,7 @@ function ImportForm({taken, node, onClose, onBusy, onDirty}: {taken: readonly Xr
   const takenTags = new Set(taken.map((c) => c.tag));
   useReportDirty(text.trim() !== "", onDirty);
 
-  const trimmed = text.trim();
+  const trimmed = cleanMultiline(text);
   // The route bounds the bytes of the request body, so the size is the encoded body and not the number of characters.
   const pasteBytes = pasteBodyBytes(node, trimmed);
   const tooLarge = pasteBytes > XRAY_PASTE_MAX;
@@ -132,7 +133,7 @@ function ImportForm({taken, node, onClose, onBusy, onDirty}: {taken: readonly Xr
     if (!r.include) return [];
     const out: string[] = [];
     if (!candidateSavable(c, r.accepted)) out.push("candidate");
-    if (locationDraftError(r.location) !== undefined || (r.location.country.trim() === "" && r.location.label.trim() === "")) out.push("location");
+    if (locationDraftError(r.location) !== undefined || (r.location.country.trim() === "" && cleanName(r.location.label) === "")) out.push("location");
     if (!validTag(r.tag) || takenTags.has(r.tag) || rows.some((o, k) => k !== i && o.include && o.tag === r.tag)) out.push("tag");
     if (r.priority === undefined) out.push("priority");
     return out;
@@ -158,7 +159,7 @@ function ImportForm({taken, node, onClose, onBusy, onDirty}: {taken: readonly Xr
       tag: r.tag,
       priority: r.priority!,
       enabled: true,
-      note: c.note.slice(0, 200),
+      note: Array.from(c.note).slice(0, 200).join(""),
       fragment: candidateFragment(c),
       accept_unknown: [...r.accepted],
       accept_left_out: leftOut,

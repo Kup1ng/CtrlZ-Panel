@@ -21,6 +21,7 @@ const lookup = (tree: Tree, key: string) => key.split(".").reduce<string | Tree 
 // [visible text key, accessible name key]. "common.edit" is the default text of an InlineEditRow button.
 const PAIRS: [string, string][] = [
   ["common.edit", "account.phone.editAria"],
+  ["account.retention.edit", "account.retention.editAria"],
   ["account.password.change", "account.password.changeAria"],
   ["account.password.set", "account.password.setAria"],
   ["account.sessions.manage", "account.sessions.manageAria"],

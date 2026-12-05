@@ -11,6 +11,7 @@ import {useMemo, useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {pushDialogParams} from "../../dialog/useUrlDialog.ts";
+import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
@@ -57,10 +58,10 @@ export function NodeLocationsTab({node}: {node: NodeView}) {
             <Button variant="secondary" size="sm" onPress={() => pushDialogParams({dialog: XRAY_CONFIG_DIALOG})} isDisabled={node.status === "revoked"}>
               {t("xray.locations.addOne")}
             </Button>
-            <Button variant="primary" size="sm" onPress={() => pushDialogParams({dialog: XRAY_IMPORT_DIALOG})} isDisabled={node.status === "revoked"} data-testid="xray-import-open">
+            <PrimaryButton size="sm" onPress={() => pushDialogParams({dialog: XRAY_IMPORT_DIALOG})} isDisabled={node.status === "revoked"} data-testid="xray-import-open">
               <Icon name="plus" className="size-4" />
               {t("xray.locations.add")}
-            </Button>
+            </PrimaryButton>
           </div>
         </Card.Header>
         {stale && heard ? (
@@ -85,9 +86,9 @@ export function NodeLocationsTab({node}: {node: NodeView}) {
             title={t("xray.locations.empty.title")}
             description={t("xray.locations.empty.text")}
             action={
-              <Button variant="primary" size="sm" onPress={() => pushDialogParams({dialog: XRAY_IMPORT_DIALOG})} isDisabled={node.status === "revoked"}>
+              <PrimaryButton size="sm" onPress={() => pushDialogParams({dialog: XRAY_IMPORT_DIALOG})} isDisabled={node.status === "revoked"}>
                 {t("xray.locations.add")}
-              </Button>
+              </PrimaryButton>
             }
             size="md"
             className="py-10"

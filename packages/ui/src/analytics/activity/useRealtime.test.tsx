@@ -10,6 +10,8 @@ const present = vi.hoisted(() => ({value: true}));
 vi.mock("@ctrlz/api-client/analyticsStream.ts", () => ({runLogStream: run}));
 vi.mock("@ctrlz/api-client/activity.ts", () => ({
   isUserPresent: () => present.value,
+  // queryDefaults.ts, which the real hook reaches through the hooks module, reads it when it loads.
+  refetchWhenPresent: () => present.value,
   // Resolves when the signal aborts, as the real one does when nobody comes back.
   waitForPresence: (signal: AbortSignal) =>
     new Promise<void>((resolve) => {

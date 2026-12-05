@@ -1,4 +1,4 @@
-import type {components} from "@ctrlz/api-client/generated/panel";
+import type {components} from "@ctrlz/api-client/generated/panel.d.ts";
 import {errorBody} from "@ctrlz/api-client/testing/fixtures.ts";
 import type {MockCall, MockHandler, MockKey, MockReply} from "@ctrlz/api-client/testing/mock.ts";
 import {uid} from "@ctrlz/api-client/testing/screenFixtures.ts";

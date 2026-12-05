@@ -185,3 +185,19 @@ describe("the probe addresses", () => {
     expect(probeFormProblem("https://probe.example.org/204", "")).toBe("first-invalid");
   });
 });
+
+// The API refuses a control or format character in a city, a label or an address with a bare 400, and a name pasted from a chat carries a direction mark.
+describe("what a paste carries that nobody sees", () => {
+  it("is dropped from the city and the label of a location before they are sent and counted", () => {
+    expect(locationKeyOf({country: "de", city: "\u200fFrank\u200efurt ", label: ""})).toEqual({country_code: "DE", city: "Frankfurt"});
+    expect(locationKeyOf({country: "", city: "", label: "\u200f Lab\u200e"})).toEqual({label: "Lab"});
+    expect(locationDraftError({country: "", city: "", label: "\u200f\u200e"})).toBe("label");
+    expect(locationDraftError({country: "de", city: "x\u200f".repeat(64), label: ""})).toBeUndefined();
+  });
+
+  it("is dropped from a probe address, which is then judged as it will be sent", () => {
+    expect(normalizeProbe("\u200ehttp://probe.example.org/204\u200f")).toBe("http://probe.example.org/204");
+    expect(probeFormProblem("http://probe.example.org/204", "http://probe.example.org/2\u200e04")).toBeUndefined();
+    expect(probeFormProblem("http://probe.example.org/204", "\u200ehttp://probe.example.org/204")).toBe("second-same");
+  });
+});

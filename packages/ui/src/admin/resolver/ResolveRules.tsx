@@ -34,7 +34,7 @@ export function ResolveRules({draft, edit, form, isDisabled, active}: {draft: Dr
         </h3>
         <p className="text-muted text-xs">{active ? t("node.resolve.rules.text") : t("node.resolve.rules.unused")}</p>
         {form.fieldMessage("rules") ? (
-          <p className="text-danger text-xs" role="alert">
+          <p className="text-xs text-(--danger-text)" role="alert">
             {form.fieldMessage("rules")}
           </p>
         ) : null}

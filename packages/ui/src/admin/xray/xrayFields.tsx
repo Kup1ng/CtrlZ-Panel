@@ -6,6 +6,7 @@ import {useTranslations} from "next-intl";
 
 import {Tech} from "../../data/Tech.tsx";
 import {NO_MANAGER} from "../../forms/noAutofill.ts";
+import {cleanMultiline} from "../../forms/invisible.ts";
 import {jsonErrorAt} from "./jsonError.ts";
 import {locationDraftError, STATE_LOOK, type LocationDraft, type StateKey} from "./xrayParts.ts";
 
@@ -39,7 +40,7 @@ export function JsonField({
   plain?: boolean;
 }) {
   const t = useTranslations("nodes");
-  const at = plain || value.trim() === "" ? undefined : jsonErrorAt(value);
+  const at = plain || value.trim() === "" ? undefined : jsonErrorAt(cleanMultiline(value));
   const message = error ?? (at ? t("xray.editor.jsonError", {line: at.line, column: at.column}) : undefined);
   return (
     <TextField name={name} variant="secondary" fullWidth autoComplete="off" isDisabled={isDisabled} isInvalid={message !== undefined} value={value} onChange={onChange}>

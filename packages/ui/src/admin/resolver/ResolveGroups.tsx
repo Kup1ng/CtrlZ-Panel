@@ -54,7 +54,7 @@ export function ResolveGroups({
         </h3>
         <p className="text-muted text-xs">{active ? t("node.resolve.groups.text") : t("node.resolve.groups.unused")}</p>
         {groupError ? (
-          <p className="text-danger text-xs" role="alert" data-testid="resolve-groups-error">
+          <p className="text-xs text-(--danger-text)" role="alert" data-testid="resolve-groups-error">
             {groupError}
           </p>
         ) : null}
@@ -128,7 +128,7 @@ function GroupBox({
         </Button>
       </div>
       {emptyError ? (
-        <p className="text-danger text-xs" role="alert">
+        <p className="text-xs text-(--danger-text)" role="alert">
           {emptyError}
         </p>
       ) : null}

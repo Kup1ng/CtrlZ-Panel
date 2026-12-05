@@ -64,3 +64,12 @@ describe("the block page draft", () => {
     expect(logoFileProblem({type: "image/png", size: 262_145})).toBe("size");
   });
 });
+
+describe("what a paste carries that nobody sees", () => {
+  it("is dropped from the body, the half-space of the title and the marks of the message are kept, and the link is cleaned", () => {
+    const body = writeBody({title: "\u200fمی\u200cخواهید ", message: "\u200eسلام\u200f\nدنیا", logo: "", mode: "custom", url: " https://h.example/\u200eu "});
+    expect(body).toEqual({unblock_mode: "custom", title: "می\u200cخواهید", message: "سلام\u200f\nدنیا", unblock_url: "https://h.example/u"});
+    expect(pageProblems({...emptyDraft, mode: "custom", url: "https://h.example/\u200eu"})).toEqual({});
+    expect(pageProblems({...emptyDraft, title: "\u200f".repeat(200) + "x"}).title).toBeUndefined();
+  });
+});
