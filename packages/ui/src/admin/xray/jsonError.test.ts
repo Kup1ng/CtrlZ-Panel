@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {jsonErrorAt} from "./jsonError.ts";
+import {jsonErrorAt, jsonErrorInBox} from "./jsonError.ts";
 
 // p4b-proxy 14.1: the editor names the line and the column of a syntax error.
 
@@ -38,5 +38,23 @@ describe("jsonErrorAt", () => {
       }
       expect(jsonErrorAt(text) === undefined, JSON.stringify(text)).toBe(parses);
     }
+  });
+});
+
+describe("jsonErrorInBox", () => {
+  it("agrees with jsonErrorAt on text that has nothing to clean", () => {
+    for (const text of ['{\n  "a": 1,\n  "b": ,\n}', '{"a": 1,}', '{"a": [1, 2']) expect(jsonErrorInBox(text), text).toEqual(jsonErrorAt(text));
+    expect(jsonErrorInBox('{"a": 1}')).toBeUndefined();
+  });
+
+  it("names the line and the column in the text on screen, not in the cleaned text", () => {
+    // Two blank lines and an indent come off the start before the text is judged; the error is on line 5 of the box, not line 3.
+    expect(jsonErrorInBox('\n\n  {\n  "a": 1,\n  "b": ,\n}')).toEqual({line: 5, column: 8});
+    // A mark that the cleaning drops sits before the error in its line: the column counts it, as the box does.
+    expect(jsonErrorInBox('{"a": 1,\u200b "b": ,}')).toEqual({line: 1, column: 16});
+    // Text that is JSON once cleaned has no error, whatever the box holds around it.
+    expect(jsonErrorInBox('\n\u200b {"a"\u2066: 1}\n\n')).toBeUndefined();
+    // Text that stops too soon is placed after its last character, not after the blank lines that follow it.
+    expect(jsonErrorInBox('{"a": 1,\n\n\n')).toEqual({line: 1, column: 9});
   });
 });

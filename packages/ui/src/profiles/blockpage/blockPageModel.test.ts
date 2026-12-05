@@ -56,6 +56,14 @@ describe("the block page draft", () => {
     expect(sameDraft({...typed, title: "Blocked now"}, stored)).toBe(false);
   });
 
+  it("compares the text as it is sent, without the marks of a paste, so that a saved page is not unsaved", () => {
+    const stored = draftOf({unblock_mode: "custom", title: "می\u200Cخواهید", message: "Ask us", unblock_url: "https://h.example/x"});
+    const pasted = {...stored, title: "\u200Fمی\u200Cخواهید\u200E", message: "\u200FAsk us\u2066", url: "https://h.example/\u200Ex"};
+    expect(writeBody(pasted)).toEqual(writeBody(stored));
+    expect(sameDraft(pasted, stored)).toBe(true);
+    expect(sameDraft({...pasted, title: "\u200Fمی\u200Cخواهید!"}, stored)).toBe(false);
+  });
+
   it("refuses a file that is not an image of the three types or is too big, before any upload", () => {
     expect(logoFileProblem({type: "image/png", size: 100})).toBeNull();
     expect(logoFileProblem({type: "image/webp", size: 262_144})).toBeNull();

@@ -197,7 +197,7 @@ describe("what a paste carries that nobody sees", () => {
 
   it("is dropped from a probe address, which is then judged as it will be sent", () => {
     expect(normalizeProbe("\u200ehttp://probe.example.org/204\u200f")).toBe("http://probe.example.org/204");
-    expect(probeFormProblem("http://probe.example.org/204", "http://probe.example.org/2\u200e04")).toBeUndefined();
+    expect(probeFormProblem("http://probe.example.org/204", "http://probe.example.org/2\u200e05")).toBeUndefined();
     expect(probeFormProblem("http://probe.example.org/204", "\u200ehttp://probe.example.org/204")).toBe("second-same");
   });
 });

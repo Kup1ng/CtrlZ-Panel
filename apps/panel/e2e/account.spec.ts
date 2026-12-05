@@ -1087,7 +1087,7 @@ for (const {lang, dir} of LANGS) {
         await dialog(page).locator('input[name="password"]').fill("Correct-Horse-9");
         await typeCode(page, "totp_code", "123456");
         await expect(dialog(page).getByTestId("recovery-codes").getByRole("listitem")).toHaveCount(10);
-        expect(bodies(mock, "POST", "/auth/reauth")).toEqual([{password: "Correct-Horse-9", totp_code: "123456"}]);
+        expect(bodies(mock, "POST", "/auth/reauth")).toEqual([{password: "Correct-Horse-9", totp_code: "123456", for: {method: "POST", path: "/account/totp/recovery-codes"}}]);
         expect(mock.count("POST /account/totp/recovery-codes")).toBe(1);
         await expectNoSecretResidue(page, [...CODES, "Correct-Horse-9", "123456"], "making new recovery codes");
       });

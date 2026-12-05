@@ -1,8 +1,10 @@
 "use client";
 
 import {unblockCountQueryOptions} from "@ctrlz/api-client/hooks/blockPage.ts";
+import {meQueryOptions} from "@ctrlz/api-client/hooks/me.ts";
 import {endpointCountQueryOptions} from "@ctrlz/api-client/hooks/endpoints.ts";
 import {profileListQueryOptions, type Profile} from "@ctrlz/api-client/hooks/profiles.ts";
+import {deriveSession, type Me} from "@ctrlz/api-client/session.ts";
 import {useQueries} from "@tanstack/react-query";
 import {createContext, createElement, useContext, type ReactNode} from "react";
 
@@ -29,9 +31,14 @@ export function ShellCountsProvider({value, children}: {value: ShellCounts; chil
 export function useShellCounts(): ShellCounts | null {
   const fixed = useContext(ShellCountsContext);
   const panel = useShellApp() === "panel" && fixed === null;
+  // The sidebar sits outside the session gate, so its reads wait for the session the gate lets through: a visitor whose /me is still loading,
+  // who must change the password first, or whose tenant is suspended is sent away and "nothing else is asked" (password.spec, spec 10.7). The /me
+  // read is the gate's own (the same key, so no second request), and the admin shell registers neither it nor the counters.
+  const [me] = useQueries({queries: (panel ? [meQueryOptions()] : []) as never[]}) as unknown as ({data?: Me; error: unknown; isPending: boolean} | undefined)[];
+  const ready = me !== undefined && deriveSession({data: me.data, error: me.error, isPending: me.isPending}).status === "ready";
   // The two option objects have different data types and a list that is sometimes empty: TanStack's tuple typing cannot say that, so the
   // results are read as what they are, below.
-  const queries = (panel ? [profileListQueryOptions(), endpointCountQueryOptions(), unblockCountQueryOptions()] : []) as never[];
+  const queries = (panel && ready ? [profileListQueryOptions(), endpointCountQueryOptions(), unblockCountQueryOptions()] : []) as never[];
   const [profiles, endpoints, unblock] = useQueries({queries}) as unknown as ({data?: unknown} | undefined)[];
   if (fixed !== null) return fixed;
   if (!panel) return null;

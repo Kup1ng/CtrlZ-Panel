@@ -98,10 +98,12 @@ export function defaultHandlers(): Record<MockKey, MockHandler> {
       return {body: s.followPageLocale && page ? {...s.me, user: {...s.me.user, locale: page}} : s.me};
     },
     "GET /auth/config": () => ({body: publicConfigFixture()}),
-    // The shell asks for these two on every page: the sidebar's counters and the first-run checklist read them (T-113, T-119). A tenant
+    // The shell asks for these on every page: the sidebar's counters and the first-run checklist read them (T-113, T-119). A tenant
     // that has made nothing has none, which is what this answers; a spec of the P2 and P3 screens installs `screenHandlers` over them.
     "GET /profiles": () => ({body: {items: []}}),
     "GET /endpoints": () => ({body: {items: [], by_type: {}, by_status: {pending: 0, active: 0}}}),
+    // The sidebar's Unblock Requests counter is a third read of the shell (P4b 14.2): a tenant with no block page has no requests.
+    "GET /unblock-requests": () => ({body: {items: [], new_count: 0}}),
     // The server's split (Question 19): the unread security notices, the newest 50, are `security_items` and are not in `items` or
     // `unread_count`; a read one, or one past the newest 50, is in the list. `markable` is whatever the fixture says it is for this session.
     // Paged like the server: newest first, `limit` rows a page (the panel asks for 50), the cursor is the offset of the next row, and
