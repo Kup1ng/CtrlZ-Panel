@@ -336,6 +336,9 @@ func (c *Compiler) drop() {
 	c.retry, c.retryDue, c.waiting = map[uuid.UUID]bool{}, time.Time{}, map[uuid.UUID]time.Time{}
 	c.view, c.loaded = nil, false
 	c.seen = map[uuid.UUID]time.Time{}
+	// What the last compiles said about the tenants is as old as the lease: another holder may have changed a setting since, and the
+	// full pass after the next lease refills it. Kept, a stale entry would raise catalog_missing for a tenant that has switched off.
+	c.needCatalog = map[uuid.UUID]bool{}
 	c.first, c.last = time.Time{}, time.Time{}
 }
 

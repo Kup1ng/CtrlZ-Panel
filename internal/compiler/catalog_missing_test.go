@@ -160,3 +160,31 @@ func TestCatalogMissingSeesAnyTenant(t *testing.T) {
 		}
 	}
 }
+
+// What the compiler remembered about the tenants goes with the lease: another holder may have changed a setting meanwhile, and the
+// first pass after the lease must not raise the alert from an entry the full pass has not yet checked.
+func TestCatalogMissingMemoryIsForgottenWhenTheLeaseIsLost(t *testing.T) {
+	e, in := catalogEnv(t, true, false)
+	e.settle()
+	if !e.m.hasAlert(ReasonCatalogMissing) {
+		t.Fatal("no alert to start from")
+	}
+	count := func() (n int) {
+		for _, a := range e.m.alerts {
+			if a.Reason == ReasonCatalogMissing {
+				n++
+			}
+		}
+		return n
+	}
+	before := count()
+	// The setting is switched off with no mark for this compiler (another holder had the lease), the lease is lost and taken again, and
+	// the alert's window has passed, so a stale entry would be written at once.
+	in.Services[0].Enabled = false
+	e.c.drop()
+	e.clk.add(10 * time.Minute)
+	e.settle()
+	if count() != before {
+		t.Fatal("catalog_missing was raised from a memory older than the lease")
+	}
+}

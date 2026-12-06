@@ -515,7 +515,7 @@ func TestAPanickingLoadIsSaidOnceAndWithoutItsValue(t *testing.T) {
 			return 7, nil
 		},
 		TTL: 30 * time.Second, RetryAfter: 5 * time.Second, StaleWait: 100 * time.Millisecond, Now: ck.now,
-		Name: cachex.NameAuthConfig, Log: slog.New(slog.NewTextHandler(&out, nil)),
+		Name: cachex.NameAuthConfig, Log: slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{ReplaceAttr: dropTime})),
 	})
 	if _, err := l.Get(context.Background()); err != nil {
 		t.Fatal(err)
@@ -877,4 +877,14 @@ func TestAZeroStaleWaitServesTheStaleValueAtOnceWhileTheLoadRuns(t *testing.T) {
 	if v := mustGet(t, l); v != 2 {
 		t.Errorf("after the load Get = %d, want 2", v)
 	}
+}
+
+// dropTime removes the record's timestamp. The panic test looks for the digits 0912 and 555 in the
+// log to prove the panic value stayed out; the milliseconds of "time" are digits too, and 555 shows
+// up in them often enough to fail a run with no leak.
+func dropTime(groups []string, a slog.Attr) slog.Attr {
+	if len(groups) == 0 && a.Key == slog.TimeKey {
+		return slog.Attr{}
+	}
+	return a
 }

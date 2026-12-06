@@ -250,6 +250,16 @@ for (const {lang, dir} of LANGS) {
       await expect(grid(page, lang, C.social).getByRole("listitem")).toHaveCount(2);
     });
 
+    // The other half of D99: with a catalogue current the lists say so and the page has no warning to show.
+    test("D99: the Services page shows no delivery notice when a catalogue is current", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      mock.screens.catalogPublished = true;
+      await page.goto(profilePath(lang, PROFILE.home, "services"));
+      await ready(page);
+      await expect(grid(page, lang, C.video).getByRole("listitem")).toHaveCount(2);
+      await expect(page.getByTestId("catalog-delivery-notice")).toHaveCount(0);
+    });
+
     test("PR-06: Set all in a category asks first, changes every service of it in batches, and keeps each one's switch", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       const rows = mock.screens.services.get(PROFILE.home)!;

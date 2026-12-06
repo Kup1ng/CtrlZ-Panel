@@ -246,8 +246,8 @@
       "text": "The hub has not been able to record its failover decision for some minutes, so the pair table does not change. Check the database and the hub log."
     },
     "compiler_catalog_missing": {
-      "title": "No service catalogue is published",
-      "text": "A tenant has a service or filter switched on, but no catalogue is current, so none of them acts on DNS yet. The settings are saved and start to work when the catalogue is published. Domain rules are not affected."
+      "title": "A service catalogue was missing",
+      "text": "A tenant had a service or filter switched on while no catalogue was current, so none of them acted on DNS. The settings are saved and start to work when a catalogue is published. Domain rules are not affected. This alert is not closed by itself: if a catalogue is published now, acknowledge it."
     },
     "zone_ca_reissued": {
       "title": "The root certificate of the DNS zones was issued again",

@@ -104,6 +104,16 @@ for (const {lang, dir} of LANGS) {
       expect((await adult.boundingBox())!.height).toBeCloseTo(off, 0);
     });
 
+    // The other half of D99: with a catalogue current the lists say so and the page has no warning to show.
+    test("D99: the Filters page shows no delivery notice when a catalogue is current", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      mock.screens.catalogPublished = true;
+      await page.goto(profilePath(lang, PROFILE.home, "filters"));
+      await ready(page);
+      await expect(screen(page, "profile-filters").locator("section[data-group]")).toHaveCount(6);
+      await expect(page.getByTestId("catalog-delivery-notice")).toHaveCount(0);
+    });
+
     // The twelfth card is Malware: Government is unavailable in the fixture and its switch cannot be pressed while it is off, so it cannot be the one that crosses the threshold.
     test("PR-13: Native filters count in the many-filters warning, which appears at the threshold and goes below it", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);

@@ -1,6 +1,6 @@
 "use client";
 
-import {createContext, useContext, useEffect, useMemo, useState, type ReactNode} from "react";
+import {createContext, useContext, useLayoutEffect, useMemo, useState, type ReactNode} from "react";
 
 // A setup link, or an Apple profile link, is made by a call whose answer is shown once, from state, and nowhere else (S7-r2-2, S7-r2-9). The panel that
 // makes it says here whether the call is running (`pending`) and whether the link is on screen (`shown`); the flow around it reads that to refuse a
@@ -26,7 +26,7 @@ export const useSecretHold = (): SecretHold => useContext(Context).hold;
 /** Tells the scope what this panel holds, and that it holds nothing once it is gone. */
 export function useReportSecretHold(pending: boolean, shown: boolean) {
   const {report} = useContext(Context);
-  useEffect(() => {
+  useLayoutEffect(() => {
     report({pending, shown});
     return () => report(NO_HOLD);
   }, [report, pending, shown]);

@@ -49,7 +49,11 @@ export function ShareLinkPanel({endpointId, endpointName, initialClient = ""}: {
   const links = useShareLinks(endpointId);
   // The time the dialog opened: a link that ends while it is open is still listed until the list is read again, and Revoke then answers it.
   const [openedAt] = useState(() => Date.now());
-  useLockDialogWhile(create.isPending);
+  // Once the link is on screen the call no longer holds the dialog: the hold is then "shown". TanStack tells its observers that the call ended in a
+  // task of its own, so for a moment the link can be on screen while `create.isPending` is still true, and Escape pressed in that moment was ignored
+  // by the lock instead of asking (the red e2e of run 47675484475). `shown` is set by the answer itself, so it ends the hold with no wait.
+  const running = create.isPending && !(created && created.key === `${client}|${ttl}`);
+  useLockDialogWhile(running);
   const live = (links.data ?? []).filter((l) => isShareLive(l, openedAt));
 
   async function make() {
@@ -66,7 +70,7 @@ export function ShareLinkPanel({endpointId, endpointName, initialClient = ""}: {
   const shown = created && created.key === `${client}|${ttl}` ? created : null;
   const locked = create.isPending || shown !== null;
   // The flow around this panel does not leave while the call runs, and asks before it leaves with the link on screen (S7-r2-2, S7-r2-9).
-  useReportSecretHold(create.isPending, shown !== null);
+  useReportSecretHold(running, shown !== null);
 
   return (
     <div className="flex flex-col gap-4" data-testid="share-link-panel">

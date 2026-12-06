@@ -87,6 +87,8 @@ export type ScreenState = {
   lockPasswords: Map<string, string>;
   catalogFilters: CatalogFilter[];
   catalogServices: CatalogService[];
+  /** What `catalog_published` says on the lists of a profile's services and filters (D99): false until a test publishes a catalogue. */
+  catalogPublished: boolean;
   locations: LocationRef[];
   autoRandom: boolean;
   limits: Partial<Record<string, number>>;
@@ -124,6 +126,8 @@ export type ScreenState = {
 export type ScreenOptions = {
   /** How many rules profile 1 has. The default is the ceiling, 10,000; a case that needs a few asks for a few. */
   rules?: number;
+  /** A service catalogue is current: the lists carry `catalog_published: true` and the notice of D99 is not shown. The default is false, as before a first publish. */
+  catalogPublished?: boolean;
   /** How many services of the Video category. */
   videoServices?: number;
   /** How many clients Endpoint 1 has. */
@@ -150,6 +154,7 @@ export function createScreenState(options: ScreenOptions = {}): ScreenState {
     lockPasswords: new Map(profiles.filter((p) => p.locked).map((p) => [p.id, LOCK_PASSWORD])),
     catalogFilters: catalogFiltersFixture(),
     catalogServices: catalogServicesFixture(options.videoServices ?? 320),
+    catalogPublished: options.catalogPublished ?? false,
     locations: options.noLocations ? [] : LOCATIONS,
     autoRandom: !options.noLocations,
     limits: options.limits ?? {},
@@ -526,7 +531,7 @@ export function screenHandlers(state: ScreenState): Record<MockKey, MockHandler>
     "GET /profiles/{id}/locations": (c) => (profile(c) ? ok({locations: state.locations, auto_random: state.autoRandom && state.locations.length >= 2}) : notFound),
 
     // ---- filters ----
-    "GET /profiles/{id}/filters": (c) => (profile(c) ? ok({filters: state.filters.get(idAt(c, 2)) ?? []}) : notFound),
+    "GET /profiles/{id}/filters": (c) => (profile(c) ? ok({filters: state.filters.get(idAt(c, 2)) ?? [], catalog_published: state.catalogPublished}) : notFound),
     "PUT /profiles/{id}/filters/{filter_id}": (c) =>
       guarded(c, (p) => {
         const filterId = idAt(c, 4);
@@ -587,7 +592,7 @@ export function screenHandlers(state: ScreenState): Record<MockKey, MockHandler>
     },
 
     // ---- services ----
-    "GET /profiles/{id}/services": (c) => (profile(c) ? ok({services: state.services.get(idAt(c, 2)) ?? []}) : notFound),
+    "GET /profiles/{id}/services": (c) => (profile(c) ? ok({services: state.services.get(idAt(c, 2)) ?? [], catalog_published: state.catalogPublished}) : notFound),
     "PUT /profiles/{id}/services/{slug}": (c) =>
       guarded(c, (p) => {
         const slug = idAt(c, 4);
