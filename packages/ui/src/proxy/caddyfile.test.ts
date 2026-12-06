@@ -132,28 +132,21 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
     const claim = [...blocks()].find(([name]) => name.startsWith("{$CTRLZ_CLAIM_HOST:"))![1].join(String.fromCharCode(10));
     expect(claim.match(/request_body/g), "the claim site caps its press body").toHaveLength(1);
     expect(claim).toContain("request_body {\n\t\t\tmax_size 1KB\n\t\t}");
-    // The admin host's /api has a third: a read deadline, never a cap (O13-r2-3, below).
-    expect(lines.join(String.fromCharCode(10)).match(/request_body/g), "one cap in the web rules, one on the claim press, one read deadline on the admin api").toHaveLength(3);
+    expect(lines.join(String.fromCharCode(10)).match(/request_body/g), "one cap in the web rules and one on the claim press").toHaveLength(2);
     expect(rules()).toContain('@post_unsized {\n\t\tmethod POST\n\t\tnot header Content-Length *\n\t}\n\trespond @post_unsized "Length Required" 411');
     // On Caddy 2.11.8+ request_body answers an announced length over the cap first; this line stays as the defence for an older Caddy.
     expect(rules()).toContain('respond @body_too_large "Payload Too Large" 413');
   });
 
-  // O13-r2-3. A bundle chunk of 1 MiB cannot arrive in Caddy's 15 s read_body over a throttled link, so the admin host's /api moves that deadline
-  // for its own route; the global value stays for every other route and host.
-  it("the admin host's api route allows its chunk bodies a read window longer than the global read_body", () => {
-    const nl = String.fromCharCode(10);
-    const admin = [...blocks()].find(([name]) => name.startsWith("{$CTRLZ_ADMIN_HOST:"))![1];
-    // The lines of the /api handle: from its opening line to the first line that closes it at one tab.
-    const open = admin.indexOf("	handle /api/* {");
-    expect(open, "the admin site has a handle for /api").toBeGreaterThanOrEqual(0);
-    const close = admin.indexOf("	}", open);
-    const api = admin.slice(open, close).join(nl);
-    expect(api).toContain(["		request_body {", "			read_timeout 2m", "		}"].join(nl));
-    expect(api, "a read window is not a body cap").not.toMatch(/max_size/);
-    // The panel host keeps the global 15 s: only the admin uploads bundles.
-    const panel = [...blocks()].find(([name]) => name.startsWith("{$CTRLZ_PANEL_HOST:"))![1].join(nl);
-    expect(panel).not.toContain("read_timeout");
+  // O13-r2-3, r3-3. A bundle chunk of 1 MiB cannot arrive in a flat 15 s over a throttled link, and Caddy 2.11.9 has no read window per route (request_body knows
+  // max_size and set only; a read_timeout line there stops the whole server from starting, which is what the first run of this change did). So no site or
+  // handle block carries a read window, and the one pace of the listener is the one the admin's chunk route also uses.
+  it("no site block moves a read deadline: request_body has no read_timeout, and the listener has one pace", () => {
+    expect(text, "request_body has no read_timeout or write_timeout in Caddy 2.11.9").not.toMatch(/^\s*(read_timeout|write_timeout)\b/m);
+    const global = text.slice(0, text.indexOf("\n}\n"));
+    // 15 s without progress and 32 KB/s at the least: 47 s for 1 MiB, under the 60 s that read_body leaves.
+    expect(global).toContain("read_body_idle 15s 32768");
+    expect(global).toMatch(/read_body 60s/);
   });
 
   // Caddy has no read deadline unless one is set, and request_buffers holds a body in Caddy's heap while it is read (merge-r3-5, merge-r3-12).
@@ -161,7 +154,7 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
     // The first block of the file has no name, so blocks() does not read it: it ends at the first closing brace in column 0.
     const global = text.slice(0, text.indexOf("\n}\n"));
     // HTTP/1.1 and HTTP/2 only (D82): no HTTP/3 listener and no Alt-Svc, because only a completed TCP handshake proves the address a claim press names.
-    expect(global).toMatch(/servers \{\n(?:\t\t#.*\n)*\t\tprotocols h1 h2\n\t\tmax_header_size 1MB\n\t\ttimeouts \{\n\t\t\tread_header 10s\n\t\t\tread_body 15s\n\t\t\}\n\t\}/);
+    expect(global).toMatch(/servers \{\n(?:\t\t#.*\n)*\t\tprotocols h1 h2\n\t\tmax_header_size 1MB\n\t\ttimeouts \{\n\t\t\tread_header 10s\n\t\t\tread_body 60s\n\t\t\tread_body_idle 15s 32768\n\t\t\}\n\t\}/);
   });
 
   // merge-r3-4. A target that is not origin-form never reaches Next. It is the first respond of the rules, so nothing is judged on it first.

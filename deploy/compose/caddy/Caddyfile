@@ -23,9 +23,13 @@
 	# be held for as long as the client keeps the stream open. That matters most for the web handle,
 	# which buffers a body before it dials Next (request_buffers below): without a deadline a few
 	# hundred open POSTs would sit in the memory of the one process that fronts both dashboards and
-	# the API (merge-r3-5, merge-r3-12). 15 s for the body is what Go already allows on /api
-	# (ReadTimeout in internal/app/app.go), so no valid request is refused; a sign-in form is a few
-	# hundred bytes. The deadline also ends an HTTP/2 stream's read.
+	# the API (merge-r3-5, merge-r3-12). The body is judged by pace, as the heavy path of the api does (internal/httpx/spool.go): read_body_idle
+	# is 15 s for a read that makes no progress and a minimum of 32768 bytes a second, so a body that is small (a sign-in form is a few
+	# hundred bytes, the web rules cap it at 9999) is over at 15 s at the latest, as before, and a client that trickles earns nothing. The
+	# one thing that is larger is a chunk of a bundle upload (1 MiB, the admin host): at 32 KB/s it needs 47 s, which read_body (a hard cap
+	# on the whole body) leaves room for. Caddy has no read window per route: request_body has no read_timeout (2.11.9 knows max_size and set
+	# only), and the whole :443 listener, both hosts, takes one pace, so the pace is this one and not a longer window for one route
+	# (O13-r3-3). The admin's own pace for a chunk is the same formula (rawBodyPace in internal/httpx/rawbody.go). The deadline also ends an HTTP/2 stream's read.
 	# Caddy 2.11.6 cut the request header limit from Go's 1 MB to 16 KiB, and a request over it gets Go's own bare 431 before any route
 	# runs, so the hardening headers would be missing. The old limit keeps the 431 that Node answers behind this edge, which the headers spec
 	# measures with a 20 KB header (gate-r19-2).
@@ -38,7 +42,8 @@
 		max_header_size 1MB
 		timeouts {
 			read_header 10s
-			read_body 15s
+			read_body 60s
+			read_body_idle 15s 32768
 		}
 	}
 	# No OCSP request leaves the machine (rule 9): Caddy would otherwise ask the responder named in a public certificate.
@@ -181,7 +186,7 @@
 	#    before respond, so on that Caddy an announced body is already refused here and the respond line above stays only as the
 	#    defence for an older Caddy (same status; the 413 still carries the hardening headers through handle_errors).
 	# request_buffers (on each reverse_proxy of the web handle) reads the body to the end here, so a slow upload costs Next nothing,
-	# and costs Caddy at most the buffer until the read_body deadline of the global block ends it. It must be larger than max_size.
+	# and costs Caddy at most the buffer until the pace of the global block (read_body_idle) ends it. It must be larger than max_size.
 	@post_unsized {
 		method POST
 		not header Content-Length *
@@ -322,12 +327,6 @@
 	import quiet_log
 	import hardening "camera=(), microphone=(), geolocation=(), publickey-credentials-get=(), publickey-credentials-create=(), clipboard-write=(self)"
 	handle /api/* {
-		# A bundle chunk of 1 MiB must be able to arrive over a throttled link (O13-r2-3): the global read_body of 15 s would cut the body and
-		# the admin would answer chunk_size to every retry. This moves the deadline of this one route only; the admin's own server keeps its
-		# 15 s ReadTimeout for every route but the chunk route, which asks for its 2 minutes after the session is checked (httpx rawbody.go).
-		request_body {
-			read_timeout 2m
-		}
 		reverse_proxy admin:8081 {
 			# The Go services take the rightmost X-Forwarded-For value as the
 			# client (spec 2.3 step 5). Caddy already overwrites an incoming value

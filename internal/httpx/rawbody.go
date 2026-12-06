@@ -1,6 +1,7 @@
 package httpx
 
 import (
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -49,28 +50,54 @@ func (v *Validator) CheckRaw(r *http.Request, key string) *Error {
 	return nil
 }
 
-// rawBodyReadWindow is how long one chunk may take to arrive once its request has passed the gates. The server's ReadTimeout (15 s, counted from
-// the start of the request) would need about 70 KB/s sustained for 1 MiB, which a throttled mobile link does not give, and every retry would fail
-// the same way. The window is set only for a request that has a session, so an anonymous client cannot hold a connection longer than the
-// server's own timeout allows (O13-r1-15). The edge allows the same window on the admin host's /api (request_body read_timeout in
-// deploy/compose/caddy/Caddyfile): without it Caddy cuts the body at its own 15 s read_body before this process sees the rest (O13-r2-3).
-const rawBodyReadWindow = 2 * time.Minute
-
-// rawBodyWriteMargin is what the write deadline gets on top of the read window. Go counts WriteTimeout (30 s) from the end of the header read, so
-// a chunk that arrives in 31 s to 2 min would be stored and counted and its 200 could not be written, and the client's resend would answer
-// chunk_order (O13-r2-3).
-const rawBodyWriteMargin = 30 * time.Second
-
-// setRawReadWindow moves the read deadline of the connection under w to rawBodyReadWindow from now, and the write deadline to the same moment plus
-// rawBodyWriteMargin. It does nothing where the writer cannot move a deadline (a test recorder), and the request is then read with the server's own.
-func setRawReadWindow(w http.ResponseWriter) {
-	setBodyWindows(w, rawBodyReadWindow, rawBodyWriteMargin)
+// rawPace is the clock of one chunk: the idle bound and the margin the answer is given. It is a value, not two constants, so that a test can run the
+// real server with a window scaled down to milliseconds.
+type rawPace struct {
+	// base is the idle bound and the start of the earned time (spool.go readBase).
+	base time.Duration
+	// writeMargin is what the write deadline gets after the slowest chunk the read deadline allows.
+	writeMargin time.Duration
 }
 
-// setBodyWindows is setRawReadWindow with the lengths given, so a test can run the real server with a scaled-down window.
-func setBodyWindows(w http.ResponseWriter, read, writeMargin time.Duration) {
+// rawBodyPace is the pace of the one raw-body operation. A chunk of 1 MiB gets the earned deadline of the heavy path (spool.go): readBase plus one second
+// for every 32 KiB received, so 47 s at the most, and about 32 KB/s is the slowest link that passes. The server's own ReadTimeout (15 s from the start
+// of the request) would need 70 KB/s and every retry of a throttled phone would fail the same way (O13-r1-15, r2-3). The edge allows the same pace
+// (read_body and read_body_idle of the global block of deploy/compose/caddy/Caddyfile): Caddy has no per-route read window, so its one pace is set
+// to this one (O13-r3-3).
+var rawBodyPace = rawPace{base: readBase, writeMargin: writeBase}
+
+// limitRawBody gives the body of a raw-body request its earned read deadline and the connection a write deadline that outlasts the slowest chunk. Go counts
+// WriteTimeout (30 s) from the end of the header read, so a chunk that arrives in 31 s to 47 s would be stored and counted and its 200 could not be
+// written, and the client's resend would answer chunk_order (O13-r2-3). It runs only for a request that has passed the gates and has a session, so an
+// anonymous client keeps the server's own timeouts (O13-r1-15). A writer that cannot move a deadline (a test recorder) is left to the server's own.
+func limitRawBody(w http.ResponseWriter, r *http.Request, p rawPace) {
+	if r.Body == nil || r.Body == http.NoBody {
+		return
+	}
 	rc := http.NewResponseController(w)
-	now := connNow()
-	_ = rc.SetReadDeadline(now.Add(read))
-	_ = rc.SetWriteDeadline(now.Add(read + writeMargin))
+	start := connNow()
+	_ = rc.SetWriteDeadline(earnedDeadline(start, p.base, RawBodyLimit).Add(p.writeMargin))
+	r.Body = &earnedBody{ReadCloser: r.Body, rc: rc, start: start, base: p.base}
+}
+
+// earnedBody sets the read deadline before every read: the earlier of the idle bound (now plus base) and the earned total (start plus base plus
+// one second for each 32 KiB so far). So a connection that stops without a FIN or RST ends the read base after its last byte, which frees the one
+// chunk slot of the upload for the client's resend (O13-r3-1), and a trickle that earns nothing is cut at the total.
+type earnedBody struct {
+	io.ReadCloser
+	rc    *http.ResponseController
+	start time.Time
+	base  time.Duration
+	n     int64
+}
+
+func (b *earnedBody) Read(p []byte) (int, error) {
+	d := earnedDeadline(b.start, b.base, b.n)
+	if idle := connNow().Add(b.base); idle.Before(d) {
+		d = idle
+	}
+	_ = b.rc.SetReadDeadline(d)
+	n, err := b.ReadCloser.Read(p)
+	b.n += int64(n)
+	return n, err
 }

@@ -58,6 +58,16 @@ export const AUDIT_ACTIONS = [
   "xray_config.delete",
   "xray_config.reveal",
   "xray_config.copy",
+  "acme.settings",
+  "acme.terms_accepted",
+  "acme.account_deactivate",
+  "acme.issue",
+  "certificate.revoke",
+  "bundle.upload",
+  "bundle.activate",
+  "bundle.rollback",
+  "node.bundle_fetch",
+  "update.class",
 ] as const;
 
 const KNOWN_ACTIONS: ReadonlySet<string> = new Set(AUDIT_ACTIONS);
@@ -71,10 +81,10 @@ export function actionMessageKey(action: string): string | null {
 
 /** The param names that have words in the messages (internal/auth/audit json tags); any other name is shown as it came. */
 export const AUDIT_PARAM_KEYS: ReadonlySet<string> = new Set([
-  "accepted_unknown", "bound", "changed", "cleared", "count", "credentials", "database_cleared", "dns_changed", "enabled", "failed", "fields", "for", "fragment_changed",
+  "accepted_unknown", "auto_admin", "auto_panel", "bound", "ca", "changed", "class", "cleared", "count", "credentials", "database_cleared", "dns_changed", "eab_changed", "enabled", "failed", "fetch", "fields", "for", "fragment_changed",
   "from", "from_config_id", "from_enabled", "from_grant_width", "from_rp", "from_zone", "grace_days", "graced", "groups", "hosts_changed", "kept", "key",
   "key_number", "kind", "left", "locale", "make_global", "method", "mode", "name", "node_id", "old_dns_ip", "old_free_bind_ip", "old_free_ip", "old_proxy_ip",
-  "priority", "probe_urls", "proxy_blocked", "proxy_changed", "qps", "renamed", "revoked_sessions", "rewritten", "rules", "slot", "suspended_at_once", "tag", "to",
+  "priority", "probe_urls", "proxy_blocked", "proxy_changed", "purpose", "qps", "reason", "renamed", "revoked_sessions", "rewritten", "rows", "rules", "size_bytes", "slot", "suspended_at_once", "tag", "to",
   "to_enabled", "to_grant_width", "to_rp", "to_zone", "transition_days", "ttl_hours", "upstreams", "user_id", "users", "valkey_cleared", "version", "via",
   "was_expired",
 ]);
