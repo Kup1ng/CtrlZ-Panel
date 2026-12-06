@@ -562,7 +562,10 @@ func (s *installRun) applyNetplan(ctx context.Context, host HostFile) error {
 	prev, rerr := os.ReadFile(p.Netplan)
 	had := rerr == nil
 	marker := filepath.Join(p.HostTool.StateDir, netplanAppliedFile)
-	if had && string(prev) == np && appliedMarker(marker) == sha([]byte(np)) {
+	// prev is a state to go back to only when netplan accepted it: after a run killed between the write and the apply the file on
+	// disk is an unapplied render, and writing those bytes back would repeat the refusal (O10-r2-3).
+	prevApplied := had && appliedMarker(marker) == sha(prev)
+	if prevApplied && string(prev) == np {
 		return nil
 	}
 	// A file equal to the render is not proof that netplan applied it: a run killed between the write and the apply leaves exactly
@@ -573,13 +576,14 @@ func (s *installRun) applyNetplan(ctx context.Context, host HostFile) error {
 		return fmt.Errorf("writing the netplan override: %w", err)
 	}
 	if _, err := env.Run.Run(ctx, "netplan", "apply"); err != nil {
-		if had {
+		if prevApplied {
 			_ = mkdirWrite(p.Netplan, prev, 0o600)
+			_ = WriteAtomic(p.HostTool.StateDir, netplanAppliedFile, []byte(sha(prev)), 0o644, nil) // the marker was removed above
 		} else {
 			_ = os.Remove(p.Netplan)
 		}
-		_, _ = env.Run.Run(ctx, "netplan", "apply") // the state before this run, best effort
-		return errors.New("netplan apply failed: netplan refused the override, so it was taken away again and the network is as it was; check the interface names and the static4 lines of /etc/ctrlz/firewall.conf")
+		_, _ = env.Run.Run(ctx, "netplan", "apply") // the last accepted state, best effort
+		return errors.New("netplan apply failed: netplan refused the override, so it was taken away again and the network is as it was before it; check the interface names and the static4 lines of /etc/ctrlz/firewall.conf")
 	}
 	if err := os.MkdirAll(p.HostTool.StateDir, 0o755); err != nil {
 		return fmt.Errorf("the netplan marker: %w", err)
@@ -994,10 +998,14 @@ const AdminExistsCode = 10
 func (s *installRun) step7(ctx context.Context) error {
 	env, p := s.env, s.env.Paths
 	out := filepath.Join(p.Etc, "bootstrap-password")
-	if _, err := os.Stat(out); err == nil {
-		_ = os.Remove(out) // a file of an earlier run: the password in it was never shown, so it is replaced
-	}
-	if _, err := env.Compose.Do(ctx, "admin-bootstrap", out); err != nil {
+	// The verb writes a new file and refuses a path that exists. It gets a path of its own, and the file replaces an earlier
+	// bootstrap-password only after the verb ended with 0: the path of that file was printed by the earlier run, and the operator may
+	// not have read it yet. When the admin exists already (exit 10) no new password is made, and the old file is the only copy
+	// (O10-r2-1).
+	tmp := out + ".new"
+	_ = os.Remove(tmp) // left by a run that was killed between the verb and the rename
+	if _, err := env.Compose.Do(ctx, "admin-bootstrap", tmp); err != nil {
+		_ = os.Remove(tmp)
 		// Only "an admin exists already" is no failure: a host that is installed again has its first admin. Any other end (the
 		// container could not write the file, the database refused) means nobody can sign in, and the install says so.
 		if ExitCode(err) != AdminExistsCode {
@@ -1005,6 +1013,10 @@ func (s *installRun) step7(ctx context.Context) error {
 		}
 		env.say("the first admin exists already: `ctrlz-admin bootstrap` refuses a second one, so no password was made (`ctrlz-admin reset-password` makes a new one)")
 	} else {
+		if err := os.Rename(tmp, out); err != nil {
+			_ = os.Remove(tmp)
+			return errors.New("the first admin was created but its password file could not be put in place: run `ctrlz-admin reset-password`")
+		}
 		env.say("the first admin's one-time password is in %s (root only): read it, and delete it", out)
 	}
 	host := s.cfg.PanelHost

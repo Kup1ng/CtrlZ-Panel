@@ -674,6 +674,35 @@ func TestChronyDownBeforeTheInstallConfiguredItIsNoFailure(t *testing.T) {
 	}
 }
 
+// A node change queues `systemctl try-restart --no-block chrony.service`; while that job runs chrony is deactivating or activating and
+// is-active fails. The same run must not judge it down (O10-r2-2), and a chrony still down after the minute is a failure.
+func TestChronyRestartedByThisRunIsNotJudgedDown(t *testing.T) {
+	r := newRig(t)
+	r.write(r.env.Paths.ChronyConf, ChronyConf("local stratum 10 orphan\n", nil))
+	r.nodes(goodFile(r.now))
+	r.apply() // the first run writes the allow file and restarts chrony
+	r.now = r.now.Add(2 * time.Minute)
+	f := goodFile(r.now)
+	f.Nodes = append(f.Nodes, "185.12.64.8")
+	r.nodes(f)
+	r.run.inactive["chrony.service"] = true // the queued restart has not finished
+	r.apply()
+	if r.run.count("systemctl try-restart") != 2 {
+		t.Fatalf("the node change did not restart chrony: %v", r.run.calls)
+	}
+	if st := r.state(); len(st.Failures) != 0 || !st.LastFailureAt.IsZero() {
+		t.Fatalf("a restart in flight was recorded as %v", st.Failures)
+	}
+	r.now = r.now.Add(time.Minute)
+	f = goodFile(r.now)
+	f.Nodes = append(f.Nodes, "185.12.64.8") // the same set: no new restart is due
+	r.nodes(f)
+	r.apply()
+	if got := strings.Join(r.state().Failures, "|"); !strings.Contains(got, "chrony.service") {
+		t.Fatalf("a chrony still down after the minute: failures %q", got)
+	}
+}
+
 // With no nodes.json the sets are empty (p6-ops 9.5). The sets of an earlier file are kept for a file that is refused or stale, not
 // for one that was removed (O10-r1-4 of round 2); and once forgotten they do not come back with the next refused file.
 func TestAbsentNodeFileEmptiesTheSetsAfterAnAcceptedOne(t *testing.T) {

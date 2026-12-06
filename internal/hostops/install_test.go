@@ -181,6 +181,18 @@ func (c *fakeComposer) Do(_ context.Context, verb string, args ...string) ([]byt
 	if verb == "admin" && c.rows != nil {
 		return c.rows(), nil
 	}
+	if verb == "admin-bootstrap" && len(args) == 1 {
+		// What the verb does: a new file at the path it was given, which must not exist.
+		if _, err := os.Lstat(args[0]); err == nil {
+			return nil, errors.New("fake: the output exists")
+		}
+		if err := os.MkdirAll(filepath.Dir(args[0]), 0o755); err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(args[0], []byte("new-otp\n"), 0o600); err != nil {
+			return nil, err
+		}
+	}
 	return nil, nil
 }
 
@@ -479,6 +491,39 @@ func TestChronyConfNamesTheOwnersServers(t *testing.T) {
 	}
 }
 
+// An install run again must not take away the earlier one-time password before the operator has read it (O10-r2-1): the file stays
+// when the admin exists already, and is replaced only by a password that was made.
+func TestStep7KeepsTheEarlierPasswordFileWhenTheAdminExists(t *testing.T) {
+	for _, exists := range []bool{true, false} {
+		k := newInstallKit(t)
+		env, _, comp := k.env(t, goodFacts())
+		out := filepath.Join(env.Paths.Etc, "bootstrap-password")
+		if err := os.MkdirAll(env.Paths.Etc, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(out, []byte("old-otp\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if exists {
+			comp.errs = map[string]error{"admin-bootstrap": &ExitError{Name: "sh", Code: AdminExistsCode}}
+		}
+		if err := (&installRun{env: env}).step7(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(out)
+		want := "new-otp\n"
+		if exists {
+			want = "old-otp\n"
+		}
+		if string(b) != want {
+			t.Errorf("exists=%v: the password file holds %q, want %q", exists, b, want)
+		}
+		if _, err := os.Lstat(out + ".new"); err == nil {
+			t.Errorf("exists=%v: the temporary file is left", exists)
+		}
+	}
+}
+
 // Step 7 may call an admin that exists already no failure, and nothing else: the first install of 26.12 ended with exit 0 and no
 // admin because every error of admin-bootstrap was read as "it exists already".
 func TestStep7SeparatesAnAdminThatExistsFromAFailure(t *testing.T) {
@@ -518,7 +563,9 @@ func TestStep7SeparatesAnAdminThatExistsFromAFailure(t *testing.T) {
 // accepted and a reboot does not run netplan generate on it (O10-r1-2, O10-r1-10).
 func TestRefusedNetplanOverrideIsNotLeftOnDisk(t *testing.T) {
 	h, _ := ParseHostFile(sampleHostFile)
-	for _, hadBefore := range []bool{false, true} {
+	// "unapplied" is a file a killed run wrote and netplan never accepted: it has no marker, so it is no state to go back to (O10-r2-3).
+	for _, before0 := range []string{"none", "accepted", "unapplied"} {
+		hadBefore := before0 != "none"
 		k := newInstallKit(t)
 		env, _, _ := k.env(t, goodFacts())
 		run := &fakeRun{netplanFails: 1}
@@ -531,6 +578,14 @@ func TestRefusedNetplanOverrideIsNotLeftOnDisk(t *testing.T) {
 			if err := os.WriteFile(env.Paths.Netplan, []byte(before), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			if before0 == "accepted" {
+				if err := os.MkdirAll(env.Paths.HostTool.StateDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(env.Paths.HostTool.StateDir, netplanAppliedFile), []byte(sha([]byte(before))), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 		s := &installRun{env: env}
 		if err := s.applyNetplan(context.Background(), h); err == nil {
@@ -538,9 +593,9 @@ func TestRefusedNetplanOverrideIsNotLeftOnDisk(t *testing.T) {
 		}
 		got, err := os.ReadFile(env.Paths.Netplan)
 		switch {
-		case hadBefore && (err != nil || string(got) != before):
-			t.Errorf("the earlier file was not put back: %q, %v", got, err)
-		case !hadBefore && err == nil:
+		case before0 == "accepted" && (err != nil || string(got) != before):
+			t.Errorf("the earlier accepted file was not put back: %q, %v", got, err)
+		case before0 != "accepted" && err == nil:
 			t.Errorf("the refused override is still in place: %q", got)
 		}
 		if run.count("netplan apply") != 2 {

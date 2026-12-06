@@ -13,7 +13,7 @@
 #   gen-secrets VER    scripts/gen-secrets.sh into /srv/ctrlz/secrets with the image ctrlz/panel:VER (it runs the image to prove the keys)
 #   admin-bootstrap OUT  ctrlz-admin bootstrap in a one-off admin container, its one-time password written in a private directory of root's and copied to OUT (root 0600); exit 10: an admin exists already
 #   health             one line per service: name, state, health, exit code (doctor)
-#   admin bundles|acme|bootstrap ..   ctrlz-admin inside the running admin container (install step 6 and 7; `keys --new acme` reads acme)
+#   admin bundles|acme ..   ctrlz-admin inside the running admin container (install step 6; `keys --new acme` reads acme). The first admin is made by admin-bootstrap alone: in the running container the only writable path is the worker's inbox (O10-r2-4)
 #
 # Compose runs with the files of 9.2 (docker-compose.yml and the generated release.yml) and the environment file outside the release,
 # /etc/ctrlz/compose.env, so an upgrade replaces the release and keeps the hosts, ports and resolvers the operator wrote. Nothing is
@@ -113,11 +113,11 @@ case "$verb" in
     ;;
   admin)
     need_env
-    case "${1:-}" in bundles|acme|bootstrap) ;; *) echo "host-compose: admin takes bundles, acme or bootstrap" >&2; exit 2 ;; esac
+    case "${1:-}" in bundles|acme) ;; *) echo "host-compose: admin takes bundles or acme" >&2; exit 2 ;; esac
     exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T admin ctrlz-admin "$@"
     ;;
   *)
-    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-bootstrap OUT | health | admin bundles|acme|bootstrap ..." >&2
+    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-bootstrap OUT | health | admin bundles|acme ..." >&2
     exit 2
     ;;
 esac

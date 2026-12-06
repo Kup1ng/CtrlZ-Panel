@@ -470,7 +470,10 @@ func (a *applyRun) units() {
 			a.fail(u + " was not active")
 		}
 	}
-	if a.chronyIsOurs() && !a.active("chrony.service") {
+	// A restart this run (or one a few seconds ago) queued with --no-block is still going on: systemctl is-active exits non-zero for
+	// "deactivating" and "activating" too, so judging now would record a failure after every ordinary node change (O10-r2-2).
+	// Within the minute chrony is not judged; the timer's next run after it is.
+	if a.chronyIsOurs() && a.now.Sub(a.st.ChronyRestartedAt) >= chronyEvery && !a.active("chrony.service") {
 		a.fail("chrony.service is not active")
 	}
 }
