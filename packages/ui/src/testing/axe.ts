@@ -114,17 +114,27 @@ export async function expectAccessible(
   // the rest colour: under load a toggle button of a dialog failed contrast for a few frames and passed alone (rules.matrix, batch-edit). Finite
   // animations and transitions end first; an endless one (a spinner) and a paused one are left alone, since they would never end, and the wait
   // is bounded for one that is merely long.
-  await page.evaluate(() =>
-    Promise.race([
-      Promise.allSettled(
+  //
+  // Two more things a colour read must not meet half-way (run 47686701027: admin not-found-in-shell, w375-fa-dark, "color-contrast: .text-sm",
+  // once in 12 projects, the bar text read against a colour that was not its own). The first response of a 404 has no theme tag, so the client
+  // applies the theme after hydration (spec 5.2) and holds `data-theme-switching` for two frames: a read inside that window sees the page between
+  // two palettes. And an animation that has just been created is "pending" until the next frame, which the filter used to skip, so a fade begun
+  // by that very swap was never waited for. Both are settled before axe looks, inside the same bounded wait.
+  await page.evaluate(() => {
+    const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+    const settle = async () => {
+      for (let i = 0; i < 120 && document.documentElement.hasAttribute("data-theme-switching"); i++) await frame();
+      await frame();
+      await frame();
+      await Promise.allSettled(
         document
           .getAnimations()
-          .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity)
+          .filter((a) => (a.playState === "running" || a.playState === "pending") && a.effect?.getComputedTiming().iterations !== Infinity)
           .map((a) => a.finished),
-      ),
-      new Promise((done) => setTimeout(done, 1_500)),
-    ]),
-  );
+      );
+    };
+    return Promise.race([settle(), new Promise((done) => setTimeout(done, 1_500))]);
+  });
   let builder = new AxeBuilder({page}).withTags([...AXE_TAGS]);
   if (options.include) builder = builder.include(options.include);
   for (const e of options.exclude ?? []) builder = builder.exclude(e);
