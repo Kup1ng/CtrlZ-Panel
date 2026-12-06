@@ -75,6 +75,7 @@ func notKeyCommands() map[string]string {
 		"ctrlz catalog":              "the lab command that loads a catalog fixture: it reads no key file and judges no sealed value (the catalog key is data of the fixture)",
 		"ctrlz domain-apply":         "opens the sealed key of an uploaded panel or admin certificate with the web intake key (an X25519 key of its own, not a keyring key); it derives no keyring key and decides no keyring identity",
 		"ctrlz-admin sms":            "copies pending sealed SMS credentials over the active ones without opening them; a rekey re-seals both",
+		"ctrlz root":                 "the offline root-of-trust tool (p6-ops 4.1): generates, reads and signs with Ed25519 root key files that a person holds off the host; no keyring key is derived and no sealed value is opened, and the key files are not of the key domains",
 		"ctrlz migrate-analytics":    "applies the ClickHouse migrations with the ClickHouse migrator's own password file; no sealed value, no key file of the key domains and nothing derived",
 	}
 }
@@ -549,7 +550,9 @@ func rowGenSecrets(t *testing.T) {
 // passwords: no key of the kek_ family, so a host without kek_root still gets them. block_root_key (p4b-proxy 10.3) is 32 bytes
 // of openssl rand and belongs here for the same reason.
 var trustSecretNames = []string{"policy_key", "policy_key_pub", "node_ca_key", "node_ca_pem", "hub_tls_key", "zone_ca_key",
-	"wildcard_intake_key", "wildcard_intake_pub", "web_intake_key", "web_intake_pub", "spool_key", "block_root_key"}
+	"wildcard_intake_key", "wildcard_intake_pub", "web_intake_key", "web_intake_pub", "spool_key", "block_root_key",
+	// The P6 files of p6-ops 3.3: the ACME and catalogue keys with their public halves, and the empty egress_proxy.
+	"acme_key", "acme_key_pub", "catalog_key", "catalog_key_pub", "egress_proxy"}
 
 func changedNames(a, b map[string]string) []string {
 	var out []string

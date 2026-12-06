@@ -27,6 +27,13 @@
 # puts the old .env back; a step 3 whose outcome is unknown keeps the new .env and the script says to run it again. A failure in step 4 leaves the new .env and the recorded hosts, with some of the old
 # containers possibly still running: running the script again repairs it, it is safe to repeat.
 # The stack must be up (the one-shot reaches the database over the compose network and the Caddy volume must exist).
+#
+# `domain-apply.sh --certs-only` (p6-ops 5.6) is the daily timer's run (deploy/host/systemd/ctrlz-cert-apply.*): for hosts that are
+# already applied it picks the certificates again, and only a renewal's new pair and snippet change. The one-shot keeps the snippet
+# it replaces as <host>.caddy.prev; the script validates the Caddyfile in a one-shot of the Caddy image, restarts caddy only when a
+# file changed, waits 30 s for it, and records applied_panel_cert_id and applied_admin_cert_id. After a failure the kept snippets are
+# put back and caddy is restarted on them. It never touches the .env or a host. Both modes take the host lock (/run/ctrlz-host.lock),
+# and a restore that is open ends the timer's run without a change and refuses a typed one.
 set -eu
 umask 077
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -35,13 +42,118 @@ cd "$dir"
 
 die() { echo "domain-apply: $*" >&2; exit 1; }
 
-[ "$#" -eq 0 ] || { echo "usage: domain-apply.sh" >&2; exit 2; }
+mode=full
+lock_wait=
+# --lock-wait=SECONDS is how the timer's unit asks for its long wait: a unit of this tree sets no environment (a lint
+# refuses the keys), and an argument is plain and visible in `systemctl cat`.
+for arg in "$@"; do
+  case "$arg" in
+    --certs-only) mode=certs ;;
+    --lock-wait=[0-9]*) lock_wait=${arg#--lock-wait=}
+      case "$lock_wait" in *[!0-9]*) echo "usage: domain-apply.sh [--certs-only] [--lock-wait=SECONDS]" >&2; exit 2 ;; esac ;;
+    *) echo "usage: domain-apply.sh [--certs-only] [--lock-wait=SECONDS]" >&2; exit 2 ;;
+  esac
+done
 [ -f .env ] || die "deploy/compose/.env is missing: run scripts/select-profile.sh first"
+
+# The host lock of p6-ops 9.7 and P7 9.1, one file for every command that changes the host: an exclusive flock, with the holder's
+# command written into it. A typed run waits 10 s and ends with the holder's name; the timer's run waits for --lock-wait=7200 (CTRLZ_LOCK_WAIT, for a test), which
+# its unit sets to 2 hours because the ClickHouse backup holds the lock at 04:30. Both modes take it, before the local lock below.
+host_lock="${CTRLZ_HOST_LOCK:-/run/ctrlz-host.lock}"
+if command -v flock >/dev/null 2>&1; then
+  exec 8>>"$host_lock" || die "cannot open the host lock $host_lock"
+  if ! flock -w "${lock_wait:-${CTRLZ_LOCK_WAIT:-10}}" 8; then
+    die "the host lock is held by: $(head -c 120 "$host_lock" 2>/dev/null | tr -c '[:print:]' ' ')"
+  fi
+  printf 'domain-apply.sh %s\n' "$mode" >"$host_lock" 2>/dev/null || true
+fi
+
+# A restore that is open, or that crashed, owns the host: the database is half back and no service may be started on it (P7 9.6).
+# The timer ends without a change, and a typed run is refused with the same word the other commands use.
+restore_json="${CTRLZ_RESTORE_JSON:-/var/lib/ctrlz-ops/restore.json}"
+# The rule is the one of internal/hostlock RestoreOpen: open unless the file is a small JSON object whose finished_at is a
+# non-empty string. A null or empty finished_at (a restore writes the key from its start), a file that is not an object, and a
+# file over 1 MiB are open too, so this check never says "finished" where the Go one says "open". The shell cannot parse JSON;
+# it asks for the shape, and a document that only looks finished is the Go check's to refuse at the next typed command.
+restore_open() {
+  [ -e "$restore_json" ] || return 1
+  [ -f "$restore_json" ] || return 0
+  [ "$(wc -c <"$restore_json" | tr -d '[:space:]')" -le 1048576 ] || return 0
+  tr -d '[:space:]' <"$restore_json" | grep -Eq '^\{.*\}$' || return 0
+  tr -d '\n\r' <"$restore_json" | grep -Eq '"finished_at"[[:space:]]*:[[:space:]]*"[^"[:space:]][^"]*"' || return 0
+  return 1
+}
+if restore_open; then
+  if [ "$mode" = certs ]; then
+    echo "domain-apply: a restore is open; no certificate was applied" >&2
+    exit 0
+  fi
+  die "restore_open: a restore is open (or crashed); finish it first"
+fi
 
 # One run at a time: two would write the same files and race on the rename. The name matches the .env.* ignore rule.
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$dir/.env.domain-apply.lock"
   flock -n 9 || die "another domain-apply is running"
+fi
+
+# --certs-only (p6-ops 5.6): the daily timer's run. It applies the certificate a renewal changed, for hosts that are already
+# applied, and nothing else: no .env, no host, no recreate. The one-shot picks with the one rule of 4.3, writes each changed file by
+# rename and keeps the snippet it replaced as <host>.caddy.prev; this script then validates the Caddyfile with those files in a
+# one-shot of the Caddy image with the same mounts, restarts caddy only when a file changed, waits 30 s for it, and has the one-shot
+# set applied_panel_cert_id and applied_admin_cert_id. After a failure the .prev files are put back and caddy is started on them.
+if [ "$mode" = certs ]; then
+  # caddy not running: an upgrade, a stop or a crash is somebody else's step, and a restart here would fight it.
+  if ! docker compose ps --status running --services 2>/dev/null | grep -qx caddy; then
+    echo "domain-apply: caddy is not running; no certificate was applied" >&2
+    exit 0
+  fi
+  # One word only ("$1"): every call passes the single mode flag, and a function that passes all its words on is read by the image-pin lint as a compose wrapper whose first word is a subcommand.
+  oneshot() { docker compose --profile tools run --rm -T --no-deps domain-apply domain-apply "$1"; }
+  # restore puts the kept snippets back and gets caddy running on them. Each part says so when it fails, and none stops the next.
+  certs_back() {
+    oneshot --certs-restore >/dev/null || echo "domain-apply: the kept snippets could not be put back: look at the Caddy volume" >&2
+    docker compose restart caddy >/dev/null 2>&1 || echo "domain-apply: caddy could not be restarted on the old files" >&2
+    docker compose up -d --wait --wait-timeout 30 --no-deps caddy >/dev/null 2>&1 || true
+  }
+  rc=0
+  out=$(oneshot --certs-only) || rc=$?
+  if [ "$rc" -eq 4 ]; then
+    echo "domain-apply: the hosts are not applied yet (or a domain change is pending); run scripts/domain-apply.sh by hand" >&2
+    exit 0
+  fi
+  if [ "$rc" -ne 0 ]; then
+    # The run may have written files before it failed; the kept snippets say what to put back, and with none this is a no-op.
+    oneshot --certs-restore >/dev/null 2>&1 || true
+    die "the certificate step failed; nothing was recorded"
+  fi
+  case "$out" in
+    changed)
+      if ! docker compose run --rm -T --no-deps caddy caddy validate --config /etc/caddy/Caddyfile >/dev/null 2>&1; then
+        oneshot --certs-restore >/dev/null 2>&1 || true
+        die "caddy validate refused the new files; they were taken back and caddy was not restarted"
+      fi
+      if ! { docker compose restart caddy >/dev/null && docker compose up -d --wait --wait-timeout 30 --no-deps caddy >/dev/null; }; then
+        certs_back
+        die "caddy did not come back on the new files within 30 s; the old files are back and caddy was restarted on them"
+      fi
+      ;;
+    unchanged) ;;
+    *) oneshot --certs-restore >/dev/null 2>&1 || true; die "the certificate step printed something unexpected; nothing was recorded" ;;
+  esac
+  # Caddy serves what the snippets name (or nothing changed). Record it; a lost answer is asked once more, and a failure leaves the
+  # kept snippets so the next run restarts caddy before it records anything.
+  rc=0
+  oneshot --certs-commit >/dev/null || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    rc=0
+    oneshot --certs-commit >/dev/null || rc=$?
+  fi
+  [ "$rc" -eq 0 ] || die "caddy serves the new files but the applied certificates were not recorded; the next run records them"
+  # Only now is nothing reading the pair a renewal replaced: its private key leaves the volume. A failure is a warning.
+  oneshot --prune >/dev/null || echo "domain-apply: warning: stale certificate files were not removed; the next run removes them" >&2
+  echo "domain-apply: certificates applied"
+  exit 0
 fi
 
 new=$(mktemp "$dir/.env.new.XXXXXX")

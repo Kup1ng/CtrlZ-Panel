@@ -331,3 +331,39 @@ func TestEachHeadAndUnreadWalkTheRecordsFromAPosition(t *testing.T) {
 		t.Fatal("something unread after the end")
 	}
 }
+
+// A segment that cannot be started (a full inode table, a read-only remount, a file that is already there) must not take the log down
+// with it: the append is refused, the acknowledged records stay readable, and the next append after the cause is gone is accepted without
+// a restart (P5 11.5 item 4). The rotation used to close the active segment before it had the next one, so one failed rotation left a
+// closed file as the active segment and every later append failed for good. The blocker is a file of the next segment's own name,
+// which fails O_EXCL on every system without needing a full disk.
+func TestAFailedRotationRefusesTheAppendAndTheNextOneAfterTheCauseIsGoneIsAccepted(t *testing.T) {
+	dir := t.TempDir()
+	l, err := openLog(t, dir, Options{SegmentBytes: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := bytes.Repeat([]byte{'a'}, 60)
+	mustAppend(t, l, 1, first)
+	blocker := filepath.Join(dir, segName(2))
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Append(1, 7, bytes.Repeat([]byte{'b'}, 60)); err == nil {
+		t.Fatal("an append that needed a new segment succeeded with the segment's name taken")
+	}
+	// Nothing acknowledged is lost, and nothing half written is read.
+	got, bad := drain(t, l.NewReader(Pos{}))
+	if bad != 0 || len(got) != 1 || !bytes.Equal(got[0], first) {
+		t.Fatalf("after the refusal the log reads %d records, %d corrupt", len(got), bad)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	second := bytes.Repeat([]byte{'c'}, 60)
+	mustAppend(t, l, 1, second)
+	got, bad = drain(t, l.NewReader(Pos{}))
+	if bad != 0 || len(got) != 2 || !bytes.Equal(got[0], first) || !bytes.Equal(got[1], second) {
+		t.Fatalf("after the cause is gone the log reads %d records, %d corrupt", len(got), bad)
+	}
+}

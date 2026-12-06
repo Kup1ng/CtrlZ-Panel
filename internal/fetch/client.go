@@ -148,6 +148,7 @@ func bundleRoots() *x509.CertPool {
 	if pem, err := os.ReadFile(smshttp.BundlePath); err == nil {
 		pool.AppendCertsFromPEM(pem)
 	}
+	addLabRoots(pool) // nothing in a release build
 	return pool
 }
 

@@ -66,7 +66,7 @@
   },
   "statusPage": {
     "title": "Status",
-    "subtitle": "Whether the panel is answering",
+    "subtitle": "Whether the panel is answering, and how statistics are being stored",
     "summary": {
       "ok": "The panel is answering",
       "degraded": "The panel answers, but with errors",
@@ -88,10 +88,26 @@
         "name": "Panel and API",
         "text": "This page has just talked to the panel.",
         "ms": "{ms} ms"
+      },
+      "analytics": {
+        "name": "Statistics",
+        "text": {
+          "ok": "New activity reaches the statistics as it happens.",
+          "degraded": "Storing is behind, so the newest figures are older than they should be.",
+          "down": "Statistics are not being stored right now. Pages that show them may say they are under maintenance.",
+          "unknown": "The state of the statistics could not be read."
+        },
+        "level": {
+          "ok": "Working",
+          "degraded": "Delayed",
+          "down": "Unavailable",
+          "unknown": "Not reported"
+        },
+        "newest": "Newest data: {when}"
       }
     },
-    "scope": "This page only shows whether the panel answers. The state of the DNS service and of analytics is not reported here.",
-    "note": "While this page is open and someone is at it, the check repeats every 30 seconds. It does not keep your session alive."
+    "scope": "This page shows whether the panel answers and how statistics are being stored. The state of the DNS service is not reported here.",
+    "note": "While this page is open and someone is at it, the panel check repeats every 30 seconds and the statistics check every 60 seconds. The panel check does not keep your session alive. The statistics check is an ordinary request, so for a while after your last input it can."
   },
   "tokens": {
     "empty": "You have not made a token yet.",

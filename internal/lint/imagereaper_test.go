@@ -284,11 +284,12 @@ func TestReaperPinLintCanFail(t *testing.T) {
 // a container asks a harness for it. imagereaper_test.go reads one constant of the library and starts nothing.
 // An importer anywhere else is a diff that has to add itself here and say why (round 18, admin-r18-12).
 var containerHarnessFiles = map[string]string{
-	"internal/testpg/container.go":      "the Postgres harness",
-	"internal/testpg/testpg.go":         "the Postgres harness",
-	"internal/testpg/wiring.go":         "the Postgres harness",
-	"internal/testvalkey/testvalkey.go": "the Valkey harness",
-	"internal/lint/imagereaper_test.go": "reads testcontainers.ReaperDefaultImage; starts nothing",
+	"internal/testpg/container.go":          "the Postgres harness",
+	"internal/testpg/testpg.go":             "the Postgres harness",
+	"internal/testpg/wiring.go":             "the Postgres harness",
+	"internal/testvalkey/testvalkey.go":     "the Valkey harness",
+	"internal/lint/imagereaper_test.go":     "reads testcontainers.ReaperDefaultImage; starts nothing",
+	"internal/store/growth/replica_test.go": "starts the one standby of the T-378 replica proof, a second Postgres that takes a base backup of the harness's; it calls deploy.PinReaper first, and testpg offers no standby",
 }
 
 // containerImporters returns the files of src that import a testcontainers package.

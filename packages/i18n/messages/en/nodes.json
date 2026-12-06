@@ -84,6 +84,41 @@
       "limit": "At most {qps} queries a second on each node",
       "off": "Off"
     },
+    "ingest": {
+      "title": "Analytics intake",
+      "empty": {
+        "title": "The hub has not reported the intake yet",
+        "text": "The hub writes the state of the intake every 10 seconds. Nothing shows here while the intake is not set up or the hub has not started."
+      },
+      "level": {
+        "ok": "Healthy",
+        "delayed": "Delayed",
+        "stopped": "Stopped",
+        "silent": "Not reporting"
+      },
+      "levelText": {
+        "ok": "Statistics reach ClickHouse as they come.",
+        "delayed": "Storing is behind: the newest stored row is more than 10 minutes old.",
+        "stopped": "Storing has stopped, because ClickHouse refuses the rows or its disk is full. New rows wait in the hub's queue.",
+        "silent": "The hub has not written its state for a while, so what is shown here may be out of date."
+      },
+      "backlog": "Hub queue",
+      "backlogHint": "Received, not yet in ClickHouse",
+      "newest": "Newest stored row",
+      "newestHint": "The time of the row itself",
+      "noRow": "None yet",
+      "disk": "ClickHouse disk",
+      "diskHint": "Below 20% the limits drop to a tenth; below 12% raw rows stop",
+      "diskFree": "{pct} free",
+      "reported": "Last report of the hub",
+      "reportedHint": "The hub writes every 10 seconds",
+      "size": {
+        "b": "{value} B",
+        "kb": "{value} KB",
+        "mb": "{value} MB",
+        "gb": "{value} GB"
+      }
+    },
     "nodes": {
       "title": "Nodes",
       "gridLabel": "Health of the nodes",
@@ -97,10 +132,13 @@
         "contact": "Last contact",
         "version": "Versions",
         "lag": "Configuration",
-        "hub": "The hub's view"
+        "hub": "The hub's view",
+        "spool": "Log queue"
       },
       "slot": "Slot {slot}",
       "contactNever": "Never",
+      "spoolDropped": "{count, plural, one {# row dropped} other {# rows dropped}}",
+      "spoolNoDrops": "Nothing dropped",
       "versionNode": "Node <tech>{version}</tech>",
       "versionUnbound": "Unbound <tech>{version}</tech>",
       "versionCatalog": "Catalogue <tech>{version}</tech>",
@@ -480,7 +518,8 @@
       "overview": "Overview",
       "locations": "Locations",
       "resolve": "Resolver",
-      "addresses": "Addresses"
+      "addresses": "Addresses",
+      "versions": "Versions"
     },
     "proxy": {
       "title": "Proxy",

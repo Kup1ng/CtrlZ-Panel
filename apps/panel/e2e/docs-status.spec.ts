@@ -7,6 +7,7 @@ import data from "../../../packages/ui/src/docs/publicApi.generated.json";
 import type {PublicApi} from "../../../packages/ui/src/docs/apiDocsModel.ts";
 import {LANGS, openProfiles} from "./profiles-support.ts";
 import {apiDocsPath, apiText, shellText, statusPath} from "./s8-support.ts";
+import {analyticsHandlers, statusFixture} from "./statistics-support.ts";
 
 // The API documentation (spec p3 6.5, 10; Plan T-320) and the Status page (spec p3 10; Plan T-125). The documentation is drawn from the generated
 // reference with our own components, offline; the status page says whether the panel answers, in an icon and a word, and says "not reported" for
@@ -128,8 +129,56 @@ for (const {lang, dir} of LANGS) {
       const panel = page.locator('[data-status-row="panel"]');
       await expect(panel.getByTestId("status-chip")).toContainText(A("statusPage.level.ok"));
       await expect(panel.getByTestId("status-chip").locator("svg")).toHaveCount(1);
-      // No row that could only say "not reported": the pair and the analytics come back when there is something to show.
-      await expect(page.locator("[data-status-row]")).toHaveCount(1);
+      // No row that could only say "not reported": the DNS pair comes back when P4 has something to show. The analytics row is P5 8.9.
+      await expect(page.locator("[data-status-row]")).toHaveCount(2);
+      const analytics = page.locator('[data-status-row="analytics"]');
+      await expect(analytics.getByTestId("status-chip")).toContainText(A("statusPage.rows.analytics.level.ok"));
+      await expect(analytics.getByTestId("status-chip").locator("svg")).toHaveCount(1);
+    });
+
+    test("P5 8.9: a delayed ingest is Delayed with the time of the newest row, and a stopped one is Unavailable", async ({page, context, baseURL}) => {
+      let state: "delayed" | "unavailable" = "delayed";
+      const newest = Math.floor(Date.now() / 1000) - 1500;
+      await openProfiles(context, baseURL, {handlers: {...analyticsHandlers(), "GET /analytics/status": () => ({body: statusFixture({state, newest_ts: newest})})}});
+      await page.goto(statusPath(lang));
+      const analytics = page.locator('[data-status-row="analytics"]');
+      await expect(analytics.getByTestId("status-chip")).toContainText(A("statusPage.rows.analytics.level.degraded"));
+      await expect(analytics).toContainText(A("statusPage.rows.analytics.text.degraded"));
+      await expect(analytics).toContainText(A("statusPage.rows.analytics.newest", {when: ""}).trim());
+      // The panel row is untouched by what the ingest says: the two are measured apart.
+      await expect(page.locator('[data-status-row="panel"]').getByTestId("status-chip")).toContainText(A("statusPage.level.ok"));
+      state = "unavailable";
+      await page.getByRole("button", {name: A("statusPage.checkNow")}).click();
+      await expect(analytics.getByTestId("status-chip")).toContainText(A("statusPage.rows.analytics.level.down"));
+    });
+
+    test("P5 8.9: a read of the ingest state that fails is Not reported, never Working", async ({page, context, baseURL}) => {
+      await openProfiles(context, baseURL, {handlers: {"GET /analytics/status": {status: 500, body: {code: "internal", message: "x", request_id: "r-2"}}}});
+      await page.goto(statusPath(lang));
+      const analytics = page.locator('[data-status-row="analytics"]');
+      await expect(analytics.getByTestId("status-chip")).toContainText(A("statusPage.rows.analytics.level.unknown"));
+      await expect(analytics.getByTestId("status-chip")).not.toContainText(A("statusPage.rows.analytics.level.ok"));
+    });
+
+    // D1-r1-2: TanStack keeps the last good data when a later read fails, so a row driven by the data alone would stay green.
+    test("P5 8.9: a read that succeeded and then fails turns the row to Not reported and hides the old time", async ({page, context, baseURL}) => {
+      let failing = false;
+      const newest = Math.floor(Date.now() / 1000) - 60;
+      await openProfiles(context, baseURL, {
+        handlers: {
+          ...analyticsHandlers(),
+          "GET /analytics/status": () => (failing ? {status: 500, body: {code: "internal", message: "x", request_id: "r-3"}} : {body: statusFixture({state: "ok", newest_ts: newest})}),
+        },
+      });
+      await page.goto(statusPath(lang));
+      const analytics = page.locator('[data-status-row="analytics"]');
+      await expect(analytics.getByTestId("status-chip")).toContainText(A("statusPage.rows.analytics.level.ok"));
+      await expect(analytics).toContainText(A("statusPage.rows.analytics.newest", {when: ""}).trim());
+      failing = true;
+      await page.getByRole("button", {name: A("statusPage.checkNow")}).click();
+      await expect(analytics.getByTestId("status-chip")).toContainText(A("statusPage.rows.analytics.level.unknown"));
+      await expect(analytics.getByTestId("status-chip")).not.toContainText(A("statusPage.rows.analytics.level.ok"));
+      await expect(analytics).not.toContainText(A("statusPage.rows.analytics.newest", {when: ""}).trim());
     });
 
     test("T-125: the probe is the public config route, so the page does not keep the session alive by asking", async ({page, context, baseURL}) => {

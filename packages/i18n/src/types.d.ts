@@ -9,6 +9,7 @@ import type errors from "../messages/fa/errors.json";
 import type feedback from "../messages/fa/feedback.json";
 import type lab from "../messages/fa/lab.json";
 import type nodes from "../messages/fa/nodes.json";
+import type ops from "../messages/fa/ops.json";
 import type shell from "../messages/fa/shell.json";
 import type api from "../messages/fa/api.json";
 import type endpoints from "../messages/fa/endpoints.json";
@@ -39,6 +40,7 @@ declare module "next-intl" {
       endpoints: typeof endpoints;
       jobs: typeof jobs;
       nodes: typeof nodes;
+      ops: typeof ops;
       profiles: typeof profiles;
       rules: typeof rules;
       services: typeof services;

@@ -345,6 +345,11 @@ delete:
 # nobody decided on. This file is a separate section from `read` only because clocks.yaml
 # covers the tables of `read` and `write`, and those are the auth tables.
 secrets:
+  # P6 (0117, p6-ops 3.2 item 2, 3.3): the account key and the EAB secret of an ACME account, sealed to acme_key. Only the worker opens them; the
+  # admin writes the EAB value and holds no SELECT on either column, and the hub none on the table.
+  acme_accounts:
+    key_ct: [worker]
+    eab_hmac_ct: [worker]
   # The sealed key of a certificate. Only the hub reads it back, to serve it to nodes (certificates are the
   # panel-node trust, spec PS 7). The admin issues and the worker renews, and both only WRITE a sealed key: an
   # INSERT or an UPDATE of the column needs no SELECT on it, so neither holds one (P1 auth review round 18,
@@ -532,6 +537,19 @@ personal_open:
 # Columns whose name looks secret and that any role with the table may read, with the
 # reason. They are digests of public or the caller's own data, or links in a hash chain.
 read_open:
+  # P6 (0117): the codes of failures, which only look like secrets by their name.
+  acme_accounts:
+    error_code: "a closed code of the vocabulary of 6.6 or 5.3 (a short word, never a message or a value); it names the failure and holds no credential"
+  acme_orders:
+    error_code: "a closed code of the vocabulary of 6.6 or 5.3 (a short word, never a message or a value); it names the failure and holds no credential"
+  bundles:
+    error_code: "a closed code of the vocabulary of 6.6 or 5.3 (a short word, never a message or a value); it names the failure and holds no credential"
+  bundle_requests:
+    result_code: "a closed code of the vocabulary of 6.6 or 5.3 (a short word, never a message or a value); it names the failure and holds no credential"
+  bundle_uploads:
+    error_code: "a closed code of the vocabulary of 6.6 or 5.3 (a short word, never a message or a value); it names the failure and holds no credential"
+  certificate_revocations:
+    error_code: "a closed code of the vocabulary of 6.6 or 5.3 (a short word, never a message or a value); it names the failure and holds no credential"
   # Numeric columns are decided by name too (db-r7-5): an integer can hold a code or a PIN. These
   # hold none.
   clients:
@@ -601,6 +619,38 @@ read_open:
 # one that is in none of read, secrets, read_open and this list fails check 22. A fixed-width
 # column (a counter, a time, a flag, an address, an id) cannot hold a credential and is not asked.
 open:
+  acme_settings:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [ca]
+  acme_accounts:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [accepted_terms_url, ca, eab_kid, kid_url, state, terms_url]
+  acme_orders:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [ca, error_detail, kind, missing_nodes, names, purpose, state]
+  acme_challenges:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "a TXT name and the public value that every node answers with (5.3 step 7: a TXT value is public), and the nodes that must answer; operator-owned, no column is about a person"
+    columns: [fqdn, needed, value]
+  bundle_requests:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [action, class, kind]
+  bundle_uploads:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [sha256, state]
+  certificate_revocations:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [reason]
+  node_bundle_wants:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [kind]
   admin_jobs:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -659,7 +709,7 @@ open:
   bundles:
     why: "public content and its digest, which nodes and tenants read freely; no credential (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [kind, sha256, state, store_ref, version]
+    columns: [kind, manifest_sha256, origin, sha256, signer, state, store_ref, tag]
   catalog_common_domains:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -715,7 +765,7 @@ open:
   certificates:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [kind, names, source, state]
+    columns: [acme_ca, kind, names, source, state]
   clients:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "labels, aliases and a closed source of a device row; the device's host name is the personal column hostname and its address ip"
@@ -963,7 +1013,7 @@ open:
   update_status:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [class, last_error, version]
+    columns: [available_note, available_version, class, last_error, state, version]
   users:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "locale, theme, onboarding state and role of an account; the phone is the separate personal column phone_e164"
@@ -1005,6 +1055,10 @@ row_bound:
 # is bounded with row-level security and goes in row_bound instead, so this list is the one place a
 # reviewer reads "this role sees the whole table" and decides.
 all_rows:
+  # P6 (0117): the three CA accounts of the ACME issuer. The worker opens the sealed account key and EAB secret of whichever CA an order
+  # names (5.2); the table is three seeded rows, one a CA, and none is about a tenant or a person.
+  acme_accounts:
+    worker: "the issuer opens the sealed account key and the EAB secret of the CA an order names; the table is the three CA accounts of the operator, seeded, and no row is about a tenant or a person"
   # Rows of the admin service itself: its operators, their sessions, their audit trail and the
   # invites they issue. No tenant's or visitor's row lives in these tables.
   admin_sessions:

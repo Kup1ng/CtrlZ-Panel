@@ -1874,6 +1874,16 @@ export interface components {
              * @enum {string}
              */
             bind_error?: "dns_not_local" | "dns_failed" | "proxy_not_local" | "proxy_failed";
+            /**
+             * Format: int64
+             * @description Bytes of sealed log and counter files waiting in the node's spool (P5 4.4, 8.9), from the last Heartbeat. Absent until a Heartbeat carries it.
+             */
+            spool_bytes?: number;
+            /**
+             * Format: int64
+             * @description Log rows the node deleted over its spool cap, as its last Heartbeat reported them (P5 4.4, 8.9). Absent until a Heartbeat carries it.
+             */
+            spool_dropped_rows?: number;
         };
         NodePage: {
             items: components["schemas"]["NodeView"][];
@@ -2063,6 +2073,36 @@ export interface components {
             qps?: number;
             cache_hit_permille?: number;
             free_dns: components["schemas"]["FreeDnsSettings"];
+            ingest?: components["schemas"]["IngestStatus"];
+        };
+        /**
+         * @description The hub's analytics ingest as it last wrote it to `analytics_ingest_state` (P5 5.5, 8.9), the two streams (logs and counters) put
+         *     together. It describes the machine and not a tenant: no tenant, domain, address or per-tenant count is in it. The whole member is
+         *     absent until the hub has written a row (the ingest is not configured, or the hub has not run yet).
+         */
+        IngestStatus: {
+            /**
+             * @description The worse of the two streams: stopped, then delayed, then ok.
+             * @enum {string}
+             */
+            state: "ok" | "delayed" | "stopped";
+            /**
+             * Format: int64
+             * @description What the hub's write-ahead log holds past its checkpoints, both streams summed.
+             */
+            backlog_bytes: number;
+            /**
+             * Format: date-time
+             * @description The newest time of a row the hub has inserted into ClickHouse, of either stream. Absent before the first row.
+             */
+            newest_ts?: string;
+            /** @description Free percent of the ClickHouse disk, the lower of the figures the streams carry. Absent when the hub could not read it. */
+            disk_free_pct?: number;
+            /**
+             * Format: date-time
+             * @description When the hub last wrote its state (it writes every 10 s). A time far behind now means the hub itself has stopped reporting.
+             */
+            reported_at: string;
         };
         FreeDnsSettings: {
             enabled: boolean;

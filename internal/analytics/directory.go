@@ -70,7 +70,7 @@ func (d StoreDirectory) Access(ctx context.Context, tenant uuid.UUID) (Access, e
 	}
 	a := Access{
 		RawDays: row.RawDays, AggMonths: row.AggMonths, HomeCountries: row.HomeCountries,
-		Endpoints: map[uuid.UUID]FloorTimes{}, Levels: row.EndpointLevels, Gaps: row.Gaps, IngestState: row.IngestState,
+		Endpoints: map[uuid.UUID]FloorTimes{}, Levels: row.EndpointLevels, Gaps: row.Gaps, IngestState: row.IngestState, IngestSilent: row.IngestSilent,
 		NewestTS: row.NewestTS, MaxRealtime: row.MaxRealtime,
 	}
 	for _, f := range row.Floors {

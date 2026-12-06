@@ -20,6 +20,8 @@ execute ctrlz_fn.auth_tickets_revoke(p_user_id uuid)
 execute ctrlz_fn.ip_claim_admin_add(p_endpoint_id uuid, p_cidr cidr, p_batch_id uuid)
 execute ctrlz_fn.node_pairs_lock()
 execute ctrlz_fn.node_upstreams_lock()
+policy acme_orders admin_queue INSERT PERMISSIVE using=- check=true
+policy acme_orders admin_read SELECT PERMISSIVE using=true check=-
 policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_read_floors tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy announcement_reads tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -29,8 +31,18 @@ policy authorized_ips tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.c
 policy batch_jobs tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy block_pages tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy block_roots tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy bundle_requests admin_read SELECT PERMISSIVE using=true check=-
+policy bundle_requests admin_request INSERT PERMISSIVE using=- check=true
+policy bundle_uploads admin_delete DELETE PERMISSIVE using=true check=-
+policy bundle_uploads admin_insert INSERT PERMISSIVE using=- check=(state = 'open'::text)
+policy bundle_uploads admin_select SELECT PERMISSIVE using=true check=-
+policy bundle_uploads admin_update UPDATE PERMISSIVE using=(state = 'open'::text) check=(state = ANY (ARRAY['open'::text, 'received'::text]))
+policy certificate_revocations admin_read SELECT PERMISSIVE using=true check=-
+policy certificate_revocations admin_request INSERT PERMISSIVE using=- check=(EXISTS ( SELECT 1
+   FROM ctrlz.certificates c
+  WHERE ((c.id = certificate_revocations.certificate_id) AND (c.state = 'active'::text) AND (c.kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])))))
 policy certificates admin_read SELECT PERMISSIVE using=true check=-
-policy certificates admin_retire UPDATE PERMISSIVE using=(source = 'uploaded'::text) check=(source = 'uploaded'::text)
+policy certificates admin_retire UPDATE PERMISSIVE using=((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'active'::text)) check=((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'retired'::text))
 policy certificates admin_upload INSERT PERMISSIVE using=- check=((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'uploaded'::text) AND (state = 'active'::text))
 policy clients tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy domain_tests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -78,6 +90,14 @@ policy webauthn_credentials admin_read SELECT PERMISSIVE using=true check=-
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 schema ctrlz USAGE
 schema ctrlz_fn USAGE
+table acme_accounts SELECT (accepted_at, accepted_by, accepted_terms_url, ca, deactivate_requested_at, eab_kid, error_code, kid_url, state, terms_url, updated_at)
+table acme_accounts UPDATE (accepted_at, accepted_by, accepted_terms_url, deactivate_requested_at, eab_hmac_ct, eab_kid)
+table acme_challenge_acks SELECT
+table acme_challenges SELECT (fqdn, id, needed, order_id, ready_at)
+table acme_orders INSERT (kind, names, purpose, requested_by)
+table acme_orders SELECT
+table acme_settings SELECT
+table acme_settings UPDATE (auto_admin, auto_panel, ca, enabled)
 table admin_jobs INSERT
 table admin_jobs SELECT
 table admin_jobs UPDATE (finished_at, progress, state)
@@ -97,9 +117,13 @@ table announcements SELECT
 table announcements UPDATE
 table audit_log INSERT
 table audit_log SELECT
-table bundles INSERT
+table bundle_requests INSERT (action, class, created_by, kind, version)
+table bundle_requests SELECT
+table bundle_uploads DELETE
+table bundle_uploads INSERT (admin_id, sha256, size_bytes)
+table bundle_uploads SELECT
+table bundle_uploads UPDATE (next_chunk, state)
 table bundles SELECT
-table bundles UPDATE
 table catalog_common_domains INSERT
 table catalog_common_domains SELECT
 table catalog_common_domains UPDATE
@@ -140,8 +164,10 @@ table catalog_service_domain UPDATE
 table catalog_versions INSERT
 table catalog_versions SELECT
 table catalog_versions UPDATE
+table certificate_revocations INSERT (certificate_id, reason, requested_by)
+table certificate_revocations SELECT
 table certificates INSERT (chain_pem, kind, names, not_after, not_before, source, state, wrapped_key_ct)
-table certificates SELECT (chain_pem, created_at, id, kind, names, not_after, not_before, source, state, updated_at)
+table certificates SELECT (acme_ca, ari_start, chain_pem, created_at, id, kind, names, not_after, not_before, source, state, updated_at)
 table certificates UPDATE (state)
 table config_log SELECT
 table config_snapshot SELECT
@@ -175,6 +201,10 @@ table locations SELECT
 table locations UPDATE
 table node_addresses_retired INSERT
 table node_addresses_retired SELECT
+table node_bundle_wants DELETE
+table node_bundle_wants INSERT
+table node_bundle_wants SELECT
+table node_bundle_wants UPDATE
 table node_certs SELECT
 table node_certs UPDATE
 table node_dns_requests INSERT (kind, node_id, requested_by)
@@ -248,9 +278,8 @@ table tenant_entitlements SELECT
 table tenant_entitlements UPDATE
 table tenants SELECT
 table tenants UPDATE (admin_hold, status)
-table update_status INSERT
 table update_status SELECT
-table update_status UPDATE
+table update_status UPDATE (enabled)
 table users SELECT (created_at, enforce_lift_at, enforce_passkey, id, last_login_at, locale, must_reset, onboarding_hints, onboarding_state, passkey_review_at, password_changed_at, password_expires_at, phone_e164, phone_verified_at, role, tenant_id, theme, totp_enabled_at, totp_last_step, totp_pending_at, updated_at)
 table webauthn_config SELECT
 table webauthn_config UPDATE

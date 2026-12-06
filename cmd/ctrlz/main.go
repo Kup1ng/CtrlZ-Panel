@@ -15,6 +15,7 @@
 //	ctrlz catalog load-fixture FILE   a catalog version from a fixture file of shared/vectors (lab and dev only, P4 6.3)
 //	ctrlz catalog gate --base DIR --now DATE ...   the offline service gate over a base (p6-catalog.md 8.7, scripts/service-gate)
 //	ctrlz domain-apply [--commit|--prune] apply a domain change on the server (one-shot, role ctrlz_domain_apply; scripts/domain-apply.sh)
+//	ctrlz root keygen|init|rotate|sign-manifest   the offline root of trust (p6-ops 4; run on the offline machine, never on the panel server)
 //	ctrlz ctrlz-admin ...   the admin command line (the same as running it as ctrlz-admin)
 //
 // One binary keeps the image small and the version of every role identical.
@@ -34,6 +35,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/admincli"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/app"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/domainapply"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/rootcmd"
 )
 
 func main() {
@@ -74,6 +76,8 @@ func run(args []string) int {
 		return admincli.RunRekey(ctx, args[1:], admincli.Env{})
 	case "catalog":
 		return app.RunCatalogMain(ctx, args[1:])
+	case "root":
+		return rootcmd.Run(ctx, args[1:], rootcmd.Env{})
 	case "declare-lost":
 		return admincli.RunDeclareLost(ctx, args[1:], admincli.Env{})
 	case "domain-apply":
@@ -119,6 +123,7 @@ func usage() int {
 	fmt.Fprintln(os.Stderr, "       ctrlz rekey <domain>")
 	fmt.Fprintln(os.Stderr, "       ctrlz domain-apply [--commit|--prune]")
 	fmt.Fprintln(os.Stderr, "       ctrlz declare-lost user_totp --key-number N --yes")
+	fmt.Fprintln(os.Stderr, "       ctrlz root keygen|init|rotate|sign-manifest ...")
 	fmt.Fprintln(os.Stderr, "       ctrlz ctrlz-admin <command>")
 	return 2
 }

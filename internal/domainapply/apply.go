@@ -77,6 +77,7 @@ const (
 type Source interface {
 	DomainApplyLoad(ctx context.Context) (store.DomainSettings, []store.DomainApplyCert, error)
 	DomainApplyCommit(ctx context.Context, in store.DomainApplyCommitIn) error
+	DomainApplyCommitCerts(ctx context.Context, in store.DomainApplyCertsCommitIn) error
 }
 
 // Inputs is everything one run needs.
@@ -348,7 +349,7 @@ func choose(certs []store.DomainApplyCert, t *target, in Inputs, roots *x509.Cer
 		if c.Kind != string(t.kind) {
 			continue
 		}
-		rows = append(rows, certcheck.Row{ID: c.ID, State: "active", ChainPEM: c.ChainPEM})
+		rows = append(rows, certcheck.Row{ID: c.ID, State: "active", ChainPEM: c.ChainPEM, Revoked: c.Revoked})
 		sealed[c.ID] = c.SealedKey
 	}
 	scope := certcheck.Scope{Host: t.host}
@@ -474,13 +475,13 @@ func Prune(in Inputs) error {
 // checkSnippet says the directory holds the snippet the plan makes for a target, or none when the plan has no
 // certificate for it. It is what ties the certificate ids Commit records to the files Caddy reads.
 func checkSnippet(dir string, t *target) error {
-	got, err := os.ReadFile(snippetPath(dir, t.host))
+	got, st, err := readBounded(dir, snippetName(t.host), maxSnippet)
 	if t.inst == nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
 		if err != nil {
 			return fmt.Errorf("read the snippet of the %s host: %w", t.what(), err)
+		}
+		if st == fileMissing {
+			return nil
 		}
 		ok, aerr := acmeInstalled(dir, t.host)
 		if aerr != nil {
@@ -491,7 +492,7 @@ func checkSnippet(dir string, t *target) error {
 		}
 		return nil
 	}
-	if err != nil || string(got) != snippetText(t.kind, t.inst.id) {
+	if err != nil || st != fileRegular || string(got) != snippetText(t.kind, t.inst.id) {
 		return fmt.Errorf("the snippet of the %s host is not the one this run plans (the certificates changed since the first run); run domain-apply.sh again", t.what())
 	}
 	return nil

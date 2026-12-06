@@ -7,7 +7,8 @@
 // enrolment token (an `Authorization: Bearer` header, which the install script reads from a 0600 file
 // and never puts in an argument). Neither class takes a path from the client: a file is found by exact
 // lookup of the client's string in the index of its bundle's verified manifest, after manifest.CheckPath,
-// and opened under an os.Root on that bundle's directory, so no client string is joined to a path.
+// and opened through one os.Root on the bundles directory (internal/bundleroot: the worker writes that directory, so no link leaves it and
+// a FIFO cannot hang a read), so no client string is joined to a path. root.json is read from the trust directory, never from there.
 //
 // What the hub does not do here: it does not hash a file it serves. The node verifies every file against
 // the manifest it checked against the root it was given, and the hub is not trusted past the pin.
@@ -15,17 +16,20 @@ package hubinstall
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
@@ -34,6 +38,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hublimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubnet"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtoken"
@@ -57,8 +62,18 @@ const (
 	TokenRecheck  = 30 * time.Second
 	cacheTTL      = 30 * time.Second
 	maxCached     = 8
-	maxRoot       = 1 << 20
-	maxEnvelope   = manifest.MaxEnvelope
+	// maxCandidates is how many version directories newest() tries, highest first, and maxBad how many failed versions are remembered.
+	// The worker writes the directory, so neither the list nor the number of failing manifests is the operator's (O2b-r2-1).
+	maxCandidates = 8
+	maxBad        = 64
+	// maxChecks is how many manifests the hub reads and verifies at once. A manifest that is not remembered (new, or rewritten) costs up to
+	// maxEnvelope of reading plus a decode and two signature checks, and the worker may rewrite files as fast as it likes, so the cost is
+	// capped in parallel as well as in number (O2b-r4-2). A request waits up to checkWait for a place; one that finds none is answered ErrBusy,
+	// never as a manifest that failed a check (O2b-r1-2.1).
+	maxChecks   = 4
+	checkWait   = 2 * time.Second
+	maxRoot     = 1 << 20
+	maxEnvelope = manifest.MaxEnvelope
 )
 
 // The files of a node bundle the static routes serve (they are listed in the manifest like any other).
@@ -74,12 +89,16 @@ type TokenChecker interface {
 
 // Config builds a Handler.
 type Config struct {
-	// BundlesDir holds root.json and <kind>/<version>/ directories (deploy/bundles).
+	// BundlesDir holds the <kind>/<version>/ directories (/srv/ctrlz/bundles). The worker writes it, so it is read through one os.Root and
+	// never holds the root (p6-ops 3.3, 6.2 item 8).
 	BundlesDir string
-	NodeCAPEM  []byte
-	Tokens     TokenChecker
-	Now        func() time.Time
-	Log        *slog.Logger
+	// TrustDir holds root.json (/etc/ctrlz/trust, root-owned and mounted read-only). The root is the trust anchor of every new node, so it
+	// comes only from a directory no container writes: from the bundles directory a compromised worker could name the root a node pins.
+	TrustDir  string
+	NodeCAPEM []byte
+	Tokens    TokenChecker
+	Now       func() time.Time
+	Log       *slog.Logger
 	// DenyRootKeys are key ids (hex) a production root must not hold: the lab test root's.
 	DenyRootKeys []string
 }
@@ -93,17 +112,41 @@ type Handler struct {
 	staticOpen *hublimit.Slots
 	staticSrc  *hublimit.Counts
 	bytes      *hublimit.Keyed
+	// bundleTree and trustTree read the two directories above; neither holds a descriptor (see internal/bundleroot).
+	bundleTree *bundleroot.Tree
+	trustTree  *bundleroot.Tree
 	mu         sync.Mutex
 	rootAt     stamp
 	root       *signv1.Root
 	rootJSON   []byte
 	bundles    map[uint64]*cachedBundle
-	recheck    time.Duration
+	// bad remembers for cacheTTL a version whose manifest was read and failed a check, so a directory the worker filled with garbage costs one
+	// verification in that time and not one for each request.
+	bad     map[uint64]stamp // keyed on the state of the failing file as well as the version (O2b-r3-2, O2b-r4-2)
+	checks  *hublimit.Slots  // concurrent manifest reads and verifications, maxChecks
+	reads   atomic.Uint64    // manifests read from the tree, so a test can pin what a remembered failure costs
+	wait    time.Duration    // how long bundle() waits for a place in checks: checkWait, shorter in a test
+	recheck time.Duration
+	// busyLooks counts the looks that found every place taken, so a test waits on that condition and not on a time.
+	busyLooks atomic.Uint64
 }
 
 // stamp is a time in a type of its own: a struct that holds a mutex and a time.Time reads to the cache lint
 // as a hand-written cache, and the handler's copies of root.json and the bundles are read-through ones.
-type stamp struct{ t time.Time }
+type stamp struct {
+	t time.Time
+	// key is set on a failed-manifest memory only: what was failing.
+	key failKey
+}
+
+// failKey is what a failed manifest is remembered by: the state of the file as fstat shows it (identity, size, modification and change
+// time, which the worker that writes the file cannot set back) and a hash of the root it failed against, since a root that was replaced may
+// accept the same bytes. It is known after one open and one fstat, before a byte of the manifest is read, which is what keeps a directory of
+// garbage from costing a read for each request (O2b-r4-2).
+type failKey struct {
+	file bundleroot.Stamp
+	root [sha256.Size]byte
+}
 
 type cachedBundle struct {
 	at    time.Time
@@ -119,6 +162,8 @@ func New(cfg Config) *Handler {
 	}
 	return &Handler{
 		cfg:        cfg,
+		bundleTree: bundleroot.New(cfg.BundlesDir),
+		trustTree:  bundleroot.New(cfg.TrustDir),
 		static:     hublimit.NewKeyed(StaticPerMinute/60.0, StaticPerMinute, cfg.Now),
 		tokened:    hublimit.NewKeyed(TokenPerMinute/60.0, TokenPerMinute, cfg.Now),
 		slots:      hublimit.NewSlots(BundleConcurrency),
@@ -126,6 +171,9 @@ func New(cfg Config) *Handler {
 		staticSrc:  hublimit.NewCounts(StaticPerSource),
 		bytes:      hublimit.NewKeyed(BundleBytesPerSec, 2*BundleBytesPerSec, cfg.Now),
 		bundles:    make(map[uint64]*cachedBundle),
+		bad:        make(map[uint64]stamp),
+		checks:     hublimit.NewSlots(maxChecks),
+		wait:       checkWait,
 		recheck:    TokenRecheck,
 	}
 }
@@ -196,12 +244,16 @@ func tooMany(w http.ResponseWriter) {
 // loadRoot reads root.json, which is a protojson Root, and keeps it for cacheTTL.
 func (h *Handler) loadRoot() (*signv1.Root, []byte, error) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	now := h.cfg.Now()
 	if h.root != nil && now.Sub(h.rootAt.t) < cacheTTL {
-		return h.root, h.rootJSON, nil
+		root, b := h.root, h.rootJSON
+		h.mu.Unlock()
+		return root, b, nil
 	}
-	b, err := readCapped(filepath.Join(h.cfg.BundlesDir, "root.json"), maxRoot)
+	h.mu.Unlock()
+	// No file I/O under the mutex: a read that stalls must not queue every request behind it. Two requests that miss the cache together
+	// both read the file and the later store wins, which is harmless.
+	b, err := h.trustTree.ReadFile("root.json", maxRoot)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -212,7 +264,9 @@ func (h *Handler) loadRoot() (*signv1.Root, []byte, error) {
 	if err := checkRootKeys(root, h.cfg.DenyRootKeys); err != nil {
 		return nil, nil, err
 	}
-	h.root, h.rootJSON, h.rootAt = root, b, stamp{now}
+	h.mu.Lock()
+	h.root, h.rootJSON, h.rootAt = root, b, stamp{t: now}
+	h.mu.Unlock()
 	return root, b, nil
 }
 
@@ -229,29 +283,19 @@ func checkRootKeys(root *signv1.Root, deny []string) error {
 	return nil
 }
 
-func readCapped(p string, limit int64) ([]byte, error) {
-	f, err := os.Open(p)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(b)) > limit {
-		return nil, errors.New("hubinstall: file over its limit")
-	}
-	return b, nil
-}
-
-func (h *Handler) nodeDir(version uint64) string {
-	return filepath.Join(h.cfg.BundlesDir, "node", strconv.FormatUint(version, 10))
+// nodeFile is the path of a file of node bundle version under the bundles directory, for the tree to open.
+func nodeFile(version uint64, rel string) string {
+	return "node/" + strconv.FormatUint(version, 10) + "/" + rel
 }
 
 // bundle loads and verifies the manifest of node bundle version: its signature against the root's
 // bundle grant before it is parsed (manifest.VerifyManifest), and the version it says against the
-// directory it is in.
+// directory it is in. A manifest that was read and failed a check is remembered for cacheTTL, keyed on the state of the file (fstat: identity,
+// size, modification and change time) and on the root; the worker writes the directory, so a flood of garbage manifests would otherwise
+// be read and verified again on every request (O2b-r2-1). The key is known after one open and one fstat, so an unchanged failing file
+// costs no read at all, while a manifest that has been replaced misses the memory and is verified at once, which keeps nodeadmin, which
+// checks every time, from naming a bundle the hub would skip (O2b-r3-2). A file that is missing or unreadable is not remembered, since
+// that costs one failed open. The reads that do happen share maxChecks places.
 func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 	h.mu.Lock()
 	if c := h.bundles[version]; c != nil && h.cfg.Now().Sub(c.at) < cacheTTL {
@@ -259,48 +303,128 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 		return c, nil
 	}
 	h.mu.Unlock()
-	root, _, err := h.loadRoot()
+	root, rootJSON, err := h.loadRoot()
 	if err != nil {
 		return nil, err
 	}
-	raw, err := readCapped(filepath.Join(h.nodeDir(version), "manifest.json"), maxEnvelope)
+	f, st, err := h.bundleTree.OpenFile(nodeFile(version, "manifest.json"))
 	if err != nil {
 		return nil, err
 	}
+	defer f.Close()
+	key := failKey{file: bundleroot.StampOf(st), root: sha256.Sum256(rootJSON)}
+	h.mu.Lock()
+	now := h.cfg.Now()
+	if b, ok := h.bad[version]; ok && b.key == key && now.Sub(b.t) < cacheTTL {
+		h.mu.Unlock()
+		return nil, errors.New("hubinstall: the manifest failed a check a moment ago")
+	}
+	h.mu.Unlock()
+	release, ok := h.takeCheck()
+	if !ok {
+		// Not a verdict on the manifest: a caller that took this for "does not verify" would skip to an older bundle (newest) or say
+		// "no such file" of a valid one (OpenBundleFile), both wrong while the busy moment lasts (O2b-r1-2.1).
+		return nil, ErrBusy
+	}
+	defer release()
+	raw, err := bundleroot.ReadOpen(f, st, maxEnvelope)
+	h.reads.Add(1)
+	if err != nil {
+		return nil, err
+	}
+	c, remember, err := h.checkBundle(raw, root, version)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err != nil {
+		if remember {
+			if len(h.bad) >= maxBad {
+				clear(h.bad)
+			}
+			h.bad[version] = stamp{t: now, key: key}
+		} else {
+			delete(h.bad, version)
+		}
+		return nil, err
+	}
+	delete(h.bad, version)
+	if len(h.bundles) >= maxCached {
+		clear(h.bundles)
+	}
+	h.bundles[version] = c
+	return c, nil
+}
+
+// busyError is the answer of a request that found no place to check a manifest. Busy() lets a caller that does not import this
+// package (hubxfer) tell it from "no such file" and answer Unavailable, which a node retries.
+type busyError string
+
+func (e busyError) Error() string { return string(e) }
+func (busyError) Busy() bool      { return true }
+
+// ErrBusy is returned by OpenBundleFile, and by bundle() inside, when every place of checks stayed taken for the wait. It says nothing
+// about the manifest.
+// It is a constant of a string type and not a variable, so it carries Busy() and is still a sentinel that nothing can reassign.
+const ErrBusy = busyError("hubinstall: too many manifests are being checked")
+
+// takeCheck waits up to h.wait for a place. A check takes milliseconds, so the wait turns the burst at the end of a cache entry
+// (many requests missing together) into a short queue, and only a worker that keeps every place busy makes a request give up.
+func (h *Handler) takeCheck() (func(), bool) {
+	// The common case is a free place: take it before a timer and a ticker are allocated for a wait that is not needed (O2b-r1-1.2).
+	if release, ok := h.checks.Try(); ok {
+		return release, true
+	}
+	h.busyLooks.Add(1)
+	// A timer and a ticker, not two readings of the machine's clock: h.cfg.Now is frozen or moved by hours in tests, which would make a
+	// wait measured on it never end or end at once, and the one-clock rule keeps the rest of the package off the machine's clock.
+	timer := time.NewTimer(h.wait)
+	defer timer.Stop()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-timer.C:
+			return nil, false
+		case <-tick.C:
+		}
+		if release, ok := h.checks.Try(); ok {
+			return release, true
+		}
+		h.busyLooks.Add(1)
+	}
+}
+
+// checkBundle checks the manifest bytes; remember is true when they failed a check that more time cannot change. A manifest dated in
+// the future (a clock a little behind the signer's) passes once the clock catches up, so it is checked again on every request.
+func (h *Handler) checkBundle(raw []byte, root *signv1.Root, version uint64) (c *cachedBundle, remember bool, err error) {
 	env := &signv1.Envelope{}
 	if err := (protojson.UnmarshalOptions{}).Unmarshal(raw, env); err != nil {
-		return nil, errors.New("hubinstall: the manifest does not decode")
+		return nil, true, errors.New("hubinstall: the manifest does not decode")
 	}
 	m, err := manifest.VerifyManifest(env, root, signv1.Kind_KIND_NODE, h.cfg.Now().Unix())
 	if err != nil {
-		return nil, errors.New("hubinstall: the manifest does not verify")
+		return nil, true, errors.New("hubinstall: the manifest does not verify")
 	}
 	if err := manifest.CheckManifestFresh(m, h.cfg.Now().Unix(), 0); err != nil {
-		return nil, errors.New("hubinstall: the manifest is expired")
+		return nil, !errors.Is(err, manifest.ErrFuture), errors.New("hubinstall: the manifest is expired or not yet valid")
 	}
 	if m.GetVersion() != version {
-		return nil, errors.New("hubinstall: the manifest is for another version")
+		return nil, true, errors.New("hubinstall: the manifest is for another version")
 	}
 	if _, err := manifest.NewIndex(m); err != nil {
-		return nil, errors.New("hubinstall: the manifest has no usable index")
+		return nil, true, errors.New("hubinstall: the manifest has no usable index")
 	}
 	sizes := make(map[string]uint64, len(m.GetFiles()))
 	for _, f := range m.GetFiles() {
 		sizes[f.GetPath()] = f.GetSize()
 	}
-	c := &cachedBundle{at: h.cfg.Now(), m: m, sizes: sizes, raw: raw}
-	h.mu.Lock()
-	if len(h.bundles) >= maxCached {
-		clear(h.bundles)
-	}
-	h.bundles[version] = c
-	h.mu.Unlock()
-	return c, nil
+	return &cachedBundle{at: h.cfg.Now(), m: m, sizes: sizes, raw: raw}, false, nil
 }
 
-// newest is the highest version directory under bundles/node whose manifest verifies.
+// newest is the highest version directory under bundles/node whose manifest verifies. It tries at most maxCandidates directories,
+// highest first: a worker that plants more failing ones than that has made the install unavailable, which it could do with eight, and
+// the hub spends no more on it.
 func (h *Handler) newest() (uint64, *cachedBundle, error) {
-	ents, err := os.ReadDir(filepath.Join(h.cfg.BundlesDir, "node"))
+	ents, err := h.bundleTree.ReadDir("node")
 	if err != nil {
 		return 0, nil, err
 	}
@@ -312,17 +436,17 @@ func (h *Handler) newest() (uint64, *cachedBundle, error) {
 	}
 	// Highest first: a newer directory whose manifest does not verify (a half-copied release) is skipped,
 	// not served and not allowed to hide the one below it.
-	for len(vs) > 0 {
-		best, at := vs[0], 0
-		for i, v := range vs {
-			if v > best {
-				best, at = v, i
-			}
+	slices.SortFunc(vs, func(a, b uint64) int { return cmp.Compare(b, a) })
+	for _, v := range vs[:min(len(vs), maxCandidates)] {
+		c, err := h.bundle(v)
+		if err == nil {
+			return v, c, nil
 		}
-		if c, err := h.bundle(best); err == nil {
-			return best, c, nil
+		if errors.Is(err, ErrBusy) {
+			// Not a bad manifest: going on would serve an older, still signed node.sh whose hash is not the one in the install
+			// command (O2b-r1-2.1).
+			return 0, nil, err
 		}
-		vs = append(vs[:at], vs[at+1:]...)
 	}
 	return 0, nil, errors.New("hubinstall: no node bundle")
 }
@@ -360,10 +484,9 @@ type lacking string
 const (
 	lackRoot   lacking = "root"
 	lackBundle lacking = "bundle"
-	lackDir    lacking = "dir"
 )
 
-func (l lacking) Valid() bool { return l == lackRoot || l == lackBundle || l == lackDir }
+func (l lacking) Valid() bool { return l == lackRoot || l == lackBundle }
 
 func (h *Handler) fail(w http.ResponseWriter, what lacking) {
 	// The cause is a configuration of the operator (no release yet, a manifest that does not verify). It
@@ -375,8 +498,18 @@ func (h *Handler) fail(w http.ResponseWriter, what lacking) {
 	http.Error(w, "unavailable", http.StatusServiceUnavailable)
 }
 
+// busy answers a request that found no place to check a manifest: a short retry, since nothing is wrong with the bundle.
+func (h *Handler) busy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	http.Error(w, "try again", http.StatusServiceUnavailable)
+}
+
 func (h *Handler) serveNewest(w http.ResponseWriter, r *http.Request, name string) {
 	ver, c, err := h.newest()
+	if errors.Is(err, ErrBusy) {
+		h.busy(w)
+		return
+	}
 	if err != nil {
 		h.fail(w, lackBundle)
 		return
@@ -400,21 +533,14 @@ func (h *Handler) sendFile(w http.ResponseWriter, r *http.Request, ver uint64, c
 		notFound(w)
 		return
 	}
-	root, err := os.OpenRoot(h.nodeDir(ver))
-	if err != nil {
-		h.fail(w, lackDir)
-		return
-	}
-	defer root.Close()
-	f, err := root.OpenFile(rel, os.O_RDONLY, 0) // OpenFile, not Open: the keyring lint reads a selector called Open on a std type as a possible Ring.Open
+	f, st, err := h.bundleTree.OpenFile(nodeFile(ver, rel))
 	if err != nil {
 		notFound(w)
 		return
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() || uint64(st.Size()) != size {
-		// A symlink, a directory or a file that is not the size the manifest says is not served.
+	if uint64(st.Size()) != size {
+		// A link, a directory, a FIFO (bundleroot refuses them) or a file that is not the size the manifest says is not served.
 		notFound(w)
 		return
 	}
@@ -544,6 +670,10 @@ func (h *Handler) serveBundle(w http.ResponseWriter, r *http.Request, rest strin
 		return
 	}
 	c, err := h.bundle(ver)
+	if errors.Is(err, ErrBusy) {
+		h.busy(w)
+		return
+	}
 	if err != nil {
 		notFound(w)
 		return
@@ -582,6 +712,9 @@ func (h *Handler) OpenBundleFile(version uint64, rel string) (*os.File, int64, e
 		return nil, 0, ErrNoFile
 	}
 	c, err := h.bundle(version)
+	if errors.Is(err, ErrBusy) {
+		return nil, 0, ErrBusy
+	}
 	if err != nil {
 		return nil, 0, ErrNoFile
 	}
@@ -595,12 +728,7 @@ func (h *Handler) OpenBundleFile(version uint64, rel string) (*os.File, int64, e
 	if !found {
 		return nil, 0, ErrNoFile
 	}
-	root, err := os.OpenRoot(h.nodeDir(version))
-	if err != nil {
-		return nil, 0, ErrNoFile
-	}
-	defer root.Close()
-	f, err := root.OpenFile(rel, os.O_RDONLY, 0)
+	f, _, err := h.bundleTree.OpenFile(nodeFile(version, rel))
 	if err != nil {
 		return nil, 0, ErrNoFile
 	}

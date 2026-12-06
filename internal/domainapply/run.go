@@ -61,19 +61,26 @@ func Run(ctx context.Context, args []string, env Env) int {
 	}
 	commit := len(args) == 1 && args[0] == "--commit"
 	prune := len(args) == 1 && args[0] == "--prune"
-	if len(args) != 0 && !commit && !prune {
-		fmt.Fprintln(env.Stderr, "usage: ctrlz domain-apply [--commit|--prune]")
+	certs := len(args) == 1 && (args[0] == "--certs-only" || args[0] == "--certs-commit" || args[0] == "--certs-restore")
+	if len(args) != 0 && !commit && !prune && !certs {
+		fmt.Fprintln(env.Stderr, "usage: ctrlz domain-apply [--commit|--prune|--certs-only|--certs-commit|--certs-restore]")
 		return 2
 	}
 	var err error
-	if prune {
+	switch {
+	case certs:
+		err = runCerts(ctx, env, args[0])
+	case prune:
 		err = runPrune(env)
-	} else {
+	default:
 		err = run(ctx, env, commit)
 	}
 	if err != nil {
 		// The text of every error here names a variable, a path, a host or a certificate id, never a key or a password.
 		fmt.Fprintf(env.Stderr, "ctrlz domain-apply: %v\n", err)
+		if errors.Is(err, ErrNotApplied) {
+			return exitNotApplied
+		}
 		// The script reads this code, so only failureCode decides it (R34-r4-1).
 		return failureCode(commit, err)
 	}

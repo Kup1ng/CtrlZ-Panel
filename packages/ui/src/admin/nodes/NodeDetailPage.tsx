@@ -26,6 +26,7 @@ import {NodeLifecycle} from "./NodeLifecycle.tsx";
 import {NodeReports} from "./NodeReports.tsx";
 import {NodeSettingsCard} from "./NodeSettingsCard.tsx";
 import {NodeSummary} from "./NodeSummary.tsx";
+import {NodeVersionsTab} from "../updates/NodeVersionsTab.tsx";
 
 // p4-nodes 10.1, T-542: one node. Its state and the hub's view, the failover and the three requests, approve, revoke and remove with
 // their conditions, its addresses and name, and after a revoke the claims its reports hold. The page asks for the node every 30 s, as the
@@ -42,9 +43,9 @@ export function BackToNodes() {
 }
 
 // The sections of the node page (p4b-proxy 14.1): `?tab=locations` is the exits of the node, `?tab=resolve` its resolver and `?tab=addresses` its
-// addresses (B10); anything else is the overview, the cards below.
+// addresses (B10) and `?tab=versions` its bundles and root (p6-ops 10.2); anything else is the overview, the cards below.
 // A tab is the address, replaced and not pushed, so a link opens it and Back leaves the page.
-const NODE_TABS = ["overview", "locations", "resolve", "addresses"] as const;
+const NODE_TABS = ["overview", "locations", "resolve", "addresses", "versions"] as const;
 type NodeTab = (typeof NODE_TABS)[number];
 const tabOf = (value: string | null): NodeTab => (NODE_TABS as readonly string[]).includes(value ?? "") ? (value as NodeTab) : "overview";
 
@@ -124,6 +125,9 @@ export function NodeDetailPage({id}: {id: string}) {
         </Tabs.Panel>
         <Tabs.Panel id="addresses" className="pt-6">
           <NodeAddressesTab node={n} />
+        </Tabs.Panel>
+        <Tabs.Panel id="versions" className="pt-6">
+          <NodeVersionsTab node={n} />
         </Tabs.Panel>
       </Tabs>
     </>

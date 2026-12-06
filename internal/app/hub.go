@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubingest"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
@@ -30,11 +31,12 @@ import (
 //	CTRLZ_HUB_TLS_KEY_FILE    the key of the hub's leaf, whose SPKI the nodes pin
 //	CTRLZ_ZONE_CA_KEY_FILE    the zone CA key
 //	CTRLZ_HUB_PUBLIC_DIR      the volume hub_tls.spki is written to
-//	CTRLZ_BUNDLES_DIR         root.json and the signed bundles, read-only
+//	CTRLZ_BUNDLES_DIR         the signed bundles (<kind>/<version>/), read-only; the worker writes it, so the hub reads it through one os.Root
+//	CTRLZ_TRUST_DIR           root.json, in a directory no container writes (/etc/ctrlz/trust): never from the bundles directory
 //	CTRLZ_POLICY_KEY_FILE     the policy key (Ed25519) that signs heads
 //	CTRLZ_WILDCARD_INTAKE_KEY_FILE  the private half of the wildcard intake key (X25519): the one key that opens the private
 //	                          key of an uploaded wildcard certificate, so the hub can seal it again for each node (4.3)
-//	CTRLZ_HUB_NTS_DIR         optional: where the NTS leaf of the panel host's chrony is written (deploy/chrony/nts, 7.10); unset writes none
+//	CTRLZ_HUB_NTS_DIR         optional: where the NTS leaf of the panel host's chrony is written (/etc/chrony/ctrlz-nts on the panel host, p6-ops 3.3; 7.10); unset writes none
 //	CTRLZ_HUB_ARTIFACTS_DIR   the blobs and snapshots the compiler wrote, read-only (the worker has CTRLZ_ARTIFACTS_DIR)
 //
 // The analytics ingest of P5 (5) is on when CTRLZ_HUB_SPOOL_DIR is set, and then these are required beside it:
@@ -49,6 +51,7 @@ type HubConfig struct {
 	NodeCAKeyFile, NodeCAPEMFile string
 	TLSKeyFile, ZoneCAKeyFile    string
 	PublicDir, BundlesDir        string
+	TrustDir                     string
 	PolicyKeyFile, ArtifactsDir  string
 	WildcardKeyFile              string
 	// BlockRootKeyFile is optional: the 32 bytes every account's block page root is derived from (p4b-proxy 10.3). A hub without it
@@ -77,7 +80,7 @@ const defaultHubListen = "0.0.0.0:9443"
 
 func loadHubConfig(role Role, getenv Getenv, c *Config) error {
 	names := []string{"CTRLZ_HUB_HOST", "CTRLZ_HUB_LISTEN", "CTRLZ_NODE_CA_KEY_FILE", "CTRLZ_NODE_CA_PEM_FILE", "CTRLZ_HUB_TLS_KEY_FILE",
-		"CTRLZ_ZONE_CA_KEY_FILE", "CTRLZ_HUB_PUBLIC_DIR", "CTRLZ_BUNDLES_DIR", "CTRLZ_POLICY_KEY_FILE", "CTRLZ_HUB_ARTIFACTS_DIR",
+		"CTRLZ_ZONE_CA_KEY_FILE", "CTRLZ_HUB_PUBLIC_DIR", "CTRLZ_BUNDLES_DIR", "CTRLZ_TRUST_DIR", "CTRLZ_POLICY_KEY_FILE", "CTRLZ_HUB_ARTIFACTS_DIR",
 		"CTRLZ_WILDCARD_INTAKE_KEY_FILE", "CTRLZ_HUB_NTS_DIR", "CTRLZ_BLOCK_ROOT_KEY_FILE", "CTRLZ_HUB_SPOOL_DIR", "CTRLZ_SPOOL_KEY_FILE", "CTRLZ_SPOOL_KEY_PREV_FILE",
 		"CTRLZ_HUB_WAL_LOGS_MAX", "CTRLZ_HUB_WAL_COUNTERS_MAX"}
 	// The admin has its own, smaller set (loadInstallConfig): the host and the two read-only volumes of the
@@ -105,13 +108,13 @@ func loadHubConfig(role Role, getenv Getenv, c *Config) error {
 	h.Listen = orDefault(getenv("CTRLZ_HUB_LISTEN"), defaultHubListen)
 	h.NodeCAKeyFile, h.NodeCAPEMFile = getenv("CTRLZ_NODE_CA_KEY_FILE"), getenv("CTRLZ_NODE_CA_PEM_FILE")
 	h.TLSKeyFile, h.ZoneCAKeyFile = getenv("CTRLZ_HUB_TLS_KEY_FILE"), getenv("CTRLZ_ZONE_CA_KEY_FILE")
-	h.PublicDir, h.BundlesDir = getenv("CTRLZ_HUB_PUBLIC_DIR"), getenv("CTRLZ_BUNDLES_DIR")
+	h.PublicDir, h.BundlesDir, h.TrustDir = getenv("CTRLZ_HUB_PUBLIC_DIR"), getenv("CTRLZ_BUNDLES_DIR"), getenv("CTRLZ_TRUST_DIR")
 	h.PolicyKeyFile, h.ArtifactsDir = getenv("CTRLZ_POLICY_KEY_FILE"), getenv("CTRLZ_HUB_ARTIFACTS_DIR")
 	h.WildcardKeyFile = getenv("CTRLZ_WILDCARD_INTAKE_KEY_FILE")
 	h.NTSDir = getenv("CTRLZ_HUB_NTS_DIR")
 	h.BlockRootKeyFile = getenv("CTRLZ_BLOCK_ROOT_KEY_FILE")
 	for n, v := range map[string]string{"CTRLZ_NODE_CA_KEY_FILE": h.NodeCAKeyFile, "CTRLZ_NODE_CA_PEM_FILE": h.NodeCAPEMFile, "CTRLZ_HUB_TLS_KEY_FILE": h.TLSKeyFile,
-		"CTRLZ_ZONE_CA_KEY_FILE": h.ZoneCAKeyFile, "CTRLZ_HUB_PUBLIC_DIR": h.PublicDir, "CTRLZ_BUNDLES_DIR": h.BundlesDir,
+		"CTRLZ_ZONE_CA_KEY_FILE": h.ZoneCAKeyFile, "CTRLZ_HUB_PUBLIC_DIR": h.PublicDir, "CTRLZ_BUNDLES_DIR": h.BundlesDir, "CTRLZ_TRUST_DIR": h.TrustDir,
 		"CTRLZ_POLICY_KEY_FILE": h.PolicyKeyFile, "CTRLZ_HUB_ARTIFACTS_DIR": h.ArtifactsDir, "CTRLZ_WILDCARD_INTAKE_KEY_FILE": h.WildcardKeyFile} {
 		if v == "" {
 			return fmt.Errorf("CTRLZ_HUB_HOST is set but %s is not", n)
@@ -153,24 +156,25 @@ func loadHubConfig(role Role, getenv Getenv, c *Config) error {
 }
 
 // InstallConfig is what the admin role needs to print an install command (p4-nodes 3.3, 4.2 step 1): the host
-// the nodes call, and the two volumes it mounts read-only, hub_public (the pin the hub writes) and the signed
-// bundles with root.json. All three are set or none: a half set would print a command that cannot work.
+// the nodes call, and the three read-only directories it reads: hub_public (the pin the hub writes), the signed bundles (written
+// by the worker) and the trust directory that holds root.json. All four are set or none: a half set would print a command that cannot work.
 //
 //	CTRLZ_HUB_HOST         the names and addresses of the hub leaf; the first is the install host
 //	CTRLZ_HUB_PUBLIC_DIR   the volume hub_tls.spki is read from
-//	CTRLZ_BUNDLES_DIR      root.json and the signed bundles
+//	CTRLZ_BUNDLES_DIR      the signed bundles
+//	CTRLZ_TRUST_DIR        root.json, from a directory no container writes: the root is the --root the command carries
 type InstallConfig struct {
-	Host, PublicDir, BundlesDir string
+	Host, PublicDir, BundlesDir, TrustDir string
 }
 
 // Enabled says whether the admin can print install commands.
 func (i InstallConfig) Enabled() bool { return i.Host != "" }
 
 func loadInstallConfig(getenv Getenv, c *Config) error {
-	i := InstallConfig{Host: getenv("CTRLZ_HUB_HOST"), PublicDir: getenv("CTRLZ_HUB_PUBLIC_DIR"), BundlesDir: getenv("CTRLZ_BUNDLES_DIR")}
-	for n, v := range map[string]string{"CTRLZ_HUB_HOST": i.Host, "CTRLZ_HUB_PUBLIC_DIR": i.PublicDir, "CTRLZ_BUNDLES_DIR": i.BundlesDir} {
-		if v == "" && (i.Host != "" || i.PublicDir != "" || i.BundlesDir != "") {
-			return fmt.Errorf("the install command needs CTRLZ_HUB_HOST, CTRLZ_HUB_PUBLIC_DIR and CTRLZ_BUNDLES_DIR together, and %s is not set", n)
+	i := InstallConfig{Host: getenv("CTRLZ_HUB_HOST"), PublicDir: getenv("CTRLZ_HUB_PUBLIC_DIR"), BundlesDir: getenv("CTRLZ_BUNDLES_DIR"), TrustDir: getenv("CTRLZ_TRUST_DIR")}
+	for n, v := range map[string]string{"CTRLZ_HUB_HOST": i.Host, "CTRLZ_HUB_PUBLIC_DIR": i.PublicDir, "CTRLZ_BUNDLES_DIR": i.BundlesDir, "CTRLZ_TRUST_DIR": i.TrustDir} {
+		if v == "" && (i.Host != "" || i.PublicDir != "" || i.BundlesDir != "" || i.TrustDir != "") {
+			return fmt.Errorf("the install command needs CTRLZ_HUB_HOST, CTRLZ_HUB_PUBLIC_DIR, CTRLZ_BUNDLES_DIR and CTRLZ_TRUST_DIR together, and %s is not set", n)
 		}
 	}
 	// The keys and the listen address are the hub's alone; the admin mounts no private key (N8).
@@ -184,13 +188,14 @@ func loadInstallConfig(getenv Getenv, c *Config) error {
 }
 
 // newInstaller builds the install command maker of the admin role, or nil when the deployment has no hub host.
-// The directories are read through os.DirFS, which cannot leave its root, so a name in a manifest or a pin file
-// can never reach another file. A production admin refuses the lab test root, as the hub does.
+// The bundles and the trust directory are read through internal/bundleroot (one os.Root, no link, no FIFO), because the worker writes the
+// bundles, and the root comes from the trust directory alone; the pin volume is the hub's own, read through os.DirFS. A production admin refuses the lab test root, as the hub does.
 func newInstaller(cfg Config) (*nodeadmin.Installer, error) {
 	if !cfg.Install.Enabled() {
 		return nil, nil
 	}
-	ic := nodeadmin.InstallConfig{HubHost: cfg.Install.Host, Public: os.DirFS(cfg.Install.PublicDir), Bundles: os.DirFS(cfg.Install.BundlesDir)}
+	ic := nodeadmin.InstallConfig{HubHost: cfg.Install.Host, Public: os.DirFS(cfg.Install.PublicDir),
+		Bundles: bundleroot.New(cfg.Install.BundlesDir), Trust: bundleroot.New(cfg.Install.TrustDir)}
 	if cfg.Env == EnvProduction {
 		ic.DenyRootKeys = hub.LabRootKeyIDs()
 	}
@@ -213,7 +218,7 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 	deps := hub.Deps{
 		Stores: pools.Stores(), Now: appclock.Now, Log: log,
 		NodeCAKeyPEM: cfg.Hub.nodeCAKey.Reveal(), NodeCAPEM: caPEM, HubKeyPEM: cfg.Hub.tlsKey.Reveal(), ZoneKeyPEM: cfg.Hub.zoneCAKey.Reveal(),
-		HubHost: cfg.Hub.Host, PublicDir: cfg.Hub.PublicDir, BundlesDir: cfg.Hub.BundlesDir, NTSDir: cfg.Hub.NTSDir,
+		HubHost: cfg.Hub.Host, PublicDir: cfg.Hub.PublicDir, BundlesDir: cfg.Hub.BundlesDir, TrustDir: cfg.Hub.TrustDir, NTSDir: cfg.Hub.NTSDir,
 		PolicyKeyPEM: cfg.Hub.policyKey.Reveal(), WildcardKeyPEM: cfg.Hub.wildcardKey.Reveal(), BlockRootKey: cfg.Hub.blockRootKey.Reveal(), ArtifactsDir: cfg.Hub.ArtifactsDir,
 	}
 	if cfg.Env == EnvProduction {

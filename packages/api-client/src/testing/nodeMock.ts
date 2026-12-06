@@ -13,6 +13,7 @@ import {
   type KeptRow,
   type NodeEnrollmentRow,
   type NodeView,
+  type Overview,
   type PairView,
   type TakenClaim,
 } from "./adminFixtures.ts";
@@ -37,6 +38,8 @@ export type NodeMockState = {
   givenUp: AddressGivenUp[];
   freeDns: FreeDnsSettings;
   counters: FreeCounterRow[];
+  /** The hub's ingest state of `GET /overview` (P5 8.9). Absent until the hub has written one, as the route leaves it out. */
+  ingest?: Overview["ingest"];
   domain: DomainSettings;
   certificates: CertificateView[];
   /** What a revoked node's reports hold, for `GET /nodes/{id}/reports` (the same for every node): claims newest first, and the rows the job kept. */
@@ -124,6 +127,7 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       const active = nodes.filter((n) => n.status === "active" && n.qps !== undefined);
       const qps = active.length ? active.reduce((sum, n) => sum + (n.qps ?? 0), 0) : undefined;
       const body = overviewFixture(nodes, {config_head: Math.max(0, ...nodes.map((n) => n.config_head)), free_dns: state.freeDns});
+      if (state.ingest) body.ingest = state.ingest;
       // The figure is absent until a Heartbeat carries one, not zero.
       if (qps === undefined) delete body.qps;
       else body.qps = qps;

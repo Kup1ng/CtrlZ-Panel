@@ -73,10 +73,13 @@ named:
   - {table: certificates, name: hub_read, cmd: SELECT, role: ctrlz_hub, qual: "(kind = ANY (ARRAY['wildcard'::text, 'node_ca'::text, 'zone_ca'::text]))", with_check: null}
   - {table: certificates, name: hub_issue, cmd: INSERT, role: ctrlz_hub, qual: null, with_check: "((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))"}
   - {table: certificates, name: hub_retire, cmd: UPDATE, role: ctrlz_hub, qual: "((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))", with_check: "((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))"}
-  - {table: certificates, name: worker_all, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
+  # P6 (0117, p6-ops 3.2 item 5): the worker reads every row, inserts an active issued row of the three kinds and moves the state and the ARI start of such a row.
+  - {table: certificates, name: worker_read, cmd: SELECT, role: ctrlz_worker, qual: "true", with_check: null}
+  - {table: certificates, name: worker_issue, cmd: INSERT, role: ctrlz_worker, qual: null, with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'issued'::text) AND (state = 'active'::text))"}
+  - {table: certificates, name: worker_update, cmd: UPDATE, role: ctrlz_worker, qual: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'issued'::text))", with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'issued'::text))"}
   - {table: certificates, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: certificates, name: admin_upload, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'uploaded'::text) AND (state = 'active'::text))"}
-  - {table: certificates, name: admin_retire, cmd: UPDATE, role: ctrlz_admin, qual: "(source = 'uploaded'::text)", with_check: "(source = 'uploaded'::text)"}
+  - {table: certificates, name: admin_retire, cmd: UPDATE, role: ctrlz_admin, qual: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'active'::text))", with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'retired'::text))"}
   - {table: certificates, name: tenant_zone_ca, cmd: SELECT, role: ctrlz_tenant, qual: "(kind = 'zone_ca'::text)", with_check: null}
   - {table: certificates, name: domain_apply_read, cmd: SELECT, role: ctrlz_domain_apply, qual: "(kind = ANY (ARRAY['panel'::text, 'admin'::text, 'wildcard'::text]))", with_check: null}
   # P4b (migration 0105). The hub serves every account, so it reads every block_roots row and gives an empty one its
@@ -100,3 +103,23 @@ named:
   - {table: auth_tickets, name: scoped_tenant, cmd: ALL, role: ctrlz_scoped, qual: "(subject_tenant = ctrlz.current_tenant_id())", with_check: "(subject_tenant = ctrlz.current_tenant_id())"}
   - {table: announcements, name: scoped_tenant, cmd: SELECT, role: ctrlz_scoped, qual: "((ctrlz.current_tenant_id() IS NOT NULL) AND ((audience = 'all'::text) OR (tenant_id = ctrlz.current_tenant_id())))", with_check: null}
   - {table: otp_challenges, name: scoped_tenant, cmd: SELECT, role: ctrlz_scoped, qual: "(tenant_id = ctrlz.current_tenant_id())", with_check: null}
+  # P6 (0117). Rows a role deletes only when old, and the revocation of an active row: the database says which rows, a column grant cannot.
+  - {table: acme_orders, name: worker_all, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
+  - {table: acme_orders, name: worker_finished, cmd: DELETE, role: ctrlz_worker, restrictive: true, qual: "((state = ANY (ARRAY['done'::text, 'failed'::text])) AND (finished_at < (now() - '180 days'::interval)))", with_check: null}
+  - {table: acme_orders, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: acme_orders, name: admin_queue, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "true"}
+  - {table: certificate_revocations, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: certificate_revocations, name: admin_request, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "(EXISTS ( SELECT 1\n   FROM ctrlz.certificates c\n  WHERE ((c.id = certificate_revocations.certificate_id) AND (c.state = 'active'::text) AND (c.kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])))))"}
+  - {table: certificate_revocations, name: worker_all, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
+  - {table: certificate_revocations, name: hub_read, cmd: SELECT, role: ctrlz_hub, qual: "true", with_check: null}
+  - {table: certificate_revocations, name: domain_apply_read, cmd: SELECT, role: ctrlz_domain_apply, qual: "true", with_check: null}
+  - {table: bundle_requests, name: worker_all, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
+  - {table: bundle_requests, name: worker_old, cmd: DELETE, role: ctrlz_worker, restrictive: true, qual: "(created_at < (now() - '30 days'::interval))", with_check: null}
+  - {table: bundle_requests, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: bundle_requests, name: admin_request, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "true"}
+  - {table: bundle_uploads, name: admin_select, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: bundle_uploads, name: admin_delete, cmd: DELETE, role: ctrlz_admin, qual: "true", with_check: null}
+  - {table: bundle_uploads, name: admin_insert, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "(state = 'open'::text)"}
+  - {table: bundle_uploads, name: admin_update, cmd: UPDATE, role: ctrlz_admin, qual: "(state = 'open'::text)", with_check: "(state = ANY (ARRAY['open'::text, 'received'::text]))"}
+  - {table: bundle_uploads, name: worker_all, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
+  - {table: bundle_uploads, name: worker_old, cmd: DELETE, role: ctrlz_worker, restrictive: true, qual: "(created_at < (now() - '1 day'::interval))", with_check: null}

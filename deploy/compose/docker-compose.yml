@@ -27,7 +27,9 @@
 #     TestNoPasswordIsAnEnvironmentOfALongRunningProcess refuses ANY other assignment before a
 #     command, `export` or `env` in a file of deploy/ or scripts/, whatever the variable is called, and
 #     lists the lines it allows with the reason (round 16, admin-r16-5).
-#   - Every container has no-new-privileges, a memory limit and rotated logs, and drops every capability. Every
+#   - Every container has no-new-privileges, a memory limit and rotated logs, drops every capability and runs under
+#     deploy/compose/seccomp.json (p6-ops 9.5: moby's default with x86_64 alone, setsockopt refusing IP_OPTIONS and no io_uring;
+#     tools/genseccomp writes it; caddy-init too, since network_mode none still gives it a loopback of its own). Every
 #     container with a network of its own also turns MPTCP off in it (sysctls net.mptcp.enabled 0; a new network
 #     namespace starts with it on, whatever the host says). All but postgres and clickhouse have a read-only root, and
 #     add back only what the file names: caddy NET_BIND_SERVICE (its binary carries that file capability) and caddy-init
@@ -70,7 +72,10 @@ x-logging: &logging
 x-hardened: &hardened
   restart: unless-stopped
   logging: *logging
-  security_opt: ["no-new-privileges:true"]
+  # The profile of p6-ops 9.5 (tools/genseccomp, go generate ./deploy): moby's default with x86_64 alone, setsockopt only by per-bit rules
+  # that refuse IP_OPTIONS (level 0, optname 4) and no io_uring, so a container past its code cannot send IPv4 with options. Compose reads
+  # the file itself and hands its text to Docker; the path is relative to this directory. caddy-init has it too: its network_mode none still gives it a loopback of its own.
+  security_opt: ["no-new-privileges:true", "seccomp=./seccomp.json"]
   cap_drop: ["ALL"]
   read_only: true
   pids_limit: 512
@@ -169,7 +174,7 @@ services:
   caddy-init:
     restart: "no"
     logging: *logging
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ["no-new-privileges:true", "seccomp=./seccomp.json"]
     cap_drop: ["ALL"]
     cap_add: ["CHOWN"]
     read_only: true
@@ -268,6 +273,8 @@ services:
     # empty at start (the image owns /spool).
     volumes:
       - api_spool:/spool
+      # The GeoIP files the worker writes (p6-catalog 3.3): read-only here, through one os.Root on the mount point (p6-ops 6.2 item 8).
+      - /srv/ctrlz/geoip:/srv/ctrlz/geoip:ro
     # pub_invite_sign is the public half of the key that signs invite links (D67): the api can open a link and cannot make one.
     # clickhouse_api_password is the reader's (P5 6.1): ClickHouse user ctrlz_api at clickhouse:9000.
     secrets: [pg_tenant_password, clickhouse_api_password, valkey_password_api, kek_user_totp, kek_otp_delivery, kek_auth_mac, kek_doh_token, pub_invite_sign]
@@ -297,7 +304,9 @@ services:
       # volumes below, which hold the pin the hub writes and the signed bundles.
       CTRLZ_HUB_HOST: ${CTRLZ_HUB_HOST:-localhost}
       CTRLZ_HUB_PUBLIC_DIR: /var/lib/ctrlz/hub_public
-      CTRLZ_BUNDLES_DIR: /var/lib/ctrlz/bundles
+      CTRLZ_BUNDLES_DIR: /srv/ctrlz/bundles
+      # root.json comes from the trust directory (root-owned, read-only) and never from the bundles directory the worker writes (p6-ops 3.3, O2b-r1-3).
+      CTRLZ_TRUST_DIR: /etc/ctrlz/trust
       # The public halves of the intake keys: an uploaded certificate's private key is sealed to them (spec P4 3.3, 4.3).
       CTRLZ_WILDCARD_INTAKE_PUB_FILE: /run/secrets/wildcard_intake_pub
       CTRLZ_WEB_INTAKE_PUB_FILE: /run/secrets/web_intake_pub
@@ -308,11 +317,17 @@ services:
       # The admin container has 128 MiB: one 46 MiB hash, and no stored hash larger than the budget.
       CTRLZ_ARGON2_BUDGET_MIB: ${CTRLZ_ADMIN_ARGON2_BUDGET_MIB:-64}
       GOMEMLIMIT: ${GOMEMLIMIT_ADMIN:-96MiB}
-    secrets: [pg_admin_password, valkey_password_admin, kek_admin_totp, kek_sms_cred, kek_admin_mac, kek_invite_sign, wildcard_intake_pub, web_intake_pub]
-    # Read-only: hub_tls.spki for the install command, and the signed bundles and root.json it checks (P4 3.3).
+    # acme_key_pub: the public half of the ACME key, which the admin seals an EAB value to (p6-ops 3.3, 5.2). It holds no private half.
+    secrets: [pg_admin_password, valkey_password_admin, kek_admin_totp, kek_sms_cred, kek_admin_mac, kek_invite_sign, wildcard_intake_pub, web_intake_pub, acme_key_pub]
+    # hub_public: hub_tls.spki for the install command, read-only. The host directories are p6-ops 3.3's, at the same path inside: the signed
+    # bundles and root.json the install command checks (read-only), the GeoIP files the worker writes (read-only), the inbox an uploaded file
+    # waits in until the worker takes it (the one read-write bind of the admin) and the trust files (read-only).
     volumes:
       - hub_public:/var/lib/ctrlz/hub_public:ro
-      - ../../deploy/bundles:/var/lib/ctrlz/bundles:ro
+      - /srv/ctrlz/bundles:/srv/ctrlz/bundles:ro
+      - /srv/ctrlz/geoip:/srv/ctrlz/geoip:ro
+      - /srv/ctrlz/inbox:/srv/ctrlz/inbox
+      - /etc/ctrlz/trust:/etc/ctrlz/trust:ro
     healthcheck:
       <<: *go-health-8080
       test: ["CMD", "/usr/local/bin/ctrlz", "healthcheck", "http://127.0.0.1:8081/healthz"]
@@ -345,19 +360,36 @@ services:
       # compiler compiles a tenant at a time in the same process that sends the SMS codes; the ceiling sits under the
       # container limit so the collector works before the cgroup kill, which would also stop the SMS sender and the sweeps
       # of every tenant.
-      GOMEMLIMIT: ${GOMEMLIMIT_WORKER:-200MiB}
+      GOMEMLIMIT: ${GOMEMLIMIT_WORKER:-560MiB}
       # The resolver of the DDNS job (P4 8): empty is the pinned resolvers of the worker's dns, or tls://host or https://host/path (a DoT or DoH server).
       CTRLZ_DDNS_RESOLVER: ${CTRLZ_DDNS_RESOLVER:-}
       CTRLZ_CH_USER: ctrlz_janitor
       CTRLZ_CH_PASSWORD_FILE: /run/secrets/clickhouse_janitor_password
-    # The preview job and the janitor are two ClickHouse users, one secret each (P5 3.4).
-    secrets: [pg_worker_password, pg_compiler_password, clickhouse_preview_password, clickhouse_janitor_password, kek_sms_cred, kek_otp_delivery]
+      # The optional release mirror of the update classes (p6-ops 6.1): an HTTPS base with index.json and the .ctrlz files. Empty, the default, means
+      # offline only. It can withhold a release, never forge one, since every file is verified against the root.
+      CTRLZ_RELEASE_MIRROR: ${CTRLZ_RELEASE_MIRROR:-}
+    # The preview job and the janitor are two ClickHouse users, one secret each (P5 3.4). The rest is P6's (p6-ops 3.3): acme_key (X25519, seals the
+    # ACME account keys and EAB values) with its public half, catalog_key (Ed25519, signs the geoip and dnsroot manifests), egress_proxy (one line or
+    # empty: the proxy of internal/fetch) and the public halves of the two intake keys, to which an issued key is sealed. The worker is the one
+    # service that mounts each of the three private files and mounts no *_intake_key (internal/lint TestComposeHostMountsAreThoseOfTheSpec).
+    secrets: [pg_worker_password, pg_compiler_password, clickhouse_preview_password, clickhouse_janitor_password, kek_sms_cred, kek_otp_delivery, acme_key, acme_key_pub, catalog_key, egress_proxy, wildcard_intake_pub, web_intake_pub]
+    # The host directories of p6-ops 3.3, at the same path inside. The worker parses hostile data and writes five of them: the bundles, the
+    # catalogue files and the GeoIP files (the other services read them through one os.Root), the inbox it takes uploads from, and hostfw, where
+    # it writes nodes.json for the host firewall (p6-ops 9.5: the hub must not, since probes sets its own egress; internal/lint holds it to the worker
+    # alone). It reads the trust files and what firewall apply last saw, and writes neither.
     volumes:
       - artifacts:/var/lib/ctrlz/artifacts
+      - /srv/ctrlz/bundles:/srv/ctrlz/bundles
+      - /srv/ctrlz/catalog:/srv/ctrlz/catalog
+      - /srv/ctrlz/geoip:/srv/ctrlz/geoip
+      - /srv/ctrlz/inbox:/srv/ctrlz/inbox
+      - /srv/ctrlz/hostfw:/srv/ctrlz/hostfw
+      - /etc/ctrlz/trust:/etc/ctrlz/trust:ro
+      - /var/lib/ctrlz-host:/var/lib/ctrlz-host:ro
     healthcheck:
       <<: *go-health-8080
       test: ["CMD", "/usr/local/bin/ctrlz", "healthcheck", "http://127.0.0.1:8083/healthz"]
-    mem_limit: ${MEM_WORKER:-256m}
+    mem_limit: ${MEM_WORKER:-640m}
     # The pinned resolvers of the host (p6-ops 9.5), and no other. The worker is the one service that resolves names outside the
     # stack: the DDNS job looks up the host names tenants enter, and the SMS drivers dial their gateway by name. With no `dns` key
     # Docker's embedded resolver forwards from the host namespace to whatever the host resolves with (ctrld on 127.0.0.1 in D80),
@@ -398,7 +430,9 @@ services:
       CTRLZ_HUB_TLS_KEY_FILE: /run/secrets/hub_tls_key
       CTRLZ_ZONE_CA_KEY_FILE: /run/secrets/zone_ca_key
       CTRLZ_HUB_PUBLIC_DIR: /var/lib/ctrlz/hub_public
-      CTRLZ_BUNDLES_DIR: /var/lib/ctrlz/bundles
+      CTRLZ_BUNDLES_DIR: /srv/ctrlz/bundles
+      # root.json comes from the trust directory (root-owned, read-only) and never from the bundles directory the worker writes (p6-ops 3.3, O2b-r1-3).
+      CTRLZ_TRUST_DIR: /etc/ctrlz/trust
       # The key that signs the heads GetHead returns (3.3), and the blobs and snapshots the compiler wrote, read-only: the hub
       # has its own variable for the volume, since the worker's is the one that writes it.
       CTRLZ_POLICY_KEY_FILE: /run/secrets/policy_key
@@ -438,9 +472,16 @@ services:
     # reads it to print the install command. bundles: the signed bundles and root.json, read-only.
     volumes:
       - hub_public:/var/lib/ctrlz/hub_public
-      - ../../deploy/bundles:/var/lib/ctrlz/bundles:ro
+      # The host directories of p6-ops 3.3, at the same path inside, all read-only but the NTS one: the signed bundles, the catalogue tables the
+      # compiler reads (p6-catalog 3.3) and the trust files. The worker writes the first two and parses hostile data, so every read goes
+      # through one os.Root on the mount point (p6-ops 6.2 item 8).
+      - /srv/ctrlz/bundles:/srv/ctrlz/bundles:ro
+      - /srv/ctrlz/catalog:/srv/ctrlz/catalog:ro
+      - /etc/ctrlz/trust:/etc/ctrlz/trust:ro
       - artifacts:/var/lib/ctrlz/artifacts:ro
-      - ../../deploy/chrony/nts:/var/lib/ctrlz/nts
+      # The NTS leaf of the host's chrony: a directory of the host that no release replaces (p6-ops 3.3, 9.5), owned by 65532 with the group
+      # chrony reads by, and the one directory the hub may write. It was deploy/chrony/nts of the release tree.
+      - /etc/chrony/ctrlz-nts:/var/lib/ctrlz/nts
       # The host's chrony start mark, read-only: root's command writes it, and a directory the hub can write must never be one root opens (7.10, HA-r1-3).
       - ../../deploy/chrony/nts-mark:/var/lib/ctrlz/nts-mark:ro
       # The write-ahead log of P5 5.3. A named volume of a scratch image is owned by root, so caddy-init
@@ -539,7 +580,9 @@ services:
       CTRLZ_CADDY_TLS_DIR: /caddy-data/ctrlz-tls
     secrets: [pg_domain_apply_password, web_intake_key]
     volumes:
-      - ./.env:/compose/.env:ro
+      # The current .env, read-only. On a release the environment file lives outside the release (/etc/ctrlz/compose.env, p6-ops 3.3, 9.2), so its
+      # path is a variable that file sets; with none, the .env of this directory as before.
+      - ${CTRLZ_ENV_FILE:-./.env}:/compose/.env:ro
       - caddy_data:/caddy-data
     mem_limit: 128m
     # The only address pg_hba.conf lets ctrlz_domain_apply log in from. Keep this address and the one in
@@ -626,7 +669,7 @@ services:
     dns: *no-external-dns
     restart: unless-stopped
     logging: *logging
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ["no-new-privileges:true", "seccomp=./seccomp.json"]
     # Not the x-hardened block: the root file system stays writable and the user is the image's own. The entry still starts as root
     # for one purpose and keeps these five capabilities for it alone: the entrypoint owns the data directory (CHOWN, FOWNER,
     # DAC_OVERRIDE: the directory belongs to the server user and is mode 0700) and then drops to the server user for the life
@@ -741,7 +784,7 @@ services:
     dns: *no-external-dns
     restart: unless-stopped
     logging: *logging
-    security_opt: ["no-new-privileges:true"]
+    security_opt: ["no-new-privileges:true", "seccomp=./seccomp.json"]
     # Not the x-hardened block: the root file system stays writable and the user is the image's own. The entry still starts as root
     # for one purpose and keeps these five capabilities for it alone: the entrypoint owns the data directory (CHOWN, FOWNER,
     # DAC_OVERRIDE: the directory belongs to the server user and is mode 0700) and then drops to the server user for the life
@@ -1091,6 +1134,16 @@ secrets:
     file: ${CTRLZ_SECRETS_DIR:-../../secrets}/spool_key
   spool_key_prev:
     file: ${CTRLZ_SECRETS_DIR:-../../secrets}/spool_key_prev
+  # P6 (p6-ops 3.3), made by scripts/gen-secrets.sh and mounted by the worker alone; acme_key_pub is the admin's too. egress_proxy is one line
+  # (http:// or socks5:// and an address and port, credentials allowed) or an empty file, the default: it is never in a database, a page or a log.
+  acme_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/acme_key
+  acme_key_pub:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/acme_key_pub
+  catalog_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/catalog_key
+  egress_proxy:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/egress_proxy
   # One key file per domain (spec 8.1), derived from kek_root by
   # scripts/gen-secrets.sh. kek_root itself is never mounted into a container.
   kek_user_totp:

@@ -236,7 +236,11 @@ for (const {lang, dir} of LOCALES) {
       await context.close();
     });
 
-    test("an offline browser gets a banner and the layout keeps its height", async ({page, context}) => {
+    test("an offline browser gets a banner and the layout keeps its height", async ({page, context, guard}) => {
+      // The browser asks for the tab icon again when it goes offline, and logs that failed request as a console error; whether it lands inside
+      // the test window is a race (it failed in one of two languages of a GitHub run). Only this cause is allowed: a 4xx, a 5xx or an
+      // external request still fails the test.
+      guard.allowConsole(/ERR_INTERNET_DISCONNECTED/);
       await page.goto(`/${lang}/profiles`);
       await expect(page.locator(".banner-stack")).toHaveCount(0);
       await context.setOffline(true);

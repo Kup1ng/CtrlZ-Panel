@@ -79,6 +79,13 @@ for (const theme of themes) {
   });
 }
 
+describe("the soft success chip (light)", () => {
+  it("takes the measured text token, since the stock foreground fell under 4.5:1 on the secondary surface", () => {
+    const colours = block(tokens, "html.flat-light");
+    expect(declared(colours, "--success-soft-foreground")).toBe("var(--success-text)");
+  });
+});
+
 describe("accent text on a secondary button under the pointer (light)", () => {
   it("--accent-soft-foreground reaches 4.5:1 on #e1e1e2, the fill the secondary button darkens to", () => {
     const colours = block(tokens, "html.flat-light");

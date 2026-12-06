@@ -549,6 +549,12 @@ func (s *Service) FetchBundle(req *hubv1.FetchBundleRequest, srv grpc.ServerStre
 		return status.Error(codes.NotFound, "no such bundle")
 	}
 	f, size, err := s.Bundles.OpenBundleFile(req.GetVersion(), req.GetPath())
+	var busy interface{ Busy() bool }
+	if errors.As(err, &busy) && busy.Busy() {
+		// No place to check the manifest right now: nothing is wrong with the bundle, so the code is Unavailable and not NotFound. The
+		// node reports any error alike today and decides its own retry (O2b-r1-2.1).
+		return status.Error(codes.Unavailable, "busy, try again")
+	}
 	if err != nil {
 		return status.Error(codes.NotFound, "no such bundle")
 	}

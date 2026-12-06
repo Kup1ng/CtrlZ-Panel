@@ -120,6 +120,16 @@ global:
   - system_settings
   - update_status
   - webauthn_config
+  # P6 (migration 0117): the ACME issuer, revocation and the bundle store.
+  - acme_accounts
+  - acme_challenge_acks
+  - acme_challenges
+  - acme_orders
+  - acme_settings
+  - bundle_requests
+  - bundle_uploads
+  - certificate_revocations
+  - node_bundle_wants
 
 # Global columns that carry a tenant id as a plain value. No global table has
 # a foreign key to a tenant row.
@@ -137,6 +147,12 @@ global_rls:
   # certificates: the hub, the admin, the worker, the tenant and ctrlz_domain_apply each see the rows of their
   # own kinds (P4 3.2 item 5), so the sealed keys of one party's certificates are not the others' to read.
   - certificates
+  # P6 (0117): rows a role may delete only when they are old (acme_orders, bundle_requests, bundle_uploads), or insert only for another
+  # row (certificate_revocations); a column grant cannot say which rows.
+  - acme_orders
+  - bundle_requests
+  - bundle_uploads
+  - certificate_revocations
   - otp_challenges
   - sms_counters
 

@@ -14,6 +14,7 @@ policy block_pages tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.curr
 policy block_roots hub_issue UPDATE PERMISSIVE using=true check=true
 policy block_roots hub_read SELECT PERMISSIVE using=true check=-
 policy block_roots tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy certificate_revocations hub_read SELECT PERMISSIVE using=true check=-
 policy certificates hub_issue INSERT PERMISSIVE using=- check=((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))
 policy certificates hub_read SELECT PERMISSIVE using=(kind = ANY (ARRAY['wildcard'::text, 'node_ca'::text, 'zone_ca'::text])) check=-
 policy certificates hub_retire UPDATE PERMISSIVE using=((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text)) check=((kind = ANY (ARRAY['node_ca'::text, 'zone_ca'::text])) AND (source = 'issued'::text))
@@ -57,6 +58,11 @@ policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_te
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 schema ctrlz USAGE
 schema ctrlz_fn USAGE
+table acme_challenge_acks INSERT
+table acme_challenge_acks SELECT
+table acme_challenge_acks UPDATE (acked_at, seen_at)
+table acme_challenges SELECT
+table acme_challenges UPDATE (needed, ready_at)
 table activity_coverage INSERT
 table activity_coverage SELECT
 table activity_coverage UPDATE
@@ -86,6 +92,7 @@ table catalog_service_alias SELECT
 table catalog_service_category SELECT
 table catalog_service_domain SELECT
 table catalog_versions SELECT
+table certificate_revocations SELECT (certificate_id)
 table certificates INSERT (chain_pem, kind, names, not_after, not_before, source, state)
 table certificates SELECT (chain_pem, id, kind, names, not_after, not_before, source, state, wrapped_key_ct)
 table certificates UPDATE (state)
@@ -116,6 +123,7 @@ table leases SELECT
 table leases UPDATE
 table location_availability SELECT
 table locations SELECT
+table node_bundle_wants SELECT
 table node_certs INSERT
 table node_certs SELECT
 table node_certs UPDATE

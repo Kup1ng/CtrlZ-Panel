@@ -91,7 +91,8 @@ func runApplyScriptStderr(t *testing.T, oneShotOut string, oneShotCode string, c
 		}
 		cmd = exec.Command(sh, "-c", `exec 2>/dev/full; exec sh "$0"`, filepath.ToSlash(script))
 	}
-	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"CTRLZ_HOST_LOCK="+filepath.ToSlash(filepath.Join(root, "host.lock")), "CTRLZ_RESTORE_JSON="+filepath.ToSlash(filepath.Join(root, "no-restore.json")))
 	out, err := cmd.CombinedOutput()
 	r := applyRun{out: string(out)}
 	if ee, ok := err.(*exec.ExitError); ok {

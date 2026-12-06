@@ -106,4 +106,3 @@ table schedule_windows SELECT
 table tenant_assets SELECT
 table tenant_entitlements SELECT
 table tenants SELECT (admin_hold, id, plan_id, status)
-table update_status SELECT

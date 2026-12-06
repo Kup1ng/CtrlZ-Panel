@@ -1,6 +1,7 @@
 package nodeadmin
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -29,6 +31,8 @@ const nodeScriptPath = "packaging/install/node.sh"
 
 const (
 	maxFile = 1 << 20
+	// maxCandidates is how many version directories scriptHash tries (the same bound as internal/hub/hubinstall).
+	maxCandidates = 8
 	// hubPort is the node port the hub listens on (p4-nodes open question 1).
 	hubPort = "9443"
 	// pinFile is what the hub writes to the volume it shares read-only with admin (3.3).
@@ -40,8 +44,10 @@ const (
 type InstallConfig struct {
 	// HubHost is CTRLZ_HUB_HOST, comma separated; the first entry is the host the command names.
 	HubHost string
-	// Public holds hub_tls.spki, Bundles holds root.json and node/<version>/manifest.json.
-	Public, Bundles fs.FS
+	// Public holds hub_tls.spki. Bundles holds node/<version>/manifest.json and is a directory the worker writes (production passes an
+	// internal/bundleroot tree). Trust holds root.json and is a directory no container writes: the root is what the command tells a new node
+	// to trust, so a compromised worker must not be able to choose it (p6-ops 3.3).
+	Public, Bundles, Trust fs.FS
 	// DenyRootKeys are key ids (hex) a production root must not hold (the lab test root's).
 	DenyRootKeys []string
 }
@@ -65,7 +71,7 @@ func NewInstaller(cfg InstallConfig) (*Installer, error) {
 			return nil, errors.New("nodeadmin: the hub host has a character the install script refuses")
 		}
 	}
-	if cfg.Public == nil || cfg.Bundles == nil {
+	if cfg.Public == nil || cfg.Bundles == nil || cfg.Trust == nil {
 		return nil, errors.New("nodeadmin: the install files are not mounted")
 	}
 	if strings.Contains(first, ":") { // an IPv6 literal is written in brackets in a URL and for --hub
@@ -146,7 +152,7 @@ func (i *Installer) pin() (string, error) {
 }
 
 func (i *Installer) root() ([]byte, *signv1.Root, error) {
-	b, err := readCapped(i.cfg.Bundles, "root.json")
+	b, err := readCapped(i.cfg.Trust, "root.json")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -180,15 +186,11 @@ func (i *Installer) scriptHash(root *signv1.Root, now time.Time) (string, error)
 			versions = append(versions, v)
 		}
 	}
-	for len(versions) > 0 {
-		best, at := versions[0], 0
-		for k, v := range versions {
-			if v > best {
-				best, at = v, k
-			}
-		}
-		versions = append(versions[:at], versions[at+1:]...)
-		if h, ok := i.bundleScript(root, best, now); ok {
+	// Highest first, and at most maxCandidates of them: the worker writes the directory, so the number of manifests that fail is not the
+	// operator's (O2b-r2-1; the hub applies the same bound).
+	slices.SortFunc(versions, func(a, b uint64) int { return cmp.Compare(b, a) })
+	for _, v := range versions[:min(len(versions), maxCandidates)] {
+		if h, ok := i.bundleScript(root, v, now); ok {
 			return h, nil
 		}
 	}

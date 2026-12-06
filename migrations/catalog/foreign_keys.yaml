@@ -8,7 +8,19 @@
 # without a line here. The test compares this list
 # with pg_constraint in both directions, so dropping a key is a failure.
 foreign_keys:
+  - "acme_accounts(accepted_by) -> admin_users(id) set_null"
+  - "acme_challenge_acks(challenge_id) -> acme_challenges(id) cascade"
+  - "acme_challenge_acks(node_id) -> nodes(id) cascade"
+  - "acme_challenges(order_id) -> acme_orders(id) cascade"
+  - "acme_orders(certificate_id) -> certificates(id) set_null"
+  - "acme_orders(requested_by) -> admin_users(id) set_null"
   - "admin_jobs(created_by) -> admin_users(id) set_null"
+  - "bundle_requests(created_by) -> admin_users(id) set_null"
+  - "bundle_uploads(admin_id) -> admin_users(id) cascade"
+  - "certificate_revocations(certificate_id) -> certificates(id) cascade"
+  - "certificate_revocations(requested_by) -> admin_users(id) set_null"
+  - "node_bundle_wants(created_by) -> admin_users(id) set_null"
+  - "node_bundle_wants(node_id) -> nodes(id) cascade"
   - "admin_sessions(admin_id) -> admin_users(id) cascade"
   - "analytics_read_floors(tenant_id) -> tenants(id) cascade"
   - "announcement_reads(announcement_id) -> announcements(id) cascade"

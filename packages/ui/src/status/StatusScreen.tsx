@@ -2,10 +2,12 @@
 
 // /status (spec p3 10, Plan T-125): a page of the panel itself, reached from the logo menu. P3 renders what it can truthfully measure, which is whether
 // this panel answers (api-client hooks/status.ts: a public probe every 30 seconds while a person is there, and a button that asks now). The health
-// of the DNS pair and the analytics ingest belong to P4 and P5, which add their rows here when they have something measured to say; until then
-// there is no row for them, because a row that always says "not reported" tells a person nothing and looks like a fault. Status is always an
-// icon and a word, never colour alone.
+// of the DNS pair belongs to P4, which adds its row when it has something measured to say; until then there is no row for it, because a row
+// that always says "not reported" tells a person nothing and looks like a fault. The analytics row is P5 8.9: the state the hub wrote for its
+// ingest (ok, delayed or unavailable) and the time of the newest row it stored, from `GET /analytics/status`, which is Postgres alone and so
+// answers while ClickHouse does not. It names no tenant and no count. Status is always an icon and a word, never colour alone.
 
+import {useAnalyticsStatus} from "@ctrlz/api-client/hooks/analytics.ts";
 import {usePanelProbe} from "@ctrlz/api-client/hooks/status.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
@@ -15,8 +17,7 @@ import {useTranslations} from "next-intl";
 
 import {SectionError} from "../feedback/SectionError.tsx";
 import {PageHeader} from "../shell/PageHeader.tsx";
-
-type Level = "ok" | "degraded" | "down" | "unknown";
+import {analyticsLevel, type Level} from "./statusParts.ts";
 
 const LEVEL: Record<Level, {color: "success" | "warning" | "danger" | "default"; icon: GeneralIconName}> = {
   ok: {color: "success", icon: "check"},
@@ -30,6 +31,11 @@ export function StatusScreen() {
   const f = useAppFormat();
   const probe = usePanelProbe();
   const data = probe.data;
+  const analytics = useAnalyticsStatus();
+  // TanStack keeps the last good `data` when a later refetch fails, so the data alone would go on saying "Working" after the route has
+  // stopped answering. A failed last read is "not reported", and the old answer and its time are not shown beside it.
+  const analyticsData = analytics.isError ? undefined : analytics.data;
+  const analyticsState = analyticsData ? analyticsLevel(analyticsData.state) : "unknown";
   const level: Level = !data ? "unknown" : !data.reachable ? "down" : data.degraded ? "degraded" : "ok";
 
   return (
@@ -52,7 +58,7 @@ export function StatusScreen() {
                 </p>
               </div>
             </div>
-            <Button variant="secondary" isPending={probe.isFetching} onPress={() => void probe.refetch()}>
+            <Button variant="secondary" isPending={probe.isFetching || analytics.isFetching} onPress={() => void Promise.all([probe.refetch(), analytics.refetch()])}>
               {t("statusPage.checkNow")}
             </Button>
           </div>
@@ -70,6 +76,15 @@ export function StatusScreen() {
             detail={data?.reachable ? t("statusPage.rows.panel.ms", {ms: f.number(data.ms)}) : undefined}
             loading={probe.isPending}
           />
+          <Row
+            id="analytics"
+            name={t("statusPage.rows.analytics.name")}
+            text={t(`statusPage.rows.analytics.text.${analyticsState}`)}
+            level={analyticsState}
+            label={t(`statusPage.rows.analytics.level.${analyticsState}`)}
+            detail={analyticsData?.newest_ts ? t("statusPage.rows.analytics.newest", {when: f.dateTime(analyticsData.newest_ts * 1000)}) : undefined}
+            loading={analytics.isPending}
+          />
         </ul>
         <p className="text-muted text-xs" data-testid="status-scope">
           {t("statusPage.scope")}
@@ -80,7 +95,7 @@ export function StatusScreen() {
   );
 }
 
-function Row({id, name, text, level, detail, loading = false}: {id: string; name: string; text: string; level: Level; detail?: string; loading?: boolean}) {
+function Row({id, name, text, level, label, detail, loading = false}: {id: string; name: string; text: string; level: Level; label?: string; detail?: string; loading?: boolean}) {
   const t = useTranslations("api");
   const chip = LEVEL[level];
   return (
@@ -95,7 +110,7 @@ function Row({id, name, text, level, detail, loading = false}: {id: string; name
       ) : (
         <Chip size="sm" color={chip.color} variant="soft" data-testid="status-chip">
           <Icon name={chip.icon} className="size-3.5" />
-          {t(`statusPage.level.${level}`)}
+          {label ?? t(`statusPage.level.${level}`)}
         </Chip>
       )}
     </li>

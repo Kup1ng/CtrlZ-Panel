@@ -59,9 +59,22 @@ const (
 // with the reason each is not a retention sweep. The key is the Go constant or the SQL
 // function.
 var sweepNotASweep = map[string]string{
-	"qOutboxFirstGate": "the day's outbox counter: an upsert from a one-row CTE whose conflict update touches the one counter row (day, 'global', 'outbox'), compared and written in the one statement (9.5, 9.6)",
-	"qCountersRefund":  "gives one message's count back to one shard of the day's global counter, picked by an ordered locking subselect that skips locked rows (LIMIT 1, never waits)",
-	"qRecoveryDelete":  "replaces the recovery codes of one user on regeneration: at most the ten of a set, not a retention sweep",
+	// P6 0117 (internal/store/acme.go, bundles.go, certs_issued.go): tables whose primary key is not id, written one row at a time by their key.
+	"qAcmeSettingsSet":       "writes the one row of the singleton acme_settings table (WHERE singleton); there is nothing to batch",
+	"qAcmeCAASeen":           "writes the one row of the singleton acme_settings table (WHERE singleton); there is nothing to batch",
+	"qAcmeAccountWorkerSet":  "writes the one account of one CA, named by its primary key ca (three rows exist); there is nothing to batch",
+	"qAcmeAccountAccept":     "writes the one account of one CA, named by its primary key ca (three rows exist); there is nothing to batch",
+	"qAcmeAccountSetEAB":     "writes the one account of one CA, named by its primary key ca (three rows exist); there is nothing to batch",
+	"qAcmeAccountDeactivate": "writes the one account of one CA, named by its primary key ca (three rows exist); there is nothing to batch",
+	"qAcmeAckSeen":           "writes the one ack of one node for one challenge, named by its whole primary key (challenge_id, node_id); there is nothing to batch",
+	"qNodeBundleWantClear":   "deletes the one want of one node and one kind, named by its whole primary key (node_id, kind); an operator action, not a timer",
+	"qUpdateStatusSet":       "writes the one row of one update class, named by its primary key class (ten rows exist); there is nothing to batch",
+	"qUpdateStatusEnable":    "writes the one row of one update class, named by its primary key class (ten rows exist); there is nothing to batch",
+	"qRevocationOutcome":     "writes the one revocation request of one certificate, named by its primary key certificate_id; there is nothing to batch",
+	"worker_alert_close":     "closes the one open alert of one kind and one key (alerts_open_key_uq allows no second), for the fourteen kinds the worker raises (p6-ops 6.6), when the condition is gone; named by its own parameters, not by a timer",
+	"qOutboxFirstGate":       "the day's outbox counter: an upsert from a one-row CTE whose conflict update touches the one counter row (day, 'global', 'outbox'), compared and written in the one statement (9.5, 9.6)",
+	"qCountersRefund":        "gives one message's count back to one shard of the day's global counter, picked by an ordered locking subselect that skips locked rows (LIMIT 1, never waits)",
+	"qRecoveryDelete":        "replaces the recovery codes of one user on regeneration: at most the ten of a set, not a retention sweep",
 	"worker_passkeys_mark_stale": "the RP ID change job: one tenant's credentials of another RP ID, in the one transaction that makes the change and its notices atomic (7.4); " +
 		"run by an admin action, not by a timer",
 	"worker_enforce_clear_without_live": "the second half of the RP ID change job, atomic with the first so nobody is locked out (7.4); run by an admin action, not by a timer",
@@ -91,6 +104,7 @@ var sweepNotASweep = map[string]string{
 	"auth_throttle_reset":               sweepSubject,
 	"keytool_totp_declare_lost":         sweepSubject,
 	"qDomainApplyCommit":                sweepSingle,
+	"qDomainApplyCertsCommit":           sweepSingle,
 	"qDomainSet":                        sweepSingle,
 	"qFreeDNSSet":                       sweepSingle,
 	"qProxySettingsSet":                 sweepSingle,
@@ -136,7 +150,7 @@ var sweepNotASweep = map[string]string{
 	"qHubConfigStates":                  "the upsert of what one node reported of its own configs (at most 64 entries of one Heartbeat, joined to the node's configs so another node's id writes nothing), keyed by config_id, the table's primary key; the hub sends it at most every 30 s or on a change",
 	"qHubBlockRootSet":                  "keyed by its whole primary key tenant_id, which this table has in place of id: the one root of the one account the statement names, given its certificate by the hub's pass of every 5 s",
 	"location_availability_sync":        "keeps the one row of (node, location) in step with the enabled configs of that pair, keyed by the whole primary key; the trigger of a write of one config, never a timer",
-	"node_alert_close":                  "closes the one open alert of one kind and one node (alerts_open_key_uq allows no second), for the eight kinds of P4b 11, when the condition is gone; named by its own parameters, not by a timer",
+	"node_alert_close":                  "closes the one open alert of one kind and one node (alerts_open_key_uq allows no second), for the eight kinds of P4b 11 and the four of p6-ops 6.6, when the condition is gone; named by its own parameters, not by a timer",
 	"hub_alert_close":                   "closes the one open alert of one kind and one key (alerts_open_key_uq allows no second), for the twelve kinds the hub raises about nodes and about itself, when the condition is gone; named by its own parameters, not by a timer",
 	"ip_claim_admin_add":                "releases the claims of one Endpoint of one tenant that lie inside the range an admin adds, locked in id order (id = ANY (ARRAY (SELECT id ... ORDER BY id FOR NO KEY UPDATE))); at most the 256 addresses of the widest range (a /24) and never more than the tenant's own quota, run by an admin action and not by a timer",
 }

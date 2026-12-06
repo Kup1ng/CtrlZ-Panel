@@ -224,7 +224,8 @@ func TestP4CertificatePolicies(t *testing.T) {
 	for _, role := range []string{"admin", "worker", "tenant"} {
 		want(t, role+" reads the sealed key", h.seq(role, nil, `SELECT wrapped_key_ct FROM ctrlz.certificates`), "42501")
 	}
-	want(t, "the tenant reads the chain", h.seq("tenant", nil, `SELECT chain_pem FROM ctrlz.certificates`), "42501")
+	// 0117: the tenant reads the chain and the names of the rows its policy shows, the zone CA rows, whose chain is public (the Linux script, 9.9).
+	want(t, "the tenant reads the chain", h.seq("tenant", nil, `SELECT chain_pem, names FROM ctrlz.certificates`), "")
 	want(t, "the tenant reads the root time", h.seq("tenant", nil, `SELECT kind, state, not_before FROM ctrlz.certificates`), "")
 
 	// ins builds an insert; extraCols and extraVals add one more column.

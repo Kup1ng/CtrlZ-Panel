@@ -427,13 +427,18 @@ func (s *Server) RejectNodeEnrollment(ctx context.Context, req gen.RejectNodeEnr
 	return gen.RejectNodeEnrollment204Response{}, nil
 }
 
+// maxSafeInt is 2^53-1, the largest count a JSON number holds for every reader of the document (the schema's maximum).
+const maxSafeInt = 1<<53 - 1
+
 // versionInfo reads the fields of the hub's Heartbeat summary that the page shows. The hub writes the JSON
 // (p4-nodes 3.2 item 8); a field of another type than the one expected is left out, so a change on the hub's
 // side shows as a missing value and never as an error of the page.
 type versionInfo struct {
 	nodeVersion, unboundVersion, catalogVersion string
 	blobMajorMax, quarantined, qps, cacheHit    *int
-	isolated                                    *bool
+	// spoolBytes and spoolDroppedRows are the node's log spool (P5 4.4, 8.9). They are int64 because they count bytes and rows, up to 2^53.
+	spoolBytes, spoolDroppedRows *int64
+	isolated                     *bool
 }
 
 func parseVersionInfo(raw []byte) versionInfo {
@@ -465,6 +470,14 @@ func parseVersionInfo(raw []byte) versionInfo {
 	v.quarantined = num("quarantined", 0, 1<<31-1)
 	v.qps = num("qps", 0, 1<<31-1)
 	v.cacheHit = num("cache_hit_permille", 0, 1000)
+	big := func(key string) *int64 {
+		var n int64
+		if json.Unmarshal(m[key], &n) == nil && n >= 0 && n <= maxSafeInt {
+			return &n
+		}
+		return nil
+	}
+	v.spoolBytes, v.spoolDroppedRows = big("spool_bytes"), big("spool_dropped_rows")
 	var b bool
 	if json.Unmarshal(m["isolated"], &b) == nil {
 		v.isolated = &b
@@ -486,6 +499,7 @@ func nodeView(n store.NodeRow) gen.NodeView {
 		CreatedAt: n.CreatedAt.UTC(), LastHeartbeatAt: timePtr(n.LastHeartbeatAt),
 		NodeVersion: nonEmpty(vi.nodeVersion), UnboundVersion: nonEmpty(vi.unboundVersion), CatalogVersion: nonEmpty(vi.catalogVersion),
 		BlobMajorMax: vi.blobMajorMax, Isolated: vi.isolated, Quarantined: vi.quarantined, Qps: vi.qps, CacheHitPermille: vi.cacheHit,
+		SpoolBytes: vi.spoolBytes, SpoolDroppedRows: vi.spoolDroppedRows,
 		AppliedSeq: n.AppliedSeq, ConfigHead: n.ConfigHead, AppliedSeqLag: lag,
 		DnsWithdrawn: n.DNSWithdrawn, DnsHold: n.DNSHold, DnsLastFailbackAt: timePtr(n.DNSLastFailback), DnsFlapUntil: timePtr(n.DNSFlapUntil),
 		PairPeerId: n.PairPeer, PendingRequests: n.PendingRequests,

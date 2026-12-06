@@ -72,6 +72,18 @@ func exemptFor(m map[string]stmtExempt, arg ast.Expr, table, text string) bool {
 // that is not here and is not keyed, ordered or skipping fails the lint, and so does an entry whose statement
 // no longer needs it.
 var rowOrderExempt = map[string]stmtExempt{
+	// P6 0117 (internal/store/acme.go, bundles.go, certs_issued.go): tables whose primary key is not id.
+	"qAcmeAccountWorkerSet":  {"acme_accounts", "names one row by ca, which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "97fec38c7e599dda7c1cd534c94522bba6a83c2022a5eea95349d1cb77cf25ff"},
+	"qAcmeAccountAccept":     {"acme_accounts", "names one row by ca, which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "43659ffa554603ccd0e375c9d2822881467e539fb66eb5258caea7f797cc0c74"},
+	"qAcmeAccountSetEAB":     {"acme_accounts", "names one row by ca, which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "52a2da8ae3adf118cd4f00cfed3931c8b53cad11e9cfdc148e024e2071f109bd"},
+	"qAcmeAccountDeactivate": {"acme_accounts", "names one row by ca, which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "57fa92b80798c583d2de7d9565b5571231e576222173a2145ba8f638d54a3f71"},
+	"qAcmeSettingsSet":       {"acme_settings", "names one row by the singleton (WHERE singleton), which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "f0cf911d824f61ea3f33813a666f3f61d59f23e680470e58a915595cb5b68559"},
+	"qAcmeAckSeen":           {"acme_challenge_acks", "names one row by (challenge_id, node_id), which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "c6ce84097f5651bdff155e913204e1c4cb9e824107e39a94cf18a95f02e2a4fe"},
+	"qAcmeCAASeen":           {"acme_settings", "names one row by the singleton (WHERE singleton), which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "eb70dbb427e693db616ea49aaf591db9085de1183193fc85f4225ac62daddf9b"},
+	"qNodeBundleWantClear":   {"node_bundle_wants", "names one row by (node_id, kind), which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "8c4e868ff6255cb6e05ec0d256ff8000d571d8abcbdb5de328126be076ff7a32"},
+	"qUpdateStatusSet":       {"update_status", "names one row by class, which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "131c776eca08b38f94726499594ed1b4c26eb994eccc4774cc523b691987a289"},
+	"qUpdateStatusEnable":    {"update_status", "names one row by class, which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "8e35941aa7cbf550a62c637c68ea9f37682cc519332b260fa75d51ae8a2399ed"},
+	"qRevocationOutcome":     {"certificate_revocations", "names one row by certificate_id, which this table has in place of id (P6 0117); the statement is a method of one role whose grants hold no row lock that could come first", "67e528b76c603398fe32571443713436e533ae749e750fa802ca3cd650098441"},
 	// P4 J2 (internal/store/p4_periodic.go): tables with no id column, so the one shape the lint reads (id or ctid) cannot name their rows.
 	"qConfigLogDelete":        {"config_log", "keyed by its primary key seq, which this table has in place of id, so the statement names one row; the worker holds S and D only, so no row lock can come first", "5dea886975ead195a3187594c9a42a3d5b7dbd38c55448810af5e8c9da24db67"},
 	"qArtifactDelete":         {"policy_artifacts", "keyed by its primary key hash, which this table has in place of id, so the statement names one row; the worker holds S and D only, so no row lock can come first", "8f9125d8b7922a24d9eb8c8d8beea68259ee7d5f2b12ec67656e27e4e0e8eba4"},
@@ -87,6 +99,7 @@ var rowOrderExempt = map[string]stmtExempt{
 	"qIdempotencyFinish":      {"idempotency_keys", "keyed by its whole primary key (tenant, key), which names one row", "3284fcd1c37012ca3c2bddf46f821f9e901d2cc6cf0023330e41042f75b4f6c6"},
 	"qIdempotencyPurge":       {"idempotency_keys", "the purge of expired keys deletes a bounded batch by the whole key, which the worker cannot lock first (it holds no UPDATE on the table) and no other statement writes many rows of", "d4a554c2261bfa3225d6c9a61bddf7074cb52457e8a34ee474a415a534897cb4"},
 	"qDomainApplyCommit":      {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "c56434dd8ff3eca3c16c444fd2150973417ddb4d492271503232f88a8cef7564"},
+	"qDomainApplyCertsCommit": {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "af66f346bfa3829c7980d049fc20307b396e5749ea303f35ba42559364a7832c"},
 	"qDomainSet":              {"domain_settings", "one row by construction (a singleton table with a CHECK on its key)", "2cf1e4c0ecc9315dbd6032c1007e81a19af2bce1a5859ee5a37090f164d2552c"},
 	"qFreeDNSSet":             {"free_dns_settings", "one row by construction (a singleton table with a CHECK on its key)", "83547031a7e81d5bcfcfbeaddeb9f693abb1ddf54204932fda1f61a4467d4714"},
 	"qGlobalPairSet":          {"public_settings", "one row by construction (a singleton table with a CHECK on its id)", "b28421178d4a2bcd29fedfbf2c15237316313dfa5889e9c5c59558899386456b"},
@@ -116,6 +129,7 @@ var rowOrderExempt = map[string]stmtExempt{
 // rule cannot tell a one-row SELECT from a many-row one (that is semantics, not shape), so each is read by a
 // person, and one that no longer matches a statement fails.
 var insertOrderExempt = map[string]stmtExempt{
+	"qCertIssuedInsert":   {"certificates", "one row: the source is the one-row aggregate min() over generate_series(1, 32) (no GROUP BY), filtered by a WHERE on a free slot", "90fab2e104b4e0c6e8233d2e1271056cab589093065a96e7c868beaa1d8d87ad"},
 	"qHubUnblockInsert":   {"unblock_requests", "one row: the source is a SELECT of the parameters with a WHERE on the duplicate and the cap of 1000 new rows, no FROM", "445767122a930d12ab8698493dd2a82dc4783c137e0f296d73f29391732c76aa"},
 	"qPasskeyAdd":         {"webauthn_credentials", "one row: the source is the one-row aggregate count(*) (no GROUP BY) of the user's credentials (PasskeyAdd)", "89ea5b25e13ffb72181076efdc50e7c8ef3f4bf3d1a27c55983c9f8a440b8ec0"},
 	"qOutboxFirstGate":    {"sms_counters", "one row: the source is a CTE over the singleton system_settings table, filtered by a WHERE", "b7fb77ebfc7657d71ffed74affaf3274be892ff5743d68d8bd7a4601bb7f880e"},

@@ -2537,6 +2537,8 @@ components:
         proxy_open_connections: {type: integer, minimum: 0, maximum: 2147483647}
         proxy_unreachable: {type: boolean, description: "An open alert proxy_unreachable names this node (p4b-proxy 9.2, 11)."}
         bind_error: {type: string, maxLength: 16, enum: [dns_not_local, dns_failed, proxy_not_local, proxy_failed], description: "The node could not use a bind address it was sent (p4b-proxy 9.1): it is not on a local interface, or the listener did not open. The node keeps the old address in use and tries again every 30 s. Absent when there is none."}
+        spool_bytes: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: "Bytes of sealed log and counter files waiting in the node's spool (P5 4.4, 8.9), from the last Heartbeat. Absent until a Heartbeat carries it."}
+        spool_dropped_rows: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: "Log rows the node deleted over its spool cap, as its last Heartbeat reported them (P5 4.4, 8.9). Absent until a Heartbeat carries it."}
     NodePage:
       type: object
       required: [items]
@@ -2781,6 +2783,20 @@ components:
         qps: {type: integer, minimum: 0, maximum: 2147483647}
         cache_hit_permille: {type: integer, minimum: 0, maximum: 1000}
         free_dns: {$ref: "#/components/schemas/FreeDnsSettings"}
+        ingest: {$ref: "#/components/schemas/IngestStatus"}
+    IngestStatus:
+      type: object
+      description: |
+        The hub's analytics ingest as it last wrote it to `analytics_ingest_state` (P5 5.5, 8.9), the two streams (logs and counters) put
+        together. It describes the machine and not a tenant: no tenant, domain, address or per-tenant count is in it. The whole member is
+        absent until the hub has written a row (the ingest is not configured, or the hub has not run yet).
+      required: [state, backlog_bytes, reported_at]
+      properties:
+        state: {type: string, maxLength: 8, enum: [ok, delayed, stopped], description: "The worse of the two streams: stopped, then delayed, then ok."}
+        backlog_bytes: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: "What the hub's write-ahead log holds past its checkpoints, both streams summed."}
+        newest_ts: {type: string, format: date-time, maxLength: 40, pattern: *datetime, description: "The newest time of a row the hub has inserted into ClickHouse, of either stream. Absent before the first row."}
+        disk_free_pct: {type: integer, minimum: 0, maximum: 100, description: "Free percent of the ClickHouse disk, the lower of the figures the streams carry. Absent when the hub could not read it."}
+        reported_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, description: "When the hub last wrote its state (it writes every 10 s). A time far behind now means the hub itself has stopped reporting."}
     FreeDnsSettings:
       type: object
       required: [enabled, qps, version]

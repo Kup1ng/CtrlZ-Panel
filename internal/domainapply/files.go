@@ -107,12 +107,15 @@ func snippetPath(dir, host string) string { return filepath.Join(dir, snippetNam
 // clean-up would then delete the files of a host that is being served (R34-r3-3).
 func keepNamed(dir string, hosts []string, keep map[string]bool) error {
 	for _, h := range hosts {
-		b, err := os.ReadFile(snippetPath(dir, h))
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
+		// readBounded, as the apply does: Caddy writes in this directory, so a FIFO at the snippet's name must not hang the
+		// clean-up that holds the host lock, and a link must not be followed. What is not a small regular file is not a
+		// snippet of ours: nothing is kept for it, and prune removes it if it is named like ours. An error stays an error.
+		b, st, err := readBounded(dir, snippetName(h), maxSnippet)
 		if err != nil {
 			return fmt.Errorf("read the snippet of the host %s: %w", h, err)
+		}
+		if st != fileRegular {
+			continue
 		}
 		keep[snippetName(h)] = true
 		for _, line := range strings.Split(string(b), "\n") {

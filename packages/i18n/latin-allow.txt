@@ -154,3 +154,4 @@ VPS # a rented server, as the claim link script help calls it
 NTS # the Network Time Security protocol, in the admin alert about the host clock certificate
 chrony # the name of the clock daemon on the panel host, in the same alert
 stuck # the literal error word that a node configuration shows, quoted in the Xray alert
+ClickHouse # name of the statistics database, shown in the admin Overview ingest block

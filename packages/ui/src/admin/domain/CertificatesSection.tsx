@@ -3,7 +3,8 @@
 import {useCertificates, useRetireCertificate, type CertificateView} from "@ctrlz/api-client/admin/hooks/domain.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {Button, Chip, toast} from "@heroui/react";
+import {Link} from "@ctrlz/i18n/navigation.ts";
+import {Button, buttonVariants, Chip, toast} from "@heroui/react";
 import type {DataGridColumn} from "@heroui-pro/react";
 import {useTranslations} from "next-intl";
 import {useMemo, useRef, useState} from "react";
@@ -30,6 +31,7 @@ const STATE_LOOK: Record<CertificateView["state"], {color: "default" | "accent" 
 
 export function CertificatesSection() {
   const t = useTranslations("nodes");
+  const ops = useTranslations("ops");
   const format = useAppFormat();
   const list = useCertificates();
   const grid = gridState(list);
@@ -138,16 +140,22 @@ export function CertificatesSection() {
           </h2>
           <p className="text-muted max-w-2xl text-sm">{t("domain.certs.text")}</p>
         </div>
-        <PrimaryButton
-          onPress={() => {
-            opener.current = document.activeElement as HTMLElement | null;
-            setUploading(true);
-          }}
-          data-testid="cert-upload-open"
-        >
-          <Icon name="plus" className="size-4" />
-          {t("domain.certs.upload.open")}
-        </PrimaryButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/certificates" className={buttonVariants({variant: "secondary"})} data-testid="certs-to-ops">
+            <Icon name="shield" className="size-4" />
+            {ops("certs.fromDomain")}
+          </Link>
+          <PrimaryButton
+            onPress={() => {
+              opener.current = document.activeElement as HTMLElement | null;
+              setUploading(true);
+            }}
+            data-testid="cert-upload-open"
+          >
+            <Icon name="plus" className="size-4" />
+            {t("domain.certs.upload.open")}
+          </PrimaryButton>
+        </div>
       </div>
       <PagedGrid
         {...grid}

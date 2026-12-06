@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -88,7 +89,16 @@ func (f files) Open(h []byte) (*os.File, int64, error) {
 
 type bundles struct{ dir string }
 
+// busyErr is the error of a version whose manifest cannot be checked right now (no free place): the error carries Busy() as hubinstall's does.
+type busyErr struct{}
+
+func (busyErr) Error() string { return "busy" }
+func (busyErr) Busy() bool    { return true }
+
 func (b bundles) OpenBundleFile(v uint64, p string) (*os.File, int64, error) {
+	if v == 77 {
+		return nil, 0, fmt.Errorf("wrapped: %w", busyErr{})
+	}
 	if v != 3 || p != "bin/x" {
 		return nil, 0, os.ErrNotExist
 	}
@@ -301,6 +311,19 @@ func TestBundleServesOnlyTheNodeKindByExactLookup(t *testing.T) {
 		if _, err := get(c.k, c.v, c.p, 0); status.Code(err) != codes.NotFound {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// O2b-r1-2.1: a bundle whose manifest could not be checked for want of a place is Unavailable, which a node retries, and not NotFound,
+// which it takes as "no such bundle".
+//
+// Fails if: FetchBundle maps every OpenBundleFile error to NotFound.
+func TestBundleBusyIsUnavailableNotNotFound(t *testing.T) {
+	w := newWorld(t)
+	st := &stream[hubv1.BlobChunk]{ctx: ctxOf(w.a)}
+	err := w.svc.FetchBundle(&hubv1.FetchBundleRequest{Kind: signv1.Kind_KIND_NODE, Version: 77, Path: "bin/x"}, st)
+	if status.Code(err) != codes.Unavailable {
+		t.Fatalf("a busy bundle: %v", err)
 	}
 }
 

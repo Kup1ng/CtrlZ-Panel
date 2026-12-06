@@ -188,6 +188,12 @@ var rankTable = sync.OnceValue(buildRanks)
 // configBand lists the RankConfig tables.
 func configBand() []string {
 	return []string{
+		// P6 (migration 0117, p6-ops 3.2): the nine tables of the issuer and the bundle store join the band. Inside it a transaction goes nodes,
+		// acme_settings, acme_accounts, acme_orders, acme_challenges, acme_challenge_acks, certificates, certificate_revocations, bundles,
+		// bundle_requests, bundle_uploads, node_bundle_wants, update_status: the code's business and not a rank (the order of 5.3 step 8 locks
+		// the order, inserts the certificate and then ends the order). An alert has a transaction of its own, because alerts ranks below the band.
+		"acme_settings", "acme_accounts", "acme_orders", "acme_challenges", "acme_challenge_acks", "certificate_revocations",
+		"bundle_requests", "node_bundle_wants", "bundle_uploads",
 		// P5 (migration 0108): the six tables of spec 3.3 join the band. Every transaction of 7.1, 7.2 and 7.4 takes tenants first and
 		// then these in the order its section names, which is the code's business and not a rank.
 		"activity_coverage", "analytics_gaps", "analytics_ingest_state", "analytics_purges", "domain_tests", "filter_preview_results",

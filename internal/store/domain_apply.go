@@ -24,6 +24,9 @@ type DomainApplyCert struct {
 	Kind      string
 	ChainPEM  string
 	SealedKey []byte // the HPKE seal of the private key (intakeseal.Web); never logged, printed or written as it is
+	// Revoked is set for a row named in certificate_revocations and not done (p6-ops 5.5): Choose takes it only when no other row
+	// covers the host. The row is filled by the store method once the table exists (O2); until then it is always false.
+	Revoked bool
 }
 
 // domainApplyCertsLimit is a ceiling and not a page: a row ends or is retired by hand, so a few rows are active at once.
@@ -102,4 +105,35 @@ func uuidPtrArg(id *uuid.UUID) any {
 		return nil
 	}
 	return *id
+}
+
+// DomainApplyCertsCommitIn is what `domain-apply --certs-commit` records: which certificate each web host serves now, with the
+// settings the plan was made from (p6-ops 5.6).
+type DomainApplyCertsCommitIn struct {
+	// Seen is the settings row the plan was made from. The write matches only while the requested columns are still those.
+	Seen DomainSettings
+	// PanelCert and AdminCert are the rows the plan installed, nil for a host that runs on the private CA.
+	PanelCert, AdminCert *uuid.UUID
+}
+
+// Only the two certificate columns move: a certificate renewal changes what a host serves and never which host it is, so the
+// hosts, `applied_at` and everything the api's Host gate reads stay as the last full apply set them. The match on the
+// requested columns is the one of qDomainApplyCommit, so a domain change that landed in between is not overwritten.
+const qDomainApplyCertsCommit = `UPDATE ctrlz.domain_settings SET applied_panel_cert_id = $1, applied_admin_cert_id = $2
+WHERE dns_zone IS NOT DISTINCT FROM $3 AND panel_host IS NOT DISTINCT FROM $4 AND admin_host IS NOT DISTINCT FROM $5
+  AND prev_dns_zone IS NOT DISTINCT FROM $6 AND transition_until IS NOT DISTINCT FROM $7`
+
+// DomainApplyCommitCerts sets applied_panel_cert_id and applied_admin_cert_id.
+func (s *Store) DomainApplyCommitCerts(ctx context.Context, in DomainApplyCertsCommitIn) error {
+	return s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error {
+		tag, err := g.tx.Exec(g.ctx, qDomainApplyCertsCommit, uuidPtrArg(in.PanelCert), uuidPtrArg(in.AdminCert),
+			emptyNull(in.Seen.DNSZone), emptyNull(in.Seen.PanelHost), emptyNull(in.Seen.AdminHost), emptyNull(in.Seen.PrevDNSZone), in.Seen.TransitionUntil)
+		if err != nil {
+			return sanitize(err)
+		}
+		if tag.RowsAffected() != 1 {
+			return ErrDomainChanged
+		}
+		return nil
+	})
 }

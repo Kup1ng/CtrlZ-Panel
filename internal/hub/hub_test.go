@@ -229,7 +229,7 @@ func newHarnessMod(t *testing.T, pre func(*fakeDB), mod func(*hub.Deps)) *harnes
 		Stores: hub.Stores{L3: db, Control: db, Telemetry: db, Enrollment: db},
 		Now:    clk.Now, NodeCAKeyPEM: pkcs8PEM(t, caKey), NodeCAPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		HubKeyPEM: pkcs8PEM(t, newKey(t)), ZoneKeyPEM: pkcs8PEM(t, newKey(t)), HubHost: "localhost,127.0.0.1",
-		PublicDir: pub, BundlesDir: dir, Next: stub,
+		PublicDir: pub, BundlesDir: dir, TrustDir: dir, Next: stub,
 	}
 	if mod != nil {
 		mod(&deps)

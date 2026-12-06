@@ -33,6 +33,10 @@ type AnalyticsAccessRow struct {
 	Gaps []time.Time
 	// IngestState is the worst state of the two ingest streams: "ok", "delayed" or "stopped".
 	IngestState string
+	// IngestSilent is true when the hub has written no state row at all, or one of its rows is older than 90 s: the state above is then
+	// not a measurement, and the status route must not call it ok. It is a flag apart from IngestState so that the coverage reasons,
+	// which read only the state, stay as they were.
+	IngestSilent bool
 	// NewestTS is the newest time of a row the hub has inserted, of either stream (zero when none yet): the status route shows it.
 	NewestTS time.Time
 	// MaxRealtime is the tenant's number of Real-Time places (plans.max_realtime_sessions, D56), read here so that opening a stream
@@ -45,7 +49,9 @@ const (
 	qAnalyticsFloors = `SELECT endpoint_id, scope, cleared_at, set_at FROM ctrlz.analytics_read_floors WHERE tenant_id = $1`
 	qAnalyticsLevels = `SELECT id, analytics_level FROM ctrlz.endpoints WHERE tenant_id = $1`
 	qAnalyticsGaps   = `SELECT DISTINCT bucket FROM ctrlz.analytics_gaps WHERE bucket > now() - interval '35 days' ORDER BY bucket DESC LIMIT 10000`
-	qAnalyticsIngest = `SELECT state, newest_ts FROM ctrlz.analytics_ingest_state`
+	// The age is judged with the database clock, as the hub writes updated_at with it: the hub writes every 10 s (P5 5.5), so a row
+	// older than 90 s is a hub that has stopped reporting and says nothing about the ingest, whatever state it holds.
+	qAnalyticsIngest = `SELECT state, newest_ts, updated_at < now() - interval '90 seconds' FROM ctrlz.analytics_ingest_state`
 	qAnalyticsPlan   = `SELECT max_realtime_sessions FROM ctrlz_fn.tenant_plan()`
 )
 
@@ -114,6 +120,7 @@ func (t Tx) AnalyticsAccess() (AnalyticsAccessRow, error) {
 	}
 
 	out.IngestState = "ok"
+	seen := 0
 	rows, err = t.tx.Query(t.ctx, qAnalyticsIngest)
 	if err != nil {
 		return AnalyticsAccessRow{}, sanitize(err)
@@ -121,10 +128,13 @@ func (t Tx) AnalyticsAccess() (AnalyticsAccessRow, error) {
 	for rows.Next() {
 		var s string
 		var newest *time.Time
-		if err := rows.Scan(&s, &newest); err != nil {
+		var old bool
+		if err := rows.Scan(&s, &newest, &old); err != nil {
 			rows.Close()
 			return AnalyticsAccessRow{}, sanitize(err)
 		}
+		seen++
+		out.IngestSilent = out.IngestSilent || old
 		if newest != nil && newest.After(out.NewestTS) {
 			out.NewestTS = *newest
 		}
@@ -136,6 +146,8 @@ func (t Tx) AnalyticsAccess() (AnalyticsAccessRow, error) {
 	if err := rows.Err(); err != nil {
 		return AnalyticsAccessRow{}, sanitize(err)
 	}
+	// No row: the ingest is not configured or the hub has never run, and nobody measured anything.
+	out.IngestSilent = out.IngestSilent || seen == 0
 	if err := t.tx.QueryRow(t.ctx, qAnalyticsPlan).Scan(&out.MaxRealtime); err != nil {
 		return AnalyticsAccessRow{}, sanitize(err)
 	}

@@ -4,6 +4,7 @@ import {contactState, hubParts, nodeHealth, permilleToPercent, useOverview, type
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {reactAriaLocale} from "@ctrlz/i18n/locale.ts";
 import {Link, useRouter} from "@ctrlz/i18n/navigation.ts";
+import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {Skeleton} from "@heroui/react";
 import {DataGrid, NumberValue, type DataGridColumn} from "@heroui-pro/react";
 import {KPI} from "@heroui-pro/react/kpi";
@@ -20,6 +21,8 @@ import {lagState, servingCount} from "../nodes/nodeParts.ts";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
 import {FreeCounters} from "./FreeCounters.tsx";
+import {IngestSection} from "./IngestSection.tsx";
+import {byteSize, spoolState} from "./ingestParts.ts";
 
 // p4-nodes 10.1, T-339. The first page of the admin: the health of every node, its last contact, its versions and how far its
 // configuration is behind, the QPS and the cache hit rate of the system as a whole (no node figure: the document has none), and the
@@ -45,6 +48,7 @@ export function OverviewPage() {
           <RefreshFailed error={overview.error} onRetry={() => overview.refetch()} />
           <Totals overview={overview.data} />
           <NodesHealth nodes={overview.data.nodes} />
+          <IngestSection ingest={overview.data.ingest} />
           <FreeCounters nodes={overview.data.nodes} />
         </div>
       )}
@@ -197,6 +201,30 @@ function NodesHealth({nodes}: {nodes: NodeView[]}) {
           return hub.health ? <HubHealthChip health={hub.health} /> : <span className="text-muted text-sm">{t("notReported")}</span>;
         },
       },
+      {
+        // P5 8.9: what the node holds of its log rows waiting to go up, and the rows it had to delete over its cap.
+        id: "spool",
+        header: t("overview.nodes.columns.spool"),
+        minWidth: 170,
+        cell: (n) => {
+          const spool = spoolState(n);
+          if (spool.kind === "none") return <span className="text-muted text-sm">{t("notReported")}</span>;
+          const size = byteSize(spool.bytes);
+          return (
+            <div className="flex flex-col" data-spool={spool.kind}>
+              <span className="text-sm tabular-nums">{t(`overview.ingest.size.${size.unit}`, {value: format.number(size.value, {maximumFractionDigits: 1})})}</span>
+              {spool.kind === "dropping" ? (
+                <span className="text-(--warning-text) flex items-center gap-1 text-xs">
+                  <Icon name="warning" className="size-3.5" />
+                  {t("overview.nodes.spoolDropped", {count: spool.dropped})}
+                </span>
+              ) : (
+                <span className="text-muted text-xs">{t("overview.nodes.spoolNoDrops")}</span>
+              )}
+            </div>
+          );
+        },
+      },
     ],
     [t, format],
   );
@@ -223,7 +251,7 @@ function NodesHealth({nodes}: {nodes: NodeView[]}) {
           columns={columns}
           data={nodes}
           getRowId={(n) => n.id}
-          contentClassName="min-w-[48rem]"
+          contentClassName="min-w-[56rem]"
           scrollContainerClassName="max-h-[70dvh] overflow-auto md:max-h-[calc(100dvh-14rem)]"
         />
       )}

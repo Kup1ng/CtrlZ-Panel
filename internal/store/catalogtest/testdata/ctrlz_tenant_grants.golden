@@ -118,7 +118,7 @@ table catalog_service SELECT
 table catalog_service_category SELECT
 table catalog_service_domain SELECT
 table catalog_versions SELECT (state, version)
-table certificates SELECT (kind, not_before, state)
+table certificates SELECT (chain_pem, kind, names, not_before, state)
 table clients DELETE
 table clients INSERT (alias, analytics_level, created_at, endpoint_id, first_seen_at, group_name, hostname, id, ip, is_custom, label, last_seen_at, mac, profile2_id, profile_id, source, tenant_id, updated_at)
 table clients SELECT (alias, analytics_level, created_at, endpoint_id, first_seen_at, group_name, hostname, id, ip, is_custom, label, label_hash, last_seen_at, mac, profile2_id, profile_id, source, tenant_id, updated_at)

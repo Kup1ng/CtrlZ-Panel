@@ -67,6 +67,11 @@ func (s *Server) GetOverview(ctx context.Context, _ gen.GetOverviewRequestObject
 			return err
 		}
 		out.FreeDns = freeDNSView(f)
+		ing, err := g.IngestRows()
+		if err != nil {
+			return err
+		}
+		out.Ingest = ingestView(ing)
 		for _, r := range rows {
 			out.Nodes = append(out.Nodes, nodeView(r))
 		}
@@ -77,6 +82,45 @@ func (s *Server) GetOverview(ctx context.Context, _ gen.GetOverviewRequestObject
 	}
 	out.Qps, out.CacheHitPermille = globalRates(out.Nodes)
 	return gen.GetOverview200JSONResponse(out), nil
+}
+
+// ingestView puts the hub's two ingest streams into one figure for the Overview (P5 8.9): the worse state, the backlog summed, the newest
+// row and the lowest free disk percent over the streams, and the latest time the hub wrote. It is nil with no row, which the page reads as
+// "not reported". The rows hold no tenant, so neither does the view.
+func ingestView(rows []store.IngestRow) *gen.IngestStatus {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := gen.IngestStatus{State: gen.IngestStatusState("ok")}
+	var newest, reported time.Time
+	pct := -1
+	for _, r := range rows {
+		switch {
+		case r.State == "stopped":
+			out.State = gen.IngestStatusState("stopped")
+		case r.State == "delayed" && out.State == gen.IngestStatusState("ok"):
+			out.State = gen.IngestStatusState("delayed")
+		}
+		out.BacklogBytes += r.BacklogBytes
+		if r.NewestTS.After(newest) {
+			newest = r.NewestTS
+		}
+		if r.UpdatedAt.After(reported) {
+			reported = r.UpdatedAt
+		}
+		// The streams share one disk, so a figure that differs means one was read later; the lower is the one to be careful with.
+		if r.DiskFreePct >= 0 && (pct < 0 || r.DiskFreePct < pct) {
+			pct = r.DiskFreePct
+		}
+	}
+	if !newest.IsZero() {
+		out.NewestTs = ptr(newest.UTC())
+	}
+	if pct >= 0 {
+		out.DiskFreePct = &pct
+	}
+	out.ReportedAt = reported.UTC()
+	return &out
 }
 
 // globalRates are the QPS summed over the active nodes that reported it, and the cache hit rate weighted by each node's

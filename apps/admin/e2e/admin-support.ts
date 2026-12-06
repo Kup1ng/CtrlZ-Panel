@@ -14,6 +14,8 @@ import enShell from "../../../packages/i18n/messages/en/shell.json";
 import faShell from "../../../packages/i18n/messages/fa/shell.json";
 import enNodes from "../../../packages/i18n/messages/en/nodes.json";
 import faNodes from "../../../packages/i18n/messages/fa/nodes.json";
+import enOps from "../../../packages/i18n/messages/en/ops.json";
+import faOps from "../../../packages/i18n/messages/fa/ops.json";
 import enCommon from "../../../packages/i18n/messages/en/common.json";
 import faCommon from "../../../packages/i18n/messages/fa/common.json";
 
@@ -34,6 +36,7 @@ const FILES = {
   errors: {fa: faErrors, en: enErrors},
   common: {fa: faCommon, en: enCommon},
   nodes: {fa: faNodes, en: enNodes},
+  ops: {fa: faOps, en: enOps},
   shell: {fa: faShell, en: enShell},
 } as const;
 
@@ -50,6 +53,8 @@ function message(ns: keyof typeof FILES, lang: Lang, path: string, values: Recor
 export const adm = (lang: Lang, path: string, values?: Record<string, string | number>) => message("admin", lang, path, values);
 /** `nodes.<path>`, the P4 pages. Plurals are not filled in: a spec that needs one reads the number from the page. */
 export const nodesText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("nodes", lang, path, values);
+/** `ops.<path>`, the P6 pages of updates, bundles, trust and certificates. Plurals are not filled in: a spec that needs one reads the number from the page. */
+export const opsText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("ops", lang, path, values);
 export const authText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("auth", lang, path, values);
 export const errText = (lang: Lang, code: string, values?: Record<string, string | number>) => message("errors", lang, code, values);
 export const shellText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("shell", lang, path, values);

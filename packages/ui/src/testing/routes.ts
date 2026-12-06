@@ -115,9 +115,15 @@ export const ADMIN_ROUTES = [
   "/nodes/[id]",
   "/pair",
   "/domain",
+  // The certificates of the panel and the nodes (p6-ops 10.2), after Domain in the sidebar.
+  "/certificates",
   // The Locations and Xray pages of the proxy (p4b-proxy 14.1), each with its own sidebar entry.
   "/locations",
   "/xray",
+  // Updates stands for its three pages: the node versions, the bundles and the trust keys (p6-ops 10.2).
+  "/updates",
+  "/updates/bundles",
+  "/updates/trust",
   "/runbook",
   "/users",
   "/invites",

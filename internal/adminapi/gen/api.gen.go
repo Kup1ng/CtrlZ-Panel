@@ -192,6 +192,27 @@ func (e FreeCounterRowTransport) Valid() bool {
 	}
 }
 
+// Defines values for IngestStatusState.
+const (
+	Delayed IngestStatusState = "delayed"
+	Ok      IngestStatusState = "ok"
+	Stopped IngestStatusState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the IngestStatusState enum.
+func (e IngestStatusState) Valid() bool {
+	switch e {
+	case Delayed:
+		return true
+	case Ok:
+		return true
+	case Stopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for InviteRowState.
 const (
 	InviteRowStateExpired InviteRowState = "expired"
@@ -1032,6 +1053,29 @@ type GlobalPairView struct {
 	PairId openapi_types.UUID `json:"pair_id"`
 }
 
+// IngestStatus The hub's analytics ingest as it last wrote it to `analytics_ingest_state` (P5 5.5, 8.9), the two streams (logs and counters) put
+// together. It describes the machine and not a tenant: no tenant, domain, address or per-tenant count is in it. The whole member is
+// absent until the hub has written a row (the ingest is not configured, or the hub has not run yet).
+type IngestStatus struct {
+	// BacklogBytes What the hub's write-ahead log holds past its checkpoints, both streams summed.
+	BacklogBytes int64 `json:"backlog_bytes"`
+
+	// DiskFreePct Free percent of the ClickHouse disk, the lower of the figures the streams carry. Absent when the hub could not read it.
+	DiskFreePct *int `json:"disk_free_pct,omitempty"`
+
+	// NewestTs The newest time of a row the hub has inserted into ClickHouse, of either stream. Absent before the first row.
+	NewestTs *time.Time `json:"newest_ts,omitempty"`
+
+	// ReportedAt When the hub last wrote its state (it writes every 10 s). A time far behind now means the hub itself has stopped reporting.
+	ReportedAt time.Time `json:"reported_at"`
+
+	// State The worse of the two streams: stopped, then delayed, then ok.
+	State IngestStatusState `json:"state"`
+}
+
+// IngestStatusState The worse of the two streams: stopped, then delayed, then ok.
+type IngestStatusState string
+
 // InviteCreated defines model for InviteCreated.
 type InviteCreated struct {
 	Id openapi_types.UUID `json:"id"`
@@ -1233,10 +1277,16 @@ type NodeView struct {
 	ResolveMode      NodeViewResolveMode `json:"resolve_mode"`
 
 	// RoleHeld The role check holds the node's Plain DNS until two probe rounds match (SC 5.2b, Hold). True for a new node, after any change of an address, and while the roles of its addresses are crossed.
-	RoleHeld       bool           `json:"role_held"`
-	Slot           int            `json:"slot"`
-	Status         NodeViewStatus `json:"status"`
-	UnboundVersion *string        `json:"unbound_version,omitempty"`
+	RoleHeld bool `json:"role_held"`
+	Slot     int  `json:"slot"`
+
+	// SpoolBytes Bytes of sealed log and counter files waiting in the node's spool (P5 4.4, 8.9), from the last Heartbeat. Absent until a Heartbeat carries it.
+	SpoolBytes *int64 `json:"spool_bytes,omitempty"`
+
+	// SpoolDroppedRows Log rows the node deleted over its spool cap, as its last Heartbeat reported them (P5 4.4, 8.9). Absent until a Heartbeat carries it.
+	SpoolDroppedRows *int64         `json:"spool_dropped_rows,omitempty"`
+	Status           NodeViewStatus `json:"status"`
+	UnboundVersion   *string        `json:"unbound_version,omitempty"`
 
 	// XrayVersion The Xray release the node's running slot reports (p4b-proxy 11), absent until the hub has written it.
 	XrayVersion *string `json:"xray_version,omitempty"`
@@ -1265,8 +1315,13 @@ type Overview struct {
 	CacheHitPermille *int            `json:"cache_hit_permille,omitempty"`
 	ConfigHead       int64           `json:"config_head"`
 	FreeDns          FreeDnsSettings `json:"free_dns"`
-	Nodes            []NodeView      `json:"nodes"`
-	Qps              *int            `json:"qps,omitempty"`
+
+	// Ingest The hub's analytics ingest as it last wrote it to `analytics_ingest_state` (P5 5.5, 8.9), the two streams (logs and counters) put
+	// together. It describes the machine and not a tenant: no tenant, domain, address or per-tenant count is in it. The whole member is
+	// absent until the hub has written a row (the ingest is not configured, or the hub has not run yet).
+	Ingest *IngestStatus `json:"ingest,omitempty"`
+	Nodes  []NodeView    `json:"nodes"`
+	Qps    *int          `json:"qps,omitempty"`
 }
 
 // PairPage defines model for PairPage.

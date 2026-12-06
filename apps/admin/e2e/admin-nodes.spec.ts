@@ -91,6 +91,66 @@ for (const {lang, dir} of LANGS) {
         await expect(page.locator('[data-hub-health="degraded"]')).toHaveText(N("hubHealth.degraded"));
       });
 
+      // ---- P5 8.9: the spool of each node and the state of the ingest -----------------------------------------------------------
+
+      test("P5 8.9: a node shows its spool and the rows it dropped, and a node that has not reported them says so and not zero", async ({page, context, baseURL}) => {
+        const a = nodeFixture({slot: 1, name: "tehran-1", spool_bytes: 3 * 1024 * 1024, spool_dropped_rows: 0});
+        const b = nodeFixture({slot: 2, name: "tehran-2", spool_bytes: 512, spool_dropped_rows: 1200});
+        const c = nodeFixture({slot: 3, name: "shiraz-1"});
+        const w = createNodeMock({nodes: [a, b, c]});
+        await openAdmin(context, baseURL, {handlers: w.handlers});
+        await goto(page, "/overview", N("pages.overview.title"));
+        const grid = page.getByRole("grid", {name: N("overview.nodes.gridLabel")});
+        await expect(rowOf(grid, "tehran-1")).toContainText(N("overview.ingest.size.mb", {value: num(lang, 3)}));
+        await expect(rowOf(grid, "tehran-1").locator('[data-spool="ok"]')).toContainText(N("overview.nodes.spoolNoDrops"));
+        await expect(rowOf(grid, "tehran-2")).toContainText(N("overview.ingest.size.b", {value: num(lang, 512)}));
+        // Dropped rows are a warning in words and an icon, not a colour only.
+        const dropping = rowOf(grid, "tehran-2").locator('[data-spool="dropping"]');
+        await expect(dropping).toContainText(num(lang, 1200, true));
+        await expect(dropping.locator("svg")).toHaveCount(1);
+        await expect(rowOf(grid, "shiraz-1").locator("[data-spool]")).toHaveCount(0);
+      });
+
+      test("P5 8.9: with no state from the hub the ingest block says it is not reported yet", async ({page, context, baseURL}) => {
+        const w = world();
+        await openAdmin(context, baseURL, {handlers: w.handlers});
+        await goto(page, "/overview", N("pages.overview.title"));
+        const block = page.getByTestId("overview-ingest");
+        await expect(block.getByRole("heading", {name: N("overview.ingest.title")})).toBeVisible();
+        await expect(block.getByTestId("ingest-empty")).toContainText(N("overview.ingest.empty.title"));
+        await expect(block.getByTestId("ingest-chip")).toHaveCount(0);
+      });
+
+      test("P5 8.9: the ingest block gives its state as a word with an icon, the backlog, the newest row, the free disk and the last report", async ({page, context, baseURL}) => {
+        const ingest = {state: "delayed" as const, backlog_bytes: 5 * 1024 * 1024, newest_ts: minutesAgo(25), disk_free_pct: 15, reported_at: new Date(Date.now() - 5_000).toISOString()};
+        const w = world({ingest});
+        await openAdmin(context, baseURL, {handlers: w.handlers});
+        await goto(page, "/overview", N("pages.overview.title"));
+        const block = page.getByTestId("overview-ingest");
+        const chip = block.getByTestId("ingest-chip");
+        await expect(chip).toContainText(N("overview.ingest.level.delayed"));
+        await expect(chip.locator("svg")).toHaveCount(1);
+        await expect(block.getByTestId("ingest-backlog")).toContainText(N("overview.ingest.size.mb", {value: num(lang, 5)}));
+        await expect(block.getByTestId("ingest-newest").locator("time")).toHaveAttribute("datetime", ingest.newest_ts);
+        // 15 percent is under the 20 of the spec: the disk is a warning, in words.
+        await expect(block.locator('[data-disk-level="low"]')).toContainText(N("overview.ingest.diskFree", {pct: new Intl.NumberFormat(lang === "fa" ? "fa-IR-u-nu-arabext" : "en-US", {style: "percent"}).format(0.15)}));
+      });
+
+      test("P5 8.9: a stopped ingest and a hub that has stopped reporting are told apart from a healthy one", async ({page, context, baseURL}) => {
+        const stopped = {state: "stopped" as const, backlog_bytes: 0, disk_free_pct: 8, reported_at: new Date(Date.now() - 2_000).toISOString()};
+        const w = world({ingest: stopped});
+        await openAdmin(context, baseURL, {handlers: w.handlers});
+        await goto(page, "/overview", N("pages.overview.title"));
+        await expect(page.getByTestId("ingest-chip")).toContainText(N("overview.ingest.level.stopped"));
+        await expect(page.locator('[data-disk-level="critical"]')).toHaveCount(1);
+        await expect(page.getByTestId("ingest-newest")).toContainText(N("overview.ingest.noRow"));
+        // A row the hub wrote ten minutes ago says "ok" and is not believed: the hub itself has gone quiet.
+        w.state.ingest = {state: "ok", backlog_bytes: 10, reported_at: minutesAgo(10)};
+        await page.reload();
+        await expect(page.getByTestId("ingest-chip")).toContainText(N("overview.ingest.level.silent"));
+        await expect(page.getByTestId("overview-ingest").locator("[data-ingest-level]")).toHaveAttribute("data-ingest-level", "silent");
+      });
+
       test("T-339: the free DNS counters are by node, transport, outcome and rcode, and show no name and no address", async ({page, context, baseURL}) => {
         const a = nodeFixture({slot: 1, name: "tehran-1"});
         const b = nodeFixture({slot: 2, name: "tehran-2"});

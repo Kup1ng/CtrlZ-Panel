@@ -119,6 +119,30 @@ export const ERROR_CODES = [
   "via_location_kind",
   // P5 Domain Test (p5-analytics 8.2): two tests of the account are still running.
   "test_running",
+  // P6 operations (p6-ops 10.1): updates, bundles, the page upload, ACME and certificates. See P6_OPS_ERROR_CODES.
+  "class_fixed",
+  "class_offline_only",
+  "bundle_state",
+  "kind_refused",
+  "below_min_version",
+  "upload_open",
+  "upload_too_large",
+  "no_space",
+  "chunk_order",
+  "chunk_size",
+  "upload_hash",
+  "acme_eab_needed",
+  "caa_ca",
+  "caa_not_seen",
+  "terms_changed",
+  "acme_not_ready",
+  "order_open",
+  "domain_not_set",
+  "zone_not_live",
+  "test_wildcard_only",
+  "auto_off",
+  "revoke_uploaded",
+  "revoke_open",
   // Client-only codes, never sent by the API (see CLIENT_ONLY_CODES).
   "unknown",
   "logout_all_incomplete",
@@ -129,6 +153,12 @@ export const ERROR_CODES = [
  * code that the branch of the routes has not yet brought to this tree from a code that is missing here.
  */
 export const P4_ERROR_CODES = ["fingerprint_mismatch","enrollment_state","key_reused","node_limit_reached","address_refused","table_invalid","node_state","node_paired","node_in_table","second_peer","global_pair_required","pair_in_use","upstream_loop","qps_out_of_range","domain_invalid","transition_active","cert_invalid","cert_key_mismatch","cert_not_public","cert_expiring","address_reused","node_outdated","nodes_outdated","forbidden"] as const;
+
+/**
+ * The codes of p6-ops 10.1, written here with their texts before O13 brings the routes (and their `internal/httpx` constants) to this tree, as
+ * the P4 codes were: the test against internal/httpx allows one of these that Go does not have yet, and holds the ones it has to the list.
+ */
+export const P6_OPS_ERROR_CODES = ["class_fixed","class_offline_only","bundle_state","kind_refused","below_min_version","upload_open","upload_too_large","no_space","chunk_order","chunk_size","upload_hash","acme_eab_needed","caa_ca","caa_not_seen","terms_changed","acme_not_ready","order_open","domain_not_set","zone_not_live","test_wildcard_only","auto_off","revoke_uploaded","revoke_open"] as const;
 
 /**
  * Codes the client makes up. `unknown` stands for any answer it cannot read.

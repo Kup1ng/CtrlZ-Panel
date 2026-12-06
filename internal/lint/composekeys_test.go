@@ -39,12 +39,13 @@ import (
 //     userns_mode, extra_hosts, cgroup_parent, group_add, include, extends, configs, a key not
 //     yet invented) fails, whatever its value.
 //  3. The keys that widen what a container may do take their values from closed tables, exactly: security_opt
-//     (one entry), cap_drop (ALL, and every service has it), sysctls (net.mptcp.enabled "0", and every service with a network of its
+//     (no-new-privileges, and the seccomp profile of p6-ops 9.5 on every service), cap_drop (ALL, and every service has it), sysctls (net.mptcp.enabled "0", and every service with a network of its
 //     own has it: the container's namespace starts with MPTCP on, p6-ops 9.5), read_only (true), cap_add, network_mode, user, tmpfs, build, ports, ulimits,
 //     shm_size, profiles and volumes (the entries of each service). A service that is not in a table may have
 //     none of that key.
 //  4. Whatever the tables say, no volume source may be the secrets directory (or hold the word), the Docker
-//     socket or a path outside the repository, and every bind mount of a host path is read-only (the one exception is the hub's NTS directory, composeNTSBind). These hold if
+//     socket or a path outside the repository, and every bind mount of a host path is read-only, except the host directories of p6-ops 3.3 that
+//     composeHostMounts gives a service to write (composemounts_test.go holds that table to the spec). These hold if
 //     someone edits the tables.
 //  5. Every named volume, network, secret and dependency a service uses is declared, and every secret entry of
 //     a service is a plain name (the long form can name a target path or a mode).
@@ -63,6 +64,9 @@ import (
 // docker-compose.yml. The tables are the review: a new volume, capability or port is a line here with its
 // reason. Each clause has its own planted break in TestComposeKeysLintCanFail, named by the words the clause
 // puts in its problem, so a clause that is deleted fails the plant of its own even when a table still refuses it.
+
+// composeSeccompOpt is the security_opt entry that gives a service the profile of tools/genseccomp (p6-ops 9.5).
+const composeSeccompOpt = "seccomp=./seccomp.json"
 
 // composeServiceKeys are the keys a service may have.
 var composeServiceKeys = map[string]string{
@@ -136,12 +140,13 @@ func realComposeTables() composeTables {
 		// Every volume entry of every service, exactly. A bind mount is read-only; a named volume is one of the
 		// top-level volumes.
 		Volumes: map[string][]string{
-			"api":        {"api_spool:/spool"},
+			// p6-catalog 3.3: the GeoIP files the worker writes, read-only.
+			"api":        {"api_spool:/spool", "/srv/ctrlz/geoip:/srv/ctrlz/geoip:ro"},
 			"caddy-init": {"caddy_data:/data", "caddy_config:/config", "hub_spool:/spool"},
 			"caddy":      {"./caddy/Caddyfile:/etc/caddy/Caddyfile:ro", "./caddy/claim:/etc/caddy/claim:ro", "caddy_data:/data", "caddy_config:/config"},
 			// P4 10.4: the apply step reads the current .env (read-only: it prints the new one, the script renames it into place) and
 			// fills the Caddy data volume with the certificate pairs and snippets of the two hosts.
-			"domain-apply": {"./.env:/compose/.env:ro", "caddy_data:/caddy-data"},
+			"domain-apply": {composeEnvFileBind, "caddy_data:/caddy-data"},
 			"postgres": {
 				"pgdata:/var/lib/postgresql",
 				"./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro",
@@ -151,11 +156,25 @@ func realComposeTables() composeTables {
 				"./postgres/entrypoint.sh:/ctrlz-postgres/entrypoint.sh:ro",
 				"./postgres/watchdog.sh:/ctrlz-postgres/watchdog.sh:ro",
 			},
-			// P4 3.3: the hub writes hub_tls.spki to hub_public, admin reads it; both read the signed bundles and root.json.
-			"hub": {"hub_public:/var/lib/ctrlz/hub_public", "../../deploy/bundles:/var/lib/ctrlz/bundles:ro", "artifacts:/var/lib/ctrlz/artifacts:ro", composeNTSBind, "../../deploy/chrony/nts-mark:/var/lib/ctrlz/nts-mark:ro", "hub_spool:/var/lib/ctrlz/hub-spool"},
-			// P4 6.5: the compiler, which runs in the worker, writes the artifact store; the hub reads it.
-			"worker": {"artifacts:/var/lib/ctrlz/artifacts"},
-			"admin":  {"hub_public:/var/lib/ctrlz/hub_public:ro", "../../deploy/bundles:/var/lib/ctrlz/bundles:ro"},
+			// P4 3.3: the hub writes hub_tls.spki to hub_public, admin reads it; both read the signed bundles and root.json. The host directories are
+			// p6-ops 3.3 (composeHostMounts holds who may bind each, and how): the hub reads the bundles, the catalogue tables and the trust files
+			// and writes the NTS leaf.
+			"hub": {
+				"hub_public:/var/lib/ctrlz/hub_public", "/srv/ctrlz/bundles:/srv/ctrlz/bundles:ro", "/srv/ctrlz/catalog:/srv/ctrlz/catalog:ro",
+				"/etc/ctrlz/trust:/etc/ctrlz/trust:ro", "artifacts:/var/lib/ctrlz/artifacts:ro", composeNTSBind,
+				"../../deploy/chrony/nts-mark:/var/lib/ctrlz/nts-mark:ro", "hub_spool:/var/lib/ctrlz/hub-spool",
+			},
+			// P4 6.5: the compiler, which runs in the worker, writes the artifact store; the hub reads it. P6 (p6-ops 3.3, 9.5): the worker writes the
+			// bundles, the catalogue and GeoIP files, the inbox and the host firewall's node file, and reads the trust files and the firewall's state.
+			"worker": {
+				"artifacts:/var/lib/ctrlz/artifacts", "/srv/ctrlz/bundles:/srv/ctrlz/bundles", "/srv/ctrlz/catalog:/srv/ctrlz/catalog",
+				"/srv/ctrlz/geoip:/srv/ctrlz/geoip", "/srv/ctrlz/inbox:/srv/ctrlz/inbox", "/srv/ctrlz/hostfw:/srv/ctrlz/hostfw",
+				"/etc/ctrlz/trust:/etc/ctrlz/trust:ro", "/var/lib/ctrlz-host:/var/lib/ctrlz-host:ro",
+			},
+			"admin": {
+				"hub_public:/var/lib/ctrlz/hub_public:ro", "/srv/ctrlz/bundles:/srv/ctrlz/bundles:ro", "/srv/ctrlz/geoip:/srv/ctrlz/geoip:ro",
+				"/srv/ctrlz/inbox:/srv/ctrlz/inbox", "/etc/ctrlz/trust:/etc/ctrlz/trust:ro",
+			},
 			"clickhouse": {
 				"chdata:/var/lib/clickhouse",
 				"./clickhouse/ctrlz.xml:/etc/clickhouse-server/config.d/ctrlz.xml:ro",
@@ -343,14 +362,40 @@ func composeTopLevelProblems(doc map[string]any) (problems []string, volumes, ne
 	return problems, volumes, networks, secrets
 }
 
-// composeNTSBind is the one writable bind mount of the file, and it is the hub's: the hub writes the NTS leaf and key of the panel host's
-// chrony into deploy/chrony/nts, a directory of the repository that the host's chrony reads by path (p4-nodes 12, T-411). A named
-// volume would put the files where only the container runtime sees them. It is one directory, named in full, so the clause "a bind
-// mount is read-only" still holds for every other entry and for this one under any other service or any other mode.
-const composeNTSBind = "../../deploy/chrony/nts:/var/lib/ctrlz/nts"
+// composeHostMounts is p6-ops 3.3's table of the host directories a service may bind, as the mount lint holds it: for each absolute host
+// path, the services that may mount it and whether that service may write (true) or only read (false). Every service runs as 65532, so a
+// host directory owned by 65532 is writable by every one that mounts it read-write, and this table is the only thing that says which one. A
+// service that is not listed under a path may not bind it at all, a listed one may not write unless it is marked true, and a path that is
+// not here is "outside the repository" for everybody.
+//
+// hostfw is the worker's alone, read-write: it holds the node file the host firewall reads as root. The hub must not write it, because
+// `probes` sets the hub's own egress and a hub that ran foreign code would then widen it (p6-ops 9.5). The inbox is the one directory two
+// services write (the admin puts an uploaded file there, the worker takes it). ctrlz-nts is the hub's alone, read-write: the NTS leaf that
+// chrony reads, owned by 65532 with the group chrony belongs to.
+var composeHostMounts = map[string]map[string]bool{
+	"/srv/ctrlz/bundles":    {"worker": true, "hub": false, "admin": false},
+	"/srv/ctrlz/catalog":    {"worker": true, "hub": false},
+	"/srv/ctrlz/geoip":      {"worker": true, "api": false, "admin": false},
+	"/srv/ctrlz/inbox":      {"worker": true, "admin": true},
+	"/srv/ctrlz/hostfw":     {"worker": true},
+	"/etc/ctrlz/trust":      {"hub": false, "admin": false, "worker": false},
+	"/var/lib/ctrlz-host":   {"worker": false},
+	"/etc/chrony/ctrlz-nts": {"hub": true},
+}
 
-// composeWritableBinds names, per service, the entry that may be a writable bind mount.
-var composeWritableBinds = map[string]string{"hub": composeNTSBind}
+// composeNTSBind is the hub's one writable bind of the NTS leaf and key of the panel host's chrony (p4-nodes 12, T-411; p6-ops 3.3, 9.5). A
+// named volume would put the files where only the container runtime sees them, and the release tree (deploy/chrony/nts before P6) is
+// replaced by an upgrade, so the directory is the host's own. It is named in full under composeHostMounts, so "a bind mount is read-only"
+// still holds for every other entry and for this one under any other service or with a mode written.
+const composeNTSBind = "/etc/chrony/ctrlz-nts:/var/lib/ctrlz/nts"
+
+// composeEnvFileBind is domain-apply's read-only mount of the current .env. On a release the file is /etc/ctrlz/compose.env, outside the
+// release (p6-ops 3.3, 9.2), so the path is a variable that file sets, with the .env of the Compose directory as the default. It is the one
+// bind whose source is a variable.
+const (
+	composeEnvFileSrc  = "${CTRLZ_ENV_FILE:-./.env}"
+	composeEnvFileBind = composeEnvFileSrc + ":/compose/.env:ro"
+)
 
 // composeVolumeProblems judges the volume entries of one service: the exact table, then the clauses that hold
 // whatever the table says (rule point 4 and the declared-volume half of point 5).
@@ -361,6 +406,10 @@ func composeVolumeProblems(name string, vols []string, table []string, named map
 	}
 	for _, v := range vols {
 		parts := strings.Split(v, ":")
+		if strings.HasPrefix(v, composeEnvFileSrc+":") {
+			// The variable has a colon of its own (${VAR:-default}), which the split above cuts in two.
+			parts = append([]string{composeEnvFileSrc}, strings.Split(v[len(composeEnvFileSrc)+1:], ":")...)
+		}
 		src := parts[0]
 		lower := strings.ToLower(src)
 		isBind := strings.HasPrefix(src, ".") || strings.HasPrefix(src, "/") || strings.HasPrefix(src, "~") || strings.Contains(src, "$")
@@ -372,12 +421,28 @@ func composeVolumeProblems(name string, vols []string, table []string, named map
 				out = append(out, fmt.Sprintf("%s mounts the volume %s, which the file does not declare", name, src))
 			}
 		default:
-			if (len(parts) < 3 || parts[len(parts)-1] != "ro") && composeWritableBinds[name] != v {
+			// A bind is read-only, except a host directory of composeHostMounts that this service may write, written in the plain form of
+			// two parts (a mode of rw would be a second way to say the same thing, and the exact table cannot see the difference).
+			mayWrite, listed := composeHostMounts[src][name]
+			if (len(parts) < 3 || parts[len(parts)-1] != "ro") && !(listed && mayWrite && len(parts) == 2) {
 				out = append(out, fmt.Sprintf("%s mounts the host path %s writable: a bind mount is read-only", name, v))
 			}
-			// One of two homes only: the compose directory, or a directory of the repository two levels up.
-			if strings.HasPrefix(src, "/") || strings.HasPrefix(src, "~") || strings.Contains(src, "$") || strings.Count(src, "../") > 2 ||
-				(strings.HasPrefix(src, "../") && !strings.HasPrefix(src, "../../")) {
+			if listed && !mayWrite && (len(parts) < 3 || parts[len(parts)-1] != "ro") {
+				out = append(out, fmt.Sprintf("%s mounts %s, which p6-ops 3.3 gives it read-only", name, v))
+			}
+			// One of two homes only: the compose directory, or a directory of the repository two levels up; and the host directories of 3.3 a
+			// service is listed for, and the .env variable of domain-apply.
+			switch {
+			case strings.HasPrefix(src, "/"):
+				if !listed {
+					out = append(out, fmt.Sprintf("%s mounts %s, a host path outside the repository and outside the list of p6-ops 3.3", name, src))
+				}
+			case src == composeEnvFileSrc:
+				if name != "domain-apply" {
+					out = append(out, fmt.Sprintf("%s mounts %s, a host path outside the repository", name, src))
+				}
+			case strings.HasPrefix(src, "~") || strings.Contains(src, "$") || strings.Count(src, "../") > 2 ||
+				(strings.HasPrefix(src, "../") && !strings.HasPrefix(src, "../../")):
 				out = append(out, fmt.Sprintf("%s mounts %s, a host path outside the repository", name, src))
 			}
 		}
@@ -416,10 +481,12 @@ func composeKeyProblemsWith(text string, tb composeTables) []string {
 				out = append(out, fmt.Sprintf("%s has the key %s, which is not on the list of service keys", name, key))
 			}
 		}
-		if v, ok := s["security_opt"]; ok {
-			if got, plain := composeStrings(v); !plain || !composeSameStrings(got, []string{"no-new-privileges:true"}) {
-				out = append(out, fmt.Sprintf("%s has security_opt %v, the only entry allowed is no-new-privileges:true", name, v))
-			}
+		// security_opt: no-new-privileges and the seccomp profile of p6-ops 9.5 on every service, network_mode or not: network_mode none still
+		// gives a container a loopback of its own, and seccomp applies to each process. The profile is the one file next to the Compose file
+		// (Compose reads it itself), never another path and never unconfined (O2b-r1-6).
+		wantOpt := []string{"no-new-privileges:true", composeSeccompOpt}
+		if got, plain := composeStrings(s["security_opt"]); !plain || !composeSameStrings(got, wantOpt) {
+			out = append(out, fmt.Sprintf("%s has security_opt %v, want exactly %v (the seccomp profile is p6-ops 9.5's, on every service)", name, s["security_opt"], wantOpt))
 		}
 		// Every service drops every capability, with no exception (a service that forgot the key kept Docker's default set, NET_RAW included).
 		if got, plain := composeStrings(s["cap_drop"]); !plain || !composeSameStrings(got, []string{"ALL"}) {
@@ -677,6 +744,21 @@ func TestComposeKeysLintCanFail(t *testing.T) {
 			return strings.Replace(s, old, new, 1)
 		}
 	}
+	// dropSeccompBefore removes the profile entry of the service whose image line is marker: the last entry before that line.
+	dropSeccompBefore := func(marker string) func(string) string {
+		return func(s string) string {
+			at := strings.Index(s, marker)
+			if at < 0 {
+				t.Fatalf("no line with %q", marker)
+			}
+			const entry = ", \"seccomp=./seccomp.json\"]"
+			i := strings.LastIndex(s[:at], entry)
+			if i < 0 {
+				t.Fatalf("no profile entry before %q", marker)
+			}
+			return s[:i] + "]" + s[i+len(entry):]
+		}
+	}
 	for _, tc := range []struct {
 		name   string
 		mutate func(string) string
@@ -739,8 +821,17 @@ func TestComposeKeysLintCanFail(t *testing.T) {
 		{"network_mode on caddy-init changed", replace("network_mode: none", "network_mode: host"), "network_mode"},
 		{"a long-form secret", plant("web-panel", "    secrets:\n      - {source: pg_tenant_password, target: /x, mode: 0444}\n"), "long form"},
 		{"a secret the file does not declare", plant("web-panel", "    secrets: [ghost_secret]\n"), "uses the secret ghost_secret"},
-		{"seccomp unconfined on the api", plant("api", "    security_opt: [\"no-new-privileges:true\", \"seccomp:unconfined\"]\n"), "the only entry allowed"},
-		{"no security_opt entry that matters", plant("api", "    security_opt: [\"label:disable\"]\n"), "the only entry allowed"},
+		// The seccomp profile (p6-ops 9.5): on every service with a namespace of its own, the file next to the Compose file and no other, and not
+		// on caddy-init.
+		{"the api without the seccomp profile", plant("api", "    security_opt: [\"no-new-privileges:true\"]\n"), "want exactly"},
+		{"the api with another profile file", plant("api", "    security_opt: [\"no-new-privileges:true\", \"seccomp=./other.json\"]\n"), "want exactly"},
+		{"the api with an absolute profile path", plant("api", "    security_opt: [\"no-new-privileges:true\", \"seccomp=/etc/docker/seccomp.json\"]\n"), "want exactly"},
+		{"the hardened block without the profile", replace("  security_opt: [\"no-new-privileges:true\", \"seccomp=./seccomp.json\"]\n  cap_drop", "  security_opt: [\"no-new-privileges:true\"]\n  cap_drop"), "want exactly"},
+		{"postgres without the profile", dropSeccompBefore("image: postgres:"), "postgres has security_opt"},
+		{"clickhouse without the profile", dropSeccompBefore("image: clickhouse/"), "clickhouse has security_opt"},
+		{"caddy-init without the profile", replace("    security_opt: [\"no-new-privileges:true\", \"seccomp=./seccomp.json\"]\n    cap_drop: [\"ALL\"]\n    cap_add: [\"CHOWN\"]", "    security_opt: [\"no-new-privileges:true\"]\n    cap_drop: [\"ALL\"]\n    cap_add: [\"CHOWN\"]"), "caddy-init has security_opt"},
+		{"seccomp unconfined on the api", plant("api", "    security_opt: [\"no-new-privileges:true\", \"seccomp:unconfined\"]\n"), "want exactly"},
+		{"no security_opt entry that matters", plant("api", "    security_opt: [\"label:disable\"]\n"), "want exactly"},
 		{"a capability left in", plant("api", "    cap_drop: [NET_RAW]\n"), "want [ALL]"},
 		{"a writable root", plant("api", "    read_only: false\n"), "want true"},
 		{"a tmpfs over the secrets", plant("api", "    tmpfs: [\"/run/secrets\"]\n"), "has the tmpfs"},
@@ -915,6 +1006,10 @@ func TestComposeVolumeClausesHoldWhateverTheTableSays(t *testing.T) {
 		{"$HOME/x:/e:ro", "outside the repository"},
 		{"../x:/e:ro", "outside the repository"},
 		{"../../../x:/e:ro", "outside the repository"},
+		// The host directories of p6-ops 3.3 belong to the services of composeHostMounts; "svc" is none of them, and only domain-apply may name the .env variable.
+		{"/srv/ctrlz/bundles:/srv/ctrlz/bundles:ro", "outside the repository"},
+		{"/srv/ctrlz/hostfw:/srv/ctrlz/hostfw", "outside the repository"},
+		{composeEnvFileBind, "outside the repository"},
 	} {
 		p := composeVolumeProblems("svc", []string{tc.entry}, []string{tc.entry}, declared)
 		found := false
@@ -940,6 +1035,27 @@ func TestComposeVolumeClausesHoldWhateverTheTableSays(t *testing.T) {
 		p := composeVolumeProblems(c.service, []string{c.entry}, []string{c.entry}, declared)
 		if len(p) == 0 || !strings.Contains(strings.Join(p, ";"), "writable") {
 			t.Errorf("%s %s: the writable clause did not fire: %v", c.service, c.entry, p)
+		}
+	}
+	// The host directories each service is listed for, in the form the table gives: the worker writes the inbox and hostfw, reads the trust files.
+	for _, c := range []struct{ service, entry string }{
+		{"worker", "/srv/ctrlz/hostfw:/srv/ctrlz/hostfw"}, {"worker", "/srv/ctrlz/inbox:/srv/ctrlz/inbox"}, {"admin", "/srv/ctrlz/inbox:/srv/ctrlz/inbox"},
+		{"hub", "/srv/ctrlz/bundles:/srv/ctrlz/bundles:ro"}, {"worker", "/etc/ctrlz/trust:/etc/ctrlz/trust:ro"}, {"domain-apply", composeEnvFileBind},
+	} {
+		if p := composeVolumeProblems(c.service, []string{c.entry}, []string{c.entry}, declared); len(p) != 0 {
+			t.Errorf("%s %s is refused: %v", c.service, c.entry, p)
+		}
+	}
+	for _, c := range []struct{ service, entry, want string }{
+		{"hub", "/srv/ctrlz/hostfw:/srv/ctrlz/hostfw", "outside the repository"}, // not listed for the hub
+		{"hub", "/srv/ctrlz/bundles:/srv/ctrlz/bundles", "writable"},             // listed read-only for the hub
+		{"api", "/srv/ctrlz/geoip:/srv/ctrlz/geoip:rw", "writable"},              // a mode of rw is no read-only
+		{"worker", "/srv/ctrlz/inbox:/srv/ctrlz/inbox:rw", "writable"},           // the plain form is the only writable one
+		{"worker", "/etc/ctrlz/trust:/etc/ctrlz/trust", "writable"},              // read-only for the worker
+	} {
+		p := composeVolumeProblems(c.service, []string{c.entry}, []string{c.entry}, declared)
+		if !strings.Contains(strings.Join(p, ";"), c.want) {
+			t.Errorf("%s %s: no problem says %q: %v", c.service, c.entry, c.want, p)
 		}
 	}
 	for _, ok := range []string{"pgdata:/var/lib/postgresql", "./a/b:/c:ro", "../../migrations/x:/c:ro"} {

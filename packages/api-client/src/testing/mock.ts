@@ -98,6 +98,10 @@ export function defaultHandlers(): Record<MockKey, MockHandler> {
       return {body: s.followPageLocale && page ? {...s.me, user: {...s.me.user, locale: page}} : s.me};
     },
     "GET /auth/config": () => ({body: publicConfigFixture()}),
+    // The Status page reads the ingest state (P5 8.9); a spec of the statistics screens installs its own over this one.
+    "GET /analytics/status": () => ({
+      body: {state: "ok", newest_ts: 1_700_000_000, retention: {raw_days: 30, aggregate_months: 12}, floors: {endpoints: []}, levels: {none: 0, some: 0, full: 0}, realtime: {used: 0, max: 5}},
+    }),
     // The shell asks for these on every page: the sidebar's counters and the first-run checklist read them (T-113, T-119). A tenant
     // that has made nothing has none, which is what this answers; a spec of the P2 and P3 screens installs `screenHandlers` over them.
     "GET /profiles": () => ({body: {items: []}}),

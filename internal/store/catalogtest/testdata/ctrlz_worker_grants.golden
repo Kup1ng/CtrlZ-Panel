@@ -5,6 +5,7 @@ execute ctrlz_fn.endpoint_pair_ips()
 execute ctrlz_fn.ip_claim_sweep(p_cutoff_unix bigint, p_max_rows integer, p_batch_id uuid)
 execute ctrlz_fn.profile_tenant_lock()
 execute ctrlz_fn.tenant_plan()
+execute ctrlz_fn.worker_alert_close(p_kind text, p_key text)
 execute ctrlz_fn.worker_enforce_clear_without_live(p_rp_id text)
 execute ctrlz_fn.worker_passkeys_mark_stale(p_rp_id text)
 execute ctrlz_fn.worker_purge_tenant(p_id uuid)
@@ -14,6 +15,8 @@ execute ctrlz_fn.worker_sweep_sms_counters(p_limit integer)
 execute ctrlz_fn.worker_sweep_sms_deliveries(p_limit integer)
 execute ctrlz_fn.worker_sweep_throttle(p_limit integer)
 execute ctrlz_fn.worker_sweep_tickets(p_limit integer)
+policy acme_orders worker_all ALL PERMISSIVE using=true check=true
+policy acme_orders worker_finished DELETE RESTRICTIVE using=((state = ANY (ARRAY['done'::text, 'failed'::text])) AND (finished_at < (now() - '180 days'::interval))) check=-
 policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_purges worker_purges ALL PERMISSIVE using=true check=true
 policy analytics_read_floors tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -24,7 +27,14 @@ policy authorized_ips tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.c
 policy batch_jobs tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy block_pages tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy block_roots tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
-policy certificates worker_all ALL PERMISSIVE using=true check=true
+policy bundle_requests worker_all ALL PERMISSIVE using=true check=true
+policy bundle_requests worker_old DELETE RESTRICTIVE using=(created_at < (now() - '30 days'::interval)) check=-
+policy bundle_uploads worker_all ALL PERMISSIVE using=true check=true
+policy bundle_uploads worker_old DELETE RESTRICTIVE using=(created_at < (now() - '1 day'::interval)) check=-
+policy certificate_revocations worker_all ALL PERMISSIVE using=true check=true
+policy certificates worker_issue INSERT PERMISSIVE using=- check=((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'issued'::text) AND (state = 'active'::text))
+policy certificates worker_read SELECT PERMISSIVE using=true check=-
+policy certificates worker_update UPDATE PERMISSIVE using=((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'issued'::text)) check=((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'issued'::text))
 policy clients tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy domain_tests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy domain_tests worker_expired DELETE RESTRICTIVE using=(created_at < (now() - '00:10:00'::interval)) check=-
@@ -70,6 +80,18 @@ policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = c
 schema ctrlz USAGE
 schema ctrlz_fn USAGE
 schema river USAGE
+table acme_accounts SELECT
+table acme_accounts UPDATE (accepted_terms_url, deactivate_requested_at, error_code, key_ct, kid_url, state, terms_url)
+table acme_challenge_acks SELECT
+table acme_challenges DELETE
+table acme_challenges INSERT
+table acme_challenges SELECT
+table acme_orders DELETE
+table acme_orders INSERT
+table acme_orders SELECT
+table acme_orders UPDATE (ca, certificate_id, error_code, error_detail, finished_at, missing_nodes, next_try_at, state)
+table acme_settings SELECT
+table acme_settings UPDATE (caa_admin_seen_at, caa_panel_seen_at)
 table activity_coverage DELETE
 table activity_coverage SELECT
 table admin_jobs SELECT
@@ -98,6 +120,13 @@ table block_pages SELECT
 table block_pages UPDATE
 table block_roots INSERT (tenant_id)
 table block_roots SELECT
+table bundle_requests DELETE
+table bundle_requests SELECT
+table bundle_requests UPDATE (done_at, result_code)
+table bundle_uploads DELETE
+table bundle_uploads SELECT
+table bundle_uploads UPDATE (error_code, state)
+table bundles DELETE
 table bundles INSERT
 table bundles SELECT
 table bundles UPDATE
@@ -141,9 +170,11 @@ table catalog_service_domain UPDATE
 table catalog_versions INSERT
 table catalog_versions SELECT
 table catalog_versions UPDATE
+table certificate_revocations SELECT
+table certificate_revocations UPDATE (done_at, error_code, next_try_at)
 table certificates INSERT
-table certificates SELECT (chain_pem, created_at, id, kind, names, not_after, not_before, source, state, updated_at)
-table certificates UPDATE
+table certificates SELECT (acme_ca, ari_start, chain_pem, created_at, id, issue_slot, kind, names, not_after, not_before, source, state, updated_at)
+table certificates UPDATE (ari_start, state)
 table clients DELETE
 table clients SELECT
 table config_log DELETE
@@ -184,6 +215,7 @@ table leases SELECT
 table leases UPDATE
 table location_availability SELECT
 table locations SELECT
+table node_bundle_wants SELECT
 table node_enrollments DELETE
 table node_enrollments SELECT (cert_der, enrolled_at, expires_at, id, node_id, state)
 table node_enrollments UPDATE (state)
@@ -258,6 +290,5 @@ table tenants SELECT (aggregate_retention_months, client_cleanup_days, delete_an
 table tenants UPDATE (purge_seq)
 table unblock_requests DELETE
 table unblock_requests SELECT (created_at)
-table update_status INSERT
 table update_status SELECT
 table update_status UPDATE

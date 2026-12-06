@@ -155,6 +155,9 @@ done
 #   hub_tls_key      ECDSA P-256, the hub's server leaf key on 9443
 #   zone_ca_key      ECDSA P-256, the private zone CA
 #   wildcard_intake_key, web_intake_key, spool_key   X25519; the public halves of the first two go to admin
+#   acme_key         X25519 (p6-ops 3.3): the worker seals the ACME account keys and EAB values to it; acme_key_pub goes to admin and worker
+#   catalog_key      Ed25519 (p6-ops 3.3): the online key of the catalog role, which signs the geoip and dnsroot manifests; catalog_key_pub is
+#                    for the offline machine that makes the root, and no container mounts it
 gen_key() {
   name="$1"
   f="$dir/$name"
@@ -210,6 +213,12 @@ gen_pub wildcard_intake_pub wildcard_intake_key
 gen_key web_intake_key -algorithm X25519
 gen_pub web_intake_pub web_intake_key
 gen_key spool_key -algorithm X25519
+# The two P6 keys of p6-ops 3.3. `ctrlz-host keys` makes catalog_key (and policy_key) on a host that is installed from one offline file,
+# with these names and this form, and this script keeps what is there.
+gen_key acme_key -algorithm X25519
+gen_pub acme_key_pub acme_key
+gen_key catalog_key -algorithm ed25519
+gen_pub catalog_key_pub catalog_key
 # block_root_key (p4b-proxy 3.3, 10.3): 32 random bytes, hub only. The key of each account's block page root is derived from it, so a
 # file replaced is a rotation: every root is issued again and the users install the new one. Never overwritten.
 if [ ! -e "$dir/block_root_key" ]; then
@@ -247,6 +256,16 @@ fi
 # file meaning "no rotation is going on", so it is the one secret file this script makes empty and the one
 # the loop above must not treat as a fault. scripts/rotate-spool-key.sh fills it. Never overwritten.
 f="$dir/spool_key_prev"
+if [ ! -e "$f" ]; then
+  : > "$f"
+  chmod 0444 "$f"
+  made=$((made + 1))
+fi
+
+# egress_proxy (p6-ops 3.3): one line, http:// or socks5:// with optional credentials, an address and a port, or EMPTY, the default: the proxy
+# of internal/fetch. Like spool_key_prev it is made empty on purpose and is the other secret file the loop above must not treat as a fault. An
+# operator fills it, and the firewall of the host and the worker read it; it is never printed here. Never overwritten.
+f="$dir/egress_proxy"
 if [ ! -e "$f" ]; then
   : > "$f"
   chmod 0444 "$f"

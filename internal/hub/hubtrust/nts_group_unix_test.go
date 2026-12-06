@@ -95,3 +95,38 @@ func TestNTSKeyThatLosesItsGroupIsLogged(t *testing.T) {
 		t.Errorf("the warning names a path: %q", out)
 	}
 }
+
+// O2b-r2-4: in a setgid directory (the operator's /etc/chrony/ctrlz-nts, 2750, group _chrony) a new file already has the directory's
+// group. A key moved in from the old location has the hub's group, and handing that group on to the renewed key would override the
+// directory's, so chrony could no longer read it, with no warning (the hub may always give its own group).
+//
+// Fails if: keepGroup chowns the fresh file to the old key's group in a setgid directory.
+func TestNTSKeyInASetgidDirectoryKeepsTheDirectorysGroup(t *testing.T) {
+	now := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	var buf bytes.Buffer
+	n := newNTS(t, now, &alerts{})
+	n.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	if _, err := n.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// os.ModeSetgid, not the octal 0o2000: Go reads only the permission bits of a plain number, so 0o2750 asked for 0750 and the
+	// bit was never set (red-2 of run 47435380011 skipped here as "the file system drops it").
+	if err := os.Chmod(n.Dir, 0o750|os.ModeSetgid); err != nil {
+		t.Skipf("cannot set the setgid bit here: %v", err)
+	}
+	if fi, err := os.Stat(n.Dir); err != nil || fi.Mode()&os.ModeSetgid == 0 {
+		t.Skip("this file system drops the setgid bit")
+	}
+	var chowned []string
+	n.SetChgrp(func(p string, _, _ int) error { chowned = append(chowned, p); return nil })
+	n.CA = newCA(t, now)
+	if wrote, err := n.Ensure(t.Context()); err != nil || !wrote {
+		t.Fatalf("renewal: wrote %v, err %v", wrote, err)
+	}
+	if len(chowned) != 0 {
+		t.Errorf("the renewed file was chowned to the group of the one it replaced in a setgid directory: %v", chowned)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("a renewal in a setgid directory logged %q", buf.String())
+	}
+}

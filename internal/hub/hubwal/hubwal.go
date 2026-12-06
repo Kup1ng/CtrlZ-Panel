@@ -261,14 +261,22 @@ func (l *Log) newSegment(n uint64) error {
 }
 
 // rotate ends the current segment (fsynced, so everything in it is readable) and starts the next. The caller holds mu.
+//
+// The next segment is created before the current one is let go: a rotation that fails (no inode, a read-only remount, a name that is
+// taken) then leaves the log exactly as it was, with its segment open, so the append that asked for it is refused and the next one,
+// once the cause is gone, tries again. Closing first left a closed file as the active segment and every append after it failed until the
+// hub restarted (P5 11.5 item 4).
 func (l *Log) rotate() error {
 	if err := l.syncLocked(); err != nil {
 		return err
 	}
-	if err := l.cur.Close(); err != nil {
+	old := l.cur
+	if err := l.newSegment(l.seg + 1); err != nil {
 		return err
 	}
-	return l.newSegment(l.seg + 1)
+	// Everything in the old segment was fsynced above, so a failed close of it loses nothing.
+	_ = old.Close()
+	return nil
 }
 
 // rotateIfCurrent starts a new segment when seg is still the active one, so a reader that found damage in it can go on.

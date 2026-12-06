@@ -40,8 +40,8 @@ code_primitives:
     why: PBKDF2 with one round over SHA-1 is an HMAC-SHA1 of the salt, so it is a way to compute a code
     only: []
   crypto:
-    why: the bare package names the hash (crypto.SHA1.New) that the HKDF or PBKDF2 above is given. shared/rootzone and its test signer shared/internal/zonemake import it for the types crypto.Hash and crypto.Signer of a DNSSEC signature check (RSA hash selection, a signer handed to the library); neither calls HKDF, PBKDF2 or HMAC, and crypto/hmac stays unlisted for both
-    only: [shared/rootzone, shared/internal/zonemake]
+    why: the bare package names the hash (crypto.SHA1.New) that the HKDF or PBKDF2 above is given. shared/rootzone and its test signer shared/internal/zonemake import it for the types crypto.Hash and crypto.Signer of a DNSSEC signature check (RSA hash selection, a signer handed to the library); neither calls HKDF, PBKDF2 or HMAC, and crypto/hmac stays unlisted for both. internal/release (the release builder, p6-ops 9.1) imports shared/rootzone to prove a root zone before it builds a dnsroot bundle, and so reaches the type through it; it calls none of them either. internal/acme imports it for crypto.Signer alone, the type lego takes an account key and a certificate key as (p6-ops 5.2, 5.3); it names no hash
+    only: [shared/rootzone, shared/internal/zonemake, internal/release, internal/acme]
   golang.org/x/crypto/hkdf:
     why: the same as crypto/hkdf, from the x/crypto module
     only: []
@@ -90,6 +90,8 @@ third_party:
     why: the one definition of an Iranian name (D42), shared with the evaluator
   - path: github.com/Kup1ng/CtrlZ-Shared/policy
     why: the evaluator the nodes run (policy.Decide, NewStack, NewCatalog), which the filter mode preview calls twice for each name it judges, so a preview and a node cannot disagree (internal/worker/preview; p5-analytics 9.2, R45)
+  - path: github.com/Kup1ng/CtrlZ-Shared/rootzone
+    why: Check, ParseAnchors and HasTag, which the release builder (internal/release, p6-ops 8.1, 9.1) uses to prove a root zone against the anchors of dns-root-data before a dnsroot bundle is built, and to refuse a dns-root-data without the current key
   - path: github.com/Kup1ng/CtrlZ-Shared/route
     why: route.ParseRule, the constructor the node builds a resolver rule with, so a rule the node would refuse is refused at the form (internal/nodeadmin, p4b-proxy 8.1)
   - path: github.com/Kup1ng/CtrlZ-Shared/spool
@@ -118,6 +120,20 @@ third_party:
     why: request validation against that document
   - path: github.com/getkin/kin-openapi/routers
     why: route lookup for that validation
+  - path: github.com/go-acme/lego/v5/acme
+    why: the problem types and the account type of the ACME client, read by internal/acme to classify what a CA answered (p6-ops 5.3); lego is the issuer's core (D52)
+  - path: github.com/go-acme/lego/v5/acme/api
+    why: MakeARICertID and ErrNoARI, for the `replaces` of a renewal and the renewal information (internal/acme, p6-ops 5.3, 5.4)
+  - path: github.com/go-acme/lego/v5/certificate
+    why: Obtain, revocation and renewal information of the issuer (internal/acme, p6-ops 5.3)
+  - path: github.com/go-acme/lego/v5/challenge/dns01
+    why: the dns-01 challenge with the pre-check replaced by the relay's wait (internal/acme, p6-ops 5.3 step 5)
+  - path: github.com/go-acme/lego/v5/lego
+    why: the ACME client and the compiled-in CA directories (internal/acme, p6-ops 5.1)
+  - path: github.com/go-acme/lego/v5/log
+    why: the one call that discards lego's logger at start, because its lines hold names and account URLs (internal/acme, p6-ops 5.3 step 1)
+  - path: github.com/go-acme/lego/v5/registration
+    why: the account registration and deactivation, with EAB (internal/acme, p6-ops 5.2)
   - path: github.com/go-chi/chi/v5
     why: the HTTP router
   - path: github.com/go-webauthn/webauthn/protocol
@@ -136,10 +152,16 @@ third_party:
     why: the connection pools of the store
   - path: github.com/jackc/pgx/v5/stdlib
     why: database/sql adapter of the migration runner
+  - path: github.com/miekg/dns
+    why: the CAA query of the issuer's host check, asked of the container's resolver (internal/acme, p6-ops 5.6)
   - path: github.com/moby/moby/api/types/container
     why: container types of the test harness (testpg, testvalkey)
   - path: github.com/moby/moby/api/types/network
     why: network types of the test harness
+  - path: github.com/moby/profiles/seccomp
+    why: moby's own seccomp profile types and DefaultProfile, the input of the generator of deploy/compose/seccomp.json (p6-ops 9.5; internal/seccompgen, tools/genseccomp). Generator code only, so no service imports it
+  - path: github.com/opencontainers/runtime-spec/specs-go
+    why: the architecture, action and argument types that profile is made of (internal/seccompgen); generator code only
   - path: github.com/klauspost/compress/zstd
     why: the piece files of the hub's ingest are zstd (p5-analytics 5.4 step 2); the pure-Go library the shared module already carries, run with one-way concurrency over bytes in memory (internal/hub/hubingest)
   - path: google.golang.org/grpc/encoding
@@ -190,6 +212,8 @@ third_party:
     why: the wire message of the DDNS job's DoH lookups (P4 8), the same package the Go resolver is built on
   - path: golang.org/x/net/publicsuffix
     why: the cookie domain check of the admin API, and the public suffix rule of a dns_zone (internal/nodeadmin, p4-nodes 9.4)
+  - path: github.com/ulikunitz/xz
+    why: the xz reader for the data.tar.xz of a .deb, so the release builder (internal/release) can read dns-root-data and the package names of a set whatever compression dpkg used; pure Go, over bytes of a file the build machine holds
   - path: golang.org/x/sync/semaphore
     why: the first-in-first-out weighted work pool of the heavy operations (internal/admission, spec 6.5), whose large waiter is not passed by small ones that arrive later
   - path: golang.org/x/text/unicode/norm

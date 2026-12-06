@@ -138,10 +138,15 @@ func (s *Server) GetAnalyticsStatus(ctx context.Context, _ gen.GetAnalyticsStatu
 		return nil, analyticsError(err)
 	}
 	var out gen.AnalyticsStatus
-	switch acc.IngestState {
-	case "delayed":
+	switch {
+	case acc.IngestSilent:
+		// No state row, or one the hub has not refreshed for 90 s: nobody measured the ingest, so it is not ok. It is delayed and not
+		// unavailable on purpose: this field also drives the tenant's Statistics and Activity Log pages, which read ClickHouse directly and
+		// must keep showing stored history while the writer is quiet. The admin Overview judges the same rows as "Not reporting".
 		out.State = gen.AnalyticsStatusState("delayed")
-	case "stopped":
+	case acc.IngestState == "delayed":
+		out.State = gen.AnalyticsStatusState("delayed")
+	case acc.IngestState == "stopped":
 		// 8.9: the ingest is stopped, which the page shows as unavailable.
 		out.State = gen.AnalyticsStatusState("unavailable")
 	default:

@@ -264,10 +264,13 @@ var dockerValueFlags = map[string]bool{
 // it yet. A pull is the only command that fetches a reference by name on purpose, so it is an allow list and not
 // a judgement of the image word: any other `docker pull`, of a variable as well, fails, because a variable that
 // holds the Panel image would fetch docker.io/ctrlz/panel from whoever owns the namespace and hand it every
-// secret of the stack (round 17 fix gate, admin-r17-16).
+// secret of the stack (round 17 fix gate, admin-r17-16). scripts/release-images.sh pulls only the `pull REF TAG` lines that
+// ctrlz-release prints for third-party images, each pinned by digest in the Compose file and announced to the owner; the
+// images of this tree are `built` lines that it only inspects (p6-ops 9.2).
 var pullAllowed = map[string]string{
 	"scripts/compose-net-test.sh": "$bb",
 	"scripts/compose-smoke.sh":    "$bb",
+	"scripts/release-images.sh":   "$ref",
 }
 
 // composeSubcommands are the `docker compose` subcommands a script may run. `pull` and `build` are not on it:

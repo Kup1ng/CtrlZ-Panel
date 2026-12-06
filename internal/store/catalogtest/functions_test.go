@@ -205,8 +205,8 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 	// TestP4NodePairsOnePeer and TestP4UpstreamLoops (EXECUTE for the admin alone, the lock that serialises two commits),
 	// config_log_lock by TestP4ConfigLogLock (the compiler and the worker, the roles refused, the lock that serialises two transactions),
 	// free_dns_public by TestP4FreeDNS (the shape of its row in four states of the global pair, the roles that may not call it),
-	// (P4b, 0105) node_alert_close by TestP4bNodeAlertClose and (0106) hub_alert_close by TestP4HubAlertClose.
-	for _, name := range []string{"node_pairs_lock", "node_upstreams_lock", "config_log_lock", "free_dns_public", "node_alert_close", "hub_alert_close"} {
+	// (P4b, 0105) node_alert_close by TestP4bNodeAlertClose and (0106) hub_alert_close by TestP4HubAlertClose and (P6, 0117) worker_alert_close by TestP6WorkerAlertClose.
+	for _, name := range []string{"node_pairs_lock", "node_upstreams_lock", "config_log_lock", "free_dns_public", "node_alert_close", "hub_alert_close", "worker_alert_close"} {
 		covered[name] = true
 	}
 	// D82 (migration 0107): the lookup by the hash of a claim link, the sweep and the admin range have their calls in the fixtures of

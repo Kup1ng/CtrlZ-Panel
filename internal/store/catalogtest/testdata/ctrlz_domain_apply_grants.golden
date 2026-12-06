@@ -6,6 +6,7 @@ policy authorized_ips tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.c
 policy batch_jobs tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy block_pages tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy block_roots tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy certificate_revocations domain_apply_read SELECT PERMISSIVE using=true check=-
 policy certificates domain_apply_read SELECT PERMISSIVE using=(kind = ANY (ARRAY['panel'::text, 'admin'::text, 'wildcard'::text])) check=-
 policy clients tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy domain_tests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -41,6 +42,7 @@ policy unblock_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz
 policy users tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy webauthn_credentials tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 schema ctrlz USAGE
+table certificate_revocations SELECT (certificate_id)
 table certificates SELECT (chain_pem, id, kind, names, not_after, not_before, source, state, wrapped_key_ct)
 table domain_settings SELECT
 table domain_settings UPDATE (applied_admin_cert_id, applied_admin_host, applied_at, applied_panel_cert_id, applied_panel_host)

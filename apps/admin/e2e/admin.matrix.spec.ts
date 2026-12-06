@@ -1,4 +1,5 @@
 import {createNodeMock} from "@ctrlz/api-client/testing/nodeMock.ts";
+import {createOpsMock} from "@ctrlz/api-client/testing/opsMock.ts";
 import {
   adminUserFixture,
   alertFixture,
@@ -25,7 +26,7 @@ import {LIVE_ANNOUNCER} from "@ctrlz/ui/testing/axeLogic.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectMatrixPage} from "@ctrlz/ui/testing/matrixAssert.ts";
 
-import {adm, createTrigger, allowAdminErrors, err, type Handlers, type Lang, nodesText, openAdmin, shellText, TOTP_URI} from "./admin-support.ts";
+import {adm, allowAdminErrors, createTrigger, err, type Handlers, type Lang, nodesText, openAdmin, opsText, shellText, TOTP_URI} from "./admin-support.ts";
 
 // The smoke case of every admin screen (spec 17.1, 19.2) on all 12 projects (three widths, two languages, two themes): the
 // page renders in the project's language, direction and theme, has no sideways scroll, carries dark text on the accent, and
@@ -77,8 +78,13 @@ const nodeMock = createNodeMock({
   givenUp: [givenUpFixture(), givenUpFixture({address: "198.51.100.50", kind: "proxy", node_name: undefined})],
 });
 
+// P6 (p6-ops 10.1): one model of the updates, bundles, upload, trust, ACME and certificate routes answers every P6 page. It is laid over the node
+// mock, so its `GET /certificates` (with the CA and the renewal time) is the one the Certificates page reads.
+const opsMock = createOpsMock();
+
 const handlers: Handlers = {
   ...nodeMock.handlers,
+  ...opsMock.handlers,
   "GET /users": {body: {items: users}},
   "GET /invites": {body: {items: [inviteFixture(), inviteFixture({state: "used"}), inviteFixture({state: "expired"}), inviteFixture({state: "revoked"})]}},
   "GET /audit": {
@@ -175,6 +181,10 @@ type Screen = {
 
 const nodesHeading = (key: string) => async (page: Page, lang: Lang) => {
   await expect(page.getByRole("heading", {level: 1, name: nodesText(lang, key)})).toBeVisible();
+};
+
+const opsHeading = (key: string) => async (page: Page, lang: Lang) => {
+  await expect(page.getByRole("heading", {level: 1, name: opsText(lang, key)})).toBeVisible();
 };
 
 const heading = (key: string) => async (page: Page, lang: Lang) => {
@@ -489,6 +499,107 @@ const SCREENS: Screen[] = [
   {name: "locations", path: "/locations", handlers: xrayHandlers, ready: nodesHeading("pages.locations.title"), after: async (page) => expect(page.getByTestId("locations-table")).toBeVisible()},
   {name: "locations-empty", path: "/locations", ready: nodesHeading("pages.locations.title"), after: async (page) => expect(page.getByTestId("locations-empty")).toBeVisible()},
   {name: "xray", path: "/xray", handlers: xrayHandlers, ready: nodesHeading("pages.xray.title"), after: async (page) => expect(page.getByTestId("xray-releases")).toBeVisible()},
+  // P6 (p6-ops 10.2): updates, bundles, trust and certificates, on the mock of the routes O13 builds.
+  {
+    name: "updates",
+    path: "/updates",
+    ready: opsHeading("pages.updates.title"),
+    after: async (page) => {
+      await expect(page.getByTestId("updates-list").getByRole("article")).toHaveCount(10);
+      await expect(page.getByTestId("class-services")).toHaveAttribute("data-state", "failing");
+      await expect(page.getByTestId("class-offline-unbound")).toBeVisible();
+      await expect(page.getByTestId("class-offline-panel")).toBeVisible();
+    },
+  },
+  {name: "updates-empty", path: "/updates", handlers: {"GET /updates": {body: {items: []}}}, ready: opsHeading("pages.updates.title"), after: async (page) => expect(page.getByTestId("updates-empty")).toBeVisible()},
+  {name: "updates-failed", path: "/updates", handlers: {"GET /updates": err(503, "service_unavailable")}, ready: opsHeading("pages.updates.title"), after: async (page) => expect(page.getByRole("alert")).toBeVisible()},
+  {
+    name: "updates-upload",
+    path: "/updates?dialog=bundleUpload",
+    ready: opsHeading("pages.updates.title"),
+    after: async (page, lang) => {
+      await expect(page.getByRole("dialog", {name: opsText(lang, "upload.title")})).toBeVisible();
+      await expect(page.getByTestId("upload-pick")).toBeVisible();
+    },
+  },
+  {
+    name: "bundles",
+    path: "/updates/bundles",
+    ready: opsHeading("pages.bundles.title"),
+    after: async (page) => {
+      await expect(page.getByTestId("bundles-list")).toBeVisible();
+      await expect(page.getByTestId("bundle-geoip-9")).toHaveAttribute("data-state", "active");
+      await expect(page.getByTestId("bundle-xray-5")).toHaveAttribute("data-state", "staged");
+    },
+  },
+  {name: "bundles-empty", path: "/updates/bundles", handlers: {"GET /bundles": {body: {items: []}}}, ready: opsHeading("pages.bundles.title"), after: async (page) => expect(page.getByTestId("bundles-empty")).toBeVisible()},
+  {
+    name: "bundles-confirm",
+    path: "/updates/bundles",
+    ready: opsHeading("pages.bundles.title"),
+    after: async (page, lang) => {
+      await page.getByTestId("bundle-activate-xray-5").click();
+      await expect(page.getByRole("alertdialog", {name: opsText(lang, "bundles.activate.title", {name: "Xray", version: 5})})).toBeVisible();
+      await expect(page.getByTestId("bundle-effect")).toHaveAttribute("data-effect", "names_only");
+    },
+  },
+  {
+    name: "trust",
+    path: "/updates/trust",
+    ready: opsHeading("pages.trust.title"),
+    after: async (page) => {
+      await expect(page.getByTestId("trust")).toBeVisible();
+      await expect(page.getByTestId("trust-node-tehran-2")).toHaveAttribute("data-root-status", "behind");
+      await expect(page.getByTestId("grant-level-catalog")).toHaveAttribute("data-level", "critical");
+    },
+  },
+  {
+    name: "certificates",
+    path: "/certificates",
+    ready: opsHeading("pages.certificates.title"),
+    after: async (page) => {
+      await expect(page.getByTestId("cert-cards").getByRole("group")).toHaveCount(3);
+      await expect(page.getByTestId("cert-state-admin")).toBeVisible();
+      await expect(page.getByTestId("acme-orders")).toBeVisible();
+    },
+  },
+  {
+    name: "certificates-no-domain",
+    path: "/certificates",
+    handlers: {"GET /settings/domain": {body: {apply_pending: false}}},
+    ready: opsHeading("pages.certificates.title"),
+    after: async (page) => expect(page.getByTestId("certs-no-domain")).toBeVisible(),
+  },
+  {
+    name: "certificates-acme",
+    path: "/certificates?dialog=acme",
+    ready: opsHeading("pages.certificates.title"),
+    after: async (page, lang) => {
+      const dialog = page.getByRole("dialog", {name: opsText(lang, "acme.title")});
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByTestId("acme-host-panel")).toBeVisible();
+    },
+  },
+  {
+    name: "certificates-revoke",
+    path: "/certificates",
+    ready: opsHeading("pages.certificates.title"),
+    after: async (page, lang) => {
+      await page.locator("[data-testid^=cert-revoke-]").first().click();
+      await expect(page.getByRole("alertdialog", {name: opsText(lang, "certs.revoke.title")})).toBeVisible();
+      await expect(page.getByTestId("revoke-takes")).toBeVisible();
+    },
+  },
+  {
+    name: "node-versions",
+    path: `/nodes/${nodeA.id}?tab=versions`,
+    ready: async (page) => expect(page.getByRole("heading", {level: 1, name: "tehran-1"})).toBeVisible(),
+    after: async (page) => {
+      await expect(page.getByTestId("node-versions")).toBeVisible();
+      await expect(page.getByTestId("versions-state-xray")).toBeVisible();
+      await expect(page.getByTestId("versions-command-xray")).toBeVisible();
+    },
+  },
   {name: "users", path: "/users", ready: heading("pages.users.title"), after: async (page, lang) => expect(page.getByRole("grid", {name: adm(lang, "users.gridLabel")}).getByRole("row")).toHaveCount(users.length + 1)},
   {
     name: "users-banners",

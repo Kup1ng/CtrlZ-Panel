@@ -7,6 +7,7 @@
   "do_not_log": "Traffic of a Do Not Log folder is in no statistic and no log.",
   "maintenance": "Analytics is temporarily unavailable. DNS filtering is not affected.",
   "delayed": "Data is arriving late. Latest data: {time}.",
+  "delayed_no_time": "Data may be arriving late. No time has been reported yet.",
   "partial": "Partial data: {reasons}",
   "too_heavy": "This range is too large. Choose a shorter one.",
   "raw_range": "The raw log is kept for {days} days only.",

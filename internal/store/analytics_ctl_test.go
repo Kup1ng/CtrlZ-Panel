@@ -544,3 +544,52 @@ func TestTheDonePurgeSweepSparesAnOpenRowThatSharesTheId(t *testing.T) {
 		t.Fatalf("the open purge of tenant B was deleted with the done row of tenant A (%d open left)", left)
 	}
 }
+
+// D1-r1-5: AnalyticsAccess says when the hub's state is not a measurement: no row at all, or a row older than 90 s. A row that
+// the hub refreshes keeps the state it holds. The table is global, so both tenants read the same answer, and neither reads
+// anything of the other's.
+func TestAnalyticsAccessSaysWhenTheHubIsSilent(t *testing.T) {
+	f := newFixture(t)
+	s := f.db.Store(f.ctx, t, store.RoleTenant)
+	set := func(rows ...string) {
+		t.Helper()
+		if err := f.db.Exec(f.ctx, `DELETE FROM ctrlz.analytics_ingest_state`); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if err := f.db.Exec(f.ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	t.Cleanup(func() { _ = f.db.Exec(f.ctx, `DELETE FROM ctrlz.analytics_ingest_state`) })
+	read := func(tenant uuid.UUID) store.AnalyticsAccessRow {
+		var a store.AnalyticsAccessRow
+		f.inTenant(t, s, tenant, func(tx store.Tx) {
+			var err error
+			if a, err = tx.AnalyticsAccess(); err != nil {
+				t.Fatal(err)
+			}
+		})
+		return a
+	}
+	both := func(name string, silent bool, state string) {
+		t.Helper()
+		for _, tenant := range []uuid.UUID{f.A.Tenant, f.B.Tenant} {
+			if a := read(tenant); a.IngestSilent != silent || a.IngestState != state {
+				t.Errorf("%s: silent=%v state=%q, want silent=%v state=%q", name, a.IngestSilent, a.IngestState, silent, state)
+			}
+		}
+	}
+	set()
+	both("no row", true, "ok")
+	set(`INSERT INTO ctrlz.analytics_ingest_state (stream, state) VALUES ('logs', 'ok'), ('counters', 'ok')`)
+	both("fresh rows", false, "ok")
+	set(`INSERT INTO ctrlz.analytics_ingest_state (stream, state, updated_at) VALUES ('logs', 'ok', now() - interval '5 minutes'), ('counters', 'ok', now() - interval '5 minutes')`)
+	both("rows five minutes old", true, "ok")
+	set(`INSERT INTO ctrlz.analytics_ingest_state (stream, state) VALUES ('logs', 'ok')`,
+		`INSERT INTO ctrlz.analytics_ingest_state (stream, state, updated_at) VALUES ('counters', 'delayed', now() - interval '5 minutes')`)
+	both("one stream silent", true, "delayed")
+	set(`INSERT INTO ctrlz.analytics_ingest_state (stream, state) VALUES ('logs', 'stopped'), ('counters', 'ok')`)
+	both("a stopped stream that reports", false, "stopped")
+}

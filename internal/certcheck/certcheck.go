@@ -123,6 +123,7 @@ func EmbeddedRoots() *x509.CertPool {
 			p.AddCertWithConstraint(c, r.Constraint)
 		}
 	}
+	addLabRoots(p) // nothing in a release build
 	return p
 }
 
@@ -382,3 +383,7 @@ func better(cur, c *candidate) *candidate {
 	}
 	return cur
 }
+
+// CoversHost says whether one of the SAN names covers a host under RFC 6125, so a caller that holds the names of a leaf (the
+// issuer's retirement rule, p6-ops 5.4) reads "covers" the way Check and Choose do.
+func CoversHost(sans []string, host string) bool { return coversHost(sans, host) }

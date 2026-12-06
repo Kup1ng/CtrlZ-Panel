@@ -241,7 +241,14 @@ func newKey(t *testing.T) []byte {
 
 func newWorld(t *testing.T, tune func(*Config)) *world {
 	t.Helper()
-	w := &world{t: t, dir: t.TempDir(), clk: &clock{t: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)}, sink: newSink(), db: &fakeDB{}, priv: newKey(t)}
+	return newWorldAt(t, time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC), tune)
+}
+
+// newWorldAt is newWorld with the clock at start. A test against a real ClickHouse starts at the real time: the server's TTLs run on its
+// own clock, and a row dated by the fixed day above would be removed by a merge after the test had written it.
+func newWorldAt(t *testing.T, start time.Time, tune func(*Config)) *world {
+	t.Helper()
+	w := &world{t: t, dir: t.TempDir(), clk: &clock{t: start}, sink: newSink(), db: &fakeDB{}, priv: newKey(t)}
 	w.view = &fakeView{
 		pair:  map[uuid.UUID][]uuid.UUID{epA: {node1}, epB: {node1}},
 		level: map[uuid.UUID]commonv1.AnalyticsLevel{epA: commonv1.AnalyticsLevel_ANALYTICS_LEVEL_FULL, epB: commonv1.AnalyticsLevel_ANALYTICS_LEVEL_FULL},

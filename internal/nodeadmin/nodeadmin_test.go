@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/netip"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -183,10 +184,10 @@ func TestCheckMembershipRefusesAnActiveNodeWithoutAKey(t *testing.T) {
 // The install command.
 
 type bundleSet struct {
-	public, bundles fstest.MapFS
-	script          []byte
-	rootJSON        []byte
-	rootKeyIDs      []string
+	public, bundles, trust fstest.MapFS
+	script                 []byte
+	rootJSON               []byte
+	rootKeyIDs             []string
 }
 
 // writeBundle makes a root of three keys (two sign), a node bundle at each version in versions (the last one
@@ -215,7 +216,8 @@ func writeBundle(t *testing.T, now time.Time, versions []uint64, badLast bool) *
 	pin := sha256.Sum256([]byte("hub key"))
 	set := &bundleSet{
 		public:   fstest.MapFS{"hub_tls.spki": {Data: []byte(base64.StdEncoding.EncodeToString(pin[:]) + "\n")}},
-		bundles:  fstest.MapFS{"root.json": {Data: rj}},
+		bundles:  fstest.MapFS{},
+		trust:    fstest.MapFS{"root.json": {Data: rj}},
 		rootJSON: rj,
 	}
 	for _, id := range ids {
@@ -253,7 +255,7 @@ func writeBundle(t *testing.T, now time.Time, versions []uint64, badLast bool) *
 
 func installer(t *testing.T, s *bundleSet, deny ...string) *Installer {
 	t.Helper()
-	i, err := NewInstaller(InstallConfig{HubHost: "203.0.113.5, hub.example.test", Public: s.public, Bundles: s.bundles, DenyRootKeys: deny})
+	i, err := NewInstaller(InstallConfig{HubHost: "203.0.113.5, hub.example.test", Public: s.public, Bundles: s.bundles, Trust: s.trust, DenyRootKeys: deny})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,8 +293,8 @@ func TestInstallCommandNeedsEveryFile(t *testing.T) {
 	for name, mutate := range map[string]func(*bundleSet){
 		"no pin file":      func(s *bundleSet) { delete(s.public, "hub_tls.spki") },
 		"a pin of 5 bytes": func(s *bundleSet) { s.public["hub_tls.spki"] = &fstest.MapFile{Data: []byte("AAAA\n")} },
-		"no root":          func(s *bundleSet) { delete(s.bundles, "root.json") },
-		"root not json":    func(s *bundleSet) { s.bundles["root.json"] = &fstest.MapFile{Data: []byte("{")} },
+		"no root":          func(s *bundleSet) { delete(s.trust, "root.json") },
+		"root not json":    func(s *bundleSet) { s.trust["root.json"] = &fstest.MapFile{Data: []byte("{")} },
 		"no bundle":        func(s *bundleSet) { delete(s.bundles, "node/1/manifest.json") },
 	} {
 		s := writeBundle(t, now, []uint64{1}, false)
@@ -333,11 +335,11 @@ func TestInstallCommandRefusesAProductionRootWithATestKey(t *testing.T) {
 func TestNewInstallerChecksTheHost(t *testing.T) {
 	s := writeBundle(t, time.Now(), []uint64{1}, false)
 	for _, bad := range []string{"", " ", "a b", "host;rm", "ho'st", "$(x)"} {
-		if _, err := NewInstaller(InstallConfig{HubHost: bad, Public: s.public, Bundles: s.bundles}); err == nil {
+		if _, err := NewInstaller(InstallConfig{HubHost: bad, Public: s.public, Bundles: s.bundles, Trust: s.trust}); err == nil {
 			t.Errorf("host %q accepted", bad)
 		}
 	}
-	i, err := NewInstaller(InstallConfig{HubHost: "2606:4700::1111", Public: s.public, Bundles: s.bundles})
+	i, err := NewInstaller(InstallConfig{HubHost: "2606:4700::1111", Public: s.public, Bundles: s.bundles, Trust: s.trust})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,5 +402,54 @@ func TestCheckFreePair(t *testing.T) {
 		if got := CheckFreePair(b, a, d[0], d[1], p[0], p[1]) == nil; got != c.wantErrAddrOK {
 			t.Errorf("%s: accepted %v, want %v", c.name, got, c.wantErrAddrOK)
 		}
+	}
+}
+
+// O2b-r1-3: the --root of the command is the trust anchor of the new node, so it is the hash of the root in the trust directory and never
+// of a root.json in the bundles directory, which the worker writes (p6-ops 3.3).
+//
+// Fails if: the root is read from Bundles (the command carries the forged root's hash, and the forged bundle's script).
+func TestInstallCommandTakesTheRootFromTheTrustDirectoryOnly(t *testing.T) {
+	now := time.Now()
+	s := writeBundle(t, now, []uint64{1}, false)
+	forged := writeBundle(t, now, []uint64{1}, false)
+	s.bundles["root.json"] = forged.trust["root.json"]
+	for k, v := range forged.bundles {
+		s.bundles[k] = v // a bundle the forged root signs
+	}
+	cmd, err := installer(t, s).Command("TOKEN-43-CHARS", testAddrs, now)
+	if err == nil {
+		// The bundle in the directory is the forged root's, which the genuine root does not verify, so no command is made at all.
+		root := sha256.Sum256(forged.rootJSON)
+		if strings.Contains(cmd, hex.EncodeToString(root[:])) {
+			t.Fatal("the command carries the hash of the root.json of the bundles directory")
+		}
+		t.Fatalf("a command was made from a bundle the trusted root does not verify: %q", cmd)
+	}
+	if !errors.Is(err, ErrNoInstall) {
+		t.Fatalf("err = %v", err)
+	}
+	// With the trust directory empty there is no root, though the bundles directory holds one.
+	delete(s.trust, "root.json")
+	if _, err := installer(t, s).Command("TOKEN-43-CHARS", testAddrs, now); !errors.Is(err, ErrNoInstall) {
+		t.Fatalf("a root was read from the bundles directory: %v", err)
+	}
+}
+
+// O2b-r2-1: the worker writes the bundles directory, so scriptHash tries at most maxCandidates version directories, highest first.
+//
+// Fails if: scriptHash verifies every directory (version 1 is found below eight garbage ones).
+func TestInstallCommandTriesAtMostMaxCandidatesDirectories(t *testing.T) {
+	now := time.Now()
+	s := writeBundle(t, now, []uint64{1}, false)
+	for v := 2; v < 2+maxCandidates-1; v++ {
+		s.bundles["node/"+strconv.Itoa(v)+"/manifest.json"] = &fstest.MapFile{Data: []byte(`{"payloadType":"x"}`)}
+	}
+	if _, err := installer(t, s).Command("T", testAddrs, now); err != nil {
+		t.Fatalf("version 1 is the last candidate and must be reached: %v", err)
+	}
+	s.bundles["node/"+strconv.Itoa(2+maxCandidates-1)+"/manifest.json"] = &fstest.MapFile{Data: []byte(`{"payloadType":"x"}`)}
+	if _, err := installer(t, s).Command("T", testAddrs, now); !errors.Is(err, ErrNoInstall) {
+		t.Fatalf("a ninth candidate was tried: %v", err)
 	}
 }

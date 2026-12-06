@@ -351,21 +351,56 @@ tables:
     compiler: "S"
     admin: "S U"
   certificates:
-    tenant: "S(kind,state,not_before)"
+    tenant: "S(kind,state,not_before,chain_pem,names)"
     hub: "S(id,kind,chain_pem,wrapped_key_ct,not_before,not_after,state,names,source) I(kind,chain_pem,not_before,not_after,state,names,source) U(state)"
-    worker: "S(-wrapped_key_ct) I U"
-    admin: "S(-wrapped_key_ct) I(kind,chain_pem,wrapped_key_ct,not_before,not_after,state,names,source) U(state)"
+    # P6 (0117): the worker no longer updates the whole row; the slot is its own, the admin reads the two new columns and not the slot.
+    worker: "S(-wrapped_key_ct) I U(state,ari_start)"
+    admin: "S(-wrapped_key_ct-issue_slot) I(kind,chain_pem,wrapped_key_ct,not_before,not_after,state,names,source) U(state)"
     domain_apply: "S(id,kind,chain_pem,wrapped_key_ct,not_before,not_after,state,names,source)"
+  # P6 (0117, p6-ops 3.2 item 4): the worker moves the state, the admin switches a class on or off, the compiler has no use for it.
   update_status:
     hub: "S"
-    compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S U"
+    admin: "S U(enabled)"
+  # P6 (0117, item 3): the worker writes and deletes, the admin and the hub read; an operator asks through bundle_requests and bundle_uploads.
   bundles:
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
+  # P6 (0117, items 1, 2, 3): the issuer, revocation and the bundle store. No tenant, auth, compiler or keytool grant.
+  acme_settings:
+    worker: "S U(caa_panel_seen_at,caa_admin_seen_at)"
+    admin: "S U(enabled,ca,auto_panel,auto_admin)"
+  acme_accounts:
+    worker: "S U(key_ct,kid_url,terms_url,accepted_terms_url,state,deactivate_requested_at,error_code)"
+    admin: "S(-key_ct-eab_hmac_ct) U(eab_kid,eab_hmac_ct,accepted_terms_url,accepted_by,accepted_at,deactivate_requested_at)"
+  acme_orders:
+    worker: "S I U(ca,state,error_code,error_detail,missing_nodes,certificate_id,finished_at,next_try_at) D"
+    admin: "S I(kind,purpose,names,requested_by)"
+  acme_challenges:
+    worker: "S I D"
+    hub: "S U(needed,ready_at)"
+    admin: "S(id,order_id,fqdn,needed,ready_at)"
+  acme_challenge_acks:
+    hub: "S I U(acked_at,seen_at)"
+    worker: "S"
+    admin: "S"
+  certificate_revocations:
+    worker: "S U(next_try_at,done_at,error_code)"
+    admin: "S I(certificate_id,reason,requested_by)"
+    hub: "S(certificate_id)"
+    domain_apply: "S(certificate_id)"
+  bundle_requests:
+    worker: "S U(done_at,result_code) D"
+    admin: "S I(action,class,kind,version,created_by)"
+  node_bundle_wants:
+    admin: "S I U D"
+    hub: "S"
+    worker: "S"
+  bundle_uploads:
+    worker: "S U(state,error_code) D"
+    admin: "S I(admin_id,size_bytes,sha256) U(next_chunk,state) D"
   geoip_versions:
     hub: "S"
     compiler: "S"

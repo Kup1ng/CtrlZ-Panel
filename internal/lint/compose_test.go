@@ -1,11 +1,13 @@
 package lint_test
 
 import (
+	"bytes"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -207,6 +209,9 @@ func TestComposeSecretsAreFiles(t *testing.T) {
 		// hashes, holds all five and is excused below like postgres. spool_key_prev is the hub's alone.
 		"clickhouse_migrator_password": {"migrate-analytics"}, "clickhouse_ingest_password": {"hub"}, "clickhouse_api_password": {"api"},
 		"clickhouse_preview_password": {"worker"}, "clickhouse_janitor_password": {"worker"}, "spool_key_prev": {"hub"},
+		// The three private files of P6 (p6-ops 3.3): `worker` is the only service that mounts each, and the lint below (TestComposeHostMountsAreThoseOfTheSpec)
+		// holds that it mounts no *_intake_key. acme_key_pub, the public half of the first, is the admin's too and holds no secret.
+		"acme_key": {"worker"}, "catalog_key": {"worker"}, "egress_proxy": {"worker"}, "acme_key_pub": {"worker", "admin"},
 	}
 	for sec, holders := range owner {
 		// The database that makes the role from the secret holds it too: postgres for pg_*, clickhouse for
@@ -415,8 +420,10 @@ func TestComposeProfiles(t *testing.T) {
 		}
 	}
 	total := func(env map[string]string) int { return memTotal(t, env, takers) }
-	if s := total(small); s > 6*1024 {
-		t.Errorf("the small profile limits add up to %d MiB; an 8 GB host needs them under 6 GiB", s)
+	// 6400 MiB: the 6016 of before plus the 384 the worker gained for the catalogue importers (p6-catalog 2, D31: 640 MiB small, 1.5 GiB standard). The
+	// installer refuses a host under 7.5 GiB (p6-ops 9.3), so 6.25 GiB of ceilings leaves it 1.25 GiB for the kernel, the page cache and Docker.
+	if s := total(small); s > 6400 {
+		t.Errorf("the small profile limits add up to %d MiB; a host of the 7.5 GiB floor needs them at 6400 or under", s)
 	}
 	for k, v := range small {
 		if strings.HasPrefix(k, "MEM_") && mib(t, std[k]) <= mib(t, v) {
@@ -960,11 +967,11 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 			t.Fatalf("exit code %d\n%s", code, out)
 		}
 		entries, _ := os.ReadDir(dir)
-		// 13 passwords (two for Valkey, one per service) with the five ClickHouse users in place of one (P5 3.4), the empty spool_key_prev, the 11 files of the node trust (P4 3.3), kek_root, 9 key
+		// 13 passwords (two for Valkey, one per service) with the five ClickHouse users in place of one (P5 3.4), the empty spool_key_prev and egress_proxy, the 11 files of the node trust (P4 3.3), the four P6 key files (acme_key, catalog_key and their public halves, p6-ops 3.3), kek_root, 9 key
 		// files derived by the (stubbed) throwaway container, the public half of the invite signing key beside them (D67), and
 		// block_root_key, the 32 random bytes of the block page roots (p4b-proxy 10.3).
-		if len(entries) != 40 {
-			t.Errorf("%d secret files, want 40", len(entries))
+		if len(entries) != 45 {
+			t.Errorf("%d secret files, want 45", len(entries))
 		}
 		for _, e := range entries {
 			b, err := os.ReadFile(filepath.Join(dir, e.Name()))
@@ -977,14 +984,35 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 				if len(b) != 32 {
 					t.Errorf("kek_root is %d bytes, want 32", len(b))
 				}
-			case e.Name() == "spool_key_prev":
-				// Empty on purpose: no rotation is going on (P5 3.4).
+			case e.Name() == "spool_key_prev" || e.Name() == "egress_proxy":
+				// Empty on purpose: no rotation is going on (P5 3.4), and no proxy is set (p6-ops 3.3).
 				if len(b) != 0 {
-					t.Errorf("spool_key_prev is %d bytes, want an empty file", len(b))
+					t.Errorf("%s is %d bytes, want an empty file", e.Name(), len(b))
 				}
 			case !strings.HasPrefix(e.Name(), "kek_") && len(b) < 32:
 				t.Errorf("%s: %d bytes", e.Name(), len(b))
 			}
+		}
+		// The four P6 files and egress_proxy are 0444 like every other secret (the containers read them as other users).
+		if runtime.GOOS != "windows" {
+			for _, name := range []string{"acme_key", "acme_key_pub", "catalog_key", "catalog_key_pub", "egress_proxy"} {
+				if st, err := os.Stat(filepath.Join(dir, name)); err != nil || st.Mode().Perm() != 0o444 {
+					t.Errorf("%s: mode %v, err %v, want 0444", name, st, err)
+				}
+			}
+		}
+		// A value the operator put in egress_proxy, and a replaced acme or catalog key's files, survive a second run.
+		const proxy = "http://user:pw@127.0.0.1:3128\n"
+		kept := map[string][]byte{}
+		for _, name := range []string{"acme_key", "acme_key_pub", "catalog_key", "catalog_key_pub"} {
+			kept[name], _ = os.ReadFile(filepath.Join(dir, name))
+		}
+		pp := filepath.Join(dir, "egress_proxy")
+		if err := os.Chmod(pp, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(pp, []byte(proxy), 0o644); err != nil {
+			t.Fatal(err)
 		}
 		// The throwaway container is the spec 8.3 command, with nothing more:
 		// no network, a read-only root, no capabilities, the host user and the
@@ -1008,6 +1036,14 @@ func TestGenSecretsNeverLeavesAnEmptyFile(t *testing.T) {
 		root2, _ := os.ReadFile(filepath.Join(dir, "kek_root"))
 		if string(before) != string(after) || string(root1) != string(root2) {
 			t.Error("a second run replaced an existing secret")
+		}
+		if got, _ := os.ReadFile(pp); string(got) != proxy {
+			t.Errorf("a second run changed a filled egress_proxy: %q", got)
+		}
+		for name, was := range kept {
+			if got, _ := os.ReadFile(filepath.Join(dir, name)); !bytes.Equal(got, was) {
+				t.Errorf("a second run replaced %s", name)
+			}
 		}
 		if _, err := os.Stat(log); err != nil {
 			t.Error("a second run did not run the derive: the key files must be proved against the root on every run, not skipped because they exist")
@@ -1411,6 +1447,8 @@ func TestGenSecretsRefusesAPublicHalfOfAnotherKey(t *testing.T) {
 		{"web_intake_key", "web_intake_pub"},
 		{"policy_key", "policy_key_pub"},
 		{"node_ca_key", "node_ca_pem"},
+		{"acme_key", "acme_key_pub"},
+		{"catalog_key", "catalog_key_pub"},
 	} {
 		t.Run(c.key, func(t *testing.T) {
 			dir := t.TempDir()

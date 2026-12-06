@@ -434,6 +434,7 @@ var netCutAllowed = map[string]string{
 	"internal/worker/adminjobs/p4jobs.go#pairHash":            "hashes the two advertised addresses of the global pair (nodes of ours, not a client) into the epoch record of a pair change; it keys no bucket",
 	"internal/worker/adminjobs/p4jobs.go#epochOf":             "compares the hash of the global pair a tenant's transaction read with the one the job began with; no client address is in it and it keys no bucket",
 	"internal/fetch/client.go#(Client).Get":                   "reads the Date, ETag and the named headers of a source's RESPONSE; a client's address is in none of them",
+	"internal/acme/lego.go#(legoSession).caDate":              "reads the Date of the CA directory's RESPONSE, the clock of the CA for the end of a certificate (p6-ops 5.5); a client's address is not in it",
 	"internal/fetch/dial.go#(guard).checkAddr":                "judges the address a fetch is about to dial through shared/netclass (the checker stubs shared/): the address is the source's, never a client's, and it keys no bucket",
 	"internal/fetch/lab.go#extraRules":                        "the lab build's private ranges that the dial guard allows (p6-ops 6.5); infrastructure of the lab, keys no bucket",
 	"internal/fetch/release.go#extraRules":                    "the release build's empty lab rules, which carry the type of the lab's private ranges; keys no bucket",
