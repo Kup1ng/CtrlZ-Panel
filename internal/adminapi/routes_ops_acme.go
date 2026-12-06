@@ -1,0 +1,524 @@
+package adminapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/audit"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/nodeadmin"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+)
+
+// The ACME and certificate routes of p6-ops 10.1 (5.1 to 5.6). The admin has no route out: PUT and the accept and deactivate routes write a
+// switch or a request, and the worker (O3) reads it and talks to the CA.
+
+// caaFreshness is how long a sighting of the CAA set counts for an automatic switch (5.6, "a caa_*_seen_at of the last 24 hours").
+const caaFreshness = 24 * time.Hour
+
+func acmeAccountView(a store.AcmeAccount) gen.AcmeAccountView {
+	v := gen.AcmeAccountView{
+		Ca: gen.AcmeAccountCa(a.CA), State: gen.AcmeAccountViewState(a.State), EabSet: a.EABKid != "",
+		Accepted: a.AcceptedTermsURL != "" && a.AcceptedTermsURL == a.TermsURL, DeactivateRequested: a.DeactivateRequestedAt != nil,
+	}
+	if a.KidURL != "" {
+		v.KidUrl = ptr(a.KidURL)
+	}
+	if a.TermsURL != "" {
+		v.TermsUrl = ptr(a.TermsURL)
+	}
+	if a.ErrorCode != "" {
+		v.ErrorCode = ptr(a.ErrorCode)
+	}
+	return v
+}
+
+// caaRecords are the two records the admin adds once at each of the panel and admin hosts (5.6 step 1), in the text of the spec.
+func caaRecords(kidURL string) []string {
+	return []string{
+		`CAA 0 issue "letsencrypt.org; validationmethods=dns-01; accounturi=` + kidURL + `"`,
+		`CAA 0 issuewild ";"`,
+	}
+}
+
+// acmeSettingsView is the settings, the three accounts, and per host the CAA records (once the letsencrypt account is ready) and the CNAME (only
+// after the worker saw the CAA set, 5.6 step 2).
+func (s *Server) acmeSettingsView(g opsTx) (gen.AcmeSettingsView, error) {
+	st, err := g.AcmeSettingsGet()
+	if err != nil {
+		return gen.AcmeSettingsView{}, err
+	}
+	accts, err := g.AcmeAccountsAdmin()
+	if err != nil {
+		return gen.AcmeSettingsView{}, err
+	}
+	d, err := g.DomainGet()
+	if err != nil {
+		return gen.AcmeSettingsView{}, err
+	}
+	out := gen.AcmeSettingsView{
+		Enabled: st.Enabled, Ca: gen.AcmeCaName(st.CA), AutoPanel: st.AutoPanel, AutoAdmin: st.AutoAdmin,
+		Accounts: []gen.AcmeAccountView{}, Hosts: []gen.AcmeHostView{},
+	}
+	kid := ""
+	for _, a := range accts {
+		out.Accounts = append(out.Accounts, acmeAccountView(a))
+		if a.CA == "letsencrypt" && a.State == "ready" {
+			kid = a.KidURL
+		}
+	}
+	for _, h := range []struct {
+		kind certcheck.Kind
+		view gen.AcmeHostViewKind
+		seen *time.Time
+	}{
+		{certcheck.Panel, gen.AcmeHostViewKindPanel, st.CAAPanelSeenAt},
+		{certcheck.Admin, gen.AcmeHostViewKindAdmin, st.CAAAdminSeenAt},
+	} {
+		host := s.hostForChoice(h.kind, d)
+		if host == "" {
+			continue
+		}
+		v := gen.AcmeHostView{Kind: h.view, Host: host, Caa: []string{}, CaaSeenAt: timePtr(h.seen)}
+		if kid != "" {
+			v.Caa = caaRecords(kid)
+		}
+		if h.seen != nil && d.DNSZone != "" {
+			v.Cname = &gen.AcmeCnameView{Name: "_acme-challenge." + host, Target: "_acme-challenge." + d.DNSZone + "."}
+		}
+		out.Hosts = append(out.Hosts, v)
+	}
+	return out, nil
+}
+
+// GetAcmeSettings is GET /settings/acme.
+func (s *Server) GetAcmeSettings(ctx context.Context, _ gen.GetAcmeSettingsRequestObject) (gen.GetAcmeSettingsResponseObject, error) {
+	var out gen.AcmeSettingsView
+	err := s.opsRead(ctx, func(g opsTx) error {
+		var err error
+		out, err = s.acmeSettingsView(g)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetAcmeSettings200JSONResponse(out), nil
+}
+
+// PutAcmeSettings is PUT /settings/acme. The EAB secret is sealed to the public half of acme_key before it is written and is never read back.
+// A request that repeats the stored values and gives no EAB writes nothing and no audit row.
+func (s *Server) PutAcmeSettings(ctx context.Context, req gen.PutAcmeSettingsRequestObject) (gen.PutAcmeSettingsResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	ca, ok := audit.ParseAcmeCA(string(b.Ca))
+	if !ok || ca == audit.AcmeStaging {
+		return nil, errValidation("ca", "invalid")
+	}
+	if (b.AutoPanel || b.AutoAdmin) && ca != audit.AcmeLetsEncrypt {
+		return nil, httpx.New(http.StatusUnprocessableEntity, httpx.CodeCAACA)
+	}
+	var sealed []byte
+	if b.Eab != nil {
+		if s.d.EABSealer == nil {
+			return nil, httpx.Unavailable()
+		}
+		if sealed, err = s.d.EABSealer.Seal([]byte(b.Eab.Hmac)); err != nil {
+			return nil, errors.New("acme settings: the EAB value cannot be sealed")
+		}
+	}
+	var out gen.AcmeSettingsView
+	err = s.ops(ctx, func(g opsTx) error {
+		cur, err := g.AcmeSettingsGet()
+		if err != nil {
+			return err
+		}
+		if b.Enabled && ca == audit.AcmeZeroSSL && b.Eab == nil {
+			accts, err := g.AcmeAccountsAdmin()
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(accts, func(a store.AcmeAccount) bool { return a.CA == string(ca) && a.EABKid != "" }) {
+				return httpx.New(http.StatusUnprocessableEntity, httpx.CodeACMEEABNeeded)
+			}
+		}
+		now := s.now()
+		// A switch turned on needs a fresh sighting of its host's CAA set; one that is already on keeps working while the sighting ages.
+		for _, sw := range []struct {
+			want, was bool
+			seen      *time.Time
+		}{{b.AutoPanel, cur.AutoPanel, cur.CAAPanelSeenAt}, {b.AutoAdmin, cur.AutoAdmin, cur.CAAAdminSeenAt}} {
+			if sw.want && !sw.was && (sw.seen == nil || now.Sub(*sw.seen) > caaFreshness) {
+				return errConflict(httpx.CodeCAANotSeen)
+			}
+		}
+		same := cur.Enabled == b.Enabled && cur.CA == string(ca) && cur.AutoPanel == b.AutoPanel && cur.AutoAdmin == b.AutoAdmin
+		if !same {
+			if err := g.AcmeSettingsSet(b.Enabled, string(ca), b.AutoPanel, b.AutoAdmin); err != nil {
+				return err
+			}
+		}
+		if b.Eab != nil {
+			if ok, err := g.AcmeAccountSetEAB(string(ca), b.Eab.Kid, sealed); err != nil || !ok {
+				return orNotFound(err, ok)
+			}
+		}
+		if !same || b.Eab != nil {
+			ev := audit.AcmeSettingsChange{FromEnabled: cur.Enabled, ToEnabled: b.Enabled, CA: ca, AutoPanel: b.AutoPanel, AutoAdmin: b.AutoAdmin, EABChanged: b.Eab != nil}
+			if _, err := audit.Admin(g, now, p.AdminID, httpx.ClientIPFrom(g.Context()), ev); err != nil {
+				return err
+			}
+		}
+		out, err = s.acmeSettingsView(g)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.PutAcmeSettings200JSONResponse(out), nil
+}
+
+// accountOf finds one CA's account among the three.
+func accountOf(accts []store.AcmeAccount, ca string) (store.AcmeAccount, bool) {
+	for _, a := range accts {
+		if a.CA == ca {
+			return a, true
+		}
+	}
+	return store.AcmeAccount{}, false
+}
+
+// AcceptAcmeTerms is POST /acme/accounts/{ca}:accept-terms. The accept is refused when the link differs from the stored one: the page showed a
+// link and a link that changed since is not what was read (5.2).
+func (s *Server) AcceptAcmeTerms(ctx context.Context, req gen.AcceptAcmeTermsRequestObject) (gen.AcceptAcmeTermsResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	ca, ok := audit.ParseAcmeCA(string(req.Ca))
+	if !ok {
+		return nil, httpx.NotFound()
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out gen.AcmeAccountView
+	err = s.ops(ctx, func(g opsTx) error {
+		ok, err := g.AcmeAccountAccept(string(ca), req.Body.TermsUrl, p.AdminID, s.now())
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errConflict(httpx.CodeTermsChanged)
+		}
+		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.AcmeTermsAccepted{CA: ca}); err != nil {
+			return err
+		}
+		accts, err := g.AcmeAccountsAdmin()
+		if err != nil {
+			return err
+		}
+		a, found := accountOf(accts, string(ca))
+		if !found {
+			return httpx.NotFound()
+		}
+		out = acmeAccountView(a)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.AcceptAcmeTerms200JSONResponse(out), nil
+}
+
+// DeactivateAcmeAccount is POST /acme/accounts/{ca}:deactivate: the request the worker acts on. An account that was never registered, or whose key
+// was lost, has nothing to deactivate (acme_not_ready).
+func (s *Server) DeactivateAcmeAccount(ctx context.Context, req gen.DeactivateAcmeAccountRequestObject) (gen.DeactivateAcmeAccountResponseObject, error) {
+	ca, ok := audit.ParseAcmeCA(string(req.Ca))
+	if !ok {
+		return nil, httpx.NotFound()
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out gen.AcmeAccountView
+	err = s.ops(ctx, func(g opsTx) error {
+		accts, err := g.AcmeAccountsAdmin()
+		if err != nil {
+			return err
+		}
+		a, found := accountOf(accts, string(ca))
+		if !found || a.State != "ready" {
+			return errConflict(httpx.CodeACMENotReady)
+		}
+		if ok, err := g.AcmeAccountRequestDeactivate(string(ca), s.now()); err != nil || !ok {
+			return orNotFound(err, ok)
+		}
+		if _, err := audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.AcmeAccountDeactivate{CA: ca}); err != nil {
+			return err
+		}
+		if accts, err = g.AcmeAccountsAdmin(); err != nil {
+			return err
+		}
+		a, _ = accountOf(accts, string(ca))
+		out = acmeAccountView(a)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.DeactivateAcmeAccount202JSONResponse(out), nil
+}
+
+// ListAcmeOrders is GET /acme/orders: newest first, each with the nodes that acked its TXT records and saw them (5.3).
+func (s *Server) ListAcmeOrders(ctx context.Context, req gen.ListAcmeOrdersRequestObject) (gen.ListAcmeOrdersResponseObject, error) {
+	before, err := uuidCursor(req.Params.Cursor)
+	if err != nil {
+		return nil, err
+	}
+	limit := pageLimit(req.Params.Limit)
+	out := gen.AcmeOrderPage{Items: []gen.AcmeOrderRow{}}
+	err = s.opsRead(ctx, func(g opsTx) error {
+		rows, err := g.AcmeOrdersPage(before, limit+1)
+		if err != nil {
+			return err
+		}
+		if len(rows) > limit {
+			rows = rows[:limit]
+			out.NextCursor = ptr(encodeKey(rows[len(rows)-1].ID.String()))
+		}
+		ids := make([]uuid.UUID, len(rows))
+		for i, o := range rows {
+			ids[i] = o.ID
+		}
+		acks, err := g.AcmeOrderAcks(ids)
+		if err != nil {
+			return err
+		}
+		for _, o := range rows {
+			names := o.Names
+			if names == nil {
+				names = []string{}
+			}
+			r := gen.AcmeOrderRow{
+				Id: o.ID, Kind: gen.CertificateKindName(o.Kind), Purpose: gen.AcmeOrderRowPurpose(o.Purpose), State: gen.AcmeOrderRowState(o.State),
+				Names: names, CreatedAt: o.CreatedAt.UTC(), FinishedAt: timePtr(o.FinishedAt), NextTryAt: timePtr(o.NextTryAt), Nodes: []gen.AcmeOrderNode{},
+			}
+			if o.CA != "" {
+				r.Ca = ptr(gen.AcmeAccountCa(o.CA))
+			}
+			if o.ErrorCode != "" {
+				r.ErrorCode = ptr(o.ErrorCode)
+			}
+			if o.ErrorDetail != "" {
+				r.ErrorDetail = ptr(o.ErrorDetail)
+			}
+			if len(o.MissingNodes) > 0 {
+				m := slices.Clone(o.MissingNodes)
+				r.MissingNodes = &m
+			}
+			for _, a := range acks {
+				if a.OrderID == o.ID {
+					r.Nodes = append(r.Nodes, gen.AcmeOrderNode{NodeId: a.NodeID, Name: a.Name, AckedAt: timePtr(&a.AckedAt), SeenAt: timePtr(a.SeenAt)})
+				}
+			}
+			out.Items = append(out.Items, r)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.ListAcmeOrders200JSONResponse(out), nil
+}
+
+// IssueCertificate is POST /certificates:issue: a queued order the worker takes. A `test` order is for a wildcard and runs against the staging CA
+// whatever CA is chosen, so it needs only the staging account (5.2, 5.3 gate).
+func (s *Server) IssueCertificate(ctx context.Context, req gen.IssueCertificateRequestObject) (gen.IssueCertificateResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kind, ok := certcheck.ParseKind(string(req.Body.Kind))
+	if !ok {
+		return nil, errValidation("kind", "invalid")
+	}
+	auditKind, _ := audit.ParseCertKind(string(kind))
+	purpose := audit.OrderPurpose(req.Body.Purpose)
+	if !purpose.Valid() {
+		return nil, errValidation("purpose", "invalid")
+	}
+	if purpose == audit.PurposeTest && kind != certcheck.Wildcard {
+		return nil, httpx.New(http.StatusUnprocessableEntity, httpx.CodeTestWildcardOnly)
+	}
+	if req.Body.Zone != nil && kind != certcheck.Wildcard {
+		return nil, errValidation("zone", "wildcard_only")
+	}
+	var id uuid.UUID
+	err = s.ops(ctx, func(g opsTx) error {
+		st, err := g.AcmeSettingsGet()
+		if err != nil {
+			return err
+		}
+		accts, err := g.AcmeAccountsAdmin()
+		if err != nil {
+			return err
+		}
+		// The gate of 5.3: an issue order needs the switch and the chosen CA's account ready; a test needs only the staging account.
+		gateCA := st.CA
+		if purpose == audit.PurposeTest {
+			gateCA = string(audit.AcmeStaging)
+		}
+		if a, found := accountOf(accts, gateCA); !found || a.State != "ready" || (purpose == audit.PurposeIssue && !st.Enabled) {
+			return errConflict(httpx.CodeACMENotReady)
+		}
+		d, err := g.DomainGet()
+		if err != nil {
+			return err
+		}
+		var names []string
+		if kind == certcheck.Wildcard {
+			live := nodeadmin.DomainState{DNSZone: d.DNSZone, PrevDNSZone: d.PrevDNSZone, TransitionUntil: d.TransitionUntil}.LiveZones(s.now())
+			if len(live) == 0 {
+				return errConflict(httpx.CodeDomainNotSet)
+			}
+			zone := d.DNSZone
+			if req.Body.Zone != nil {
+				zone = strings.ToLower(*req.Body.Zone)
+			}
+			if !slices.Contains(live, zone) {
+				return errConflict(httpx.CodeZoneNotLive)
+			}
+			names = certcheck.ZoneNames(zone)
+		} else {
+			host := s.hostForChoice(kind, d)
+			if host == "" {
+				return errConflict(httpx.CodeDomainNotSet)
+			}
+			auto, seen := st.AutoPanel, st.CAAPanelSeenAt
+			if kind == certcheck.Admin {
+				auto, seen = st.AutoAdmin, st.CAAAdminSeenAt
+			}
+			if !auto {
+				return errConflict(httpx.CodeAutoOff)
+			}
+			if seen == nil || s.now().Sub(*seen) > caaFreshness {
+				return errConflict(httpx.CodeCAANotSeen)
+			}
+			names = []string{host}
+		}
+		if id, err = g.AcmeOrderQueue(string(kind), string(purpose), names, p.AdminID); err != nil {
+			if errors.Is(err, store.ErrAcmeOrderOpen) {
+				return errConflict(httpx.CodeOrderOpen)
+			}
+			return err
+		}
+		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.AcmeIssue{Order: id, Kind: auditKind, Purpose: purpose})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.IssueCertificate202JSONResponse(gen.IssueAccepted{OrderId: id}), nil
+}
+
+// RevokeCertificate is POST /certificates/{id}:revoke. superseded and cessation take the one row, and only an issued one; key_compromise takes every
+// active row the same holder had, issued or uploaded (5.5): all wildcard rows, or all panel and admin rows. A row already in revocation is
+// not asked twice: the chosen row in revocation is revoke_open, any other such row is left as it is.
+func (s *Server) RevokeCertificate(ctx context.Context, req gen.RevokeCertificateRequestObject) (gen.RevokeCertificateResponseObject, error) {
+	if req.Body == nil {
+		return nil, httpx.BadRequest()
+	}
+	p, err := principal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	reason, ok := audit.ParseRevokeReason(string(req.Body.Reason))
+	if !ok {
+		return nil, errValidation("reason", "invalid")
+	}
+	var taken []uuid.UUID
+	err = s.ops(ctx, func(g opsTx) error {
+		row, err := g.CertByID(req.Id)
+		if err != nil {
+			return err
+		}
+		if row.State != "active" || (row.Kind != "wildcard" && row.Kind != "panel" && row.Kind != "admin") {
+			return httpx.NotFound()
+		}
+		if reason != audit.ReasonKeyCompromise && row.Source == "uploaded" {
+			return httpx.New(http.StatusUnprocessableEntity, httpx.CodeRevokeUploaded)
+		}
+		targets := []uuid.UUID{row.ID}
+		if reason == audit.ReasonKeyCompromise {
+			kinds := []string{"wildcard"}
+			if row.Kind != "wildcard" {
+				kinds = []string{"panel", "admin"}
+			}
+			for _, k := range kinds {
+				rows, err := g.CertsActive(k)
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					if r.ID != row.ID {
+						targets = append(targets, r.ID)
+					}
+				}
+			}
+		}
+		open, err := g.RevocationsFor(targets)
+		if err != nil {
+			return err
+		}
+		if _, has := open[row.ID]; has {
+			return errConflict(httpx.CodeRevokeOpen)
+		}
+		for _, id := range targets {
+			if _, has := open[id]; has {
+				continue
+			}
+			if err := g.RevocationRequest(id, string(reason), p.AdminID); err != nil {
+				if errors.Is(err, store.ErrRevocationExists) {
+					return errConflict(httpx.CodeRevokeOpen)
+				}
+				return err
+			}
+			taken = append(taken, id)
+		}
+		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.CertificateRevoke{Certificate: row.ID, Reason: reason, Rows: len(taken)})
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return gen.RevokeCertificate202JSONResponse(gen.RevokeAccepted{Ids: taken}), nil
+}
+
+// renewAt is the point the worker renews an issued row at: half of its lifetime, or the CA's ARI start when that is earlier (5.4). The worker's own
+// function is unexported in internal/acme and takes the same two inputs; the page repeats the two lines so that its column cannot disagree with
+// the rule it shows.
+func renewAt(notBefore, notAfter time.Time, ari *time.Time) time.Time {
+	p := notBefore.Add(notAfter.Sub(notBefore) / 2)
+	if ari != nil && ari.Before(p) {
+		return *ari
+	}
+	return p
+}
