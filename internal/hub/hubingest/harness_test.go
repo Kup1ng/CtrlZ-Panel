@@ -101,6 +101,7 @@ type fakeSink struct {
 	failN   int   // fail this many inserts, then work
 	failErr error // what they fail with
 	calls   int
+	vCalls  int // asks of SchemaVersion
 }
 
 func newSink() *fakeSink {
@@ -134,6 +135,7 @@ func (s *fakeSink) DiskFreePct(context.Context) (int, error) {
 func (s *fakeSink) SchemaVersion(context.Context) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.vCalls++
 	return s.version, s.vErr
 }
 func (s *fakeSink) IsDataError(err error) bool { return errors.Is(err, errBadData) }

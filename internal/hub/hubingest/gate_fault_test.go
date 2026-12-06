@@ -3,6 +3,8 @@ package hubingest
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -154,5 +156,121 @@ func TestADifferentErrorClassIsLoggedAtOnce(t *testing.T) {
 	}
 	if !strings.Contains(buf.lines()[1], `"error_class":"timeout"`) {
 		t.Fatalf("%v", buf.lines())
+	}
+}
+
+// An old schema version is the migrator's business: it never counts toward ingest_stopped, it is logged with class retry, and it ends a
+// stopped state that earlier errors had set (spec 5.4).
+func TestAGateBehindTheMigrationsNeverStopsTheStreamsAndEndsAStoppedState(t *testing.T) {
+	buf := &lockedBuf{}
+	w := newWorld(t, func(c *Config) { c.Log = slog.New(slog.NewJSONHandler(buf, nil)) })
+	ctx := context.Background()
+	w.in.gate.Store(false)
+	w.sink.vErr = authFailed()
+	for i := 0; i < StopAfterTries; i++ {
+		w.clk.add(61 * time.Second)
+		w.in.gateOpen(ctx)
+	}
+	if !w.alerted(store.HubAlertIngestStopped) || !w.in.stopped[0].Load() {
+		t.Fatal("the failing gate did not stop the streams")
+	}
+	// ClickHouse answers, with a version that is behind: the streams are no longer stopped and the answer is not a failure.
+	w.sink.vErr, w.sink.version = nil, SchemaVersionNeeded-1
+	for i := 0; i < 3*StopAfterTries; i++ {
+		w.clk.add(61 * time.Second)
+		if w.in.gateOpen(ctx) {
+			t.Fatal("the gate opened on a version that is behind")
+		}
+		if w.in.gateTries.Load() != 0 || w.in.stopped[0].Load() || w.in.stopped[1].Load() {
+			t.Fatalf("a version that is behind counts as a failure (try %d)", i)
+		}
+	}
+	all := strings.Join(buf.lines(), "\n")
+	if !strings.Contains(all, `"op":"schema_behind"`) || !strings.Contains(all, `"error_class":"retry"`) {
+		t.Errorf("no line of class retry for the old version: %s", all)
+	}
+	w.sink.version = SchemaVersionNeeded
+	w.clk.add(61 * time.Second)
+	if !w.in.gateOpen(ctx) {
+		t.Fatal("the gate stayed closed on the version it needs")
+	}
+}
+
+// After an error the ask interval doubles from 5 s up to a minute, and a good answer puts it back to 5 s.
+func TestTheGateAskIntervalDoublesAfterAnErrorUpToAMinute(t *testing.T) {
+	want := []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, time.Minute, time.Minute}
+	for tries, d := range want {
+		if got := gateWait(int32(tries)); got != d {
+			t.Errorf("gateWait(%d) = %v, want %v", tries, got, d)
+		}
+	}
+	// The same through the gate: a failed ask is not repeated before its wait is over.
+	w := newWorld(t, nil)
+	ctx := context.Background()
+	w.in.gate.Store(false)
+	w.sink.vErr = authFailed()
+	w.clk.add(time.Minute)
+	w.in.gateOpen(ctx) // fails: the next ask is 10 s away
+	base := w.sink.vCalls
+	w.clk.add(6 * time.Second)
+	w.in.gateOpen(ctx)
+	if w.sink.vCalls != base {
+		t.Fatal("the gate asked again 6 s after an error")
+	}
+	w.clk.add(5 * time.Second)
+	w.in.gateOpen(ctx)
+	if w.sink.vCalls != base+1 {
+		t.Fatal("the gate did not ask once its wait was over")
+	}
+	// A good answer (here an old version) puts the interval back to 5 s.
+	w.sink.vErr, w.sink.version = nil, SchemaVersionNeeded-1
+	w.clk.add(time.Minute)
+	w.in.gateOpen(ctx)
+	base = w.sink.vCalls
+	w.clk.add(6 * time.Second)
+	w.in.gateOpen(ctx)
+	if w.sink.vCalls != base+1 {
+		t.Fatal("the interval did not return to 5 s after an answer")
+	}
+}
+
+// A gate cut short by the shutdown is neither logged nor counted toward the stop.
+func TestAGateCutByTheShutdownIsNotAFailure(t *testing.T) {
+	buf := &lockedBuf{}
+	w := newWorld(t, func(c *Config) { c.Log = slog.New(slog.NewJSONHandler(buf, nil)) })
+	w.in.gate.Store(false)
+	w.sink.vErr = context.Canceled
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := 0; i < 2*StopAfterTries; i++ {
+		w.clk.add(61 * time.Second)
+		w.in.gateOpen(ctx)
+	}
+	if w.in.gateTries.Load() != 0 || w.alerted(store.HubAlertIngestStopped) || len(buf.lines()) != 0 {
+		t.Fatalf("a cancelled gate counted: tries %d, lines %v", w.in.gateTries.Load(), buf.lines())
+	}
+}
+
+// A ClickHouse with no ctrlz_meta database yet (the migrator is late) is version 0, like one with no table, and never an error; any
+// other exception is one, and the code is read, not the text.
+func TestAServerNotMigratedYetIsNotAnError(t *testing.T) {
+	for _, code := range []int32{60, 81} {
+		if !isNotMigratedYet(&clickhouse.Exception{Code: code, Message: "worded as the server likes"}) {
+			t.Errorf("code %d is not read as not migrated", code)
+		}
+	}
+	if !isNotMigratedYet(fmt.Errorf("query: %w", &clickhouse.Exception{Code: 81})) {
+		t.Error("a wrapped exception is not read")
+	}
+	for _, err := range []error{authFailed(), &clickhouse.Exception{Code: 497}, errors.New("UNKNOWN_TABLE in the text only"), context.Canceled} {
+		if isNotMigratedYet(err) {
+			t.Errorf("%v is read as not migrated", err)
+		}
+	}
+	if _, c, n := faultOf(&clickhouse.Exception{Code: 81}); c != 81 || n != chUnknownDB || !n.Valid() {
+		t.Errorf("fault of 81: %d %s", c, n)
+	}
+	if _, _, n := faultOf(&clickhouse.Exception{Code: 99999}); n != chOther {
+		t.Errorf("fault of an unknown code: %s", n)
 	}
 }

@@ -164,6 +164,11 @@ func (in *Ingest) gateOpen(ctx context.Context) bool {
 	v, err := in.cfg.Sink.SchemaVersion(ctx)
 	if err != nil {
 		in.st.add("schema_waiting", 1)
+		// A cancelled ctx is the hub shutting down, not a ClickHouse that failed: it is neither logged nor counted toward the stop, as the
+		// insert and the disk read do.
+		if ctx.Err() != nil {
+			return false
+		}
 		n := in.faults.failed(opGate, err)
 		in.gateTries.Store(int32(min(n, 1<<20)))
 		if n >= StopAfterTries {

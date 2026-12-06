@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"strings"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
@@ -147,17 +146,25 @@ func (c *CH) DiskFreePct(ctx context.Context) (int, error) {
 	return int(pct), nil
 }
 
-// SchemaVersion is the highest ClickHouse migration applied (finding A1-r3-3). A server that has no version table yet, or a hub user
-// that may not read it, is an error and the writer waits.
+// SchemaVersion is the highest ClickHouse migration applied (finding A1-r3-3). A server that has no version table yet (and, before the
+// migrator has made ctrlz_meta, no such database either) is version 0: that is the migrator's business and not a failure of ClickHouse.
+// A hub user that may not read the table is an error, and the writer waits.
 func (c *CH) SchemaVersion(ctx context.Context) (int64, error) {
 	var v int64
 	if err := c.conn.QueryRow(ctx, "SELECT max(version_id) FROM ctrlz_meta.schema_migrations WHERE is_applied = 1").Scan(&v); err != nil {
-		if strings.Contains(err.Error(), "UNKNOWN_TABLE") {
+		if isNotMigratedYet(err) {
 			return 0, nil
 		}
 		return 0, err
 	}
 	return v, nil
+}
+
+// isNotMigratedYet says the server has no version table because nothing has been migrated: UNKNOWN_TABLE (60), or UNKNOWN_DATABASE (81)
+// while ctrlz_meta itself is not made. The exception code is read and not the text, which a server may word as it likes.
+func isNotMigratedYet(err error) bool {
+	var ex *clickhouse.Exception
+	return errors.As(err, &ex) && (ex.Code == chCodeUnknownTable || ex.Code == chCodeUnknownDB)
 }
 
 // chName is the symbolic name of a ClickHouse exception code, from the short list of codes this hub meets. The native protocol sends the
@@ -186,9 +193,35 @@ func (n chName) Valid() bool {
 	return false
 }
 
-var chNames = map[int32]chName{
-	516: chAuthFailed, 497: chAccessDenied, 60: chUnknownTable, 81: chUnknownDB, 241: chMemory, 159: chTimeout,
-	202: chTooManyQ, 164: chReadonly, 252: chTooManyParts,
+const (
+	chCodeUnknownTable = 60
+	chCodeUnknownDB    = 81
+)
+
+// chNameOf is a function and not a map var so that the package holds no mutable state (lint TestNoPackageLevelMutableState). A code
+// outside the list is OTHER.
+func chNameOf(code int32) chName {
+	switch code {
+	case 516:
+		return chAuthFailed
+	case 497:
+		return chAccessDenied
+	case chCodeUnknownTable:
+		return chUnknownTable
+	case chCodeUnknownDB:
+		return chUnknownDB
+	case 241:
+		return chMemory
+	case 159:
+		return chTimeout
+	case 202:
+		return chTooManyQ
+	case 164:
+		return chReadonly
+	case 252:
+		return chTooManyParts
+	}
+	return chOther
 }
 
 // faultOf says what a failed call was, for a log line: the class, and for an exception of the server its code and name. It never returns
@@ -196,11 +229,7 @@ var chNames = map[int32]chName{
 func faultOf(err error) (class logattr.ErrClass, code int, name chName) {
 	var ex *clickhouse.Exception
 	if errors.As(err, &ex) {
-		name = chOther
-		if n, ok := chNames[ex.Code]; ok {
-			name = n
-		}
-		return logattr.ErrOther, int(ex.Code), name
+		return logattr.ErrOther, int(ex.Code), chNameOf(ex.Code)
 	}
 	var ne net.Error
 	switch {
