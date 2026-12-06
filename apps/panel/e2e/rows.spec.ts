@@ -145,7 +145,9 @@ for (const {lang, dir} of LANGS) {
       await expect(r).toHaveAttribute("data-selected", "true");
       await page.mouse.move(2, 2);
       await expect.poll(() => css(actions, "opacity")).toBe("0");
-      expect(await css(tag, "visibility")).toBe("visible");
+      // Waited for like the opacity: the tags and the actions follow the same hover condition, and one read taken the moment the actions went
+      // transparent found the tags still hidden once (en, run 47538142895). A tag that stays hidden still fails here.
+      await expect.poll(() => css(tag, "visibility")).toBe("visible");
       // The mouse click focused the row's button, and that alone must not count as keyboard focus.
       await expect(r.locator("[data-row-main]")).toBeFocused();
     });

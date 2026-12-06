@@ -46,6 +46,17 @@ async function serve(page: Page) {
   });
 }
 
+/**
+ * What the browser adds for the same act once it has had a moment. A WebSocket that Chrome reports to Playwright is recorded by the page's own
+ * trap and again by Playwright's websocket event (whether the second one comes depends on the browser and on what the name resolves to), and
+ * the prefetch of a speculation rule is a request of its own, which Playwright sees on a browser that sends it. The first record is what a
+ * case proves; the rest must be of the same act.
+ */
+async function settled(page: Page, read: () => string[]): Promise<string[]> {
+  await page.waitForTimeout(500);
+  return read();
+}
+
 const open = async (page: Page, name: string) => {
   await serve(page);
   await page.goto(`/guard-selftest/${name}`);
@@ -80,7 +91,9 @@ test.describe("the guard records", () => {
     guard.allowConsole(BROWSER_NOISE);
     await open(page, "quiet");
     await page.evaluate((url) => void new WebSocket(url).addEventListener("error", () => {}), `wss://guard-selftest.invalid/s`);
-    expect(await take(() => guard.consume("external"), 1)).toContain("ws");
+    const seen = await take(() => guard.consume("external"), 1);
+    expect(seen).toContain("ws");
+    expect([...seen, ...(await settled(page, () => guard.consume("external")))].filter((item) => item !== "ws")).toEqual([]);
   });
 
   test("a CSP violation on every load of a page, not only the last (reload and navigation)", async ({page, guard}) => {
@@ -249,7 +262,9 @@ test.describe("the guard records the other long-lived connections (gate-r21-2)",
     await openListed(page);
     expect(await page.evaluate(() => typeof (window as unknown as {WebSocketStream?: unknown}).WebSocketStream), "this browser has WebSocketStream").toBe("function");
     await page.evaluate(OPEN_WEBSOCKETSTREAM, "wss://guard-selftest.invalid/s");
-    expect(await take(() => guard.consume("external"), 1)).toEqual(["ws"]);
+    const seen = await take(() => guard.consume("external"), 1);
+    expect(seen).toContain("ws");
+    expect([...seen, ...(await settled(page, () => guard.consume("external")))].filter((item) => item !== "ws")).toEqual([]);
     expect(guard.consume("csp")).toEqual([]);
   });
 
@@ -692,13 +707,23 @@ test.describe("the guard records a speculation rule set", () => {
   test("an inline list rule in the HTML, by origin and never by path or query", async ({page, guard}) => {
     guard.allowConsole(BROWSER_NOISE);
     await open(page, "spec-list");
-    expect(await take(() => guard.consume("external"), 1)).toEqual([`spec:${EXTERNAL}`]);
+    // Chrome on Linux acts on the list rule at once and sends the prefetch to the listed origin, which the guard records as the request it is,
+    // beside the `spec:` record (the same as in the script case below). Their number and time are Chrome's, so the test compares the rule-set
+    // record and takes what comes late, so that the end-of-test check has nothing left to fail on; the guard failing on a request is proved above.
+    const seen = await take(() => guard.consume("external"), 1);
+    seen.push(...(await settled(page, () => guard.consume("external"))));
+    expect(seen.filter((item) => item.startsWith("spec:"))).toEqual([`spec:${EXTERNAL}`]);
+    expect(seen.filter((item) => !item.startsWith("spec:") && item !== EXTERNAL)).toEqual([]);
   });
 
   test("a document rule, which has no URL and works on the page's own links", async ({page, guard}) => {
     guard.allowConsole(BROWSER_NOISE);
     await open(page, "spec-document");
-    expect(await take(() => guard.consume("external"), 1)).toEqual(["spec:document"]);
+    // The rule is eager, so a browser that prefetches sends the request of the link too: the origin of the page that the link names.
+    const seen: string[] = [];
+    await expect.poll(() => (seen.push(...guard.consume("external")), seen)).toContain("spec:document");
+    seen.push(...(await settled(page, () => guard.consume("external"))));
+    expect(seen.filter((item) => item !== "spec:document" && item !== EXTERNAL)).toEqual([]);
   });
 
   test("a Speculation-Rules header on a document", async ({page, guard}) => {
@@ -731,7 +756,16 @@ test.describe("the guard records a speculation rule set", () => {
       },
       {rules: LIST_RULES},
     );
-    expect((await take(() => guard.consume("external"), 5)).sort()).toEqual([...Array(4).fill(`spec:${EXTERNAL}`), "spec:rules"]);
+    // Chrome on Linux acts on a list rule at once and sends the prefetch and the prerender to the listed origin, which the guard records as the
+    // request it is, beside the `spec:` record of the rule set itself. Those request records come in a number that Chrome decides and at a time
+    // that it decides, so the test waits for the five rule-set records and compares those; the guard failing on a request is proved above.
+    const seen: string[] = [];
+    await expect.poll(() => (seen.push(...guard.consume("external")), seen.filter((e) => e.startsWith("spec:")).length)).toBe(5);
+    // What Chrome sends late is taken too, so that the end-of-test check has nothing left to fail on.
+    await page.waitForTimeout(500);
+    seen.push(...guard.consume("external"));
+    expect(seen.filter((e) => e.startsWith("spec:")).sort()).toEqual([...Array(4).fill(`spec:${EXTERNAL}`), "spec:rules"]);
+    expect(seen.filter((e) => !e.startsWith("spec:") && e !== EXTERNAL)).toEqual([]);
   });
 
   test("and not a script of another type, or an empty rule script", async ({page, guard}) => {

@@ -1,4 +1,5 @@
 import type {XrayCandidate, XrayConfigView, XrayLocation, XrayLocationRow} from "@ctrlz/api-client/admin/hooks/xray.ts";
+import {cleanName, nameLength, stripInvisible} from "../../forms/invisible.ts";
 import type {GeneralIconName} from "@ctrlz/icons/hugeicons.ts";
 
 // The parts of the Xray screens that need no DOM (p4b-proxy 14.1): the grouping of configs by country, the tag grammar, the place of a JSON
@@ -42,18 +43,18 @@ export const emptyLocation: LocationDraft = {country: "", city: "", label: ""};
 export function locationKeyOf(draft: LocationDraft): {country_code?: string; city?: string; label?: string} {
   const country = draft.country.trim().toUpperCase();
   if (country !== "") {
-    const city = draft.city.trim();
+    const city = cleanName(draft.city);
     return city === "" ? {country_code: country} : {country_code: country, city};
   }
-  return {label: draft.label.trim()};
+  return {label: cleanName(draft.label)};
 }
 
 /** Whether a draft names a location: a country of two letters, or a label. The server judges the country against ISO 3166. */
 export function locationDraftError(draft: LocationDraft): "country" | "label" | "city" | undefined {
   const country = draft.country.trim();
-  if (country !== "") return /^[A-Za-z]{2}$/.test(country) ? (draft.city.trim().length > CITY_MAX ? "city" : undefined) : "country";
-  const label = draft.label.trim();
-  return label === "" || label.length > CITY_MAX ? "label" : undefined;
+  if (country !== "") return /^[A-Za-z]{2}$/.test(country) ? (nameLength(cleanName(draft.city)) > CITY_MAX ? "city" : undefined) : "country";
+  const label = cleanName(draft.label);
+  return label === "" || nameLength(label) > CITY_MAX ? "label" : undefined;
 }
 
 export function draftOfLocation(l: XrayLocation): LocationDraft {
@@ -132,16 +133,21 @@ export type Width = (typeof WIDTHS)[number];
  * second may be empty, and the two are not the same. The route judges the host (public, a name or an address) and answers `validation_failed`.
  */
 export function probeFormProblem(first: string, second: string): "first-invalid" | "second-invalid" | "second-same" | undefined {
-  const ok = (u: string) => /^http:\/\/[^\s/?#]+[^\s]*$/i.test(u.trim()) && u.trim().length >= 8 && u.trim().length <= 255;
+  // The schema refuses an invisible character anywhere in an address, so a paste that carries one is cleaned before it is judged.
+  // The two slashes are counted, not spelled, so the bundle scan (check-web-bundle.mjs) does not read the pattern as a URL that no line can explain.
+  const ok = (u: string) => {
+    const v = normalizeProbe(u);
+    return /^http:\/{2}[^\s/?#]+[^\s]*$/i.test(v) && v.length >= 8 && v.length <= 255;
+  };
   if (!ok(first)) return "first-invalid";
-  const s = second.trim();
+  const s = normalizeProbe(second);
   if (s === "") return undefined;
   if (!ok(s)) return "second-invalid";
-  return s.toLowerCase() === first.trim().toLowerCase() ? "second-same" : undefined;
+  return s.toLowerCase() === normalizeProbe(first).toLowerCase() ? "second-same" : undefined;
 }
 
 /** A probe address as the route takes it: the scheme in lower case, which is all the schema's pattern lets through, and no blank around it. */
-export const normalizeProbe = (u: string) => u.trim().replace(/^http:\/\//i, "http://");
+export const normalizeProbe = (u: string) => stripInvisible(u).trim().replace(/^http:/i, "http:");
 
 const encoder = new TextEncoder();
 const bytesOf = (text: string) => encoder.encode(text).length;

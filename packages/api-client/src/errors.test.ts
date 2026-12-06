@@ -37,7 +37,7 @@ describe("ERROR_CODES", () => {
     const files = readdirSync(goDir).filter((f) => f.endsWith(".go") && !f.endsWith("_test.go"));
     expect(files.length).toBeGreaterThan(0);
     const codes = files.flatMap((f) =>
-      [...readFileSync(path.join(goDir, f), "utf8").matchAll(/^\s+Code\w+\s+= "([a-z_]+)"$/gm)].map((m) => m[1]!),
+      [...readFileSync(path.join(goDir, f), "utf8").matchAll(/^\s+Code\w+\s+= "([a-z_]+)"(?:[ \t]*\/\/.*)?$/gm)].map((m) => m[1]!),
     );
     expect(codes.length).toBeGreaterThan(30);
     const clientOnly = new Set<string>(CLIENT_ONLY_CODES);

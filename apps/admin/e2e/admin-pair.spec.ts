@@ -46,6 +46,8 @@ for (const {lang, dir} of LANGS) {
     const choose = async (dialog: Locator, label: string, name: string) => {
       await dialog.getByRole("button", {name: label}).click();
       await dialog.page().getByRole("option", {name: new RegExp(`^${name}`)}).click();
+      // The list that was just used leaves the page before the next select is opened: while it is still on its way out, a name is found in two lists.
+      await expect(dialog.page().getByRole("listbox")).toHaveCount(0);
     };
     const openCreate = async (page: Page) => {
       await page.getByRole("button", {name: N("pair.create")}).click();

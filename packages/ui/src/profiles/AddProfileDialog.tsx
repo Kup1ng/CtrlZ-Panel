@@ -5,6 +5,7 @@ import {exceededCap} from "@ctrlz/api-client/hooks/limits.ts";
 import {useCatalogFilters} from "@ctrlz/api-client/hooks/filters.ts";
 import {PROFILE_KINDS, useCreateProfile, type ProfileKind} from "@ctrlz/api-client/hooks/profiles.ts";
 import {sessionGuard} from "@ctrlz/api-client/sessionEnd.ts";
+import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {useLocale, useTranslations} from "next-intl";
 import {useEffect, useRef, useState} from "react";
 
@@ -134,10 +135,14 @@ function TemplateDetail({kind}: {kind: ProfileKind}) {
   const t = useTranslations("profiles");
   const r = useTranslations("rules");
   const locale = useLocale();
+  const format = useAppFormat();
   const catalog = useCatalogFilters();
   const preset = KIND_PRESETS[kind];
-  if (preset.filters.length === 0 && preset.options.length === 0) return <p className="text-muted text-xs">{t("dialogs.add.nothingOn")}</p>;
-  const list = new Intl.ListFormat(locale, {style: "long", type: "conjunction"});
+  if (preset.filters.length === 0 && preset.options.length === 0) return (
+      <p className="text-muted text-xs" data-testid="template-detail">
+        {t("dialogs.add.nothingOn")}
+      </p>
+    );
   const nameOf = (id: string) => {
     const found = catalog.data?.find((f) => f.id === id);
     return found ? catalogName(found, locale) : id;
@@ -148,13 +153,13 @@ function TemplateDetail({kind}: {kind: ProfileKind}) {
     <div className="flex flex-col gap-1 pt-1 text-xs" data-testid="template-detail">
       {filters.length > 0 ? (
         <p>
-          <span className="font-medium">{t("dialogs.add.turnsOnFilters", {count: filters.length})}</span> {list.format(filters)}
+          <span className="font-medium">{t("dialogs.add.turnsOnFilters", {count: filters.length})}</span> {format.list(filters)}
         </p>
       ) : null}
       {filters.length > 0 ? <CatalogDeliveryNotice kind="template" /> : null}
       {options.length > 0 ? (
         <p>
-          <span className="font-medium">{t("dialogs.add.turnsOnOptions", {count: options.length})}</span> {list.format(options)}
+          <span className="font-medium">{t("dialogs.add.turnsOnOptions", {count: options.length})}</span> {format.list(options)}
         </p>
       ) : null}
     </div>

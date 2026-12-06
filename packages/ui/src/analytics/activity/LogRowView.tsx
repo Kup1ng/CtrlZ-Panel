@@ -7,7 +7,7 @@ import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {SubIcon} from "@ctrlz/icons/SubIcon.tsx";
 import {Button, Checkbox, Dropdown, Label} from "@heroui/react";
 import {useTranslations} from "next-intl";
-import type {CSSProperties, ReactNode} from "react";
+import {useState, type CSSProperties, type ReactNode} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {ROW_FOCUS, RowMain} from "../../data/RowMain.tsx";
@@ -38,7 +38,7 @@ export function ProtocolMark({protocol}: {protocol: string}) {
 
 export function TypeChip({qtype}: {qtype: number}) {
   return (
-    <Tech className="bg-default text-foreground shrink-0 rounded-md px-1.5 py-0.5 text-xs" mono>
+    <Tech className="bg-default text-foreground shrink-0 rounded-(--radius-field) px-1.5 py-0.5 text-xs" mono>
       {qtypeName(qtype)}
     </Tech>
   );
@@ -61,7 +61,7 @@ export function RowTags({row}: {row: AnalyticsLogRow}) {
   return (
     <>
       {tags.map((tag, i) => (
-        <span key={i} className="bg-default text-muted shrink-0 rounded-md px-1.5 py-0.5 text-xs">
+        <span key={i} className="bg-default text-muted shrink-0 rounded-(--radius-field) px-1.5 py-0.5 text-xs">
           {tag}
         </span>
       ))}
@@ -103,8 +103,10 @@ export function LogRowView({
   const action = actionOf(row);
   const reason = reasonOf(row);
   const ms = row.ts * 1000;
+  // Read once when the row appears: Date.now() in the render body is impure, and a row that crosses the 20 hour line while it is on screen need not change its text.
+  const [now] = useState(() => Date.now());
   // Within the day it is the clock; further back the date goes with it, since a week of rows has the same hours many times.
-  const time = Math.abs(Date.now() - ms) < 20 * 3_600_000 ? format.time(ms) : format.dateTime(ms);
+  const time = Math.abs(now - ms) < 20 * 3_600_000 ? format.time(ms) : format.dateTime(ms);
   const reportKind = reportKindOf(row);
   const name = row.qname;
 

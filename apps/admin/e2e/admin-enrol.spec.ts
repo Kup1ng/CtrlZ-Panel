@@ -257,6 +257,9 @@ for (const {lang, dir} of LANGS) {
       await expect(ask).toBeVisible();
       await ask.getByRole("button", {name: commonText(lang, "discard.keep")}).click();
       await expect(dialog.locator('input[name="typed_fingerprint"]')).toHaveValue(FP.slice(0, 16));
+      // The key goes to whatever holds the focus. The question that has just closed is still on its way out and has not given the focus back yet, so a
+      // key pressed at once is the leaving question's and the dialog never asks again.
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press("Escape");
       await ask.getByRole("button", {name: commonText(lang, "discard.discard")}).click();
       await expect(dialog).toBeHidden();

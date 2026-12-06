@@ -160,7 +160,8 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       if (!n) return fail(404, "not_found");
       if (paired(n.id)) return fail(409, "node_paired");
       state.nodes = state.nodes.filter((x) => x.id !== n.id);
-      for (const [address, kind] of [[n.dns_advertised_ip, "dns"], [n.proxy_advertised_ip, "proxy"]] as const) {
+      // A removal gives up all three addresses, the free one too, as the route writes old_free_ip into the audit row.
+      for (const [address, kind] of [[n.dns_advertised_ip, "dns"], [n.proxy_advertised_ip, "proxy"], [n.free_advertised_ip, "free"]] as const) {
         if (address) state.givenUp.push(givenUpFixture({address, kind, node_name: n.name, node_id: n.id, given_up_at: new Date().toISOString(), safe_from: new Date(Date.now() + GIVE_BACK_WAIT_MS).toISOString()}));
       }
       return {status: 204};

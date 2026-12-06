@@ -254,12 +254,15 @@ for (const {lang, dir} of LANGS) {
       const mock = await openProfiles(context, baseURL);
       const rows = mock.screens.services.get(PROFILE.home)!;
       for (const row of rows) if (row.slug === "telegram" || row.slug === "instagram") row.action = "block";
+      // The fixture has Instagram switched off already, so the two services are set to opposite switches here: one on and one off is what makes two batches.
       rows.find((r) => r.slug === "telegram")!.enabled = false;
+      rows.find((r) => r.slug === "instagram")!.enabled = true;
       await page.goto(profilePath(lang, PROFILE.home, "services"));
       await ready(page);
       await page.getByRole("button", {name: S(lang, "category.setAllAria", {category: C.social})}).click();
       await page.getByRole("menuitem", {name: text(lang, "rules", "action.bypass")}).click();
-      const confirm = page.getByRole("alertdialog");
+      // A toast is an alertdialog too (role of a React Aria toast), and the answer of the confirm shows one while the question leaves: the question is the one with the dialog slot.
+      const confirm = page.getByRole("alertdialog").and(page.locator("[data-slot=alert-dialog-dialog]"));
       await expect(confirm).toContainText(S(lang, "category.setAllTitle", {category: C.social, action: text(lang, "rules", "action.bypass")}));
       // Cancel writes nothing.
       await confirm.getByRole("button", {name: COMMON[lang].cancel}).click();

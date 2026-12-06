@@ -85,6 +85,10 @@ export async function open(
       "GET /account/sessions": {body: {sessions: sessionsFixture()}},
       "GET /account/passkeys": {body: {passkeys: []}},
       "POST /auth/reauth": {status: 204},
+      // The two reads of the Endpoints list, which a spec that walks through that page on its way (twoEntriesBack) opens: unanswered they are 404s,
+      // and every 404 of a page is a console error that the guard fails the case for.
+      "GET /endpoint-types": {body: {types: []}},
+      "GET /endpoint-groups": {body: {groups: []}},
       ...options.handlers,
     },
   });

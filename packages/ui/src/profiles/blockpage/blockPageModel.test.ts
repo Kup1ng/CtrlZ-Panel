@@ -56,11 +56,28 @@ describe("the block page draft", () => {
     expect(sameDraft({...typed, title: "Blocked now"}, stored)).toBe(false);
   });
 
+  it("compares the text as it is sent, without the marks of a paste, so that a saved page is not unsaved", () => {
+    const stored = draftOf({unblock_mode: "custom", title: "می\u200Cخواهید", message: "Ask us", unblock_url: "https://h.example/x"});
+    const pasted = {...stored, title: "\u200Fمی\u200Cخواهید\u200E", message: "\u200FAsk us\u2066", url: "https://h.example/\u200Ex"};
+    expect(writeBody(pasted)).toEqual(writeBody(stored));
+    expect(sameDraft(pasted, stored)).toBe(true);
+    expect(sameDraft({...pasted, title: "\u200Fمی\u200Cخواهید!"}, stored)).toBe(false);
+  });
+
   it("refuses a file that is not an image of the three types or is too big, before any upload", () => {
     expect(logoFileProblem({type: "image/png", size: 100})).toBeNull();
     expect(logoFileProblem({type: "image/webp", size: 262_144})).toBeNull();
     expect(logoFileProblem({type: "image/gif", size: 100})).toBe("type");
     expect(logoFileProblem({type: "image/svg+xml", size: 100})).toBe("type");
     expect(logoFileProblem({type: "image/png", size: 262_145})).toBe("size");
+  });
+});
+
+describe("what a paste carries that nobody sees", () => {
+  it("is dropped from the body, the half-space of the title and the marks of the message are kept, and the link is cleaned", () => {
+    const body = writeBody({title: "\u200fمی\u200cخواهید ", message: "\u200eسلام\u200f\nدنیا", logo: "", mode: "custom", url: " https://h.example/\u200eu "});
+    expect(body).toEqual({unblock_mode: "custom", title: "می\u200cخواهید", message: "سلام\u200f\nدنیا", unblock_url: "https://h.example/u"});
+    expect(pageProblems({...emptyDraft, mode: "custom", url: "https://h.example/\u200eu"})).toEqual({});
+    expect(pageProblems({...emptyDraft, title: "\u200f".repeat(200) + "x"}).title).toBeUndefined();
   });
 });

@@ -276,8 +276,8 @@ for (const {lang, dir} of LANGS) {
       });
       await page.goto(statisticsPath(lang));
       const badge = page.getByTestId("partial-data").first();
-      await expect(badge).toContainText(text("coverage.level"));
-      await expect(badge).toContainText(text("coverage.shed"));
+      await expect(badge).toContainText(text("stats.coverage.level"));
+      await expect(badge).toContainText(text("stats.coverage.shed"));
       await expect(page.getByTestId("stats-delayed")).toBeVisible();
     });
 

@@ -110,7 +110,9 @@ for (const {lang, dir} of LANGS) {
       await openList(context, baseURL);
       await page.goto(`${endpointsPath(lang)}?deviceDialog=add`);
       const dialog = dialogOf(page, text("dialogs.add.title"));
-      // Nothing typed: Escape closes it at once.
+      // Nothing typed: Escape closes it at once. The key goes to whatever holds the focus, and a page that has just loaded has not moved it into the dialog yet.
+      await expect(dialog).toBeVisible();
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press("Escape");
       await expect(dialog).toBeHidden();
       await page.goto(`${endpointsPath(lang)}?deviceDialog=add`);
@@ -119,8 +121,12 @@ for (const {lang, dir} of LANGS) {
       const ask = page.getByRole("alertdialog");
       await expect(ask).toBeVisible();
       await ask.getByRole("button", {name: message(lang, "common", "discard.keep")}).click();
+      await expect(ask).toBeHidden();
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole("textbox", {name: text("dialogs.fields.names")})).toHaveValue("Typed");
+      // The key goes to whatever holds the focus. The question that has just closed is still on its way out, and the focus has not been given back yet, so a key
+      // pressed at once is the exiting question's and the dialog never asks again.
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press("Escape");
       await page.getByRole("alertdialog").getByRole("button", {name: message(lang, "common", "discard.discard")}).click();
       await expect(dialog).toBeHidden();
@@ -679,7 +685,7 @@ for (const {lang, dir} of LANGS) {
       expect(callsTo(mock.calls, "POST", `/endpoints/${ENDPOINT.laptop}/analytics/clear`).map((c) => c.body)).toEqual([{confirm: true}]);
       // The Edit form under it is as it was: nothing of it was saved.
       await expect(dialog).toBeVisible();
-      expect(callsTo(mock.calls, "PATCH", //endpoints//)).toHaveLength(0);
+      expect(callsTo(mock.calls, "PATCH", /\/endpoints\//)).toHaveLength(0);
     });
 
     test.describe("a failed Rotate", () => {

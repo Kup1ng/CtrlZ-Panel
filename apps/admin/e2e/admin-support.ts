@@ -105,6 +105,9 @@ const EMPTY_LISTS: Handlers = {
   "GET /pairs": {body: {items: []}},
   "GET /node-enrollments": {body: {items: []}},
   "GET /settings/free-dns": {body: {enabled: true, qps: 1000, version: 1}},
+  // The Settings page also reads the registration mode and the passkey settings; a case about another card of it (the proxy settings) met two 404s.
+  "GET /settings/registration": {body: {mode: "invite", open_grace_days: 0, takeover_idle_days: 30}},
+  "GET /settings/webauthn": {body: {rp_id: "panel.example.ir", allowed_origins: ["https://panel.example.ir"], enabled: false}},
   // P4b: the proxy settings sit on the Settings page, and the node page asks for its exits.
   "GET /settings/proxy": {body: {grant_width: "exact", probe_urls: ["http://probe-a.example.org/generate_204"]}},
   "GET /nodes/{id}/xray-configs": {body: {items: []}},
@@ -139,6 +142,12 @@ export async function openAdmin(
   });
   return Object.assign(mock, {me, alerts});
 }
+
+/**
+ * The "+" of the page header that opens a create dialog. An empty list shows a second button with the same name in its empty state, so
+ * `getByRole` by name alone is ambiguous there; the header's is the one the dialog hands the focus back to (`createButton`).
+ */
+export const createTrigger = (page: Page, name: string) => page.locator(".page-header").getByRole("button", {name});
 
 export const bodies = (mock: ApiMock, method: string, path: string): unknown[] => mock.calls.filter((c) => c.method === method && c.path === path).map((c) => c.body);
 

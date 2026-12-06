@@ -101,13 +101,14 @@ describe("the P4 admin mock", () => {
     const a = nodeFixture({slot: 1});
     const b = nodeFixture({slot: 2});
     const {handlers, state} = createNodeMock({nodes: [a, b]});
-    handlers["PUT /nodes/{id}/addresses"]!(call("PUT", `/nodes/${a.id}/addresses`, {dns_advertised_ip: "203.0.113.99", proxy_advertised_ip: a.proxy_advertised_ip}), undefined as never);
+    handlers["PUT /nodes/{id}/addresses"]!(call("PUT", `/nodes/${a.id}/addresses`, {dns_advertised_ip: "203.0.113.99", proxy_advertised_ip: a.proxy_advertised_ip, free_bind_ip: a.free_bind_ip, free_advertised_ip: a.free_advertised_ip}), undefined as never);
+    // Only the DNS address moved: the proxy and the free address were sent back as they were.
     expect(state.givenUp).toHaveLength(1);
     expect(state.givenUp[0]).toMatchObject({address: "203.0.113.11", kind: "dns", node_name: "node-1"});
     const days = (Date.parse(state.givenUp[0]!.safe_from) - Date.parse(state.givenUp[0]!.given_up_at)) / 86_400_000;
     expect(Math.round(days)).toBe(30);
     handlers["DELETE /nodes/{id}"]!(call("DELETE", `/nodes/${b.id}`), undefined as never);
-    expect(state.givenUp.map((g) => g.kind).sort()).toEqual(["dns", "dns", "proxy"]);
+    expect(state.givenUp.map((g) => g.kind).sort()).toEqual(["dns", "dns", "free", "proxy"]);
   });
 
   it("names the hold as an unmet condition of a withdrawn node, as the hub writes it, and drops it on a release (T-542)", () => {

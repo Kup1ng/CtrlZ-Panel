@@ -80,9 +80,14 @@ for (const {lang, dir, profiles, endpoints} of LANGS) {
         await page.getByRole("button", {name: shell(lang, "sidebar.openMenu")}).click();
         const panel = page.getByRole("dialog");
         await expect(chips(panel)).toHaveText([profiles, endpoints]);
-        const box = (await chips(panel).last().boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width).toBeLessThanOrEqual(375);
+        // The panel slides in from its edge: measured at once, the chip is still on its way (x of -40 in English, an end of 423 in Persian). The chip has
+        // to be inside the screen once the panel has settled, and it is read again until it is.
+        await expect
+          .poll(async () => {
+            const box = await chips(panel).last().boundingBox();
+            return box ? {inStart: box.x >= 0, inEnd: box.x + box.width <= 375} : null;
+          })
+          .toEqual({inStart: true, inEnd: true});
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll").toBe(true);
       });
     });

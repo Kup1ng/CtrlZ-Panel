@@ -37,11 +37,11 @@ describe("the generated public API document (spec p3 6.5, T-320)", () => {
   });
 
   it("is a real OpenAPI document that parses to the model's own operations", () => {
-    const doc = loadYaml().load(specData.yaml) as {openapi: string; paths: Record<string, unknown>};
+    const doc = loadYaml().load(specData.lines.join("\n")) as {openapi: string; paths: Record<string, unknown>};
     expect(doc.openapi).toMatch(/^3\./);
     expect(buildDocs(doc).operations.length).toBe(api.operations.length);
     expect(specData.file).toBe("ctrlz-public-api.yaml");
-    expect(specData.yaml).not.toContain("\r");
+    expect(specData.lines.join("\n")).not.toContain("\r");
   });
 
   it("has only operations a token may call, each in a group the document names", () => {

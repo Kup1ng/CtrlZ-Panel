@@ -95,6 +95,8 @@ export function FilterMenu({
             <ListBox
               aria-label={label}
               selectionMode="multiple"
+              // React Aria clears the ticks on Escape by default, so the key that is meant to close the menu dropped the filter just chosen (T-295).
+              escapeKeyBehavior="none"
               selectedKeys={new Set(selected)}
               onSelectionChange={(keys) => {
                 // Only the options on show are in `keys` when a search is typed, so a tick that the search hides is kept as it was.

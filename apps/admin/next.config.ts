@@ -11,6 +11,14 @@ const config: NextConfig = {
   // repository root, or the trace misses files outside the app folder.
   output: "standalone",
   outputFileTracingRoot: path.resolve(import.meta.dirname, "../.."),
+  // Images are unoptimised (below), so sharp never runs, but Next traces it into the standalone folder together with the native libvips of the
+  // build machine (a 15 MB library under LGPL). Leaving them out keeps a library that cannot run and carries about thirty URL strings of its own
+  // (XMP and EXIF namespaces, image-format sites) out of the image and out of the URL scan of scripts/check-web-bundle.mjs.
+  // These globs did not take effect under Turbopack (GitHub web job run 47495210708 found libvips-cpp.so in .next/standalone), so the "build" script
+  // also runs scripts/prune-standalone.mjs, which removes the same folders after the build. The globs stay for a trace that does honour them.
+  outputFileTracingExcludes: {
+    "*": ["node_modules/.pnpm/sharp@*/**", "node_modules/.pnpm/@img+*/**", "node_modules/sharp/**", "node_modules/@img/**"],
+  },
   poweredByHeader: false,
   // Next holds up to this much of every non-GET body in memory for each open request (default 10 MB), and writes the request URI into its log
   // when a body passes it. No page takes a body of more than a few hundred bytes, and Caddy refuses a larger one before it gets here

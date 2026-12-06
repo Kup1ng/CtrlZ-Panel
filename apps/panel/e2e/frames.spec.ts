@@ -126,7 +126,8 @@ for (const {lang, dir} of LANGS) {
     test("the switcher opens the same tab of another profile", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.home, "services"));
-      await page.getByRole("button", {name: lang === "fa" ? "پروفایل" : "Profile", exact: true}).click();
+      // The button is named for what it shows: "Profile: Home".
+      await page.getByRole("button", {name: text(lang, "shell", "profileSwitcher.current", {name: "Home"})}).click();
       await page.getByRole("menuitemradio", {name: "Gaming"}).click();
       await expect(page).toHaveURL(new RegExp(`/profiles/${PROFILE.gaming}/services$`));
     });
@@ -178,10 +179,10 @@ for (const {lang, dir} of LANGS) {
       await openEndpoints(context, baseURL);
       await page.goto(profilesPath(lang));
       const chips = page.locator("aside.sidebar .sidebar__menu-chip");
-      await expect(chips).toHaveCount(2);
-      const digits = lang === "fa" ? ["۵", "۷"] : ["5", "7"];
-      await expect(chips.nth(0)).toHaveText(digits[0]!);
-      await expect(chips.nth(1)).toHaveText(digits[1]!);
+      // The third is the Unblock Requests counter (P4b 14.2): the fixture holds one new request.
+      await expect(chips).toHaveCount(3);
+      const digits = lang === "fa" ? ["۵", "۷", "۱"] : ["5", "7", "1"];
+      for (const [i, digit] of digits.entries()) await expect(chips.nth(i)).toHaveText(digit);
     });
 
     test("the first-run checklist reads its facts from the data: a new tenant has none done, a tenant with data has four", async ({page, context, baseURL}) => {
@@ -205,7 +206,7 @@ for (const {lang, dir} of LANGS) {
     test("the sidebar's Endpoint counter reads one row of the list", async ({page, context, baseURL}) => {
       const mock = await openEndpoints(context, baseURL);
       await page.goto(profilesPath(lang));
-      await expect(page.locator("aside.sidebar .sidebar__menu-chip")).toHaveCount(2);
+      await expect(page.locator("aside.sidebar .sidebar__menu-chip")).toHaveCount(3);
       const counts = mock.calls.filter((c) => c.method === "GET" && c.path === "/endpoints");
       expect(counts.length).toBeGreaterThan(0);
       expect(counts.every((c) => c.query.get("limit") === "1")).toBe(true);

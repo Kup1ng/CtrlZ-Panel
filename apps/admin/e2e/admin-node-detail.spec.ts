@@ -329,8 +329,10 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByRole("heading", {level: 1, name: N("pages.nodes.title")})).toBeVisible();
       expect(mock.calls.filter((c) => c.method === "DELETE" && c.path === `/nodes/${w.c.id}`)).toHaveLength(2);
       const given = page.getByRole("grid", {name: N("givenUp.gridLabel")});
-      await expect(given.getByRole("row")).toHaveCount(3);
+      // The header and the three addresses of the node: DNS, proxy and free (a removal gives up the free one too, D82).
+      await expect(given.getByRole("row")).toHaveCount(4);
       await expect(given).toContainText("203.0.113.13");
+      await expect(given).toContainText(w.c.free_advertised_ip!);
       await expect(page.getByTestId("given-up-note")).toContainText(N("givenUp.fixedNote"));
     });
 

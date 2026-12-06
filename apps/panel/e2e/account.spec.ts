@@ -1087,7 +1087,7 @@ for (const {lang, dir} of LANGS) {
         await dialog(page).locator('input[name="password"]').fill("Correct-Horse-9");
         await typeCode(page, "totp_code", "123456");
         await expect(dialog(page).getByTestId("recovery-codes").getByRole("listitem")).toHaveCount(10);
-        expect(bodies(mock, "POST", "/auth/reauth")).toEqual([{password: "Correct-Horse-9", totp_code: "123456"}]);
+        expect(bodies(mock, "POST", "/auth/reauth")).toEqual([{password: "Correct-Horse-9", totp_code: "123456", for: {method: "POST", path: "/account/totp/recovery-codes"}}]);
         expect(mock.count("POST /account/totp/recovery-codes")).toBe(1);
         await expectNoSecretResidue(page, [...CODES, "Correct-Horse-9", "123456"], "making new recovery codes");
       });
@@ -1320,7 +1320,9 @@ for (const {lang, dir} of LANGS) {
         await dialog(page).getByRole("checkbox", {name: A("totp.saved")}).check({force: true});
         await typeCode(page, "totp_code", "123456");
         await expect.poll(() => mock.count("POST /account/totp/confirm")).toBe(1);
-        expect(await beforeUnloadAsks(page)).toBe(true);
+        // The guard is armed by the commit that follows the request, a few frames after it (the code field calls the submit from an effect, and the
+        // route of the mock is answered before React has rendered the wait). A person cannot press Back in that gap, a script can, so it waits for the guard.
+        await expect.poll(() => beforeUnloadAsks(page)).toBe(true);
         await goBack(page);
         await expect(dialog(page)).toBeVisible();
         await expect.poll(() => page.url()).toBe(url);
@@ -1694,6 +1696,8 @@ for (const {lang, dir} of LANGS) {
         await dialog(page).getByRole("checkbox", {name: A("totp.saved")}).check({force: true});
         await typeCode(page, "totp_code", "123456");
         await expect.poll(() => mock.count("POST /account/totp/confirm")).toBe(1);
+        // The guard is armed by the commit after the request (see the case above): the jump waits for it.
+        await expect.poll(() => beforeUnloadAsks(page)).toBe(true);
         await page.evaluate(() => history.go(-2));
         await page.waitForTimeout(400);
         await expect(dialog(page)).toBeVisible();
@@ -2339,6 +2343,8 @@ for (const {lang, dir} of LANGS) {
         },
       });
       const pick = async (page: Page, name: string, option: RegExp) => {
+        // The list of the select before this one is still on its way out (its exit transition) when the next one opens, and both hold a "30 days".
+        await expect(page.getByRole("option")).toHaveCount(0);
         await page.getByRole("button", {name}).click();
         await page.getByRole("option", {name: option}).click();
       };

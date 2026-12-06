@@ -10,6 +10,13 @@ import {alertText, isSmsAlert, PROVIDER_NAMES} from "./adminAlertText.ts";
 type Tree = {[key: string]: string | Tree};
 const catalogue = (lang: string) => (JSON.parse(readFileSync(new URL(`../../../i18n/messages/${lang}/admin.json`, import.meta.url), "utf8")) as {alerts: Tree}).alerts;
 
+// The key is read from a JSON file, so a missing one is a failed test with its name, not an undefined that tsc (noUncheckedIndexedAccess) rightly refuses.
+const entry = (lang: string, kind: string): {title: string; text: string} => {
+  const found = (catalogue(lang) as unknown as Record<string, {title: string; text: string} | undefined>)[kind];
+  if (!found) throw new Error(`${lang} alerts.${kind} is missing`);
+  return found;
+};
+
 const has = (tree: Tree) => (key: string) => {
   let node: string | Tree | undefined = tree;
   for (const part of key.split(".")) node = typeof node === "object" ? node[part] : undefined;
@@ -75,19 +82,22 @@ describe("alertText", () => {
   // the hub moves nothing (GTP-r1-1, GTP-r1-2).
   it("names the node in the alerts of a failback, a hold, a release, a forced failback and a flapping node, and says that a hold takes the node out", () => {
     for (const lang of ["en", "fa"]) {
-      const tree = catalogue(lang) as unknown as Record<string, {title: string; text: string}>;
       for (const kind of ["failover_failback", "failover_hold", "failover_release", "failover_force_failback", "failover_flapping"]) {
-        expect(tree[kind].title, `${lang} ${kind}`).toContain("{node}");
+        expect(entry(lang, kind).title, `${lang} ${kind}`).toContain("{node}");
       }
     }
-    const en = catalogue("en") as unknown as Record<string, {title: string; text: string}>;
+    const en = {
+      failover_hold: entry("en", "failover_hold"),
+      failover_failback: entry("en", "failover_failback"),
+      failover_flapping: entry("en", "failover_flapping"),
+    };
     expect(en.failover_hold.text).not.toMatch(/moves nothing|stay as it is/i);
     expect(en.failover_hold.text).toMatch(/out of the DNS answer/);
     expect(en.failover_failback.title).not.toMatch(/primary/i);
     // GTP-r2-1, -2: the flapping node is the one the alert names, which may be the fallback, so no text sends the operator to "the primary".
     expect(en.failover_flapping.text).not.toMatch(/primary/i);
     expect(en.failover_flapping.text).toMatch(/{node}/);
-    const faFlap = (catalogue("fa") as unknown as Record<string, {text: string}>).failover_flapping.text;
+    const faFlap = entry("fa", "failover_flapping").text;
     expect(faFlap).not.toContain("اصلی");
     // GTP-r3-1, -2: the day is how long the stricter wait lasts (zone.Flap, FlapFor), and the wait itself is StableFlapping, 1800 s instead of 300 s.
     expect(en.failover_flapping.text).toMatch(/30 minutes/);

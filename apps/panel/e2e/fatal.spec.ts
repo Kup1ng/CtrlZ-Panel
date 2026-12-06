@@ -43,8 +43,10 @@ for (const colorScheme of ["light", "dark"] as const) {
       expect(await fatal.locator("[class]").count(), "global-error.tsx uses no class, so no stylesheet is needed for it").toBe(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no horizontal scroll at 375").toBe(true);
       // The colours follow light-dark(), so the dark phone has a dark ground (no white flash).
-      const ground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-      expect(ground, `the ground in ${colorScheme}`).toBe(colorScheme === "dark" ? "rgb(10, 11, 12)" : "rgb(247, 247, 248)");
+      // Read once it has settled: the body's colour moves in one frame from the page's to this one's (base.css, T-465), and that frame reads in oklab.
+      await expect
+        .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor), {message: `the ground in ${colorScheme}`})
+        .toBe(colorScheme === "dark" ? "rgb(10, 11, 12)" : "rgb(247, 247, 248)");
       expect(guard.consume("csp"), "a CSP violation while the fatal state is shown").toEqual([]);
 
       // Retry is a real button: it asks React to render the tree again, which for the invite page with no code in the address any more is not the crash.

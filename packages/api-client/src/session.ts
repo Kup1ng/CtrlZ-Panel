@@ -200,7 +200,7 @@ export function clearLeaving() {
 export type LogoutOptions = {
   /**
    * Tell the other tabs to leave too. Off unless it says `true`: a "logout" message takes every live tab
-   * down, so only a logout the server answered may post it, and that is `logoutAndLeave` alone
+   * down, so only a logout the server answered may post it, and that is `logoutAndLeave` and `leaveDeletedAccount` alone
    * (wp4-r16-2). A caller that forgets the option fails closed. Admin has no channel (spec 13).
    */
   broadcast?: boolean;
@@ -325,6 +325,15 @@ export async function logoutAndLeave(context: SessionContext, calls: LogoutCalls
   }
   // The server answered a logout, so this is the one leave that tells the other tabs. Admin passes false.
   logoutLocal(context, {...options, broadcast: options.broadcast ?? true});
+}
+
+/**
+ * The server answered "delete my account": the account and every session of it are gone, so this is the second leave that may tell the other tabs
+ * (the first is `logoutAndLeave`, after a logout the server answered). It is not a logout call, so it does not go through `logoutAndLeave`,
+ * whose retry of a dead session would send the deletion, with its one-time code, a second time. Call it only after the deletion succeeded.
+ */
+export function leaveDeletedAccount(context: SessionContext) {
+  logoutLocal(context, {broadcast: true});
 }
 
 type Binding = {

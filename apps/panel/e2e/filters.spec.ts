@@ -37,7 +37,8 @@ for (const {lang, dir} of LANGS) {
       const mock = await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.home, "filters"));
       await expect(screen(page, "profile-filters")).toBeVisible();
-      const cards = grid(page, lang).getByRole("listitem");
+      // The cards are the items of the group lists; the two links of the Native / 3rd Party switch at the top are list items too, and no card.
+      const cards = grid(page, lang).locator("section[data-group]").getByRole("listitem");
       await expect(cards).toHaveCount(20);
       // On is "Blocked" and off is "Allowed", in words (status never rests on colour), and the switch says the same.
       const malware = card(page, lang, N.malware);
@@ -103,6 +104,7 @@ for (const {lang, dir} of LANGS) {
       expect((await adult.boundingBox())!.height).toBeCloseTo(off, 0);
     });
 
+    // The twelfth card is Malware: Government is unavailable in the fixture and its switch cannot be pressed while it is off, so it cannot be the one that crosses the threshold.
     test("PR-13: Native filters count in the many-filters warning, which appears at the threshold and goes below it", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       const ids = ["ads-trackers", "adult", "ai", "clickbait", "crypto", "dating", "drugs", "dynamic-dns", "file-hosting", "gambling", "games", "government"];
@@ -111,9 +113,9 @@ for (const {lang, dir} of LANGS) {
       await ready(page);
       const warning = page.getByTestId("many-filters");
       await expect(warning).toBeEmpty();
-      await card(page, lang, N.government, "Gaming").locator(".switch__control").click();
+      await card(page, lang, N.malware, "Gaming").locator(".switch__control").click();
       await expect(warning).toContainText(text(lang, "profiles", "filters.many.title"));
-      await card(page, lang, N.government, "Gaming").locator(".switch__control").click();
+      await card(page, lang, N.malware, "Gaming").locator(".switch__control").click();
       await expect(warning).toBeEmpty();
     });
 

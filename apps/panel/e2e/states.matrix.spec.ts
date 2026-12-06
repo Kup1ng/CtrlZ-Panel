@@ -105,8 +105,11 @@ test("fatal: both languages, the ground of the theme, no overflow, accessible", 
   const {width, theme} = matrix!;
   expect(await page.evaluate(() => window.innerWidth)).toBe(width);
   expect(await page.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches)).toBe(theme === "dark");
-  const ground = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  expect(ground, `the ground in ${theme}`).toBe(theme === "dark" ? "rgb(10, 11, 12)" : "rgb(247, 247, 248)");
+  // The crash replaces the page in place, so the body's colour moves from the page's to the fatal state's under the stylesheet's one-frame floor
+  // for a transition (base.css, T-465), and a read in that frame is the old colour, written in oklab. A person sees the settled one.
+  await expect
+    .poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor), {message: `the ground in ${theme}`})
+    .toBe(theme === "dark" ? "rgb(10, 11, 12)" : "rgb(247, 247, 248)");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "horizontal page overflow in px").toBeLessThanOrEqual(0);
 

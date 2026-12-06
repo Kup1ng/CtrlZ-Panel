@@ -24,7 +24,11 @@ type Case = {
   prepare?: (mock: Awaited<ReturnType<typeof openList>>) => void;
 };
 
-const dialogShown = (page: Page) => expect(page.getByRole("dialog")).toBeVisible();
+// The menu that opened the dialog is a dialog too (a popover with role=dialog) until its exit is over, so the one dialog is waited for before it is judged.
+const dialogShown = async (page: Page) => {
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  await expect(page.getByRole("dialog")).toBeVisible();
+};
 const dev = (lang: Lang, dialog: string, id?: string) => `${endpointsPath(lang)}?deviceDialog=${dialog}${id ? `&deviceId=${id}` : ""}`;
 
 const CASES: Case[] = [

@@ -70,8 +70,8 @@ function DuplicateForm({profile, onClose, onBusy, onDirty, onJob}: {profile: Pro
   const [iranian, setIranian] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
   const busy = useRef(false);
-  const initial = useRef(name);
-  const dirty = name !== initial.current;
+  const [initial] = useState(name);
+  const dirty = name !== initial;
   useEffect(() => {
     onDirty(dirty);
     return () => onDirty(false);

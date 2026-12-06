@@ -37,12 +37,20 @@ describe.each(["panel", "admin"])("next.config.ts of %s (gate-r8-3)", (app) => {
   it("has only the top-level and experimental keys that were reviewed", async () => {
     const config = await load(app);
     expect(Object.keys(config).sort()).toEqual(
-      ["experimental", "headers", "images", "output", "outputFileTracingRoot", "poweredByHeader", "redirects", "transpilePackages", "turbopack", "webpack"].filter((k) => k in config).sort(),
+      ["experimental", "headers", "images", "output", "outputFileTracingExcludes", "outputFileTracingRoot", "poweredByHeader", "redirects", "transpilePackages", "turbopack", "webpack"].filter((k) => k in config).sort(),
     );
     // What next-intl's plugin adds on its own is its business. The one key of ours is the body limit (merge-r2-4): it bounds what Next buffers of a
     // request and touches nothing that the two points above rest on, and its value is read in the next case.
     expect(Object.keys(config.experimental ?? {}).filter((k) => !["swcPlugins", "turbo"].includes(k))).toEqual(["proxyClientMaxBodySize"]);
     expect(config.experimental?.proxyClientMaxBodySize).toBe("64kb");
+  });
+
+  // Images are unoptimised, so sharp never runs. Its native libvips (LGPL, about thirty URL strings of its own) stays out of the standalone folder and out of the
+  // bundle scan; nothing else is left out of the trace.
+  it("leaves sharp and its native libraries out of the standalone trace, and nothing else", async () => {
+    const config = await load(app);
+    expect(config.images).toEqual({unoptimized: true});
+    expect(config.outputFileTracingExcludes).toEqual({"*": ["node_modules/.pnpm/sharp@*/**", "node_modules/.pnpm/@img+*/**", "node_modules/sharp/**", "node_modules/@img/**"]});
   });
 
   // A rewrite for /_next/static/*.rsc was tried for gate-r8-1 and does not reach the request: Next has already cut the suffix when rewrites are

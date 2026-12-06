@@ -148,7 +148,7 @@ export function ActivityLogScreen() {
       toast.warning(t("log.selection.noRuleNames"));
       return;
     }
-    if (over > 0 || skipped > 0) toast.info(t("log.selection.cut", {over: format.number(over), skipped: format.number(skipped)}));
+    if (over > 0 || skipped > 0) toast.info(t("log.selection.cut", {over, skipped}));
     startRule({kind: "create", domains, preferredProfile: selectedRows.find((r) => r.profile_id && !r.profile_deleted)?.profile_id ?? null});
   };
 
@@ -330,7 +330,7 @@ export function ActivityLogScreen() {
         {view.realtime ? (
           <div className="bg-surface-secondary flex flex-wrap items-center gap-2 rounded-(--radius) px-3 py-2" data-testid="live-bar" data-status={live.status} role="group" aria-label={t("log.live.label")}>
             <span className="min-w-0 flex-1 text-sm" role="status" data-testid="live-status">
-              {live.status === "limit" ? t("log.live.limit", {max: format.number(status.data?.realtime.max ?? 0)}) : t(`log.live.${live.status}`)}
+              {live.status === "limit" ? t("log.live.limit", {max: status.data?.realtime.max ?? 0}) : t(`log.live.${live.status}`)}
             </span>
             {live.status === "limit" || live.status === "session" || live.status === "unavailable" || live.status === "error" ? (
               <Button size="sm" variant="secondary" onPress={live.retry} data-testid="live-retry">

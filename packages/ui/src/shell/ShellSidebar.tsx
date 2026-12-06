@@ -8,6 +8,7 @@ import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useTranslations} from "next-intl";
 import {useEffect, useRef, type ReactNode} from "react";
 
+import {useHydrated} from "../forms/useHydrated.ts";
 import {BellButton} from "./Bell.tsx";
 import {LogoMenu} from "./LogoMenu.tsx";
 import {groupsHolding, isCurrentPath, type NavAction, type NavGroup, type NavItem, type NavLink} from "./nav.ts";
@@ -26,6 +27,7 @@ export function ShellSidebar({nav, userMenu, mobile = false}: {nav: NavItem[]; u
   const ui = useShellUi();
   const c = useTranslations("common");
   const {setMobileOpen} = useSidebar();
+  const hydrated = useHydrated();
 
   // The phone panel is a full-screen sheet over the page. A destination reached from inside it that is not a `Sidebar.MenuItem` (Docs and Status in the logo menu)
   // would change the route behind an open sheet and look like a tap that did nothing (S8-r1-3), so the sheet closes whenever the path changes. The first
@@ -102,7 +104,12 @@ export function ShellSidebar({nav, userMenu, mobile = false}: {nav: NavItem[]; u
       </Sidebar.Header>
       <Sidebar.Content>
         <Sidebar.Group>
-          <Sidebar.Menu aria-label={t("nav.main")} defaultExpandedKeys={groupsHolding(nav, pathname)}>
+          {/* The menu animates a group's opening only when the visitor has not asked for less motion, and it learns that from the browser: the server
+              cannot, so it always draws the animated markup (a wrapper element around the children of an open group), while a browser with
+              prefers-reduced-motion draws the plain one in its first render, and React reports error 418 on every page whose path sits inside a group
+              (the web job's first run: Statistics, Activity Log, Domain Test, Account and API). Until React owns the page the menu is told to hold
+              still, so the first render is the same on both sides, and the real preference applies from the next render on. */}
+          <Sidebar.Menu aria-label={t("nav.main")} defaultExpandedKeys={groupsHolding(nav, pathname)} reduceMotion={!hydrated}>
             {nav.map((item) =>
               item.kind === "group" ? renderGroup(item) : item.kind === "link" ? renderLink(item) : renderAction(item),
             )}

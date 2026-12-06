@@ -105,6 +105,8 @@ function RevokeDialog({invite, onClose}: {invite: InviteRow | null; onClose: () 
   const [error, setError] = useState<unknown>(null);
 
   function close() {
+    // Escape, the X and Cancel all end here; while the call is in flight the dialog stays, or its failure would be set on a closed dialog (WF2-r1-2).
+    if (revoke.isPending) return;
     setError(null);
     revoke.reset();
     onClose();
@@ -121,7 +123,7 @@ function RevokeDialog({invite, onClose}: {invite: InviteRow | null; onClose: () 
       title={t("invites.revoke.title")}
       footer={
         <>
-          <Button slot="close" variant="tertiary">
+          <Button slot="close" variant="tertiary" isDisabled={revoke.isPending}>
             {c("cancel")}
           </Button>
           <Button

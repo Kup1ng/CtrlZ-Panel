@@ -87,7 +87,7 @@ function ReportBody({onClose, kind, context, facts, source = "domain_test"}: Omi
     <DialogFrame isOpen onClose={close} isLocked={send.isPending} isDirty={body.trim() !== ""} title={t(`report.title.${kind}`)}>
       <AuthForm form={form} onSubmit={() => void submit()}>
         <p className="text-muted text-sm">{t(`report.text.${kind}`)}</p>
-        <dl className="bg-surface-secondary grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-xl p-3 text-sm" aria-label={t("report.sentTitle")} data-testid="report-facts">
+        <dl className="bg-surface-secondary grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 rounded-(--radius-box) p-3 text-sm" aria-label={t("report.sentTitle")} data-testid="report-facts">
           {facts.map((row) => (
             <div key={row.label} className="col-span-2 grid grid-cols-subgrid items-baseline">
               <dt className="text-muted">{row.label}</dt>

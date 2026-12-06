@@ -50,7 +50,7 @@ export function ApiDocsScreen() {
   async function download() {
     try {
       const {default: spec} = await import("./publicApiSpec.generated.json");
-      downloadFile(spec.file, spec.yaml, "application/yaml;charset=utf-8");
+      downloadFile(spec.file, spec.lines.join("\n"), "application/yaml;charset=utf-8");
     } catch (error) {
       toast.danger(errorText(error));
     }

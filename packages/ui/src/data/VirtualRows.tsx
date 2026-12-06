@@ -124,10 +124,11 @@ export function VirtualRows({label, count, setSize = count, pitch, pitchOf, clas
     const observer = new ResizeObserver(() => setViewport(el.clientHeight || FIRST_VIEWPORT));
     observer.observe(el);
     return () => observer.disconnect();
-  }, []);
+  }, [pageMode]);
 
   // The same scroll area serves every list (so a row under the pointer or the keyboard keeps its place while a list loads), and so the
   // offset is put back by hand: without it a shorter list would show the clamped end of the offset of the last one.
+  const syncScrollTop = useCallback(() => setScrollTop(area.current?.scrollTop ?? 0), []);
   const lastReset = useRef(resetKey);
   useLayoutEffect(() => {
     if (lastReset.current === resetKey) return;
@@ -148,8 +149,9 @@ export function VirtualRows({label, count, setSize = count, pitch, pitchOf, clas
       return;
     }
     if (area.current) area.current.scrollTop = 0;
-    setScrollTop(0);
-  }, [resetKey, pageMode, measurePage, stickyTop]);
+    // The state is read back from the area in this same layout pass, so the first paint of the new list is not drawn from the old offset.
+    syncScrollTop();
+  }, [resetKey, pageMode, measurePage, stickyTop, syncScrollTop]);
 
   useEffect(
     () => () => {
@@ -162,9 +164,9 @@ export function VirtualRows({label, count, setSize = count, pitch, pitchOf, clas
     if (frame.current !== null) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = null;
-      setScrollTop(area.current?.scrollTop ?? 0);
+      syncScrollTop();
     });
-  }, []);
+  }, [syncScrollTop]);
 
   const offsets = useMemo(() => (pitchOf ? offsetsOf(count, pitchOf) : null), [pitchOf, count]);
   const range = useMemo(

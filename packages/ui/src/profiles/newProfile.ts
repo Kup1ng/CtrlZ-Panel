@@ -49,11 +49,44 @@ export function createLeaveClear(clear: () => void): {enter: () => void; leave: 
   };
 }
 
-/** Drops the New mark when the list is left, which is "until the next load" of T-136, and not when StrictMode simulates a leave. */
+/** Whether `pathname` is a page of the profile that the mark names (`/fa/profiles/<id>/filters`). */
+export const isPageOfProfile = (made: string | null, pathname: string): boolean => made !== null && pathname.split("/").includes(made);
+
+/**
+ * Whether a move from `from` to `to` ends the visit that the New mark belongs to: it was on a page of the profile that was made, and goes
+ * to a place that is neither the list (Back keeps the mark) nor another page of that profile (WF2-r1-1). A mark set by a background job
+ * while the person was elsewhere is not touched by moves that never were on the profile's pages.
+ */
+export const leavesMadeProfile = (made: string | null, from: string, to: string): boolean =>
+  made !== null && isPageOfProfile(made, from) && !isPageOfProfile(made, to) && !/^\/profiles\/?$/.test(to);
+
+/**
+ * Clears the New mark when the route leaves the made profile's pages for somewhere other than the list. The list's own unmount does not
+ * cover that path (the list was left for the profile before), so without this the mark would wait for the next time the list is left.
+ * `pathname` is the one without the locale (`/profiles/<id>/filters`).
+ */
+export function useClearNewProfileOnRouteLeave(pathname: string): void {
+  const previous = useRef(pathname);
+  useEffect(() => {
+    if (leavesMadeProfile(peekNewProfile(), previous.current, pathname)) markNewProfile(null);
+    previous.current = pathname;
+  }, [pathname]);
+}
+
+/**
+ * Drops the New mark when the list is left for another place, which is "until the next load" of T-136, and not when StrictMode simulates a leave
+ * or when the list is left for the profile that the mark names.
+ */
 export function useClearNewProfileOnLeave(): void {
   const guard = useRef<ReturnType<typeof createLeaveClear> | null>(null);
   useEffect(() => {
-    guard.current ??= createLeaveClear(() => markNewProfile(null));
+    guard.current ??= createLeaveClear(() => {
+      // Add, Import and Duplicate leave the list for the profile they made. Coming back from it is the same visit, so the mark stays; leaving for any
+      // other place ends it.
+      const made = peekNewProfile();
+      if (typeof location !== "undefined" && isPageOfProfile(made, location.pathname)) return;
+      markNewProfile(null);
+    });
     const {enter, leave} = guard.current;
     enter();
     return leave;

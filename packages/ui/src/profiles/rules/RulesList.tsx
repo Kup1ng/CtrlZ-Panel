@@ -331,7 +331,9 @@ export function RulesList({profileId, folder}: RulesListProps) {
     </div>
   );
 
-  const noRulesAtAll = !filtered && !list.isPending && !list.isPlaceholderData && rules.length === 0;
+  // "No rules" is said once the folders are known too: a top level with no rule of its own may still hold folders, and until they arrive the empty
+  // state would flash (and offer a second Add button next to the toolbar's).
+  const noRulesAtAll = !filtered && !list.isPending && !list.isPlaceholderData && rules.length === 0 && (folder !== undefined || !folders.isPending);
   const rowCount = rules.length;
   const title = folder ? folder.name : t("list.title");
 

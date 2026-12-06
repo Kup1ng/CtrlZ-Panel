@@ -25,8 +25,10 @@ export type ConfirmFrameProps = {
 
 export function ConfirmFrame({isOpen, onOpenChange, title, icon, status = "danger", children, footer}: ConfirmFrameProps) {
   const c = useTranslations("common");
+  // HeroUI's alert dialog turns Escape off by default (its answer is meant to be explicit). Here Escape is the same as the Cancel button, the safe
+  // answer: it is the way out of the "discard what you typed?" question that Escape itself asked (FE-10), and the click outside stays off.
   return (
-    <AlertDialog.Backdrop isOpen={isOpen} onOpenChange={onOpenChange}>
+    <AlertDialog.Backdrop isOpen={isOpen} onOpenChange={onOpenChange} isKeyboardDismissDisabled={false}>
       <AlertDialog.Container placement="center">
         <AlertDialog.Dialog className="sm:w-[440px] sm:max-w-[440px]">
           <AlertDialog.CloseTrigger aria-label={c("close")} />

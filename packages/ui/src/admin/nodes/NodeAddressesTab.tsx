@@ -192,7 +192,7 @@ function OldAddresses({node}: {node: NodeView}) {
   return (
     <NodeCard title={t("node.addressesTab.old.title")} description={t("node.addressesTab.old.text")} testId="addresses-old" className="lg:col-span-2">
       {given.isPending ? <BlockSkeleton height="h-12" label={t("node.addressesTab.old.loading")} /> : null}
-      {given.isError ? <p className="text-danger text-sm">{t("node.addressesTab.old.error")}</p> : null}
+      {given.isError ? <p className="text-sm text-(--danger-text)">{t("node.addressesTab.old.error")}</p> : null}
       {given.data && mine.length === 0 ? <p className="text-muted text-sm">{t("node.addressesTab.old.empty")}</p> : null}
       {mine.length > 0 ? (
         <ul className="flex flex-col gap-2" data-testid="addresses-old-list">

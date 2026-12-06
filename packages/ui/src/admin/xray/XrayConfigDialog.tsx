@@ -12,6 +12,7 @@ import {useReportDirty} from "../../dialog/useReportDirty.ts";
 import {useUrlDialog, urlWithMany} from "../../dialog/useUrlDialog.ts";
 import {useErrorText} from "../../feedback/errorText.ts";
 import {AuthForm} from "../../forms/AuthForm.tsx";
+import {cleanMultiline, cleanName} from "../../forms/invisible.ts";
 import {EditorActions} from "../../forms/EditorActions.tsx";
 import {FormError, OfflineNotice} from "../../forms/FormError.tsx";
 import {IntegerField} from "../shared/IntegerField.tsx";
@@ -136,7 +137,7 @@ function EditorForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const changed = original === null ? false : text.trim() !== original.trim();
+  const changed = original === null ? false : cleanMultiline(text) !== cleanMultiline(original);
   // The draft as the form opened, to tell an edit that holds something from one that was only opened. A pasted exit holds credentials and takes minutes to fill.
   const [opened] = useState(() => JSON.stringify(draft));
   useReportDirty(changed || JSON.stringify(draft) !== opened, onDirty);
@@ -160,8 +161,8 @@ function EditorForm({
     if (draft.priority === undefined || draft.priority < 0 || draft.priority > PRIORITY_MAX) return form.setFieldError("priority", t("xray.editor.priorityInvalid"));
     if (locationDraftError(draft.location)) return form.setFieldError(draft.location.country.trim() === "" ? "label" : "country", t("xray.editor.locationInvalid"));
     if (sendsFragment) {
-      if (text.trim() === "") return form.setFieldError("fragment", t("xray.editor.fragmentRequired"));
-      if (jsonErrorAt(text)) return; // the field shows the line and the column
+      if (cleanMultiline(text) === "") return form.setFieldError("fragment", t("xray.editor.fragmentRequired"));
+      if (jsonErrorAt(cleanMultiline(text))) return; // the field shows the line and the column
     }
     if (leaves && !warned) return setWarned(true);
     busy.current = true;
@@ -178,15 +179,15 @@ function EditorForm({
             tag,
             priority: draft.priority!,
             enabled: draft.enabled,
-            note: draft.note.trim(),
-            ...(changed ? {fragment: text.trim(), accept_unknown: accept, accept_left_out: leftOut === "accepted"} : {}),
+            note: cleanName(draft.note),
+            ...(changed ? {fragment: cleanMultiline(text), accept_unknown: accept, accept_left_out: leftOut === "accepted"} : {}),
           }),
         );
       } else {
         await send(() =>
           create.mutateAsync({
             node,
-            configs: [{location: key, tag, priority: draft.priority!, enabled: draft.enabled, note: draft.note.trim(), fragment: text.trim(), accept_unknown: accept, accept_left_out: leftOut === "accepted"}],
+            configs: [{location: key, tag, priority: draft.priority!, enabled: draft.enabled, note: cleanName(draft.note), fragment: cleanMultiline(text), accept_unknown: accept, accept_left_out: leftOut === "accepted"}],
           }),
         );
       }
@@ -214,7 +215,7 @@ function EditorForm({
   // The paths of the unknown keys come from the same check the import runs; the answer holds a fragment, so it stays in this function.
   async function showUnknown(original: unknown) {
     try {
-      const result = await send(() => parse.mutateAsync({node, text: text.trim()}));
+      const result = await send(() => parse.mutateAsync({node, text: cleanMultiline(text)}));
       const found = result.candidates.flatMap((c) => c.warnings);
       setWarnings(found);
       if (found.length === 0) form.fail(original);

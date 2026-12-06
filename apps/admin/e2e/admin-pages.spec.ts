@@ -9,10 +9,11 @@ import {
   templateFixture,
 } from "@ctrlz/api-client/testing/adminFixtures.ts";
 import type {Locator, Page} from "@playwright/test";
+import {AUDIT_ACTIONS} from "@ctrlz/ui/admin/audit/auditView.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectNoSecretResidue} from "@ctrlz/ui/testing/secretResidue.ts";
 
-import {adm, allowAdminErrors, authText, bodies, commonText, err, errText, gotoShell, LANGS, openAdmin, shellText, typeCode, type Lang, INVITE_CREATED, INVITE_LINK, INVITE_TOKEN} from "./admin-support.ts";
+import {adm, createTrigger, allowAdminErrors, authText, bodies, commonText, err, errText, gotoShell, LANGS, openAdmin, shellText, typeCode, type Lang, INVITE_CREATED, INVITE_LINK, INVITE_TOKEN} from "./admin-support.ts";
 
 // Spec 17.3 admin-pages.spec.ts (T-327, T-328, T-330, T-331, T-352, T-122, T-325): Users with create user, Invites with
 // create invite, the SMS page, Settings with the impact shown before confirm, Audit, and the header notices and alert
@@ -178,6 +179,8 @@ for (const {lang, dir} of LANGS) {
         await expect(ask).toBeVisible();
         await ask.getByRole("button", {name: C("discard.keep")}).click();
         await expect(dialog.locator('input[name="phone"]')).not.toHaveValue("");
+        // The key goes to whatever holds the focus: the question that has just closed has not given it back yet, and a key pressed at once is its own.
+        await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
         await page.keyboard.press("Escape");
         await ask.getByRole("button", {name: C("discard.discard")}).click();
         await expect(dialog).toBeHidden();
@@ -234,7 +237,7 @@ for (const {lang, dir} of LANGS) {
           handlers: {"POST /users": {status: 201, body: {tenant_id: "00000000-0000-4000-8000-0000000000aa", user_id: "00000000-0000-4000-8000-0000000000bb", one_time_password: "fixture-otp-value"}}},
         });
         await goto(page, "/users", A("pages.users.title"));
-        await page.getByRole("button", {name: A("users.create.open")}).click();
+        await createTrigger(page, A("users.create.open")).click();
         await expect(page).toHaveURL(/[?&]dialog=createUser$/);
         const form = page.getByRole("dialog", {name: A("users.create.title")});
         await form.locator('input[name="phone"]').fill("09121234567");
@@ -273,7 +276,7 @@ for (const {lang, dir} of LANGS) {
         });
         try {
           await goto(page, "/users", A("pages.users.title"));
-          await page.getByRole("button", {name: A("users.create.open")}).click();
+          await createTrigger(page, A("users.create.open")).click();
           await page.locator('input[name="phone"]').fill("09121234567");
           await page.getByRole("button", {name: A("users.create.submit"), exact: true}).click();
           await expect(page.getByTestId("one-time-password")).toHaveText("fixture-otp-value");
@@ -287,7 +290,7 @@ for (const {lang, dir} of LANGS) {
           handlers: {"POST /users": {status: 201, body: {tenant_id: "00000000-0000-4000-8000-0000000000aa", user_id: "00000000-0000-4000-8000-0000000000bb", one_time_password: "fixture-otp-value"}}},
         });
         await goto(page, "/users", A("pages.users.title"));
-        await page.getByRole("button", {name: A("users.create.open")}).click();
+        await createTrigger(page, A("users.create.open")).click();
         await page.locator('input[name="phone"]').fill("09121234567");
         await page.getByRole("button", {name: A("users.create.submit"), exact: true}).click();
         await expect(page.getByTestId("one-time-result")).toBeVisible();
@@ -309,14 +312,14 @@ for (const {lang, dir} of LANGS) {
           handlers: {"POST /users": {status: 201, body: {tenant_id: "00000000-0000-4000-8000-0000000000aa", user_id: "00000000-0000-4000-8000-0000000000bb", one_time_password: "fixture-otp-value"}}},
         });
         await goto(page, "/users", A("pages.users.title"));
-        await page.getByRole("button", {name: A("users.create.open")}).click();
+        await createTrigger(page, A("users.create.open")).click();
         await page.locator('input[name="phone"]').fill("09121234567");
         await page.getByRole("button", {name: A("users.create.submit"), exact: true}).click();
         await expect(page.getByTestId("one-time-result")).toBeVisible();
         await page.getByRole("checkbox", {name: A("result.saved")}).locator("xpath=ancestor::label").click();
         await page.getByRole("button", {name: C("done")}).click();
         await expect(page.getByTestId("one-time-result")).toHaveCount(0);
-        await page.getByRole("button", {name: A("users.create.open")}).click();
+        await createTrigger(page, A("users.create.open")).click();
         const form = page.getByRole("dialog", {name: A("users.create.title")});
         await expect(form).toBeVisible();
         await expect(form.getByRole("button", {name: C("close")})).toHaveCount(1);
@@ -328,7 +331,7 @@ for (const {lang, dir} of LANGS) {
       test("create: a number that cannot be used is said under the number, and the form stays", async ({page, context, baseURL}) => {
         await openAdmin(context, baseURL, {handlers: {"POST /users": err(409, "phone_unavailable")}});
         await goto(page, "/users", A("pages.users.title"));
-        await page.getByRole("button", {name: A("users.create.open")}).click();
+        await createTrigger(page, A("users.create.open")).click();
         await page.locator('input[name="phone"]').fill("09121234567");
         await page.getByRole("button", {name: A("users.create.submit"), exact: true}).click();
         await expect(page.getByText(errText(lang, "phone_unavailable"))).toBeVisible();
@@ -343,7 +346,7 @@ for (const {lang, dir} of LANGS) {
           handlers: {"POST /users": () => (++n === 1 ? err(403, "totp_fresh_required") : {status: 201, body: {tenant_id: "00000000-0000-4000-8000-0000000000aa", user_id: "00000000-0000-4000-8000-0000000000bb", one_time_password: "fixture-otp-value"}}), "POST /auth/totp/fresh": FRESH},
         });
         await goto(page, "/users", A("pages.users.title"));
-        await page.getByRole("button", {name: A("users.create.open")}).click();
+        await createTrigger(page, A("users.create.open")).click();
         await page.locator('input[name="phone"]').fill("09121234567");
         await page.getByRole("button", {name: A("users.create.submit"), exact: true}).click();
         await expect(page.getByRole("dialog", {name: A("fresh.title")})).toBeVisible();
@@ -368,7 +371,7 @@ for (const {lang, dir} of LANGS) {
         });
         try {
           await goto(page, "/users", A("pages.users.title"));
-          await page.getByRole("button", {name: A("users.create.open")}).click();
+          await createTrigger(page, A("users.create.open")).click();
           await page.locator('input[name="phone"]').fill("09121234567");
           await page.getByRole("button", {name: A("users.create.submit"), exact: true}).click();
           await expect.poll(() => sent).toBe(true);
@@ -389,7 +392,7 @@ for (const {lang, dir} of LANGS) {
       test("create: a failure that may have lost the answer says the user may exist, with no Retry (gate-r32-7)", async ({page, context, baseURL}) => {
         const mock = await openAdmin(context, baseURL, {handlers: {"POST /users": err(500, "internal")}});
         await goto(page, "/users", A("pages.users.title"));
-        await page.getByRole("button", {name: A("users.create.open")}).click();
+        await createTrigger(page, A("users.create.open")).click();
         await page.locator('input[name="phone"]').fill("09121234567");
         const before = mock.calls.filter((c) => c.path === "/users" && c.method === "GET").length;
         await page.getByRole("button", {name: A("users.create.submit"), exact: true}).click();
@@ -432,7 +435,7 @@ for (const {lang, dir} of LANGS) {
           },
         });
         await goto(page, "/invites", A("pages.invites.title"));
-        await page.getByRole("button", {name: A("invites.create.open")}).click();
+        await createTrigger(page, A("invites.create.open")).click();
         await expect(page).toHaveURL(/dialog=createInvite$/);
         const form = page.getByRole("dialog", {name: A("invites.create.title")});
         await form.locator('input[name="phone"]').fill("09351234567");
@@ -466,7 +469,7 @@ for (const {lang, dir} of LANGS) {
         const grid = page.getByRole("grid", {name: A("invites.gridLabel")});
         await expect(grid.getByRole("row")).toHaveCount(2);
         await expect(page.getByTestId("refresh-failed")).toHaveCount(0);
-        await page.getByRole("button", {name: A("invites.create.open")}).click();
+        await createTrigger(page, A("invites.create.open")).click();
         const form = page.getByRole("dialog", {name: A("invites.create.title")});
         await form.locator('input[name="phone"]').fill("09351234567");
         list = "down";
@@ -491,7 +494,7 @@ for (const {lang, dir} of LANGS) {
       test("create: a lifetime over 720 hours is held at 720 by the field, and an empty one is refused before a request", async ({page, context, baseURL}) => {
         const mock = await openAdmin(context, baseURL, {handlers: {"POST /invites": {status: 201, body: INVITE_CREATED}}});
         await goto(page, "/invites", A("pages.invites.title"));
-        await page.getByRole("button", {name: A("invites.create.open")}).click();
+        await createTrigger(page, A("invites.create.open")).click();
         const form = page.getByRole("dialog", {name: A("invites.create.title")});
         await form.locator('input[name="phone"]').fill("09351234567");
         const ttl = form.getByRole("textbox", {name: A("invites.create.ttl")});
@@ -525,7 +528,7 @@ for (const {lang, dir} of LANGS) {
         });
         try {
           await goto(page, "/invites", A("pages.invites.title"));
-          await page.getByRole("button", {name: A("invites.create.open")}).click();
+          await createTrigger(page, A("invites.create.open")).click();
           const form = page.getByRole("dialog", {name: A("invites.create.title")});
           await form.locator('input[name="phone"]').fill("09351234567");
           await form.getByRole("button", {name: A("invites.create.submit"), exact: true}).click();
@@ -541,7 +544,7 @@ for (const {lang, dir} of LANGS) {
           handlers: {"POST /invites": () => (++n === 1 ? err(403, "totp_fresh_required") : {status: 201, body: INVITE_CREATED}), "POST /auth/totp/fresh": FRESH},
         });
         await goto(page, "/invites", A("pages.invites.title"));
-        await page.getByRole("button", {name: A("invites.create.open")}).click();
+        await createTrigger(page, A("invites.create.open")).click();
         await page.locator('input[name="phone"]').fill("09351234567");
         await page.getByRole("button", {name: A("invites.create.submit"), exact: true}).click();
         await expect(page.getByRole("dialog", {name: A("fresh.title")})).toBeVisible();
@@ -565,7 +568,7 @@ for (const {lang, dir} of LANGS) {
         });
         try {
           await goto(page, "/invites", A("pages.invites.title"));
-          await page.getByRole("button", {name: A("invites.create.open")}).click();
+          await createTrigger(page, A("invites.create.open")).click();
           await page.locator('input[name="phone"]').fill("09351234567");
           await page.getByRole("button", {name: A("invites.create.submit"), exact: true}).click();
           await expect.poll(() => sent).toBe(true);
@@ -585,14 +588,14 @@ for (const {lang, dir} of LANGS) {
           handlers: {"POST /invites": {status: 201, body: INVITE_CREATED}},
         });
         await goto(page, "/invites", A("pages.invites.title"));
-        await page.getByRole("button", {name: A("invites.create.open")}).click();
+        await createTrigger(page, A("invites.create.open")).click();
         await page.locator('input[name="phone"]').fill("09351234567");
         await page.getByRole("button", {name: A("invites.create.submit"), exact: true}).click();
         await expect(page.getByTestId("one-time-result")).toBeVisible();
         await page.getByRole("checkbox", {name: A("result.saved")}).locator("xpath=ancestor::label").click();
         await page.getByRole("button", {name: C("done")}).click();
         await expect(page.getByTestId("one-time-result")).toHaveCount(0);
-        await page.getByRole("button", {name: A("invites.create.open")}).click();
+        await createTrigger(page, A("invites.create.open")).click();
         const form = page.getByRole("dialog", {name: A("invites.create.title")});
         await expect(form).toBeVisible();
         await expect(form.getByRole("button", {name: C("close")})).toHaveCount(1);
@@ -604,7 +607,7 @@ for (const {lang, dir} of LANGS) {
       test("create: a failure that may have lost the answer says the invite may exist, with no Retry (gate-r32-7)", async ({page, context, baseURL}) => {
         await openAdmin(context, baseURL, {handlers: {"POST /invites": err(500, "internal")}});
         await goto(page, "/invites", A("pages.invites.title"));
-        await page.getByRole("button", {name: A("invites.create.open")}).click();
+        await createTrigger(page, A("invites.create.open")).click();
         await page.locator('input[name="phone"]').fill("09351234567");
         await page.getByRole("button", {name: A("invites.create.submit"), exact: true}).click();
         await expect(page.getByTestId("create-lost")).toContainText(A("invites.create.lost"));
@@ -626,6 +629,23 @@ for (const {lang, dir} of LANGS) {
         await expect(page.getByRole("dialog", {name: A("fresh.title")})).toBeVisible();
         await typeCode(page, "totp_code", CODE);
         await expect.poll(() => mock.calls.filter((c) => c.method === "DELETE").length).toBe(2);
+      });
+
+      test("revoke: Escape does not close the confirmation while the call is in flight, so its failure is seen (WF2-r1-2)", async ({page, context, baseURL, guard}) => {
+        // The browser logs the failed DELETE; that line is what this case causes on purpose.
+        guard.allowConsole(/status of 404/);
+        let release: () => void = () => undefined;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        await openAdmin(context, baseURL, {handlers: {"GET /invites": {body: {items: [pending]}}, "DELETE /invites/{id}": async () => (await gate, err(404, "not_found"))}});
+        await goto(page, "/invites", A("pages.invites.title"));
+        await page.getByRole("button", {name: A("invites.revoke.row", {phone: "+989350001001"})}).click();
+        const dialog = page.getByRole("alertdialog");
+        await dialog.getByRole("button", {name: A("invites.revoke.confirm")}).click();
+        await expect(dialog.getByRole("button", {name: C("cancel")})).toBeDisabled();
+        await page.keyboard.press("Escape");
+        await expect(dialog).toBeVisible();
+        release();
+        await expect(dialog.getByRole("alert")).toContainText(errText(lang, "not_found"));
       });
 
       test("revoke asks, then sends DELETE for that invite", async ({page, context, baseURL}) => {
@@ -1887,6 +1907,8 @@ for (const {lang, dir} of LANGS) {
         // The admin swaps the two gateways.
         await form.locator("button[aria-haspopup]").first().click();
         await page.getByRole("option", {name: "Melipayamak"}).click();
+        // The primary's list is still on its way out for a moment, and a name that both lists hold would be found twice.
+        await expect(page.getByRole("listbox")).toHaveCount(0);
         await form.locator("button[aria-haspopup]").nth(1).click();
         await page.getByRole("option", {name: "sms.ir"}).click();
         // Another admin drops the fallback.
@@ -1969,6 +1991,8 @@ for (const {lang, dir} of LANGS) {
         const form = page.getByTestId("sms-routing");
         await form.locator("button[aria-haspopup]").nth(0).click();
         await page.getByRole("option", {name: "Melipayamak"}).click();
+        // The primary's list is still on its way out for a moment, and a name that both lists hold would be found twice.
+        await expect(page.getByRole("listbox")).toHaveCount(0);
         await form.locator("button[aria-haspopup]").nth(1).click();
         await page.getByRole("option", {name: "sms.ir"}).click();
         await form.getByRole("button", {name: A("sms.routing.submit")}).click();
@@ -2770,6 +2794,8 @@ for (const {lang, dir} of LANGS) {
     // ---- Audit ----------------------------------------------------------------------------------------------------
 
     test.describe("audit", () => {
+      // A Select's button is named by its value and then its label ("All actions Action"), so the label is the end of the name and not its start.
+      const auditFilter = (page: Page) => page.getByRole("button", {name: new RegExp(` ${A("audit.filter.label")}$`)});
       test("a known action is shown in words with its name under it, its params as labelled values, and nothing as HTML", async ({page, context, baseURL}) => {
         await openAdmin(context, baseURL, {
           handlers: {"GET /audit": {body: {items: [auditFixture({id: 2, action: "node.approve", target: "node:1", params: {renamed: true, slot: 3, tag: "<b>bold</b>"}}), auditFixture({id: 1})]}}},
@@ -2805,13 +2831,14 @@ for (const {lang, dir} of LANGS) {
         await goto(page, "/audit", A("pages.audit.title"));
         const grid = page.getByRole("grid", {name: A("audit.gridLabel")});
         await expect(grid).toContainText(A("audit.actions.admin.login"));
-        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
-        await expect(page.getByRole("option")).toHaveCount(51);
+        await auditFilter(page).click();
+        // Every known action and the "all" choice: the count follows the list the page itself knows, which grows with the server's audit actions.
+        await expect(page.getByRole("option")).toHaveCount(AUDIT_ACTIONS.length + 1);
         await page.getByRole("option", {name: new RegExp(A("audit.actions.user.create"))}).click();
         await expect(grid.getByTestId("audit-action")).toContainText(A("audit.actions.user.create"));
         expect(mock.calls.some((c) => c.path === "/audit" && c.query.get("action") === "user.create")).toBe(true);
         // Back to all.
-        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await auditFilter(page).click();
         await page.getByRole("option", {name: A("audit.filter.all")}).click();
         await expect(grid.getByTestId("audit-action")).toContainText(A("audit.actions.admin.login"));
       });
@@ -2819,7 +2846,7 @@ for (const {lang, dir} of LANGS) {
       test("a filter with no entries says so and offers all actions", async ({page, context, baseURL}) => {
         await openAdmin(context, baseURL, {handlers: {"GET /audit": (c) => ({body: {items: c.query.get("action") ? [] : [auditFixture()]}})}});
         await goto(page, "/audit", A("pages.audit.title"));
-        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await auditFilter(page).click();
         await page.getByRole("option", {name: new RegExp(A("audit.actions.invite.revoke"))}).click();
         await expect(page.getByTestId("grid-empty")).toContainText(A("audit.empty.filterTitle"));
         // The empty state's own button is the way back to every action (AD-r1-3).
@@ -2860,7 +2887,7 @@ for (const {lang, dir} of LANGS) {
         // The first page is still there: a page appends, it does not replace.
         await expect(grid.getByTestId("audit-admin-id")).toHaveText(DELETED);
         // A filter starts again from the first page, with no cursor.
-        await page.getByRole("button", {name: new RegExp(`^${A("audit.filter.label")} `)}).click();
+        await auditFilter(page).click();
         await page.getByRole("option", {name: new RegExp(A("audit.actions.user.create"))}).click();
         await expect.poll(() => mock.calls.some((c) => c.path === "/audit" && c.query.get("action") === "user.create" && c.query.get("cursor") === null)).toBe(true);
       });

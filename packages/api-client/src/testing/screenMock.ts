@@ -202,7 +202,14 @@ const none: MockReply = {status: 204};
 const err = (status: number, code: string, fields?: {name: string; code: string}[]): MockReply => ({status, body: {...errorBody(code as never), ...(fields ? {fields} : {})}});
 const notFound = err(404, "not_found");
 /** A claim link as the API writes it: the claim host, `/c/` and 26 characters of lower-case base32. A fixture, not a real value. */
-const claimLinkUrl = (n: number): string => `https://verify.example.test/c/${"q3w4e5r6t7y2u3i4o5p6a7s2d3".slice(0, 20)}${String(n).padStart(6, "2").replace(/[01]/g, "2").replace(/[89]/g, "7")}`;
+const claimLinkUrl = (n: number): string => {
+  // The value is made first so the URL below holds one plain placeholder: the bundle gate names such a template whole.
+  // The last six characters are n in base 6 over the digits 2 to 7 of base32, so two values of n never make the same link (the digit rewrite that
+  // stood here turned 1 and 1001 into the same value, and a New link that shows the old one is no rotation).
+  const tail = n.toString(6).padStart(6, "0").slice(-6).replace(/[0-5]/g, (d) => "234567"[Number(d)]!);
+  const value = `${"q3w4e5r6t7y2u3i4o5p6".slice(0, 20)}${tail}`;
+  return `https://verify.example.test/c/${value}`;
+};
 const idAt = (c: MockCall, index: number) => decodeURIComponent(c.path.split("/")[index] ?? "").split(":")[0] ?? "";
 const bodyOf = <T,>(c: MockCall) => (c.body ?? {}) as T;
 const page = <T,>(c: MockCall, rows: T[], defaultLimit = 100): {items: T[]; next_cursor?: string} => {

@@ -24,7 +24,7 @@ import {actionOf, isTestableType} from "./logModel.ts";
 function Side({title, action, stage, configSeq, catalogVersion, testId}: {title: string; action: DomainTestResult["action"]; stage: string; configSeq: number; catalogVersion: number; testId: string}) {
   const t = useTranslations("analytics");
   return (
-    <section className="bg-surface-secondary flex min-w-0 flex-col gap-1.5 rounded-xl p-3" aria-label={title} data-testid={testId}>
+    <section className="bg-surface-secondary flex min-w-0 flex-col gap-1.5 rounded-(--radius-box) p-3" aria-label={title} data-testid={testId}>
       <h3 className="text-muted text-xs font-medium">{title}</h3>
       <p className="text-sm font-medium">
         {t(`log.action.${action}`)} <span className="text-muted font-normal">·</span> {t(`log.stage.${(stage || "none") as "rule"}`)}

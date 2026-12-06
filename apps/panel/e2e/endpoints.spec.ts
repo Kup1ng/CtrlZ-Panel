@@ -363,13 +363,13 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByRole("menuitem", {name: text("list.groups.delete")})).toBeVisible();
     });
 
-    test("the keyboard reaches a row in reading order: the name, the profile, Clients, IPs, then the buttons", async ({page, context, baseURL}) => {
+    test("the keyboard reaches a row in reading order: the name, the profile, Clients, IPs, then the buttons (Statistics, Edit, Resolvers)", async ({page, context, baseURL}) => {
       await openList(context, baseURL);
       await page.goto(endpointsPath(lang));
       const row = endpointRow(page, "Home router");
       await row.getByRole("link", {name: "Home router", exact: true}).focus();
       const seen: string[] = [];
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 7; i++) {
         seen.push(await page.evaluate(() => (document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "").trim()));
         await page.keyboard.press("Tab");
       }
@@ -377,8 +377,10 @@ for (const {lang, dir} of LANGS) {
       expect(seen[1]).toBe("Home");
       expect(seen[2]).toContain(text("list.row.clients"));
       expect(seen[3]).toContain(text("list.row.ips"));
-      expect(seen[4]).toBe(text("list.row.editAria", {name: "Home router"}));
-      expect(seen[5]).toBe(text("frame.resolversAria", {name: "Home router"}));
+      // The Statistics link joined the row when its page became real (analyticsPages.ts), and comes first of the three buttons.
+      expect(seen[4]).toBe(text("list.row.statistics", {name: "Home router"}));
+      expect(seen[5]).toBe(text("list.row.editAria", {name: "Home router"}));
+      expect(seen[6]).toBe(text("frame.resolversAria", {name: "Home router"}));
     });
   });
 }

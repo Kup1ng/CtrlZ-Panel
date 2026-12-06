@@ -7,6 +7,8 @@
 #   CTRLZ_WEB_GITHUB=1 scripts/ci-web.sh    the GitHub web job only: step 1 was done by the job's own steps (a frozen install
 #                                           with scripts off, then the HeroUI download alone, the one step with the token),
 #                                           so step 1 checks their marker instead of installing. Refused outside GitHub Actions.
+#                                           It also goes on after a failure: steps 3 to 6, 8 and 9 each run, the commands inside a step go on, steps 7 and 9
+#                                           are not run when the build failed, and the end names every failed step and exits 1.
 #
 # scripts/ci.sh does not call this yet: the orchestrator hooks it in when the frontend branch merges,
 # because that file and Docker belong to the Go side's CI until then.
@@ -42,7 +44,7 @@ export MSYS_NO_PATHCONV=1
 export NEXT_TELEMETRY_DISABLED=1
 
 skipped=""
-step() { printf '\n== ci-web: step %s: %s\n' "$1" "$2"; }
+step() { printf '\n== ci-web: step %s: %s\n' "$1" "$2"; last_label=$2; }
 skip() { printf 'ci-web: step %s SKIPPED: %s\n' "$1" "$2"; skipped="$skipped $1"; }
 fail() { printf 'ci-web: %s\n' "$*" >&2; exit 1; }
 
@@ -57,6 +59,46 @@ if [ "${CTRLZ_WEB_GITHUB:-0}" = 1 ]; then
   [ "${CTRLZ_WEB_STACK:-0}" != 1 ] || fail "the GitHub web job runs steps 1 to 9; step 10 needs Docker and a second use of the token"
   github=1
 fi
+
+# The GitHub web job shows every failure one run can (the next run costs a push and a wait): steps 3 to 6, 8 and 9 each run even
+# when an earlier one failed, the commands inside a step go on after one that failed, and the end names the steps that failed.
+# Steps 7 and 9 read what step 6 built, so they are not run when it failed, and the summary says so. Locally nothing changes:
+# run_step just calls the step, and set -e stops at the first failing command, as before.
+failed=""
+build_failed=0
+last_label=""
+nl='
+'
+# `cmd || soft_fail` stops the script at that command with its own status, except in the GitHub web job, where it only marks the step failed.
+soft_fail() { s=$?; [ "$github" = 1 ] || exit "$s"; rc=1; }
+run_step() {
+  n=$1
+  shift
+  if [ "$github" != 1 ]; then
+    "$@"
+    return 0
+  fi
+  case "$n" in
+    7|9)
+      if [ "$build_failed" = 1 ]; then
+        printf 'ci-web: step %s NOT RUN: step 6 (the build) failed and this step reads what it built\n' "$n"
+        failed="${failed}ci-web:   step $n: not run, the build failed${nl}"
+        return 0
+      fi
+      ;;
+  esac
+  # set -e is off around the call and on again inside a subshell: a failing command still ends the step, but not the script.
+  set +e
+  ( set -e; "$@" )
+  s=$?
+  set -e
+  if [ "$s" != 0 ]; then
+    printf 'ci-web: step %s FAILED (exit %s)\n' "$n" "$s" >&2
+    failed="${failed}ci-web:   step $n: $last_label${nl}"
+    [ "$n" != 6 ] || build_failed=1
+  fi
+  return 0
+}
 
 # --- 1 ---------------------------------------------------------------------
 step 1 "pnpm install --frozen-lockfile"
@@ -94,50 +136,87 @@ after=$(generated_hash)
 
 # --- 3 ---------------------------------------------------------------------
 step 3 "tsc --noEmit"
-pnpm -r exec tsc --noEmit
+step3_body() {
+  rc=0
+  if [ "$github" = 1 ]; then
+    # Every package is checked, and the output is read for TS errors as well as the status, so a pnpm that exits 0 after a
+    # failed package under --no-bail still fails the step.
+    tsclog="${RUNNER_TEMP:?}/ctrlz-web/tsc.log"
+    pnpm -r --no-bail exec tsc --noEmit > "$tsclog" 2>&1 || rc=1
+    cat "$tsclog"
+    if grep -q 'error TS' "$tsclog"; then rc=1; fi
+  else
+    pnpm -r exec tsc --noEmit
+  fi
+  [ "$rc" = 0 ]
+}
+run_step 3 step3_body
 
 # --- 4 ---------------------------------------------------------------------
 step 4 "eslint, check-css, check-rounded-field"
-pnpm eslint .
-node tools/web-lint/check-css.mjs
-node tools/web-lint/check-rounded-field.mjs
+step4_body() {
+  rc=0
+  pnpm eslint . || soft_fail
+  node tools/web-lint/check-css.mjs || soft_fail
+  node tools/web-lint/check-rounded-field.mjs || soft_fail
+  [ "$rc" = 0 ]
+}
+run_step 4 step4_body
 
 # --- 5 ---------------------------------------------------------------------
 step 5 "unit tests"
-pnpm -r test
+step5_body() {
+  if [ "$github" = 1 ]; then pnpm -r --no-bail test; else pnpm -r test; fi
+}
+run_step 5 step5_body
 
 # --- 6 ---------------------------------------------------------------------
 step 6 "next build, one app at a time"
-pnpm --filter "./apps/*" --workspace-concurrency=1 build
+step6_body() {
+  if [ "$github" = 1 ]; then
+    pnpm --no-bail --filter "./apps/*" --workspace-concurrency=1 build
+  else
+    pnpm --filter "./apps/*" --workspace-concurrency=1 build
+  fi
+}
+run_step 6 step6_body
 
 # --- 7 ---------------------------------------------------------------------
 step 7 "bundle check"
-# No existence test: a missing or renamed script must fail here (node: cannot find module, and set -e stops),
-# never skip the gate and still exit 0 (wp5-r20-1). Only a CTRLZ_WEB_SKIP_* variable may turn a step off.
-node scripts/check-web-bundle.mjs
-# The gate's own tests. `pnpm -r test` runs them too, but tools/web-lint's script passes with no test files
-# (--passWithNoTests), so a move of that folder would end them silently. Named here, vitest fails when none match.
-(cd tools/web-lint && pnpm exec vitest run test/check-web-bundle)
-# The CSP has no data: or blob: in img-src and font-src, and the guard of 17.2 sees a refusal only in a state that a test renders, so what shipped is
-# read for such a URI (gate-r13-2). Same rule as above: no condition, so a missing script fails the step.
-node tools/web-lint/check-built-uris.mjs
-(cd tools/web-lint && pnpm exec vitest run test/check-built-uris)
+step7_body() {
+  # No existence test: a missing or renamed script must fail here (node: cannot find module, and set -e stops),
+  # never skip the gate and still exit 0 (wp5-r20-1). Only a CTRLZ_WEB_SKIP_* variable may turn a step off.
+  # (The GitHub web job does not run this body when the build of step 6 failed, run_step says so: there is nothing built to read.)
+  rc=0
+  node scripts/check-web-bundle.mjs || soft_fail
+  # The gate's own tests. `pnpm -r test` runs them too, but tools/web-lint's script passes with no test files
+  # (--passWithNoTests), so a move of that folder would end them silently. Named here, vitest fails when none match.
+  (cd tools/web-lint && pnpm exec vitest run test/check-web-bundle) || soft_fail
+  # The CSP has no data: or blob: in img-src and font-src, and the guard of 17.2 sees a refusal only in a state that a test renders, so what shipped is
+  # read for such a URI (gate-r13-2). Same rule as above: no condition, so a missing script fails the step.
+  node tools/web-lint/check-built-uris.mjs || soft_fail
+  (cd tools/web-lint && pnpm exec vitest run test/check-built-uris) || soft_fail
+  [ "$rc" = 0 ]
+}
+run_step 7 step7_body
 
 # --- 8 ---------------------------------------------------------------------
 step 8 "licences"
-node tools/web-lint/check-licences.mjs
+step8_body() {
+  node tools/web-lint/check-licences.mjs
+}
+run_step 8 step8_body
 
 # --- 9 ---------------------------------------------------------------------
 step 9 "Playwright, mock mode"
-if [ "${CTRLZ_WEB_SKIP_E2E:-0}" = 1 ]; then
-  skip 9 "CTRLZ_WEB_SKIP_E2E=1"
-else
+step9_body() {
+  rc=0
   # Playwright starts `next start` itself (E2E_START_SERVER=1, packages/ui/src/testing/config.ts) on
   # 3410 and 3411 and stops it when the run ends, so no server is left behind. The browser is the
   # installed Chrome: `playwright install` is never run (it downloads from a CDN).
   for app in panel admin; do
     printf 'ci-web: %s\n' "playwright, apps/$app"
-    (cd "apps/$app" && E2E_START_SERVER=1 pnpm exec playwright test)
+    (cd "apps/$app" && E2E_START_SERVER=1 pnpm exec playwright test) || soft_fail
   done
   # Spec 15.3 and p4-nodes 10.3: with CTRLZ_VERIFY_ORIGIN set to one origin, and to two (the zone and the previous zone
   # of a transition, a comma list), the panel's connect-src has exactly those extra sources and the admin's has none. The server and the test process both read the variable (Playwright hands its
@@ -145,9 +224,15 @@ else
   for app in panel admin; do
     for origin in 'https://*.verify.dns.example.test' 'https://*.verify.dns.example.test,https://*.verify.dns.old.example.test'; do
       printf 'ci-web: %s\n' "playwright, apps/$app, headers with CTRLZ_VERIFY_ORIGIN"
-      (cd "apps/$app" && CTRLZ_VERIFY_ORIGIN="$origin" E2E_START_SERVER=1 pnpm exec playwright test headers.spec.ts --project=functional)
+      (cd "apps/$app" && CTRLZ_VERIFY_ORIGIN="$origin" E2E_START_SERVER=1 pnpm exec playwright test headers.spec.ts --project=functional) || soft_fail
     done
   done
+  [ "$rc" = 0 ]
+}
+if [ "${CTRLZ_WEB_SKIP_E2E:-0}" = 1 ]; then
+  skip 9 "CTRLZ_WEB_SKIP_E2E=1"
+else
+  run_step 9 step9_body
 fi
 
 # --- 10 --------------------------------------------------------------------
@@ -361,6 +446,11 @@ if [ "${CTRLZ_WEB_STACK:-0}" = 1 ]; then
 fi
 
 printf '\n'
+if [ -n "$failed" ]; then
+  printf 'ci-web: FAILED, the steps below (the run went on after a failure, so this is all one run can show):\n%s' "$failed" >&2
+  [ -z "$skipped" ] || printf 'ci-web: step(s)%s were SKIPPED as well\n' "$skipped" >&2
+  exit 1
+fi
 if [ -n "$skipped" ]; then
   printf 'ci-web: passed, but step(s)%s were SKIPPED: this is not a gate run\n' "$skipped"
 else

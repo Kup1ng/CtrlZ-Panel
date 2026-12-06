@@ -108,7 +108,7 @@ for (const {lang, dir} of LANGS) {
       const mock = await openProfiles(context, baseURL);
       await page.goto(apiDocsPath(lang));
       await expect(page.getByTestId("docs-count")).toBeVisible();
-      expect(mock.calls.filter((c) => !["/me", "/notifications", "/announcements", "/profiles", "/endpoints"].some((p) => c.path.startsWith(p))).map((c) => `${c.method} ${c.path}`)).toEqual([]);
+      expect(mock.calls.filter((c) => !["/me", "/notifications", "/announcements", "/profiles", "/endpoints", "/unblock-requests"].some((p) => c.path.startsWith(p))).map((c) => `${c.method} ${c.path}`)).toEqual([]);
       for (const href of await page.evaluate(() => [...document.querySelectorAll("[href]")].map((el) => el.getAttribute("href") ?? ""))) expect(href.startsWith("/") && !href.startsWith("//") || href.startsWith("#"), href).toBe(true);
     });
   });

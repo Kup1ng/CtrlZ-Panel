@@ -79,6 +79,8 @@ for (const {lang, dir} of LANGS) {
       const selects = dialog.locator("[data-slot=select-trigger]");
       await selects.nth(5).click();
       await page.getByRole("option", {name: "Gaming", exact: true}).click();
+      // The first list is still on its way out for a moment, and Gaming is in both.
+      await expect(page.getByRole("listbox")).toHaveCount(0);
       await selects.nth(4).click();
       await page.getByRole("option", {name: "Gaming", exact: true}).click();
       // Choosing the second one as the first drops the second: the two never name one profile.

@@ -37,6 +37,21 @@ function leavingDialogs(staying: Element | null | undefined): boolean {
   return [...document.querySelectorAll(DIALOG)].some((dialog) => !(staying && dialog.contains(staying)));
 }
 
+/** Counts the calls of supersedeRestores: a restore that started under an earlier count gives up. */
+let superseded = 0;
+
+/**
+ * A person has just answered with a control that removes itself (keepFocus, keepRetry), and the focus is theirs to be given back
+ * by that answer. A restore scheduled earlier, such as the one at the end of the guarded write that showed a conflict note, is
+ * still waiting its few frames. If the answer comes in that time, the older restore sees the focus lost to the answer's own
+ * removal and gives it to its older target (the Save button), and the answer's restore then finds the focus "somewhere
+ * meaningful" and leaves it there (the e2e case of the conflict note, wp10-r8-1, failed on a fast CI run). So an answer first
+ * cancels the restores that are still waiting: the newest intent is the only one that moves the focus.
+ */
+export function supersedeRestores(): void {
+  superseded += 1;
+}
+
 /**
  * Focus `target()` once no dialog is left in the page, unless the focus is somewhere meaningful already. A form that sits in a
  * dialog which stays open (a failed save in an edit dialog) names itself in `options.staying`, so the wait is for the dialogs
@@ -45,13 +60,16 @@ function leavingDialogs(staying: Element | null | undefined): boolean {
 export function restoreFocusLater(target: () => HTMLElement | null | undefined, options: {staying?: Element | null} = {}): void {
   if (typeof window === "undefined") return;
   const started = performance.now();
+  const generation = superseded;
   const settle = (frames: number) => {
+    if (generation !== superseded) return;
     if (frames > 0) return void requestAnimationFrame(() => settle(frames - 1));
     if (!focusIsLost(document)) return;
     const element = target();
     if (element?.isConnected) element.focus({preventScroll: false});
   };
   const waitForExit = () => {
+    if (generation !== superseded) return;
     if (leavingDialogs(options.staying) && performance.now() - started < GIVE_UP_MS) return void requestAnimationFrame(waitForExit);
     settle(SETTLE_FRAMES);
   };
@@ -225,12 +243,24 @@ export function fieldBefore(note: Element | null): HTMLElement | null {
  * action that returns a promise the focus is given back when it settles, after the form's own pending state is over.
  */
 export function keepFocus(action: () => unknown, near?: Element | null, prefer?: () => HTMLElement | null | undefined): void {
+  supersedeRestores();
   const origin = rememberFocus(focusedElement());
   const field = near ? fieldBefore(near) : null;
+  // The answer can re-render the field's form and give it a new element (a draft that moves its baseline), so the field is found again by its name
+  // when the one remembered has left the page; without it the focus went to the first field of the form, which is not the one the note was under.
+  const fieldName = field?.getAttribute("name") ?? null;
+  const fieldForm = field?.closest("form") ?? field?.closest("fieldset, [role=\"dialog\"]") ?? null;
+  const again = (): HTMLElement | null => {
+    if (usable(field)) return field;
+    const container = fieldForm?.isConnected ? fieldForm : null;
+    // The first match may be a hidden input of the same name (a form that carries a value along), which cannot take the focus: the first usable one is the field.
+    const matches = fieldName && container ? container.querySelectorAll<HTMLElement>(`[name="${CSS.escape(fieldName)}"]`) : [];
+    return [...matches].find(usable) ?? null;
+  };
   // `prefer` is asked first, once the action has settled, for a control whose container leaves with it (the last alert of a
   // section that then renders nothing): the remembered scopes are gone, and the first field of the page's wrapper is not where
   // a keyboard user was going.
-  const done = () => restoreFocusAfter(origin, () => prefer?.() || (usable(field) ? field : null));
+  const done = () => restoreFocusAfter(origin, () => prefer?.() || again());
   const result = action();
   if (result && typeof (result as Promise<unknown>).then === "function") void (result as Promise<unknown>).finally(done);
   else done();
@@ -274,6 +304,7 @@ export function keepBannerFocus(action: () => unknown): void {
  */
 export function keepRetry(retry: () => unknown): () => void {
   return () => {
+    supersedeRestores();
     const origin = rememberFocus(focusedElement());
     const done = () =>
       restoreFocusAfter(origin, () => focusTargetAfterWrite(origin) ?? document.querySelector<HTMLElement>(MAIN_REGION));

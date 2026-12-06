@@ -2,7 +2,7 @@
 
 import {Button, Calendar, Description, Label, TimeField} from "@heroui/react";
 import {TIME_ZONE} from "@ctrlz/i18n/locale.ts";
-import {getLocalTimeZone, Time, today, type CalendarDate} from "@internationalized/date";
+import {fromDate, Time, toCalendarDate, type CalendarDate} from "@internationalized/date";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
 
@@ -38,7 +38,9 @@ export function DateTimePicker({value, onApply, label, now = () => new Date(), o
   const [time, setTime] = useState<Time | null>(start?.time ?? new Time(12, 0));
   const current = now();
   const zone = TIME_ZONE;
-  const todayDate = today(zone ?? getLocalTimeZone());
+  // From the same clock as the expiry check, not the real one, so the grid and the check agree about what "today" is (and a test with
+  // a fixed `now` sees a stable month).
+  const todayDate = toCalendarDate(fromDate(current, zone));
   const picked = date && time ? joinDateTime(date, time, zone) : null;
   const problem = picked ? expiryProblem(picked, current) : null;
 

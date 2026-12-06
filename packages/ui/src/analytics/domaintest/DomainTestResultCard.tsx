@@ -146,7 +146,7 @@ export function DomainTestResultCard({domain, qtype, result, profileName, hasSec
         ) : (
           <ul className="flex flex-col gap-1.5" data-testid="domain-test-answers">
             {result.answers.map((a, i) => (
-              <li key={`${i}-${a.type}-${a.data}`} className="bg-surface-secondary flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-xl px-3 py-2 text-sm">
+              <li key={`${i}-${a.type}-${a.data}`} className="bg-surface-secondary flex flex-wrap items-baseline gap-x-3 gap-y-0.5 rounded-(--radius-box) px-3 py-2 text-sm">
                 <span className="text-muted text-xs">
                   <span className="sr-only">{t("domainTest.result.answerType")} </span>
                   <Tech>{a.type}</Tech>
@@ -180,7 +180,7 @@ export function DomainTestResultCard({domain, qtype, result, profileName, hasSec
                 key={`${i}-${step.level}-${step.stage}`}
                 data-hit={step.hit}
                 data-decided={decided || undefined}
-                className={["flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2 text-sm", decided ? "border-accent bg-accent/10" : "border-separator"].join(" ")}
+                className={["flex flex-wrap items-center gap-x-3 gap-y-1 rounded-(--radius-box) border px-3 py-2 text-sm", decided ? "border-accent bg-accent/10" : "border-separator"].join(" ")}
               >
                 <span className="flex min-w-0 items-center gap-1.5 font-medium">
                   {step.level === 0 ? t("domainTest.result.levelCname") : t("domainTest.result.level", {n: f.number(step.level)})}

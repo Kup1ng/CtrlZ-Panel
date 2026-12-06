@@ -1,4 +1,5 @@
 import type {Page} from "@playwright/test";
+import {expect} from "@ctrlz/ui/testing/guard.ts";
 
 import enApi from "../../../packages/i18n/messages/en/api.json";
 import faApi from "../../../packages/i18n/messages/fa/api.json";
@@ -40,7 +41,24 @@ export const logoButton = (page: Page, lang: Lang) => page.getByRole("button", {
 /** Opens the logo menu from a freshly loaded page, through the hamburger below 768 px. */
 export async function openLogoMenu(page: Page, lang: Lang) {
   const width = page.viewportSize()?.width ?? 1280;
-  if (width < 768) await page.getByRole("button", {name: shellText(lang, "sidebar.openMenu")}).click();
+  if (width < 768) {
+    // A press before the page is hydrated does nothing, and the server's sidebar is then replaced by the client's: the press and its effect are tried
+    // together until the panel is on screen (the logo button is in it, outside the viewport while the panel is shut), as configure.spec does.
+    await expect(async () => {
+      const shown = await logoButton(page, lang)
+        .evaluate((el) => {
+          const box = el.getBoundingClientRect();
+          return box.right > 0 && box.left < window.innerWidth && box.bottom > 0 && box.top < window.innerHeight;
+        }, undefined, {timeout: 500})
+        .catch(() => false);
+      if (!shown) await page.getByRole("button", {name: shellText(lang, "sidebar.openMenu")}).click({timeout: 1_000});
+      await expect(logoButton(page, lang)).toBeInViewport({timeout: 2_000});
+      // The press is inside the loop: the client's sidebar replaces the server's after hydration, and a button that was found in the panel can be gone
+      // when the press comes (a click that waited for it for the whole test timeout, 2026-12-05). The press that fails is tried again from the top.
+      await logoButton(page, lang).click({timeout: 2_000});
+    }).toPass();
+    return;
+  }
   await logoButton(page, lang).click();
 }
 

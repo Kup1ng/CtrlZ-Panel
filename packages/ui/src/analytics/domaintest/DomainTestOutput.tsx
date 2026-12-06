@@ -1,6 +1,6 @@
 "use client";
 
-import {useDomainTest, domainTestEnded, type DomainTest} from "@ctrlz/api-client/hooks/domainTests.ts";
+import {domainTestEnded, type DomainTest, type useDomainTest} from "@ctrlz/api-client/hooks/domainTests.ts";
 import {useProfile} from "@ctrlz/api-client/hooks/profiles.ts";
 import {useFolders} from "@ctrlz/api-client/hooks/rules.ts";
 import {Alert, Skeleton} from "@heroui/react";

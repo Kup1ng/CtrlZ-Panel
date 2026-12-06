@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
-import {createButton, focusIsLost, modalityAfter, pickBannerTarget, focusTargetAfterWrite, rememberFocus, restoreFocusLater, whenGone, type FocusOrigin} from "./restoreFocus.ts";
+import {createButton, focusIsLost, keepFocus, keepRetry, modalityAfter, pickBannerTarget, focusTargetAfterWrite, rememberFocus, restoreFocusLater, supersedeRestores, whenGone, type FocusOrigin} from "./restoreFocus.ts";
 
 // wp10-r7-1. The focus counts as lost on <body>, on nothing, and on a node that left the document; anywhere else it is
 // somebody's choice (React Aria's own restore, or the person) and is left alone.
@@ -33,6 +33,7 @@ type Node = {
   querySelector: (selector: string) => Node | null;
   querySelectorAll: (selector: string) => Node[];
   getClientRects: () => unknown[];
+  previousElementSibling?: Node | null;
 };
 
 function node(init: Partial<Node> = {}): Node {
@@ -164,6 +165,88 @@ describe("restoreFocusLater", () => {
     page.dialogs = [mine];
     paint(4);
     expect(field.focus).toHaveBeenCalledTimes(1);
+  });
+
+  // A write ends and schedules its restore (target: the Save button); before it settles the admin answers a conflict note, the
+  // answer's own control leaves, and the focus is lost. The older restore must not take the focus: the answer's one moves it to the field.
+  it("an answer that supersedes an older restore is the only one that moves the focus", () => {
+    const save = node();
+    const field = node();
+    restoreFocusLater(() => save as unknown as HTMLElement);
+    paint(1);
+    supersedeRestores();
+    restoreFocusLater(() => field as unknown as HTMLElement);
+    paint(5);
+    expect(save.focus).not.toHaveBeenCalled();
+    expect(field.focus).toHaveBeenCalledTimes(1);
+    expect(page.activeElement).toBe(field);
+  });
+
+  it("a restore started after the answer is not cancelled by it", () => {
+    const later = node();
+    supersedeRestores();
+    restoreFocusLater(() => later as unknown as HTMLElement);
+    paint(5);
+    expect(later.focus).toHaveBeenCalledTimes(1);
+  });
+});
+
+// WF2-r1-3. keepFocus and keepRetry are what the specs reach: each must cancel the restores that are still waiting, and keepFocus finds the
+// note's field again by its name when an answer gave the form a new element.
+describe("keepFocus and keepRetry", () => {
+  const asHTMLElement = {[Symbol.hasInstance]: () => true};
+  beforeEach(() => vi.stubGlobal("HTMLElement", asHTMLElement));
+
+  it("keepFocus cancels a restore scheduled earlier, so that its older target is not focused", () => {
+    const save = node();
+    restoreFocusLater(() => save as unknown as HTMLElement);
+    paint(1);
+    keepFocus(() => undefined);
+    paint(6);
+    expect(save.focus).not.toHaveBeenCalled();
+  });
+
+  it("keepRetry cancels a restore scheduled earlier", () => {
+    const save = node();
+    restoreFocusLater(() => save as unknown as HTMLElement);
+    paint(1);
+    keepRetry(() => undefined)();
+    paint(6);
+    expect(save.focus).not.toHaveBeenCalled();
+  });
+
+  // The answer is a button that leaves with the note; the form re-renders the field as a new element of the same name.
+  function answeredNote(form: Node, field: Node) {
+    const note = node({previousElementSibling: field});
+    field.matches = (selector) => selector.startsWith("input");
+    const answer = node();
+    page.activeElement = answer;
+    keepFocus(() => {
+      answer.isConnected = false;
+      field.isConnected = false;
+      page.activeElement = page.body;
+    }, note as unknown as Element);
+    return form;
+  }
+
+  it("gives the focus to the field that replaced the remembered one, found again by its name", () => {
+    const replaced = node();
+    const form = node({isConnected: true, querySelectorAll: () => [replaced]});
+    const old = node({attributes: {name: "email"}, closest: (selector) => (selector === "form" ? form : null)});
+    answeredNote(form, old);
+    paint(6);
+    expect(replaced.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes over a hidden input of the same name for the field that can take the focus", () => {
+    const hidden = node({getClientRects: () => []});
+    const replaced = node();
+    const form = node({isConnected: true, querySelectorAll: () => [hidden, replaced]});
+    const old = node({attributes: {name: "email"}, closest: (selector) => (selector === "form" ? form : null)});
+    answeredNote(form, old);
+    paint(6);
+    expect(hidden.focus).not.toHaveBeenCalled();
+    expect(replaced.focus).toHaveBeenCalledTimes(1);
   });
 });
 

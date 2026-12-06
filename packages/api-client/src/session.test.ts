@@ -14,6 +14,7 @@ import {
   handleSessionEnded,
   isOnLoginPath,
   isSessionEnding,
+  leaveDeletedAccount,
   loginUrl,
   logoutAndLeave,
   logoutLocal,
@@ -144,6 +145,15 @@ describe("logoutLocal (spec 14.4)", () => {
     expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
     expect(store.has("ctrlz.localeSynced")).toBe(false);
     expect(assign).toHaveBeenCalledExactlyOnceWith("/fa/login");
+    expect(await heard).toBe("logout");
+  });
+
+  it("leaveDeletedAccount tells the other tabs and loads the login page: the server answered the deletion", async () => {
+    const {assign, queryClient} = setup();
+    const heard = listen();
+    leaveDeletedAccount({queryClient, locale: "en"});
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+    expect(assign).toHaveBeenCalledExactlyOnceWith("/en/login");
     expect(await heard).toBe("logout");
   });
 

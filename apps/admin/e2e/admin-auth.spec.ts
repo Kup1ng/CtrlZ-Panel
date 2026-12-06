@@ -689,6 +689,8 @@ for (const {lang, dir} of LANGS) {
       await typeCode(page, "totp_code", CODE);
       await expect(dialog).toHaveCount(0);
       expect(bodies(mock, "POST", "/auth/totp/fresh")).toEqual([{code: CODE}]);
+      // The dialog answers and closes in one step and the repeat leaves the page after it, so the second write is waited for, as a person waits for the page to save.
+      await expect.poll(() => bodies(mock, "PUT", "/settings/registration").length).toBe(2);
       expect(bodies(mock, "PUT", "/settings/registration")).toEqual([{mode: "closed"}, {mode: "closed"}]);
       // The window is open: the indicator of the user menu says until when.
       await expect(page.getByText(A("userMenu.freshUntil", {time: ""}).trim(), {exact: false})).toBeVisible();

@@ -364,7 +364,7 @@ for (const {lang, dir} of LANGS) {
       await field(page, "totp_code").focus();
       await page.keyboard.type("654321");
       await page.waitForURL(`**/${lang}/profiles`);
-      expect(lastBody(mock, "POST", "/auth/reauth")).toEqual({password: ONE_TIME, totp_code: "654321"});
+      expect(lastBody(mock, "POST", "/auth/reauth")).toEqual({password: ONE_TIME, totp_code: "654321", for: FOR});
     });
 
     test("Log out ends the session and goes to the login page", async ({page, context, baseURL}) => {
