@@ -260,14 +260,31 @@ func TestLoadHarnessSendsAGeneratedStreamThroughTheHubAndEveryRowIsInClickHouseO
 	storedIn := time.Since(started)
 	drained := time.Since(drainFrom)
 
-	if sum := lab.count(conn, "SELECT sum(queries) FROM ctrlz.agg_reason"); sum != uint64(rows) {
-		t.Errorf("agg_reason counts %d of %d rows", sum, rows)
+	// A rollup is fed by the view of the INSERT that wrote the raw block, and ClickHouse makes the raw part visible before the views of
+	// the same INSERT have written theirs (the first CI run counted 110,000 of 200,000 rows in the rollups at the moment dns_raw held all
+	// of them, and the optimized parts then held the rest). So the rollups are waited for like dns_raw, up to the rows and no further: a
+	// view that never delivers a block ends in the failure below with the sums it reached, and a view that delivers one twice is caught by
+	// the exact comparison that follows.
+	rollups := []struct{ name, query string }{
+		{"agg_reason", "SELECT sum(queries) FROM ctrlz.agg_reason"},
+		{"agg_domain", "SELECT sum(queries) FROM ctrlz.agg_domain"},
+		{"agg_geo (src)", "SELECT sumIf(queries, dir = 'src') FROM ctrlz.agg_geo"},
 	}
-	if sum := lab.count(conn, "SELECT sum(queries) FROM ctrlz.agg_domain"); sum != uint64(rows) {
-		t.Errorf("agg_domain counts %d of %d rows", sum, rows)
+	sums := make([]uint64, len(rollups))
+	if !testwait.Holds(10*time.Minute, time.Second, func() bool {
+		done := true
+		for i, r := range rollups {
+			sums[i] = lab.count(conn, r.query)
+			done = done && sums[i] >= uint64(rows)
+		}
+		return done
+	}) {
+		t.Logf("the rollups did not reach the %d rows of dns_raw in 10 minutes", rows)
 	}
-	if sum := lab.count(conn, "SELECT sumIf(queries, dir = 'src') FROM ctrlz.agg_geo"); sum != uint64(rows) {
-		t.Errorf("agg_geo (src) counts %d of %d rows", sum, rows)
+	for i, r := range rollups {
+		if sums[i] != uint64(rows) {
+			t.Errorf("%s counts %d of %d rows", r.name, sums[i], rows)
+		}
 	}
 	blockedRows := lab.count(conn, "SELECT count() FROM ctrlz.dns_raw WHERE action = 'block'")
 	if share := blockedRows * 100 / uint64(rows); share < 28 || share > 32 {
