@@ -47,6 +47,8 @@ type kit struct {
 	// that does not verify.
 	tag     string
 	garbage []int
+	// lastPut is the modification time of the file put last.
+	lastPut time.Time
 }
 
 type testClock struct {
@@ -191,7 +193,19 @@ func (k *kit) put(archive []byte) string {
 	k.t.Helper()
 	h := sha256.Sum256(archive)
 	name := hex.EncodeToString(h[:]) + ".ctrlz"
-	k.write(filepath.Join(k.inbox, name), archive)
+	path := filepath.Join(k.inbox, name)
+	k.write(path, archive)
+	// The inbox reads the oldest file first, and two files written within one filesystem tick (a few milliseconds on Linux) have the same
+	// mtime, which would leave the order to the hash in their names: a test that puts an old version and then a new one would see the new
+	// one first and the old one rejected, one run in two. Each put gets a modification time later than the one before.
+	mod := time.Now()
+	if !mod.After(k.lastPut) {
+		mod = k.lastPut.Add(10 * time.Millisecond)
+	}
+	k.lastPut = mod
+	if err := os.Chtimes(path, mod, mod); err != nil {
+		k.t.Fatal(err)
+	}
 	return name
 }
 

@@ -390,11 +390,19 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 				// Only the newest row of a data kind is ever sent to its importer: for geoip and dnsroot the panel's own Publish makes the
 				// row that is active and the file's row stays staged under it, so an older file that comes again must not reach Publish,
 				// which would re-sign its content as the newest version (O3b-r2-4).
-				top, err := tx.BundlesOfKind(kn, 1)
+				// A failed row does not count: it is no version in use. Item 4 and item 7 make such a row (a lost directory) and the file is
+				// the only way back, and a data row staged and never imported must not give way to a newer row that failed (O3b-r3-5).
+				rows, err := tx.BundlesOfKind(kn, listLimit)
 				if err != nil {
 					return err
 				}
-				newer = len(top) > 0 && top[0].Version > version
+				for _, b := range rows { // newest first
+					if b.State == "failed" {
+						continue
+					}
+					newer = b.Version > version
+					break
+				}
 			}
 			if existing.State == "staged" && isDataKind(in.m.Kind) && !newer {
 				// A data kind is staged for the length of the importer's run: a row still staged is one whose importer never answered (the

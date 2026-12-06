@@ -62,7 +62,9 @@ type Engine struct {
 	now    appclock.Func
 	holder string
 	// beat is leaseBeat unless a test says otherwise.
-	beat     time.Duration
+	beat time.Duration
+	// leaseLen is the length of the lease (leaseSecs) unless a test says otherwise.
+	leaseLen time.Duration
 	cfg      Config
 	importer map[Kind]Importer
 	fetchers map[Class]FetchFunc
@@ -214,18 +216,28 @@ func (e *Engine) Tick(ctx context.Context) error {
 		return nil
 	}
 	var errs []error
+	lost := false
 	step := func(s stage, fn func(context.Context) error) {
-		if ctx.Err() != nil {
+		// A step that lost the lease ends the pass: a second worker may hold it now, and housekeeping and the alerts (which can publish
+		// and sign) must not run beside it (O3b-r3-1).
+		if lost || ctx.Err() != nil {
 			return
 		}
 		if err := fn(ctx); err != nil && ctx.Err() == nil {
 			e.logErr(s, err)
 			errs = append(errs, err)
+			lost = errors.Is(err, errLeaseLost)
 		}
 	}
 	if !e.started {
 		step(stageStart, e.start)
 		if len(errs) > 0 {
+			if errors.Is(errs[0], errTreeMissing) {
+				// The tree is not there, so nothing is imported, fetched or deleted. The alerts step reads only the class rows and touches no
+				// file: it keeps the state of each class and update_stale and update_failed true while the engine waits, so the operator
+				// sees the stuck engine on the status page and not only in the log (O3b-r3-3, r3-6).
+				step(stageAlerts, e.alerts)
+			}
 			return errors.Join(errs...)
 		}
 		e.started = true
@@ -277,6 +289,10 @@ func (e *Engine) holdLease(ctx context.Context) (context.Context, func()) {
 	if e.beat > 0 {
 		beat = e.beat // a test runs the loop in milliseconds
 	}
+	leaseLen := time.Duration(leaseSecs) * time.Second
+	if e.leaseLen > 0 {
+		leaseLen = e.leaseLen
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	safego.Go(e.log, unitLease, func() {
@@ -284,15 +300,21 @@ func (e *Engine) holdLease(ctx context.Context) (context.Context, func()) {
 		t := time.NewTicker(beat)
 		defer t.Stop()
 		failed := 0
+		lastOK := time.Now() // the lease was held when the step began
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				err := e.renew(ctx)
+				// A renewal gets one beat and no more: a store that stalls (a pool with no free connection, a statement that hangs) would
+				// otherwise hold the beat for the transaction timeout and the lease would lapse unseen (O3b-r3-2).
+				rctx, rcancel := context.WithTimeout(ctx, beat)
+				err := e.renew(rctx)
+				rcancel()
 				switch {
 				case err == nil:
 					failed = 0
+					lastOK = time.Now()
 				case ctx.Err() != nil:
 					return
 				case errors.Is(err, errLeaseLost):
@@ -300,9 +322,10 @@ func (e *Engine) holdLease(ctx context.Context) (context.Context, func()) {
 					return
 				default:
 					// A store that blinks (a failover, a timeout) is not a lost lease: the next beat tries again, and the step ends only when
-					// the lease could have lapsed (leaseBeatFails beats without one renewal), so a ten-minute fetch survives a short outage.
+					// the lease could have lapsed, so a ten-minute fetch survives a short outage. That is leaseBeatFails failed beats, or the
+					// time since the last renewal reaching the lease length less one beat, whichever comes first.
 					failed++
-					if failed >= leaseBeatFails {
+					if failed >= leaseBeatFails || time.Since(lastOK) >= leaseLen-beat {
 						cancel()
 						return
 					}
