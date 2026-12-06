@@ -61,12 +61,18 @@ func (e *Engine) runClass(ctx context.Context, spec Spec) (Code, error) {
 		return "", errOffline
 	}
 	// The lease is kept for the length of the try: a fetch may take ten minutes (6.5), twice the lease.
-	ctx, stop := e.holdLease(ctx)
+	outer := ctx
+	ctx, stop := e.holdLease(outer)
 	defer stop()
 	if f, has := e.fetchers[spec.Class]; has {
 		o, err = e.runFetch(ctx, spec, f)
 	} else {
 		o, err = e.runRelease(ctx, spec)
+	}
+	if ctx.Err() != nil && outer.Err() == nil {
+		// The beat ended the step because the lease was lost. What the step answered (a cancelled fetch is an import_failed here) is not the
+		// source's word, so nothing is recorded and an operator's request stays open for the next holder of the lease (O3b-r2-1).
+		return "", errLeaseLost
 	}
 	if err != nil {
 		return "", err

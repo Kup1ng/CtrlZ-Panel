@@ -324,9 +324,14 @@ func TestAnEmptyTreeThatWasNeverTheTreeFailsNoRow(t *testing.T) {
 		{ID: uuid.New(), Kind: "geoip", Version: 5, State: "active"},
 		{ID: uuid.New(), Kind: "filters", Version: 9, State: "active"},
 	}
-	k.tick()
+	// The start fails on this tree, every pass, and does no work (O3b-r2-5; the retention never runs).
+	if err := k.eng.Tick(t.Context()); err == nil {
+		t.Fatal("the pass over a tree that is not the tree reports nothing")
+	}
 	k.clock.Add(2 * time.Hour)
-	k.tick() // the hourly retention runs
+	if err := k.eng.Tick(t.Context()); err == nil {
+		t.Fatal("the second pass went on")
+	}
 	for _, b := range k.db.bundles {
 		if b.State == "failed" {
 			t.Fatalf("row %+v was failed because its directory was not there", b)

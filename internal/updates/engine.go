@@ -57,10 +57,12 @@ type ResignCheck func(ctx context.Context, kind Kind, dir string) error
 // Engine is the worker's update loop. One Engine runs at a time (lease `updates`); its fields are touched by the one goroutine of Run and
 // by the importers that goroutine calls.
 type Engine struct {
-	db       DB
-	log      *slog.Logger
-	now      appclock.Func
-	holder   string
+	db     DB
+	log    *slog.Logger
+	now    appclock.Func
+	holder string
+	// beat is leaseBeat unless a test says otherwise.
+	beat     time.Duration
 	cfg      Config
 	importer map[Kind]Importer
 	fetchers map[Class]FetchFunc
@@ -264,24 +266,46 @@ var errLeaseLost = errors.New("updates: the lease was lost")
 // leaseBeat is how often holdLease renews: a fifth of the lease, so four beats can fail before it lapses.
 const leaseBeat = time.Duration(leaseSecs) * time.Second / 5
 
+// leaseBeatFails is how many beats in a row may fail to renew before the step is ended: the fifth would be at the lease's end.
+const leaseBeatFails = 4
+
 // holdLease keeps the lease while one long step runs (a fetch of ten minutes, an importer that reads a large directory), and ends the
 // context it returns when the lease is lost, so the step stops before a second worker starts the same work. The returned function ends
 // the beat and waits for it; the step calls it when it is done.
 func (e *Engine) holdLease(ctx context.Context) (context.Context, func()) {
+	beat := leaseBeat
+	if e.beat > 0 {
+		beat = e.beat // a test runs the loop in milliseconds
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	safego.Go(e.log, unitLease, func() {
 		defer close(done)
-		t := time.NewTicker(leaseBeat)
+		t := time.NewTicker(beat)
 		defer t.Stop()
+		failed := 0
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-t.C:
-				if err := e.renew(ctx); err != nil && ctx.Err() == nil {
+				err := e.renew(ctx)
+				switch {
+				case err == nil:
+					failed = 0
+				case ctx.Err() != nil:
+					return
+				case errors.Is(err, errLeaseLost):
 					cancel()
 					return
+				default:
+					// A store that blinks (a failover, a timeout) is not a lost lease: the next beat tries again, and the step ends only when
+					// the lease could have lapsed (leaseBeatFails beats without one renewal), so a ten-minute fetch survives a short outage.
+					failed++
+					if failed >= leaseBeatFails {
+						cancel()
+						return
+					}
 				}
 			}
 		}

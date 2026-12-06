@@ -24,6 +24,8 @@ type fakeDB struct {
 	failStage error
 	// failSettle and failAlert make the settling of a request and the raising of an alert fail.
 	failSettle, failAlert error
+	// stealLease makes LeaseTake answer that another holder has the lease.
+	stealLease bool
 	fakeState
 }
 
@@ -305,6 +307,9 @@ func (t *fakeTx) WorkerAlertClose(kind string, key closed.Key) (int, error) {
 }
 
 func (t *fakeTx) LeaseTake(name, holder string, secs int) (bool, error) {
+	if t.stealLease {
+		return false, nil
+	}
 	if t.lease.holder != "" && t.lease.holder != holder && t.lease.expires.After(t.now()) {
 		return false, nil
 	}

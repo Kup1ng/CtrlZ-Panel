@@ -177,12 +177,14 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 	var dbErr error
 	highest := func(k Kind) uint64 {
 		res.kind = k
-		v, seen, err := e.highestSeen(ctx, k, want)
+		v, own, seen, err := e.highestSeen(ctx, k, want)
 		if seen {
 			// The very bytes of this file are already a row of the kind: it is the same file again (6.2 item 4: nothing changes), and not a
 			// replay. A kind that the panel publishes has moved on to a higher version since this file was imported, so the check below
-			// would call it a rollback and count a failure for a file that is in use.
-			return 0
+			// would call it a rollback and count a failure for a file that is in use. The check is held to the file's own version, not
+			// switched off: commit answers unchanged for such a file, so an old file whose row retention has not yet dropped cannot be
+			// sent to an importer again and published as the newest version (O3b-r2-4).
+			return own
 		}
 		if err != nil {
 			// A store that cannot say what it holds must not switch the rollback check off: a value no manifest reaches refuses the file,
@@ -383,7 +385,18 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 				out.code = CodeVersionClash
 				return nil
 			}
-			if existing.State == "staged" && isDataKind(in.m.Kind) {
+			newer := false
+			if isDataKind(in.m.Kind) {
+				// Only the newest row of a data kind is ever sent to its importer: for geoip and dnsroot the panel's own Publish makes the
+				// row that is active and the file's row stays staged under it, so an older file that comes again must not reach Publish,
+				// which would re-sign its content as the newest version (O3b-r2-4).
+				top, err := tx.BundlesOfKind(kn, 1)
+				if err != nil {
+					return err
+				}
+				newer = len(top) > 0 && top[0].Version > version
+			}
+			if existing.State == "staged" && isDataKind(in.m.Kind) && !newer {
 				// A data kind is staged for the length of the importer's run: a row still staged is one whose importer never answered (the
 				// worker stopped between the commit and the import). The file goes to the importer again, which answers Unchanged for
 				// what it already holds, and not out of the inbox as "unchanged" with its content applied nowhere (6.2 item 5).
@@ -396,7 +409,8 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 			if err := place(); err != nil {
 				return err
 			}
-			out.moved, out.staged = true, true
+			// The directory is put back either way; an older data file is not sent to the importer (see above).
+			out.moved, out.staged = true, !newer
 			_, err := tx.BundleSetState(existing.ID, "staged", nil, "")
 			return err
 		case errors.Is(err, store.ErrNotFound):
@@ -439,30 +453,26 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 // seenLimit is how many of the newest rows of a kind highestSeen reads to find a file's own hash.
 const seenLimit = 64
 
-// highestSeen is highestOf, and says too whether one of the newest rows of the kind has this archive hash: the same bytes were imported
-// before.
-func (e *Engine) highestSeen(ctx context.Context, k Kind, archive []byte) (uint64, bool, error) {
-	var (
-		v    uint64
-		seen bool
-	)
-	err := e.db.Do(ctx, func(tx Tx) error {
+// highestSeen is highestOf, and says too whether one of the newest rows of the kind has this archive hash (the same bytes were imported
+// before) and which version that row has.
+func (e *Engine) highestSeen(ctx context.Context, k Kind, archive []byte) (highest, own uint64, seen bool, err error) {
+	err = e.db.Do(ctx, func(tx Tx) error {
 		rows, err := tx.BundlesOfKind(KindName(k), seenLimit)
 		if err != nil {
 			return err
 		}
-		v, seen = 0, false
+		highest, own, seen = 0, 0, false
 		for i, b := range rows {
 			if i == 0 && b.Version > 0 {
-				v = uint64(b.Version)
+				highest = uint64(b.Version)
 			}
 			if bytes.Equal(b.SHA256, archive) {
-				seen = true
+				seen, own = true, uint64(b.Version)
 			}
 		}
 		return nil
 	})
-	return v, seen, err
+	return highest, own, seen, err
 }
 
 // isDataKind says the kind goes to its importer at once (the filters, services, geoip and dnsroot rows of 6.1).

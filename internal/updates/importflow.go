@@ -67,7 +67,13 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 func (e *Engine) importHoldingLease(ctx context.Context, imp Importer, files fs.FS, m *Manifest, origin Origin) (Result, error) {
 	hctx, stop := e.holdLease(ctx)
 	defer stop()
-	return imp.Import(hctx, files, m, origin)
+	r, err := imp.Import(hctx, files, m, origin)
+	if hctx.Err() != nil && ctx.Err() == nil && (err != nil || !r.Valid() || r.Outcome() == OutcomeFailed) {
+		// The lease was lost under the importer and what it answered is what the cancel did to it, not a verdict on the file: the staged
+		// row is taken back by the caller and the file is read again.
+		return Result{}, errLeaseLost
+	}
+	return r, err
 }
 
 // resultOutcome carries out what an importer answered and says what the class row should record. A failed import marks the bundle row

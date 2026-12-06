@@ -92,15 +92,18 @@ func (e *Engine) reconcileTree(ctx context.Context) error {
 	defer br.Close()
 	// Fail closed: a tree that holds none of the versions the store names is a mount that is late or a host restored before its data, not a
 	// tree that lost every file. Marking every row failed there would take the active and the previous version of every kind out of use,
-	// and the retention after it would delete the rows (6.1: the active version is never deleted). Nothing is changed; the worker goes on
-	// (the inbox is how the files come back) and the next start looks again.
+	// and the retention after it would delete the rows (6.1: the active version is never deleted). Nothing is changed and nothing
+	// else runs until the mount is there: the start fails and the next pass looks again.
 	lost, err := e.treeIsMissing(ctx, br)
 	if err != nil {
 		return err
 	}
 	if lost {
-		e.log.Error("the bundles directory holds none of the versions the store names; no row is marked failed")
-		return nil
+		// The start fails, so the worker does no work this pass and looks again on the next: nothing may write into a directory that is
+		// not the tree (an import there would make the next start read it as sound and fail every older row, O3b-r2-5). A tree that was
+		// truly lost is accepted by creating the marker file by hand.
+		e.log.Error("the bundles directory holds none of the versions the store names; no row is marked failed and the worker waits")
+		return errTreeMissing
 	}
 	if f, err := br.OpenFile(treeMarker, os.O_WRONLY|os.O_CREATE|openExtra, 0o644); err == nil {
 		_ = f.Close()
@@ -152,6 +155,8 @@ func (e *Engine) reconcileTree(ctx context.Context) error {
 	}
 	return nil
 }
+
+var errTreeMissing = errors.New("updates: the bundles directory is not the tree the store names")
 
 // treeMarker is a file the worker leaves in the root of the tree after a start that found it sound. A directory that is not the tree (a
 // mount that is late, a host restored before its data) does not have it, which is what tells the two apart when a single version is
