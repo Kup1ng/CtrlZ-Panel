@@ -749,7 +749,7 @@ func (a *API) serveResolved(w http.ResponseWriter, r *http.Request, next http.Ha
 		}
 	}
 	if isRawBody(op) {
-		limitRawBody(w, r, rawBodyPace)
+		limitRawBody(w, r, rawBodyPace())
 	}
 	if isHeavy {
 		a.serveHeavy(w, r, next, op, res, in)

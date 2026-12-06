@@ -130,7 +130,7 @@ func TestRawBodyGetsTheEarnedReadDeadlineAndALongWriteDeadline(t *testing.T) {
 	d := &deadlineRecorder{ResponseWriter: httptest.NewRecorder()}
 	r := httptest.NewRequest(http.MethodPut, "/x", strings.NewReader(strings.Repeat("a", 100<<10)))
 	before := time.Now()
-	limitRawBody(d, r, rawBodyPace)
+	limitRawBody(d, r, rawBodyPace())
 	if _, err := io.ReadAll(r.Body); err != nil {
 		t.Fatal(err)
 	}
@@ -144,12 +144,12 @@ func TestRawBodyGetsTheEarnedReadDeadlineAndALongWriteDeadline(t *testing.T) {
 	}
 	// A writer that cannot move a deadline is left alone, and a request without a body is not wrapped.
 	rec := httptest.NewRequest(http.MethodPut, "/x", strings.NewReader("abc"))
-	limitRawBody(httptest.NewRecorder(), rec, rawBodyPace)
+	limitRawBody(httptest.NewRecorder(), rec, rawBodyPace())
 	if b, err := io.ReadAll(rec.Body); err != nil || string(b) != "abc" {
 		t.Fatalf("a body read through a writer that cannot move a deadline: %q, %v", b, err)
 	}
 	empty, _ := http.NewRequest(http.MethodPut, "/x", http.NoBody)
-	limitRawBody(d, empty, rawBodyPace)
+	limitRawBody(d, empty, rawBodyPace())
 	if empty.Body != http.NoBody {
 		t.Fatal("a request without a body was wrapped")
 	}
@@ -229,5 +229,48 @@ func TestStalledChunkEndsAtTheIdleBoundNotTheEarnedTotal(t *testing.T) {
 	err := testwait.Receive(t, ended, 4*time.Second, "the handler to give up a stalled body")
 	if !errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("the stalled body ended with %v, not a read timeout", err)
+	}
+}
+
+// O13-r4-1: the chunk handler makes one more read after the bytes it wants (it looks for a body longer than the chunk). Go's server starts a
+// background read of the connection when the body hits EOF, with the read deadline cleared; a deadline set on the connection after that point times
+// the background read out, and the server cancels the request context before the chunk is counted. The pace is scaled to 200 ms, the handler reads
+// to EOF, reads once more, waits three times the idle bound and then looks at the context.
+//
+// Fails if: a read after EOF moves the read deadline, which cancels the request context once the idle bound has passed.
+func TestReadAfterEOFDoesNotCancelTheRequestContext(t *testing.T) {
+	ctxErr := make(chan error, 1)
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limitRawBody(w, r, rawPace{base: 200 * time.Millisecond, writeMargin: time.Second})
+		if _, err := io.ReadAll(r.Body); err != nil {
+			ctxErr <- err
+			return
+		}
+		var extra [1]byte
+		if n, err := r.Body.Read(extra[:]); n != 0 || err != io.EOF {
+			ctxErr <- errors.New("the read after EOF did not answer EOF")
+			return
+		}
+		at := time.Now()
+		testwait.Until(t, 5*time.Second, "three idle bounds to have passed since the read after EOF", func() bool { return time.Since(at) > 600*time.Millisecond })
+		ctxErr <- r.Context().Err()
+	})
+	srv := &http.Server{Handler: h, ReadTimeout: time.Minute, WriteTimeout: time.Minute}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	// The whole body is sent and the client then waits for the answer, as Caddy does.
+	_, _ = io.WriteString(conn, "PUT /x HTTP/1.1\r\nHost: a\r\nContent-Length: 3\r\n\r\nabc")
+	if err := testwait.Receive(t, ctxErr, 8*time.Second, "the handler to report its context"); err != nil {
+		t.Fatalf("the request context was cancelled after the body was read: %v", err)
 	}
 }

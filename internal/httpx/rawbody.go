@@ -63,8 +63,8 @@ type rawPace struct {
 // for every 32 KiB received, so 47 s at the most, and about 32 KB/s is the slowest link that passes. The server's own ReadTimeout (15 s from the start
 // of the request) would need 70 KB/s and every retry of a throttled phone would fail the same way (O13-r1-15, r2-3). The edge allows the same pace
 // (read_body and read_body_idle of the global block of deploy/compose/caddy/Caddyfile): Caddy has no per-route read window, so its one pace is set
-// to this one (O13-r3-3).
-var rawBodyPace = rawPace{base: readBase, writeMargin: writeBase}
+// to this one (O13-r3-3). It is a function and not a variable so that the package holds no mutable state.
+func rawBodyPace() rawPace { return rawPace{base: readBase, writeMargin: writeBase} }
 
 // limitRawBody gives the body of a raw-body request its earned read deadline and the connection a write deadline that outlasts the slowest chunk. Go counts
 // WriteTimeout (30 s) from the end of the header read, so a chunk that arrives in 31 s to 47 s would be stored and counted and its 200 could not be
@@ -77,27 +77,40 @@ func limitRawBody(w http.ResponseWriter, r *http.Request, p rawPace) {
 	rc := http.NewResponseController(w)
 	start := connNow()
 	_ = rc.SetWriteDeadline(earnedDeadline(start, p.base, RawBodyLimit).Add(p.writeMargin))
-	r.Body = &earnedBody{ReadCloser: r.Body, rc: rc, start: start, base: p.base}
+	r.Body = &earnedBody{body: r.Body, setRead: rc.SetReadDeadline, start: start, base: p.base}
 }
 
 // earnedBody sets the read deadline before every read: the earlier of the idle bound (now plus base) and the earned total (start plus base plus
 // one second for each 32 KiB so far). So a connection that stops without a FIN or RST ends the read base after its last byte, which frees the one
 // chunk slot of the upload for the client's resend (O13-r3-1), and a trickle that earns nothing is cut at the total.
+//
+// It is a plain struct with an explicit Read and Close and not one that embeds the body: the lint of the network cut takes a struct with an embedded
+// interface of a package it does not load for a possible address. The deadline is held as a function so that the type of the controller is not named.
 type earnedBody struct {
-	io.ReadCloser
-	rc    *http.ResponseController
-	start time.Time
-	base  time.Duration
-	n     int64
+	body    io.ReadCloser
+	setRead func(time.Time) error
+	start   time.Time
+	base    time.Duration
+	n       int64
+	// err is the first error the body returned, io.EOF included. Once it is set no deadline is moved: after EOF Go's server starts a background
+	// read of the connection with the deadline cleared, and a deadline set on it by the extra read of the chunk handler would time that read out and
+	// cancel the request context before the chunk is counted (O13-r4-1).
+	err error
 }
 
+func (b *earnedBody) Close() error { return b.body.Close() }
+
 func (b *earnedBody) Read(p []byte) (int, error) {
+	if b.err != nil {
+		return 0, b.err
+	}
 	d := earnedDeadline(b.start, b.base, b.n)
 	if idle := connNow().Add(b.base); idle.Before(d) {
 		d = idle
 	}
-	_ = b.rc.SetReadDeadline(d)
-	n, err := b.ReadCloser.Read(p)
+	_ = b.setRead(d)
+	n, err := b.body.Read(p)
 	b.n += int64(n)
+	b.err = err
 	return n, err
 }
