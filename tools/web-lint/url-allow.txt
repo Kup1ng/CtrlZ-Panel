@@ -1,0 +1,8 @@
+# Files that may hold the text "http://" or "https://" in a string. One path per line, from the
+# repository root, then " # reason". The reason must say why the string is a name and not a
+# request: nothing may load from outside at run time (fixed rule 9, spec 16.1).
+packages/ui/src/proxy/csp.ts # the shape of CTRLZ_VERIFY_ORIGIN in an error message, never fetched
+packages/ui/src/proxy/safeNext.ts # a reserved .invalid base for new URL() to resolve a next value against, only compared, never fetched
+packages/ui/src/endpoints/ips/ipModel.ts # the text of a shell line (curl ... https://<claim host>/...) that the person copies into a router's scheduler; the page itself never fetches it
+packages/api-client/src/testing/screenMock.ts # a fixture claim link as the API writes it (https://verify.example.test/c/<value>), shown and copied by the page, never fetched
+packages/ui/src/profiles/blockpage/BlockPageForm.tsx # the bare scheme "https://" as the hint in the empty field of the unblock link: text the person overwrites, never fetched
