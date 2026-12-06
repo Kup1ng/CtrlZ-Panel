@@ -1,0 +1,13 @@
+# A new enrolment opens 9443 within seconds: the worker writes the node file and this unit starts the run (p6-ops 9.5).
+# TriggerLimitIntervalSec=0 because systemd 255 fails a path unit that triggers more than 200 times in 2 s, and a worker that ran
+# foreign code could write the file that often. The service's own lock and 30 s bound limit what the writes cost.
+[Unit]
+Description=Ctrl Z panel host firewall, when the node file changes
+
+[Path]
+PathChanged=/srv/ctrlz/hostfw/nodes.json
+Unit=ctrlz-firewall.service
+TriggerLimitIntervalSec=0
+
+[Install]
+WantedBy=multi-user.target
