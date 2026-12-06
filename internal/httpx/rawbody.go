@@ -52,11 +52,25 @@ func (v *Validator) CheckRaw(r *http.Request, key string) *Error {
 // rawBodyReadWindow is how long one chunk may take to arrive once its request has passed the gates. The server's ReadTimeout (15 s, counted from
 // the start of the request) would need about 70 KB/s sustained for 1 MiB, which a throttled mobile link does not give, and every retry would fail
 // the same way. The window is set only for a request that has a session, so an anonymous client cannot hold a connection longer than the
-// server's own timeout allows (O13-r1-15).
+// server's own timeout allows (O13-r1-15). The edge allows the same window on the admin host's /api (request_body read_timeout in
+// deploy/compose/caddy/Caddyfile): without it Caddy cuts the body at its own 15 s read_body before this process sees the rest (O13-r2-3).
 const rawBodyReadWindow = 2 * time.Minute
 
-// setRawReadWindow moves the read deadline of the connection under w to rawBodyReadWindow from now. It does nothing where the writer cannot move
-// a deadline (a test recorder), and the request is then read with the server's own.
+// rawBodyWriteMargin is what the write deadline gets on top of the read window. Go counts WriteTimeout (30 s) from the end of the header read, so
+// a chunk that arrives in 31 s to 2 min would be stored and counted and its 200 could not be written, and the client's resend would answer
+// chunk_order (O13-r2-3).
+const rawBodyWriteMargin = 30 * time.Second
+
+// setRawReadWindow moves the read deadline of the connection under w to rawBodyReadWindow from now, and the write deadline to the same moment plus
+// rawBodyWriteMargin. It does nothing where the writer cannot move a deadline (a test recorder), and the request is then read with the server's own.
 func setRawReadWindow(w http.ResponseWriter) {
-	_ = http.NewResponseController(w).SetReadDeadline(connNow().Add(rawBodyReadWindow))
+	setBodyWindows(w, rawBodyReadWindow, rawBodyWriteMargin)
+}
+
+// setBodyWindows is setRawReadWindow with the lengths given, so a test can run the real server with a scaled-down window.
+func setBodyWindows(w http.ResponseWriter, read, writeMargin time.Duration) {
+	rc := http.NewResponseController(w)
+	now := connNow()
+	_ = rc.SetReadDeadline(now.Add(read))
+	_ = rc.SetWriteDeadline(now.Add(read + writeMargin))
 }

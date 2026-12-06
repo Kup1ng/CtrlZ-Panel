@@ -514,7 +514,7 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 			func() {
 				e.login()
 				r.env.Exec(t, `DELETE FROM ctrlz.acme_orders`)
-				r.env.Exec(t, `UPDATE ctrlz.acme_accounts SET state = 'ready', kid_url = 'https://acme.example.test/acct/1' WHERE ca = 'letsencrypt'`)
+				r.env.Exec(t, `UPDATE ctrlz.acme_accounts SET state = 'ready', kid_url = 'https://acme.example.test/acct/1', deactivate_requested_at = NULL WHERE ca = 'letsencrypt'`)
 				r.env.Exec(t, `UPDATE ctrlz.acme_settings SET enabled = true, ca = 'letsencrypt', auto_panel = true, caa_panel_seen_at = now()`)
 			},
 			func() *aresp {

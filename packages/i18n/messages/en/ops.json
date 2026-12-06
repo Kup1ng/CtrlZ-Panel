@@ -287,7 +287,6 @@
       "asked": "Rollback of {name} was asked"
     },
     "effect": {
-      "puts_in_use": "Version {version} of {name} goes into use. The version in use now becomes the previous one, and every node that wants this kind fetches the new one.",
       "names_only": "This only changes the version that the node pages offer first. Nothing is installed anywhere: installing stays a command that you run on each node.",
       "rollback": "The importer of {name} is asked to bring the previous version back. Nodes then fetch it, and version {version} stays on the panel as a staged one."
     }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,10 +115,11 @@ func TestRawBodyDefectNamesWhatIsWrong(t *testing.T) {
 // deadlineRecorder is a ResponseWriter whose connection deadline can be read back.
 type deadlineRecorder struct {
 	http.ResponseWriter
-	read time.Time
+	read, write time.Time
 }
 
-func (d *deadlineRecorder) SetReadDeadline(t time.Time) error { d.read = t; return nil }
+func (d *deadlineRecorder) SetReadDeadline(t time.Time) error  { d.read = t; return nil }
+func (d *deadlineRecorder) SetWriteDeadline(t time.Time) error { d.write = t; return nil }
 
 // O13-r1-15: a chunk of 1 MiB must not have to arrive inside the server's 15 s ReadTimeout.
 //
@@ -128,6 +131,62 @@ func TestRawBodyGetsALongerReadWindowThanTheServersTimeout(t *testing.T) {
 	if left := d.read.Sub(before); left < time.Minute || left > 5*time.Minute {
 		t.Fatalf("the read deadline is %v from now", left)
 	}
+	// The answer to a chunk that took the whole window must still be writable (O13-r2-3).
+	if gap := d.write.Sub(d.read); gap < 10*time.Second {
+		t.Fatalf("the write deadline is only %v after the read deadline", gap)
+	}
 	// A writer that cannot move a deadline is left alone.
 	setRawReadWindow(httptest.NewRecorder())
+}
+
+// O13-r2-3: a chunk that arrives after the server's ReadTimeout and WriteTimeout must be read, counted and answered. This runs a real
+// http.Server with those two timeouts scaled down to 150 ms and 300 ms, a client that sends the body in two parts 500 ms apart, and a handler
+// that moves the deadlines as the pipeline does for a raw-body route.
+//
+// Fails if: the read window or the write window is not moved (the body is cut, or the 200 cannot be written).
+func TestSlowChunkIsReadAndAnsweredPastTheServersTimeouts(t *testing.T) {
+	run := func(t *testing.T, move bool) string {
+		h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if move {
+				setBodyWindows(w, 3*time.Second, time.Second)
+			}
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				return
+			}
+			_, _ = w.Write([]byte("got " + string(b)))
+		})
+		srv := &http.Server{Handler: h, ReadTimeout: 150 * time.Millisecond, WriteTimeout: 300 * time.Millisecond}
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _ = srv.Serve(ln) }()
+		defer srv.Close()
+		conn, err := net.Dial("tcp", ln.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = io.WriteString(conn, "PUT /x HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabc")
+		time.Sleep(500 * time.Millisecond)
+		_, _ = io.WriteString(conn, "def")
+		out, _ := io.ReadAll(conn)
+		return string(out)
+	}
+	t.Run("with the windows moved", func(t *testing.T) {
+		out := run(t, true)
+		if !strings.Contains(out, "200 OK") || !strings.Contains(out, "got abcdef") {
+			t.Fatalf("the slow chunk was not answered: %q", out)
+		}
+	})
+	// The control: the same request under the server's own timeouts fails, so the test above proves the windows and not a lenient server.
+	t.Run("without them the server's timeouts cut it", func(t *testing.T) {
+		out := run(t, false)
+		if strings.Contains(out, "got abcdef") {
+			t.Fatalf("the control was answered, so the test proves nothing: %q", out)
+		}
+	})
 }

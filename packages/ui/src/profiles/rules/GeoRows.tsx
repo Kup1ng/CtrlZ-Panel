@@ -47,7 +47,10 @@ function CountryBox({value, onChange, label, isDisabled}: {value: string; onChan
       aria-label={label}
       variant="secondary"
       className="min-w-40 flex-1"
-      isDisabled={isDisabled}
+      // The country list comes from the flag table, which is a dynamic import. A box that is typed into before it arrives has an empty collection, and
+      // the combobox closes its popover on an empty collection and does not reopen it when the items come, so the list a user (or a test, under load)
+      // asked for never shows (red-3). The box is off until the list is there; a browser that has the table already never shows the disabled state.
+      isDisabled={isDisabled || codes.length === 0}
       selectedKey={value === "" ? null : value}
       onSelectionChange={(key) => typeof key === "string" && onChange(key)}
       defaultFilter={(text, input) => input === "" || fold(text).includes(fold(input)) || fold(text).startsWith(fold(input))}

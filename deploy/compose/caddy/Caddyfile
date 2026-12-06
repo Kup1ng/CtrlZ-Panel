@@ -322,6 +322,12 @@
 	import quiet_log
 	import hardening "camera=(), microphone=(), geolocation=(), publickey-credentials-get=(), publickey-credentials-create=(), clipboard-write=(self)"
 	handle /api/* {
+		# A bundle chunk of 1 MiB must be able to arrive over a throttled link (O13-r2-3): the global read_body of 15 s would cut the body and
+		# the admin would answer chunk_size to every retry. This moves the deadline of this one route only; the admin's own server keeps its
+		# 15 s ReadTimeout for every route but the chunk route, which asks for its 2 minutes after the session is checked (httpx rawbody.go).
+		request_body {
+			read_timeout 2m
+		}
 		reverse_proxy admin:8081 {
 			# The Go services take the rightmost X-Forwarded-For value as the
 			# client (spec 2.3 step 5). Caddy already overwrites an incoming value

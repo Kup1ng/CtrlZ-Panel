@@ -7,6 +7,7 @@ import {describe, expect, it} from "vitest";
 import {freeCounterFixture, hexFingerprint, nodeFixture, pairFixture} from "./adminFixtures.ts";
 import type {MockCall} from "./mock.ts";
 import {createNodeMock} from "./nodeMock.ts";
+import {createOpsMock} from "./opsMock.ts";
 
 // The mock of the P4 admin routes (p4-nodes 9.2) has to answer every operation of the document, and the rules a screen shows (T-339, T-546,
 // T-556). The first test reads the operations from api/admin-openapi.yaml, so an operation added to the document without a handler fails here.
@@ -37,13 +38,13 @@ const call = (method: string, pathname: string, body?: unknown, query = ""): Moc
 });
 
 describe("the P4 admin mock", () => {
-  it("has a handler for every operation tagged nodes in api/admin-openapi.yaml", () => {
-    const {handlers} = createNodeMock();
+  // The P6 operations routes (p6-ops 10.1) carry the same tag as the P4 ones, and their mock is opsMock.ts: the two mocks together have to cover the tag.
+  it("has a handler for every operation tagged nodes in api/admin-openapi.yaml, in this mock or in the operations mock", () => {
+    const handlers = {...createNodeMock().handlers, ...createOpsMock().handlers};
     const operations = operationsOfTag("nodes");
     expect(operations.length).toBeGreaterThanOrEqual(29);
     expect(operations.filter((o) => !(o in handlers))).toEqual([]);
   });
-
   it("answers the overview with the node-wide figures only, summed over the nodes that reported one", () => {
     const a = nodeFixture({slot: 1, qps: 100});
     const b = nodeFixture({slot: 2, qps: 250});

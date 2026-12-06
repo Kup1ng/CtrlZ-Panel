@@ -132,10 +132,28 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
     const claim = [...blocks()].find(([name]) => name.startsWith("{$CTRLZ_CLAIM_HOST:"))![1].join(String.fromCharCode(10));
     expect(claim.match(/request_body/g), "the claim site caps its press body").toHaveLength(1);
     expect(claim).toContain("request_body {\n\t\t\tmax_size 1KB\n\t\t}");
-    expect(lines.join(String.fromCharCode(10)).match(/request_body/g), "one cap in the web rules and one on the claim press").toHaveLength(2);
+    // The admin host's /api has a third: a read deadline, never a cap (O13-r2-3, below).
+    expect(lines.join(String.fromCharCode(10)).match(/request_body/g), "one cap in the web rules, one on the claim press, one read deadline on the admin api").toHaveLength(3);
     expect(rules()).toContain('@post_unsized {\n\t\tmethod POST\n\t\tnot header Content-Length *\n\t}\n\trespond @post_unsized "Length Required" 411');
     // On Caddy 2.11.8+ request_body answers an announced length over the cap first; this line stays as the defence for an older Caddy.
     expect(rules()).toContain('respond @body_too_large "Payload Too Large" 413');
+  });
+
+  // O13-r2-3. A bundle chunk of 1 MiB cannot arrive in Caddy's 15 s read_body over a throttled link, so the admin host's /api moves that deadline
+  // for its own route; the global value stays for every other route and host.
+  it("the admin host's api route allows its chunk bodies a read window longer than the global read_body", () => {
+    const nl = String.fromCharCode(10);
+    const admin = [...blocks()].find(([name]) => name.startsWith("{$CTRLZ_ADMIN_HOST:"))![1];
+    // The lines of the /api handle: from its opening line to the first line that closes it at one tab.
+    const open = admin.indexOf("	handle /api/* {");
+    expect(open, "the admin site has a handle for /api").toBeGreaterThanOrEqual(0);
+    const close = admin.indexOf("	}", open);
+    const api = admin.slice(open, close).join(nl);
+    expect(api).toContain(["		request_body {", "			read_timeout 2m", "		}"].join(nl));
+    expect(api, "a read window is not a body cap").not.toMatch(/max_size/);
+    // The panel host keeps the global 15 s: only the admin uploads bundles.
+    const panel = [...blocks()].find(([name]) => name.startsWith("{$CTRLZ_PANEL_HOST:"))![1].join(nl);
+    expect(panel).not.toContain("read_timeout");
   });
 
   // Caddy has no read deadline unless one is set, and request_buffers holds a body in Caddy's heap while it is read (merge-r3-5, merge-r3-12).

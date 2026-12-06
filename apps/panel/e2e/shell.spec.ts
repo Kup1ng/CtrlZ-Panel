@@ -236,7 +236,11 @@ for (const {lang, dir} of LOCALES) {
       await context.close();
     });
 
-    test("an offline browser gets a banner and the layout keeps its height", async ({page, context}) => {
+    test("an offline browser gets a banner and the layout keeps its height", async ({page, context, guard}) => {
+      // Going offline fails every request in flight and every poll that fires meanwhile, and the browser logs each of them as a console error. The
+      // test causes that on purpose, so it says so, as the other offline specs do. Which requests are in flight at that moment is not fixed, so
+      // the number of lines varies from run to run: that was the red run (red-4).
+      guard.allowConsole(/ERR_INTERNET_DISCONNECTED/);
       await page.goto(`/${lang}/profiles`);
       await expect(page.locator(".banner-stack")).toHaveCount(0);
       await context.setOffline(true);

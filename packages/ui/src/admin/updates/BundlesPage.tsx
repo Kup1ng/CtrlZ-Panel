@@ -20,7 +20,7 @@ import {keepRetry} from "../shared/restoreFocus.ts";
 import {BUNDLE_UPLOAD_DIALOG, BundleUploadDialog} from "./BundleUploadDialog.tsx";
 import {ListSkeleton, OpsNav} from "./OpsChrome.tsx";
 import {useNow} from "./useNow.ts";
-import {activateEffect, bundleExpired, canActivate, canRollback, errorKey, groupByKind, sizeParts} from "./opsParts.ts";
+import {bundleExpired, canActivate, canRollback, errorKey, groupByKind, sizeParts} from "./opsParts.ts";
 
 // p6-ops 10.2, "Bundles" (`/updates/bundles`). The bundle rows by kind: version, tag, origin, signer, size, state, built and expiry, with Activate
 // and Rollback behind a confirm that names the effect. What `:activate` does differs by kind (6.2 item 5): a data kind goes into use, any other
@@ -102,7 +102,7 @@ function KindGroup({kind, rows, all}: {kind: BundleKind; rows: BundleRow[]; all:
   if (pending && pending !== last) setLast(pending);
   const shown = pending ?? last;
   const name = t(`kinds.${kind}`);
-  const effect = shown ? (shown.action === "rollback" ? "rollback" : activateEffect(shown.row.kind)) : "puts_in_use";
+  const effect = shown?.action === "rollback" ? "rollback" : "names_only";
 
   return (
     <section aria-labelledby={`kind-${kind}`} className="flex flex-col gap-2" data-testid={`bundle-kind-${kind}`}>

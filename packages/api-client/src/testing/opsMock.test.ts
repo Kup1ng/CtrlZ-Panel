@@ -61,6 +61,22 @@ describe("bundles", () => {
     expect(code((await m.send("POST /bundles/{id}:activate", call("POST", `/bundles/${staged.id}:activate`))).body)).toBe("bundle_state");
     expect(code((await m.send("POST /bundles/{id}:activate", call("POST", `/bundles/${find(m, "os_debs", "failed").id}:activate`))).body)).toBe("bundle_state");
   });
+  // O13-r2-1 and -2: the real route refuses a data kind with 422 kind_refused (checked first) and a previous row with 409 bundle_state.
+  it("refuses :activate for a data kind (422 kind_refused) and for a previous row (409 bundle_state), as the route does", async () => {
+    const m = mock();
+    const data = await m.send("POST /bundles/{id}:activate", call("POST", `/bundles/${find(m, "geoip", "previous").id}:activate`));
+    expect(data.status).toBe(422);
+    expect(code(data.body)).toBe("kind_refused");
+    const dataActive = await m.send("POST /bundles/{id}:activate", call("POST", `/bundles/${find(m, "dnsroot", "active").id}:activate`));
+    expect(dataActive.status).toBe(422);
+    // A previous row of a binary kind is refused on its state.
+    const xray = find(m, "xray", "active");
+    xray.state = "previous";
+    const previous = await m.send("POST /bundles/{id}:activate", call("POST", `/bundles/${xray.id}:activate`));
+    expect(previous.status).toBe(409);
+    expect(code(previous.body)).toBe("bundle_state");
+    expect(m.state.writes).toEqual([]);
+  });
   it("rolls back a kind with an importer, and refuses any other kind", async () => {
     const m = mock();
     const geoip = find(m, "geoip", "active");
@@ -68,6 +84,7 @@ describe("bundles", () => {
     expect(geoip.state).toBe("staged");
     expect(find(m, "geoip", "active").version).toBe(8);
     expect(code((await m.send("POST /bundles/{id}:rollback", call("POST", `/bundles/${find(m, "xray", "active").id}:rollback`))).body)).toBe("kind_refused");
+    expect((await m.send("POST /bundles/{id}:rollback", call("POST", `/bundles/${find(m, "xray", "active").id}:rollback`))).status).toBe(422);
   });
   it("lists by kind and pages", async () => {
     const m = mock();
@@ -88,7 +105,9 @@ describe("the page upload", () => {
   }
   it("takes 1 byte to 256 MiB and nothing else", async () => {
     expect((await open(mock(), 0)).status).toBe(422);
-    expect(code((await open(mock(), 268_435_457)).body)).toBe("upload_too_large");
+    const big = await open(mock(), 268_435_457);
+    expect(big.status).toBe(413);
+    expect(code(big.body)).toBe("upload_too_large");
     const ok = await open(mock(), 268_435_456);
     expect(ok.status).toBe(201);
     expect(ok.body).toMatchObject({chunk_bytes: UPLOAD_CHUNK_BYTES});
@@ -138,7 +157,9 @@ describe("a node's bundles", () => {
     const ask = (id: string, kind: string, version: number) => m.send("POST /nodes/{id}/bundles:fetch", call("POST", `/nodes/${id}/bundles:fetch`, {kind, version}));
     expect((await ask("n-1", "xray", 5)).status).toBe(202);
     expect(m.state.nodeBundles.items.find((i) => i.kind === "xray")).toMatchObject({wanted: 5, fetch_state: "fetching"});
-    expect(code((await ask("n-1", "geoip", 9)).body)).toBe("kind_refused");
+    const refused = await ask("n-1", "geoip", 9);
+    expect(refused.status).toBe(422);
+    expect(code(refused.body)).toBe("kind_refused");
     expect(code((await ask("n-1", "xray", 99)).body)).toBe("bundle_state");
     expect(code((await ask("n-off", "xray", 5)).body)).toBe("node_state");
   });
