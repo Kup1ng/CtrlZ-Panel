@@ -29,6 +29,10 @@ type fakeDB struct {
 	// stealAfter, when above zero, lets that many takes succeed and then answers that another holder has the lease (takes counts them). A
 	// test steals the lease in the middle of a pass this way, without an importer to do it.
 	stealAfter, takes int
+	// takeErr, when set, is what LeaseTake fails with once takeErrAfter takes have succeeded: a store that blinks, as opposed to a lease that
+	// another holder took.
+	takeErr      error
+	takeErrAfter int
 	fakeState
 }
 
@@ -311,6 +315,9 @@ func (t *fakeTx) WorkerAlertClose(kind string, key closed.Key) (int, error) {
 
 func (t *fakeTx) LeaseTake(name, holder string, secs int) (bool, error) {
 	t.takes++
+	if t.takeErr != nil && t.takes > t.takeErrAfter {
+		return false, t.takeErr
+	}
 	if t.stealLease || (t.stealAfter > 0 && t.takes > t.stealAfter) {
 		return false, nil
 	}

@@ -185,7 +185,7 @@ func (e *Engine) beginRollback(r store.BundleRequest) (*rollbackJob, string) {
 // active_version or the held note in the class's row. A rollback is not a try of the class (3.2 item 4: last_ok_at, the failures and
 // last_error are the source's), so none of those move.
 func (e *Engine) finishRollback(ctx context.Context, job *rollbackJob) error {
-	r, err := e.rollbackHoldingLease(ctx, job.imp)
+	r, lost, err := e.rollbackHoldingLease(ctx, job.imp)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -218,19 +218,28 @@ func (e *Engine) finishRollback(ctx context.Context, job *rollbackJob) error {
 	if err == nil {
 		e.alertDirty = true
 	}
+	if lost {
+		// The verdict is written, but the lease is gone, so the pass ends here.
+		return errors.Join(errLeaseLost, err)
+	}
 	return err
 }
 
-func (e *Engine) rollbackHoldingLease(ctx context.Context, imp Importer) (Result, error) {
+// rollbackHoldingLease is imp.Rollback with the lease kept. lost says the beat cancelled the importer: the pass must end (Tick reads
+// errLeaseLost). Only an answer that is the cancel's doing (an error, an invalid or a failed result) is dropped, as importHoldingLease
+// does; a rollback that finished and said Activated or Held is a fact of the importer's own tables, and is returned to be written (O3b-r5-1).
+func (e *Engine) rollbackHoldingLease(ctx context.Context, imp Importer) (r Result, lost bool, err error) {
 	hctx, stop := e.holdLease(ctx)
 	defer stop()
-	r, err := imp.Rollback(hctx)
+	r, err = imp.Rollback(hctx)
 	if hctx.Err() != nil && ctx.Err() == nil {
-		// The beat cancelled the importer: the lease is lost, so the pass must end (Tick reads errLeaseLost). The request stays answered
-		// import_failed, so the rollback is never run twice (O3b-r4-2).
-		return Result{}, errors.Join(errLeaseLost, err)
+		if err != nil || !r.Valid() || r.Outcome() == OutcomeFailed {
+			// The request stays answered import_failed, so the rollback is never run twice (O3b-r4-2).
+			return Result{}, true, errors.Join(errLeaseLost, err)
+		}
+		return r, true, nil
 	}
-	return r, err
+	return r, false, err
 }
 
 // setActiveTx writes the version a class runs, and nothing else of its row.

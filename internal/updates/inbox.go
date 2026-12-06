@@ -177,14 +177,14 @@ func (e *Engine) inbox(ctx context.Context) error {
 }
 
 // noteStrike counts a pass that ended in an error of the machinery against its file and holds the file back after poisonStrikes of them.
-// A lost lease and a stopping worker say nothing about the file.
+// A lost lease, a stopping worker and a store that failed under the read say nothing about the file.
 func (e *Engine) noteStrike(ctx context.Context, name string, now time.Time, err error) {
 	if err == nil {
 		delete(e.strikes, name)
 		delete(e.poisoned, name)
 		return
 	}
-	if ctx.Err() != nil || errors.Is(err, errLeaseLost) {
+	if ctx.Err() != nil || errors.Is(err, errLeaseLost) || errors.Is(err, errStoreBlink) {
 		return
 	}
 	e.strikes[name]++

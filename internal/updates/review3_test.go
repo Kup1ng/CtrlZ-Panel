@@ -50,7 +50,8 @@ func TestAStalledStoreEndsTheStepWhenTheLeaseCouldHaveLapsed(t *testing.T) {
 func TestTheTimeLimitCountsFromTheLastRenewalNotFromTheStep(t *testing.T) {
 	d := &stallDB{}
 	e := &Engine{db: d, log: slog.New(slog.DiscardHandler), holder: "h", beat: 50 * time.Millisecond, leaseLen: 200 * time.Millisecond}
-	e.leaseAt = e.clock().Add(-100 * time.Millisecond) // the last renewal is older than the step
+	old := e.clock().Add(-100 * time.Millisecond)
+	e.leaseAt.Store(&old) // the last renewal is older than the step
 	ctx, stop := e.holdLease(context.Background())
 	defer stop()
 	select {

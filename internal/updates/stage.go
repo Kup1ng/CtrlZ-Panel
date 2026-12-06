@@ -219,7 +219,7 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 	if err != nil {
 		switch {
 		case dbErr != nil:
-			res.err = errors.New("updates: the store could not say the highest version")
+			res.err = fmt.Errorf("updates: the store could not say the highest version: %w", errStoreBlink)
 		case ctx.Err() != nil, rr.err != nil, errors.Is(err, errLeaseLost):
 			// The archive reader drops the error of the reader under it (a short read is only "truncated"), so the renewal that failed is
 			// read from rr, not from err. %w keeps errLeaseLost visible: Tick ends the pass, and a lease lost or a store that blinked says
@@ -227,6 +227,10 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 			cause := err
 			if rr.err != nil {
 				cause = rr.err
+				if !errors.Is(cause, errLeaseLost) {
+					// A plain store error from the renewal: marked, so it is no strike either (O3b-r5-2).
+					cause = errors.Join(errStoreBlink, cause)
+				}
 			}
 			res.err = fmt.Errorf("updates: the import was cut short: %w", cause)
 		default:

@@ -47,6 +47,11 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 	defer sub.Close()
 	// The importer may read a large directory for longer than a lease lasts.
 	r, err := e.importHoldingLease(ctx, imp, sub.FS(), res.m, origin)
+	if errors.Is(err, errLeaseLost) {
+		// The lease is gone and another worker may already hold the same inbox file, its staged row and its directory: this worker
+		// writes nothing and deletes nothing. The row stays staged and the file stays in the inbox, so the holder sends it again (O3b-r5-3).
+		return "", err
+	}
 	if err != nil {
 		// The importer could not continue (a store that is down, a cancelled context). The staged row is taken back, so the file that
 		// stays in the inbox is read again and imported, and not found "unchanged".

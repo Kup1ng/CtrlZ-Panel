@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
@@ -71,12 +71,11 @@ type Engine struct {
 	fetchers map[Class]FetchFunc
 	space    func(string) (uint64, uint64, error)
 
-	// leaseMu guards leaseAt: the beat goroutine and the step both renew.
-	leaseMu sync.Mutex
 	// leaseAt is when the last successful take or renewal of the lease began (the clock read before the call, so it is never later than
 	// the store's own stamp). holdLease starts its time limit from it and not from the moment the step began: a step can start a minute or
-	// more after the last renewal (O3b-r4-3). Zero until the first one.
-	leaseAt time.Time
+	// more after the last renewal (O3b-r4-3). Nil until the first one. An atomic pointer and no mutex: the beat goroutine and the step both
+	// renew, and a mutex beside a time.Time is the shape of a hand-written cache (lint TestNoHandRolledCache).
+	leaseAt atomic.Pointer[time.Time]
 
 	started bool
 	// firstFail is when a class's failure streak began, for the 24-hour arm of update_failed. In memory: a restart seeds it from the
@@ -268,9 +267,7 @@ func (e *Engine) lease(ctx context.Context) (bool, error) {
 		return err
 	})
 	if err == nil && ok {
-		e.leaseMu.Lock()
-		e.leaseAt = began
-		e.leaseMu.Unlock()
+		e.leaseAt.Store(&began)
 	}
 	return ok, err
 }
@@ -280,12 +277,10 @@ func (e *Engine) clock() time.Time { return appclock.Or(e.now)() }
 
 // lastLease is when the lease was last taken or renewed, or the present when it never was in this process.
 func (e *Engine) lastLease() time.Time {
-	e.leaseMu.Lock()
-	defer e.leaseMu.Unlock()
-	if e.leaseAt.IsZero() {
-		return e.clock()
+	if at := e.leaseAt.Load(); at != nil {
+		return *at
 	}
-	return e.leaseAt
+	return e.clock()
 }
 
 // renew keeps the lease through a long step. Losing it ends the pass: a second worker may already be running the same work.
@@ -301,6 +296,10 @@ func (e *Engine) renew(ctx context.Context) error {
 }
 
 var errLeaseLost = errors.New("updates: the lease was lost")
+
+// errStoreBlink marks an error that came from the store while a file was being read: it says nothing about the file, so it is no strike
+// (noteStrike). It is a mark and never returned alone.
+var errStoreBlink = errors.New("updates: the store failed under the read")
 
 // leaseBeat is how often holdLease renews: a fifth of the lease, so four beats can fail before it lapses.
 const leaseBeat = time.Duration(leaseSecs) * time.Second / 5
