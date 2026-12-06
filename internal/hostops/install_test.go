@@ -159,6 +159,7 @@ func scratchPaths(t *testing.T) InstallPaths {
 	return InstallPaths{
 		Opt: j("opt"), Etc: j("etc"), Srv: j("srv"), Chrony: j("chrony"), DockerEtc: j("docker"), Netplan: j("netplan", "90-ctrlz.yaml"),
 		EtcGroup: j("group"), Secrets: j("srv", "secrets"), Trust: j("etc", "trust"), RootSymlnk: j("etc", "root.json"),
+		HostTool: HostPaths{StateDir: j("state")},
 	}
 }
 
@@ -229,6 +230,10 @@ func TestInstallRefusalLeavesTheHostUntouched(t *testing.T) {
 		}, hostcheck.CodeResources},
 		{"clock", func(_ *InstallConfig, e *InstallEnv) {
 			e.Now = func() time.Time { return installNow.Add(-time.Hour) }
+		}, hostcheck.CodeClock},
+		// A host with a dead RTC is days behind, past the day the manifest check allows ahead: still the clock, not a failed archive.
+		{"clock days behind", func(_ *InstallConfig, e *InstallEnv) {
+			e.Now = func() time.Time { return installNow.Add(-5 * 24 * time.Hour) }
 		}, hostcheck.CodeClock},
 	}
 	for _, c := range cases {
@@ -632,5 +637,42 @@ func TestStep2RunsUnderUmask022AndRestoresTheOldOne(t *testing.T) {
 	}
 	if len(seen) != 2 || seen[0] != 0o022 || seen[1] != 0o077 || cur != 0o077 {
 		t.Fatalf("umask calls %o, now %o: want 022 and then the old 077", seen, cur)
+	}
+}
+
+// A run killed after the override was written and before `netplan apply` leaves a file equal to the render. The next run must still
+// apply it, and a run after a successful apply must not apply again (O10-r1-6 of round 2).
+func TestNetplanOverrideWrittenButNeverAppliedIsAppliedByTheNextRun(t *testing.T) {
+	h, _ := ParseHostFile(sampleHostFile)
+	k := newInstallKit(t)
+	env, _, _ := k.env(t, goodFacts())
+	run := &fakeRun{}
+	env.Run = run
+	if err := os.MkdirAll(filepath.Dir(env.Paths.Netplan), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(env.Paths.Netplan, []byte(RenderNetplan(h)), 0o600); err != nil { // the killed run's file
+		t.Fatal(err)
+	}
+	s := &installRun{env: env}
+	if err := s.applyNetplan(context.Background(), h); err != nil {
+		t.Fatal(err)
+	}
+	if run.count("netplan apply") != 1 {
+		t.Fatalf("the written but never applied override was applied %d times", run.count("netplan apply"))
+	}
+	if err := s.applyNetplan(context.Background(), h); err != nil {
+		t.Fatal(err)
+	}
+	if run.count("netplan apply") != 1 {
+		t.Fatalf("an override that was applied was applied again: %d applies", run.count("netplan apply"))
+	}
+	// A changed host file renders another override, which is written and applied.
+	h2, _ := ParseHostFile(sampleHostFile + "resolver 10.0.0.54\n")
+	if err := s.applyNetplan(context.Background(), h2); err != nil {
+		t.Fatal(err)
+	}
+	if run.count("netplan apply") != 2 {
+		t.Fatalf("a changed override was not applied: %d applies", run.count("netplan apply"))
 	}
 }

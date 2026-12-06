@@ -13,7 +13,7 @@ const BlackholeResolver = "192.0.2.53"
 // WorkerDNSLines renders CTRLZ_WORKER_DNS1 to CTRLZ_WORKER_DNS3 of compose.env from the pinned resolvers (p6-ops 9.5): a missing
 // second or third repeats the first, and with none all three are the blackhole. The pinned list is never read from the live
 // resolv.conf, which systemd-resolved fills with whatever a DHCP server or router offers.
-func WorkerDNSLines(resolvers []netip.Addr) (lines [3]string, pinned bool) {
+func WorkerDNSLines(resolvers []netip.Addr) (lines []string, pinned bool) {
 	v := [3]string{BlackholeResolver, BlackholeResolver, BlackholeResolver}
 	if len(resolvers) > 0 {
 		pinned = true
@@ -25,6 +25,7 @@ func WorkerDNSLines(resolvers []netip.Addr) (lines [3]string, pinned bool) {
 			}
 		}
 	}
+	lines = make([]string, len(v))
 	for i := range v {
 		lines[i] = "CTRLZ_WORKER_DNS" + string(rune('1'+i)) + "=" + v[i]
 	}

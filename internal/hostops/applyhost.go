@@ -81,12 +81,22 @@ func ApplyHost(ctx context.Context, in ApplyHostInput) error {
 		return errors.New("systemctl daemon-reload failed")
 	}
 	for _, u := range enableUnits(units, in.Panel) {
-		if _, err := in.Run.Run(ctx, "systemctl", "enable", u); err != nil {
+		args := []string{"enable", u}
+		if startNow(u) {
+			args = []string{"enable", "--now", u}
+		}
+		if _, err := in.Run.Run(ctx, "systemctl", args...); err != nil {
 			return fmt.Errorf("systemctl enable %s failed", u)
 		}
 	}
 	return nil
 }
+
+// startNow names the units that must also run on this boot of an installed host. The cert-apply timer is one: nothing else starts
+// it, so `enable` alone left a renewed certificate unapplied until the next reboot and cert_apply_late raised on every fresh install
+// (O10-r1-2 of round 1). The firewall path and timer are started by the firewall run (applyRun.units), the stack by compose, and
+// ctrlz-panel.service by P7 9.6 after its checks, so none of them is started here.
+func startNow(unit string) bool { return unit == "ctrlz-cert-apply.timer" }
 
 // enableUnits are the units of 9.3 step 4 that are enabled: the boot and run units of the firewall, the timers, the path unit, and
 // ctrlz-panel.service unless this is a restore. A unit the release lacks is skipped (`ctrlz-release` fails a release without P6's).

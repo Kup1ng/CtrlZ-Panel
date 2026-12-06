@@ -11,7 +11,7 @@
 #   image-id TAG       print the id of a local image, or nothing
 #   debs DIR           scripts/host-debs.sh on the release's debs/ (the offline install of the packages)
 #   gen-secrets VER    scripts/gen-secrets.sh into /srv/ctrlz/secrets with the image ctrlz/panel:VER (it runs the image to prove the keys)
-#   admin-bootstrap OUT  ctrlz-admin bootstrap in the admin container, its one-time password written in the inbox and moved to OUT (root 0600); exit 10: an admin exists already
+#   admin-bootstrap OUT  ctrlz-admin bootstrap in a one-off admin container, its one-time password written in a private directory of root's and copied to OUT (root 0600); exit 10: an admin exists already
 #   health             one line per service: name, state, health, exit code (doctor)
 #   admin bundles|acme|bootstrap ..   ctrlz-admin inside the running admin container (install step 6 and 7; `keys --new acme` reads acme)
 #
@@ -74,35 +74,37 @@ case "$verb" in
     [ $# -eq 1 ] || { echo "host-compose: admin-bootstrap takes one output file" >&2; exit 2; }
     out=$1
     [ ! -e "$out" ] && [ ! -L "$out" ] || { echo "host-compose: $out exists" >&2; exit 1; }
-    # The admin container is read-only with no /tmp (and its image has no rm), so the one-time password goes through the inbox, the
-    # one writable host bind of the admin (p6-ops 3.3, 65532, 0700): the container writes it there with O_EXCL and this script,
-    # which runs as root on the host, moves it to OUT. Nothing is copied out of the container with `compose cp`, which keeps a link a
-    # compromised container planted and would hand it to root.
-    inbox=${CTRLZ_INBOX_DIR:-/srv/ctrlz/inbox}
-    src="$inbox/.bootstrap-password"
-    rm -f "$src"
+    # The one-time password must reach no directory another service can read. The inbox is the worker's too (read-write, same uid),
+    # so a worker that ran foreign code could read the password there, swap the file for a link between root's check and root's
+    # read, or make the file first. So root makes a directory of its own under /run (0700, handed to the admin's uid), a one-off
+    # admin container mounts only that directory, and the container's file is read after the container has ended. Nothing else
+    # mounts the directory, so nothing can change what is in it while root looks. Nothing is copied out of a container with
+    # `compose cp`, which keeps a link a compromised container planted and would hand it to root.
+    base=${CTRLZ_RUN_DIR:-/run}
+    tmp=$(mktemp -d "$base/ctrlz-bootstrap.XXXXXX") || { echo "host-compose: no private directory under $base" >&2; exit 1; }
+    trap 'rm -rf "$tmp"' EXIT
+    chown "${CTRLZ_BOOTSTRAP_UID:-65532}:${CTRLZ_BOOTSTRAP_UID:-65532}" "$tmp" || { echo "host-compose: the private directory was not handed to the admin" >&2; exit 1; }
+    chmod 700 "$tmp"
     errf=$(mktemp)
     rc=0
-    docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T admin ctrlz-admin bootstrap --out-file /srv/ctrlz/inbox/.bootstrap-password >&2 2>"$errf" || rc=$?
+    docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T -v "$tmp:/out" admin ctrlz-admin bootstrap --out-file /out/otp >&2 2>"$errf" || rc=$?
     cat "$errf" >&2
     exists=0
     grep -q 'an admin already exists' "$errf" && exists=1
     rm -f "$errf"
     if [ "$rc" -ne 0 ]; then
-      rm -f "$src"
       # 10 is "the first admin exists already", which the install does not count as a failure; any other code is one.
       [ "$exists" -eq 1 ] && exit 10
       exit 1
     fi
-    # A link or a special file in the inbox is the container's doing: refuse it, and never read through it as root.
-    if [ ! -f "$src" ] || [ -L "$src" ]; then
+    # The container is gone. A link, a special file or a second entry in the directory is still refused, and never read through.
+    src="$tmp/otp"
+    if [ ! -f "$src" ] || [ -L "$src" ] || [ "$(ls -A "$tmp" | wc -l)" -ne 1 ]; then
       echo "host-compose: the password file is not a regular file" >&2
-      rm -f "$src"
       exit 1
     fi
     umask 077
-    ( set -C; head -c 4096 < "$src" > "$out" ) || { rm -f "$src"; echo "host-compose: $out was not written" >&2; exit 1; }
-    rm -f "$src"
+    ( set -C; head -c 4096 < "$src" > "$out" ) || { echo "host-compose: $out was not written" >&2; exit 1; }
     printf '%s\n' "$out"
     ;;
   health)

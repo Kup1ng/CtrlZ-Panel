@@ -15,8 +15,11 @@ import (
 // step 6 polls `bundles --json` until the worker has taken an imported file, and `keys --new acme` reads `acme --json` for the account state.
 // Neither prints a key, a sealed column or a hash of a credential.
 
-// bundleKinds are the eleven kinds of the `bundles` table (migration 0117, bundles_kind_check).
-var bundleKinds = []string{"filters", "geoip", "services", "xray", "images", "node", "unbound", "dnsroot", "certs", "os_debs", "panel"}
+// bundleKinds are the eleven kinds of the `bundles` table (migration 0117, bundles_kind_check). A function and not a variable: a list
+// at package level is state any code could change.
+func bundleKinds() []string {
+	return []string{"filters", "geoip", "services", "xray", "images", "node", "unbound", "dnsroot", "certs", "os_debs", "panel"}
+}
 
 // bundlesPerKind bounds what one kind lists: the retention of 6.2 keeps a handful of versions, so this is a ceiling and not a page.
 const bundlesPerKind = 50
@@ -52,10 +55,10 @@ func runBundles(ctx context.Context, env Env, args []string) error {
 	if len(pos) != 0 {
 		return usageErr("bundles takes no argument but --json and --kind K")
 	}
-	kinds := bundleKinds
+	kinds := bundleKinds()
 	if kind != "" {
 		known := false
-		for _, k := range bundleKinds {
+		for _, k := range bundleKinds() {
 			known = known || k == kind
 		}
 		if !known {

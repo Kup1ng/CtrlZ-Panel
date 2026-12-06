@@ -429,5 +429,14 @@ func Bounds() []Bound {
 		{"MaxErrorDetail", "length of acme_orders.error_detail, cut on the CA's text in hand before it is stored; nothing shared that racing actors could spend"},
 		{"maxSnippet", "size above which a file in a snippet's place is not one of ours (internal/domainapply), judged on the file in hand; nothing shared that racing actors could spend"},
 		{"maxPairFile", "size above which a file in the place of a certificate or key of the Caddy directory is not one of ours (internal/domainapply), judged on the file in hand; nothing shared that racing actors could spend"},
+		// O10: the host tool (p6-ops 9.3 to 9.5). Each is checked on the one file, listing or output in hand, in the one root process that
+		// holds /run/ctrlz-firewall.lock or /run/ctrlz-host.lock; nothing is stored or shared that racing actors could spend.
+		{"MaxAddrs", "addresses one set of the node file may hold (internal/hostfw, p6-ops 9.5), counted on the one file in hand by the reader; a refused file is a failure of the run, nothing shared that racing actors could spend"},
+		{"MaxAge", "how old written_at of the node file may be before enrol_open is false (internal/hostfw, p6-ops 9.5): compared with the host's clock on the file in hand; stored nowhere"},
+		{"MaxAhead", "how far in front of the host's clock written_at of the node file may be (internal/hostfw, p6-ops 9.5): compared on the file in hand; stored nowhere"},
+		{"MaxResolvers", "pinned resolvers the host file holds (internal/hostops, p6-ops 9.5), counted on the one file in hand; a root file only an operator edits"},
+		{"maxIPJSON", "bytes of the output of one ip -j the firewall run reads (internal/hostops), cut on the output in hand; nothing shared that racing actors could spend"},
+		{"maxOut", "bytes of standard output the host tool keeps of one program it starts (internal/hostexec), cut on the output in hand; nothing shared that racing actors could spend"},
+		{"maxWalk", "entries of the release's configuration tree doctor looks at (internal/hostops, p6-ops 9.4), counted in one walk in hand so a directory a service filled cannot make it run long; nothing shared that racing actors could spend"},
 	}
 }

@@ -91,7 +91,7 @@ func TestNetplanOverride(t *testing.T) {
 
 func TestWorkerDNSLinesRepeatTheFirstAndBlackholeWithNone(t *testing.T) {
 	l, pinned := WorkerDNSLines([]netip.Addr{netip.MustParseAddr("10.0.0.53")})
-	if !pinned || l != [3]string{"CTRLZ_WORKER_DNS1=10.0.0.53", "CTRLZ_WORKER_DNS2=10.0.0.53", "CTRLZ_WORKER_DNS3=10.0.0.53"} {
+	if !pinned || !reflect.DeepEqual(l, []string{"CTRLZ_WORKER_DNS1=10.0.0.53", "CTRLZ_WORKER_DNS2=10.0.0.53", "CTRLZ_WORKER_DNS3=10.0.0.53"}) {
 		t.Fatalf("%v %v", l, pinned)
 	}
 	l, pinned = WorkerDNSLines(nil)
@@ -122,6 +122,34 @@ func TestParseProxy(t *testing.T) {
 			t.Errorf("%q accepted", bad)
 		} else if strings.Contains(err.Error(), "SECRETVALUE") || strings.Contains(err.Error(), "host") {
 			t.Errorf("error quotes the line: %v", err)
+		}
+	}
+}
+
+// Every uplink definition carries all three override blocks and the resolvers, whichever family it was named for. networkd refuses a
+// definition with DHCPv4 and DHCPv6 on and unlike overrides, and a family left alone keeps its resolvers (O10-r1-3 and O10-r1-8 of
+// round 2): the two uplinks on two interfaces, and an uplink4 with no uplink6.
+func TestNetplanOverrideGivesEveryUplinkAllThreeBlocks(t *testing.T) {
+	const three = "      dhcp4-overrides:\n        use-dns: false\n        use-ntp: false\n        use-domains: false\n" +
+		"      dhcp6-overrides:\n        use-dns: false\n        use-ntp: false\n        use-domains: false\n" +
+		"      ra-overrides:\n        use-dns: false\n        use-domains: false\n" +
+		"      nameservers:\n        addresses: [10.0.0.53]\n"
+	for name, text := range map[string]string{
+		"two interfaces": "uplink4 eth0 203.0.113.10/24 203.0.113.1\nuplink6 eth1\nresolver 10.0.0.53\n",
+		"no uplink6":     "uplink4 eth0 203.0.113.10/24 203.0.113.1\nresolver 10.0.0.53\n",
+		"no uplink4":     "uplink6 eth1\nresolver 10.0.0.53\n",
+	} {
+		h, fails := ParseHostFile(text)
+		if len(fails) != 0 {
+			t.Fatalf("%s: %v", name, fails)
+		}
+		got := RenderNetplan(h)
+		want := strings.Count(text, "uplink")
+		if strings.Count(got, three) != want || strings.Count(got, "dhcp6-overrides") != want {
+			t.Errorf("%s: want %d definitions with all three blocks:\n%s", name, want, got)
+		}
+		if strings.Contains(got, "dhcp4: true") || strings.Contains(got, "dhcp6: true") {
+			t.Errorf("%s: the override turns a DHCP family on:\n%s", name, got)
 		}
 	}
 }

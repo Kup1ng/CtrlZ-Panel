@@ -69,7 +69,10 @@ internal/fetch
 internal/geoip
 internal/hostcheck
 internal/hostcli
+internal/hostexec
+internal/hostfw
 internal/hostlock
+internal/hostops
 internal/httpx
 internal/hub
 internal/hub/hubalert

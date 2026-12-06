@@ -201,7 +201,9 @@ func Install(ctx context.Context, cfg InstallConfig, env InstallEnv) int {
 	if !facts.RootHashMismatch && root != nil {
 		if err := trust.CheckNotLab(root, env.AllowLab); err != nil {
 			facts.ArchiveError = "this root holds the keys of the lab test root"
-		} else if man, err = VerifyFirstEntry(cfg.Archive, root, env.Now()); err != nil {
+		} else if man, err = VerifyFirstEntry(cfg.Archive, root, env.Now()); errors.Is(err, errClockBehind) {
+			facts.ClockBeforeCreated = true
+		} else if err != nil {
 			facts.ArchiveError = err.Error()
 		} else {
 			facts.ClockBeforeCreated = env.Now().Unix() < man.CreatedAt
@@ -234,7 +236,12 @@ type installRun struct {
 // errFirstEntryOnly is what the writer of VerifyFirstEntry returns for the second entry: ReadArchive has then verified the first.
 var errFirstEntryOnly = errors.New("first entry verified")
 
-type capture struct{ bytes.Buffer }
+// errClockBehind is a manifest dated further ahead than the host's clock allows; ReadArchive judged the signature first, so the archive is genuine.
+var errClockBehind = errors.New("this host's clock is behind the release")
+
+type capture struct{ buf bytes.Buffer }
+
+func (c *capture) Write(p []byte) (int, error) { return c.buf.Write(p) }
 
 func (*capture) Close() error { return nil }
 
@@ -255,6 +262,11 @@ func VerifyFirstEntry(archive string, root *signv1.Root, now time.Time) (*signv1
 			}
 			return nil, errFirstEntryOnly
 		})
+	if errors.Is(err, manifest.ErrFuture) {
+		// A clock more than the day of FutureSlack behind the manifest is the clock refusal (29), not a failed signature (26): the
+		// operator's fix is to set the time, and "the dates do not pass" sends them to the archive (O10-r1-5 of round 2).
+		return nil, errClockBehind
+	}
 	if err != nil && !errors.Is(err, errFirstEntryOnly) {
 		return nil, fmt.Errorf("%s", classify(err))
 	}
@@ -274,7 +286,7 @@ func manifestOf(c *capture, root *signv1.Root, now time.Time) (*signv1.Manifest,
 		return nil, errors.New("the release file has no manifest")
 	}
 	env := &signv1.Envelope{}
-	if err := protojson.Unmarshal(c.Bytes(), env); err != nil {
+	if err := protojson.Unmarshal(c.buf.Bytes(), env); err != nil {
 		return nil, errors.New("the manifest does not decode")
 	}
 	m, err := manifest.VerifyManifest(env, root, signv1.Kind_KIND_PANEL, now.Unix())
@@ -549,9 +561,14 @@ func (s *installRun) applyNetplan(ctx context.Context, host HostFile) error {
 	}
 	prev, rerr := os.ReadFile(p.Netplan)
 	had := rerr == nil
-	if had && string(prev) == np {
+	marker := filepath.Join(p.HostTool.StateDir, netplanAppliedFile)
+	if had && string(prev) == np && appliedMarker(marker) == sha([]byte(np)) {
 		return nil
 	}
+	// A file equal to the render is not proof that netplan applied it: a run killed between the write and the apply leaves exactly
+	// that, and the override would then only be generated at the next boot, where a refusal means no network (O10-r1-6 of round 2).
+	// The marker is written after a successful apply and holds the hash of what was applied.
+	_ = os.Remove(marker)
 	if err := mkdirWrite(p.Netplan, []byte(np), 0o600); err != nil {
 		return fmt.Errorf("writing the netplan override: %w", err)
 	}
@@ -564,7 +581,24 @@ func (s *installRun) applyNetplan(ctx context.Context, host HostFile) error {
 		_, _ = env.Run.Run(ctx, "netplan", "apply") // the state before this run, best effort
 		return errors.New("netplan apply failed: netplan refused the override, so it was taken away again and the network is as it was; check the interface names and the static4 lines of /etc/ctrlz/firewall.conf")
 	}
+	if err := os.MkdirAll(p.HostTool.StateDir, 0o755); err != nil {
+		return fmt.Errorf("the netplan marker: %w", err)
+	}
+	if err := WriteAtomic(p.HostTool.StateDir, netplanAppliedFile, []byte(sha([]byte(np))), 0o644, nil); err != nil {
+		return fmt.Errorf("the netplan marker: %w", err)
+	}
 	return nil
+}
+
+// netplanAppliedFile holds the sha256 of the override netplan last accepted.
+const netplanAppliedFile = "netplan-applied"
+
+func appliedMarker(path string) string {
+	b, err := readCapped(path, 256)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
 
 // hostFile reads /etc/ctrlz/firewall.conf, or writes it from the host as it is now (an existing file stays: only an operator changes it).
@@ -685,7 +719,7 @@ func (s *installRun) envLines(host HostFile) []string {
 		lines = append(lines, "CTRLZ_ADMIN_HOST="+s.cfg.AdminHost)
 	}
 	dns, _ := WorkerDNSLines(host.Resolvers)
-	return append(lines, dns[:]...)
+	return append(lines, dns...)
 }
 
 // composeEnv is a new compose.env: the release's example file, the profile's file, and the lines the install owns, in the shape of
@@ -716,11 +750,14 @@ func (s *installRun) composeEnv(host HostFile) (string, error) {
 	return text, nil
 }
 
+// chronyConfHeader marks the file as the install's; the firewall run reads it (applyRun.chronyIsOurs).
+const chronyConfHeader = "# Written by `ctrlz install` from deploy/chrony/panel.conf (p6-ops 9.3 step 4). Do not edit.\n"
+
 // ChronyConf is /etc/chrony/chrony.conf from deploy/chrony/panel.conf: the --ntp sources as `server ... iburst` lines, or none
 // (a panel with no route out serves its own time at stratum 10, `local stratum 10 orphan`, which panel.conf holds).
 func ChronyConf(panelConf string, ntp []string) string {
 	var b strings.Builder
-	b.WriteString("# Written by `ctrlz install` from deploy/chrony/panel.conf (p6-ops 9.3 step 4). Do not edit.\n")
+	b.WriteString(chronyConfHeader)
 	b.WriteString(strings.TrimRight(panelConf, "\n"))
 	b.WriteString("\n")
 	for _, n := range ntp {
@@ -814,7 +851,9 @@ type bundleFile struct {
 }
 
 // bundleOrder is the order of 9.1: node first, because the install command of a node needs it.
-var bundleOrder = []string{"node", "xray", "dnsroot", "geoip", "services", "filters"}
+func bundleOrder() []string {
+	return []string{"node", "xray", "dnsroot", "geoip", "services", "filters"}
+}
 
 func listBundleFiles(dir string) ([]bundleFile, error) {
 	ents, err := os.ReadDir(dir)
@@ -837,13 +876,14 @@ func listBundleFiles(dir string) ([]bundleFile, error) {
 		}
 		out = append(out, bundleFile{Path: filepath.Join(dir, name), Kind: kind, Version: v})
 	}
+	order := bundleOrder()
 	rank := func(k string) int {
-		for i, o := range bundleOrder {
+		for i, o := range order {
 			if o == k {
 				return i
 			}
 		}
-		return len(bundleOrder)
+		return len(order)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return rank(out[i].Kind) < rank(out[j].Kind) })
 	return out, nil

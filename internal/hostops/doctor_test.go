@@ -175,3 +175,34 @@ func TestDoctorReportsKekRootWithoutLeakingAnything(t *testing.T) {
 		t.Errorf("detail after removal %q", got.Detail)
 	}
 }
+
+// A name under a directory a service writes can hold an escape sequence; doctor prints its details to root's terminal (O10-r1-9 of
+// round 2). The pure function runs everywhere; the row test needs the file modes of Linux.
+func TestPrintableWritesEveryControlByteAsAnEscape(t *testing.T) {
+	got := printable("a\x1b[2J\x1b]0;x\x07 b\r\n\x7f \xc3\xa9 ok /etc/chrony/ctrlz-nts/f")
+	if strings.ContainsAny(got, "\x1b\x07\r\n\x7f") || strings.ContainsRune(got, 0xc3) {
+		t.Fatalf("a control or non-ASCII byte got through: %q", got)
+	}
+	if want := `a\x1b[2J\x1b]0;x\x07 b\x0d\x0a\x7f \xc3\xa9 ok /etc/chrony/ctrlz-nts/f`; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDoctorRowNamingAHostileFileNameHoldsNoEscape(t *testing.T) {
+	r := newDoctorRig(t)
+	bad := filepath.Join(r.env.Paths.Chrony, "ctrlz-nts", "\x1b[2K\x1b[1Aok")
+	if err := os.WriteFile(bad, []byte("x"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(bad, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	r.owners[bad] = [2]int{serviceUID, 990}
+	row := r.run(t)["chrony nts directory"]
+	if row.OK {
+		t.Fatal("a world-writable file in the NTS directory passed")
+	}
+	if strings.Contains(row.Detail, "\x1b") || !strings.Contains(row.Detail, `\x1b[2K`) {
+		t.Fatalf("the detail prints the name raw: %q", row.Detail)
+	}
+}

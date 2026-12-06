@@ -66,7 +66,23 @@ type doctor struct {
 }
 
 func (d *doctor) add(name string, ok bool, format string, a ...any) {
-	d.out = append(d.out, DoctorCheck{Name: name, OK: ok, Detail: fmt.Sprintf(format, a...)})
+	d.out = append(d.out, DoctorCheck{Name: name, OK: ok, Detail: printable(fmt.Sprintf(format, a...))})
+}
+
+// printable makes a detail safe for root's terminal. A detail names paths below directories a service writes (the NTS directory the
+// hub fills, the inbox) and the names the stack reports, and a file name can hold an escape sequence that moves the cursor and
+// rewrites the rows above it, so a failed row could look like an OK one (O10-r1-9 of round 2). Every byte outside printable ASCII
+// is written as \xNN. It is applied in one place for every row, so a row added later is covered too.
+func printable(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c > 0x7e {
+			fmt.Fprintf(&b, "\\x%02x", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // owned judges one path against an owner and a mode. A link is never followed: a path that is one is a finding.
@@ -272,8 +288,14 @@ func failureLine(st hostfw.State) string {
 	return "a failure or a changed table within 24 hours, or the timer is late"
 }
 
-// oneShots are the services that run once and end with exit 0.
-var oneShots = map[string]bool{"caddy-init": true, "migrate": true, "rekey": true, "domain-apply": true, "migrate-analytics": true}
+// oneShot says a service runs once and ends with exit 0.
+func oneShot(name string) bool {
+	switch name {
+	case "caddy-init", "migrate", "rekey", "domain-apply", "migrate-analytics":
+		return true
+	}
+	return false
+}
 
 func (d *doctor) health(ctx context.Context) {
 	if d.env.Compose == nil {
@@ -302,7 +324,7 @@ func (d *doctor) health(ctx context.Context) {
 		}
 		switch {
 		case state == "running" && (health == "" || health == "healthy"):
-		case state == "exited" && oneShots[name] && exit == "0":
+		case state == "exited" && oneShot(name) && exit == "0":
 		default:
 			bad = append(bad, fmt.Sprintf("%s is %s %s", name, state, health))
 		}

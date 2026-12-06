@@ -107,7 +107,7 @@ func newRig(t *testing.T) *rig {
 	p := Paths{
 		EtcDir: filepath.Join(d, "etc"), FirewallFile: filepath.Join(d, "etc", "firewall.nft"), HostFile: filepath.Join(d, "etc", "firewall.conf"),
 		ComposeEnv: filepath.Join(d, "etc", "compose.env"), NftablesConf: filepath.Join(d, "nftables.conf"),
-		FallbackFile: filepath.Join(d, "lib", "fallback.nft"), ChronyAllow: filepath.Join(d, "chrony", "ctrlz.conf"),
+		FallbackFile: filepath.Join(d, "lib", "fallback.nft"), ChronyAllow: filepath.Join(d, "chrony", "ctrlz.conf"), ChronyConf: filepath.Join(d, "chrony", "chrony.conf"),
 		HostFwDir: filepath.Join(d, "hostfw"), SecretsDir: filepath.Join(d, "secrets"), StateDir: filepath.Join(d, "state"),
 		LockPath: filepath.Join(d, "fw.lock"), HostLockPath: filepath.Join(d, "host.lock"), RestorePath: filepath.Join(d, "restore.json"),
 		ResolvConf: filepath.Join(d, "resolv.conf"),
@@ -639,5 +639,70 @@ func TestWorkerRecreateHasABoundOfItsOwnAboveTheGracePeriod(t *testing.T) {
 	r.apply()
 	if left < 60*time.Second {
 		t.Fatalf("the recreate had %v left: less than the worker's 45 s stop grace plus a start", left)
+	}
+}
+
+// Install step 4 runs the firewall twice (in process and as Docker's ExecStartPre) before chrony is configured and restarted, and
+// host-debs.sh leaves the package inactive. That is no failure: one would hold host_firewall for 24 hours after every install
+// (O10-r1-1 of round 2). Once the install has written chrony's configuration, an inactive chrony is one.
+func TestChronyDownBeforeTheInstallConfiguredItIsNoFailure(t *testing.T) {
+	r := newRig(t)
+	r.run.inactive["chrony.service"] = true
+	r.nodes(goodFile(r.now))
+	if code := r.apply(); code != FirewallOK {
+		t.Fatalf("exit %d", code)
+	}
+	if st := r.state(); len(st.Failures) != 0 || !st.LastFailureAt.IsZero() {
+		t.Fatalf("a fresh install run recorded %v, last failure %v", st.Failures, st.LastFailureAt)
+	}
+	// The install writes chrony.conf, restarts chrony: it is up and the next run is clean.
+	r.write(r.env.Paths.ChronyConf, ChronyConf("local stratum 10 orphan\n", nil))
+	delete(r.run.inactive, "chrony.service")
+	r.now = r.now.Add(time.Minute)
+	r.nodes(goodFile(r.now))
+	r.apply()
+	if st := r.state(); len(st.Failures) != 0 || !st.LastFailureAt.IsZero() {
+		t.Fatalf("the run after the install recorded %v", st.Failures)
+	}
+	// A chrony that goes down on a configured host is a failure, and a conf that is not the install's does not excuse it.
+	r.run.inactive["chrony.service"] = true
+	r.now = r.now.Add(time.Minute)
+	r.nodes(goodFile(r.now))
+	r.apply()
+	if got := strings.Join(r.state().Failures, "|"); !strings.Contains(got, "chrony.service") {
+		t.Fatalf("a configured host with chrony down: failures %q", got)
+	}
+}
+
+// With no nodes.json the sets are empty (p6-ops 9.5). The sets of an earlier file are kept for a file that is refused or stale, not
+// for one that was removed (O10-r1-4 of round 2); and once forgotten they do not come back with the next refused file.
+func TestAbsentNodeFileEmptiesTheSetsAfterAnAcceptedOne(t *testing.T) {
+	r := newRig(t)
+	f := goodFile(r.now)
+	f.EnrolOpen = true
+	r.nodes(f)
+	r.apply()
+	if text, _ := os.ReadFile(r.env.Paths.FirewallFile); !strings.Contains(string(text), "185.12.64.7") {
+		t.Fatal("the accepted file did not open the node")
+	}
+	path := filepath.Join(r.env.Paths.HostFwDir, "nodes.json")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	r.now = r.now.Add(time.Minute)
+	if code := r.apply(); code != FirewallOK {
+		t.Fatalf("exit %d", code)
+	}
+	if text, _ := os.ReadFile(r.env.Paths.FirewallFile); strings.Contains(string(text), "185.12.64.7") {
+		t.Fatal("a missing file left the node's address open")
+	}
+	if st := r.state(); st.Sets != nil || len(st.Failures) != 0 {
+		t.Fatalf("state after the removal: sets %v, failures %v", st.Sets, st.Failures)
+	}
+	r.now = r.now.Add(time.Minute)
+	r.write(path, `{"nodes":["10.0.0.1/8"]}`)
+	r.apply()
+	if text, _ := os.ReadFile(r.env.Paths.FirewallFile); strings.Contains(string(text), "185.12.64.7") {
+		t.Fatal("a refused file brought the forgotten sets back")
 	}
 }

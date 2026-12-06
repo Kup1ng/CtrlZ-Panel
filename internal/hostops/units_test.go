@@ -167,6 +167,13 @@ func TestApplyHostWritesExactlyTheReleasesUnitsAndRemovesOnlyOldOnes(t *testing.
 	if !strings.Contains(strings.Join(run.calls, "|"), "systemctl enable ctrlz-panel.service") || !strings.Contains(strings.Join(run.calls, "|"), "systemctl enable ctrlz-firewall.path") {
 		t.Fatalf("calls %v", run.calls)
 	}
+	// Nothing else starts the cert-apply timer: enabled alone it stays inactive until the next reboot (O10-r1-2 of round 2).
+	if !strings.Contains(strings.Join(run.calls, "|"), "systemctl enable --now ctrlz-cert-apply.timer") {
+		t.Fatalf("the cert-apply timer is not started: %v", run.calls)
+	}
+	if strings.Contains(strings.Join(run.calls, "|"), "--now ctrlz-panel.service") || strings.Contains(strings.Join(run.calls, "|"), "--now ctrlz-firewall") {
+		t.Fatalf("a unit that is started elsewhere was started by ApplyHost: %v", run.calls)
+	}
 	// A newer release without the cert-apply timer: only what ApplyHost wrote and the release lacks goes.
 	if err := os.Remove(filepath.Join(host, "units", "ctrlz-cert-apply.timer")); err != nil {
 		t.Fatal(err)

@@ -26,6 +26,7 @@ type Paths struct {
 	NftablesConf string // /etc/nftables.conf
 	FallbackFile string // /usr/local/lib/ctrlz/firewall-fallback.nft
 	ChronyAllow  string // /etc/chrony/ctrlz-nodes.d/ctrlz.conf
+	ChronyConf   string // /etc/chrony/chrony.conf
 	HostFwDir    string // /srv/ctrlz/hostfw
 	SecretsDir   string // /srv/ctrlz/secrets
 	StateDir     string // /var/lib/ctrlz-host
@@ -40,7 +41,7 @@ func DefaultPaths() Paths {
 	return Paths{
 		EtcDir: "/etc/ctrlz", FirewallFile: "/etc/ctrlz/firewall.nft", HostFile: HostFilePath, ComposeEnv: "/etc/ctrlz/compose.env",
 		NftablesConf: "/etc/nftables.conf", FallbackFile: "/usr/local/lib/ctrlz/firewall-fallback.nft",
-		ChronyAllow: "/etc/chrony/ctrlz-nodes.d/ctrlz.conf", HostFwDir: "/srv/ctrlz/hostfw", SecretsDir: "/srv/ctrlz/secrets",
+		ChronyAllow: "/etc/chrony/ctrlz-nodes.d/ctrlz.conf", ChronyConf: "/etc/chrony/chrony.conf", HostFwDir: "/srv/ctrlz/hostfw", SecretsDir: "/srv/ctrlz/secrets",
 		StateDir: "/var/lib/ctrlz-host", LockPath: "/run/ctrlz-firewall.lock", HostLockPath: hostlock.DefaultPath,
 		RestorePath: hostlock.DefaultRestorePath, ResolvConf: "/run/systemd/resolve/resolv.conf",
 	}
@@ -247,8 +248,11 @@ func (a *applyRun) nodeSets() hostfw.Sets {
 	var sets hostfw.Sets
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		// No file: the sets are empty (right before the first enrolment) unless an earlier file is kept.
-		return a.kept()
+		// No file: the sets are empty (9.5), so 9443, 4460 and 123 are closed. The kept-sets rule belongs to a file that is refused
+		// or stale, not to one that is gone: a wiped directory must close what the file opened, and the forgotten sets are not
+		// brought back by a later refused file either.
+		a.st.Sets = nil
+		return hostfw.Sets{}
 	case err != nil:
 		a.fail("nodes.json: not a regular file within its limit")
 		return a.kept()
@@ -466,9 +470,23 @@ func (a *applyRun) units() {
 			a.fail(u + " was not active")
 		}
 	}
-	if !a.active("chrony.service") {
+	if a.chronyIsOurs() && !a.active("chrony.service") {
 		a.fail("chrony.service is not active")
 	}
+}
+
+// chronyIsOurs says the install has written chrony's configuration. Until then chrony is the distribution's package, held inactive by
+// policy-rc.d (host-debs.sh) and restarted by the install's last step, so the run of install step 4 and the ExecStartPre run of
+// `enable --now docker` both find it down. One recorded failure holds host_firewall for 24 hours (State.Standing), so a fresh install
+// would raise the alert and `ctrlz doctor` would fail its first smoke. Judged from the file that step writes, so a host whose
+// chrony went down after the install is still a failure.
+func (a *applyRun) chronyIsOurs() bool {
+	p := a.env.Paths.ChronyConf
+	if p == "" {
+		return false
+	}
+	b, err := readCapped(p, 1<<20)
+	return err == nil && strings.HasPrefix(string(b), chronyConfHeader)
 }
 
 // network runs the address, route and resolver checks, but only once network-online.target is active.
@@ -532,7 +550,7 @@ func (a *applyRun) workerDNS(h HostFile) {
 	if len(envText) == 0 && errors.Is(err, os.ErrNotExist) {
 		return // before the first install there is no environment file to keep
 	}
-	next, changed := ReplaceEnvLines(string(envText), lines[:])
+	next, changed := ReplaceEnvLines(string(envText), lines)
 	if changed {
 		if err := WriteAtomic(filepath.Dir(p.ComposeEnv), filepath.Base(p.ComposeEnv), []byte(next), 0o644, nil); err != nil {
 			a.fail("compose.env: not written")
