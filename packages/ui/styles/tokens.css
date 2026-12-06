@@ -35,6 +35,9 @@ html.flat-light {
   --accent: oklch(73.04% 0.1555 235.48);
   --accent-foreground: oklch(15% 0.03 235.48);
   --success: oklch(73.29% 0.1947 148.61);
+  /* The soft success chip on the secondary surface (an account row of the ACME dialog) fell under 4.5:1 with the stock foreground, which is a mix of the
+     fill; the text token measured on that surface is the one to use (statusText.test.ts). Dark already uses the fill itself. */
+  --success-soft-foreground: var(--success-text);
   --warning: oklch(78.19% 0.1595 70.13);
   /* D39 Q2: darkened so the light text on it reaches 4.71:1. The export's 65.32% gave 3.50. */
   --danger: oklch(58% 0.2342 23.54);

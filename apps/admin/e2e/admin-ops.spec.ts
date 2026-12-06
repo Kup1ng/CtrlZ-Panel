@@ -1,5 +1,6 @@
 import {alertFixture, nodeFixture} from "@ctrlz/api-client/testing/adminFixtures.ts";
 import {createNodeMock} from "@ctrlz/api-client/testing/nodeMock.ts";
+import {acmeSettingsFixture} from "@ctrlz/api-client/testing/opsFixtures.ts";
 import {createOpsMock} from "@ctrlz/api-client/testing/opsMock.ts";
 import type {Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
@@ -179,7 +180,9 @@ for (const {lang, dir} of LANGS) {
     });
 
     test("ACME settings: ZeroSSL is picked first, the keys are typed, and the CA and the keys go in one write", async ({page, context, baseURL}) => {
-      const w = world();
+      // The route refuses ZeroSSL while a host issues by itself (`caa_ca`, spec 5.6: the CAA proof binds the Let's Encrypt account), so this admin
+      // starts with both hosts off. The default fixture has the panel host on, and the answer to this write would be that 422.
+      const w = world({acme: acmeSettingsFixture({auto_panel: false})});
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await goto(page, "/certificates?dialog=acme", "pages.certificates.title");
       const dialog = page.getByRole("dialog", {name: O("acme.title")});
@@ -207,6 +210,8 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByRole("button", {name: new RegExp(O("acme.ca"))}).click();
       await page.getByRole("option", {name: O("acme.cas.letsencrypt")}).click();
       await expect(dialog.getByTestId("acme-eab")).toHaveCount(0);
+      // The key goes to whatever holds the focus: the list that has just closed has not given it back to the select yet, and a key pressed at once is its own.
+      await expect.poll(() => dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
       await page.keyboard.press("Escape");
       // Nothing visible was unsaved, so the dialog closes without a discard ask.
       await expect(dialog).toHaveCount(0);
