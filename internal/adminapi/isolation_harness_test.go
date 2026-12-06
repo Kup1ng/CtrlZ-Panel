@@ -437,7 +437,7 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 			func() *aresp { return e.b.post("/updates/filters:fetch", nil) }),
 		"listBundles": e.reads(login, "/bundles", nil),
 		"activateBundle": e.elsewhere(202, "asks the worker to activate a staged bundle", `SELECT count(*) FROM ctrlz.bundle_requests WHERE action = 'activate'`,
-			func() { e.login(); e.id = isoBundle(t, r, "geoip", 91, "staged") },
+			func() { e.login(); e.id = isoBundle(t, r, "node", 91, "staged") },
 			func() *aresp { return e.b.post("/bundles/"+e.id+":activate", nil) }),
 		"rollbackBundle": e.elsewhere(202, "asks the worker to roll a catalog kind back", `SELECT count(*) FROM ctrlz.bundle_requests WHERE action = 'rollback'`,
 			func() {
@@ -548,8 +548,8 @@ func isoBundle(t *testing.T, r *rig, kind string, version int, state string) str
 	}
 	var id string
 	r.env.Scan(t, `INSERT INTO ctrlz.bundles (kind, version, sha256, store_ref, state, origin, signer, manifest_sha256, size_bytes)
-VALUES ($1, $2, decode(repeat('ab', 32), 'hex'), $1 || '/' || $2, $3, 'upload', 'panel', decode(repeat('cd', 32), 'hex'), 10) RETURNING id::text`,
-		[]any{kind, version, state}, &id)
+VALUES ($1, $2, decode(repeat('ab', 32), 'hex'), $4, $3, 'upload', 'panel', decode(repeat('cd', 32), 'hex'), 10) RETURNING id::text`,
+		[]any{kind, version, state, fmt.Sprintf("%s/%d", kind, version)}, &id)
 	return id
 }
 

@@ -1950,10 +1950,11 @@ paths:
     post:
       tags: [nodes]
       operationId: activateBundle
-      summary: Put a staged or previous bundle version into use (p6-ops 6.2 item 5, 10.1)
+      summary: Name a staged bundle version as the one the node pages offer first (p6-ops 6.2 item 5, 10.1)
       description: |
-        Writes an `activate` request that the worker takes. A data kind goes into use; any other kind only changes the version the node pages offer
-        first and installs nothing. Errors: `not_found`, `bundle_state`, `below_min_version`.
+        Writes an `activate` request that the worker takes. Only a `staged` row of a binary kind; it changes the version the node pages offer first
+        and installs nothing. A data kind (`filters`, `services`, `geoip`, `dnsroot`) is activated by its importer when it is staged, so asking for
+        it here is `kind_refused`. Errors: `not_found`, `bundle_state`, `below_min_version`, `kind_refused`.
       x-ctrlz-auth: admin-fresh
       x-ctrlz-rate: admin-write
       x-ctrlz-token: none
@@ -2032,7 +2033,7 @@ paths:
       summary: One chunk of an upload (p6-ops 10.1)
       description: |
         A raw body of `application/octet-stream`, 1 MiB, the last one shorter, streamed to the inbox by a 32 KiB buffer and never held. The chunk
-        that was expected is `next_chunk`; a resend of the one before is taken again at the same place. Errors: `not_found`, `chunk_order`, `chunk_size`.
+        that was expected is `next_chunk`; a chunk that was counted already, or one that is not the expected one, is `chunk_order` and writes nothing; a body of the wrong length is `chunk_size` and counts nothing, so the same chunk can be sent again. Errors: `not_found`, `chunk_order`, `chunk_size`.
       x-ctrlz-auth: admin-fresh
       x-ctrlz-rate: admin-upload
       x-ctrlz-token: none

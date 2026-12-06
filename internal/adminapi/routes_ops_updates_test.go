@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -14,6 +15,9 @@ import (
 func TestOpsListUpdatesGivesTheTenClassesAndTheirPathTexts(t *testing.T) {
 	r := newOpsRig(t)
 	r.f.classes[0].LastError, r.f.classes[0].AvailableNote = "held", "waiting for approval"
+	at := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	// The class os reads its age from the os_debs row, and a class with no active row has none (O13-r1-5).
+	r.f.bundles = append(r.f.bundles, store.Bundle{ID: uuid.New(), Kind: "os_debs", Version: 3, State: "active", ActivatedAt: &at})
 	var v gen.UpdatesView
 	r.get("/updates").want(200, "").into(&v)
 	if len(v.Items) != 10 {
@@ -26,11 +30,16 @@ func TestOpsListUpdatesGivesTheTenClassesAndTheirPathTexts(t *testing.T) {
 	want := map[gen.UpdateClassName]gen.UpdateRowPath{
 		"filters": gen.UpdateRowPathSourceFiles, "services": gen.UpdateRowPathSourceFiles, "geoip": gen.UpdateRowPathSourceFiles,
 		"dnsroot": gen.UpdateRowPathRootZone, "xray": gen.UpdateRowPathBundle, "unbound": gen.UpdateRowPathBundle, "node": gen.UpdateRowPathBundle,
-		"os": gen.UpdateRowPathBundle, "panel": gen.UpdateRowPathServerBundle, "certificate": gen.UpdateRowPathCertificateUpload,
+		"os": gen.UpdateRowPathServerBundle, "panel": gen.UpdateRowPathServerBundle, "certificate": gen.UpdateRowPathCertificateUpload,
 	}
 	for c, p := range want {
 		if paths[c] != p {
 			t.Errorf("path of %s = %q, want %q", c, paths[c], p)
+		}
+	}
+	for _, it := range v.Items {
+		if (it.Class == "os") != (it.ActivatedAt != nil) {
+			t.Errorf("activated_at of %s = %v", it.Class, it.ActivatedAt)
 		}
 	}
 	if v.Items[0].HeldReason == nil || *v.Items[0].HeldReason != "waiting for approval" {
@@ -98,9 +107,12 @@ func TestOpsListBundlesFiltersByKind(t *testing.T) {
 func TestOpsActivateBundleRefusalsAndSuccess(t *testing.T) {
 	r := newOpsRig(t)
 	floor := int64(10)
-	active := addBundle(r, "geoip", 10, "active", &floor)
-	low := addBundle(r, "geoip", 9, "staged", nil)
-	ok := addBundle(r, "geoip", 11, "staged", nil)
+	active := addBundle(r, "node", 10, "active", &floor)
+	low := addBundle(r, "node", 9, "staged", nil)
+	ok := addBundle(r, "node", 11, "staged", nil)
+	// A data kind is activated by its importer; a request for :activate on one would only end in kind_refused at the worker (O13-r1-3).
+	data := addBundle(r, "filters", 12, "staged", nil)
+	r.post("/bundles/"+data.ID.String()+":activate", nil).want(422, "kind_refused")
 	r.post("/bundles/"+uuid.NewString()+":activate", nil).want(404, "not_found")
 	r.post("/bundles/"+active.ID.String()+":activate", nil).want(409, "bundle_state")
 	r.post("/bundles/"+low.ID.String()+":activate", nil).want(409, "below_min_version")
@@ -108,7 +120,7 @@ func TestOpsActivateBundleRefusalsAndSuccess(t *testing.T) {
 		t.Fatal("a refusal wrote")
 	}
 	r.post("/bundles/"+ok.ID.String()+":activate", nil).want(202, "")
-	if len(r.f.requests) != 1 || r.f.requests[0].Action != "activate" || r.f.requests[0].Kind != "geoip" || r.f.requests[0].Version != 11 {
+	if len(r.f.requests) != 1 || r.f.requests[0].Action != "activate" || r.f.requests[0].Kind != "node" || r.f.requests[0].Version != 11 {
 		t.Fatalf("requests = %+v", r.f.requests)
 	}
 	if got := r.auditActions(); len(got) != 1 || got[0] != "bundle.activate" {

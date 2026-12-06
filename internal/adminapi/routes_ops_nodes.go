@@ -23,7 +23,9 @@ import (
 
 // fetchableKinds are the kinds a node fetches (7.1). geoip and dnsroot are listed by the hub for every node (the active row), the other four only
 // for a node that has a node_bundle_wants row, which POST /nodes/{id}/bundles:fetch writes.
-var fetchableKinds = []string{"geoip", "dnsroot", "node", "xray", "unbound", "os_debs"}
+func fetchableKinds() []string {
+	return []string{"geoip", "dnsroot", "node", "xray", "unbound", "os_debs"}
+}
 
 func wantable(kind string) bool {
 	return kind == "node" || kind == "xray" || kind == "unbound" || kind == "os_debs"
@@ -58,6 +60,38 @@ func enumWord(s, prefix string) string {
 	return strings.TrimPrefix(strings.ToLower(s), prefix)
 }
 
+// The bounds of the response schema that the node's values are held to.
+const (
+	serialTop      = 1<<32 - 1    // RootZoneView.serial
+	lastDateSecond = 253402300799 // 9999-12-31T23:59:59Z, the last second a date-time of the document can name
+	wordBytes      = 64           // NodeBundleRow.fetch_code
+)
+
+// inSafeRange keeps a number the schema allows (0 to 2^53-1) and makes any other 0, which the page reads as not reported.
+func inSafeRange(n int64) int64 {
+	if n < 0 || n > maxSafeInt {
+		return 0
+	}
+	return n
+}
+
+// isWord is the pattern ^[a-z][a-z0-9_.-]*$ of the schema, at most 64 bytes; the empty string is no word.
+func isWord(s string) bool {
+	if s == "" || len(s) > wordBytes {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+		case i > 0 && (c >= '0' && c <= '9' || c == '_' || c == '.' || c == '-'):
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func parseNodeBundleInfo(raw []byte) nodeBundleInfo {
 	var in nodeBundleInfo
 	if json.Unmarshal(raw, &in) != nil {
@@ -67,11 +101,35 @@ func parseNodeBundleInfo(raw []byte) nodeBundleInfo {
 		in.Bundles = in.Bundles[:8]
 	}
 	for i := range in.Bundles {
-		in.Bundles[i].Kind = enumWord(in.Bundles[i].Kind, "kind_")
-		in.Bundles[i].State = enumWord(in.Bundles[i].State, "bundle_report_state_")
+		b := &in.Bundles[i]
+		b.Kind = enumWord(b.Kind, "kind_")
+		b.State = enumWord(b.State, "bundle_report_state_")
+		// What a node says is the node's: each value is held to the bound the response schema states, so a compromised node cannot put a
+		// string or a number outside the document into the page (O13-r1-13). A value outside it is a missing one.
+		if b.Code != "" && !isWord(b.Code) {
+			b.Code = ""
+		}
+		b.Version = inSafeRange(b.Version)
+		b.InstalledVersion = inSafeRange(b.InstalledVersion)
+	}
+	if in.RootVersion != nil && inSafeRange(*in.RootVersion) != *in.RootVersion {
+		in.RootVersion = nil
 	}
 	if in.RootZone != nil {
 		in.RootZone.State = enumWord(in.RootZone.State, "root_zone_state_")
+		switch in.RootZone.State {
+		case "none", "fresh", "stale_online", "stale_isolated":
+		default:
+			in.RootZone = nil
+		}
+	}
+	if rz := in.RootZone; rz != nil {
+		if rz.Serial < 0 || rz.Serial > serialTop {
+			rz.Serial = 0
+		}
+		if rz.ExpiresAt < 0 || rz.ExpiresAt > lastDateSecond {
+			rz.ExpiresAt = 0
+		}
 	}
 	if len(in.OSVersion) > 64 || strings.ContainsFunc(in.OSVersion, func(r rune) bool { return r < ' ' || r == 0x7f }) {
 		in.OSVersion = ""
@@ -96,7 +154,7 @@ func (s *Server) GetNodeBundles(ctx context.Context, req gen.GetNodeBundlesReque
 		if err != nil {
 			return err
 		}
-		for _, kind := range fetchableKinds {
+		for _, kind := range fetchableKinds() {
 			row := gen.NodeBundleRow{Kind: gen.NodeBundleRowKind(kind)}
 			var wanted int64
 			if wantable(kind) {

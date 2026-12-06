@@ -54,6 +54,20 @@ func sampleRequest(t *testing.T, op apispec.Operation) (string, any) {
 	return c.Path, c.Body
 }
 
+// sampleHeader is the content type of the baseline: a raw-body operation (the chunk route) is refused by the check in front of the gate unless it carries
+// application/octet-stream, and the call helper would otherwise say JSON.
+func sampleHeader(t *testing.T, op apispec.Operation) map[string]string {
+	t.Helper()
+	m, err := baselines()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ct := m[op.ID].Header["Content-Type"]; ct != "" {
+		return map[string]string{"Content-Type": ct}
+	}
+	return nil
+}
+
 func adminOps(t *testing.T) []apispec.Operation {
 	t.Helper()
 	ops, err := apispec.Parse(adminapidoc.Admin(), ratelimit.Admin)
@@ -81,7 +95,7 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 			continue
 		}
 		p, body := sampleRequest(t, op)
-		anon.call(op.Method, p, body).want(401, "session_expired")
+		anon.call(op.Method, p, body, sampleHeader(t, op)).want(401, "session_expired")
 	}
 
 	// 2. A setup session: only admin-setup routes get through.
@@ -97,7 +111,7 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 			continue
 		}
 		p, body := sampleRequest(t, op)
-		res := setup.call(op.Method, p, body)
+		res := setup.call(op.Method, p, body, sampleHeader(t, op))
 		if op.Auth == apispec.AdminSetup {
 			if res.Code == 401 || res.Code == 403 {
 				t.Errorf("%s in setup: %d %s", op.Key(), res.Code, res.Body)
@@ -121,7 +135,7 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 			continue
 		}
 		p, body := sampleRequest(t, op)
-		res := ready.call(op.Method, p, body)
+		res := ready.call(op.Method, p, body, sampleHeader(t, op))
 		if op.Auth == apispec.AdminFresh {
 			fresh++
 			if op.StepUp {

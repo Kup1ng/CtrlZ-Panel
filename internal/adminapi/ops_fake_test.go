@@ -37,6 +37,9 @@ type fakeOps struct {
 	certs     []store.CertRow
 	revs      map[uuid.UUID]store.Revocation
 	orderOpen bool
+	// commitErr is what the commit of a transaction answers after its function succeeded: a context that was cancelled or a restart of Postgres. The
+	// fake keeps what the function wrote, so a test that sets it asserts on the files, which a rollback could not undo.
+	commitErr error
 }
 
 func newFakeOps() *fakeOps {
@@ -56,7 +59,10 @@ func (f *fakeOps) WithOps(ctx context.Context, _ bool, fn func(opsTx) error) err
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ctx = ctx
-	return fn(f)
+	if err := fn(f); err != nil {
+		return err
+	}
+	return f.commitErr
 }
 
 func (f *fakeOps) Context() context.Context { return f.ctx }
@@ -320,3 +326,13 @@ func (f *fakeOps) RevocationsFor(ids []uuid.UUID) (map[uuid.UUID]store.Revocatio
 }
 
 var _ opsStore = (*fakeOps)(nil)
+
+func (f *fakeOps) BundlesLive() ([]store.Bundle, error) {
+	var out []store.Bundle
+	for _, b := range f.bundles {
+		if b.State == "active" || b.State == "previous" {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}

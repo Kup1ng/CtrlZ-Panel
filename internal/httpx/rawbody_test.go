@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -107,4 +108,26 @@ func TestRawBodyDefectNamesWhatIsWrong(t *testing.T) {
 			t.Errorf("%s was accepted", name)
 		}
 	}
+}
+
+// deadlineRecorder is a ResponseWriter whose connection deadline can be read back.
+type deadlineRecorder struct {
+	http.ResponseWriter
+	read time.Time
+}
+
+func (d *deadlineRecorder) SetReadDeadline(t time.Time) error { d.read = t; return nil }
+
+// O13-r1-15: a chunk of 1 MiB must not have to arrive inside the server's 15 s ReadTimeout.
+//
+// Fails if: setRawReadWindow sets no deadline, or one shorter than a minute.
+func TestRawBodyGetsALongerReadWindowThanTheServersTimeout(t *testing.T) {
+	d := &deadlineRecorder{ResponseWriter: httptest.NewRecorder()}
+	before := time.Now()
+	setRawReadWindow(d)
+	if left := d.read.Sub(before); left < time.Minute || left > 5*time.Minute {
+		t.Fatalf("the read deadline is %v from now", left)
+	}
+	// A writer that cannot move a deadline is left alone.
+	setRawReadWindow(httptest.NewRecorder())
 }

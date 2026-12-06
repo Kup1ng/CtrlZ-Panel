@@ -114,3 +114,28 @@ func TestOpsTrustShowsTheRootGrantsAndEachNodesRootVersion(t *testing.T) {
 		t.Fatal("a read wrote an audit row")
 	}
 }
+
+// O13-r1-13: a node writes version_info through its heartbeat, so every value is held to the bound of the response schema before it reaches the
+// page.
+//
+// Fails if: parseNodeBundleInfo passes the code, the root zone state, the versions or the serial of a node as they came.
+func TestOpsNodeBundlesHoldWhatANodeSaysToTheBoundsOfTheSchema(t *testing.T) {
+	r := newOpsRig(t)
+	addBundle(r, "xray", 4, "staged", nil)
+	id := addNode(r, "active", `{"bundles":[{"kind":"xray","version":4,"state":"failed","code":"Not A Word, and far too long to be one of ours xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","installed_version":-5}],
+	  "root_version":-1,"root_zone":{"state":"pwned","serial":2026120600}}`)
+	var v gen.NodeBundlesView
+	r.get("/nodes/"+id.String()+"/bundles").want(200, "").into(&v)
+	if len(v.Items) != 1 || v.Items[0].FetchCode != nil || v.Items[0].Installed != nil {
+		t.Errorf("rows = %+v", v.Items)
+	}
+	if v.RootVersion != nil || v.RootZone != nil {
+		t.Errorf("root version %v, root zone %+v: a value outside the schema was passed on", v.RootVersion, v.RootZone)
+	}
+
+	id = addNode(r, "active", `{"root_zone":{"state":"fresh","serial":4294967296,"expires_at":99999999999999}}`)
+	r.get("/nodes/"+id.String()+"/bundles").want(200, "").into(&v)
+	if v.RootZone == nil || v.RootZone.State != "fresh" || v.RootZone.Serial != nil || v.RootZone.ExpiresAt != nil {
+		t.Errorf("root zone = %+v, want the state only", v.RootZone)
+	}
+}

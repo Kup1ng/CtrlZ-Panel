@@ -96,6 +96,12 @@ const (
 	PurposeTest  OrderPurpose = "test"
 )
 
+// ParseOrderPurpose is the one way a text becomes an OrderPurpose; ok is false for anything that is not a member.
+func ParseOrderPurpose(s string) (OrderPurpose, bool) {
+	p := OrderPurpose(s)
+	return p, p.Valid()
+}
+
 // Valid reports membership.
 func (p OrderPurpose) Valid() bool { return p == PurposeIssue || p == PurposeTest }
 

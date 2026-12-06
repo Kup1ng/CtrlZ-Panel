@@ -748,6 +748,9 @@ func (a *API) serveResolved(w http.ResponseWriter, r *http.Request, next http.Ha
 			return
 		}
 	}
+	if isRawBody(op) {
+		setRawReadWindow(w)
+	}
 	if isHeavy {
 		a.serveHeavy(w, r, next, op, res, in)
 		return

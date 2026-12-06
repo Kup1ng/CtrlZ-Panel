@@ -3,6 +3,7 @@ package httpx
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/apispec"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
@@ -46,4 +47,16 @@ func (v *Validator) CheckRaw(r *http.Request, key string) *Error {
 		return BadRequest()
 	}
 	return nil
+}
+
+// rawBodyReadWindow is how long one chunk may take to arrive once its request has passed the gates. The server's ReadTimeout (15 s, counted from
+// the start of the request) would need about 70 KB/s sustained for 1 MiB, which a throttled mobile link does not give, and every retry would fail
+// the same way. The window is set only for a request that has a session, so an anonymous client cannot hold a connection longer than the
+// server's own timeout allows (O13-r1-15).
+const rawBodyReadWindow = 2 * time.Minute
+
+// setRawReadWindow moves the read deadline of the connection under w to rawBodyReadWindow from now. It does nothing where the writer cannot move
+// a deadline (a test recorder), and the request is then read with the server's own.
+func setRawReadWindow(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetReadDeadline(connNow().Add(rawBodyReadWindow))
 }

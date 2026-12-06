@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -496,3 +497,24 @@ func TestNodeFloorFileIsReadStrictly(t *testing.T) {
 }
 
 func sha256Of(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
+
+// denyReadDir is a bundle tree whose directories cannot be listed: a wrong owner or a bad mount, which an import cannot fix.
+type denyReadDir struct{ fs.FS }
+
+func (denyReadDir) ReadDir(string) ([]fs.DirEntry, error) { return nil, fs.ErrPermission }
+
+// O13-r1-8: a listing that fails for a reason other than a missing directory is the deployment's fault (ErrNoInstall, 503) and not "import a
+// node bundle".
+//
+// Fails if: scriptHash answers ErrNoNodeBundle for every ReadDir failure.
+func TestInstallCommandAFaultOfTheBundleTreeIsNotNoNodeBundle(t *testing.T) {
+	now := time.Now()
+	s := writeBundle(t, now, []uint64{1}, false)
+	i, err := NewInstaller(InstallConfig{HubHost: "203.0.113.5, hub.example.test", Public: s.public, Bundles: denyReadDir{s.bundles}, Trust: s.trust})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := i.Command("T", testAddrs, now); !errors.Is(err, ErrNoInstall) || errors.Is(err, ErrNoNodeBundle) {
+		t.Fatalf("err = %v, want ErrNoInstall and not ErrNoNodeBundle", err)
+	}
+}

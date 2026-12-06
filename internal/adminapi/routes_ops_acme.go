@@ -201,6 +201,22 @@ func accountOf(accts []store.AcmeAccount, ca string) (store.AcmeAccount, bool) {
 	return store.AcmeAccount{}, false
 }
 
+// accountReadyForGate is the account half of the issue gate (5.2, 5.4): `ready`, and with no request to deactivate. The state stays `ready`
+// until the worker has finished at the CA, so the request is what keeps an order from queuing behind a stolen key.
+func accountReadyForGate(a store.AcmeAccount) bool {
+	return a.State == "ready" && a.DeactivateRequestedAt == nil
+}
+
+// acmeAccountLostCode is the error_code the worker sets on an account whose key is no longer the CA's (5.2); the admin does not import the
+// worker's package for one word.
+const acmeAccountLostCode = "acme_account_lost"
+
+// accountDeactivatable says whether there is an account at the CA to deactivate: one that was registered (kid_url held) and not lost. A
+// `terms` account is registered and its key may be stolen, so it is the case the compromise runbook most needs to reach (5.2).
+func accountDeactivatable(a store.AcmeAccount) bool {
+	return a.KidURL != "" && !(a.State == "failed" && a.ErrorCode == acmeAccountLostCode)
+}
+
 // AcceptAcmeTerms is POST /acme/accounts/{ca}:accept-terms. The accept is refused when the link differs from the stored one: the page showed a
 // link and a link that changed since is not what was read (5.2).
 func (s *Server) AcceptAcmeTerms(ctx context.Context, req gen.AcceptAcmeTermsRequestObject) (gen.AcceptAcmeTermsResponseObject, error) {
@@ -262,7 +278,7 @@ func (s *Server) DeactivateAcmeAccount(ctx context.Context, req gen.DeactivateAc
 			return err
 		}
 		a, found := accountOf(accts, string(ca))
-		if !found || a.State != "ready" {
+		if !found || !accountDeactivatable(a) {
 			return errConflict(httpx.CodeACMENotReady)
 		}
 		if ok, err := g.AcmeAccountRequestDeactivate(string(ca), s.now()); err != nil || !ok {
@@ -361,8 +377,8 @@ func (s *Server) IssueCertificate(ctx context.Context, req gen.IssueCertificateR
 		return nil, errValidation("kind", "invalid")
 	}
 	auditKind, _ := audit.ParseCertKind(string(kind))
-	purpose := audit.OrderPurpose(req.Body.Purpose)
-	if !purpose.Valid() {
+	purpose, ok := audit.ParseOrderPurpose(string(req.Body.Purpose))
+	if !ok {
 		return nil, errValidation("purpose", "invalid")
 	}
 	if purpose == audit.PurposeTest && kind != certcheck.Wildcard {
@@ -386,7 +402,7 @@ func (s *Server) IssueCertificate(ctx context.Context, req gen.IssueCertificateR
 		if purpose == audit.PurposeTest {
 			gateCA = string(audit.AcmeStaging)
 		}
-		if a, found := accountOf(accts, gateCA); !found || a.State != "ready" || (purpose == audit.PurposeIssue && !st.Enabled) {
+		if a, found := accountOf(accts, gateCA); !found || !accountReadyForGate(a) || (purpose == audit.PurposeIssue && !st.Enabled) {
 			return errConflict(httpx.CodeACMENotReady)
 		}
 		d, err := g.DomainGet()

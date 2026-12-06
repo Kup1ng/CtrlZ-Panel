@@ -30,7 +30,10 @@ var ErrNoInstall = errors.New("nodeadmin: the install files are not available")
 // ErrNoNodeBundle is the case inside ErrNoInstall that has an answer of its own (p6-ops 6.2 item 10): the pin and the root are there and no node
 // bundle in the tree verifies above the floor. POST /node-enrollments answers no_node_bundle, so the admin knows to import one and not to look
 // for a missing volume. errors.Is(err, ErrNoInstall) still holds.
-var ErrNoNodeBundle = fmt.Errorf("%w: no node bundle passes the checks", ErrNoInstall)
+var ErrNoNodeBundle = errors.New("nodeadmin: no node bundle passes the checks")
+
+// noNodeBundle is ErrNoNodeBundle that is also ErrNoInstall, so older callers that test for the second still refuse.
+func noNodeBundle() error { return fmt.Errorf("%w: %w", ErrNoNodeBundle, ErrNoInstall) }
 
 // versionsFile is the root-owned file of the trust directory that holds the floor (p6-ops 3.3, 6.2 item 10): an object with the `node` version of
 // the release the host was installed from, which the host tool never lowers. Other keys of the file are the host tool's and are ignored here.
@@ -193,7 +196,12 @@ func (i *Installer) root() ([]byte, *signv1.Root, error) {
 func (i *Installer) scriptHash(root *signv1.Root, now time.Time, floor uint64) (string, error) {
 	ents, err := fs.ReadDir(i.cfg.Bundles, "node")
 	if err != nil {
-		return "", ErrNoNodeBundle
+		// Only a tree with no node directory means there is nothing to import; a bad mount or a permission fault is the deployment's and stays
+		// ErrNoInstall (503), so the page does not tell the admin to import a bundle for a fault that an import cannot fix.
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", noNodeBundle()
+		}
+		return "", ErrNoInstall
 	}
 	var versions []uint64
 	for _, e := range ents {
@@ -209,7 +217,7 @@ func (i *Installer) scriptHash(root *signv1.Root, now time.Time, floor uint64) (
 			return h, nil
 		}
 	}
-	return "", ErrNoNodeBundle
+	return "", noNodeBundle()
 }
 
 // nodeFloor reads the `node` version of versions.json, the highest version the host was installed at and the lowest the command may name. The
@@ -217,7 +225,9 @@ func (i *Installer) scriptHash(root *signv1.Root, now time.Time, floor uint64) (
 // is not there is a floor of 0 (a host installed before the file existed); one that does not parse is ErrNoInstall, since guessing a floor would
 // be the one wrong answer.
 func (i *Installer) nodeFloor() (uint64, error) {
-	f, err := i.cfg.Trust.Open(versionsFile)
+	// Held as the package's own opener type, so the keyring lint can tell this Open from the keyring's (it cannot resolve the type of fs.FS).
+	var trust fileOpener = i.cfg.Trust
+	f, err := trust.Open(versionsFile)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return 0, nil

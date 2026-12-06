@@ -325,6 +325,7 @@ var osMembers = map[string][]string{
 	"internal/hostcli":   {"Chmod", "ErrExist", "ErrNotExist", "Lstat", "MkdirAll", "Stat", "Stderr", "Stdin", "Stdout"},                // the host tool: the secrets directory (Lstat refuses a link, Chmod tightens one made by hand to 0700), the terminal and the answer to the question of root install
 	"internal/hostcheck": {"Geteuid", "ReadFile"},                                                                                       // the first four refusals of the install: who runs it, and /etc/os-release and /proc/1/comm
 	"internal/hostlock":  {"ErrNotExist", "File", "Lstat", "ModeSymlink", "O_CREATE", "O_RDWR", "Open", "OpenFile"},                     // /run/ctrlz-host.lock opened or created (listed in openExistingDirs), and restore.json read
+	"internal/adminapi":  {"ErrDeadlineExceeded", "O_CREATE", "O_EXCL", "O_RDONLY", "O_WRONLY", "OpenRoot", "Root"},                     // the bundle upload routes (p6-ops 10.1) open the inbox once as an os.Root at start and reach every file through it by a name built from a uuid or a hash, never from client text; Root is the type of that handle, and ErrDeadlineExceeded is how a chunk body that stopped arriving is told from a fault of ours
 	"cmd/ctrlz-host":     {"Args", "Exit", "Interrupt"},                                                                                 // the command line, the exit status and the stop signal of the host tool
 }
 
@@ -342,6 +343,8 @@ var syscallMembers = map[string][]string{
 
 	"internal/hostlock": {"EWOULDBLOCK", "Flock", "LOCK_EX", "LOCK_NB"}, // the exclusive non-blocking flock of /run/ctrlz-host.lock (p6-ops 9.7)
 	"cmd/ctrlz-host":    {"SIGTERM"},                                    // the stop signal of the host tool
+
+	"internal/adminapi": {"Statfs", "Statfs_t"}, // the free part of the filesystem the upload inbox lives on: an upload is refused when it would not leave a tenth of it free (p6-ops 6.2 item 3, 10.1)
 }
 
 var runtimeMembers = map[string][]string{
@@ -376,7 +379,7 @@ var anyDirMembers = map[string][]string{
 		"Handler", "HandlerFunc", "Header", "MaxBytesError", "MethodGet", "MethodHead", "MethodOptions", "MethodPost",
 		"NewCrossOriginProtection", "NewRequestWithContext", "NewServeMux", "NoBody", "NotFound", "NotFoundHandler", "Request",
 		"Response", "ResponseWriter", "SameSite", "SameSiteLaxMode", "SameSiteStrictMode", "Server", "StatusBadRequest",
-		"StatusConflict", "StatusForbidden", "StatusInternalServerError", "StatusNotFound", "StatusNotImplemented", "StatusOK",
+		"StatusConflict", "StatusForbidden", "StatusInsufficientStorage", "StatusInternalServerError", "StatusNotFound", "StatusNotImplemented", "StatusOK",
 		"StatusRequestEntityTooLarge", "StatusServiceUnavailable", "StatusTooManyRequests", "StatusUnauthorized",
 		"StatusUnprocessableEntity", "Transport",
 		// The fetch client (p6-ops 6.5): the Date header parser, the round-tripper its ACME guard wraps and two statuses.

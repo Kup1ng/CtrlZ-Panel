@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -21,6 +22,28 @@ func errRefused(code string) *httpx.Error  { return httpx.New(http.StatusUnproce
 func errNotFound() *httpx.Error            { return httpx.NotFound() }
 func isNotFound(err error) bool            { return errors.Is(err, store.ErrNotFound) }
 
+// classKind is the bundle kind a class installs: the same word, except `os`, which holds os_debs bundles. The certificate class has no bundle.
+func classKind(class string) string {
+	switch class {
+	case "os":
+		return "os_debs"
+	case "certificate":
+		return ""
+	}
+	return class
+}
+
+// activatedAtOf is when the active bundle row of a class was activated, the age that the Updates page shows next to the active version (10.2).
+func activatedAtOf(live []store.Bundle, class string) *time.Time {
+	kind := classKind(class)
+	for _, b := range live {
+		if kind != "" && b.State == "active" && b.Kind == kind {
+			return timePtr(b.ActivatedAt)
+		}
+	}
+	return nil
+}
+
 // updatePath is the offline path text of a class (6.1, "Offline path"): what the page tells the admin to do when the class cannot fetch.
 func updatePath(class string) gen.UpdateRowPath {
 	switch class {
@@ -28,7 +51,7 @@ func updatePath(class string) gen.UpdateRowPath {
 		return gen.UpdateRowPathSourceFiles
 	case "dnsroot":
 		return gen.UpdateRowPathRootZone
-	case "panel":
+	case "panel", "os":
 		return gen.UpdateRowPathServerBundle
 	case "certificate":
 		return gen.UpdateRowPathCertificateUpload
@@ -60,10 +83,19 @@ func (s *Server) ListUpdates(ctx context.Context, _ gen.ListUpdatesRequestObject
 	out := gen.UpdatesView{Items: []gen.UpdateRow{}}
 	err := s.opsRead(ctx, func(g opsTx) error {
 		rows, err := g.UpdateStatusAll()
-		for _, c := range rows {
-			out.Items = append(out.Items, updateRow(c))
+		if err != nil {
+			return err
 		}
-		return err
+		live, err := g.BundlesLive()
+		if err != nil {
+			return err
+		}
+		for _, c := range rows {
+			r := updateRow(c)
+			r.ActivatedAt = activatedAtOf(live, c.Class)
+			out.Items = append(out.Items, r)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err
@@ -112,7 +144,12 @@ func (s *Server) SetUpdateEnabled(ctx context.Context, req gen.SetUpdateEnabledR
 				return err
 			}
 		}
+		live, err := g.BundlesLive()
+		if err != nil {
+			return err
+		}
 		out = updateRow(*cur)
+		out.ActivatedAt = activatedAtOf(live, cur.Class)
 		return nil
 	})
 	if err != nil {
@@ -231,6 +268,11 @@ func kindRollsBack(kind string) bool {
 	return kind == "filters" || kind == "services" || kind == "geoip"
 }
 
+// kindIsData says whether a kind is one of the data kinds, which their importer activates (6.2 item 5).
+func kindIsData(kind string) bool {
+	return kind == "filters" || kind == "services" || kind == "geoip" || kind == "dnsroot"
+}
+
 // activeOf finds the active row among the versions of a kind, and the newest previous one.
 func activeOf(rows []store.Bundle) (active, previous *store.Bundle) {
 	for i := range rows {
@@ -262,7 +304,9 @@ func (s *Server) ActivateBundle(ctx context.Context, req gen.ActivateBundleReque
 			return err
 		}
 		kind, ok := audit.ParseBundleKind(b.Kind)
-		if !ok {
+		// A data kind is activated by its importer when it is staged, and held ones by CAT's approval (6.2 item 5); the worker has nothing to do for
+		// :activate on one, so the route says so and does not queue a request that can only end in kind_refused with no one to read it.
+		if !ok || kindIsData(b.Kind) {
 			return errRefused(httpx.CodeKindRefused)
 		}
 		if b.State != "staged" {

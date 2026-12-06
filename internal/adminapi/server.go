@@ -163,7 +163,7 @@ type Server struct {
 	stepOps []apispec.Operation
 	// inbox is the one os.Root of the admin (p6-ops 10.1): every file the upload routes touch is opened through it. Nil without InboxDir.
 	inbox *os.Root
-	// chunkBusy holds the ids of the uploads a chunk is being written for: one chunk at a time per upload (10.1).
+	// chunkBusy holds the (admin, upload) keys a chunk is being written or finished for: one at a time per upload (10.1).
 	chunkBusy sync.Map
 }
 

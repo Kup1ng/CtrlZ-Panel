@@ -318,6 +318,7 @@ var netCutAllowed = map[string]string{
 	"internal/httpx/middleware.go#Subject":              "the pipeline derives the network and the /48 once per request, for the rate classes of the registry",
 	"internal/httpx/pipeline.go#(API).perOp":            "charges the rate classes of the registry with the network keys httpx.Subject hands it; it makes no key of its own and keeps no bucket",
 	"internal/httpx/validate.go#(Validator).CheckHeavy": "reads the Content-Type header of a request body, which is a media type and not a client address",
+	"internal/httpx/rawbody.go#(Validator).CheckRaw":    "reads the Content-Type header of a request body, which is a media type and not a client address",
 	"internal/httpx/pipeline.go#bearerCredential":       "reads the Authorization header of a request, which holds a credential and not a client address",
 	"internal/httpx/pipeline.go#stepUpCredential":       "reads the X-Ctrlz-Step-Up header of a request, which holds a single-use token of ours and not a client address",
 

@@ -3174,7 +3174,7 @@ type ServerInterface interface {
 	// ListBundles The bundle rows, newest first (p6-ops 10.1)
 	// (GET /bundles)
 	ListBundles(w http.ResponseWriter, r *http.Request, params ListBundlesParams)
-	// ActivateBundle Put a staged or previous bundle version into use (p6-ops 6.2 item 5, 10.1)
+	// ActivateBundle Name a staged bundle version as the one the node pages offer first (p6-ops 6.2 item 5, 10.1)
 	// (POST /bundles/{id}:activate)
 	ActivateBundle(w http.ResponseWriter, r *http.Request, id Id)
 	// RollbackBundle Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)
@@ -3522,7 +3522,7 @@ func (_ Unimplemented) ListBundles(w http.ResponseWriter, r *http.Request, param
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// ActivateBundle Put a staged or previous bundle version into use (p6-ops 6.2 item 5, 10.1)
+// ActivateBundle Name a staged bundle version as the one the node pages offer first (p6-ops 6.2 item 5, 10.1)
 // (POST /bundles/{id}:activate)
 func (_ Unimplemented) ActivateBundle(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
@@ -11434,7 +11434,7 @@ type StrictServerInterface interface {
 	// ListBundles The bundle rows, newest first (p6-ops 10.1)
 	// (GET /bundles)
 	ListBundles(ctx context.Context, request ListBundlesRequestObject) (ListBundlesResponseObject, error)
-	// ActivateBundle Put a staged or previous bundle version into use (p6-ops 6.2 item 5, 10.1)
+	// ActivateBundle Name a staged bundle version as the one the node pages offer first (p6-ops 6.2 item 5, 10.1)
 	// (POST /bundles/{id}:activate)
 	ActivateBundle(ctx context.Context, request ActivateBundleRequestObject) (ActivateBundleResponseObject, error)
 	// RollbackBundle Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)

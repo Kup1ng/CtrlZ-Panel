@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,4 +130,68 @@ func TestOpsUploadWithoutAnInboxIsUnavailable(t *testing.T) {
 	r.s.inbox = nil
 	_, sha := fileOf(10)
 	r.post("/bundle-uploads", gen.BundleUploadStart{SizeBytes: 10, Sha256: sha}).want(503, "service_unavailable")
+}
+
+// O13-r1-4 and -14: the last chunk is shorter than a megabyte. A body that is too long must not leave a byte past the size in the part file, or a
+// correct resend would still end in upload_hash.
+//
+// Fails if: writeChunk copies one byte more than it was asked for before it judges the length.
+func TestOpsUploadAnOverlongLastChunkDoesNotSpoilTheFile(t *testing.T) {
+	r := newOpsRig(t)
+	file, sha := fileOf(1<<20 + 100)
+	c := startUpload(r, len(file), sha)
+	r.putRaw("/bundle-uploads/"+c.Id.String()+"/chunks/0", file[:1<<20]).want(200, "")
+	r.putRaw("/bundle-uploads/"+c.Id.String()+"/chunks/1", append(slices.Clone(file[1<<20:]), 0)).want(422, "chunk_size")
+	if st, err := os.Stat(filepath.Join(r.inbox, c.Id.String()+".part")); err != nil || st.Size() > int64(len(file)) {
+		t.Fatalf("the part file is %v bytes after a refused chunk (%v), more than the %d of the upload", st.Size(), err, len(file))
+	}
+	r.putRaw("/bundle-uploads/"+c.Id.String()+"/chunks/1", file[1<<20:]).want(200, "")
+	r.post("/bundle-uploads/"+c.Id.String()+":finish", nil).want(202, "")
+	got, err := os.ReadFile(filepath.Join(r.inbox, sha+".ctrlz"))
+	if err != nil || !bytes.Equal(got, file) {
+		t.Fatalf("the inbox file is not the upload: %v", err)
+	}
+}
+
+// O13-r1-9 and -12: the file goes to the worker only after the row and its audit entry are committed.
+//
+// Fails if: the rename is made inside the transaction, so a commit that fails leaves the worker a file whose upload has no audit row.
+func TestOpsUploadAFinishThatCannotCommitHandsNothingToTheWorker(t *testing.T) {
+	r := newOpsRig(t)
+	file, sha := fileOf(1000)
+	c := startUpload(r, len(file), sha)
+	r.putRaw("/bundle-uploads/"+c.Id.String()+"/chunks/0", file).want(200, "")
+	r.f.commitErr = errors.New("the commit failed")
+	r.post("/bundle-uploads/"+c.Id.String()+":finish", nil).want(500, "")
+	if slices.Contains(r.inboxFiles(), sha+".ctrlz") || !slices.Contains(r.inboxFiles(), c.Id.String()+".part") {
+		t.Fatalf("inbox = %v: the file was handed over before the commit", r.inboxFiles())
+	}
+}
+
+// A finish whose rename did not happen after the commit (the process stopped between the two) leaves a received row and a .part file, which the
+// worker never takes. A repeat of the finish, and a read of the upload by the page that resumes, make the rename.
+//
+// Fails if: a received row is answered chunk_order, or nothing repairs the missing rename.
+func TestOpsUploadAReceivedRowWhoseRenameIsMissingIsRepaired(t *testing.T) {
+	for _, via := range []string{"finish", "get"} {
+		r := newOpsRig(t)
+		file, sha := fileOf(1000)
+		c := startUpload(r, len(file), sha)
+		r.putRaw("/bundle-uploads/"+c.Id.String()+"/chunks/0", file).want(200, "")
+		r.post("/bundle-uploads/"+c.Id.String()+":finish", nil).want(202, "")
+		if err := os.Rename(filepath.Join(r.inbox, sha+".ctrlz"), filepath.Join(r.inbox, c.Id.String()+".part")); err != nil {
+			t.Fatal(err)
+		}
+		if via == "finish" {
+			r.post("/bundle-uploads/"+c.Id.String()+":finish", nil).want(202, "")
+		} else {
+			r.get("/bundle-uploads").want(200, "")
+		}
+		if got, err := os.ReadFile(filepath.Join(r.inbox, sha+".ctrlz")); err != nil || !bytes.Equal(got, file) {
+			t.Errorf("%s: the file was not handed over: %v", via, err)
+		}
+		if a := r.auditActions(); len(a) != 1 {
+			t.Errorf("%s: audit = %v, want the one row of the first finish", via, a)
+		}
+	}
 }

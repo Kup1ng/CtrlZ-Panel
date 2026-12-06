@@ -242,3 +242,41 @@ func TestOpsListCertificatesCarriesTheCaRenewalPointAndRevocation(t *testing.T) 
 		t.Fatalf("uploaded = %+v", u)
 	}
 }
+
+// O13-r1-11: the compromise runbook (5.2) deactivates a registered account whose terms are waiting for a new acceptance too; only an account that
+// was never registered, or whose key is lost, has nothing to deactivate.
+//
+// Fails if: the route refuses every state but ready.
+func TestOpsDeactivateReachesATermsAccountButNotALostOne(t *testing.T) {
+	r := newOpsRig(t)
+	setAccount(r, "letsencrypt", "terms", "https://acme.example/acct/1", "https://ca.example/terms/v2")
+	r.post("/acme/accounts/letsencrypt:deactivate", nil).want(202, "")
+	if r.f.accounts[0].DeactivateRequestedAt == nil {
+		t.Fatal("the request was not recorded")
+	}
+	setAccount(r, "zerossl", "failed", "https://acme.example/acct/9", "")
+	r.f.accounts[2].ErrorCode = "acme_account_lost"
+	r.post("/acme/accounts/zerossl:deactivate", nil).want(409, "acme_not_ready")
+	setAccount(r, "letsencrypt_staging", "new", "", "")
+	r.post("/acme/accounts/letsencrypt_staging:deactivate", nil).want(409, "acme_not_ready")
+}
+
+// O13-r1-1: from the request to deactivate the account is no longer ready for the gate, though its state stays `ready` until the worker has
+// finished at the CA (5.2, 5.4). An order queued now would run after a new account is registered.
+//
+// Fails if: IssueCertificate judges the account by its state alone.
+func TestOpsIssueIsRefusedWhileADeactivationIsPending(t *testing.T) {
+	r := newOpsRig(t)
+	setAccount(r, "letsencrypt", "ready", "https://acme.example/acct/1", "")
+	setAccount(r, "letsencrypt_staging", "ready", "https://staging.example/acct/1", "")
+	r.f.settings.Enabled = true
+	r.f.domain.DNSZone = "dns.example.test"
+	r.post("/acme/accounts/letsencrypt:deactivate", nil).want(202, "")
+	r.post("/acme/accounts/letsencrypt_staging:deactivate", nil).want(202, "")
+	before := len(r.f.orders)
+	r.post("/certificates:issue", gen.IssueRequest{Kind: "wildcard", Purpose: "issue"}).want(409, "acme_not_ready")
+	r.post("/certificates:issue", gen.IssueRequest{Kind: "wildcard", Purpose: "test"}).want(409, "acme_not_ready")
+	if len(r.f.orders) != before {
+		t.Fatal("a refused issue queued an order")
+	}
+}

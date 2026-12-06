@@ -66,6 +66,12 @@ func (s *Server) GetBundleUpload(ctx context.Context, _ gen.GetBundleUploadReque
 	if !found {
 		return gen.GetBundleUpload204Response{}, nil
 	}
+	if u.State == "received" && s.inbox != nil {
+		// A finish whose rename did not happen (the process stopped between the commit and the rename) leaves a received row with its file still
+		// named .part, which the worker never takes. The page that resumes reads this route, so the hand-over is made again here; it is
+		// idempotent and writes nothing the row says.
+		_ = s.handOver(u)
+	}
 	return gen.GetBundleUpload200JSONResponse(uploadView(u)), nil
 }
 
@@ -132,23 +138,17 @@ func (s *Server) PutBundleChunk(ctx context.Context, req gen.PutBundleChunkReque
 	if err != nil {
 		return nil, err
 	}
-	var u store.BundleUpload
-	err = s.opsRead(ctx, func(g opsTx) error {
-		var err error
-		u, err = g.BundleUploadGetOf(p.AdminID, req.Id)
-		return err
-	})
+	// The slot comes first and the row is read under it: a sender that read the row before another sender finished would otherwise pass the
+	// order check with a stale counter and overwrite a chunk that is already counted.
+	u, release, err := s.lockUpload(ctx, p.AdminID, req.Id)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	total := chunksOf(u.SizeBytes)
 	if u.State != "open" || req.N != u.NextChunk || req.N >= total {
 		return nil, errConflict(httpx.CodeChunkOrder)
 	}
-	if _, busy := s.chunkBusy.LoadOrStore(u.ID, struct{}{}); busy {
-		return nil, errConflict(httpx.CodeChunkOrder)
-	}
-	defer s.chunkBusy.Delete(u.ID)
 
 	want := int64(chunkBytes)
 	if req.N == total-1 {
@@ -180,15 +180,20 @@ func (s *Server) writeChunk(id uuid.UUID, off, want int64, body io.Reader) error
 		return errors.New("bundle upload: the inbox file cannot be opened")
 	}
 	defer f.Close()
-	n, err := io.CopyBuffer(io.NewOffsetWriter(f, off), io.LimitReader(body, want+1), make([]byte, copyBufSize))
-	var tooBig *http.MaxBytesError
-	switch {
-	case errors.As(err, &tooBig):
+	// Exactly want bytes are written and never one more: a body that is too long is found by reading one byte past it, so the part file cannot
+	// grow beyond the size of the upload and a correct resend of the last chunk leaves it the right length (O13-r1-4).
+	n, err := io.CopyBuffer(io.NewOffsetWriter(f, off), io.LimitReader(body, want), make([]byte, copyBufSize))
+	if err != nil {
+		return bodyReadError(err)
+	}
+	if n != want {
 		return httpx.New(http.StatusUnprocessableEntity, httpx.CodeChunkSize)
-	case err != nil:
-		return err
-	case n != want:
+	}
+	var extra [1]byte
+	if m, err := io.ReadFull(body, extra[:]); m > 0 {
 		return httpx.New(http.StatusUnprocessableEntity, httpx.CodeChunkSize)
+	} else if err != nil && !errors.Is(err, io.EOF) {
+		return bodyReadError(err)
 	}
 	if err := f.Sync(); err != nil {
 		return errors.New("bundle upload: the inbox file cannot be synced")
@@ -196,8 +201,52 @@ func (s *Server) writeChunk(id uuid.UUID, off, want int64, body io.Reader) error
 	return nil
 }
 
+// bodyReadError maps a body that stopped coming to chunk_size, the one answer a client can act on (send the chunk again): a read that timed out, a
+// connection that closed inside the body, or a body past the limit of the pipeline. Anything else, a failed write to the disk included, stays
+// the server's fault.
+func bodyReadError(err error) error {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return httpx.New(http.StatusUnprocessableEntity, httpx.CodeChunkSize)
+	}
+	return err
+}
+
+// lockUpload takes the one chunk slot of an upload (a second sender is chunk_order) and reads the admin's row under it. The slot is keyed by the admin
+// and the id, so an id that is not the admin's cannot hold a slot of anyone else. The caller releases it.
+func (s *Server) lockUpload(ctx context.Context, admin, id uuid.UUID) (store.BundleUpload, func(), error) {
+	key := [2]uuid.UUID{admin, id}
+	if _, busy := s.chunkBusy.LoadOrStore(key, struct{}{}); busy {
+		return store.BundleUpload{}, nil, errConflict(httpx.CodeChunkOrder)
+	}
+	release := func() { s.chunkBusy.Delete(key) }
+	var u store.BundleUpload
+	err := s.opsRead(ctx, func(g opsTx) error {
+		var err error
+		u, err = g.BundleUploadGetOf(admin, id)
+		return err
+	})
+	if err != nil {
+		release()
+		return store.BundleUpload{}, nil, err
+	}
+	return u, release, nil
+}
+
+// handOver gives the finished file the name the worker looks for (6.2 item 1). It runs after the row is committed as received, never inside the
+// transaction: a rename cannot be rolled back, so before the commit the worker could take a file whose row and audit entry then fail to commit
+// (O13-r1-9, -12). A file that is not there is the worker's, which has taken it already, or a retry that the first rename answered; the row was
+// judged before this call.
+func (s *Server) handOver(u store.BundleUpload) error {
+	if err := s.inbox.Rename(partName(u.ID), finalName(u.SHA256)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.New("bundle upload: the inbox file cannot be handed over")
+	}
+	return nil
+}
+
 // FinishBundleUpload is POST /bundle-uploads/{id}:finish. It hashes the part file, compares the hash with the one the admin gave at the start
-// (upload_hash), renames it to the name the worker looks for and closes the row as received, with the audit row in the same transaction.
+// (upload_hash), closes the row as received with the audit row in the same transaction, and only after that commit renames the file to the name the
+// worker looks for. A repeat on a received row makes the rename again.
 func (s *Server) FinishBundleUpload(ctx context.Context, req gen.FinishBundleUploadRequestObject) (gen.FinishBundleUploadResponseObject, error) {
 	if s.inbox == nil {
 		return nil, httpx.Unavailable()
@@ -206,24 +255,24 @@ func (s *Server) FinishBundleUpload(ctx context.Context, req gen.FinishBundleUpl
 	if err != nil {
 		return nil, err
 	}
-	var u store.BundleUpload
-	err = s.opsRead(ctx, func(g opsTx) error {
-		var err error
-		u, err = g.BundleUploadGetOf(p.AdminID, req.Id)
-		return err
-	})
+	u, release, err := s.lockUpload(ctx, p.AdminID, req.Id)
 	if err != nil {
 		return nil, err
+	}
+	defer release()
+	if u.State == "received" {
+		// A repeat of a finish whose answer was lost, or whose hand-over failed after the commit: the row is already closed and audited, and
+		// only the rename can be missing.
+		if err := s.handOver(u); err != nil {
+			return nil, err
+		}
+		return gen.FinishBundleUpload202JSONResponse(uploadView(u)), nil
 	}
 	if u.State != "open" || u.NextChunk != chunksOf(u.SizeBytes) {
 		return nil, errConflict(httpx.CodeChunkOrder)
 	}
-	if _, busy := s.chunkBusy.LoadOrStore(u.ID, struct{}{}); busy {
-		return nil, errConflict(httpx.CodeChunkOrder)
-	}
-	defer s.chunkBusy.Delete(u.ID)
 
-	got, err := s.hashPart(u.ID, u.SizeBytes, u.SHA256)
+	got, err := s.hashPart(u.ID, u.SizeBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -238,15 +287,13 @@ func (s *Server) FinishBundleUpload(ctx context.Context, req gen.FinishBundleUpl
 		if !ok {
 			return errConflict(httpx.CodeChunkOrder)
 		}
-		if err := s.inbox.Rename(partName(u.ID), finalName(u.SHA256)); err != nil {
-			if _, serr := s.inbox.Stat(finalName(u.SHA256)); !errors.Is(err, fs.ErrNotExist) || serr != nil {
-				return errors.New("bundle upload: the inbox file cannot be handed over")
-			}
-		}
 		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.BundleUpload{Upload: u.ID, SizeBytes: u.SizeBytes})
 		return err
 	})
 	if err != nil {
+		return nil, err
+	}
+	if err := s.handOver(u); err != nil {
 		return nil, err
 	}
 	u.State = "received"
@@ -255,12 +302,9 @@ func (s *Server) FinishBundleUpload(ctx context.Context, req gen.FinishBundleUpl
 
 // hashPart reads the part file once with the same small buffer and returns its SHA-256. A file whose length is not the size the row names is
 // refused as the hash mismatch it is.
-func (s *Server) hashPart(id uuid.UUID, size int64, sum []byte) ([]byte, error) {
-	f, err := s.inbox.Open(partName(id))
-	if errors.Is(err, fs.ErrNotExist) {
-		// A finish whose transaction failed after the rename left the file under its final name: the retry hashes it there.
-		f, err = s.inbox.Open(finalName(sum))
-	}
+func (s *Server) hashPart(id uuid.UUID, size int64) ([]byte, error) {
+	// OpenFile and not Open: the keyring lint reads every selector named Open and cannot type an os.Root.
+	f, err := s.inbox.OpenFile(partName(id), os.O_RDONLY, 0)
 	if err != nil {
 		return nil, errors.New("bundle upload: the inbox file cannot be opened")
 	}
