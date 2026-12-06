@@ -1,0 +1,328 @@
+package hostops
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostfw"
+)
+
+// DoctorCheck is one row of `ctrlz doctor` (p6-ops 9.4). Detail names the path or the rule, never a value of a secret.
+type DoctorCheck struct {
+	Name   string
+	OK     bool
+	Detail string
+}
+
+// DoctorEnv is what doctor reads, replaced in tests.
+type DoctorEnv struct {
+	Paths   InstallPaths
+	Run     Runner
+	Compose Composer
+	Now     func() time.Time
+	// Owner gives a file's owner; the kernel's (ownerOf, Linux) by default. A test is not root and gives owners by path.
+	Owner func(path string, fi os.FileInfo) (uid, gid int, ok bool)
+	// FreeGiB reads the free space of a path; freeDiskGiB by default.
+	FreeGiB func(path string) (int64, error)
+}
+
+// MinDoctorFreeGiB is the free space under /srv/ctrlz below which doctor fails the row: a restore, an upgrade and a Postgres write-ahead
+// log all need room, and a full disk stops the stack in ways that are hard to read.
+const MinDoctorFreeGiB = 10
+
+// maxWalk bounds the walk of the release's configuration files, so a directory a service filled cannot make doctor run for long.
+const maxWalk = 20000
+
+// Doctor checks every row of the table of 9.4, the free space, the loaded firewall and the health, and reports kek_root while it is on
+// this host. It changes nothing and takes no lock.
+func Doctor(ctx context.Context, env DoctorEnv) []DoctorCheck {
+	if env.Now == nil {
+		env.Now = time.Now
+	}
+	if env.Owner == nil {
+		env.Owner = func(_ string, fi os.FileInfo) (int, int, bool) { return ownerOf(fi) }
+	}
+	if env.FreeGiB == nil {
+		env.FreeGiB = freeDiskGiB
+	}
+	d := &doctor{env: env}
+	d.mounts()
+	d.space()
+	d.firewall(ctx)
+	d.health(ctx)
+	d.kek()
+	return d.out
+}
+
+type doctor struct {
+	env DoctorEnv
+	out []DoctorCheck
+}
+
+func (d *doctor) add(name string, ok bool, format string, a ...any) {
+	d.out = append(d.out, DoctorCheck{Name: name, OK: ok, Detail: fmt.Sprintf(format, a...)})
+}
+
+// owned judges one path against an owner and a mode. A link is never followed: a path that is one is a finding.
+func (d *doctor) owned(path string, wantUID, wantGID int, anyGID bool, wantMode os.FileMode, dir bool) (string, bool) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return path + ": not found", false
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return path + ": is a link", false
+	}
+	if dir != fi.IsDir() {
+		return path + ": is not the kind of file expected", false
+	}
+	uid, gid, ok := d.env.Owner(path, fi)
+	if !ok {
+		return path + ": the owner cannot be read here", false
+	}
+	if uid != wantUID || (!anyGID && gid != wantGID) {
+		return fmt.Sprintf("%s: owner %d:%d, want %d", path, uid, gid, wantUID), false
+	}
+	got := fi.Mode() & (os.ModePerm | os.ModeSetgid)
+	if got != wantMode {
+		return fmt.Sprintf("%s: mode %04o, want %04o", path, uint32(got), uint32(wantMode)), false
+	}
+	return "", true
+}
+
+// configFile says a file of the release is one the table's first row names: read by a service that runs as another user.
+func configFile(name string) bool {
+	switch name {
+	case "Caddyfile":
+		return true
+	}
+	for _, ext := range []string{".conf", ".sh", ".lua", ".xml", ".sql"} {
+		if strings.HasSuffix(name, ext) {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *doctor) mounts() {
+	p := d.env.Paths
+	// Row 1: the configuration files of the release, root, files 0644 and directories 0755.
+	bad, n := []string{}, 0
+	root := filepath.Join(p.Opt, "current", "deploy")
+	if _, err := os.Stat(root); err != nil {
+		d.add("config files", false, "%s: not found", root)
+	} else {
+		_ = filepath.WalkDir(root, func(path string, e fs.DirEntry, err error) error {
+			if err != nil || n > maxWalk {
+				return nil
+			}
+			n++
+			if e.IsDir() {
+				if msg, ok := d.owned(path, 0, 0, true, 0o755, true); !ok {
+					bad = append(bad, msg)
+				}
+				return nil
+			}
+			if configFile(e.Name()) {
+				if msg, ok := d.owned(path, 0, 0, true, 0o644, false); !ok {
+					bad = append(bad, msg)
+				}
+			}
+			return nil
+		})
+		d.add("config files", len(bad) == 0 && n <= maxWalk, "%s", firstFew(bad, n > maxWalk, "root, files 0644, directories 0755"))
+	}
+	// Row 2: the secrets, root 0444 in a 0700 directory.
+	var sbad []string
+	if msg, ok := d.owned(p.Secrets, 0, 0, true, 0o700, true); !ok {
+		sbad = append(sbad, msg)
+	} else if ents, err := os.ReadDir(p.Secrets); err == nil {
+		for _, e := range ents {
+			if e.IsDir() {
+				continue
+			}
+			if msg, ok := d.owned(filepath.Join(p.Secrets, e.Name()), 0, 0, true, 0o444, false); !ok {
+				// kek_root is the one secret the host keeps for its owner, root 0400 (AUTH 8.3), and is read by no container.
+				if e.Name() == "kek_root" {
+					if msg2, ok2 := d.owned(filepath.Join(p.Secrets, e.Name()), 0, 0, true, 0o400, false); ok2 {
+						continue
+					} else {
+						msg = msg2
+					}
+				}
+				sbad = append(sbad, msg)
+			}
+		}
+	}
+	d.add("secrets", len(sbad) == 0, "%s", firstFew(sbad, false, "root, files 0444, directory 0700"))
+	// Row 3: the directories the services write, owned by 65532 as 3.3 says.
+	var wbad []string
+	for _, s := range dirSpecs(p) {
+		if s.uid != serviceUID {
+			continue
+		}
+		if msg, ok := d.owned(s.path, s.uid, s.uid, true, s.mode, true); !ok {
+			wbad = append(wbad, msg)
+		}
+	}
+	d.add("service directories", len(wbad) == 0, "%s", firstFew(wbad, false, "bundles, catalog, geoip, inbox and hostfw owned by 65532"))
+	// Row 4: trust, root 0755 with files 0644.
+	var tbad []string
+	if msg, ok := d.owned(p.Trust, 0, 0, true, 0o755, true); !ok {
+		tbad = append(tbad, msg)
+	}
+	_ = filepath.WalkDir(p.Trust, func(path string, e fs.DirEntry, err error) error {
+		if err != nil || path == p.Trust {
+			return nil
+		}
+		want, dir := os.FileMode(0o644), false
+		if e.IsDir() {
+			want, dir = 0o755, true
+		}
+		if msg, ok := d.owned(path, 0, 0, true, want, dir); !ok {
+			tbad = append(tbad, msg)
+		}
+		return nil
+	})
+	d.add("trust", len(tbad) == 0, "%s", firstFew(tbad, false, "root, files 0644, directories 0755"))
+	// Row 5: the NTS directory of chrony, 65532 with group _chrony, 2750 and files 0640.
+	nts := filepath.Join(p.Chrony, "ctrlz-nts")
+	var nbad []string
+	if gid, err := groupID(p.EtcGroup, "_chrony"); err != nil {
+		nbad = append(nbad, "the group _chrony does not exist")
+	} else {
+		if msg, ok := d.owned(nts, serviceUID, gid, false, os.ModeSetgid|0o750, true); !ok {
+			nbad = append(nbad, msg)
+		}
+		if ents, err := os.ReadDir(nts); err == nil {
+			for _, e := range ents {
+				if msg, ok := d.owned(filepath.Join(nts, e.Name()), serviceUID, gid, false, 0o640, false); !ok {
+					nbad = append(nbad, msg)
+				}
+			}
+		}
+	}
+	d.add("chrony nts directory", len(nbad) == 0, "%s", firstFew(nbad, false, "65532, group _chrony, 2750, files 0640"))
+}
+
+// firstFew keeps a failure line short: the first three findings and a count.
+func firstFew(bad []string, truncated bool, ok string) string {
+	if truncated {
+		return "more than 20000 entries: not walked to the end"
+	}
+	if len(bad) == 0 {
+		return ok
+	}
+	if len(bad) > 3 {
+		return strings.Join(bad[:3], "; ") + fmt.Sprintf("; and %d more", len(bad)-3)
+	}
+	return strings.Join(bad, "; ")
+}
+
+func (d *doctor) space() {
+	free, err := d.env.FreeGiB(d.env.Paths.Srv)
+	switch {
+	case err != nil:
+		d.add("free space", false, "%s: not readable", d.env.Paths.Srv)
+	case free < MinDoctorFreeGiB:
+		d.add("free space", false, "%d GiB free under %s, at least %d wanted", free, d.env.Paths.Srv, MinDoctorFreeGiB)
+	default:
+		d.add("free space", true, "%d GiB free under %s", free, d.env.Paths.Srv)
+	}
+}
+
+// firewall reads the loaded table (the table is the fact; firewall.json says what the timer saw) and the state the timer keeps.
+func (d *doctor) firewall(ctx context.Context) {
+	out, err := d.env.Run.Run(ctx, "nft", "list", "table", "inet", "ctrlz_panel")
+	switch {
+	case err != nil:
+		d.add("firewall table", false, "inet ctrlz_panel is not loaded")
+	case strings.Count(string(out), "policy drop") < 2:
+		d.add("firewall table", false, "inet ctrlz_panel is loaded without policy drop on both chains")
+	default:
+		d.add("firewall table", true, "inet ctrlz_panel is loaded with policy drop")
+	}
+	b, err := os.ReadFile(d.env.Paths.Firewall.StateDir + "/firewall.json")
+	if err != nil {
+		d.add("firewall state", false, "firewall.json is missing: the timer has not run")
+		return
+	}
+	var st hostfw.State
+	if json.Unmarshal(b, &st) != nil {
+		d.add("firewall state", false, "firewall.json does not parse")
+		return
+	}
+	_, release := os.Lstat(filepath.Join(d.env.Paths.Opt, "current"))
+	if st.Standing(d.env.Now(), release == nil) {
+		d.add("firewall state", false, "host_firewall stands: %s", failureLine(st))
+		return
+	}
+	d.add("firewall state", true, "no failure in the last 24 hours")
+}
+
+func failureLine(st hostfw.State) string {
+	if len(st.Failures) > 0 {
+		return strings.Join(st.Failures, "; ")
+	}
+	return "a failure or a changed table within 24 hours, or the timer is late"
+}
+
+// oneShots are the services that run once and end with exit 0.
+var oneShots = map[string]bool{"caddy-init": true, "migrate": true, "rekey": true, "domain-apply": true, "migrate-analytics": true}
+
+func (d *doctor) health(ctx context.Context) {
+	if d.env.Compose == nil {
+		d.add("services", false, "the compose script is not available")
+		return
+	}
+	out, err := d.env.Compose.Do(ctx, "health")
+	if err != nil {
+		d.add("services", false, "the stack's state was not read")
+		return
+	}
+	var bad []string
+	n := 0
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 {
+			continue
+		}
+		n++
+		name, state := f[0], f[1]
+		health, exit := "", "0"
+		if len(f) == 4 {
+			health, exit = f[2], f[3]
+		} else if len(f) == 3 {
+			exit = f[2]
+		}
+		switch {
+		case state == "running" && (health == "" || health == "healthy"):
+		case state == "exited" && oneShots[name] && exit == "0":
+		default:
+			bad = append(bad, fmt.Sprintf("%s is %s %s", name, state, health))
+		}
+	}
+	switch {
+	case n == 0:
+		d.add("services", false, "no service is listed: the stack is not up")
+	case len(bad) > 0:
+		d.add("services", false, "%s", firstFew(bad, false, ""))
+	default:
+		d.add("services", true, "%d services running or finished", n)
+	}
+}
+
+// kek reports kek_root while it is on this host: AUTH 8.3 wants it on offline media and gone from here. It is a warning of the
+// install, not a failure of the host, so the row is always OK and its detail says which.
+func (d *doctor) kek() {
+	if _, err := os.Lstat(filepath.Join(d.env.Paths.Secrets, "kek_root")); err == nil {
+		d.add("kek_root", true, "kek_root is on this host: copy it to offline media and delete it from here (AUTH 8.3)")
+		return
+	}
+	d.add("kek_root", true, "kek_root is not on this host")
+}

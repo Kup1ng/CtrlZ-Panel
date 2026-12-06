@@ -1,0 +1,121 @@
+#!/bin/sh
+# The docker calls of the panel host tool (p6-ops 9.2, 9.3, 9.5). The host tool is Go, and the repository lets no Go file name a
+# container runtime (internal/lint TestGoRunsNoContainerCommandOutsideDeploy), so every call it needs is a verb of this script, which
+# runs on a release: /opt/ctrlz/current/scripts/host-compose.sh, root only, started by `sh` and never by name from a PATH.
+#
+#   up [SECONDS]       compose up -d --wait for the whole stack (the unit ctrlz-panel.service and install step 5)
+#   stop               compose stop
+#   recreate SERVICE.. compose up -d --no-deps --force-recreate for hub, worker or admin only
+#   worker-created     print the creation time of the running worker container (RFC 3339), or nothing when it does not run
+#   load FILE          docker load -i FILE: an image archive of the release's images/
+#   image-id TAG       print the id of a local image, or nothing
+#   debs DIR           scripts/host-debs.sh on the release's debs/ (the offline install of the packages)
+#   gen-secrets VER    scripts/gen-secrets.sh into /srv/ctrlz/secrets with the image ctrlz/panel:VER (it runs the image to prove the keys)
+#   admin-bootstrap OUT  ctrlz-admin bootstrap in the admin container, its one-time password written in the inbox and moved to OUT (root 0600); exit 10: an admin exists already
+#   health             one line per service: name, state, health, exit code (doctor)
+#   admin bundles|acme|bootstrap ..   ctrlz-admin inside the running admin container (install step 6 and 7; `keys --new acme` reads acme)
+#
+# Compose runs with the files of 9.2 (docker-compose.yml and the generated release.yml) and the environment file outside the release,
+# /etc/ctrlz/compose.env, so an upgrade replaces the release and keeps the hosts, ports and resolvers the operator wrote. Nothing is
+# pulled: release.yml gives every service pull_policy never.
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+dir="$here/deploy/compose"
+envfile=${CTRLZ_COMPOSE_ENV:-/etc/ctrlz/compose.env}
+need_env() { [ -f "$envfile" ] || { echo "host-compose: $envfile is missing" >&2; exit 1; }; }
+cd "$dir"
+verb=${1:-}
+[ $# -gt 0 ] && shift
+case "$verb" in
+  up)
+    need_env
+    wait=${1:-300}
+    case "$wait" in ''|*[!0-9]*) echo "host-compose: up takes a number of seconds" >&2; exit 2 ;; esac
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --wait --wait-timeout "$wait"
+    ;;
+  stop)
+    need_env
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" stop
+    ;;
+  recreate)
+    need_env
+    [ $# -gt 0 ] || { echo "host-compose: recreate takes a service" >&2; exit 2; }
+    for s in "$@"; do
+      case "$s" in hub|worker|admin) ;; *) echo "host-compose: recreate takes hub, worker or admin" >&2; exit 2 ;; esac
+    done
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --no-deps --force-recreate "$@"
+    ;;
+  worker-created)
+    need_env
+    id=$(docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" ps --status running -q worker 2>/dev/null | head -n 1)
+    [ -n "$id" ] || exit 0
+    docker inspect --format '{{.Created}}' "$id"
+    ;;
+  load)
+    [ $# -eq 1 ] || { echo "host-compose: load takes one file" >&2; exit 2; }
+    exec docker load -i "$1"
+    ;;
+  image-id)
+    [ $# -eq 1 ] || { echo "host-compose: image-id takes one tag" >&2; exit 2; }
+    docker image inspect --format '{{.Id}}' "$1" 2>/dev/null || true
+    ;;
+  debs)
+    [ $# -eq 1 ] || { echo "host-compose: debs takes one directory" >&2; exit 2; }
+    [ "$1" = "$here/debs" ] || { echo "host-compose: debs takes the debs/ of this release" >&2; exit 2; }
+    exec sh "$here/scripts/host-debs.sh" "$1"
+    ;;
+  gen-secrets)
+    [ $# -eq 1 ] || { echo "host-compose: gen-secrets takes a version" >&2; exit 2; }
+    case "$1" in *[!A-Za-z0-9._-]*|"") echo "host-compose: gen-secrets takes a version" >&2; exit 2 ;; esac
+    CTRLZ_IMAGE="ctrlz/panel:$1" exec sh "$here/scripts/gen-secrets.sh" /srv/ctrlz/secrets
+    ;;
+  admin-bootstrap)
+    need_env
+    [ $# -eq 1 ] || { echo "host-compose: admin-bootstrap takes one output file" >&2; exit 2; }
+    out=$1
+    [ ! -e "$out" ] && [ ! -L "$out" ] || { echo "host-compose: $out exists" >&2; exit 1; }
+    # The admin container is read-only with no /tmp (and its image has no rm), so the one-time password goes through the inbox, the
+    # one writable host bind of the admin (p6-ops 3.3, 65532, 0700): the container writes it there with O_EXCL and this script,
+    # which runs as root on the host, moves it to OUT. Nothing is copied out of the container with `compose cp`, which keeps a link a
+    # compromised container planted and would hand it to root.
+    inbox=${CTRLZ_INBOX_DIR:-/srv/ctrlz/inbox}
+    src="$inbox/.bootstrap-password"
+    rm -f "$src"
+    errf=$(mktemp)
+    rc=0
+    docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T admin ctrlz-admin bootstrap --out-file /srv/ctrlz/inbox/.bootstrap-password >&2 2>"$errf" || rc=$?
+    cat "$errf" >&2
+    exists=0
+    grep -q 'an admin already exists' "$errf" && exists=1
+    rm -f "$errf"
+    if [ "$rc" -ne 0 ]; then
+      rm -f "$src"
+      # 10 is "the first admin exists already", which the install does not count as a failure; any other code is one.
+      [ "$exists" -eq 1 ] && exit 10
+      exit 1
+    fi
+    # A link or a special file in the inbox is the container's doing: refuse it, and never read through it as root.
+    if [ ! -f "$src" ] || [ -L "$src" ]; then
+      echo "host-compose: the password file is not a regular file" >&2
+      rm -f "$src"
+      exit 1
+    fi
+    umask 077
+    ( set -C; head -c 4096 < "$src" > "$out" ) || { rm -f "$src"; echo "host-compose: $out was not written" >&2; exit 1; }
+    rm -f "$src"
+    printf '%s\n' "$out"
+    ;;
+  health)
+    need_env
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}'
+    ;;
+  admin)
+    need_env
+    case "${1:-}" in bundles|acme|bootstrap) ;; *) echo "host-compose: admin takes bundles, acme or bootstrap" >&2; exit 2 ;; esac
+    exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T admin ctrlz-admin "$@"
+    ;;
+  *)
+    echo "usage: host-compose.sh up [SECONDS] | stop | recreate SERVICE.. | worker-created | load FILE | image-id TAG | debs DIR | gen-secrets VERSION | admin-bootstrap OUT | health | admin bundles|acme|bootstrap ..." >&2
+    exit 2
+    ;;
+esac

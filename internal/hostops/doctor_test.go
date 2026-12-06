@@ -1,0 +1,177 @@
+package hostops
+
+import (
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// doctorRig builds a scratch host that satisfies every row of 9.4, with an owner function that reads the owner from a map keyed by path
+// (a test is not root, so the real owners cannot be made).
+type doctorRig struct {
+	env    DoctorEnv
+	owners map[string][2]int
+	nft    string
+	health string
+}
+
+func (r *doctorRig) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	if name == "nft" {
+		if r.nft == "" {
+			return nil, errors.New("no table")
+		}
+		return []byte(r.nft), nil
+	}
+	return nil, errors.New("unexpected program")
+}
+
+func (r *doctorRig) RunStdin(ctx context.Context, _ io.Reader, name string, args ...string) ([]byte, error) {
+	return r.Run(ctx, name, args...)
+}
+
+func (r *doctorRig) Do(_ context.Context, verb string, _ ...string) ([]byte, error) {
+	if verb != "health" {
+		return nil, errors.New("unexpected verb")
+	}
+	return []byte(r.health), nil
+}
+
+func newDoctorRig(t *testing.T) *doctorRig {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("file modes and owners are read on Linux")
+	}
+	p := scratchPaths(t)
+	p.HostTool.StateDir = filepath.Join(filepath.Dir(p.Opt), "state")
+	p.Firewall.StateDir = p.HostTool.StateDir
+	r := &doctorRig{owners: map[string][2]int{}, nft: "chain input { policy drop }\nchain forward { policy drop }\n",
+		health: "api running healthy 0\nweb-panel running  0\nmigrate exited  0\n"}
+	mk := func(path string, mode os.FileMode, uid, gid int, dir bool) {
+		if dir {
+			if err := os.MkdirAll(path, mode); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(path, []byte("x"), mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		r.owners[path] = [2]int{uid, gid}
+	}
+	for _, d := range []string{filepath.Join(p.Opt, "current", "deploy"), filepath.Join(p.Opt, "current", "deploy", "caddy")} {
+		mk(d, 0o755, 0, 0, true)
+	}
+	mk(filepath.Join(p.Opt, "current", "deploy", "caddy", "Caddyfile"), 0o644, 0, 0, false)
+	for _, s := range dirSpecs(p) {
+		mk(s.path, s.mode, s.uid, s.uid, true)
+	}
+	mk(filepath.Join(p.Secrets, "pg_password"), 0o444, 0, 0, false)
+	mk(filepath.Join(p.Secrets, "kek_root"), 0o400, 0, 0, false)
+	mk(p.Trust, 0o755, 0, 0, true)
+	mk(filepath.Join(p.Trust, "root.json"), 0o644, 0, 0, false)
+	if err := os.WriteFile(p.EtcGroup, []byte("_chrony:x:990:\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	nts := filepath.Join(p.Chrony, "ctrlz-nts")
+	mk(nts, os.ModeSetgid|0o750, serviceUID, 990, true)
+	mk(filepath.Join(nts, "ntske.key"), 0o640, serviceUID, 990, false)
+	if err := os.MkdirAll(p.Firewall.StateDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	fw := `{"checked_at":"` + now.Add(-time.Minute).Format(time.RFC3339) + `","failures":[],"input_changed":{}}`
+	if err := os.WriteFile(filepath.Join(p.Firewall.StateDir, "firewall.json"), []byte(fw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.env = DoctorEnv{Paths: p, Run: r, Compose: r, Now: func() time.Time { return now },
+		FreeGiB: func(string) (int64, error) { return 100, nil },
+		Owner:   func(path string, _ os.FileInfo) (int, int, bool) { o, ok := r.owners[path]; return o[0], o[1], ok }}
+	return r
+}
+
+func (r *doctorRig) run(t *testing.T) map[string]DoctorCheck {
+	t.Helper()
+	got := map[string]DoctorCheck{}
+	for _, c := range Doctor(context.Background(), r.env) {
+		got[c.Name] = c
+	}
+	return got
+}
+
+func TestDoctorPassesAHostThatMeetsTheTable(t *testing.T) {
+	r := newDoctorRig(t)
+	for name, c := range r.run(t) {
+		if !c.OK {
+			t.Errorf("row %q failed on a good host: %s", name, c.Detail)
+		}
+	}
+}
+
+func TestDoctorFailsEachRowItsOwnWay(t *testing.T) {
+	cases := []struct {
+		name, row string
+		mut       func(r *doctorRig)
+	}{
+		{"a config file group-writable", "config files", func(r *doctorRig) {
+			_ = os.Chmod(filepath.Join(r.env.Paths.Opt, "current", "deploy", "caddy", "Caddyfile"), 0o664)
+		}},
+		{"a config file owned by the service", "config files", func(r *doctorRig) {
+			r.owners[filepath.Join(r.env.Paths.Opt, "current", "deploy", "caddy", "Caddyfile")] = [2]int{serviceUID, 0}
+		}},
+		{"a secret that anyone writes", "secrets", func(r *doctorRig) { _ = os.Chmod(filepath.Join(r.env.Paths.Secrets, "pg_password"), 0o666) }},
+		{"the secrets directory open", "secrets", func(r *doctorRig) { _ = os.Chmod(r.env.Paths.Secrets, 0o755) }},
+		{"inbox owned by root", "service directories", func(r *doctorRig) {
+			r.owners[filepath.Join(r.env.Paths.Srv, "inbox")] = [2]int{0, 0}
+		}},
+		{"trust file writable by the service", "trust", func(r *doctorRig) {
+			r.owners[filepath.Join(r.env.Paths.Trust, "root.json")] = [2]int{serviceUID, serviceUID}
+		}},
+		{"nts directory without the group", "chrony nts directory", func(r *doctorRig) {
+			r.owners[filepath.Join(r.env.Paths.Chrony, "ctrlz-nts")] = [2]int{serviceUID, 0}
+		}},
+		{"a full disk", "free space", func(r *doctorRig) { r.env.FreeGiB = func(string) (int64, error) { return 2, nil } }},
+		{"no table", "firewall table", func(r *doctorRig) { r.nft = "" }},
+		{"a table that accepts by default", "firewall table", func(r *doctorRig) { r.nft = "chain input { policy accept }\nchain forward { policy drop }\n" }},
+		{"a stale firewall state on a release", "firewall state", func(r *doctorRig) {
+			r.env.Now = func() time.Time { return time.Date(2026, 12, 5, 13, 0, 0, 0, time.UTC) }
+		}},
+		{"an unhealthy service", "services", func(r *doctorRig) { r.health = "api running unhealthy 0\n" }},
+		{"a one-shot that failed", "services", func(r *doctorRig) { r.health = "api running healthy 0\nmigrate exited  1\n" }},
+		{"no service up", "services", func(r *doctorRig) { r.health = "" }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newDoctorRig(t)
+			// "current" is a link on a real host; here a directory stands in for it, which Lstat reports as present all the same.
+			c.mut(r)
+			got := r.run(t)
+			if got[c.row].OK {
+				t.Fatalf("row %q passed: %s", c.row, got[c.row].Detail)
+			}
+			for name, other := range got {
+				if name != c.row && !other.OK {
+					t.Errorf("row %q failed too: %s", name, other.Detail)
+				}
+			}
+		})
+	}
+}
+
+func TestDoctorReportsKekRootWithoutLeakingAnything(t *testing.T) {
+	r := newDoctorRig(t)
+	got := r.run(t)["kek_root"]
+	if !strings.Contains(got.Detail, "is on this host") {
+		t.Errorf("detail %q", got.Detail)
+	}
+	_ = os.Remove(filepath.Join(r.env.Paths.Secrets, "kek_root"))
+	if got := r.run(t)["kek_root"]; !strings.Contains(got.Detail, "not on this host") {
+		t.Errorf("detail after removal %q", got.Detail)
+	}
+}
