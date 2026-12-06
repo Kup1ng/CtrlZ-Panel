@@ -3,7 +3,7 @@
 import {Button, ComboBox, Input, ListBox} from "@heroui/react";
 import {normalizeFaSearch} from "@ctrlz/i18n/digits.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
-import {Flag, loadFlags} from "@ctrlz/icons/Flag.tsx";
+import {Flag, loadFlags, loadedFlags} from "@ctrlz/icons/Flag.tsx";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {SubIcon} from "@ctrlz/icons/SubIcon.tsx";
 import {useTranslations} from "next-intl";
@@ -24,12 +24,17 @@ type Form = (typeof FORMS)[number];
 const formOf = (g: Geo): Form => `${g.side}${g.negated ? "Not" : ""}` as Form;
 const geoOf = (form: Form): Pick<Geo, "side" | "negated"> => ({side: form.startsWith("dest") ? "dest" : "src", negated: form.endsWith("Not")});
 
-/** The ISO codes that have a flag, once the flag set is loaded. */
-function useCountryCodes(): string[] {
-  const [codes, setCodes] = useState<string[]>([]);
+const codesOf = (table: Readonly<Record<string, unknown>>) => Object.keys(table).filter((code) => /^[A-Z]{2}$/.test(code));
+
+/** The ISO codes that have a flag, once the flag set is loaded: `null` until then. */
+function useCountryCodes(): string[] | null {
+  const [codes, setCodes] = useState<string[] | null>(() => {
+    const table = loadedFlags();
+    return table ? codesOf(table) : null;
+  });
   useEffect(() => {
     let live = true;
-    void loadFlags().then((table) => live && setCodes(Object.keys(table).filter((code) => /^[A-Z]{2}$/.test(code))));
+    void loadFlags().then((table) => live && setCodes(codesOf(table)));
     return () => {
       live = false;
     };
@@ -41,13 +46,15 @@ function CountryBox({value, onChange, label, isDisabled}: {value: string; onChan
   const t = useTranslations("rules");
   const format = useAppFormat();
   const codes = useCountryCodes();
-  const items = useMemo(() => codes.map((code) => ({code, name: format.regionName(code)})).sort((a, b) => format.compare(a.name, b.name)), [codes, format]);
+  const items = useMemo(() => (codes ?? []).map((code) => ({code, name: format.regionName(code)})).sort((a, b) => format.compare(a.name, b.name)), [codes, format]);
   return (
     <ComboBox
       aria-label={label}
       variant="secondary"
       className="min-w-40 flex-1"
-      isDisabled={isDisabled}
+      // A box that is typed into before the flag set (its own chunk) has arrived has no countries to list, and the menu that the typing should have
+      // opened never opens when they arrive. The box is not for typing until the list is there; it is a moment on the first one of a page.
+      isDisabled={isDisabled || codes === null}
       selectedKey={value === "" ? null : value}
       onSelectionChange={(key) => typeof key === "string" && onChange(key)}
       defaultFilter={(text, input) => input === "" || fold(text).includes(fold(input)) || fold(text).startsWith(fold(input))}

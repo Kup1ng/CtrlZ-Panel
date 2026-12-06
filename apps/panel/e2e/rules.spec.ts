@@ -1043,6 +1043,20 @@ for (const {lang, dir} of LANGS) {
         })
         .toContain("height: 16800px");
       await expect(list.getByRole("listitem").first()).toBeVisible();
+      // Scrolling to the end of the pages that are there rightly asks for the next one, and a poll that lands on the third page after its own scroll has
+      // sent that request a moment before the height shows. The switches are counted from the moment the list is quiet: two reads 400 ms apart agree.
+      let last = -1;
+      await expect
+        .poll(
+          () => {
+            const now = listCalls();
+            const quiet = now === last;
+            last = now;
+            return quiet;
+          },
+          {intervals: [400]},
+        )
+        .toBe(true);
       const before = listCalls();
       // A Redirect row to an Iranian name is refused by the API (and a refused write does read the list again, rightly): the switches are of other rows.
       const plain = list.getByRole("listitem").filter({hasNotText: action(lang, "redirect")});

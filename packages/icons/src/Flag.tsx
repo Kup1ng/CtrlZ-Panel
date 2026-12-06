@@ -17,6 +17,9 @@ let table: Table | null = null;
 let loading: Promise<Table> | null = null;
 const listeners = new Set<() => void>();
 
+/** The table when it has been loaded, else `null`: for a component that has to know at its first render whether there is anything to list. */
+export const loadedFlags = (): Table | null => table;
+
 /** Loads the table once. Tests call it to have the flags before they render. */
 export function loadFlags(): Promise<Table> {
   loading ??= import("./flagTable.generated.ts").then((m) => {
