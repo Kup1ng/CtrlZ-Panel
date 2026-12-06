@@ -457,6 +457,8 @@ type sources struct {
 	catalog *policyv1.CatalogRef
 	// bump is the format major a catalog entry would move the log to, 0 for none.
 	bump uint32
+	// catalogMissing says no catalogue is current.
+	catalogMissing bool
 }
 
 // readSources reads the membership, the free DNS version and the catalog and says what differs from the view.
@@ -487,16 +489,9 @@ func (c *Compiler) readSources(ctx context.Context, now time.Time) (*sources, er
 	if err != nil {
 		return nil, err
 	}
-	if !found {
-		// Nothing is refused: the settings are saved and start to act when a catalogue arrives, and the entry carries no
-		// reference (D99). The operator is told, since every service and filter falls through to allow meanwhile.
-		for _, need := range c.needCatalog {
-			if need {
-				c.alert(ctx, Alert{Reason: ReasonCatalogMissing}, now)
-				break
-			}
-		}
-	}
+	// catalog_missing is judged by the caller once this pass has compiled what is waiting: needCatalog is the memory of the last
+	// compile, and a tenant that has just switched its last service off would still count here (CAT-r2-1).
+	s.catalogMissing = !found
 	if found {
 		ref, whole := c.catalogRef(&cur)
 		if !whole || wire.ValidateCatalog(ref) != nil {
@@ -598,6 +593,8 @@ func (c *Compiler) pass(ctx context.Context, now time.Time) error {
 	retryNow := len(c.retry) > 0 && !now.Before(c.retryDue)
 	if len(marks) == 0 && !c.full && !src.differs() && !vanished && !retryNow && !c.waitDue(now) {
 		c.first, c.last = time.Time{}, time.Time{}
+		// No mark is waiting, so needCatalog is current.
+		c.alertCatalogMissing(ctx, src, now)
 		// The hour of a snapshot runs with the clock and not with the writes (6.5).
 		return c.snapshotIfDue(ctx, now)
 	}
@@ -616,10 +613,26 @@ func (c *Compiler) pass(ctx context.Context, now time.Time) error {
 		return err
 	}
 	c.first, c.last = time.Time{}, time.Time{}
+	c.alertCatalogMissing(ctx, src, now)
 	if err := c.snapshotIfDue(ctx, now); err != nil {
 		return err
 	}
 	return nil
+}
+
+// alertCatalogMissing tells the operator that no catalogue is current while a tenant has a service or filter switched on.
+// Nothing is refused: the settings are saved and start to act when a catalogue arrives, and the entry carries no reference
+// (D99). It runs only when no change waits for the window, so the condition it reads is the database's (CAT-r2-1).
+func (c *Compiler) alertCatalogMissing(ctx context.Context, src *sources, now time.Time) {
+	if !src.catalogMissing {
+		return
+	}
+	for _, need := range c.needCatalog {
+		if need {
+			c.alert(ctx, Alert{Reason: ReasonCatalogMissing}, now)
+			return
+		}
+	}
 }
 
 // vanishedTenants lists the tenants the view has records for that no longer exist.

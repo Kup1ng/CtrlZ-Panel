@@ -188,3 +188,35 @@ func TestCatalogMissingMemoryIsForgottenWhenTheLeaseIsLost(t *testing.T) {
 		t.Fatal("catalog_missing was raised from a memory older than the lease")
 	}
 }
+
+// The alert is judged after a pass has compiled what waits for it: a tenant that has just switched its last service off is
+// not counted from the memory of the compile before (CAT-r2-1).
+func TestCatalogMissingIsNotRewrittenForAChangeThatIsStillInTheWindow(t *testing.T) {
+	e, in := catalogEnv(t, true, false)
+	e.settle()
+	count := func() (n int) {
+		for _, a := range e.m.alerts {
+			if a.Reason == ReasonCatalogMissing {
+				n++
+			}
+		}
+		return n
+	}
+	if count() == 0 {
+		t.Fatal("no alert to start from")
+	}
+	before := count()
+	// AlertEvery has passed and the last service is switched off in the same moment: the first tick only takes the mark and
+	// waits in the debounce window, and must not write the alert for a condition the database no longer has.
+	e.clk.add(10 * time.Minute)
+	in.Services[0].Enabled = false
+	e.m.mark(uid(1, 1), uuid.New())
+	e.tick(100 * time.Millisecond)
+	if count() != before {
+		t.Fatal("catalog_missing was written from the memory of the compile before the change")
+	}
+	e.settle()
+	if count() != before {
+		t.Fatal("catalog_missing was written after the last setting was switched off")
+	}
+}
