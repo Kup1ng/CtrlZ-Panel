@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"hash"
 	"io"
 	"math"
@@ -209,7 +210,8 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 		return f, nil
 	}
 	whole := sha256.New()
-	src := io.TeeReader(&renewReader{r: r, ctx: ctx, e: e, last: now}, whole)
+	rr := &renewReader{r: r, ctx: ctx, e: e, last: now}
+	src := io.TeeReader(rr, whole)
 	m, err := manifest.ReadArchive(src, root, wantKind, now.Unix(), highest, open)
 	if res.kind != signv1.Kind_KIND_UNSPECIFIED {
 		res.class, _ = ClassOfKind(res.kind)
@@ -218,8 +220,15 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 		switch {
 		case dbErr != nil:
 			res.err = errors.New("updates: the store could not say the highest version")
-		case ctx.Err() != nil, errors.Is(err, errLeaseLost):
-			res.err = errors.New("updates: the import was cut short")
+		case ctx.Err() != nil, rr.err != nil, errors.Is(err, errLeaseLost):
+			// The archive reader drops the error of the reader under it (a short read is only "truncated"), so the renewal that failed is
+			// read from rr, not from err. %w keeps errLeaseLost visible: Tick ends the pass, and a lease lost or a store that blinked says
+			// nothing about a good file, which is no bad_file and no strike (O3b-r4-1).
+			cause := err
+			if rr.err != nil {
+				cause = rr.err
+			}
+			res.err = fmt.Errorf("updates: the import was cut short: %w", cause)
 		default:
 			res.code = classify(err)
 		}

@@ -103,3 +103,12 @@ export const profileTabs = (page: Page, lang: Lang, name: string) => page.getByR
 export const lockBanner = (page: Page) => page.locator(".profile-frame__lock");
 /** The lane screen that the page renders, by its `data-screen` (screens/lanes.ts). */
 export const screen = (page: Page, name: string) => page.locator(`[data-screen="${name}"]`);
+
+/**
+ * Picks a mode in the open mode menu the way a person does: it presses the option's visible label, so Playwright waits until the popover has
+ * been placed and has stopped moving. A forced click on the hidden radio input (the first version) did not wait, and landed outside the popover
+ * while React Aria was still positioning it, so the choice was never made and the URL never gained `filterDialog`.
+ */
+export async function chooseMode(page: Page, modeName: string): Promise<void> {
+  await page.getByRole("radiogroup").locator("label").filter({has: page.getByText(modeName, {exact: true})}).click();
+}

@@ -4,7 +4,7 @@ import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import enErrors from "../../../packages/i18n/messages/en/errors.json";
 import faErrors from "../../../packages/i18n/messages/fa/errors.json";
-import {LANGS, PROFILE, openProfiles, profilePath, screen, text, type Lang} from "./profiles-support.ts";
+import {LANGS, PROFILE, chooseMode, openProfiles, profilePath, screen, text, type Lang} from "./profiles-support.ts";
 
 // P2 package S3, the Filters screens, in mock mode (spec p2 10.6 `filters.spec.ts`, 9.3). Every case names its T row. The fixture catalogue has
 // the 20 Native filters (Ads, Adult and Malware with three, two and three modes, New Domains with two, the rest with one) and 12 lists; profile
@@ -144,7 +144,7 @@ for (const {lang, dir} of LANGS) {
       await modeButton(page, lang, N.malware, "strict").click();
       await expect(page.getByTestId("preview-note")).toContainText(text(lang, "analytics", "preview_full_only"));
       await expect(page.getByRole("button", {name: text(lang, "services", "destinations.save")})).toHaveCount(0);
-      await page.getByRole("radio", {name: modeName(lang, "balanced")}).click({force: true});
+      await chooseMode(page, modeName(lang, "balanced"));
       await expect(modeButton(page, lang, N.malware, "balanced")).toBeVisible();
       expect(mock.screens.filters.get(PROFILE.home)?.find((f) => f.filter_id === "malware")).toEqual({filter_id: "malware", enabled: true, mode: "balanced"});
       // The popover closed on its own.
@@ -230,7 +230,7 @@ for (const {lang, dir} of LANGS) {
       // A mode change on a filter that is on warns again.
       await modeButton(page, lang, N.newDomains, "last_week").click();
       await expect(page.getByRole("dialog", {name: text(lang, "profiles", "filters.modeTitle", {name: N.newDomains})})).toContainText(sentence);
-      await page.getByRole("radio", {name: modeName(lang, "last_month")}).click({force: true});
+      await chooseMode(page, modeName(lang, "last_month"));
       await expect(page.getByRole("alertdialog")).toContainText(sentence);
       expect(mock.screens.filters.get(PROFILE.gaming)).toEqual([{filter_id: "new-domains", enabled: true, mode: "last_month"}]);
       // An alert dialog is closed on purpose, by its button: Escape and the backdrop do not close it.

@@ -124,15 +124,19 @@ func (e *Engine) resultOutcome(ctx context.Context, spec Spec, kn string, versio
 // as the error, joined with a failure of the undo itself.
 func (e *Engine) undoStage(ctx context.Context, res importResult, cause error) error {
 	kn, version := KindName(res.kind), int64(res.m.Version)
+	gone := false
 	err := e.db.Do(ctx, func(tx Tx) error {
+		gone = false // a retried transaction starts again
 		b, err := tx.BundleGet(kn, version)
 		if err != nil {
 			return err
 		}
-		_, err = tx.BundleDelete(b.ID)
+		// BundleDelete leaves an active or previous row alone and says so. The files go only with a row that was deleted: another
+		// worker holding the lease may have imported and activated this version since (O3b-r4-4).
+		gone, err = tx.BundleDelete(b.ID)
 		return err
 	})
-	if err == nil {
+	if err == nil && gone {
 		if br, oerr := openRoot(e.cfg.BundlesDir); oerr == nil {
 			removeAll(br, versionDir(res.kind, res.m.Version))
 			_ = br.Close()

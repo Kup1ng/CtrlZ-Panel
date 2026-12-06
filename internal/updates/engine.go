@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
@@ -69,6 +70,13 @@ type Engine struct {
 	importer map[Kind]Importer
 	fetchers map[Class]FetchFunc
 	space    func(string) (uint64, uint64, error)
+
+	// leaseMu guards leaseAt: the beat goroutine and the step both renew.
+	leaseMu sync.Mutex
+	// leaseAt is when the last successful take or renewal of the lease began (the clock read before the call, so it is never later than
+	// the store's own stamp). holdLease starts its time limit from it and not from the moment the step began: a step can start a minute or
+	// more after the last renewal (O3b-r4-3). Zero until the first one.
+	leaseAt time.Time
 
 	started bool
 	// firstFail is when a class's failure streak began, for the 24-hour arm of update_failed. In memory: a restart seeds it from the
@@ -253,12 +261,31 @@ func (e *Engine) Tick(ctx context.Context) error {
 // lease takes or renews lease `updates`. The importers and the fetches are long, so every step that can be long calls it again.
 func (e *Engine) lease(ctx context.Context) (bool, error) {
 	var ok bool
+	began := e.clock()
 	err := e.db.Do(ctx, func(tx Tx) error {
 		var err error
 		ok, err = tx.LeaseTake(leaseName, e.holder, leaseSecs)
 		return err
 	})
+	if err == nil && ok {
+		e.leaseMu.Lock()
+		e.leaseAt = began
+		e.leaseMu.Unlock()
+	}
 	return ok, err
+}
+
+// clock is the application clock; an Engine built without one reads the machine's (a test builds the struct directly).
+func (e *Engine) clock() time.Time { return appclock.Or(e.now)() }
+
+// lastLease is when the lease was last taken or renewed, or the present when it never was in this process.
+func (e *Engine) lastLease() time.Time {
+	e.leaseMu.Lock()
+	defer e.leaseMu.Unlock()
+	if e.leaseAt.IsZero() {
+		return e.clock()
+	}
+	return e.leaseAt
 }
 
 // renew keeps the lease through a long step. Losing it ends the pass: a second worker may already be running the same work.
@@ -300,7 +327,9 @@ func (e *Engine) holdLease(ctx context.Context) (context.Context, func()) {
 		t := time.NewTicker(beat)
 		defer t.Stop()
 		failed := 0
-		lastOK := time.Now() // the lease was held when the step began
+		// The time limit counts from the last real renewal, which can be older than the step: seeding it with the present would let the
+		// step outlive the lease by the age of that renewal (O3b-r4-3).
+		lastOK := e.lastLease()
 		for {
 			select {
 			case <-ctx.Done():
@@ -314,7 +343,7 @@ func (e *Engine) holdLease(ctx context.Context) (context.Context, func()) {
 				switch {
 				case err == nil:
 					failed = 0
-					lastOK = time.Now()
+					lastOK = e.lastLease()
 				case ctx.Err() != nil:
 					return
 				case errors.Is(err, errLeaseLost):
@@ -325,7 +354,7 @@ func (e *Engine) holdLease(ctx context.Context) (context.Context, func()) {
 					// the lease could have lapsed, so a ten-minute fetch survives a short outage. That is leaseBeatFails failed beats, or the
 					// time since the last renewal reaching the lease length less one beat, whichever comes first.
 					failed++
-					if failed >= leaseBeatFails || time.Since(lastOK) >= leaseLen-beat {
+					if failed >= leaseBeatFails || e.clock().Sub(lastOK) >= leaseLen-beat {
 						cancel()
 						return
 					}

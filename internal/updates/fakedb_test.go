@@ -26,6 +26,9 @@ type fakeDB struct {
 	failSettle, failAlert error
 	// stealLease makes LeaseTake answer that another holder has the lease.
 	stealLease bool
+	// stealAfter, when above zero, lets that many takes succeed and then answers that another holder has the lease (takes counts them). A
+	// test steals the lease in the middle of a pass this way, without an importer to do it.
+	stealAfter, takes int
 	fakeState
 }
 
@@ -307,7 +310,8 @@ func (t *fakeTx) WorkerAlertClose(kind string, key closed.Key) (int, error) {
 }
 
 func (t *fakeTx) LeaseTake(name, holder string, secs int) (bool, error) {
-	if t.stealLease {
+	t.takes++
+	if t.stealLease || (t.stealAfter > 0 && t.takes > t.stealAfter) {
 		return false, nil
 	}
 	if t.lease.holder != "" && t.lease.holder != holder && t.lease.expires.After(t.now()) {

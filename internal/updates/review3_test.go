@@ -44,3 +44,23 @@ func TestAStalledStoreEndsTheStepWhenTheLeaseCouldHaveLapsed(t *testing.T) {
 		t.Fatalf("%d renewals before the end: the end came from the count, not the time", d.calls)
 	}
 }
+
+// O3b-r4-3: the time limit counts from the last real renewal, not from the start of the step. A step that begins when the lease is nearly
+// spent ends at the first failed beat; counted from its own start it would run on past the lease.
+func TestTheTimeLimitCountsFromTheLastRenewalNotFromTheStep(t *testing.T) {
+	d := &stallDB{}
+	e := &Engine{db: d, log: slog.New(slog.DiscardHandler), holder: "h", beat: 50 * time.Millisecond, leaseLen: 200 * time.Millisecond}
+	e.leaseAt = e.clock().Add(-100 * time.Millisecond) // the last renewal is older than the step
+	ctx, stop := e.holdLease(context.Background())
+	defer stop()
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the step went on though the store stalled past the lease")
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.calls != 1 {
+		t.Fatalf("%d renewals before the end, want 1: the limit was counted from the start of the step", d.calls)
+	}
+}

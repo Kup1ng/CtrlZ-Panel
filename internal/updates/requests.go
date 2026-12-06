@@ -224,7 +224,13 @@ func (e *Engine) finishRollback(ctx context.Context, job *rollbackJob) error {
 func (e *Engine) rollbackHoldingLease(ctx context.Context, imp Importer) (Result, error) {
 	hctx, stop := e.holdLease(ctx)
 	defer stop()
-	return imp.Rollback(hctx)
+	r, err := imp.Rollback(hctx)
+	if hctx.Err() != nil && ctx.Err() == nil {
+		// The beat cancelled the importer: the lease is lost, so the pass must end (Tick reads errLeaseLost). The request stays answered
+		// import_failed, so the rollback is never run twice (O3b-r4-2).
+		return Result{}, errors.Join(errLeaseLost, err)
+	}
+	return r, err
 }
 
 // setActiveTx writes the version a class runs, and nothing else of its row.
