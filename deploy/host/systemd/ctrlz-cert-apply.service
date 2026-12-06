@@ -1,0 +1,16 @@
+# The daily application of a renewed panel or admin certificate (p6-ops 5.6). The worker renews the certificate; this run is the
+# one step that gets it to Caddy, for hosts that are already applied. It takes the host lock and waits for it up to two hours,
+# because the ClickHouse backup holds it at 04:30, and it ends without a change while a restore is open or caddy is not running.
+# A failure exits non-zero: `systemctl --failed` and the worker's cert_apply_late alert (26 hours) are how it is noticed.
+[Unit]
+Description=Ctrl Z apply renewed panel and admin certificates
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# The lock wait of a timer run (P7 9.1) is the argument below; a typed run waits 10 seconds. A unit of this tree sets no environment.
+ExecStart=/opt/ctrlz/current/scripts/domain-apply.sh --certs-only --lock-wait=7200
+# Two hours of lock wait, then a validate, a restart and 30 seconds of waiting for caddy, with room for a slow docker.
+TimeoutStartSec=7800
+KillMode=control-group
