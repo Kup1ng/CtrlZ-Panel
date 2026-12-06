@@ -218,7 +218,11 @@ for (const {lang, dir} of LANGS) {
       await page.getByRole("button", {name: A("create.open")}).first().click();
       await dialog(page).getByRole("textbox", {name: A("dialog.name")}).fill("Nope");
       await dialog(page).getByRole("button", {name: A("create.submit")}).click();
-      await page.getByRole("dialog").last().getByRole("button", {name: lang === "fa" ? "انصراف" : "Cancel"}).click();
+      // The step-up dialog is found by its password field, and waited for. A bare `.last()` is resolved before the 403 has come back, so it names the
+      // Create dialog's own Cancel, which is disabled while the call runs and then sits under the step-up dialog's backdrop: the click retried on it until the timeout.
+      const reauth = page.getByRole("dialog").filter({has: page.locator('input[name="password"]')});
+      await expect(reauth).toBeVisible();
+      await reauth.getByRole("button", {name: lang === "fa" ? "انصراف" : "Cancel"}).click();
       await expect(page.getByRole("dialog").getByRole("textbox", {name: A("dialog.name")})).toHaveValue("Nope");
       expect(mock.count("POST /api-tokens")).toBe(1);
       expect(mock.screens.tokens).toHaveLength(4);

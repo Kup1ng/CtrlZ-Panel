@@ -236,7 +236,10 @@ for (const {lang, dir} of LOCALES) {
       await context.close();
     });
 
-    test("an offline browser gets a banner and the layout keeps its height", async ({page, context}) => {
+    test("an offline browser gets a banner and the layout keeps its height", async ({page, context, guard}) => {
+      // Going offline fails whatever request the page has in flight (a refetch, a prefetch) and Chromium logs that as a console error. Whether one is in
+      // flight at that moment depends on timing, which is why only one of the two languages failed; the banner is the page's answer, as in the other offline specs.
+      guard.allowConsole(/ERR_INTERNET_DISCONNECTED/);
       await page.goto(`/${lang}/profiles`);
       await expect(page.locator(".banner-stack")).toHaveCount(0);
       await context.setOffline(true);
