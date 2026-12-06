@@ -38,6 +38,10 @@ type fakeDB struct {
 	failKind    string
 	failKindErr error
 	failUploads error
+	// failStatusSet makes the write of a class row fail: a store that refuses the write, as opposed to one whose read stumbles.
+	failStatusSet error
+	// failActivate makes the activation of a row fail, so the row stays staged and the same file reaches the importer again.
+	failActivate error
 	fakeState
 }
 
@@ -156,6 +160,9 @@ func (t *fakeTx) BundleSetState(id uuid.UUID, state string, at *time.Time, code 
 
 // BundleActivate follows store.GlobalTx.BundleActivate: the old previous goes back to staged, the old active becomes previous.
 func (t *fakeTx) BundleActivate(kind string, version int64, at time.Time) error {
+	if t.failActivate != nil {
+		return t.failActivate
+	}
 	ti, ai, pi := -1, -1, -1
 	for i, b := range t.bundles {
 		if b.Kind != kind {
@@ -288,6 +295,9 @@ func (t *fakeTx) UpdateStatusAll() ([]store.UpdateClass, error) {
 }
 
 func (t *fakeTx) UpdateStatusSet(c store.UpdateClass) (bool, error) {
+	if t.failStatusSet != nil {
+		return false, t.failStatusSet
+	}
 	old, ok := t.status[c.Class]
 	if !ok {
 		return false, nil

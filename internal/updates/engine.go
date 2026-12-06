@@ -401,7 +401,7 @@ func (e *Engine) record(ctx context.Context, class Class, o outcome) error {
 func (e *Engine) recordTx(tx Tx, spec Spec, o outcome, now time.Time) error {
 	rows, err := tx.UpdateStatusAll()
 	if err != nil {
-		return err
+		return blink(err) // a read of the class row says nothing about the file
 	}
 	for _, st := range rows {
 		if Class(st.Class) != spec.Class {

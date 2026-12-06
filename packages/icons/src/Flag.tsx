@@ -19,11 +19,18 @@ const listeners = new Set<() => void>();
 
 /** Loads the table once. Tests call it to have the flags before they render. */
 export function loadFlags(): Promise<Table> {
-  loading ??= import("./flagTable.generated.ts").then((m) => {
-    table = m.FLAGS;
-    for (const listener of listeners) listener();
-    return m.FLAGS;
-  });
+  loading ??= import("./flagTable.generated.ts").then(
+    (m) => {
+      table = m.FLAGS;
+      for (const listener of listeners) listener();
+      return m.FLAGS;
+    },
+    (err: unknown) => {
+      // A chunk that failed once (a cut connection) must not stay failed until a reload: the next call tries again (O3b-r1-3).
+      loading = null;
+      throw err;
+    },
+  );
   return loading;
 }
 

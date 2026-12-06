@@ -251,7 +251,7 @@ func (e *Engine) importInboxFile(ctx context.Context, root *os.Root, name string
 		return "", err
 	}
 	if err := e.finishUploads(ctx, sha, final); err != nil {
-		return "", errors.Join(blink(err), lostErr(lost))
+		return "", errors.Join(err, lostErr(lost))
 	}
 	// An import that finished while the lease went is closed like any other: its outcome is written, and the file would only be found
 	// "unchanged" by the next holder. The pass ends after it (O3b-r6-1).
@@ -287,7 +287,7 @@ func (e *Engine) finishUploads(ctx context.Context, sha []byte, code Code) error
 	return e.db.Do(ctx, func(tx Tx) error {
 		rows, err := tx.BundleUploadsReceivedBySHA256(sha)
 		if err != nil {
-			return err
+			return blink(err)
 		}
 		for _, u := range rows {
 			state, c := "taken", ""

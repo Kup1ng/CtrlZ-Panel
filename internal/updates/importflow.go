@@ -19,7 +19,7 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 		e.log.Warn("bundle refused", logattr.Enum("code", res.code))
 		// A file the scheduler fetched is recorded by the scheduler, once, with its backoff: recording here too would count one failure twice.
 		if res.class != "" && origin != OriginMirror {
-			return res.code, false, blink(e.record(ctx, res.class, outcome{code: res.code}))
+			return res.code, false, e.record(ctx, res.class, outcome{code: res.code})
 		}
 		return res.code, false, nil
 	}
@@ -30,12 +30,12 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 	kn := KindName(res.kind)
 	version := int64(res.m.Version)
 	if !spec.Data {
-		return "", false, blink(e.record(ctx, res.class, outcome{staged: version, tag: res.m.Tag}))
+		return "", false, e.record(ctx, res.class, outcome{staged: version, tag: res.m.Tag})
 	}
 	imp, ok := e.importer[res.kind]
 	if !ok {
 		// CAT's importer is not registered in this build: the files wait staged and the class says why.
-		return "", false, blink(e.record(ctx, res.class, outcome{held: "no_importer", staged: version}))
+		return "", false, e.record(ctx, res.class, outcome{held: "no_importer", staged: version})
 	}
 	br, err := openRoot(e.cfg.BundlesDir)
 	if err != nil {
@@ -61,14 +61,15 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 	}
 	o, err := e.resultOutcome(ctx, spec, kn, version, r)
 	if err != nil {
-		return "", false, blink(err)
+		// A lost lease stays on the error: the pass ends there whatever the store says now (O3b-r1-4).
+		return "", false, errors.Join(err, lostErr(lost))
 	}
 	o.staged = version
 	if o.code != "" && origin == OriginMirror {
 		return o.code, lost, lostErr(lost)
 	}
 	if err := e.record(ctx, spec.Class, o); err != nil {
-		return "", false, blink(err)
+		return "", false, errors.Join(err, lostErr(lost))
 	}
 	return o.code, lost, lostErr(lost)
 }
@@ -81,12 +82,22 @@ func lostErr(lost bool) error {
 	return nil
 }
 
-// blink marks an error of the store, so that a store that stumbles is no strike on a good file (O3b-r5-2, r6-2).
+// blink marks an error of a store READ, so that a store that stumbles is no strike on a good file (O3b-r5-2, r6-2). Only reads carry it:
+// 6.2 item 3 counts a store that refuses a write as a strike, and a write that is always refused must not send the same file to the
+// importer on every pass (O3b-r1-5).
 func blink(err error) error {
 	if err == nil {
 		return nil
 	}
 	return errors.Join(errStoreBlink, err)
+}
+
+// blinkRead marks a failed read, except a row that is not there, which is an answer.
+func blinkRead(err error) error {
+	if errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	return blink(err)
 }
 
 // importHoldingLease is imp.Import with the lease kept for as long as it runs; the beat ends with the call even when the importer panics.
@@ -139,7 +150,7 @@ func (e *Engine) resultOutcome(ctx context.Context, spec Spec, kn string, versio
 		err := e.db.Do(ctx, func(tx Tx) error {
 			b, err := tx.BundleGet(kn, version)
 			if err != nil {
-				return err
+				return blinkRead(err)
 			}
 			_, err = tx.BundleSetState(b.ID, "failed", nil, string(code))
 			return err

@@ -50,7 +50,14 @@ func (e *Engine) start(ctx context.Context) error {
 		if st.Failures > 0 && st.LastTryAt != nil {
 			e.firstFail[spec.Class] = *st.LastTryAt
 		}
-		if st.Online == online {
+		// The tree is sound, so the wait that noteTreeMissing wrote about is over. A class with no source, or one tried an hour ago with a
+		// day's interval, would otherwise show the word (and its hand step) until an unrelated import or its far next try, on a healthy
+		// system (O3b-r1-1). Only that code goes; the failure count, the state and the next try are not touched.
+		cleared := st.LastError == string(CodeTreeMissing)
+		if cleared {
+			st.LastError = ""
+		}
+		if st.Online == online && !cleared {
 			continue
 		}
 		st.Online = online
@@ -160,7 +167,8 @@ func (e *Engine) reconcileTree(ctx context.Context) error {
 // hand step behind it, not only a class that is stale or failing for a reason that looks like its own. It changes nothing else: the
 // failure count, the state and the next try stay, because the source did nothing wrong and the streak of update_failed is not this
 // engine's wait. A class that waits for approval keeps its `held`, the more useful word for the person who can act. The next try of a
-// class replaces the code (a success clears it, a failure sets its own), so it goes once the tree is back and the class runs again.
+// class replaces the code (a success clears it, a failure sets its own), and the start that finds the tree sound clears it at once, for
+// the classes whose next try is far away or never (O3b-r1-1).
 func (e *Engine) noteTreeMissing(ctx context.Context) error {
 	rows, err := e.classRows(ctx)
 	if err != nil {

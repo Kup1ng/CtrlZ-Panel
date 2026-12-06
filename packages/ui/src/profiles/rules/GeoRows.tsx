@@ -24,27 +24,32 @@ type Form = (typeof FORMS)[number];
 const formOf = (g: Geo): Form => `${g.side}${g.negated ? "Not" : ""}` as Form;
 const geoOf = (form: Form): Pick<Geo, "side" | "negated"> => ({side: form.startsWith("dest") ? "dest" : "src", negated: form.endsWith("Not")});
 
-/** The ISO codes that have a flag, once the flag set is loaded. */
-function useCountryCodes(): string[] {
+/** The ISO codes that have a flag, once the flag set is loaded; `failed` says the load was refused (the box is then usable, if empty). */
+function useCountryCodes(): {codes: string[]; failed: boolean} {
   const [codes, setCodes] = useState<string[]>([]);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    void loadFlags().then((table) => live && setCodes(Object.keys(table).filter((code) => /^[A-Z]{2}$/.test(code))));
+    loadFlags().then(
+      (table) => live && setCodes(Object.keys(table).filter((code) => /^[A-Z]{2}$/.test(code))),
+      () => live && setFailed(true),
+    );
     return () => {
       live = false;
     };
   }, []);
-  return codes;
+  return {codes, failed};
 }
 
 function CountryBox({value, onChange, label, isDisabled}: {value: string; onChange: (code: string) => void; label: string; isDisabled?: boolean}) {
   const t = useTranslations("rules");
   const format = useAppFormat();
-  const codes = useCountryCodes();
+  const {codes, failed} = useCountryCodes();
   const items = useMemo(() => codes.map((code) => ({code, name: format.regionName(code)})).sort((a, b) => format.compare(a.name, b.name)), [codes, format]);
   // The list is empty until the flag set has loaded, and a box that is typed in while it is empty closes its menu and does not open it again when
   // the items arrive, so the first letters were lost under a slow chunk (red-3 of O3b). The box waits for its list instead.
-  const loading = codes.length === 0;
+  // A chunk that failed leaves the box enabled and empty, so a saved country can still be cleared (O3b-r1-3).
+  const loading = codes.length === 0 && !failed;
   return (
     <ComboBox
       aria-label={label}
