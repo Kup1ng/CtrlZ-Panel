@@ -25,6 +25,8 @@ const grid = (page: Page, lang: Lang, profile = "Home", third = false) =>
 const card = (page: Page, lang: Lang, name: string, profile = "Home", third = false) =>
   grid(page, lang, profile, third).getByRole("listitem").filter({has: page.getByRole("heading", {name, exact: true})});
 const switchOf = (page: Page, lang: Lang, name: string) => page.getByRole("switch", {name: text(lang, "profiles", "card.toggle", {name})});
+// The label of a mode is pressed, not the hidden input by force (filter-preview.spec.ts, red-1).
+const modeChoice = (page: Page, name: string) => page.getByRole("radiogroup").locator("label").filter({has: page.getByRole("radio", {name})});
 const modeName = (lang: Lang, mode: string) => text(lang, "profiles", `filters.modes.${mode}.name`);
 const modeButton = (page: Page, lang: Lang, name: string, mode: string) =>
   page.getByRole("button", {name: text(lang, "profiles", "filters.modeButton", {name, mode: modeName(lang, mode)})});
@@ -144,7 +146,7 @@ for (const {lang, dir} of LANGS) {
       await modeButton(page, lang, N.malware, "strict").click();
       await expect(page.getByTestId("preview-note")).toContainText(text(lang, "analytics", "preview_full_only"));
       await expect(page.getByRole("button", {name: text(lang, "services", "destinations.save")})).toHaveCount(0);
-      await page.getByRole("radio", {name: modeName(lang, "balanced")}).click({force: true});
+      await modeChoice(page, modeName(lang, "balanced")).click();
       await expect(modeButton(page, lang, N.malware, "balanced")).toBeVisible();
       expect(mock.screens.filters.get(PROFILE.home)?.find((f) => f.filter_id === "malware")).toEqual({filter_id: "malware", enabled: true, mode: "balanced"});
       // The popover closed on its own.
@@ -230,7 +232,7 @@ for (const {lang, dir} of LANGS) {
       // A mode change on a filter that is on warns again.
       await modeButton(page, lang, N.newDomains, "last_week").click();
       await expect(page.getByRole("dialog", {name: text(lang, "profiles", "filters.modeTitle", {name: N.newDomains})})).toContainText(sentence);
-      await page.getByRole("radio", {name: modeName(lang, "last_month")}).click({force: true});
+      await modeChoice(page, modeName(lang, "last_month")).click();
       await expect(page.getByRole("alertdialog")).toContainText(sentence);
       expect(mock.screens.filters.get(PROFILE.gaming)).toEqual([{filter_id: "new-domains", enabled: true, mode: "last_month"}]);
       // An alert dialog is closed on purpose, by its button: Escape and the backdrop do not close it.

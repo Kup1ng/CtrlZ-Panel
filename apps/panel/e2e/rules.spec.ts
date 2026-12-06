@@ -1043,6 +1043,21 @@ for (const {lang, dir} of LANGS) {
         })
         .toContain("height: 16800px");
       await expect(list.getByRole("listitem").first()).toBeVisible();
+      // The scroll to the end of the third page is what asks for the fourth (380 rows at the top level, pages of 100): that ask belongs to the scroll
+      // and may come after the height shows three pages (S4-r2-2 red-2, 4 calls where the count taken at once said 3). The count is taken once the list has
+      // stopped asking, so a read after a switch is what the test sees.
+      let seen = -1;
+      await expect
+        .poll(
+          () => {
+            const now = listCalls();
+            const quiet = now === seen;
+            seen = now;
+            return quiet;
+          },
+          {intervals: [700]},
+        )
+        .toBe(true);
       const before = listCalls();
       // A Redirect row to an Iranian name is refused by the API (and a refused write does read the list again, rightly): the switches are of other rows.
       const plain = list.getByRole("listitem").filter({hasNotText: action(lang, "redirect")});

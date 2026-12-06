@@ -16,6 +16,9 @@ const dialogOf = (page: Page) => page.getByTestId("filter-preview");
 const run = (page: Page, lang: Lang) => page.getByRole("button", {name: P(lang, "run")}).click();
 // `text()` fills plain arguments only, and this label is an ICU plural in English and a number in Persian, which the page writes in Persian digits.
 const daysName = (lang: Lang, n: number) => (lang === "fa" ? `${new Intl.NumberFormat("fa-IR").format(n)} روز` : `${n} ${n === 1 ? "day" : "days"}`);
+// A mode of the menu is chosen by pressing its label: the input is hidden, and a forced click on it lands where the popover was when the box was measured,
+// which closed the menu with no choice in one run of the fa project (red-1). A click on the label waits for the popover to be still.
+const modeChoice = (page: Page, name: string) => page.getByRole("radiogroup").locator("label").filter({has: page.getByRole("radio", {name})});
 const headline = (page: Page) => page.getByTestId("preview-headline");
 const RESULT = {timeout: 20_000} as const;
 const POST = "POST /profiles/{id}/filters/{filter_id}/preview" as const;
@@ -27,7 +30,7 @@ for (const {lang} of LANGS) {
       await page.goto(profilePath(lang, PROFILE.home, "filters"));
       await page.waitForLoadState("networkidle");
       await page.getByRole("button", {name: text(lang, "profiles", "filters.modeButton", {name: NAMES[lang].malware, mode: text(lang, "profiles", "filters.modes.strict.name")})}).click();
-      await page.getByRole("radio", {name: text(lang, "profiles", "filters.modes.balanced.name")}).click({force: true});
+      await modeChoice(page, text(lang, "profiles", "filters.modes.balanced.name")).click();
       await expect(page).toHaveURL(/filterDialog=preview(%3A|:)malware(%3A|:)balanced/);
       await expect(page.getByRole("dialog", {name: P(lang, "title", {name: NAMES[lang].malware})})).toBeVisible();
       await expect(dialogOf(page)).toContainText(P(lang, "change", {from: text(lang, "profiles", "filters.modes.strict.name"), to: text(lang, "profiles", "filters.modes.balanced.name")}));

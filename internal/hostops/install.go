@@ -1007,7 +1007,17 @@ func (s *installRun) step7(ctx context.Context) error {
 	// (O10-r3-1). It is put aside, never deleted: when the verb answers "an admin exists" it is that admin's password and replaces the
 	// older file; when the verb makes a new admin it belongs to nobody and goes; when the verb fails it is put back.
 	aside := out + ".interrupted"
+	// A run killed after it put tmp aside and before it restored or promoted the file leaves aside alone: the next run takes it up
+	// again, or a second kill would strand the only copy of that password with no message naming it (O10-r4-1). When both exist,
+	// tmp is the newer one and replaces aside.
 	haveAside := false
+	if fi, err := os.Lstat(aside); err == nil {
+		if fi.Mode().IsRegular() {
+			haveAside = true
+		} else {
+			_ = os.Remove(aside)
+		}
+	}
 	if fi, err := os.Lstat(tmp); err == nil {
 		if fi.Mode().IsRegular() {
 			if err := os.Rename(tmp, aside); err != nil {
@@ -1024,7 +1034,10 @@ func (s *installRun) step7(ctx context.Context) error {
 		// container could not write the file, the database refused) means nobody can sign in, and the install says so.
 		if ExitCode(err) != AdminExistsCode {
 			if haveAside {
-				_ = os.Rename(aside, tmp)
+				// A failed restore loses nothing: the next run takes aside up again. The operator is told where the file is.
+				if err := os.Rename(aside, tmp); err != nil {
+					return errors.New("the first admin was not created, and the password an interrupted install left is in " + aside + ": keep it; fix the cause and run install again")
+				}
 			}
 			return errors.New("the first admin was not created: `ctrlz-admin bootstrap` failed (its message is above); fix the cause and run install again")
 		}
