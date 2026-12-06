@@ -631,7 +631,9 @@ for (const {lang, dir} of LANGS) {
         await expect.poll(() => mock.calls.filter((c) => c.method === "DELETE").length).toBe(2);
       });
 
-      test("revoke: Escape does not close the confirmation while the call is in flight, so its failure is seen (WF2-r1-2)", async ({page, context, baseURL}) => {
+      test("revoke: Escape does not close the confirmation while the call is in flight, so its failure is seen (WF2-r1-2)", async ({page, context, baseURL, guard}) => {
+        // The browser logs the failed DELETE; that line is what this case causes on purpose.
+        guard.allowConsole(/status of 404/);
         let release: () => void = () => undefined;
         const gate = new Promise<void>((resolve) => (release = resolve));
         await openAdmin(context, baseURL, {handlers: {"GET /invites": {body: {items: [pending]}}, "DELETE /invites/{id}": async () => (await gate, err(404, "not_found"))}});
