@@ -118,8 +118,9 @@ export async function expectAccessible(
   // Two more things a colour read must not meet half-way (run 47686701027: admin not-found-in-shell, w375-fa-dark, "color-contrast: .text-sm",
   // once in 12 projects, the bar text read against a colour that was not its own). The first response of a 404 has no theme tag, so the client
   // applies the theme after hydration (spec 5.2) and holds `data-theme-switching` for two frames: a read inside that window sees the page between
-  // two palettes. And an animation that has just been created is "pending" until the next frame, which the filter used to skip, so a fade begun
-  // by that very swap was never waited for. Both are settled before axe looks, inside the same bounded wait.
+  // two palettes. And a fade begun by that very swap is created "pending" until the next frame: the two frames waited here let it start, and the
+  // filter below then sees it (the Web Animations spec reports a pending play as "running"; "pending" is no playState value, so asking for it
+  // does not even compile). Both are settled before axe looks, inside the same bounded wait.
   await page.evaluate(() => {
     const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
     const settle = async () => {
@@ -129,7 +130,7 @@ export async function expectAccessible(
       await Promise.allSettled(
         document
           .getAnimations()
-          .filter((a) => (a.playState === "running" || a.playState === "pending") && a.effect?.getComputedTiming().iterations !== Infinity)
+          .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity)
           .map((a) => a.finished),
       );
     };
