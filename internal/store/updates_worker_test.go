@@ -204,3 +204,52 @@ func TestP6SweepsDeleteOnlyWhatThePolicyAllowsAndInBatches(t *testing.T) {
 		t.Fatal("a batch of no rows was accepted")
 	}
 }
+
+// BundleRequestSettle (O3b-r1-4): the rollback of a request is answered when the worker takes it, and the importer's result replaces that
+// answer. Only an answered request that still says what the worker wrote is settled, and only once.
+func TestP6RequestSettleReplacesOnlyTheClaimedAnswer(t *testing.T) {
+	ctx, db := p6Setup(t)
+	admin := db.Store(ctx, t, store.RoleAdmin)
+	worker := db.Store(ctx, t, store.RoleWorker)
+	op := uuid.MustParse(p6Operator)
+	var id, open uuid.UUID
+	global(t, ctx, admin, func(g store.GlobalTx) error {
+		var err error
+		if id, err = g.BundleRequestCreate(store.BundleRequest{Action: "rollback", Kind: "filters", Version: 3, CreatedBy: op}); err != nil {
+			return err
+		}
+		open, err = g.BundleRequestCreate(store.BundleRequest{Action: "rollback", Kind: "geoip", Version: 3, CreatedBy: op})
+		return err
+	})
+	at := time.Now().UTC()
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		if ok, err := g.BundleRequestSettle(id, "import_failed", "ok"); err != nil || ok {
+			return fmt.Errorf("an open request was settled: %v %v", ok, err)
+		}
+		r, found, err := g.BundleRequestNext()
+		if err != nil || !found || r.ID != id {
+			return fmt.Errorf("next %+v %v %v", r, found, err)
+		}
+		if ok, err := g.BundleRequestDone(id, at, "import_failed"); err != nil || !ok {
+			return fmt.Errorf("claim: %v %v", ok, err)
+		}
+		if ok, err := g.BundleRequestSettle(id, "held", "ok"); err != nil || ok {
+			return fmt.Errorf("settled from another result: %v %v", ok, err)
+		}
+		if ok, err := g.BundleRequestSettle(id, "import_failed", "ok"); err != nil || !ok {
+			return fmt.Errorf("settle: %v %v", ok, err)
+		}
+		if ok, err := g.BundleRequestSettle(id, "import_failed", "bundle_state"); err != nil || ok {
+			return fmt.Errorf("a settled request was settled again: %v %v", ok, err)
+		}
+		// The other request is still the next one, answered or not by anybody else.
+		if r, found, err := g.BundleRequestNext(); err != nil || !found || r.ID != open {
+			return fmt.Errorf("next after the settle %+v %v %v", r, found, err)
+		}
+		return nil
+	})
+	var got string
+	if err := db.Scan(ctx, `SELECT result_code FROM ctrlz.bundle_requests WHERE id = $1`, []any{id}, &got); err != nil || got != "ok" {
+		t.Fatalf("stored result %q (%v), want ok", got, err)
+	}
+}

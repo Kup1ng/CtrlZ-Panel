@@ -138,7 +138,7 @@ func (e *Engine) syncAlerts(ctx context.Context, rows []store.UpdateClass, now t
 				err = e.closeAlert(ctx, s.kind, class)
 			}
 			if err != nil && ctx.Err() == nil {
-				e.logErr("alert", err)
+				e.logErr(stageAlerts, err)
 			}
 		}
 	}

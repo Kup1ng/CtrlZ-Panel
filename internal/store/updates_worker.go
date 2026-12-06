@@ -113,3 +113,17 @@ func (g GlobalTx) BundleUploadsDeleteOldBatch(before time.Time, limit int) (int,
 	}
 	return int(tag.RowsAffected()), nil
 }
+
+const qBundleRequestSettle = `UPDATE ctrlz.bundle_requests SET result_code = $3 WHERE id = $1 AND done_at IS NOT NULL AND result_code = $2`
+
+// BundleRequestSettle replaces the result of an answered request that still says from (worker). A rollback is answered when the worker
+// takes it, with a result that stands for "not confirmed", so that a worker that dies while the importer runs leaves a request that is
+// closed and never run twice; this writes what the importer then answered. It changes nothing when the request was not answered, or
+// says something else (a second writer, a settled one), and reports whether it did.
+func (g GlobalTx) BundleRequestSettle(id uuid.UUID, from, to string) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qBundleRequestSettle, id, from, emptyNull(to))
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
+}

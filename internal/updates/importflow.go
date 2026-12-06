@@ -3,6 +3,7 @@ package updates
 import (
 	"context"
 	"errors"
+	"io/fs"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -36,7 +37,7 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 	}
 	br, err := openRoot(e.cfg.BundlesDir)
 	if err != nil {
-		return "", err
+		return "", e.undoStage(ctx, res, err)
 	}
 	defer br.Close()
 	sub, err := br.OpenRoot(versionDir(res.kind, res.m.Version))
@@ -44,7 +45,8 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 		return "", e.undoStage(ctx, res, err)
 	}
 	defer sub.Close()
-	r, err := imp.Import(ctx, sub.FS(), res.m, origin)
+	// The importer may read a large directory for longer than a lease lasts.
+	r, err := e.importHoldingLease(ctx, imp, sub.FS(), res.m, origin)
 	if err != nil {
 		// The importer could not continue (a store that is down, a cancelled context). The staged row is taken back, so the file that
 		// stays in the inbox is read again and imported, and not found "unchanged".
@@ -59,6 +61,13 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 		return o.code, nil
 	}
 	return o.code, e.record(ctx, spec.Class, o)
+}
+
+// importHoldingLease is imp.Import with the lease kept for as long as it runs; the beat ends with the call even when the importer panics.
+func (e *Engine) importHoldingLease(ctx context.Context, imp Importer, files fs.FS, m *Manifest, origin Origin) (Result, error) {
+	hctx, stop := e.holdLease(ctx)
+	defer stop()
+	return imp.Import(hctx, files, m, origin)
 }
 
 // resultOutcome carries out what an importer answered and says what the class row should record. A failed import marks the bundle row

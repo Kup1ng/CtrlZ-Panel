@@ -29,6 +29,11 @@ const (
 	// it came.
 	noSpaceHold = time.Hour
 	noSpaceKeep = 24 * time.Hour
+	// poisonStrikes is how many passes in a row one file may fail with an error of the machinery before the others go first, and
+	// poisonHold how long it then waits. A file the pass cannot finish (a manifest the store refuses, a file the disk fails on) would
+	// otherwise be the oldest on every pass and keep every later file, an urgent correction among them, behind it.
+	poisonStrikes = 3
+	poisonHold    = 15 * time.Minute
 )
 
 const ctrlzExt = ".ctrlz"
@@ -67,7 +72,7 @@ type inboxFile struct {
 
 // scanInbox removes what must not be there and returns the files that may be imported. The inbox is opened as one os.Root by the caller.
 func (e *Engine) scanInbox(ctx context.Context, root *os.Root, now time.Time) ([]inboxFile, error) {
-	d, err := root.Open(".")
+	d, err := openDir(root, ".")
 	if err != nil {
 		return nil, err
 	}
@@ -147,14 +152,47 @@ func (e *Engine) inbox(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	present := map[string]bool{}
+	for _, f := range files {
+		present[f.name] = true
+	}
+	for n := range e.strikes {
+		if !present[n] {
+			delete(e.strikes, n)
+			delete(e.poisoned, n)
+		}
+	}
 	for _, f := range files {
 		if until, held := e.heldBack[f.name]; held && now.Before(until) {
 			continue
 		}
+		if until, held := e.poisoned[f.name]; held && now.Before(until) {
+			continue
+		}
 		_, err := e.importInboxFile(ctx, root, f.name)
+		e.noteStrike(ctx, f.name, now, err)
 		return err
 	}
 	return nil
+}
+
+// noteStrike counts a pass that ended in an error of the machinery against its file and holds the file back after poisonStrikes of them.
+// A lost lease and a stopping worker say nothing about the file.
+func (e *Engine) noteStrike(ctx context.Context, name string, now time.Time, err error) {
+	if err == nil {
+		delete(e.strikes, name)
+		delete(e.poisoned, name)
+		return
+	}
+	if ctx.Err() != nil || errors.Is(err, errLeaseLost) {
+		return
+	}
+	e.strikes[name]++
+	if e.strikes[name] >= poisonStrikes {
+		e.poisoned[name] = now.Add(poisonHold)
+		e.strikes[name] = 0
+		e.log.Warn("inbox file held back after repeated failures")
+	}
 }
 
 // importInboxFile imports one file by name and removes it unless it did not fit or the machinery failed.
@@ -182,7 +220,11 @@ func (e *Engine) importInboxFile(ctx context.Context, root *os.Root, name string
 		_ = f.Close()
 		return "", err
 	}
-	res := e.importArchive(ctx, f, st.Size(), sha, origin)
+	var want Kind
+	if origin == OriginMirror {
+		want = e.mirrorFiles[name]
+	}
+	res := e.importArchive(ctx, f, st.Size(), sha, origin, want)
 	_ = f.Close()
 	switch {
 	case res.err != nil:
@@ -219,7 +261,7 @@ func (e *Engine) originOf(ctx context.Context, sha []byte, name string) (Origin,
 		return "", err
 	case up:
 		return OriginUpload, nil
-	case e.mirrorFiles[name]:
+	case e.isMirrorFile(name):
 		return OriginMirror, nil
 	}
 	return OriginCLI, nil
@@ -244,4 +286,9 @@ func (e *Engine) finishUploads(ctx context.Context, sha []byte, code Code) error
 		}
 		return nil
 	})
+}
+
+func (e *Engine) isMirrorFile(name string) bool {
+	_, ok := e.mirrorFiles[name]
+	return ok
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -33,13 +35,22 @@ func (e *Engine) requests(ctx context.Context) error {
 	return nil
 }
 
-// oneRequest takes the oldest open request. An activation or a rollback is answered in the transaction that took it, so a worker that
-// dies in the middle leaves the request open; a fetch is long, so the transaction ends first and a second one writes the answer.
+// oneRequest takes the oldest open request. An activation is answered in the transaction that took it, because the row it changes is in
+// that transaction, so a worker that dies in the middle leaves the request open and nothing done. A fetch and a rollback are long and
+// have effects outside the transaction (files, the importer's own commits), so they end it first:
+//
+//   - a fetch is idempotent, so the answer is written afterwards and a worker that dies leaves the request open to be run again;
+//   - a rollback is not (a second one goes back a second step), so the transaction that takes it writes its answer at once, as a failure,
+//     and the result replaces that after the importer has run. A worker that dies in between leaves an answered request that says
+//     `import_failed`, never one that runs again; the status page and the importer's own rows say where the content stands.
 func (e *Engine) oneRequest(ctx context.Context) (bool, error) {
-	var fetch *store.BundleRequest
-	var found bool
+	var (
+		fetch    *store.BundleRequest
+		rollback *rollbackJob
+		found    bool
+	)
 	err := e.db.Do(ctx, func(tx Tx) error {
-		fetch, found = nil, false
+		fetch, rollback, found = nil, nil, false
 		r, ok, err := tx.BundleRequestNext()
 		if err != nil || !ok {
 			return err
@@ -49,7 +60,19 @@ func (e *Engine) oneRequest(ctx context.Context) (bool, error) {
 			fetch = &r
 			return nil
 		}
-		code, err := e.handleBundleRequest(ctx, tx, r)
+		if r.Action == "rollback" {
+			job, code := e.beginRollback(r)
+			if code != "" {
+				_, err := tx.BundleRequestDone(r.ID, e.now(), code)
+				return err
+			}
+			if _, err := tx.BundleRequestDone(r.ID, e.now(), claimedCode); err != nil {
+				return err
+			}
+			rollback = job
+			return nil
+		}
+		code, err := e.handleActivate(tx, r)
 		if err != nil {
 			return err
 		}
@@ -59,32 +82,32 @@ func (e *Engine) oneRequest(ctx context.Context) (bool, error) {
 	if err != nil || !found {
 		return false, err
 	}
-	if fetch == nil {
-		return true, nil
+	switch {
+	case fetch != nil:
+		code, err := e.fetchRequest(ctx, Class(fetch.Class))
+		if err != nil {
+			return false, err
+		}
+		err = e.db.Do(ctx, func(tx Tx) error {
+			_, err := tx.BundleRequestDone(fetch.ID, e.now(), code)
+			return err
+		})
+		return true, err
+	case rollback != nil:
+		return true, e.finishRollback(ctx, rollback)
 	}
-	code := e.fetchRequest(ctx, Class(fetch.Class))
-	err = e.db.Do(ctx, func(tx Tx) error {
-		_, err := tx.BundleRequestDone(fetch.ID, e.now(), code)
-		return err
-	})
-	return true, err
+	return true, nil
 }
 
-// handleBundleRequest answers an activation or a rollback.
-func (e *Engine) handleBundleRequest(ctx context.Context, tx Tx, r store.BundleRequest) (string, error) {
+// handleActivate answers an activation.
+func (e *Engine) handleActivate(tx Tx, r store.BundleRequest) (string, error) {
 	kind, ok := KindByName(r.Kind)
 	class, known := ClassOfKind(kind)
-	if !ok || !known || refusedOnImport(kind) {
+	if !ok || !known || refusedOnImport(kind) || r.Action != "activate" {
 		return string(CodeKindRefused), nil
 	}
 	spec, _ := specOf(class)
-	switch r.Action {
-	case "activate":
-		return e.activate(tx, spec, r)
-	case "rollback":
-		return e.rollback(ctx, tx, spec)
-	}
-	return string(CodeKindRefused), nil
+	return e.activate(tx, spec, r)
 }
 
 // activate names the version the node pages offer first, for a kind that stays staged (item 5). It installs nothing. A data kind goes to
@@ -124,59 +147,144 @@ func (e *Engine) activate(tx Tx, spec Spec, r store.BundleRequest) (string, erro
 		}
 		return "", err
 	}
-	return resultOK, e.recordTx(tx, spec, outcome{version: r.Version}, e.now())
+	// Naming a version is not a try of the class: only active_version moves, and the clock, the failures and the error stay as they are,
+	// so a class that fails or is stale does not turn ok because an operator picked an older file.
+	return resultOK, e.setActiveTx(tx, spec, r.Version)
 }
 
-// rollback hands the request to the kind's importer (6.2 item 5): only filters, services and geoip have a previous version that is
-// content, and nothing here publishes for it. The importer's own store work happens beside this transaction, which holds only the request.
-func (e *Engine) rollback(ctx context.Context, tx Tx, spec Spec) (string, error) {
+// claimedCode is what a rollback request says from the moment the worker takes it until the importer has answered.
+const claimedCode = string(CodeImportFailed)
+
+// rollbackJob is a rollback request that passed the checks and was claimed.
+type rollbackJob struct {
+	id   uuid.UUID
+	spec Spec
+	imp  Importer
+}
+
+// beginRollback judges a rollback request (6.2 item 5): only filters, services and geoip have a previous version that is content, and
+// nothing here publishes for it. A code answers the request at once.
+func (e *Engine) beginRollback(r store.BundleRequest) (*rollbackJob, string) {
+	kind, ok := KindByName(r.Kind)
+	class, known := ClassOfKind(kind)
+	if !ok || !known || refusedOnImport(kind) {
+		return nil, string(CodeKindRefused)
+	}
+	spec, _ := specOf(class)
 	if !spec.Data || spec.Class == ClassDNSRoot {
-		return string(CodeKindRefused), nil
+		return nil, string(CodeKindRefused)
 	}
 	imp, ok := e.importer[spec.Kind]
 	if !ok {
-		return resultNoImporter, nil
+		return nil, resultNoImporter
 	}
-	r, err := imp.Rollback(ctx)
+	return &rollbackJob{id: r.ID, spec: spec, imp: imp}, ""
+}
+
+// finishRollback runs the importer's rollback outside every transaction of ours and writes what came of it: the request's answer, and
+// active_version or the held note in the class's row. A rollback is not a try of the class (3.2 item 4: last_ok_at, the failures and
+// last_error are the source's), so none of those move.
+func (e *Engine) finishRollback(ctx context.Context, job *rollbackJob) error {
+	r, err := e.rollbackHoldingLease(ctx, job.imp)
 	if err != nil {
-		return "", err
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// The request already says import_failed; the error is the machinery's, and is logged by the step.
+		return err
 	}
 	if !r.Valid() {
 		r = Failed(CodeImportFailed)
 	}
-	now := e.now()
+	code := resultOK
 	switch r.Outcome() {
-	case OutcomeActivated:
-		if err := e.recordTx(tx, spec, outcome{version: int64(r.Version())}, now); err != nil {
-			return "", err
-		}
-		e.alertDirty = true
-		return resultOK, nil
 	case OutcomeHeld:
-		return string(CodeHeld), e.recordTx(tx, spec, outcome{held: r.Reason()}, now)
-	case OutcomeUnchanged:
-		return resultOK, nil
+		code = string(CodeHeld)
+	case OutcomeFailed:
+		code = string(r.Code())
 	}
-	e.alertDirty = true
-	return string(r.Code()), e.recordTx(tx, spec, outcome{code: r.Code()}, now)
+	err = e.db.Do(ctx, func(tx Tx) error {
+		if _, err := tx.BundleRequestSettle(job.id, claimedCode, code); err != nil {
+			return err
+		}
+		switch r.Outcome() {
+		case OutcomeActivated:
+			return e.setActiveTx(tx, job.spec, int64(r.Version()))
+		case OutcomeHeld:
+			return e.noteHeldTx(tx, job.spec, r.Reason())
+		}
+		return nil
+	})
+	if err == nil {
+		e.alertDirty = true
+	}
+	return err
+}
+
+func (e *Engine) rollbackHoldingLease(ctx context.Context, imp Importer) (Result, error) {
+	hctx, stop := e.holdLease(ctx)
+	defer stop()
+	return imp.Rollback(hctx)
+}
+
+// setActiveTx writes the version a class runs, and nothing else of its row.
+func (e *Engine) setActiveTx(tx Tx, spec Spec, version int64) error {
+	return e.editClassTx(tx, spec, func(st *store.UpdateClass) {
+		v := version
+		st.ActiveVersion = &v
+	})
+}
+
+// noteHeldTx shows why content waits for a person (CAT's approval page is the way out) without touching the try, the success or the
+// failures of the class.
+func (e *Engine) noteHeldTx(tx Tx, spec Spec, reason string) error {
+	if reason == "" {
+		reason = "held"
+	}
+	return e.editClassTx(tx, spec, func(st *store.UpdateClass) {
+		st.LastError = string(CodeHeld)
+		st.AvailableNote = reason
+	})
+}
+
+func (e *Engine) editClassTx(tx Tx, spec Spec, edit func(*store.UpdateClass)) error {
+	rows, err := tx.UpdateStatusAll()
+	if err != nil {
+		return err
+	}
+	for _, st := range rows {
+		if Class(st.Class) != spec.Class {
+			continue
+		}
+		edit(&st)
+		_, err := tx.UpdateStatusSet(st)
+		return err
+	}
+	return nil
 }
 
 // fetchRequest runs a class's online source now, on the operator's word, whether the class is switched on or not (the switch stops the
-// clock, not a person). It answers `ok` or the code the run ended with.
-func (e *Engine) fetchRequest(ctx context.Context, class Class) string {
+// clock, not a person). It answers `ok` or the code the run ended with. The error is a lost lease or a stopping worker: the request is
+// not answered and the next pass takes it again.
+func (e *Engine) fetchRequest(ctx context.Context, class Class) (string, error) {
 	spec, ok := specOf(class)
 	if !ok || class == ClassCertificate {
-		return resultOfflineOnly
+		return resultOfflineOnly, nil
+	}
+	if err := e.renew(ctx); err != nil {
+		return "", err
 	}
 	code, err := e.runClass(ctx, spec)
 	switch {
 	case errors.Is(err, errOffline):
 		// The class has no source on this host (an offline-only install, or nothing registered): the page says so.
-		return resultOfflineOnly
+		return resultOfflineOnly, nil
+	case ctx.Err() != nil || errors.Is(err, errLeaseLost):
+		return "", errors.Join(err, ctx.Err())
 	case err != nil:
-		return fetchRequestFailure
+		return fetchRequestFailure, nil
 	case code != "":
-		return string(code)
+		return string(code), nil
 	}
-	return resultOK
+	return resultOK, nil
 }

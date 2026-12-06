@@ -189,7 +189,7 @@ func copyDataFiles(dir string, br *os.Root, stg string) ([]*signv1.FileEntry, er
 		return nil, err
 	}
 	defer src.Close()
-	d, err := src.Open(".")
+	d, err := openDir(src, ".")
 	if err != nil {
 		return nil, err
 	}

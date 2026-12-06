@@ -55,13 +55,18 @@ func (e *Engine) runClass(ctx context.Context, spec Spec) (Code, error) {
 		o   outcome
 		err error
 	)
-	switch f, has := e.fetchers[spec.Class]; {
-	case has && e.getterFor(spec.Class) != nil:
-		o, err = e.runFetch(ctx, spec, f)
-	case spec.Release && e.getterFor(spec.Class) != nil:
-		o, err = e.runRelease(ctx, spec)
-	default:
+	if !e.hasSource(spec) {
+		// A fetch the operator asked for on a class with no source here is not a try: nothing was fetched, so nothing is recorded (a
+		// success would reset the age of a class that is stale, and the failures of one that fails).
 		return "", errOffline
+	}
+	// The lease is kept for the length of the try: a fetch may take ten minutes (6.5), twice the lease.
+	ctx, stop := e.holdLease(ctx)
+	defer stop()
+	if f, has := e.fetchers[spec.Class]; has {
+		o, err = e.runFetch(ctx, spec, f)
+	} else {
+		o, err = e.runRelease(ctx, spec)
 	}
 	if err != nil {
 		return "", err

@@ -43,6 +43,10 @@ type kit struct {
 	clock   *testClock
 	// free is what the fake filesystem reports; total is its size.
 	free, total uint64
+	// tag is the tag of the next archives, "" for the default; garbage are the keys whose id is put first in the envelope with a signature
+	// that does not verify.
+	tag     string
+	garbage []int
 }
 
 type testClock struct {
@@ -152,7 +156,11 @@ func (k *kit) archiveAt(kind signv1.Kind, version uint64, created, life int64, f
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	m := &signv1.Manifest{Kind: kind, Version: version, MinVersion: 1, CreatedAt: created, ExpiresAt: created + life, Tag: "t" + string(rune('a'+version%20))}
+	tag := "t" + string(rune('a'+version%20))
+	if k.tag != "" {
+		tag = k.tag
+	}
+	m := &signv1.Manifest{Kind: kind, Version: version, MinVersion: 1, CreatedAt: created, ExpiresAt: created + life, Tag: tag}
 	for _, n := range names {
 		h := sha256.Sum256([]byte(files[n]))
 		m.Files = append(m.Files, &signv1.FileEntry{Path: n, Sha256: h[:], Size: uint64(len(files[n]))})
@@ -162,6 +170,10 @@ func (k *kit) archiveAt(kind signv1.Kind, version uint64, created, life int64, f
 		k.t.Fatal(err)
 	}
 	env := &signv1.Envelope{PayloadType: manifest.ManifestPayloadType(kind), Payload: payload}
+	for _, i := range k.garbage {
+		pub := k.priv[i].Public().(ed25519.PublicKey)
+		env.Signatures = append(env.Signatures, &signv1.Signature{KeyId: manifest.KeyID(pub), Sig: make([]byte, ed25519.SignatureSize)})
+	}
 	for _, i := range signers {
 		pub := k.priv[i].Public().(ed25519.PublicKey)
 		env.Signatures = append(env.Signatures, &signv1.Signature{KeyId: manifest.KeyID(pub), Sig: ed25519.Sign(k.priv[i], manifest.SigningInput(env.PayloadType, env.Payload))})
@@ -224,6 +236,9 @@ type recImporter struct {
 	calls  []recCall
 	rb     updates.Result
 	rbn    int
+	// rbErr is the error Rollback returns, and onImport runs as Import starts (a test that stops the worker there panics in it).
+	rbErr    error
+	onImport func()
 }
 
 type recCall struct {
@@ -241,11 +256,14 @@ func (r *recImporter) Import(_ context.Context, fsys fs.FS, m *updates.Manifest,
 		files[e.Name()] = string(b)
 	}
 	r.calls = append(r.calls, recCall{files: files, m: m, origin: o})
+	if r.onImport != nil {
+		r.onImport()
+	}
 	return r.result, r.err
 }
 func (r *recImporter) Rollback(context.Context) (updates.Result, error) {
 	r.rbn++
-	return r.rb, nil
+	return r.rb, r.rbErr
 }
 
 // fakeGetter serves bodies by URL.

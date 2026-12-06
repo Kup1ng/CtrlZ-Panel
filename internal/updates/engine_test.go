@@ -129,8 +129,9 @@ func TestRollbackThatTheImporterRefusesIsRecorded(t *testing.T) {
 	if got := k.result(id); got != "import_failed" {
 		t.Fatalf("result %q", got)
 	}
-	if st := k.db.class("filters"); st.LastError != "import_failed" || st.Failures != 1 {
-		t.Fatalf("class row %+v", st)
+	// The refusal is the request's answer. It is not a try of the class: the failures and the error are the source's (O3b-r1-3).
+	if st := k.db.class("filters"); st.LastError != "" || st.Failures != 0 || st.LastOKAt != nil {
+		t.Fatalf("class row %+v: a rollback must leave the try, success and failure columns alone", st)
 	}
 }
 
@@ -403,6 +404,10 @@ func TestMirrorIndexIsOnlyAHint(t *testing.T) {
 
 func TestPanelBundleOnTheMirrorIsOnlyNamed(t *testing.T) {
 	k := newKit(t, nil)
+	// The version the panel runs is the row's: the host tool writes it, and the hint is newer than that.
+	running := k.db.status["panel"]
+	running.ActiveVersion = ptr(int64(202612040000))
+	k.db.status["panel"] = running
 	g := &fakeGetter{bodies: map[string][]byte{
 		"https://mirror.test/index.json":                              []byte(`{"panel":{"version":202612050000,"file":"p.ctrlz","size":10}}`),
 		"https://api.github.com/repos/XTLS/Xray-core/releases/latest": []byte(`{"tag_name":"v1.2"}`),

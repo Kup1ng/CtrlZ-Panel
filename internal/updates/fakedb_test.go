@@ -22,6 +22,8 @@ type fakeDB struct {
 	now func() time.Time
 	// failStage makes BundleStage fail, as a store that is down would.
 	failStage error
+	// failSettle and failAlert make the settling of a request and the raising of an alert fail.
+	failSettle, failAlert error
 	fakeState
 }
 
@@ -203,6 +205,19 @@ func (t *fakeTx) BundleRequestDone(id uuid.UUID, at time.Time, code string) (boo
 	return false, nil
 }
 
+func (t *fakeTx) BundleRequestSettle(id uuid.UUID, from, to string) (bool, error) {
+	if t.failSettle != nil {
+		return false, t.failSettle
+	}
+	for i := range t.requests {
+		if t.requests[i].ID == id && t.requests[i].DoneAt != nil && t.requests[i].ResultCode == from {
+			t.requests[i].ResultCode = to
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (t *fakeTx) BundleUploadsReceivedBySHA256(sha []byte) ([]store.BundleUpload, error) {
 	var out []store.BundleUpload
 	for _, u := range t.uploads {
@@ -265,6 +280,9 @@ func (t *fakeTx) UpdateStatusSet(c store.UpdateClass) (bool, error) {
 func (t *fakeTx) AlertOnce(sev, kind string, key closed.Key, params closed.Params) (bool, error) {
 	if key.String() == "" {
 		return false, store.ErrConstraint
+	}
+	if t.failAlert != nil {
+		return false, t.failAlert
 	}
 	for _, a := range t.alerts {
 		if a.Open && a.Kind == kind && a.Key == key.String() {

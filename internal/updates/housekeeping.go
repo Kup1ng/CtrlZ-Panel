@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -89,6 +90,21 @@ func (e *Engine) reconcileTree(ctx context.Context) error {
 		return err
 	}
 	defer br.Close()
+	// Fail closed: a tree that holds none of the versions the store names is a mount that is late or a host restored before its data, not a
+	// tree that lost every file. Marking every row failed there would take the active and the previous version of every kind out of use,
+	// and the retention after it would delete the rows (6.1: the active version is never deleted). Nothing is changed; the worker goes on
+	// (the inbox is how the files come back) and the next start looks again.
+	lost, err := e.treeIsMissing(ctx, br)
+	if err != nil {
+		return err
+	}
+	if lost {
+		e.log.Error("the bundles directory holds none of the versions the store names; no row is marked failed")
+		return nil
+	}
+	if f, err := br.OpenFile(treeMarker, os.O_WRONLY|os.O_CREATE|openExtra, 0o644); err == nil {
+		_ = f.Close()
+	}
 	removeAll(br, stagingDir)
 	for _, k := range allKinds() {
 		kn := KindName(k)
@@ -115,7 +131,7 @@ func (e *Engine) reconcileTree(ctx context.Context) error {
 				return err
 			}
 		}
-		d, err := br.Open(kn)
+		d, err := openDir(br, kn)
 		if err != nil {
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
@@ -135,6 +151,40 @@ func (e *Engine) reconcileTree(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// treeMarker is a file the worker leaves in the root of the tree after a start that found it sound. A directory that is not the tree (a
+// mount that is late, a host restored before its data) does not have it, which is what tells the two apart when a single version is
+// named, and a tree that lost one version's directory still does.
+const treeMarker = ".tree"
+
+// treeIsMissing says the store names versions (rows that are not failed), the tree has no marker and holds the directory of none of them.
+func (e *Engine) treeIsMissing(ctx context.Context, br *os.Root) (bool, error) {
+	if exists(br, treeMarker) {
+		return false, nil
+	}
+	named := 0
+	for _, k := range allKinds() {
+		var rows []store.Bundle
+		err := e.db.Do(ctx, func(tx Tx) error {
+			var err error
+			rows, err = tx.BundlesOfKind(KindName(k), listLimit)
+			return err
+		})
+		if err != nil {
+			return false, err
+		}
+		for _, b := range rows {
+			if b.State == "failed" {
+				continue
+			}
+			if exists(br, versionDir(k, uint64(b.Version))) {
+				return false, nil
+			}
+			named++
+		}
+	}
+	return named > 0, nil
 }
 
 func allKinds() []Kind {
@@ -228,7 +278,7 @@ func (e *Engine) cleanStaging() error {
 		return err
 	}
 	defer br.Close()
-	d, err := br.Open(stagingDir)
+	d, err := openDir(br, stagingDir)
 	if err != nil {
 		return nil // no staging directory, nothing to clean
 	}

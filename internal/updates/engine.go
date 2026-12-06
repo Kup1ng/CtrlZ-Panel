@@ -72,8 +72,13 @@ type Engine struct {
 	firstFail map[Class]time.Time
 	// heldBack is the inbox files that did not fit, until when they wait (6.2 item 3).
 	heldBack map[string]time.Time
-	// mirrorFiles are inbox names the mirror fetch put there in this run, so the import knows their origin.
-	mirrorFiles map[string]bool
+	// mirrorFiles are inbox names the mirror fetch put there in this run, each with the kind the hint that named it promised, so the import
+	// knows their origin and holds the file to that kind.
+	mirrorFiles map[string]Kind
+	// strikes and poisoned are the inbox files whose pass failed with an error of the machinery, and until when a file that failed
+	// repeatedly waits (inbox.go). In memory: a restart gives every file a fresh start.
+	strikes  map[string]int
+	poisoned map[string]time.Time
 
 	alertDirty    bool
 	lastAlertSync time.Time
@@ -83,10 +88,13 @@ type Engine struct {
 // unit names the goroutine of this package for the log line of a kept panic (safego).
 type unit string
 
-const unitRun unit = "updates_run"
+const (
+	unitRun   unit = "updates_run"
+	unitLease unit = "updates_lease"
+)
 
 // Valid reports membership of the closed set.
-func (u unit) Valid() bool { return u == unitRun }
+func (u unit) Valid() bool { return u == unitRun || u == unitLease }
 
 // stage names a step of a pass for the log: a closed type, so a line can carry it.
 type stage string
@@ -128,7 +136,8 @@ func New(cfg Config) (*Engine, error) {
 	e := &Engine{
 		db: cfg.DB, log: cfg.Log, now: appclock.Or(cfg.Now), holder: cfg.Holder, cfg: cfg,
 		importer: map[Kind]Importer{}, fetchers: map[Class]FetchFunc{}, space: cfg.Space,
-		firstFail: map[Class]time.Time{}, heldBack: map[string]time.Time{}, mirrorFiles: map[string]bool{},
+		firstFail: map[Class]time.Time{}, heldBack: map[string]time.Time{}, mirrorFiles: map[string]Kind{},
+		strikes: map[string]int{}, poisoned: map[string]time.Time{},
 	}
 	if e.log == nil {
 		e.log = slog.New(slog.DiscardHandler)
@@ -251,6 +260,34 @@ func (e *Engine) renew(ctx context.Context) error {
 }
 
 var errLeaseLost = errors.New("updates: the lease was lost")
+
+// leaseBeat is how often holdLease renews: a fifth of the lease, so four beats can fail before it lapses.
+const leaseBeat = time.Duration(leaseSecs) * time.Second / 5
+
+// holdLease keeps the lease while one long step runs (a fetch of ten minutes, an importer that reads a large directory), and ends the
+// context it returns when the lease is lost, so the step stops before a second worker starts the same work. The returned function ends
+// the beat and waits for it; the step calls it when it is done.
+func (e *Engine) holdLease(ctx context.Context) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	safego.Go(e.log, unitLease, func() {
+		defer close(done)
+		t := time.NewTicker(leaseBeat)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if err := e.renew(ctx); err != nil && ctx.Err() == nil {
+					cancel()
+					return
+				}
+			}
+		}
+	})
+	return ctx, func() { cancel(); <-done }
+}
 
 // logErr logs a failed step by its closed name and the class of the error, never its text (a path, a URL or a row could be in it).
 func (e *Engine) logErr(s stage, err error) {

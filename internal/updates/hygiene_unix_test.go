@@ -3,9 +3,10 @@
 package updates_test
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestAFifoInTheInboxDoesNotHangThePass(t *testing.T) {
 	if err := os.Remove(filepath.Join(k.inbox, name)); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Mkfifo(filepath.Join(k.inbox, name), 0o644); err != nil {
+	if err := mkfifo(filepath.Join(k.inbox, name)); err != nil {
 		t.Skipf("no fifo here: %v", err)
 	}
 	k.put(k.archive(signv1.Kind_KIND_NODE, 202612041300, map[string]string{"f": "y"}, 0, 1))
@@ -103,4 +104,17 @@ func TestPublishRefusesALinkInTheDirectory(t *testing.T) {
 	if len(k.db.bundles) != 0 || !k.stagingEmpty() {
 		t.Fatal("a refused publish left a row or files")
 	}
+}
+
+// mkfifo makes a FIFO with the host's mkfifo (no shell, a path in t.TempDir): syscall is not allowed in a test file, since it can start
+// any program, and the lint that says so lists this file for mkfifo.
+func mkfifo(p string) error {
+	if _, err := exec.LookPath("mkfifo"); err != nil {
+		return err
+	}
+	out, err := exec.Command("mkfifo", "--", filepath.ToSlash(p)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("mkfifo: %w: %s", err, out)
+	}
+	return nil
 }

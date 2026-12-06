@@ -3,6 +3,7 @@ package updates
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -11,7 +12,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
@@ -131,7 +136,10 @@ func (w hashedFile) Close() error { return w.f.Close() }
 
 // importArchive reads one archive file that is not yet in the tree (r holds size bytes whose name is the SHA-256 want) and stages it.
 // It never deletes the inbox file: the caller does, once it knows the outcome.
-func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, want []byte, origin Origin) (res importResult) {
+//
+// wantKind is the kind the file must be, or KIND_UNSPECIFIED for any: the mirror fetch asks for the kind of the hint that named the file, so
+// a mirror that answers the hint of one class with a bundle of another cannot reach that class's importer (6.1: a hint is only a hint).
+func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, want []byte, origin Origin, wantKind Kind) (res importResult) {
 	if !e.checkSpace(size) {
 		res.noSpace = true
 		return res
@@ -169,7 +177,13 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 	var dbErr error
 	highest := func(k Kind) uint64 {
 		res.kind = k
-		v, err := e.highestOf(ctx, k)
+		v, seen, err := e.highestSeen(ctx, k, want)
+		if seen {
+			// The very bytes of this file are already a row of the kind: it is the same file again (6.2 item 4: nothing changes), and not a
+			// replay. A kind that the panel publishes has moved on to a higher version since this file was imported, so the check below
+			// would call it a rollback and count a failure for a file that is in use.
+			return 0
+		}
 		if err != nil {
 			// A store that cannot say what it holds must not switch the rollback check off: a value no manifest reaches refuses the file,
 			// and dbErr turns that refusal into a machinery error below.
@@ -194,7 +208,7 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 	}
 	whole := sha256.New()
 	src := io.TeeReader(&renewReader{r: r, ctx: ctx, e: e, last: now}, whole)
-	m, err := manifest.ReadArchive(src, root, signv1.Kind_KIND_UNSPECIFIED, now.Unix(), highest, open)
+	m, err := manifest.ReadArchive(src, root, wantKind, now.Unix(), highest, open)
 	if res.kind != signv1.Kind_KIND_UNSPECIFIED {
 		res.class, _ = ClassOfKind(res.kind)
 	}
@@ -215,7 +229,9 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 		res.code = CodeBadFile
 		return res
 	}
-	if m.Version == 0 || m.Version > math.MaxInt64 {
+	if !rowFits(m) {
+		// A signed manifest that the table cannot hold would fail at the insert on every pass, and the file would sit first in the inbox for
+		// ever: it is refused here as what it is, a bad file.
 		res.code = CodeBadFile
 		return res
 	}
@@ -250,6 +266,11 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 // signerOf says who signed the staged manifest, for the `signer` column and for the rule of 6.2 item 3 of the catalog role: a key id in the
 // panel's list or the offline list of catalog-keys.json, and none else (CAT 13). A bundle of the bundle role is offline by construction,
 // which the archive reader has proven.
+//
+// Only a signature that verifies counts. The archive reader accepts an envelope once enough signatures verify and skips the rest, so a key
+// id that sits in the envelope beside a good signature proves nothing: CAT refuses a filters or services bundle by this column, and an
+// attacker who holds the online catalog_key must not be able to name an offline key id in front of his own signature and be written down as
+// offline. A key listed in both files is the panel's, the lesser of the two.
 func signerOf(br *os.Root, stg string, root *signv1.Root, keys trust.CatalogKeys) (string, Code) {
 	raw, err := readSmall(br, stg+"/"+manifest.ArchiveManifestName, manifest.MaxArchiveManifest)
 	if err != nil {
@@ -266,24 +287,31 @@ func signerOf(br *os.Root, stg string, root *signv1.Root, keys trust.CatalogKeys
 	if role != signv1.Role_ROLE_CATALOG {
 		return "offline", ""
 	}
+	// The first grant of the role, as the verifier takes it.
 	var grant *signv1.RoleGrant
 	for _, g := range root.Roles {
 		if g.Role == role {
 			grant = g
+			break
 		}
 	}
 	if grant == nil {
 		return "", CodeSignature
 	}
-	in := func(list []string, id string) bool {
-		for _, x := range list {
-			if x == id {
-				return true
-			}
-		}
-		return false
+	pub := map[string]ed25519.PublicKey{}
+	for _, k := range root.Keys {
+		pub[string(k.KeyId)] = k.Ed25519
 	}
+	msg := manifest.SigningInput(env.PayloadType, env.Payload)
+	listed := func(list []string, id string) bool { return slices.Contains(list, id) }
+	var offline, panel bool
+	tried := map[string]bool{}
 	for _, s := range env.Signatures {
+		id := string(s.KeyId)
+		key, known := pub[id]
+		if !known || tried[id] || len(s.Sig) != ed25519.SignatureSize || len(key) != ed25519.PublicKeySize {
+			continue
+		}
 		granted := false
 		for _, k := range grant.KeyIds {
 			if bytes.Equal(k, s.KeyId) {
@@ -293,13 +321,23 @@ func signerOf(br *os.Root, stg string, root *signv1.Root, keys trust.CatalogKeys
 		if !granted {
 			continue
 		}
-		id := hex.EncodeToString(s.KeyId)
-		switch {
-		case in(keys.Panel, id):
-			return "panel", ""
-		case in(keys.Offline, id):
-			return "offline", ""
+		tried[id] = true
+		if !ed25519.Verify(key, msg, s.Sig) {
+			continue
 		}
+		hexID := hex.EncodeToString(s.KeyId)
+		switch {
+		case listed(keys.Panel, hexID):
+			panel = true
+		case listed(keys.Offline, hexID):
+			offline = true
+		}
+	}
+	switch {
+	case offline:
+		return "offline", ""
+	case panel:
+		return "panel", ""
 	}
 	return "", CodeSignature
 }
@@ -343,6 +381,13 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 		case err == nil:
 			if !bytes.Equal(existing.ManifestSHA256, in.manifestSum) {
 				out.code = CodeVersionClash
+				return nil
+			}
+			if existing.State == "staged" && isDataKind(in.m.Kind) {
+				// A data kind is staged for the length of the importer's run: a row still staged is one whose importer never answered (the
+				// worker stopped between the commit and the import). The file goes to the importer again, which answers Unchanged for
+				// what it already holds, and not out of the inbox as "unchanged" with its content applied nowhere (6.2 item 5).
+				out.staged = true
 				return nil
 			}
 			if existing.State != "failed" || existing.ErrorCode != string(CodeFilesMissing) {
@@ -389,4 +434,65 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 		return commitOutput{}, err
 	}
 	return out, nil
+}
+
+// seenLimit is how many of the newest rows of a kind highestSeen reads to find a file's own hash.
+const seenLimit = 64
+
+// highestSeen is highestOf, and says too whether one of the newest rows of the kind has this archive hash: the same bytes were imported
+// before.
+func (e *Engine) highestSeen(ctx context.Context, k Kind, archive []byte) (uint64, bool, error) {
+	var (
+		v    uint64
+		seen bool
+	)
+	err := e.db.Do(ctx, func(tx Tx) error {
+		rows, err := tx.BundlesOfKind(KindName(k), seenLimit)
+		if err != nil {
+			return err
+		}
+		v, seen = 0, false
+		for i, b := range rows {
+			if i == 0 && b.Version > 0 {
+				v = uint64(b.Version)
+			}
+			if bytes.Equal(b.SHA256, archive) {
+				seen = true
+			}
+		}
+		return nil
+	})
+	return v, seen, err
+}
+
+// isDataKind says the kind goes to its importer at once (the filters, services, geoip and dnsroot rows of 6.1).
+func isDataKind(k Kind) bool {
+	c, ok := ClassOfKind(k)
+	if !ok {
+		return false
+	}
+	spec, _ := specOf(c)
+	return spec.Data
+}
+
+const (
+	// tagRunes is the length the tag column holds (migration 0117: char_length(tag) <= 64).
+	tagRunes = 64
+	// lastUnix is 9999-12-31, the last date the panel stores for a manifest's dates: far inside what timestamptz holds, and far beyond any
+	// date a builder writes.
+	lastUnix = int64(253402300799)
+)
+
+// rowFits says the manifest's own fields can be stored: a signed file whose tag or dates the table refuses would otherwise fail at the
+// insert on every pass.
+func rowFits(m *Manifest) bool {
+	switch {
+	case m.Version == 0 || m.Version > math.MaxInt64 || m.MinVersion > math.MaxInt64:
+		return false
+	case !utf8.ValidString(m.Tag) || utf8.RuneCountInString(m.Tag) > tagRunes || strings.IndexFunc(m.Tag, unicode.IsControl) >= 0:
+		return false
+	case m.CreatedAt < 0 || m.CreatedAt > lastUnix || m.ExpiresAt < 0 || m.ExpiresAt > lastUnix:
+		return false
+	}
+	return true
 }

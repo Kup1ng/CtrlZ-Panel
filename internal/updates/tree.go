@@ -110,3 +110,10 @@ func exists(br *os.Root, name string) bool {
 	_, err := br.Lstat(name)
 	return err == nil || !errors.Is(err, fs.ErrNotExist)
 }
+
+// openDir opens a directory of a root for reading. It is OpenFile and not Root.Open on purpose: the same flags as every other open here
+// (no link as the last element, no hang on a FIFO), and the lint that keeps keyring calls apart cannot type a method named Open on a
+// standard-library value it does not load.
+func openDir(r *os.Root, name string) (*os.File, error) {
+	return r.OpenFile(name, os.O_RDONLY|openExtra, 0)
+}

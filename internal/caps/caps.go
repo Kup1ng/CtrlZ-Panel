@@ -428,6 +428,10 @@ func Bounds() []Bound {
 		{"MaxActiveIssued", "active issued rows per kind (p6-ops 12), looked at by the issuer before the CA is asked so that an order that cannot be stored is not issued; a look and not the decision, which the insert of the row makes (acme Orders.FinishOrder, ErrSlotsFull)"},
 		{"MaxErrorDetail", "length of acme_orders.error_detail, cut on the CA's text in hand before it is stored; nothing shared that racing actors could spend"},
 		{"maxSnippet", "size above which a file in a snippet's place is not one of ours (internal/domainapply), judged on the file in hand; nothing shared that racing actors could spend"},
+		{"maxHintBytes", "size of index.json or the Xray release answer the mirror fetch reads (internal/updates, p6-ops 6.5): the fetch client's own byte cap on the one response in hand; nothing shared that racing actors could spend"},
+		{"maxInboxEntries", "names one pass reads of the inbox directory (internal/updates, p6-ops 6.2): one worker holds the lease and reads one directory; nothing shared that racing actors could spend"},
+		{"maxPublishFiles", "files Publish reads from the directory of one version (internal/updates, p6-ops 6.4): a size of the one directory in hand under the lease; nothing shared that racing actors could spend"},
+		{"maxRequestsPerTick", "operator requests one pass answers (internal/updates, p6-ops 6.2 item 5): one worker holds the lease and takes the rows one at a time, so this is a pace and not a share"},
 		{"maxPairFile", "size above which a file in the place of a certificate or key of the Caddy directory is not one of ours (internal/domainapply), judged on the file in hand; nothing shared that racing actors could spend"},
 	}
 }

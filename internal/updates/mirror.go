@@ -75,7 +75,7 @@ func (e *Engine) xrayLatest(ctx context.Context) (string, Code) {
 // the panel's own newest.
 func (e *Engine) runRelease(ctx context.Context, spec Spec) (outcome, error) {
 	kn := KindName(spec.Kind)
-	have, err := e.highestOf(ctx, spec.Kind)
+	have, known, err := e.haveOf(ctx, spec)
 	if err != nil {
 		return outcome{}, err
 	}
@@ -98,7 +98,7 @@ func (e *Engine) runRelease(ctx context.Context, spec Spec) (outcome, error) {
 		if perr != nil || n <= 0 {
 			return outcome{code: CodeBadFile}, nil
 		}
-		if uint64(n) > have {
+		if known && uint64(n) > have {
 			newer = true
 			o.available = strconv.FormatInt(n, 10)
 		}
@@ -111,16 +111,16 @@ func (e *Engine) runRelease(ctx context.Context, spec Spec) (outcome, error) {
 			}
 			return outcome{code: code}, nil
 		}
-		known, err := e.hasTag(ctx, kn, tag)
+		held, err := e.hasTag(ctx, kn, tag)
 		if err != nil {
 			return outcome{}, err
 		}
-		if !known {
+		if !held {
 			o.available = tag
 		}
 	}
 	if newer && spec.Class != ClassPanel {
-		code, err := e.fetchFromMirror(ctx, h)
+		code, err := e.fetchFromMirror(ctx, spec.Kind, h)
 		if err != nil {
 			return outcome{}, err
 		}
@@ -138,6 +138,27 @@ func (e *Engine) runRelease(ctx context.Context, spec Spec) (outcome, error) {
 		}
 	}
 	return o, nil
+}
+
+// haveOf is the version a hint is compared with: the newest the panel holds of the kind, and for the panel class the version that runs (the
+// row's active_version, which the host tool writes at install and upgrade). Panel bundles are refused on import, so no bundle row of that
+// kind ever exists and the newest row says nothing about it. known is false for a panel whose running version nobody has written: the hint
+// can then not be called newer, and no alert is raised on a guess.
+func (e *Engine) haveOf(ctx context.Context, spec Spec) (have uint64, known bool, err error) {
+	if spec.Class != ClassPanel {
+		have, err = e.highestOf(ctx, spec.Kind)
+		return have, true, err
+	}
+	rows, err := e.classRows(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, st := range rows {
+		if Class(st.Class) == spec.Class && st.ActiveVersion != nil && *st.ActiveVersion > 0 {
+			return uint64(*st.ActiveVersion), true, nil
+		}
+	}
+	return 0, false, nil
 }
 
 // hasTag says a bundle of the kind with this tag is in the tree, whatever its state.
@@ -158,7 +179,7 @@ func (e *Engine) hasTag(ctx context.Context, kn, tag string) (bool, error) {
 // fetchFromMirror downloads a hint's file into the inbox and imports it at once as origin mirror. The return is the code the file came to:
 // "" when it was read (staged, unchanged or held), a fetch code when the download failed, the file's refusal code when the archive reader
 // or the importer refused it.
-func (e *Engine) fetchFromMirror(ctx context.Context, h hint) (Code, error) {
+func (e *Engine) fetchFromMirror(ctx context.Context, kind Kind, h hint) (Code, error) {
 	if !hintFileRE.MatchString(h.File) || h.Size <= 0 || h.Size > fetch.MaxBytesCeiling {
 		return CodeBadFile, nil
 	}
@@ -199,7 +220,7 @@ func (e *Engine) fetchFromMirror(ctx context.Context, h hint) (Code, error) {
 		_ = in.Remove(part)
 		return "", err
 	}
-	e.mirrorFiles[name] = true
+	e.mirrorFiles[name] = kind
 	code, err := e.importInboxFile(ctx, in, name)
 	if err != nil {
 		return "", err
