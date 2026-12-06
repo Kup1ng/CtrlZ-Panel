@@ -47,7 +47,10 @@ function CountryBox({value, onChange, label, isDisabled}: {value: string; onChan
       aria-label={label}
       variant="secondary"
       className="min-w-40 flex-1"
-      isDisabled={isDisabled}
+      // The flag set arrives with a dynamic import, and a combo box does not open its list for a text typed while the collection is
+      // empty (it opens on input, not when items come later): a country typed at once was lost, and the T-181 spec flaked on it.
+      // A disabled field cannot take the text, so a person (and Playwright's fill) waits for the list instead of typing into nothing.
+      isDisabled={isDisabled || codes.length === 0}
       selectedKey={value === "" ? null : value}
       onSelectionChange={(key) => typeof key === "string" && onChange(key)}
       defaultFilter={(text, input) => input === "" || fold(text).includes(fold(input)) || fold(text).startsWith(fold(input))}

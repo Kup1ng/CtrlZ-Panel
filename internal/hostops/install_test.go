@@ -731,3 +731,52 @@ func TestNetplanOverrideWrittenButNeverAppliedIsAppliedByTheNextRun(t *testing.T
 		t.Fatalf("a changed override was not applied: %d applies", run.count("netplan apply"))
 	}
 }
+
+// A run killed between the verb and the rename leaves bootstrap-password.new, the only copy of the new admin's password. The next
+// install does not delete it: when the admin exists it becomes bootstrap-password, when the verb makes a new admin it is dropped, and
+// when the verb fails it is put back (O10-r3-1).
+func TestStep7KeepsAPasswordAnInterruptedRunLeft(t *testing.T) {
+	cases := []struct {
+		name     string
+		err      error
+		wantErr  bool
+		wantOut  string // bootstrap-password afterwards
+		wantLeft string // bootstrap-password.new afterwards, "" for none
+	}{
+		{"admin exists", &ExitError{Name: "sh", Code: AdminExistsCode}, false, "left-otp\n", ""},
+		{"admin made now", nil, false, "new-otp\n", ""},
+		{"verb fails", &ExitError{Name: "sh", Code: 1}, true, "old-otp\n", "left-otp\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			k := newInstallKit(t)
+			env, out, comp := k.env(t, goodFacts())
+			pw := filepath.Join(env.Paths.Etc, "bootstrap-password")
+			if err := os.MkdirAll(env.Paths.Etc, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for path, text := range map[string]string{pw: "old-otp\n", pw + ".new": "left-otp\n"} {
+				if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.err != nil {
+				comp.errs = map[string]error{"admin-bootstrap": c.err}
+			}
+			err := (&installRun{env: env}).step7(context.Background())
+			if (err != nil) != c.wantErr {
+				t.Fatalf("err %v, want error %v; output %s", err, c.wantErr, out.String())
+			}
+			if b, _ := os.ReadFile(pw); string(b) != c.wantOut {
+				t.Errorf("bootstrap-password holds %q, want %q", b, c.wantOut)
+			}
+			b, _ := os.ReadFile(pw + ".new")
+			if string(b) != c.wantLeft {
+				t.Errorf("the left file holds %q, want %q", b, c.wantLeft)
+			}
+			if _, err := os.Lstat(pw + ".interrupted"); err == nil {
+				t.Error("the file put aside is left")
+			}
+		})
+	}
+}

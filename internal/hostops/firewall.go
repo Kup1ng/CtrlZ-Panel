@@ -439,13 +439,21 @@ func (a *applyRun) chrony(nodes []netip.Addr) {
 	if !a.st.ChronyRestartPending {
 		return
 	}
-	if a.now.Sub(a.st.ChronyRestartedAt) < chronyEvery {
+	if a.chronyRestartRecent() {
 		return // a newer text within the minute waits for the first run after it, which the timer gives
 	}
 	if _, err := a.env.Run.Run(a.ctx, "systemctl", "try-restart", "--no-block", "chrony.service"); err == nil {
 		a.st.ChronyRestartedAt = a.now
 		a.st.ChronyRestartPending = false
 	}
+}
+
+// chronyRestartRecent says a chrony restart was queued within the last minute. The time is the wall clock saved in firewall.json, and
+// chrony's job is to step that clock, often backwards: a restart time later than now was recorded while the clock was ahead, so it is
+// stale, not recent. Taking it as recent would stop restarts and the judgement until the clock caught up (O10-r3-2, O10-r3-3).
+func (a *applyRun) chronyRestartRecent() bool {
+	d := a.now.Sub(a.st.ChronyRestartedAt)
+	return d >= 0 && d < chronyEvery
 }
 
 func (a *applyRun) active(unit string) bool {
@@ -473,7 +481,7 @@ func (a *applyRun) units() {
 	// A restart this run (or one a few seconds ago) queued with --no-block is still going on: systemctl is-active exits non-zero for
 	// "deactivating" and "activating" too, so judging now would record a failure after every ordinary node change (O10-r2-2).
 	// Within the minute chrony is not judged; the timer's next run after it is.
-	if a.chronyIsOurs() && a.now.Sub(a.st.ChronyRestartedAt) >= chronyEvery && !a.active("chrony.service") {
+	if a.chronyIsOurs() && !a.chronyRestartRecent() && !a.active("chrony.service") {
 		a.fail("chrony.service is not active")
 	}
 }

@@ -735,3 +735,34 @@ func TestAbsentNodeFileEmptiesTheSetsAfterAnAcceptedOne(t *testing.T) {
 		t.Fatal("a refused file brought the forgotten sets back")
 	}
 }
+
+// chrony's job is to step the clock, often backwards. A restart recorded while the clock was ahead has a time later than now once
+// chrony has stepped it back; that is a stale record, so a node change still restarts chrony and a dead chrony is still a failure
+// (O10-r3-2, O10-r3-3).
+func TestChronyRestartTimeInTheFutureIsStale(t *testing.T) {
+	r := newRig(t)
+	r.write(r.env.Paths.ChronyConf, ChronyConf("local stratum 10 orphan\n", nil))
+	r.now = r.now.Add(3*time.Hour + 30*time.Minute) // a clock that boots ahead
+	r.nodes(goodFile(r.now))
+	r.apply()                                        // records the restart at the wrong time
+	r.now = r.now.Add(-3*time.Hour - 30*time.Minute) // chrony has stepped the clock back
+	f := goodFile(r.now)
+	f.Nodes = append(f.Nodes, "185.12.64.8")
+	r.nodes(f)
+	r.run.inactive["chrony.service"] = true
+	r.apply()
+	if r.run.count("systemctl try-restart") != 2 {
+		t.Fatalf("a node change did not restart chrony after the clock went back: %v", r.run.calls)
+	}
+	if got := strings.Join(r.state().Failures, "|"); strings.Contains(got, "chrony.service") {
+		t.Fatalf("a restart in flight was judged: %q", got)
+	}
+	r.now = r.now.Add(time.Minute)
+	f = goodFile(r.now)
+	f.Nodes = append(f.Nodes, "185.12.64.8")
+	r.nodes(f)
+	r.apply()
+	if got := strings.Join(r.state().Failures, "|"); !strings.Contains(got, "chrony.service") {
+		t.Fatalf("a dead chrony after the clock went back: failures %q", got)
+	}
+}

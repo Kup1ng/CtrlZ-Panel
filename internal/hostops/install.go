@@ -1003,16 +1003,43 @@ func (s *installRun) step7(ctx context.Context) error {
 	// not have read it yet. When the admin exists already (exit 10) no new password is made, and the old file is the only copy
 	// (O10-r2-1).
 	tmp := out + ".new"
-	_ = os.Remove(tmp) // left by a run that was killed between the verb and the rename
+	// A run that was killed between the verb and the rename leaves tmp holding the only copy of a password whose admin may exist
+	// (O10-r3-1). It is put aside, never deleted: when the verb answers "an admin exists" it is that admin's password and replaces the
+	// older file; when the verb makes a new admin it belongs to nobody and goes; when the verb fails it is put back.
+	aside := out + ".interrupted"
+	haveAside := false
+	if fi, err := os.Lstat(tmp); err == nil {
+		if fi.Mode().IsRegular() {
+			if err := os.Rename(tmp, aside); err != nil {
+				return errors.New("a password file left by an interrupted install could not be put aside: remove " + tmp + " by hand and run install again")
+			}
+			haveAside = true
+		} else {
+			_ = os.Remove(tmp)
+		}
+	}
 	if _, err := env.Compose.Do(ctx, "admin-bootstrap", tmp); err != nil {
 		_ = os.Remove(tmp)
 		// Only "an admin exists already" is no failure: a host that is installed again has its first admin. Any other end (the
 		// container could not write the file, the database refused) means nobody can sign in, and the install says so.
 		if ExitCode(err) != AdminExistsCode {
+			if haveAside {
+				_ = os.Rename(aside, tmp)
+			}
 			return errors.New("the first admin was not created: `ctrlz-admin bootstrap` failed (its message is above); fix the cause and run install again")
 		}
-		env.say("the first admin exists already: `ctrlz-admin bootstrap` refuses a second one, so no password was made (`ctrlz-admin reset-password` makes a new one)")
+		if haveAside {
+			if err := os.Rename(aside, out); err != nil {
+				return errors.New("the first admin exists and an interrupted install left its password in " + aside + ", which could not be put in place: move it to " + out + " by hand")
+			}
+			env.say("the first admin exists already: the one-time password an interrupted install left is now in %s (root only): read it, and delete it", out)
+		} else {
+			env.say("the first admin exists already: `ctrlz-admin bootstrap` refuses a second one, so no password was made (`ctrlz-admin reset-password` makes a new one)")
+		}
 	} else {
+		if haveAside {
+			_ = os.Remove(aside)
+		}
 		if err := os.Rename(tmp, out); err != nil {
 			_ = os.Remove(tmp)
 			return errors.New("the first admin was created but its password file could not be put in place: run `ctrlz-admin reset-password`")
