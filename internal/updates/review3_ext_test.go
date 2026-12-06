@@ -59,12 +59,12 @@ func lostUnderTheImporter(t *testing.T) (*kit, string) {
 	return k, name
 }
 
-// O3b-r3-4: a failed result that the lost lease caused is not the file's verdict: the row is taken back, the file stays and the class
-// records no failure.
+// O3b-r3-4: a failed result that the lost lease caused is not the file's verdict: the file stays and the class records no failure. Since
+// O3b-r5-3 the staged row stays too, for the new holder to import from (the worker that lost the lease deletes neither row nor files).
 func TestAnImporterCutByALostLeaseLeavesTheFileForTheNextWorker(t *testing.T) {
 	k, name := lostUnderTheImporter(t)
-	if _, ok := k.db.bundle("filters", 202612041200); ok {
-		t.Fatal("the row of the file stays: a failed row is never imported again")
+	if b, ok := k.db.bundle("filters", 202612041200); !ok || b.State != "staged" {
+		t.Fatalf("row %+v (found %v): it must stay staged, and never be failed, which no worker imports again", b, ok)
 	}
 	if names := k.inboxNames(); len(names) != 1 || names[0] != name {
 		t.Fatalf("inbox %v: the file was removed", names)
@@ -144,5 +144,53 @@ func TestAStagedFileIsNotDroppedBecauseANewerRowFailed(t *testing.T) {
 	k.tick()
 	if len(imp.calls) != 2 {
 		t.Fatalf("the importer ran %d times, want 2: the file was answered unchanged and never imported", len(imp.calls))
+	}
+}
+
+// O3b-r3-6: while the tree is missing every class the engine would run says so in last_error, so the hand step is visible on the status page.
+// Nothing else of the row moves, the rows it must not touch (a switched-off class, a held one, the certificate class) are left as they are,
+// and the next try of a class takes the code away.
+func TestAMissingTreeIsNamedOnTheClassRows(t *testing.T) {
+	k := newKit(t, nil)
+	k.db.bundles = []store.Bundle{
+		{ID: uuid.New(), Kind: "node", Version: 202612041200, State: "active"},
+	}
+	off := k.db.status["xray"]
+	off.Enabled = false
+	k.db.status["xray"] = off
+	held := k.db.status["unbound"]
+	held.LastError = string(updates.CodeHeld)
+	k.db.status["unbound"] = held
+	failing := k.db.status["filters"]
+	failing.Failures, failing.LastError = 2, string(updates.CodeUnreachable)
+	k.db.status["filters"] = failing
+
+	for i := 0; i < 2; i++ { // the second pass finds the code in place and writes nothing new
+		if err := k.eng.Tick(t.Context()); err == nil {
+			t.Fatal("the pass over a tree that is not the tree reports nothing")
+		}
+	}
+	want := string(updates.CodeTreeMissing)
+	for _, c := range updates.Classes() {
+		got := k.db.class(string(c))
+		switch string(c) {
+		case "xray", "unbound", "certificate":
+			if got.LastError == want {
+				t.Errorf("class %s must keep its own last_error, has %q", c, got.LastError)
+			}
+		default:
+			if got.LastError != want {
+				t.Errorf("class %s last_error %q, want %q", c, got.LastError, want)
+			}
+		}
+	}
+	if got := k.db.class("filters"); got.Failures != 2 {
+		t.Fatalf("the wait counted as a failure of the source: %+v", got)
+	}
+	if got := k.db.class("unbound"); got.LastError != string(updates.CodeHeld) {
+		t.Fatalf("a held class lost its word: %+v", got)
+	}
+	if !updates.CodeTreeMissing.Valid() {
+		t.Fatal("tree_missing is not on the closed list")
 	}
 }

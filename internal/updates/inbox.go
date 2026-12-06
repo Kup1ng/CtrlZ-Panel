@@ -162,6 +162,7 @@ func (e *Engine) inbox(ctx context.Context) error {
 			delete(e.poisoned, n)
 		}
 	}
+	var blinked []error
 	for _, f := range files {
 		if until, held := e.heldBack[f.name]; held && now.Before(until) {
 			continue
@@ -171,10 +172,20 @@ func (e *Engine) inbox(ctx context.Context) error {
 		}
 		_, err := e.importInboxFile(ctx, root, f.name)
 		e.noteStrike(ctx, f.name, now, err)
-		return err
+		if errors.Is(err, errStoreBlink) && !errors.Is(err, errLeaseLost) && ctx.Err() == nil && len(blinked) < blinkTries {
+			// A store error is no strike, so a file that meets it on every pass (a query that fails for its kind only) would sit first for
+			// ever and starve the files behind it. The pass goes on to the next file, a few at most so that a store that is down is not hammered
+			// (O3b-r6-4); the error is still returned.
+			blinked = append(blinked, err)
+			continue
+		}
+		return errors.Join(append(blinked, err)...)
 	}
-	return nil
+	return errors.Join(blinked...)
 }
+
+// blinkTries is how many files one pass tries after a file met a store error.
+const blinkTries = 3
 
 // noteStrike counts a pass that ended in an error of the machinery against its file and holds the file back after poisonStrikes of them.
 // A lost lease, a stopping worker and a store that failed under the read say nothing about the file.
@@ -218,7 +229,7 @@ func (e *Engine) importInboxFile(ctx context.Context, root *os.Root, name string
 	origin, err := e.originOf(ctx, sha, name)
 	if err != nil {
 		_ = f.Close()
-		return "", err
+		return "", blink(err) // only the store is read here
 	}
 	var want Kind
 	if origin == OriginMirror {
@@ -234,17 +245,20 @@ func (e *Engine) importInboxFile(ctx context.Context, root *os.Root, name string
 		e.log.Warn("inbox file does not fit", logattr.Enum("code", CodeNoSpace))
 		return CodeNoSpace, nil
 	}
-	final, err := e.afterImport(ctx, res, origin)
-	if err != nil {
+	final, done, err := e.afterImport(ctx, res, origin)
+	lost := errors.Is(err, errLeaseLost)
+	if err != nil && !(lost && done) {
 		return "", err
 	}
 	if err := e.finishUploads(ctx, sha, final); err != nil {
-		return "", err
+		return "", errors.Join(blink(err), lostErr(lost))
 	}
+	// An import that finished while the lease went is closed like any other: its outcome is written, and the file would only be found
+	// "unchanged" by the next holder. The pass ends after it (O3b-r6-1).
 	_ = root.Remove(name)
 	delete(e.heldBack, name)
 	delete(e.mirrorFiles, name)
-	return final, nil
+	return final, lostErr(lost)
 }
 
 // originOf says how a file reached the inbox: an upload row of the page names its hash, the mirror fetch of this run put it there, or a

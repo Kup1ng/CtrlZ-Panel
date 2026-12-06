@@ -139,6 +139,7 @@
     "zone_invalid": "the root zone did not pass its checks",
     "clock_wrong": "the clock of the panel or of the source is off",
     "node_refused": "a node refused the bundle",
+    "tree_missing": "the bundles directory is not the one the panel expects; check the mount, or create its .tree file by hand if the data was lost",
     "unknown": "something went wrong"
   },
   "acmeError": {

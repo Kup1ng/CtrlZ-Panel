@@ -243,6 +243,8 @@ func (e *Engine) Tick(ctx context.Context) error {
 				// The tree is not there, so nothing is imported, fetched or deleted. The alerts step reads only the class rows and touches no
 				// file: it keeps the state of each class and update_stale and update_failed true while the engine waits, so the operator
 				// sees the stuck engine on the status page and not only in the log (O3b-r3-3, r3-6).
+				// The rows also say why (tree_missing), so the hand step that ends the wait is visible there too (O3b-r3-6).
+				step(stageAlerts, e.noteTreeMissing)
 				step(stageAlerts, e.alerts)
 			}
 			return errors.Join(errs...)

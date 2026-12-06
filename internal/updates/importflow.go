@@ -11,74 +11,101 @@ import (
 
 // afterImport is item 5 of p6-ops 6.2: what happens to a file that was read. A refused file is recorded against its class. A staged file
 // of a data kind goes to the kind's importer at once; any other kind stays staged, which makes it available to nodes and installs nothing.
-// It returns the code the file ended with ("" for success, held included) so the upload rows can be answered.
-func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origin) (Code, error) {
+// It returns the code the file ended with ("" for success, held included) so the upload rows can be answered. done says the file's
+// outcome is written although err is errLeaseLost: an importer that finished while the beat was cancelling it (O3b-r6-1). The caller then
+// closes the file as usual and ends the pass.
+func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origin) (code Code, done bool, err error) {
 	if res.code != "" {
 		e.log.Warn("bundle refused", logattr.Enum("code", res.code))
 		// A file the scheduler fetched is recorded by the scheduler, once, with its backoff: recording here too would count one failure twice.
 		if res.class != "" && origin != OriginMirror {
-			return res.code, e.record(ctx, res.class, outcome{code: res.code})
+			return res.code, false, blink(e.record(ctx, res.class, outcome{code: res.code}))
 		}
-		return res.code, nil
+		return res.code, false, nil
 	}
 	if !res.staged || res.m == nil {
-		return "", nil // the same file again, changes nothing
+		return "", false, nil // the same file again, changes nothing
 	}
 	spec, _ := specOf(res.class)
 	kn := KindName(res.kind)
 	version := int64(res.m.Version)
 	if !spec.Data {
-		return "", e.record(ctx, res.class, outcome{staged: version, tag: res.m.Tag})
+		return "", false, blink(e.record(ctx, res.class, outcome{staged: version, tag: res.m.Tag}))
 	}
 	imp, ok := e.importer[res.kind]
 	if !ok {
 		// CAT's importer is not registered in this build: the files wait staged and the class says why.
-		return "", e.record(ctx, res.class, outcome{held: "no_importer", staged: version})
+		return "", false, blink(e.record(ctx, res.class, outcome{held: "no_importer", staged: version}))
 	}
 	br, err := openRoot(e.cfg.BundlesDir)
 	if err != nil {
-		return "", e.undoStage(ctx, res, err)
+		return "", false, e.undoStage(ctx, res, err)
 	}
 	defer br.Close()
 	sub, err := br.OpenRoot(versionDir(res.kind, res.m.Version))
 	if err != nil {
-		return "", e.undoStage(ctx, res, err)
+		return "", false, e.undoStage(ctx, res, err)
 	}
 	defer sub.Close()
 	// The importer may read a large directory for longer than a lease lasts.
-	r, err := e.importHoldingLease(ctx, imp, sub.FS(), res.m, origin)
+	r, lost, err := e.importHoldingLease(ctx, imp, sub.FS(), res.m, origin)
 	if errors.Is(err, errLeaseLost) {
 		// The lease is gone and another worker may already hold the same inbox file, its staged row and its directory: this worker
 		// writes nothing and deletes nothing. The row stays staged and the file stays in the inbox, so the holder sends it again (O3b-r5-3).
-		return "", err
+		return "", false, err
 	}
 	if err != nil {
 		// The importer could not continue (a store that is down, a cancelled context). The staged row is taken back, so the file that
 		// stays in the inbox is read again and imported, and not found "unchanged".
-		return "", e.undoStage(ctx, res, err)
+		return "", false, e.undoStage(ctx, res, err)
 	}
 	o, err := e.resultOutcome(ctx, spec, kn, version, r)
 	if err != nil {
-		return "", err
+		return "", false, blink(err)
 	}
 	o.staged = version
 	if o.code != "" && origin == OriginMirror {
-		return o.code, nil
+		return o.code, lost, lostErr(lost)
 	}
-	return o.code, e.record(ctx, spec.Class, o)
+	if err := e.record(ctx, spec.Class, o); err != nil {
+		return "", false, blink(err)
+	}
+	return o.code, lost, lostErr(lost)
+}
+
+// lostErr is errLeaseLost when the lease went while the importer ran, and nil otherwise.
+func lostErr(lost bool) error {
+	if lost {
+		return errLeaseLost
+	}
+	return nil
+}
+
+// blink marks an error of the store, so that a store that stumbles is no strike on a good file (O3b-r5-2, r6-2).
+func blink(err error) error {
+	if err == nil {
+		return nil
+	}
+	return errors.Join(errStoreBlink, err)
 }
 
 // importHoldingLease is imp.Import with the lease kept for as long as it runs; the beat ends with the call even when the importer panics.
-func (e *Engine) importHoldingLease(ctx context.Context, imp Importer, files fs.FS, m *Manifest, origin Origin) (Result, error) {
+// lost says the beat cancelled the importer: the pass must end. Only an answer that is the cancel's doing (an error, an invalid or a
+// failed result) is dropped, as errLeaseLost; an import that finished and said Activated, Held or Unchanged is a fact of the importer's
+// own tables and is returned to be written, as rollbackHoldingLease does (O3b-r6-1, r6-3).
+func (e *Engine) importHoldingLease(ctx context.Context, imp Importer, files fs.FS, m *Manifest, origin Origin) (r Result, lost bool, err error) {
 	hctx, stop := e.holdLease(ctx)
 	defer stop()
-	r, err := imp.Import(hctx, files, m, origin)
-	if hctx.Err() != nil && ctx.Err() == nil && (err != nil || !r.Valid() || r.Outcome() == OutcomeFailed) {
-		// The lease was lost under the importer and what it answered is what the cancel did to it, not a verdict on the file: the staged
-		// row is taken back by the caller and the file is read again.
-		return Result{}, errLeaseLost
+	r, err = imp.Import(hctx, files, m, origin)
+	if hctx.Err() != nil && ctx.Err() == nil {
+		if err != nil || !r.Valid() || r.Outcome() == OutcomeFailed {
+			// What it answered is what the cancel did to it, not a verdict on the file: the staged row is taken back by the caller and the
+			// file is read again.
+			return Result{}, true, errLeaseLost
+		}
+		return r, true, nil
 	}
-	return r, err
+	return r, false, err
 }
 
 // resultOutcome carries out what an importer answered and says what the class row should record. A failed import marks the bundle row

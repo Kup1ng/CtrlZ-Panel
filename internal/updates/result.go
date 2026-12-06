@@ -28,6 +28,9 @@ const (
 	CodeZoneInvalid  Code = "zone_invalid"
 	CodeClockWrong   Code = "clock_wrong"
 	CodeNodeRefused  Code = "node_refused"
+	// CodeTreeMissing is the engine's own word, never an importer's: the bundles directory is not the tree the store names, so no class
+	// can import or fetch, and the operator's hand step (create .tree, p6-ops 6.2 item 7) is the way out.
+	CodeTreeMissing Code = "tree_missing"
 )
 
 // maxHeldReasonBytes bounds a held reason: it is shown in a status row.
@@ -39,7 +42,7 @@ func (c Code) Valid() bool {
 	case CodeUnreachable, CodeRefused, CodeTooLarge, CodeSignature, CodeNotFresh, CodeBadFile,
 		CodeImportFailed, CodeHeld, CodeNoSpace, CodeVersionClash, CodeKindRefused,
 		CodeFilesMissing, CodeRootExpired, CodeGrantExpired, CodeZoneInvalid, CodeClockWrong,
-		CodeNodeRefused:
+		CodeNodeRefused, CodeTreeMissing:
 		return true
 	}
 	return false

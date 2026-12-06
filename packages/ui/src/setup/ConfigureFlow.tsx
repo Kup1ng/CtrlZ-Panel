@@ -5,7 +5,7 @@ import {Segment} from "@heroui-pro/react";
 import {SubIcon} from "@ctrlz/icons/SubIcon.tsx";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useLocale, useTranslations} from "next-intl";
-import {useEffect, useRef, useState, type RefObject} from "react";
+import {useEffect, useLayoutEffect, useRef, useState, type RefObject} from "react";
 
 import {ListRow, RowList} from "../data/ListRow.tsx";
 import {useLeaveGuard} from "../dialog/useLeaveGuard.ts";
@@ -87,7 +87,8 @@ export function ConfigureFlow({
   useEffect(() => {
     done.current = onDone;
   });
-  useEffect(() => {
+  // A layout effect, for the same reason as the report of the hold: the close request must know a link is shown as soon as it is on screen.
+  useLayoutEffect(() => {
     if (!closeRef) return;
     closeRef.current = () => {
       if (source.kind === "endpoint" && hold.shown && !hold.pending) setAsking({go: () => setLeaving(true)});

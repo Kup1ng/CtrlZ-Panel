@@ -407,7 +407,7 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 				// the only way back, and a data row staged and never imported must not give way to a newer row that failed (O3b-r3-5).
 				rows, err := tx.BundlesOfKind(kn, listLimit)
 				if err != nil {
-					return err
+					return blink(err) // a read says nothing about the file
 				}
 				for _, b := range rows { // newest first
 					if b.State == "failed" {
@@ -436,7 +436,7 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 			return err
 		case errors.Is(err, store.ErrNotFound):
 		default:
-			return err
+			return blink(err) // a read says nothing about the file
 		}
 		min := int64(in.m.MinVersion)
 		var built, expires *time.Time

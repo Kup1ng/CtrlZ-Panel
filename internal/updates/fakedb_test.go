@@ -33,6 +33,11 @@ type fakeDB struct {
 	// another holder took.
 	takeErr      error
 	takeErrAfter int
+	// failKind makes the reading of the rows of that kind fail with failKindErr, and failUploads makes the reading of the upload rows
+	// fail: a store that fails one query and not the rest.
+	failKind    string
+	failKindErr error
+	failUploads error
 	fakeState
 }
 
@@ -123,6 +128,9 @@ func (t *fakeTx) BundleGet(kind string, version int64) (store.Bundle, error) {
 }
 
 func (t *fakeTx) BundlesOfKind(kind string, limit int) ([]store.Bundle, error) {
+	if t.failKindErr != nil && kind == t.failKind {
+		return nil, t.failKindErr
+	}
 	var out []store.Bundle
 	for _, b := range t.bundles {
 		if b.Kind == kind {
@@ -228,6 +236,9 @@ func (t *fakeTx) BundleRequestSettle(id uuid.UUID, from, to string) (bool, error
 }
 
 func (t *fakeTx) BundleUploadsReceivedBySHA256(sha []byte) ([]store.BundleUpload, error) {
+	if t.failUploads != nil {
+		return nil, t.failUploads
+	}
 	var out []store.BundleUpload
 	for _, u := range t.uploads {
 		if u.State == "received" && bytes.Equal(u.SHA256, sha) {

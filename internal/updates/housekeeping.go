@@ -156,6 +156,33 @@ func (e *Engine) reconcileTree(ctx context.Context) error {
 	return nil
 }
 
+// noteTreeMissing writes tree_missing into last_error of every class the engine would run, so the status page names the stuck tree and the
+// hand step behind it, not only a class that is stale or failing for a reason that looks like its own. It changes nothing else: the
+// failure count, the state and the next try stay, because the source did nothing wrong and the streak of update_failed is not this
+// engine's wait. A class that waits for approval keeps its `held`, the more useful word for the person who can act. The next try of a
+// class replaces the code (a success clears it, a failure sets its own), so it goes once the tree is back and the class runs again.
+func (e *Engine) noteTreeMissing(ctx context.Context) error {
+	rows, err := e.classRows(ctx)
+	if err != nil {
+		return err
+	}
+	for _, st := range rows {
+		spec, ok := specOf(Class(st.Class))
+		if !ok || spec.Class == ClassCertificate || !st.Enabled ||
+			st.LastError == string(CodeTreeMissing) || st.LastError == string(CodeHeld) {
+			continue
+		}
+		st.LastError = string(CodeTreeMissing)
+		if err := e.db.Do(ctx, func(tx Tx) error {
+			_, err := tx.UpdateStatusSet(st)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 var errTreeMissing = errors.New("updates: the bundles directory is not the tree the store names")
 
 // treeMarker is a file the worker leaves in the root of the tree after a start that found it sound. A directory that is not the tree (a

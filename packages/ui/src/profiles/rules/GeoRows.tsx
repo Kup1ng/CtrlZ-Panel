@@ -42,12 +42,15 @@ function CountryBox({value, onChange, label, isDisabled}: {value: string; onChan
   const format = useAppFormat();
   const codes = useCountryCodes();
   const items = useMemo(() => codes.map((code) => ({code, name: format.regionName(code)})).sort((a, b) => format.compare(a.name, b.name)), [codes, format]);
+  // The list is empty until the flag set has loaded, and a box that is typed in while it is empty closes its menu and does not open it again when
+  // the items arrive, so the first letters were lost under a slow chunk (red-3 of O3b). The box waits for its list instead.
+  const loading = codes.length === 0;
   return (
     <ComboBox
       aria-label={label}
       variant="secondary"
       className="min-w-40 flex-1"
-      isDisabled={isDisabled}
+      isDisabled={isDisabled || loading}
       selectedKey={value === "" ? null : value}
       onSelectionChange={(key) => typeof key === "string" && onChange(key)}
       defaultFilter={(text, input) => input === "" || fold(text).includes(fold(input)) || fold(text).startsWith(fold(input))}
