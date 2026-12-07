@@ -64,3 +64,53 @@ func TestAFailedImportAndItsClassRowMoveTogether(t *testing.T) {
 		t.Fatalf("the class row did not count the failure: %+v", got)
 	}
 }
+
+// O3b-r1-2 (round 10): a file answered Unchanged leaves the start of the failure streak alone. A class that failed once, then gets a file
+// that fed nothing 23 hours later, still reaches the 24-hour arm of update_failed at hour 25; a streak that restarted at the Unchanged file
+// would not open the alert for another day.
+func TestUnchangedOfAFileKeepsTheStartOfTheFailureStreak(t *testing.T) {
+	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Failed(updates.CodeBadFile)}
+	k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+	k.tick()
+	if got := k.db.class("filters"); got.Failures != 1 {
+		t.Fatalf("the first file did not count as a failure: %+v", got)
+	}
+	k.clock.Add(23 * time.Hour)
+	imp.result = updates.Unchanged()
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041300, map[string]string{"sources.json": "{}"}, 3))
+	k.tick()
+	if got := k.db.class("filters"); got.Failures != 1 || got.LastError != string(updates.CodeBadFile) {
+		t.Fatalf("Unchanged touched the failure: %+v", got)
+	}
+	if n := len(k.db.openAlerts("update_failed")); n != 0 {
+		t.Fatalf("%d update_failed alerts at hour 23, want none: one failure is not a streak yet", n)
+	}
+	k.clock.Add(2 * time.Hour)
+	k.tick()
+	if n := len(k.db.openAlerts("update_failed")); n != 1 {
+		t.Fatalf("%d update_failed alerts at hour 25, want 1: the Unchanged file restarted the streak", n)
+	}
+}
+
+// O3b-r1-2 (round 10): an available release that the staged file covers (its number is at or below the file's version) is cleared by an
+// Unchanged answer, and a newer one stays.
+func TestUnchangedOfAFileClearsOnlyTheAvailableReleaseItCovers(t *testing.T) {
+	for _, c := range []struct{ have, want string }{{"202612041100", ""}, {"202612041200", ""}, {"202612041300", "202612041300"}} {
+		imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Unchanged()}
+		k := newKit(t, func(cfg *updates.Config) { cfg.Importers = []updates.Importer{imp} })
+		st := k.db.class("filters")
+		st.AvailableVersion = c.have
+		k.db.mu.Lock()
+		k.db.status["filters"] = st
+		k.db.mu.Unlock()
+		k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+		k.tick()
+		if len(imp.calls) != 1 {
+			t.Fatalf("%s: the importer was called %d times, want 1", c.have, len(imp.calls))
+		}
+		if got := k.db.class("filters"); got.AvailableVersion != c.want {
+			t.Fatalf("available_version %q after a file of 202612041200, want %q", got.AvailableVersion, c.want)
+		}
+	}
+}

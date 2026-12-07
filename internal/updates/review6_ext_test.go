@@ -61,14 +61,13 @@ func TestAFinishedImportEndsThePassWhenTheLeaseWasLostMeanwhile(t *testing.T) {
 		}
 		st := k.db.class("filters")
 		if answer.Outcome() == updates.OutcomeUnchanged {
-			// Unchanged of an imported file applied nothing (p6-ops 6.2 item 5, O3b review 10): the try is written and the last good time,
-			// the state and the failure count stay as they were, so the old success is not renewed by a file that changed nothing.
-			if st.LastTryAt == nil || !st.LastTryAt.After(epoch.Add(-time.Hour)) || st.LastOKAt == nil || st.LastOKAt.After(epoch.Add(-time.Hour)) || st.State == "ok" {
-				t.Fatalf("%v: class row %+v: want last_try_at written and no success recorded", answer.Outcome(), st)
+			// Unchanged applied nothing, so the row keeps its old good time and stays stale (O3b-r1-1); the try time is the proof that the
+			// finished import was written.
+			if st.State != "stale" || st.LastOKAt == nil || !st.LastOKAt.Equal(epoch.Add(-8*24*time.Hour)) || st.LastTryAt == nil ||
+				!st.LastTryAt.After(epoch.Add(-time.Hour)) {
+				t.Fatalf("%v: class row %+v: the finished import was not written", answer.Outcome(), st)
 			}
-			continue
-		}
-		if st.State != "ok" || st.LastOKAt == nil || !st.LastOKAt.After(epoch.Add(-time.Hour)) {
+		} else if st.State != "ok" || st.LastOKAt == nil || !st.LastOKAt.After(epoch.Add(-time.Hour)) {
 			t.Fatalf("%v: class row %+v: the finished import was not written", answer.Outcome(), st)
 		}
 	}
