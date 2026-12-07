@@ -96,7 +96,7 @@ p-limit 4.0.0 sha512-5b0R4txpzjPWVw/cXXUResoD4hb6U/x9BH08L7nw+GN1sezDzPdxeRvpc9c
 run-applescript 7.1.0 sha512-DPe5pVFaAsinSaV6QjQ6gdiedWDcRCbUuiQfQa2wmWV7+xC9bGulGI8+TdRmoFkAPaBXk8CrAbnlY2ISniJ47Q==
 yocto-queue 1.2.2 sha512-4LCcse/U2MHZ63HAJVE+v71o7yOdIe4cZ70Wpf8D/IyjDKYQLV5GD46B+hSTjJsvV5PztjvHoU580EftxjDZFQ==
 '
-fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "$1" "$2"; }
+fetch() { curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors -o "$1" "$2"; }
 integrity() { printf 'sha512-%s' "$(openssl dgst -sha512 -binary "$1" | base64 -w0)"; }
 # The three phases that run as the web user, each through the one sudo rule that lock leaves.
 # sudo starts from an empty environment (env -i): the first run (47433825448) showed that what sudo passes on is not what the
