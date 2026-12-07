@@ -92,6 +92,7 @@ type fakeSink struct {
 	mu      sync.Mutex
 	version int64
 	vErr    error
+	dErr    error // what DiskFreePct fails with
 	pct     int
 	blocks  []*block
 	tokens  []string
@@ -100,6 +101,7 @@ type fakeSink struct {
 	failN   int   // fail this many inserts, then work
 	failErr error // what they fail with
 	calls   int
+	vCalls  int // asks of SchemaVersion
 }
 
 func newSink() *fakeSink {
@@ -125,10 +127,15 @@ func (s *fakeSink) Insert(_ context.Context, b *block, token string) error {
 	s.tokens = append(s.tokens, token)
 	return nil
 }
-func (s *fakeSink) DiskFreePct(context.Context) (int, error) { return s.pct, nil }
+func (s *fakeSink) DiskFreePct(context.Context) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pct, s.dErr
+}
 func (s *fakeSink) SchemaVersion(context.Context) (int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.vCalls++
 	return s.version, s.vErr
 }
 func (s *fakeSink) IsDataError(err error) bool { return errors.Is(err, errBadData) }

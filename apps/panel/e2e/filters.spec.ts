@@ -4,7 +4,7 @@ import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import enErrors from "../../../packages/i18n/messages/en/errors.json";
 import faErrors from "../../../packages/i18n/messages/fa/errors.json";
-import {LANGS, PROFILE, openProfiles, profilePath, screen, text, type Lang} from "./profiles-support.ts";
+import {LANGS, PROFILE, openProfiles, profilePath, radioRow, screen, text, type Lang} from "./profiles-support.ts";
 
 // P2 package S3, the Filters screens, in mock mode (spec p2 10.6 `filters.spec.ts`, 9.3). Every case names its T row. The fixture catalogue has
 // the 20 Native filters (Ads, Adult and Malware with three, two and three modes, New Domains with two, the rest with one) and 12 lists; profile
@@ -88,7 +88,7 @@ for (const {lang, dir} of LANGS) {
       await openProfiles(context, baseURL);
       await page.goto(profilePath(lang, PROFILE.home, "filters"));
       await ready(page);
-      // Until the catalogue delivery of P6 is in place the page says, once and calmly, that nothing is blocked on the network yet (PR-03).
+      // While no catalogue is current the page says that the choices are saved and act on DNS only after the operator publishes it (D99).
       await expect(page.getByTestId("catalog-delivery-notice")).toHaveText(text(lang, "profiles", "delivery.filters"));
       const sections = screen(page, "profile-filters").locator("section[data-group]");
       await expect(sections).toHaveCount(6);
@@ -102,6 +102,16 @@ for (const {lang, dir} of LANGS) {
       await adult.locator(".switch__control").click();
       await expect(modeButton(page, lang, N.adult, "strict")).toBeVisible();
       expect((await adult.boundingBox())!.height).toBeCloseTo(off, 0);
+    });
+
+    // The other half of D99: with a catalogue current the lists say so and the page has no warning to show.
+    test("D99: the Filters page shows no delivery notice when a catalogue is current", async ({page, context, baseURL}) => {
+      const mock = await openProfiles(context, baseURL);
+      mock.screens.catalogPublished = true;
+      await page.goto(profilePath(lang, PROFILE.home, "filters"));
+      await ready(page);
+      await expect(screen(page, "profile-filters").locator("section[data-group]")).toHaveCount(6);
+      await expect(page.getByTestId("catalog-delivery-notice")).toHaveCount(0);
     });
 
     // The twelfth card is Malware: Government is unavailable in the fixture and its switch cannot be pressed while it is off, so it cannot be the one that crosses the threshold.
@@ -144,7 +154,7 @@ for (const {lang, dir} of LANGS) {
       await modeButton(page, lang, N.malware, "strict").click();
       await expect(page.getByTestId("preview-note")).toContainText(text(lang, "analytics", "preview_full_only"));
       await expect(page.getByRole("button", {name: text(lang, "services", "destinations.save")})).toHaveCount(0);
-      await page.getByRole("radio", {name: modeName(lang, "balanced")}).click({force: true});
+      await radioRow(page, modeName(lang, "balanced")).click();
       await expect(modeButton(page, lang, N.malware, "balanced")).toBeVisible();
       expect(mock.screens.filters.get(PROFILE.home)?.find((f) => f.filter_id === "malware")).toEqual({filter_id: "malware", enabled: true, mode: "balanced"});
       // The popover closed on its own.
@@ -230,7 +240,7 @@ for (const {lang, dir} of LANGS) {
       // A mode change on a filter that is on warns again.
       await modeButton(page, lang, N.newDomains, "last_week").click();
       await expect(page.getByRole("dialog", {name: text(lang, "profiles", "filters.modeTitle", {name: N.newDomains})})).toContainText(sentence);
-      await page.getByRole("radio", {name: modeName(lang, "last_month")}).click({force: true});
+      await radioRow(page, modeName(lang, "last_month")).click();
       await expect(page.getByRole("alertdialog")).toContainText(sentence);
       expect(mock.screens.filters.get(PROFILE.gaming)).toEqual([{filter_id: "new-domains", enabled: true, mode: "last_month"}]);
       // An alert dialog is closed on purpose, by its button: Escape and the backdrop do not close it.

@@ -18,3 +18,6 @@ var StartWorkerForTest = startWorker
 
 // PreviewWantedForTest exposes the worker's choice to run the filter mode preview.
 var PreviewWantedForTest = previewWanted
+
+// HubCHPasswordForTest returns the exact password startHub hands to hubingest.OpenCH.
+func HubCHPasswordForTest(h HubConfig) string { return h.chPassword.Reveal() }

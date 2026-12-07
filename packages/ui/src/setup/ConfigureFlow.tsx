@@ -5,7 +5,7 @@ import {Segment} from "@heroui-pro/react";
 import {SubIcon} from "@ctrlz/icons/SubIcon.tsx";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
 import {useLocale, useTranslations} from "next-intl";
-import {useEffect, useRef, useState, type RefObject} from "react";
+import {useEffect, useLayoutEffect, useRef, useState, type RefObject} from "react";
 
 import {ListRow, RowList} from "../data/ListRow.tsx";
 import {useLeaveGuard} from "../dialog/useLeaveGuard.ts";
@@ -87,7 +87,9 @@ export function ConfigureFlow({
   useEffect(() => {
     done.current = onDone;
   });
-  useEffect(() => {
+  // A layout effect, like the lock and the hold it reads: the screen must not show a link while the close request still believes none is held, or Escape
+  // pressed at that moment closes the dialog (or is ignored by a lock that has not lifted) with no question (the red e2e of run 47675484475).
+  useLayoutEffect(() => {
     if (!closeRef) return;
     closeRef.current = () => {
       if (source.kind === "endpoint" && hold.shown && !hold.pending) setAsking({go: () => setLeaving(true)});

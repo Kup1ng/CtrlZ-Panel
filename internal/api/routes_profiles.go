@@ -520,6 +520,11 @@ func (s *Server) ListProfileFilters(ctx context.Context, req gen.ListProfileFilt
 		if err := s.requireProfile(tx, uuid.UUID(req.Id)); err != nil {
 			return err
 		}
+		pub, err := tx.CatalogPublished()
+		if err != nil {
+			return err
+		}
+		out.CatalogPublished = pub
 		rows, err := tx.Filters(uuid.UUID(req.Id))
 		for _, f := range rows {
 			out.Filters = append(out.Filters, gen.ProfileFilter{FilterId: f.FilterID, Enabled: f.Enabled, Mode: strp(f.Mode)})
@@ -588,6 +593,11 @@ func (s *Server) ListProfileServices(ctx context.Context, req gen.ListProfileSer
 		if err := s.requireProfile(tx, uuid.UUID(req.Id)); err != nil {
 			return err
 		}
+		pub, err := tx.CatalogPublished()
+		if err != nil {
+			return err
+		}
+		out.CatalogPublished = pub
 		rows, err := tx.Services(uuid.UUID(req.Id))
 		if err != nil {
 			return err

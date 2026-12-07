@@ -218,6 +218,7 @@ func New(cfg Config) (*Ingest, error) {
 		wakeLogs:     make(wakeSig, 1),
 		wakeCounters: make(wakeSig, 1),
 		alert:        &alerter{raise: cfg.Raise, now: cfg.Now, every: time.Hour},
+		faults:       newFaultLog(cfg.Log, cfg.Now),
 		limBatches:   hublimit.NewKeyed(LogBatchesPerSec, LogBatchesPerSec*limitBurstSecs, cfg.Now),
 		limRows:      hublimit.NewKeyed(LogRowsPerSec, LogRowsPerSec*limitBurstSecs, cfg.Now),
 		limBytes:     hublimit.NewKeyed(LogBytesPerSec, LogBytesPerSec*limitBurstSecs, cfg.Now),

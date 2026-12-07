@@ -136,6 +136,17 @@ expect_start clickhouse 'the user file is written'
 expect_start migrate-analytics 'migrate-analytics: ok'
 expect_start postgres 'database system is ready to accept connections'
 
+# The hub logs in to ClickHouse as ctrlz_ingest with the file gen-secrets.sh wrote (it ends in a newline, which the wrapper strips before it hashes).
+# A hub that sent the newline got AUTHENTICATION_FAILED, kept every batch in its WAL and said nothing; the writer's gate now says it (code 516) and,
+# once it is in, one line. Waited for here because the gate asks at most every few seconds.
+i=0
+while [ $i -lt 60 ]; do
+  dc logs --no-color hub 2>&1 | grep -q 'ClickHouse accepted the hub' && break
+  dc logs --no-color hub 2>&1 | grep -q '"ch_code":516' && fail "the hub could not log in to ClickHouse as ctrlz_ingest (AUTHENTICATION_FAILED): the secret file is read with its newline"
+  i=$((i + 1)); sleep 2
+done
+dc logs --no-color hub 2>&1 | grep -q 'ClickHouse accepted the hub' || fail "the hub's ClickHouse gate did not open in two minutes"
+
 # Through the front door: the panel's public configuration, and the admin API
 # refusing an unauthenticated call. -k because Caddy uses its own private CA.
 cfg=$(curl -sk --resolve "panel.localhost:$https_port:127.0.0.1" "https://panel.localhost:$https_port/api/v1/auth/config" || true)

@@ -117,9 +117,9 @@ func TestOwedRunsOnceAndAnEmptyRunnerDrops(t *testing.T) {
 // pipeline's recover, and the queue keeps working with its slots given back (tenant-r14-2).
 func TestAPanickingTaskLeavesTheQueueWorking(t *testing.T) {
 	var buf lockedBuf
-	q := afterwork.New(2, 1, time.Minute).WithLog(slog.New(slog.NewJSONHandler(&buf, nil)))
+	q := afterwork.New(2, 1, time.Minute).WithLog(slog.New(slog.NewJSONHandler(&buf, withoutTime())))
 	for i := 0; i < 5; i++ { // more than the pending bound: each slot must come back
-		if !q.Go(context.Background(), func(context.Context) { panic("secret-looking value 0912") }) {
+		if !q.Go(context.Background(), func(context.Context) { panic("secret-looking value qzx") }) {
 			q.Wait()
 			if !q.Go(context.Background(), func(context.Context) { panic("again") }) {
 				t.Fatalf("slot %d was not given back after a panic", i)
@@ -139,7 +139,7 @@ func TestAPanickingTaskLeavesTheQueueWorking(t *testing.T) {
 	if !strings.Contains(out, "panicked") || !strings.Contains(out, "panic_type") {
 		t.Fatalf("no line for the panic: %s", out)
 	}
-	if strings.Contains(out, "secret-looking") || strings.Contains(out, "0912") {
+	if strings.Contains(out, "secret-looking") || strings.Contains(out, "qzx") {
 		t.Fatalf("the panic value reached the log: %s", out)
 	}
 }
@@ -188,6 +188,18 @@ func TestDropsAreReportedOncePerMinuteAndAtDrain(t *testing.T) {
 	if !q.Drain(time.Second) {
 		t.Fatal("Drain did not see the task end")
 	}
+}
+
+// withoutTime drops the record's timestamp. A test that looks for a short marker in the log must
+// not let the clock supply it: the nanoseconds of "time" are digits that a four-digit canary such
+// as 0912 appears in now and then, which failed the panic test on GitHub once with no leak.
+func withoutTime() *slog.HandlerOptions {
+	return &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}
 }
 
 type lockedBuf struct {

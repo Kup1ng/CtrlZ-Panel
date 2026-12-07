@@ -141,8 +141,12 @@ type Compiler struct {
 	full          bool
 	lastReconcile time.Time
 	alerted       map[string]time.Time
-	lastSnapSeq   uint64
-	lastSnapAt    time.Time
+	// needCatalog holds the tenants the last compile found with a service or filter switched on (Output.NeedsCatalog). It is
+	// the compiler's own memory and no cross-tenant read: the full pass after the lease fills it for every tenant, and a change
+	// of one tenant marks that tenant, so it is as current as the compile itself.
+	needCatalog map[uuid.UUID]bool
+	lastSnapSeq uint64
+	lastSnapAt  time.Time
 	// sinceSnap is the payload bytes of the entries after the latest snapshot, and the bytes of the blob files written since: a
 	// tenant that changes blobs under small entries fills the volume as surely as large entries do, and the older blob goes only
 	// when two snapshots are newer than its mark (W4-r3-8).
@@ -184,7 +188,7 @@ func New(cfg Config) (*Compiler, error) {
 		return nil, errors.New("compiler: a backend and an artifact store are required")
 	}
 	cfg.defaults()
-	return &Compiler{cfg: cfg, seen: map[uuid.UUID]time.Time{}, alerted: map[string]time.Time{}, retry: map[uuid.UUID]bool{}, waiting: map[uuid.UUID]time.Time{}, compile: CompileTenantWith,
+	return &Compiler{cfg: cfg, seen: map[uuid.UUID]time.Time{}, alerted: map[string]time.Time{}, needCatalog: map[uuid.UUID]bool{}, retry: map[uuid.UUID]bool{}, waiting: map[uuid.UUID]time.Time{}, compile: CompileTenantWith,
 		cost: map[uuid.UUID]uint64{}, blobUse: map[uuid.UUID]*blobUse{}}, nil
 }
 
@@ -332,6 +336,9 @@ func (c *Compiler) drop() {
 	c.retry, c.retryDue, c.waiting = map[uuid.UUID]bool{}, time.Time{}, map[uuid.UUID]time.Time{}
 	c.view, c.loaded = nil, false
 	c.seen = map[uuid.UUID]time.Time{}
+	// What the last compiles said about the tenants is as old as the lease: another holder may have changed a setting since, and the
+	// full pass after the next lease refills it. Kept, a stale entry would raise catalog_missing for a tenant that has switched off.
+	c.needCatalog = map[uuid.UUID]bool{}
 	c.first, c.last = time.Time{}, time.Time{}
 }
 
@@ -450,6 +457,8 @@ type sources struct {
 	catalog *policyv1.CatalogRef
 	// bump is the format major a catalog entry would move the log to, 0 for none.
 	bump uint32
+	// catalogMissing says no catalogue is current.
+	catalogMissing bool
 }
 
 // readSources reads the membership, the free DNS version and the catalog and says what differs from the view.
@@ -480,6 +489,9 @@ func (c *Compiler) readSources(ctx context.Context, now time.Time) (*sources, er
 	if err != nil {
 		return nil, err
 	}
+	// catalog_missing is judged by the caller once this pass has compiled what is waiting: needCatalog is the memory of the last
+	// compile, and a tenant that has just switched its last service off would still count here (CAT-r2-1).
+	s.catalogMissing = !found
 	if found {
 		ref, whole := c.catalogRef(&cur)
 		if !whole || wire.ValidateCatalog(ref) != nil {
@@ -581,6 +593,8 @@ func (c *Compiler) pass(ctx context.Context, now time.Time) error {
 	retryNow := len(c.retry) > 0 && !now.Before(c.retryDue)
 	if len(marks) == 0 && !c.full && !src.differs() && !vanished && !retryNow && !c.waitDue(now) {
 		c.first, c.last = time.Time{}, time.Time{}
+		// No mark is waiting, so needCatalog is current.
+		c.alertCatalogMissing(ctx, src, now)
 		// The hour of a snapshot runs with the clock and not with the writes (6.5).
 		return c.snapshotIfDue(ctx, now)
 	}
@@ -599,10 +613,26 @@ func (c *Compiler) pass(ctx context.Context, now time.Time) error {
 		return err
 	}
 	c.first, c.last = time.Time{}, time.Time{}
+	c.alertCatalogMissing(ctx, src, now)
 	if err := c.snapshotIfDue(ctx, now); err != nil {
 		return err
 	}
 	return nil
+}
+
+// alertCatalogMissing tells the operator that no catalogue is current while a tenant has a service or filter switched on.
+// Nothing is refused: the settings are saved and start to act when a catalogue arrives, and the entry carries no reference
+// (D99). It runs only when no change waits for the window, so the condition it reads is the database's (CAT-r2-1).
+func (c *Compiler) alertCatalogMissing(ctx context.Context, src *sources, now time.Time) {
+	if !src.catalogMissing {
+		return
+	}
+	for _, need := range c.needCatalog {
+		if need {
+			c.alert(ctx, Alert{Reason: ReasonCatalogMissing}, now)
+			return
+		}
+	}
 }
 
 // vanishedTenants lists the tenants the view has records for that no longer exist.
@@ -1154,6 +1184,13 @@ func (c *Compiler) fire(ctx context.Context, now time.Time) error {
 		pendingMarks = append(pendingMarks, markIDs[id]...)
 		done[id] = true
 		out := res.out
+		if out != nil {
+			if out.NeedsCatalog {
+				c.needCatalog[id] = true
+			} else {
+				delete(c.needCatalog, id)
+			}
+		}
 		if out == nil {
 			c.markRetry(id, now)
 			problems = append(problems, Alert{Reason: ReasonProfile, Tenant: id})

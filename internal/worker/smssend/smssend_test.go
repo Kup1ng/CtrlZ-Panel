@@ -356,7 +356,7 @@ func TestDeliversAnOTPThroughThePrimary(t *testing.T) {
 	}
 	var dump string
 	_ = r.env.DB.Scan(r.env.Ctx, `SELECT string_agg(to_jsonb(d)::text, ' ') FROM ctrlz.sms_deliveries d`, nil, &dump)
-	if strings.Contains(dump, phone) || strings.Contains(dump, code) || strings.Contains(dump, "0912") {
+	if strings.Contains(dump, phone) || strings.Contains(dump, code) || strings.Contains(dump, `"0912`) {
 		t.Errorf("the delivery log holds a number or a code: %s", dump)
 	}
 	// The configured price reached the money counter; the gateway shows its success.

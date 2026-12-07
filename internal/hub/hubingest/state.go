@@ -81,7 +81,15 @@ func (in *Ingest) stateLoop(ctx context.Context) {
 
 func (in *Ingest) stateOnce(ctx context.Context) {
 	now := in.cfg.Now()
-	if pct, err := in.cfg.Sink.DiskFreePct(ctx); err == nil {
+	pct, derr := in.cfg.Sink.DiskFreePct(ctx)
+	switch {
+	case derr == nil:
+		in.faults.ok(opDisk)
+	case ctx.Err() == nil:
+		// The free percent stays as it was (unknown at the start), so a ClickHouse that refuses this read must say so: nothing else does.
+		in.faults.failed(opDisk, derr)
+	}
+	if derr == nil {
 		in.diskPct.Store(int32(pct))
 		low := pct < DiskLowPct
 		in.diskLow.Store(low)

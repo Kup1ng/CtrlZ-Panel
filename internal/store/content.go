@@ -923,3 +923,14 @@ func (t Tx) CIDRHostBits(subnet string) (bool, error) {
 	err := t.tx.QueryRow(t.ctx, qCIDRHostBits, subnet).Scan(&dirty)
 	return dirty, sanitize(err)
 }
+
+const qCatalogPublished = `SELECT EXISTS (SELECT 1 FROM ctrlz.catalog_versions WHERE state = 'current')`
+
+// CatalogPublished says whether a service catalogue is current. It is global and says nothing about any tenant. While it is
+// false no node holds a service or filter table, so the settings a profile saves are kept but do not act on DNS (D99). The
+// tenant role may read only the version and state columns of catalog_versions, which is all this reads.
+func (t Tx) CatalogPublished() (bool, error) {
+	var ok bool
+	err := t.tx.QueryRow(t.ctx, qCatalogPublished).Scan(&ok)
+	return ok, sanitize(err)
+}

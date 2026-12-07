@@ -2,7 +2,7 @@ import type {Page} from "@playwright/test";
 import {previewResultFixture} from "@ctrlz/api-client/testing/screenFixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
-import {LANGS, PROFILE, openProfiles, profilePath, text, type Lang} from "./profiles-support.ts";
+import {LANGS, PROFILE, openProfiles, profilePath, radioRow, text, type Lang} from "./profiles-support.ts";
 
 // P5 package C5, the filter-mode preview dialog, in mock mode (spec p5-analytics 9.2, 11.7 `filter-preview.spec.ts`, T-151 to T-153). Home has two Endpoints at the
 // Full level, so a mode choice opens the preview; the mock runs a job on the first read and ends it on the second, which the dialog asks 2 s apart.
@@ -27,7 +27,7 @@ for (const {lang} of LANGS) {
       await page.goto(profilePath(lang, PROFILE.home, "filters"));
       await page.waitForLoadState("networkidle");
       await page.getByRole("button", {name: text(lang, "profiles", "filters.modeButton", {name: NAMES[lang].malware, mode: text(lang, "profiles", "filters.modes.strict.name")})}).click();
-      await page.getByRole("radio", {name: text(lang, "profiles", "filters.modes.balanced.name")}).click({force: true});
+      await radioRow(page, text(lang, "profiles", "filters.modes.balanced.name")).click();
       await expect(page).toHaveURL(/filterDialog=preview(%3A|:)malware(%3A|:)balanced/);
       await expect(page.getByRole("dialog", {name: P(lang, "title", {name: NAMES[lang].malware})})).toBeVisible();
       await expect(dialogOf(page)).toContainText(P(lang, "change", {from: text(lang, "profiles", "filters.modes.strict.name"), to: text(lang, "profiles", "filters.modes.balanced.name")}));

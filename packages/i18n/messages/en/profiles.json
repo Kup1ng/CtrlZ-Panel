@@ -463,8 +463,9 @@
   "not_available": "Not available yet.",
   "unknown": "Not recognised.",
   "delivery": {
-    "filters": "The lists behind the filters are still being prepared. You can switch filters on and off and your choice is saved, but nothing is blocked on the network yet.",
-    "services": "The lists behind the services are still being prepared. You can add services and set their actions and your choice is saved, but nothing is changed on the network yet.",
+    "title": "Not enforced yet",
+    "filters": "Your filter choices are saved, but they take effect on DNS only after the operator publishes the service catalogue. Domain rules work now.",
+    "services": "Your service choices are saved, but they take effect on DNS only after the operator publishes the service catalogue. Domain rules work now.",
     "template": "The lists behind these filters are still being prepared. The filters are switched on and saved with the profile, but nothing is blocked on the network yet."
   }
 }

@@ -52,6 +52,11 @@ export function alertText(alert: Pick<AlertRow, "kind" | "params">, known: (key:
     const textKey = cls && known(`sms_gateway.${cls}`) ? `sms_gateway.${cls}` : "sms_gateway.other";
     return {titleKey: "sms_gateway.title", textKey, values, code};
   }
+  // The compiler's alerts share one kind and name their reason in the params (internal/compiler/alerts.go). A reason with words of its own
+  // gets them; any other falls to the generic line, as a kind it does not know would.
+  if (alert.kind === "compiler" && code !== undefined && known(`compiler_${code}.title`)) {
+    return {titleKey: `compiler_${code}.title`, textKey: known(`compiler_${code}.text`) ? `compiler_${code}.text` : undefined, values, code};
+  }
   if (known(`${alert.kind}.title`)) {
     return {titleKey: `${alert.kind}.title`, textKey: known(`${alert.kind}.text`) ? `${alert.kind}.text` : undefined, values, code};
   }

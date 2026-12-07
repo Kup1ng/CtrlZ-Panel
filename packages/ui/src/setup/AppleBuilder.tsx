@@ -70,16 +70,19 @@ export function AppleBuilder(props: AppleBuilderProps) {
   const ownerCreate = useCreateAppleProfile();
   const shareCreate = useCreateShareAppleProfile();
   const folders = useFolders(owner ? props.profileId : undefined);
-  const pending = ownerCreate.isPending || shareCreate.isPending;
-  // The answer is a link that carries the DoH token: the dialog stays open until it lands (wp9-r1-2).
-  useLockDialogWhile(pending);
+  // A link on screen ends the hold at once, without waiting for TanStack to tell its observers that the call ended (a task later): in that gap Escape
+  // was ignored by the lock instead of asking (the red e2e of run 47675484475). `live` is set by the answer itself.
+  const callRunning = ownerCreate.isPending || shareCreate.isPending;
   const error = (owner ? ownerCreate.error : shareCreate.error) as unknown;
 
   // A link made for an earlier form is not the one for this form: it is dropped the moment anything changes.
   const live = result && result.key === draftKey(draft) ? result.link : null;
+  const holding = callRunning && live === null;
+  // The answer is a link that carries the DoH token: the dialog stays open until it lands (wp9-r1-2).
+  useLockDialogWhile(holding);
   const change = (patch: Partial<AppleDraft>) => setDraft((d) => ({...d, ...patch}));
   // The flow around the builder does not leave while the call runs, and asks before it leaves with the link on screen (S7-r2-2, S7-r2-9).
-  useReportSecretHold(pending, live !== null);
+  useReportSecretHold(holding, live !== null);
 
   async function create() {
     const key = draftKey(draft);
@@ -229,7 +232,7 @@ export function AppleBuilder(props: AppleBuilderProps) {
           <SecretCopyNote />
         </div>
       ) : (
-        <PrimaryButton fullWidth isPending={pending} onPress={() => void create()}>
+        <PrimaryButton fullWidth isPending={callRunning} onPress={() => void create()}>
           <Icon name="qr" className="size-4" />
           {t("apple.create")}
         </PrimaryButton>

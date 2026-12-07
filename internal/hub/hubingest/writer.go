@@ -131,14 +131,30 @@ func pieceFile(s streamKind, first uint64) string {
 	return s.name() + "-" + strconv.FormatUint(first, 10)
 }
 
+// StopAfterTries is how many failed tries in a row raise ingest_stopped, for an insert and for the gate alike (5.4).
+const StopAfterTries = 10
+
+// gateAskEvery is how often a closed gate asks. After an error of ClickHouse the wait doubles up to a minute, so a ClickHouse that is
+// still starting is asked a few times before anything is raised, and one that refuses us is not asked every 5 s for ever.
+const gateAskEvery = 5 * time.Second
+
+func gateWait(tries int32) time.Duration {
+	if tries <= 0 {
+		return gateAskEvery
+	}
+	return min(gateAskEvery<<min(tries, 4), time.Minute)
+}
+
 // gateOpen says whether the ClickHouse migrations have reached SchemaVersionNeeded. It asks at most every 5 s while closed, and a
-// server that is down or has no version table yet leaves the batches in the WAL, which is where they are safe.
+// server that is down or has no version table yet leaves the batches in the WAL, which is where they are safe. A gate that keeps
+// failing is not quiet: each error class is logged (faultLog), and after StopAfterTries errors in a row both streams are stopped, as
+// they are by an insert that fails as often, until the first answer (5.4).
 func (in *Ingest) gateOpen(ctx context.Context) bool {
 	if in.gate.Load() {
 		return true
 	}
 	last, now := in.gateAt.Load(), in.cfg.Now().UnixNano()
-	if last != 0 && now-last < int64(5*time.Second) {
+	if last != 0 && now-last < int64(gateWait(in.gateTries.Load())) {
 		return false
 	}
 	// The writer that wins the swap asks; the other one finds the answer on its next pass, so no lock is held across the call.
@@ -146,11 +162,42 @@ func (in *Ingest) gateOpen(ctx context.Context) bool {
 		return false
 	}
 	v, err := in.cfg.Sink.SchemaVersion(ctx)
-	if err != nil || v < SchemaVersionNeeded {
+	if err != nil {
 		in.st.add("schema_waiting", 1)
+		// A cancelled ctx is the hub shutting down, not a ClickHouse that failed: it is neither logged nor counted toward the stop, as the
+		// insert and the disk read do.
+		if ctx.Err() != nil {
+			return false
+		}
+		n := in.faults.failed(opGate, err)
+		in.gateTries.Store(int32(min(n, 1<<20)))
+		if n >= StopAfterTries {
+			in.gateStopped.Store(true)
+			for _, s := range []streamKind{streamLogs, streamCounters} {
+				in.stopped[int(s)-1].Store(true)
+				in.alert.fire("critical", store.HubAlertIngestStopped, s.name())
+			}
+		}
 		return false
 	}
+	// ClickHouse answered: what the failing gate had set ends here, also when the answer is "not migrated yet".
+	in.faults.ok(opGate)
+	in.gateTries.Store(0)
+	if in.gateStopped.Swap(false) {
+		in.stopped[0].Store(false)
+		in.stopped[1].Store(false)
+	}
+	if v < SchemaVersionNeeded {
+		in.st.add("schema_waiting", 1)
+		in.faults.failed(opSchemaBehind, errSchemaBehind)
+		return false
+	}
+	in.faults.ok(opSchemaBehind)
 	in.gate.Store(true)
+	if in.cfg.Log != nil {
+		// The one positive line of a working login: the compose smoke test waits for it, since nothing else shows that ctrlz_ingest got in.
+		in.cfg.Log.Info("hub ingest: ClickHouse accepted the hub and its migrations are in place")
+	}
 	return true
 }
 
@@ -498,7 +545,11 @@ func (w *streamWriter) insert(ctx context.Context, b *block, tok string) error {
 	err := w.retry(ctx, func() error {
 		err := in.cfg.Sink.Insert(ctx, b, tok)
 		if err == nil {
+			in.faults.ok(insertOp(w.s))
 			return nil
+		}
+		if ctx.Err() == nil {
+			in.faults.failed(insertOp(w.s), err)
 		}
 		if in.cfg.Sink.IsDataError(err) {
 			if dataErrs++; dataErrs >= in.cfg.DropAfterTries {
@@ -510,7 +561,7 @@ func (w *streamWriter) insert(ctx context.Context, b *block, tok string) error {
 		}
 		return err
 	}, func(tries int) {
-		if tries >= 10 {
+		if tries >= StopAfterTries {
 			in.stopped[int(w.s)-1].Store(true)
 			in.alert.fire("critical", store.HubAlertIngestStopped, w.s.name())
 		}

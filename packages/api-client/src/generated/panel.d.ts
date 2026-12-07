@@ -3790,6 +3790,8 @@ export interface components {
             mode?: string;
         };
         ProfileFilterList: {
+            /** @description False while no service catalogue is current. The filter settings are saved, but no node holds a filter table, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant. */
+            catalog_published: boolean;
             filters: components["schemas"]["ProfileFilter"][];
         };
         ProfileFilterSet: {
@@ -3806,6 +3808,8 @@ export interface components {
             iranian_bypass: boolean;
         };
         ProfileServiceList: {
+            /** @description False while no service catalogue is current. The service settings are saved, but no node holds the service tables, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant. */
+            catalog_published: boolean;
             services: components["schemas"]["ProfileService"][];
         };
         ProfileServiceSet: {

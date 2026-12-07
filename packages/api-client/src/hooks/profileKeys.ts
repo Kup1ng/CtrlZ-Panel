@@ -35,6 +35,8 @@ export const previewKeys = {
 export const catalogKeys = {
   filters: ["catalog", "filters"] as const,
   services: ["catalog", "services"] as const,
+  /** Whether a catalogue is current (D99); written by the lists of a profile's services and filters. */
+  published: ["catalog", "published"] as const,
   timezones: ["catalog", "timezones"] as const,
   endpointTypes: ["catalog", "endpoint-types"] as const,
 };

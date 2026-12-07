@@ -5299,7 +5299,9 @@ type ProfileFilter struct {
 
 // ProfileFilterList defines model for ProfileFilterList.
 type ProfileFilterList struct {
-	Filters []ProfileFilter `json:"filters"`
+	// CatalogPublished False while no service catalogue is current. The filter settings are saved, but no node holds a filter table, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant.
+	CatalogPublished bool            `json:"catalog_published"`
+	Filters          []ProfileFilter `json:"filters"`
 }
 
 // ProfileFilterSet defines model for ProfileFilterSet.
@@ -5342,7 +5344,9 @@ type ProfileServiceAction string
 
 // ProfileServiceList defines model for ProfileServiceList.
 type ProfileServiceList struct {
-	Services []ProfileService `json:"services"`
+	// CatalogPublished False while no service catalogue is current. The service settings are saved, but no node holds the service tables, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant.
+	CatalogPublished bool             `json:"catalog_published"`
+	Services         []ProfileService `json:"services"`
 }
 
 // ProfileServiceSet defines model for ProfileServiceSet.

@@ -165,3 +165,32 @@ func TestHubAnalyticsConfig(t *testing.T) {
 		t.Errorf("a quota of 1 GiB: %v", err)
 	}
 }
+
+// The ClickHouse password file that scripts/gen-secrets.sh writes ends in a newline, and ClickHouse holds the hash of the
+// password without it. The password the hub hands to the client must be the one without it, as the api, the worker and
+// the migrator read theirs (the live hub sent the newline and got AUTHENTICATION_FAILED for hours).
+func TestHubCHPasswordIsTrimmed(t *testing.T) {
+	dir := t.TempDir()
+	for name, tc := range map[string]struct{ body, want string }{
+		"no newline": {"pw-A1", "pw-A1"},
+		"LF":         {"pw-A1\n", "pw-A1"},
+		"CRLF":       {"pw-A1\r\n", "pw-A1"},
+		"two LF":     {"pw-A1\n\n", "pw-A1\n"}, // one trailing newline only, the rule of secret.FromFile
+	} {
+		p := filepath.Join(dir, strings.ReplaceAll(name, " ", "_"))
+		if err := os.WriteFile(p, []byte(tc.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{
+			"CTRLZ_HUB_SPOOL_DIR": dir, "CTRLZ_SPOOL_KEY_FILE": p, "CTRLZ_SPOOL_KEY_PREV_FILE": p,
+			"CTRLZ_CH_ADDR": "clickhouse:9000", "CTRLZ_CH_PASSWORD_FILE": p,
+		}
+		c, err := app.LoadConfig(app.RoleHub, env(hubEnv(t, m)))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := app.HubCHPasswordForTest(c.Hub); got != tc.want {
+			t.Errorf("%s: the password handed to ClickHouse is %d bytes long, want %d", name, len(got), len(tc.want))
+		}
+	}
+}

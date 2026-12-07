@@ -5700,6 +5700,9 @@ components:
       type: object
     ProfileFilterList:
       properties:
+        catalog_published:
+          description: False while no service catalogue is current. The filter settings are saved, but no node holds a filter table, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant.
+          type: boolean
         filters:
           items:
             $ref: '#/components/schemas/ProfileFilter'
@@ -5707,6 +5710,7 @@ components:
           type: array
       required:
         - filters
+        - catalog_published
       type: object
     ProfileFilterSet:
       additionalProperties: false
@@ -5771,6 +5775,9 @@ components:
       type: object
     ProfileServiceList:
       properties:
+        catalog_published:
+          description: False while no service catalogue is current. The service settings are saved, but no node holds the service tables, so none of them acts on DNS until the operator publishes the catalogue (D99). Global, it says nothing about any other tenant.
+          type: boolean
         services:
           items:
             $ref: '#/components/schemas/ProfileService'
@@ -5778,6 +5785,7 @@ components:
           type: array
       required:
         - services
+        - catalog_published
       type: object
     ProfileServiceSet:
       additionalProperties: false

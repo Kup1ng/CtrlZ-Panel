@@ -106,6 +106,15 @@ describe("alertText", () => {
     expect(faFlap).not.toContain("یک روز");
   });
 
+  it("has words in both languages for the compiler's catalog_missing alert, and the other reasons of the compiler keep the generic line", () => {
+    for (const lang of ["en", "fa"]) {
+      const there = has(catalogue(lang));
+      expect(alertText({kind: "compiler", params: {reason: "catalog_missing"}}, there), lang).toMatchObject({titleKey: "compiler_catalog_missing.title", textKey: "compiler_catalog_missing.text", code: "catalog_missing"});
+      expect(there("compiler_catalog_missing.title") && there("compiler_catalog_missing.text"), lang).toBe(true);
+      expect(alertText({kind: "compiler", params: {reason: "profile_failed"}}, there), lang).toMatchObject({titleKey: "generic.title"});
+    }
+  });
+
   it("falls back to the generic words for a kind of a later phase", () => {
     expect(alertText({kind: "other", params: {}}, known)).toMatchObject({titleKey: "generic.title", textKey: "generic.text"});
     expect(alertText({kind: "tls_expiring", params: {}}, known).titleKey).toBe("generic.title");

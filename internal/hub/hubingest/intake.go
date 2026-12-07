@@ -250,6 +250,12 @@ type Ingest struct {
 	// gateAt is when the schema version was last asked for, in unix nanoseconds (0 before the first ask). It is an atomic and not a mutex
 	// so that no lock is held across the call to ClickHouse: the writer that wins the compare-and-swap asks, the other waits its turn.
 	gateAt atomic.Int64
+	// gateTries is the failed asks in a row (an error of ClickHouse, not an old version), and gateStopped is whether they raised
+	// ingest_stopped, so that the first good answer ends the state it set.
+	gateTries   atomic.Int32
+	gateStopped atomic.Bool
+	// faults writes what a failing ClickHouse call is, at a limited rate.
+	faults *faultLog
 
 	// paused is true while the log stream waits for disk, stopped while a stream's inserts keep failing, and newest, lastInsert and judging
 	// are the newest ts, the last insert and the maps_at of the piece being judged. All are kept for each stream (index 0 logs, 1

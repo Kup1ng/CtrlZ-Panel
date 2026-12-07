@@ -63,11 +63,14 @@ type HubConfig struct {
 	blockRootKey                 secret.Bytes
 
 	// SpoolDir is the volume of the analytics ingest; empty leaves the ingest off.
-	SpoolDir                           string
-	SpoolKeyFile, SpoolKeyPrevFile     string
-	CHAddr, CHUser, CHPasswordFile     string
-	WALLogsMax, WALCountersMax         int64
-	spoolKey, spoolKeyPrev, chPassword secret.Bytes
+	SpoolDir                       string
+	SpoolKeyFile, SpoolKeyPrevFile string
+	CHAddr, CHUser, CHPasswordFile string
+	WALLogsMax, WALCountersMax     int64
+	spoolKey, spoolKeyPrev         secret.Bytes
+	// chPassword is text, not a key: it is read with the trim every other password file gets (secret.FromFile),
+	// because gen-secrets.sh ends the file in a newline and ClickHouse holds the hash of the password without it.
+	chPassword secret.String
 }
 
 // Analytics says whether the analytics ingest is on.
@@ -226,7 +229,7 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 	}
 	if cfg.Hub.Analytics() {
 		// ClickHouse is not dialled here: the first statement does it, so a ClickHouse that is down stops no login, failover or revocation.
-		ch, err := hubingest.OpenCH(cfg.Hub.CHAddr, cfg.Hub.CHUser, string(cfg.Hub.chPassword.Reveal()))
+		ch, err := hubingest.OpenCH(cfg.Hub.CHAddr, cfg.Hub.CHUser, cfg.Hub.chPassword.Reveal())
 		if err != nil {
 			return nil, errors.New("hub: cannot set up the ClickHouse client")
 		}
@@ -293,7 +296,7 @@ func loadHubAnalytics(getenv Getenv, h *HubConfig) error {
 	if h.spoolKeyPrev, err = secret.BytesFromFile(h.SpoolKeyPrevFile); err != nil {
 		return err
 	}
-	if h.chPassword, err = secret.BytesFromFile(h.CHPasswordFile); err != nil {
+	if h.chPassword, err = secret.FromFile(h.CHPasswordFile); err != nil {
 		return err
 	}
 	return nil

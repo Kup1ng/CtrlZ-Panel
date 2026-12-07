@@ -329,3 +329,14 @@ describe("setup", () => {
     expect((await send("GET", `/endpoints/${E1}/generators`, undefined, {generator: "nope"})).status).toBe(404);
   });
 });
+
+describe("catalog_published (D99)", () => {
+  it("is false on both lists until a test says a catalogue is current, and the lists then say true", async () => {
+    const off = makeApi();
+    expect((await off.send("GET", `/profiles/${P1}/filters`)).body).toMatchObject({catalog_published: false});
+    expect((await off.send("GET", `/profiles/${P1}/services`)).body).toMatchObject({catalog_published: false});
+    const on = makeApi({catalogPublished: true});
+    expect((await on.send("GET", `/profiles/${P1}/filters`)).body).toMatchObject({catalog_published: true});
+    expect((await on.send("GET", `/profiles/${P1}/services`)).body).toMatchObject({catalog_published: true});
+  });
+});

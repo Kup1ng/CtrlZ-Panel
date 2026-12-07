@@ -5,6 +5,7 @@ import {required} from "../core.ts";
 import type {components} from "../generated/panel";
 import {shouldRetry} from "../queryDefaults.ts";
 import {noteLockedProfile, optimistic} from "./optimistic.ts";
+import {notePublished} from "./catalogPublished.ts";
 import {catalogKeys, profileKeys} from "./profileKeys.ts";
 import {isUuid} from "./support.ts";
 
@@ -30,7 +31,11 @@ export function useCatalogFilters() {
 export const profileFiltersQuery = (profileId: string | undefined) =>
   queryOptions({
     queryKey: profileKeys.filters(profileId ?? ""),
-    queryFn: async ({signal}) => required(await api.GET("/profiles/{id}/filters", {params: {path: {id: profileId!}}, signal})).filters,
+    queryFn: async ({signal, client}) => {
+      const list = required(await api.GET("/profiles/{id}/filters", {params: {path: {id: profileId!}}, signal}));
+      notePublished(client, list.catalog_published);
+      return list.filters;
+    },
     enabled: isUuid(profileId),
     retry: shouldRetry,
   });

@@ -77,6 +77,10 @@ type Output struct {
 	Kept map[string]bool
 	// Problems are what the pass found and an operator should hear of, each once per tenant and reason.
 	Problems []Reason
+	// NeedsCatalog says a profile an Endpoint uses has a service or a filter switched on. Such a setting acts on DNS only
+	// through the service catalogue, so while none is current the compiler tells the operator (ReasonCatalogMissing, D99). It is
+	// read from what the compile already holds and changes no record.
+	NeedsCatalog bool
 	// readErr is the error of a RulesOf: the output is not to be used, and the caller treats it as the failed read of the tenant.
 	readErr error
 }
@@ -148,6 +152,12 @@ func CompileTenantWith(in *TenantInput, now time.Time, prev func(key string) *po
 	filters := map[uuid.UUID][]store.FilterRow{}
 	for i := range in.Filters {
 		filters[in.Filters[i].ProfileID] = append(filters[in.Filters[i].ProfileID], in.Filters[i].FilterRow)
+	}
+	for i := range in.Services {
+		out.NeedsCatalog = out.NeedsCatalog || (in.Services[i].Enabled && used[in.Services[i].ProfileID])
+	}
+	for i := range in.Filters {
+		out.NeedsCatalog = out.NeedsCatalog || (in.Filters[i].Enabled && used[in.Filters[i].ProfileID])
 	}
 	options := map[uuid.UUID]*store.OptionsRow{}
 	for i := range in.Options {
