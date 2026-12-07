@@ -25,8 +25,13 @@ type OpsConfig struct {
 func loadOpsConfig(role Role, getenv Getenv, c *Config) error {
 	o := OpsConfig{InboxDir: getenv("CTRLZ_INBOX_DIR"), ACMEKeyPubFile: getenv("CTRLZ_ACME_KEY_PUB_FILE")}
 	if role != RoleAdmin {
-		if o.InboxDir != "" || o.ACMEKeyPubFile != "" {
-			return errors.New("CTRLZ_INBOX_DIR and CTRLZ_ACME_KEY_PUB_FILE are for the admin only")
+		// The worker reads CTRLZ_INBOX_DIR too, as the other end of the upload (config.go: the update engine takes a bundle from the inbox the
+		// admin wrote). It keeps its own copy there, so this file neither reads nor refuses it for that role; every other role refuses it.
+		if o.ACMEKeyPubFile != "" {
+			return errors.New("CTRLZ_ACME_KEY_PUB_FILE is for the admin only")
+		}
+		if o.InboxDir != "" && role != RoleWorker {
+			return errors.New("CTRLZ_INBOX_DIR is for the admin and the worker only")
 		}
 		return nil
 	}

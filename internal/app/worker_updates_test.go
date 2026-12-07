@@ -74,3 +74,26 @@ func TestWorkerUpdateEngineConfiguration(t *testing.T) {
 		t.Fatalf("an empty proxy file: engine %v, error %v", e, err)
 	}
 }
+
+// The inbox is shared by two roles (the admin writes it, the worker reads it); the public half of acme_key belongs to the admin alone
+// (p6-ops 3.3, 10.1). The worker's compose service sets the first, so refusing it there stops the worker in a restart loop.
+func TestOpsFilesBelongToTheirRoles(t *testing.T) {
+	dir := t.TempDir()
+	pw := filepath.Join(dir, "pw")
+	if err := os.WriteFile(pw, []byte("pw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(role app.Role, key string) error {
+		_, err := app.LoadConfig(role, env(map[string]string{"CTRLZ_DB_HOST": "db", "CTRLZ_DB_PASSWORD_FILE": pw, key: dir}))
+		return err
+	}
+	if err := load(app.RoleWorker, "CTRLZ_INBOX_DIR"); err != nil {
+		t.Fatalf("worker with the inbox: %v", err)
+	}
+	if err := load(app.RoleWorker, "CTRLZ_ACME_KEY_PUB_FILE"); err == nil {
+		t.Fatal("the worker accepted the public half of acme_key")
+	}
+	if err := load(app.RoleAPI, "CTRLZ_INBOX_DIR"); err == nil {
+		t.Fatal("the api accepted the inbox")
+	}
+}
