@@ -148,7 +148,7 @@ func TestAStagedFileIsNotDroppedBecauseANewerRowFailed(t *testing.T) {
 }
 
 // O3b-r3-6: while the tree is missing every class the engine would run says so in last_error, so the hand step is visible on the status page.
-// Nothing else of the row moves, the rows it must not touch (a switched-off class, a held one, the certificate class) are left as they are,
+// Nothing else of the row moves, the rows it must not touch (a switched-off class, a held one, one failing with a code of its own, the certificate class) are left as they are,
 // and the next try of a class takes the code away.
 func TestAMissingTreeIsNamedOnTheClassRows(t *testing.T) {
 	k := newKit(t, nil)
@@ -174,7 +174,7 @@ func TestAMissingTreeIsNamedOnTheClassRows(t *testing.T) {
 	for _, c := range updates.Classes() {
 		got := k.db.class(string(c))
 		switch string(c) {
-		case "xray", "unbound", "certificate":
+		case "xray", "unbound", "filters", "certificate":
 			if got.LastError == want {
 				t.Errorf("class %s must keep its own last_error, has %q", c, got.LastError)
 			}
@@ -184,8 +184,9 @@ func TestAMissingTreeIsNamedOnTheClassRows(t *testing.T) {
 			}
 		}
 	}
-	if got := k.db.class("filters"); got.Failures != 2 {
-		t.Fatalf("the wait counted as a failure of the source: %+v", got)
+	// filters fails with a code of its own: it already shows a failure, and the row is the only place that code survives a restart (O3b review 8).
+	if got := k.db.class("filters"); got.Failures != 2 || got.LastError != string(updates.CodeUnreachable) {
+		t.Fatalf("the wait counted as a failure of the source or covered its code: %+v", got)
 	}
 	if got := k.db.class("unbound"); got.LastError != string(updates.CodeHeld) {
 		t.Fatalf("a held class lost its word: %+v", got)
