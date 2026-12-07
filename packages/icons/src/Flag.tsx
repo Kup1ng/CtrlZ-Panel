@@ -78,7 +78,8 @@ export function Flag({code, label, className}: FlagProps): ReactElement {
   // The table is a store outside React: the first flag of a page starts the load, and every flag redraws when it arrives.
   const loaded = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
   useEffect(() => {
-    void loadFlags();
+    // A failed chunk leaves the empty box and the next flag that mounts tries again; the rejection is not an unhandled one (O3b-r1-3).
+    loadFlags().catch(() => {});
   }, []);
   return flagElement(loaded ? flagDrawing(code) : undefined, label, className);
 }

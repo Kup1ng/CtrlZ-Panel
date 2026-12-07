@@ -81,6 +81,9 @@ type Engine struct {
 	// firstFail is when a class's failure streak began, for the 24-hour arm of update_failed. In memory: a restart seeds it from the
 	// last try, which is later than the true start, so an alert is late and never early.
 	firstFail map[Class]time.Time
+	// treeCovered is the code of a class's own failure that noteTreeMissing overwrote, so the start that finds the tree sound puts it
+	// back (O3b-r1-1). In memory: after a restart in the wait the next try of the class sets its code again.
+	treeCovered map[Class]string
 	// heldBack is the inbox files that did not fit, until when they wait (6.2 item 3).
 	heldBack map[string]time.Time
 	// mirrorFiles are inbox names the mirror fetch put there in this run, each with the kind the hint that named it promised, so the import

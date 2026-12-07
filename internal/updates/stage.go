@@ -48,6 +48,10 @@ type importResult struct {
 	noSpace bool
 	// m is the verified manifest of a staged file.
 	m *Manifest
+	// reoffer says the file's row was already there, staged, and goes to the importer again: an earlier pass never recorded the answer.
+	reoffer bool
+	// rowState is the state of the file's row when the file was there before ("" for a new row).
+	rowState string
 	// err is a failure of the machinery itself (a store that is down, a lost lease, a missing root): the file is kept and the pass stops.
 	err error
 }
@@ -274,6 +278,7 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 	committed = out.moved
 	res.code = out.code
 	res.staged = out.staged
+	res.reoffer, res.rowState = out.reoffer, out.rowState
 	res.m = m
 	return res
 }
@@ -371,7 +376,10 @@ type commitInput struct {
 type commitOutput struct {
 	// staged says a version was added or put back; moved says the staging directory was renamed into the tree.
 	staged, moved bool
-	code          Code
+	// reoffer and rowState are what importResult says of them.
+	reoffer  bool
+	rowState string
+	code     Code
 }
 
 // commit is item 4: the row and the directory of one version. The same version with the same manifest changes nothing (but a row failed
@@ -394,6 +402,7 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 		existing, err := tx.BundleGet(kn, version)
 		switch {
 		case err == nil:
+			out.rowState = existing.State
 			if !bytes.Equal(existing.ManifestSHA256, in.manifestSum) {
 				out.code = CodeVersionClash
 				return nil
@@ -421,7 +430,7 @@ func (e *Engine) commit(ctx context.Context, br *os.Root, in commitInput) (commi
 				// A data kind is staged for the length of the importer's run: a row still staged is one whose importer never answered (the
 				// worker stopped between the commit and the import). The file goes to the importer again, which answers Unchanged for
 				// what it already holds, and not out of the inbox as "unchanged" with its content applied nowhere (6.2 item 5).
-				out.staged = true
+				out.staged, out.reoffer = true, true
 				return nil
 			}
 			if existing.State != "failed" || existing.ErrorCode != string(CodeFilesMissing) {
