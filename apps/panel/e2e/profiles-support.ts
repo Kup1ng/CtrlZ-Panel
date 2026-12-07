@@ -103,3 +103,13 @@ export const profileTabs = (page: Page, lang: Lang, name: string) => page.getByR
 export const lockBanner = (page: Page) => page.locator(".profile-frame__lock");
 /** The lane screen that the page renders, by its `data-screen` (screens/lanes.ts). */
 export const screen = (page: Page, name: string) => page.locator(`[data-screen="${name}"]`);
+
+/**
+ * The row a person presses to choose a radio of an open menu: the label around the hidden input, never the input itself.
+ *
+ * The menu is a popover that fades and scales in for 150 ms. A forced click on the hidden input skips Playwright's wait for the box to stop
+ * moving, so on a loaded runner the point it read goes stale between the press and its release, the release lands off the row, and the
+ * choice is silently dropped (the intermittent filter-preview.spec.ts:25 failure). A click on the label waits for the row to be stable,
+ * visible and under the pointer first, which is what a person waits for. React Aria selects on the press of this label.
+ */
+export const radioRow = (page: Page, name: string | RegExp) => page.locator("label").filter({has: page.getByRole("radio", {name})});
