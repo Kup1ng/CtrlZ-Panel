@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/fetch"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 )
 
 // The scheduler (p6-ops 6.1): each class that has an online source is tried on its interval, with the backoff of 6.6 after a failure. The
@@ -132,5 +133,9 @@ func (e *Engine) runFetch(ctx context.Context, spec Spec, f FetchFunc) (outcome,
 	if err != nil {
 		return outcome{}, err
 	}
-	return e.resultOutcome(ctx, spec, KindName(spec.Kind), 0, r)
+	o := resultOutcome(0, r)
+	if o.code != "" {
+		e.log.Warn("import failed", logattr.Enum("code", o.code))
+	}
+	return o, nil
 }

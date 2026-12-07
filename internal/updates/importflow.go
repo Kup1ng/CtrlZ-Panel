@@ -59,13 +59,16 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 		// stays in the inbox is read again and imported, and not found "unchanged".
 		return "", false, e.undoStage(ctx, res, err)
 	}
-	o, err := e.resultOutcome(ctx, spec, kn, version, r)
-	if err != nil {
-		// A lost lease stays on the error: the pass ends there whatever the store says now (O3b-r1-4).
-		return "", false, errors.Join(err, lostErr(lost))
-	}
+	o := resultOutcome(version, r)
 	o.staged = version
-	if o.code != "" && origin == OriginMirror {
+	if o.code != "" {
+		// The file's row says failed and the class row counts the failure in one transaction: a write that fails between them would leave
+		// a failed row the next pass takes for "the same file again", and the class would never hear of it (O3b-r1-2). A mirror file has no
+		// class row to write: the scheduler records its failure, once, with its backoff.
+		if err := e.failAndRecord(ctx, spec, kn, version, o, origin != OriginMirror); err != nil {
+			// A lost lease stays on the error: the pass ends there whatever the store says now (O3b-r1-4).
+			return "", false, errors.Join(err, lostErr(lost))
+		}
 		return o.code, lost, lostErr(lost)
 	}
 	if r.Valid() && r.Outcome() == OutcomeActivated && version > 0 && !spec.Published {
@@ -143,43 +146,57 @@ func (e *Engine) activateAndRecord(ctx context.Context, spec Spec, kn string, ve
 	return err
 }
 
-// resultOutcome says what the class row should record for what an importer answered. A failed import marks the bundle row failed (a
-// file's row only: the online path has none, version 0). The activation of the file's own row, for a kind the worker does not publish, is
-// activateAndRecord's, so that it shares a transaction with the class row. Unchanged is "nothing was applied" and never activates a row:
-// an importer that already holds a re-offered file's content answers Activated (p6-ops 6.4), because Unchanged is also what a build that
-// skipped the content answers (O3b-r1-4).
-func (e *Engine) resultOutcome(ctx context.Context, spec Spec, kn string, version int64, r Result) (outcome, error) {
+// failAndRecord marks the file's own row failed and, when record is set, writes the class row in the same transaction. A row the store no
+// longer has is no reason to keep the class row from the importer's answer.
+func (e *Engine) failAndRecord(ctx context.Context, spec Spec, kn string, version int64, o outcome, record bool) error {
+	now := e.now()
+	e.log.Warn("import failed", logattr.Enum("code", o.code))
+	err := e.db.Do(ctx, func(tx Tx) error {
+		if version > 0 {
+			b, err := tx.BundleGet(kn, version)
+			switch {
+			case err == nil:
+				if _, err := tx.BundleSetState(b.ID, "failed", nil, string(o.code)); err != nil {
+					return err
+				}
+			case !errors.Is(err, store.ErrNotFound):
+				return blinkRead(err)
+			}
+		}
+		if !record {
+			return nil
+		}
+		return e.recordTx(tx, spec, o, now)
+	})
+	if err == nil && record {
+		e.noteStreak(spec.Class, o, now)
+	}
+	return err
+}
+
+// resultOutcome says what the class row should record for what an importer answered. A failure of a file is written by failAndRecord
+// (its row is the file's; version 0 is the online path, which has none and whose failure the scheduler records). The activation of the
+// file's own row, for a kind the worker does not publish, is activateAndRecord's, so that it shares a transaction with the class row.
+// Unchanged of an imported file is "nothing was applied": it never activates a row and never clears a failure, a held note or the
+// class's age, because the panel records nothing for it (p6-ops 6.4; O3b-r1-1, r1-3). An importer that already holds a re-offered file's
+// content answers Activated. The online path's Unchanged is a good fetch of a source with nothing new, and stays a success.
+func resultOutcome(version int64, r Result) outcome {
 	if !r.Valid() {
 		r = Failed(CodeImportFailed)
 	}
 	switch r.Outcome() {
 	case OutcomeActivated:
-		return outcome{version: int64(r.Version())}, nil
+		return outcome{version: int64(r.Version())}
 	case OutcomeHeld:
 		held := r.Reason()
 		if held == "" {
 			held = "held"
 		}
-		return outcome{held: held}, nil
+		return outcome{held: held}
 	case OutcomeUnchanged:
-		return outcome{}, nil
+		return outcome{unchanged: version > 0}
 	}
-	code := r.Code()
-	if version > 0 {
-		err := e.db.Do(ctx, func(tx Tx) error {
-			b, err := tx.BundleGet(kn, version)
-			if err != nil {
-				return blinkRead(err)
-			}
-			_, err = tx.BundleSetState(b.ID, "failed", nil, string(code))
-			return err
-		})
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return outcome{}, err
-		}
-	}
-	e.log.Warn("import failed", logattr.Enum("code", code))
-	return outcome{code: code}, nil
+	return outcome{code: r.Code()}
 }
 
 // undoStage removes the version a file added when the importer could not run, so the same file can be imported again. cause is returned

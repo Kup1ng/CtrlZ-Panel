@@ -416,6 +416,9 @@ func (e *Engine) recordTx(tx Tx, spec Spec, o outcome, now time.Time) error {
 
 func (e *Engine) noteStreak(class Class, o outcome, now time.Time) {
 	e.alertDirty = true
+	if o.unchanged {
+		return // neither a success nor a failure: the streak stands
+	}
 	if o.code != "" {
 		if _, ok := e.firstFail[class]; !ok {
 			e.firstFail[class] = now

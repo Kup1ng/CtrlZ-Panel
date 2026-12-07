@@ -50,6 +50,9 @@ type outcome struct {
 	setAvailable bool
 	available    string
 	tag          string
+	// unchanged says an imported file was answered Unchanged: nothing was applied, so only the try time and the available release are
+	// touched. A success would close update_failed and update_stale and clear a held note for a class that was not fed.
+	unchanged bool
 	// scheduled says the try was the scheduler's, so the next try is set from the interval or the backoff; an imported file leaves it.
 	scheduled bool
 }
@@ -62,6 +65,13 @@ func applyOutcome(spec Spec, st store.UpdateClass, o outcome, now time.Time) sto
 	st.LastTryAt = &t
 	if o.setAvailable {
 		st.AvailableVersion = o.available
+	}
+	if o.unchanged {
+		if n := availableNumber(st.AvailableVersion); n > 0 && n <= o.staged {
+			st.AvailableVersion = ""
+		}
+		st.State = stateOf(spec, st, now)
+		return st
 	}
 	if o.code != "" {
 		st.Failures++
