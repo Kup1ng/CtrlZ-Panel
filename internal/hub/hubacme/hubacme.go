@@ -1,0 +1,484 @@
+// Package hubacme is the hub's half of the ACME dns-01 relay (p6-ops 5.3 steps 3 to 5).
+//
+// The worker's provider writes an acme_challenges row and waits for ready_at. This package turns that row into answers on the nodes:
+//
+//   - Every second it reads the newest 16 open challenges whose name is one of the two names of a live zone and no other row, and sends each,
+//     as an AcmeChallenge, to every connected node, and again to a node whose stream just opened (Opened).
+//   - A node's AcmeAck says only that the challenge is queued for its dns process, which may be down (p6-ops 0, finding 1). So the hub never
+//     takes the ack as the answer: after an ack it asks that node's DNS address over DoT for the TXT of the name every 2 s, and writes seen_at
+//     only when the value is in the answer (hubprobe.TXT, which also validates the zone certificate).
+//   - It writes into `needed` the non-revoked name-server nodes of the latest table, again when that set changes, and sets ready_at when
+//     `needed` is not empty and every one of them is seen. An empty `needed` is never ready: a hub that knows no table must not let a
+//     validation start that no node can answer.
+//
+// What it keeps in memory is only what it can rebuild: the open challenges (read again each second), which nodes acked (a node acks again on
+// every new stream) and which it saw answer. A hub that restarts therefore probes again from the acks it is sent next, and seen_at in the
+// database is for the worker's missing-nodes list (5.3 step 6) and the admin's page, not for the hub's own decision.
+//
+// Offer is the Control stream's reader: it must not block and must not touch the database (hubctl.Intake), so it only queues the ack, bounded,
+// and the pass writes it. No name, value or address is logged.
+package hubacme
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net/netip"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+
+	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/zone"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+)
+
+type unit string
+
+const unitRelay unit = "hub_acme"
+
+func (u unit) Valid() bool { return u == unitRelay }
+
+// The numbers of 5.3.
+const (
+	// ReadEvery is how often the open challenges are read (step 3).
+	ReadEvery = time.Second
+	// ProbeEvery is how often an acked node that has not shown the value is asked again (step 4).
+	ProbeEvery = 2 * time.Second
+	// Newest is how many challenges one read takes, so a worker that writes rows without end cannot make the hub send without end.
+	Newest = 16
+	// AckQueue bounds the acks waiting for the pass. A node acks each open challenge once per stream, so 16 challenges of a few nodes are far
+	// under it; past it an ack is dropped and the node acks again on its next stream.
+	AckQueue = 256
+	// AcksPerPass bounds the database writes of one pass.
+	AcksPerPass = 64
+	// ProbesPerRound bounds the DoT connections one round of probes opens, so a table with many nodes cannot hold the loop for long.
+	ProbesPerRound = 8
+
+	challengeLabel = "_acme-challenge."
+	verifyLabel    = "verify."
+	tokenLen       = 16
+)
+
+// Store is what the relay reads and writes on the control pool.
+type Store interface {
+	HubAcmeChallenges(ctx context.Context, now time.Time, fqdns []string, limit int) ([]store.AcmeChallengeHub, error)
+	HubAcmeAckRecord(ctx context.Context, challenge, node uuid.UUID, at time.Time) error
+	HubAcmeAckSeen(ctx context.Context, challenge, node uuid.UUID, at time.Time) (bool, error)
+	HubAcmeNeeded(ctx context.Context, challenge uuid.UUID, needed []uuid.UUID) error
+	HubAcmeReady(ctx context.Context, challenge uuid.UUID, at time.Time) (bool, error)
+}
+
+// Sender hands a message to the Control streams; *hubctl.Server is one. Neither method waits (L9).
+type Sender interface {
+	Broadcast(m *hubv1.HubMessage)
+	Send(node uuid.UUID, m *hubv1.HubMessage) bool
+}
+
+// Prober asks a node for the TXT records of a name in a zone; *hubprobe.Prober is one.
+type Prober interface {
+	TXT(ctx context.Context, addr netip.Addr, zoneName, name string) ([]string, error)
+}
+
+// Config wires the relay.
+type Config struct {
+	Store  Store
+	Prober Prober
+	// Zones are the live zones (4.3), one or two while a zone is moving. A challenge is read only for their two names.
+	Zones func() []string
+	// Table is the latest zone table the hub signed, nil while there is none: the name servers and their DNS addresses come from it.
+	Table func() *zone.Table
+	Now   func() time.Time
+	Log   *slog.Logger
+}
+
+// chal is what the relay keeps of one open challenge.
+type chal struct {
+	id      uuid.UUID
+	zone    string // the live zone the name belongs to, which the DoT certificate is for
+	fqdn    string
+	value   string
+	expires time.Time
+	// needed is what was last written to the row, as a sorted list, so the write happens again only when the set changes.
+	needed []uuid.UUID
+	ready  bool
+	nodes  map[uuid.UUID]*nodeState
+}
+
+type nodeState struct {
+	acked bool
+	seen  bool
+	next  time.Time // the earliest time of the next probe
+}
+
+type ackIn struct {
+	id   uuid.UUID
+	node uuid.UUID
+}
+
+// held is what the mutex guards. It is a type of its own so that Relay, which owns the ack channel, holds no mutex itself: the lint of
+// internal/lint reads a struct with a mutex beside a channel or a time.Time as a hand-written cache, and this is a work list, not a cache.
+type held struct {
+	mu     sync.Mutex
+	open   map[uuid.UUID]*chal
+	sender Sender
+}
+
+// Relay is the hub's ACME relay. The zero value is not usable; call New.
+type Relay struct {
+	held
+	cfg  Config
+	acks chan ackIn
+
+	dropped atomic.Uint64 // acks for a challenge the hub does not hold, or past the queue
+}
+
+// New returns a relay with no sender; SetSender is called once the Control server exists.
+func New(cfg Config) *Relay {
+	if cfg.Now == nil {
+		cfg.Now = appclock.Now
+	}
+	if cfg.Log == nil {
+		cfg.Log = slog.Default()
+	}
+	return &Relay{held: held{open: map[uuid.UUID]*chal{}}, cfg: cfg, acks: make(chan ackIn, AckQueue)}
+}
+
+// SetSender sets where challenges go. It is called before Run.
+func (r *Relay) SetSender(s Sender) {
+	r.mu.Lock()
+	r.sender = s
+	r.mu.Unlock()
+}
+
+// Dropped counts the acks Offer did not take: a token the hub holds no challenge for, or a full queue.
+func (r *Relay) Dropped() uint64 { return r.dropped.Load() }
+
+// Offer is hubctl.Intake: it takes the AcmeAck of a node and nothing else, without blocking.
+func (r *Relay) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
+	a := m.GetAcmeAck()
+	if a == nil {
+		return
+	}
+	id, ok := tokenID(a.GetTokenId())
+	if !ok {
+		r.dropped.Add(1)
+		return
+	}
+	// A token the hub did not send is dropped here, before any queue or statement, so a node that acks what nobody asked costs a map lookup.
+	r.mu.Lock()
+	_, held := r.open[id]
+	r.mu.Unlock()
+	if !held {
+		r.dropped.Add(1)
+		return
+	}
+	select {
+	case r.acks <- ackIn{id: id, node: node}:
+	default:
+		r.dropped.Add(1)
+	}
+}
+
+// tokenID reads the 16 bytes of a challenge id.
+func tokenID(b []byte) (uuid.UUID, bool) {
+	if len(b) != tokenLen {
+		return uuid.Nil, false
+	}
+	id, err := uuid.FromBytes(b)
+	return id, err == nil
+}
+
+// Opened sends every open challenge to a node whose stream just opened (5.3 step 3), so a node that was away when a challenge was written still
+// answers it inside the 120 s the worker waits.
+func (r *Relay) Opened(node uuid.UUID) {
+	r.mu.Lock()
+	s := r.sender
+	msgs := make([]*hubv1.HubMessage, 0, len(r.open))
+	for _, c := range r.open {
+		msgs = append(msgs, message(c))
+	}
+	r.mu.Unlock()
+	if s == nil {
+		return
+	}
+	for _, m := range msgs {
+		s.Send(node, m)
+	}
+}
+
+func message(c *chal) *hubv1.HubMessage {
+	return &hubv1.HubMessage{Body: &hubv1.HubMessage_AcmeChallenge{AcmeChallenge: &hubv1.AcmeChallenge{
+		TokenId: c.id[:], Fqdn: c.fqdn, Value: c.value, ExpiresAt: c.expires.Unix(),
+	}}}
+}
+
+// Run reads and sends every ReadEvery and asks the nodes every ProbeEvery, until ctx ends. The two are separate loops: a node that answers slowly
+// holds the probe loop for its timeout and must not hold back the sending of a new challenge.
+func (r *Relay) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	wg.Add(1)
+	safego.Go(r.cfg.Log, unitRelay, func() {
+		defer wg.Done()
+		r.tick(ctx, ReadEvery, r.pass)
+	})
+	r.tick(ctx, ProbeEvery, r.probeRound)
+	wg.Wait()
+}
+
+func (r *Relay) tick(ctx context.Context, every time.Duration, fn func(context.Context)) {
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			func() {
+				defer safego.Keep(r.cfg.Log, unitRelay)
+				fn(ctx)
+			}()
+		}
+	}
+}
+
+// names are the two challenge names of each live zone: the zone's own and the one of `verify.<zone>`.
+func names(zones []string) (fqdns []string, zoneOf map[string]string) {
+	zoneOf = map[string]string{}
+	for _, z := range zones {
+		for _, f := range []string{challengeLabel + z, challengeLabel + verifyLabel + z} {
+			fqdns = append(fqdns, f)
+			zoneOf[f] = z
+		}
+	}
+	return fqdns, zoneOf
+}
+
+// pass is one read of 5.3 step 3 and the writes of steps 4 and 5 that need no node: it takes the acks queued, reads the open challenges, sends the
+// new ones, writes `needed` and sets ready_at.
+func (r *Relay) pass(ctx context.Context) {
+	now := r.cfg.Now()
+	zones := r.cfg.Zones()
+	if len(zones) == 0 {
+		r.forgetAll()
+		return
+	}
+	fqdns, zoneOf := names(zones)
+	rows, err := r.cfg.Store.HubAcmeChallenges(ctx, now, fqdns, Newest)
+	if err != nil {
+		// What was held stands: a database that is slow for a second must not make the hub forget a challenge a node is answering.
+		r.cfg.Log.Warn("acme relay: reading the challenges failed", slog.String("unit", string(unitRelay)))
+		return
+	}
+	fresh := r.merge(rows, zoneOf)
+	r.mu.Lock()
+	s := r.sender
+	r.mu.Unlock()
+	if s != nil {
+		for _, m := range fresh {
+			s.Broadcast(m)
+		}
+	}
+	r.takeAcks(ctx, now)
+	r.settle(ctx, now)
+}
+
+func (r *Relay) forgetAll() {
+	r.mu.Lock()
+	clear(r.open)
+	r.mu.Unlock()
+}
+
+// merge makes the open set the rows just read: a row that is gone or past its time leaves, a new one comes in and is returned as a message to
+// send. A row the hub holds keeps its acks and its seen marks.
+func (r *Relay) merge(rows []store.AcmeChallengeHub, zoneOf map[string]string) (fresh []*hubv1.HubMessage) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	keep := make(map[uuid.UUID]bool, len(rows))
+	for _, row := range rows {
+		z, ok := zoneOf[row.FQDN]
+		if !ok {
+			continue // the statement filters by name; a row of another name is not trusted just because it came back
+		}
+		keep[row.ID] = true
+		if _, held := r.open[row.ID]; held {
+			continue
+		}
+		c := &chal{
+			id: row.ID, zone: z, fqdn: row.FQDN, value: row.Value, expires: row.ExpiresAt,
+			needed: sortedIDs(row.Needed), ready: row.ReadyAt != nil, nodes: map[uuid.UUID]*nodeState{},
+		}
+		r.open[row.ID] = c
+		fresh = append(fresh, message(c))
+	}
+	for id := range r.open {
+		if !keep[id] {
+			delete(r.open, id)
+		}
+	}
+	return fresh
+}
+
+func sortedIDs(in []uuid.UUID) []uuid.UUID {
+	out := slices.Clone(in)
+	slices.SortFunc(out, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return out
+}
+
+// takeAcks writes the acks Offer queued and marks those nodes to be asked at once.
+func (r *Relay) takeAcks(ctx context.Context, now time.Time) {
+	for i := 0; i < AcksPerPass; i++ {
+		select {
+		case a := <-r.acks:
+			r.mu.Lock()
+			c := r.open[a.id]
+			r.mu.Unlock()
+			if c == nil {
+				continue // the challenge left between Offer and now
+			}
+			if err := r.cfg.Store.HubAcmeAckRecord(ctx, a.id, a.node, now); err != nil {
+				// A challenge the worker deleted between the read and the ack is a foreign key failure and means there is nothing to record;
+				// any other failure is the same to the node, which acks again on its next stream.
+				continue
+			}
+			r.mu.Lock()
+			st := c.nodes[a.node]
+			if st == nil {
+				st = &nodeState{}
+				c.nodes[a.node] = st
+			}
+			// A repeated ack means the node's stream came back and its dns process may have too: ask again from nothing.
+			st.acked, st.seen, st.next = true, false, time.Time{}
+			r.mu.Unlock()
+		default:
+			return
+		}
+	}
+}
+
+// settle writes `needed` where the name-server set changed and ready_at where every needed node is seen.
+func (r *Relay) settle(ctx context.Context, now time.Time) {
+	tbl := r.cfg.Table()
+	if tbl == nil {
+		return
+	}
+	var want []uuid.UUID
+	for _, n := range zone.NameServers(tbl) {
+		want = append(want, uuid.UUID(n.ID))
+	}
+	want = sortedIDs(want)
+
+	type todo struct {
+		id          uuid.UUID
+		writeNeeded bool
+		ready       bool
+	}
+	var work []todo
+	r.mu.Lock()
+	for _, c := range r.open {
+		t := todo{id: c.id, writeNeeded: !slices.Equal(c.needed, want)}
+		if !c.ready && len(want) > 0 {
+			all := true
+			for _, n := range want {
+				if st := c.nodes[n]; st == nil || !st.seen {
+					all = false
+					break
+				}
+			}
+			// A challenge whose needed set is about to change waits for the next pass, so ready_at never rests on a set the row does not hold.
+			t.ready = all && !t.writeNeeded
+		}
+		if t.writeNeeded || t.ready {
+			work = append(work, t)
+		}
+	}
+	r.mu.Unlock()
+	for _, t := range work {
+		if t.writeNeeded {
+			if err := r.cfg.Store.HubAcmeNeeded(ctx, t.id, want); err != nil {
+				continue
+			}
+			r.mu.Lock()
+			if c := r.open[t.id]; c != nil {
+				c.needed = want
+			}
+			r.mu.Unlock()
+		}
+		if t.ready {
+			// false means ready_at was set already (the row was read ready); either way the hub has nothing more to do for it.
+			if _, err := r.cfg.Store.HubAcmeReady(ctx, t.id, now); err != nil {
+				continue
+			}
+			r.mu.Lock()
+			if c := r.open[t.id]; c != nil {
+				c.ready = true
+			}
+			r.mu.Unlock()
+		}
+	}
+}
+
+type probeJob struct {
+	id    uuid.UUID
+	node  uuid.UUID
+	zone  string
+	fqdn  string
+	value string
+	addr  netip.Addr
+}
+
+// probeRound is step 4: each acked node that has not shown the value is asked, once every ProbeEvery, for the TXT of the name, over DoT, and
+// counted only when the value is in the answer.
+func (r *Relay) probeRound(ctx context.Context) {
+	now := r.cfg.Now()
+	tbl := r.cfg.Table()
+	if tbl == nil {
+		return
+	}
+	addrs := map[uuid.UUID]netip.Addr{}
+	for _, n := range zone.NameServers(tbl) {
+		addrs[uuid.UUID(n.ID)] = n.DNSIP
+	}
+	var jobs []probeJob
+	r.mu.Lock()
+	for _, c := range r.open {
+		if c.ready {
+			continue
+		}
+		for id, st := range c.nodes {
+			addr, ok := addrs[id]
+			if !ok || !addr.IsValid() || !st.acked || st.seen || now.Before(st.next) || len(jobs) >= ProbesPerRound {
+				continue
+			}
+			st.next = now.Add(ProbeEvery)
+			jobs = append(jobs, probeJob{id: c.id, node: id, zone: c.zone, fqdn: c.fqdn, value: c.value, addr: addr})
+		}
+	}
+	r.mu.Unlock()
+	for _, j := range jobs {
+		if ctx.Err() != nil {
+			return
+		}
+		vals, err := r.cfg.Prober.TXT(ctx, j.addr, j.zone, j.fqdn)
+		if err != nil || !slices.Contains(vals, j.value) {
+			continue
+		}
+		ok, err := r.cfg.Store.HubAcmeAckSeen(ctx, j.id, j.node, now)
+		if err != nil || !ok {
+			continue // the row of the ack is not there yet; the next round asks again
+		}
+		r.mu.Lock()
+		if c := r.open[j.id]; c != nil {
+			if st := c.nodes[j.node]; st != nil {
+				st.seen = true
+			}
+		}
+		r.mu.Unlock()
+	}
+}
