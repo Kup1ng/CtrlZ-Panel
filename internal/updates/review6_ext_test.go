@@ -59,7 +59,14 @@ func TestAFinishedImportEndsThePassWhenTheLeaseWasLostMeanwhile(t *testing.T) {
 		if names := k.inboxNames(); len(names) != 0 {
 			t.Fatalf("%v: inbox %v: the imported file stays", answer.Outcome(), names)
 		}
-		if st := k.db.class("filters"); st.State != "ok" || st.LastOKAt == nil || !st.LastOKAt.After(epoch.Add(-time.Hour)) {
+		st := k.db.class("filters")
+		if answer.Outcome() == updates.OutcomeUnchanged {
+			// Unchanged applied nothing, so the row keeps its old good time and stays stale (O3b-r1-1); the try time is the proof that the
+			// finished import was written.
+			if st.State != "stale" || st.LastOKAt == nil || !st.LastOKAt.Equal(epoch.Add(-8*24*time.Hour)) || st.LastTryAt == nil {
+				t.Fatalf("%v: class row %+v: the finished import was not written", answer.Outcome(), st)
+			}
+		} else if st.State != "ok" || st.LastOKAt == nil || !st.LastOKAt.After(epoch.Add(-time.Hour)) {
 			t.Fatalf("%v: class row %+v: the finished import was not written", answer.Outcome(), st)
 		}
 	}
