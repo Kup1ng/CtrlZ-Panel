@@ -59,7 +59,9 @@ type Importer interface {
 	// Import takes one directory of files: exactly what the class's online fetch function
 	// writes, or the files of a bundle (p6-ops 6.3). files is rooted at that directory. m is nil
 	// on the online path and the verified manifest of a bundle otherwise. An importer that
-	// finds nothing to do answers Unchanged; a failure that the content caused is a Failed
+	// finds nothing to apply answers Unchanged, which the engine records as nothing; content it already holds as the active one
+	// (a bundle offered again after the engine's own rows failed) is answered Activated with that version, which is how the engine
+	// finishes those rows. A failure that the content caused is a Failed
 	// Result with a code, and the error return is for what the machinery itself cannot
 	// continue after (a cancelled context, a store that is down).
 	Import(ctx context.Context, files fs.FS, m *Manifest, origin Origin) (Result, error)

@@ -55,10 +55,9 @@ func (e *Engine) start(ctx context.Context) error {
 		// system (O3b-r1-1). Only that code goes; the failure count, the state and the next try are not touched.
 		cleared := st.LastError == string(CodeTreeMissing)
 		if cleared {
-			// A class that was failing for its own reason gets that reason back, with the count that still stands next to it; the
-			// state follows from it (a class with failures and no code would show 'failing' with nothing to say).
-			st.LastError = e.treeCovered[spec.Class]
-			delete(e.treeCovered, spec.Class)
+			// noteTreeMissing writes the word only on a row that had no code, so putting the empty code back restores the row as it was
+			// (a class that failed for its own reason keeps that reason all through the wait, see there).
+			st.LastError = ""
 		}
 		if st.Online == online && !cleared {
 			continue
@@ -169,9 +168,10 @@ func (e *Engine) reconcileTree(ctx context.Context) error {
 // noteTreeMissing writes tree_missing into last_error of every class the engine would run, so the status page names the stuck tree and the
 // hand step behind it, not only a class that is stale or failing for a reason that looks like its own. It changes nothing else: the
 // failure count, the state and the next try stay, because the source did nothing wrong and the streak of update_failed is not this
-// engine's wait. A class that waits for approval keeps its `held`, the more useful word for the person who can act. The next try of a
-// class replaces the code (a success clears it, a failure sets its own), and the start that finds the tree sound clears it at once, for
-// the classes whose next try is far away or never, and puts back the code of a failing class that it covered (O3b-r1-1).
+// engine's wait. A class that waits for approval keeps its `held`, the more useful word for the person who can act, and a class that is
+// failing with a code of its own keeps that code: it already shows a failure, and the word is kept nowhere but the row, so a restart or
+// another worker could not give it back (O3b-r1-2, r1-5). The next try of a class replaces the code (a success clears it, a failure sets
+// its own), and the start that finds the tree sound clears the word at once, for the classes whose next try is far away or never (O3b-r1-1).
 func (e *Engine) noteTreeMissing(ctx context.Context) error {
 	rows, err := e.classRows(ctx)
 	if err != nil {
@@ -180,14 +180,9 @@ func (e *Engine) noteTreeMissing(ctx context.Context) error {
 	for _, st := range rows {
 		spec, ok := specOf(Class(st.Class))
 		if !ok || spec.Class == ClassCertificate || !st.Enabled ||
-			st.LastError == string(CodeTreeMissing) || st.LastError == string(CodeHeld) {
+			st.LastError == string(CodeTreeMissing) || st.LastError == string(CodeHeld) ||
+			(st.Failures > 0 && st.LastError != "") {
 			continue
-		}
-		if st.Failures > 0 && st.LastError != "" {
-			if e.treeCovered == nil {
-				e.treeCovered = map[Class]string{}
-			}
-			e.treeCovered[spec.Class] = st.LastError
 		}
 		st.LastError = string(CodeTreeMissing)
 		if err := e.db.Do(ctx, func(tx Tx) error {

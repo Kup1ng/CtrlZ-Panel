@@ -132,5 +132,5 @@ func (e *Engine) runFetch(ctx context.Context, spec Spec, f FetchFunc) (outcome,
 	if err != nil {
 		return outcome{}, err
 	}
-	return e.resultOutcome(ctx, spec, KindName(spec.Kind), 0, false, r)
+	return e.resultOutcome(ctx, spec, KindName(spec.Kind), 0, r)
 }

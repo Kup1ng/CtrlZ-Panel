@@ -57,7 +57,8 @@ const (
 	// OutcomeHeld: the content is staged but waits for a person; the class's row links to
 	// CAT's approval page and shows the Reason.
 	OutcomeHeld
-	// OutcomeUnchanged: nothing new, nothing done.
+	// OutcomeUnchanged: nothing new, nothing done, and nothing for the engine to record. Content the importer already holds as the
+	// active one is Activated, not this: the engine finishes its own rows on that answer and must not on this one.
 	OutcomeUnchanged
 	// OutcomeFailed: the content was refused or the work failed, and the previous version
 	// stays in use. The Code says why.

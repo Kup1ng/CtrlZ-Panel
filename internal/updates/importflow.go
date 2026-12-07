@@ -24,10 +24,6 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 		return res.code, false, nil
 	}
 	if !res.staged || res.m == nil {
-		if res.m != nil && res.rowState == "active" {
-			// The same file again changes nothing in the tree, but a pass that cut off after BundleActivate never wrote the class row.
-			return "", false, e.catchUp(ctx, res)
-		}
 		return "", false, nil // the same file again, changes nothing
 	}
 	spec, _ := specOf(res.class)
@@ -63,7 +59,7 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 		// stays in the inbox is read again and imported, and not found "unchanged".
 		return "", false, e.undoStage(ctx, res, err)
 	}
-	o, err := e.resultOutcome(ctx, spec, kn, version, res.reoffer, r)
+	o, err := e.resultOutcome(ctx, spec, kn, version, r)
 	if err != nil {
 		// A lost lease stays on the error: the pass ends there whatever the store says now (O3b-r1-4).
 		return "", false, errors.Join(err, lostErr(lost))
@@ -72,42 +68,17 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 	if o.code != "" && origin == OriginMirror {
 		return o.code, lost, lostErr(lost)
 	}
-	if err := e.record(ctx, spec.Class, o); err != nil {
+	if r.Valid() && r.Outcome() == OutcomeActivated && version > 0 && !spec.Published {
+		// The file's row and the class row move together: a write that fails between them would leave a row that is active while the
+		// class row names another version, and nothing can tell that from a later state (a rollback, an online activation) (O3b-r1-3).
+		err = e.activateAndRecord(ctx, spec, kn, version, o)
+	} else {
+		err = e.record(ctx, spec.Class, o)
+	}
+	if err != nil {
 		return "", false, errors.Join(err, lostErr(lost))
 	}
 	return o.code, lost, lostErr(lost)
-}
-
-// catchUp writes the class row of a file whose own row is the active one but whose class row names another version: the second window
-// of O3b-r1-5 (the row was activated, the write of the class row failed, and the file came again as "the same file"). A class row that
-// already names the version, a class whose row the panel's Publish moves, and a kind with no class row are left alone.
-func (e *Engine) catchUp(ctx context.Context, res importResult) error {
-	spec, ok := specOf(res.class)
-	if !ok || !spec.Data || spec.Published {
-		return nil
-	}
-	version, now := int64(res.m.Version), e.now()
-	var wrote bool
-	err := e.db.Do(ctx, func(tx Tx) error {
-		wrote = false
-		rows, err := tx.UpdateStatusAll()
-		if err != nil {
-			return blink(err)
-		}
-		for _, st := range rows {
-			if Class(st.Class) != spec.Class || (st.ActiveVersion != nil && *st.ActiveVersion == version) {
-				continue
-			}
-			wrote = true
-			_, err := tx.UpdateStatusSet(applyOutcome(spec, st, outcome{version: version, staged: version, tag: res.m.Tag}, now))
-			return err
-		}
-		return nil
-	})
-	if err == nil && wrote {
-		e.noteStreak(spec.Class, outcome{}, now)
-	}
-	return err
 }
 
 // lostErr is errLeaseLost when the lease went while the importer ran, and nil otherwise.
@@ -155,22 +126,34 @@ func (e *Engine) importHoldingLease(ctx context.Context, imp Importer, files fs.
 	return r, false, err
 }
 
-// resultOutcome carries out what an importer answered and says what the class row should record. A failed import marks the bundle row
-// failed (a file's row only: the online path has none, version 0), and an activation of a kind the worker does not publish makes the
-// file's own row the active one.
-func (e *Engine) resultOutcome(ctx context.Context, spec Spec, kn string, version int64, reoffer bool, r Result) (outcome, error) {
+// activateAndRecord makes the file's own row the active one and writes the class row in one transaction. A row the store no longer has is
+// no reason to keep the class row from the importer's answer; any other refusal rolls both back, so the file (still staged, still in the
+// inbox) goes to the importer again, which answers Activated for what it holds.
+func (e *Engine) activateAndRecord(ctx context.Context, spec Spec, kn string, version int64, o outcome) error {
+	now := e.now()
+	err := e.db.Do(ctx, func(tx Tx) error {
+		if err := tx.BundleActivate(kn, version, now); err != nil && !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		return e.recordTx(tx, spec, o, now)
+	})
+	if err == nil {
+		e.noteStreak(spec.Class, o, now)
+	}
+	return err
+}
+
+// resultOutcome says what the class row should record for what an importer answered. A failed import marks the bundle row failed (a
+// file's row only: the online path has none, version 0). The activation of the file's own row, for a kind the worker does not publish, is
+// activateAndRecord's, so that it shares a transaction with the class row. Unchanged is "nothing was applied" and never activates a row:
+// an importer that already holds a re-offered file's content answers Activated (p6-ops 6.4), because Unchanged is also what a build that
+// skipped the content answers (O3b-r1-4).
+func (e *Engine) resultOutcome(ctx context.Context, spec Spec, kn string, version int64, r Result) (outcome, error) {
 	if !r.Valid() {
 		r = Failed(CodeImportFailed)
 	}
-	now := e.now()
 	switch r.Outcome() {
 	case OutcomeActivated:
-		if version > 0 && !spec.Published {
-			err := e.db.Do(ctx, func(tx Tx) error { return tx.BundleActivate(kn, version, now) })
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				return outcome{}, err
-			}
-		}
 		return outcome{version: int64(r.Version())}, nil
 	case OutcomeHeld:
 		held := r.Reason()
@@ -179,20 +162,6 @@ func (e *Engine) resultOutcome(ctx context.Context, spec Spec, kn string, versio
 		}
 		return outcome{held: held}, nil
 	case OutcomeUnchanged:
-		if reoffer && version > 0 && !spec.Published {
-			// A staged row that goes to the importer again is one whose answer was never written: the importer may have activated it and
-			// the BundleActivate or the class row failed after that. Unchanged then means "I already hold it", which is the activation
-			// the rows missed, so the file's row is made active (idempotent when it already is) and the class row records the version
-			// (O3b-r1-5). A row the store will not activate (failed, gone) records nothing.
-			err := e.db.Do(ctx, func(tx Tx) error { return tx.BundleActivate(kn, version, now) })
-			switch {
-			case err == nil:
-				return outcome{version: version}, nil
-			case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrBundleNotActivatable):
-				return outcome{}, nil
-			}
-			return outcome{}, err
-		}
 		return outcome{}, nil
 	}
 	code := r.Code()
