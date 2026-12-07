@@ -28,6 +28,9 @@ const (
 	CodeZoneInvalid  Code = "zone_invalid"
 	CodeClockWrong   Code = "clock_wrong"
 	CodeNodeRefused  Code = "node_refused"
+	// CodeTreeMissing is the engine's own word, never an importer's: the bundles directory is not the tree the store names, so no class
+	// can import or fetch, and the operator's hand step (create .tree, p6-ops 6.2 item 7) is the way out.
+	CodeTreeMissing Code = "tree_missing"
 )
 
 // maxHeldReasonBytes bounds a held reason: it is shown in a status row.
@@ -39,7 +42,7 @@ func (c Code) Valid() bool {
 	case CodeUnreachable, CodeRefused, CodeTooLarge, CodeSignature, CodeNotFresh, CodeBadFile,
 		CodeImportFailed, CodeHeld, CodeNoSpace, CodeVersionClash, CodeKindRefused,
 		CodeFilesMissing, CodeRootExpired, CodeGrantExpired, CodeZoneInvalid, CodeClockWrong,
-		CodeNodeRefused:
+		CodeNodeRefused, CodeTreeMissing:
 		return true
 	}
 	return false
@@ -54,7 +57,8 @@ const (
 	// OutcomeHeld: the content is staged but waits for a person; the class's row links to
 	// CAT's approval page and shows the Reason.
 	OutcomeHeld
-	// OutcomeUnchanged: nothing new, nothing done.
+	// OutcomeUnchanged: nothing new, nothing done, and nothing for the engine to record. Content the importer already holds as the
+	// active one is Activated, not this: the engine finishes its own rows on that answer and must not on this one.
 	OutcomeUnchanged
 	// OutcomeFailed: the content was refused or the work failed, and the previous version
 	// stays in use. The Code says why.

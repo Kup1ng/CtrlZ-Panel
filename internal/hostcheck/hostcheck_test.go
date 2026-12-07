@@ -59,3 +59,76 @@ func TestAValueFromTheFileIsShownShortAndSafe(t *testing.T) {
 		t.Errorf("reason is %d bytes", len(r.Reason))
 	}
 }
+
+func goodInstall() InstallFacts {
+	return InstallFacts{
+		Basic: Facts{Euid: 0, OSRelease: "ID=ubuntu\nVERSION_ID=\"24.04\"\n", Arch: "amd64", PID1: "systemd"},
+		NCPU:  2, MemKiB: MinMemKiB, FreeDiskGiB: 40,
+	}
+}
+
+func TestInstallRefusalsInTheOrderOf93(t *testing.T) {
+	if r := Install(goodInstall()); r != nil {
+		t.Fatalf("a good host is refused: %v", r)
+	}
+	type c struct {
+		name string
+		mut  func(*InstallFacts)
+		code int
+	}
+	cases := []c{
+		{"not root", func(f *InstallFacts) { f.Basic.Euid = 1000 }, CodeNotRoot},
+		{"root hash", func(f *InstallFacts) { f.RootHashMismatch = true }, CodeRootHash},
+		{"grant", func(f *InstallFacts) { f.GrantMissing = "catalog" }, CodeGrant},
+		{"archive", func(f *InstallFacts) { f.ArchiveError = "signature" }, CodeArchive},
+		{"cpu", func(f *InstallFacts) { f.NCPU = 1 }, CodeResources},
+		{"memory", func(f *InstallFacts) { f.MemKiB = MinMemKiB - 1 }, CodeResources},
+		{"disk", func(f *InstallFacts) { f.FreeDiskGiB = 39 }, CodeResources},
+		{"tcp port", func(f *InstallFacts) { f.TCPInUse = []int{9443} }, CodePortsInUse},
+		{"udp port", func(f *InstallFacts) { f.UDPInUse = []int{123} }, CodePortsInUse},
+		{"clock", func(f *InstallFacts) { f.ClockBeforeCreated = true }, CodeClock},
+		{"engine", func(f *InstallFacts) { f.EnginePackages = []string{"docker.io"} }, CodeEngine},
+		{"daemon.json", func(f *InstallFacts) { f.DaemonJSONForeign = true }, CodeDaemonJSON},
+		{"subnet", func(f *InstallFacts) { f.SubnetsInUse = []string{"10.213.77.0/24"} }, CodeSubnetInUse},
+	}
+	for _, tc := range cases {
+		f := goodInstall()
+		tc.mut(&f)
+		r := Install(f)
+		if r == nil || r.Code != tc.code {
+			t.Errorf("%s: %v, want code %d", tc.name, r, tc.code)
+		}
+	}
+	// The first refusal wins.
+	f := goodInstall()
+	f.Basic.Arch = "arm64"
+	f.NCPU = 1
+	if r := Install(f); r.Code != CodeNotAMD64 {
+		t.Errorf("order: %v", r)
+	}
+}
+
+func TestInstallOnAnInstalledHostSkipsDiskPortsAndSubnets(t *testing.T) {
+	f := goodInstall()
+	f.OwnInstalled = true
+	f.FreeDiskGiB = 1
+	f.TCPInUse = []int{80, 443, 9443, 4460}
+	f.UDPInUse = []int{123}
+	f.SubnetsInUse = []string{"10.213.78.0/24"}
+	if r := Install(f); r != nil {
+		t.Fatalf("our own ports and subnets are refused: %v", r)
+	}
+	f.NCPU = 1
+	if r := Install(f); r == nil {
+		t.Fatal("the CPU floor is skipped on an installed host")
+	}
+}
+
+func TestRestoreLeavesOutTheGrantCheck(t *testing.T) {
+	f := goodInstall()
+	f.GrantMissing = "policy"
+	f.Restore = true
+	if r := Install(f); r != nil {
+		t.Fatalf("%v", r)
+	}
+}

@@ -3,6 +3,7 @@ package adminapi
 import (
 	"context"
 	"errors"
+	"github.com/google/uuid"
 	"net/http"
 	"time"
 
@@ -151,7 +152,7 @@ func (s *Server) ListCertificates(ctx context.Context, req gen.ListCertificatesR
 	}
 	limit := pageLimit(req.Params.Limit)
 	out := gen.CertificatePage{Items: []gen.CertificateView{}}
-	err = s.readGlobal(ctx, func(g store.GlobalTx) error {
+	err = s.opsRead(ctx, func(g opsTx) error {
 		rows, err := g.CertsPage(before, limit+1)
 		if err != nil {
 			return err
@@ -160,8 +161,33 @@ func (s *Server) ListCertificates(ctx context.Context, req gen.ListCertificatesR
 			rows = rows[:limit]
 			out.NextCursor = ptr(encodeKey(rows[len(rows)-1].ID.String()))
 		}
+		ids := make([]uuid.UUID, len(rows))
+		for i, r := range rows {
+			ids[i] = r.ID
+		}
+		revs, err := g.RevocationsFor(ids)
+		if err != nil {
+			return err
+		}
 		for _, r := range rows {
-			out.Items = append(out.Items, certView(r))
+			v := certView(r)
+			// The CA and the renewal point belong to an issued row (5.4); an uploaded row has neither, its alerts run on not_after.
+			if r.Source == "issued" {
+				if r.ACMECA != "" {
+					v.Ca = ptr(gen.AcmeAccountCa(r.ACMECA))
+				}
+				if r.State == "active" {
+					v.RenewAt = ptr(renewAt(r.NotBefore, r.NotAfter, r.AriStart).UTC())
+				}
+			}
+			if rev, has := revs[r.ID]; has {
+				rv := gen.CertificateRevocationView{Reason: gen.CertificateRevocationViewReason(rev.Reason), DoneAt: timePtr(rev.DoneAt)}
+				if rev.ErrorCode != "" {
+					rv.ErrorCode = ptr(rev.ErrorCode)
+				}
+				v.Revocation = &rv
+			}
+			out.Items = append(out.Items, v)
 		}
 		return nil
 	})

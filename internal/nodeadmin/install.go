@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net/netip"
@@ -24,6 +26,18 @@ import (
 // has not started), no root.json, or no node bundle whose manifest verifies. The route answers 503 and
 // creates no enrolment, because a token whose command cannot be shown would only expire.
 var ErrNoInstall = errors.New("nodeadmin: the install files are not available")
+
+// ErrNoNodeBundle is the case inside ErrNoInstall that has an answer of its own (p6-ops 6.2 item 10): the pin and the root are there and no node
+// bundle in the tree verifies above the floor. POST /node-enrollments answers no_node_bundle, so the admin knows to import one and not to look
+// for a missing volume. errors.Is(err, ErrNoInstall) still holds.
+var ErrNoNodeBundle = errors.New("nodeadmin: no node bundle passes the checks")
+
+// noNodeBundle is ErrNoNodeBundle that is also ErrNoInstall, so older callers that test for the second still refuse.
+func noNodeBundle() error { return fmt.Errorf("%w: %w", ErrNoNodeBundle, ErrNoInstall) }
+
+// versionsFile is the root-owned file of the trust directory that holds the floor (p6-ops 3.3, 6.2 item 10): an object with the `node` version of
+// the release the host was installed from, which the host tool never lowers. Other keys of the file are the host tool's and are ignored here.
+const versionsFile = "versions.json"
 
 // nodeScriptPath is the file of a node bundle the command downloads first; the hub serves the same one
 // (internal/hub/hubinstall).
@@ -99,7 +113,11 @@ func (i *Installer) Command(token string, a EnrollAddrs, now time.Time) (string,
 	if err != nil {
 		return "", err
 	}
-	script, err := i.scriptHash(root, now)
+	floor, err := i.nodeFloor()
+	if err != nil {
+		return "", err
+	}
+	script, err := i.scriptHash(root, now, floor)
 	if err != nil {
 		return "", err
 	}
@@ -175,9 +193,14 @@ func (i *Installer) root() ([]byte, *signv1.Root, error) {
 // manifest is checked against the root first (the signature before anything is parsed), the way the hub
 // checks it before it serves the file, so the admin is never shown the hash of a bundle the hub will not
 // serve. A newer directory that does not verify (a half-copied release) is skipped, as the hub skips it.
-func (i *Installer) scriptHash(root *signv1.Root, now time.Time) (string, error) {
+func (i *Installer) scriptHash(root *signv1.Root, now time.Time, floor uint64) (string, error) {
 	ents, err := fs.ReadDir(i.cfg.Bundles, "node")
 	if err != nil {
+		// Only a tree with no node directory means there is nothing to import; a bad mount or a permission fault is the deployment's and stays
+		// ErrNoInstall (503), so the page does not tell the admin to import a bundle for a fault that an import cannot fix.
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", noNodeBundle()
+		}
 		return "", ErrNoInstall
 	}
 	var versions []uint64
@@ -190,14 +213,42 @@ func (i *Installer) scriptHash(root *signv1.Root, now time.Time) (string, error)
 	// operator's (O2b-r2-1; the hub applies the same bound).
 	slices.SortFunc(versions, func(a, b uint64) int { return cmp.Compare(b, a) })
 	for _, v := range versions[:min(len(versions), maxCandidates)] {
-		if h, ok := i.bundleScript(root, v, now); ok {
+		if h, ok := i.bundleScript(root, v, now, floor); ok {
 			return h, nil
 		}
 	}
-	return "", ErrNoInstall
+	return "", noNodeBundle()
 }
 
-func (i *Installer) bundleScript(root *signv1.Root, version uint64, now time.Time) (string, bool) {
+// nodeFloor reads the `node` version of versions.json, the highest version the host was installed at and the lowest the command may name. The
+// file belongs to root and the worker cannot write it, so a signed old build in the worker's tree cannot become the command's choice. A file that
+// is not there is a floor of 0 (a host installed before the file existed); one that does not parse is ErrNoInstall, since guessing a floor would
+// be the one wrong answer.
+func (i *Installer) nodeFloor() (uint64, error) {
+	// Held as the package's own opener type, so the keyring lint can tell this Open from the keyring's (it cannot resolve the type of fs.FS).
+	var trust fileOpener = i.cfg.Trust
+	f, err := trust.Open(versionsFile)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, ErrNoInstall
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err != nil || len(b) > maxFile {
+		return 0, ErrNoInstall
+	}
+	var v struct {
+		Node uint64 `json:"node"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return 0, ErrNoInstall
+	}
+	return v.Node, nil
+}
+
+func (i *Installer) bundleScript(root *signv1.Root, version uint64, now time.Time, floor uint64) (string, bool) {
 	raw, err := readCapped(i.cfg.Bundles, "node/"+strconv.FormatUint(version, 10)+"/manifest.json")
 	if err != nil {
 		return "", false
@@ -207,7 +258,7 @@ func (i *Installer) bundleScript(root *signv1.Root, version uint64, now time.Tim
 		return "", false
 	}
 	m, err := manifest.VerifyManifest(env, root, signv1.Kind_KIND_NODE, now.Unix())
-	if err != nil || m.GetVersion() != version || manifest.CheckManifestFresh(m, now.Unix(), 0) != nil {
+	if err != nil || m.GetVersion() != version || manifest.CheckManifestFresh(m, now.Unix(), floor) != nil {
 		return "", false
 	}
 	if _, err := manifest.NewIndex(m); err != nil {

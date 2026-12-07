@@ -82,6 +82,24 @@ func withP4bAudit(t *testing.T, base specTable) specTable {
 	return out
 }
 
+// withP6Audit adds the rows of the table audit-admin-p6ops of the P6 operations spec (docs/specs/p6-ops.md 10.1) the same way: the events of the
+// updates, bundles, ACME and certificate routes are written beside their routes. The table has the columns of the AUTH one.
+func withP6Audit(t *testing.T, base specTable) specTable {
+	t.Helper()
+	p6, problems := markedTables(readSpecFile(t, "p6-ops.md"))
+	if len(problems) > 0 {
+		t.Fatal(strings.Join(problems, "\n"))
+	}
+	extra, ok := p6["audit-admin-p6ops"]
+	if !ok {
+		t.Fatal("the P6 operations spec has no table marked <!-- spec-fact: audit-admin-p6ops -->")
+	}
+	out := base
+	out.rows = append(append([][]string(nil), base.rows...), extra.rows...)
+	out.lines = append(append([]int(nil), base.lines...), extra.lines...)
+	return out
+}
+
 // proseSections are the sections whose prose may not repeat a life of keyring.Uses.
 var proseSections = []string{"8.1", "8.2", "8.3", "8.4", "8.5"}
 
@@ -122,7 +140,7 @@ func TestSpecFactTables(t *testing.T) {
 		})
 	}
 	run("audit-tenant", compareAudit(tables["audit-tenant"], tenantAudit, false))
-	run("audit-admin", compareAudit(withP4bAudit(t, withP4Audit(t, tables["audit-admin"])), adminAudit, true))
+	run("audit-admin", compareAudit(withP6Audit(t, withP4bAudit(t, withP4Audit(t, tables["audit-admin"]))), adminAudit, true))
 	run("keyring-domains", compareDomains(tables["keyring-domains"], keyring.Domains()))
 	run("keyring-uses", compareUses(tables["keyring-uses"], keyring.Uses()))
 	run("keyring-prose", compareLifetimeProse(sections, keyring.Uses()))

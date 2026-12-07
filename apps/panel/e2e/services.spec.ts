@@ -96,6 +96,8 @@ for (const {lang, dir} of LANGS) {
     test("T-175: the country that holds the chosen city can be closed and opened again", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=destination:spotify`);
+      // A direct link draws the dialog before the page is hydrated, and a click before that is lost (the Save of T-177 stayed enabled).
+      await ready(page);
       const dialog = page.getByRole("dialog", {name: S(lang, "destinations.title", {subject: "Spotify"})});
       const germany = lang === "fa" ? "آلمان" : "Germany";
       await expect(dialog.getByRole("radio", {name: "Frankfurt"})).toBeVisible();
@@ -151,6 +153,7 @@ for (const {lang, dir} of LANGS) {
     test("T-162: Cancel in Destinations writes nothing, and a direct address of a service that is not in the profile opens nothing", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=destination:telegram`);
+      await ready(page);
       const dialog = page.getByRole("dialog", {name: S(lang, "destinations.title", {subject: "Telegram"})});
       await expect(dialog).toBeVisible();
       await page.keyboard.press("Escape");
@@ -167,6 +170,7 @@ for (const {lang, dir} of LANGS) {
     test("T-175: Proxies has a search, Auto and Random, the countries with a flag, and cities that open under their country", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=destination:telegram`);
+      await ready(page);
       const dialog = page.getByRole("dialog", {name: S(lang, "destinations.title", {subject: "Telegram"})});
       // The two tabs are a segmented control, a group of two radio buttons.
       await expect(dialog.getByRole("radio", {name: S(lang, "destinations.proxies")})).toBeChecked();
@@ -192,6 +196,7 @@ for (const {lang, dir} of LANGS) {
     test("T-175: a deployment with no location says so in the dialog and offers no Save", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL, {noLocations: true});
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=destination:telegram`);
+      await ready(page);
       const dialog = page.getByRole("dialog", {name: S(lang, "destinations.title", {subject: "Telegram"})});
       await expect(dialog.getByText(S(lang, "destinations.none"))).toBeVisible();
       await expect(dialog.getByRole("button", {name: S(lang, "destinations.save")})).toBeDisabled();
@@ -204,6 +209,7 @@ for (const {lang, dir} of LANGS) {
     test("T-177: IP or Hostname takes an A record (IPv4, IPv6) or a CNAME, checks each, and writes the target", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=destination:telegram`);
+      await ready(page);
       const dialog = page.getByRole("dialog", {name: S(lang, "destinations.title", {subject: "Telegram"})});
       await dialog.getByRole("radio", {name: S(lang, "destinations.ip")}).click({force: true});
       const save = dialog.getByRole("button", {name: S(lang, "destinations.save")});
@@ -316,6 +322,7 @@ for (const {lang, dir} of LANGS) {
     test("T-164, FE 8.10: Video with 320 services keeps a few rows in the page and scrolls to the last one", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       await dialog.getByRole("button", {name: toggleName(lang, C.video)}).click();
       const list = dialog.getByRole("listbox", {name: S(lang, "choose.list", {category: C.video})});
@@ -331,6 +338,7 @@ for (const {lang, dir} of LANGS) {
     test("T-164: selected services are added with the chosen action, and the dialog closes with them in the page", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       await dialog.getByRole("button", {name: toggleName(lang, C.video)}).click();
       const list = dialog.getByRole("listbox", {name: S(lang, "choose.list", {category: C.video})});
@@ -347,6 +355,7 @@ for (const {lang, dir} of LANGS) {
     test("T-164: a whole category is selected with its check box, and a search opens the category it matched", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       await dialog.getByRole("searchbox", {name: S(lang, "choose.searchLabel")}).fill("tv");
       await expect(dialog.getByRole("button", {name: toggleName(lang, C.video)})).toHaveCount(0);
@@ -362,6 +371,7 @@ for (const {lang, dir} of LANGS) {
     test("PR-05: a search that finds nothing explains why and offers the name as a custom rule, with the domain filled in when it is one", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       const search = dialog.getByRole("searchbox", {name: S(lang, "choose.searchLabel")});
       await search.fill("Https://Brand-New.example/page");
@@ -375,6 +385,7 @@ for (const {lang, dir} of LANGS) {
     test("T-164: while a search runs a category can be hidden, and its check box takes the services that were found, as its name says", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       await dialog.getByRole("searchbox", {name: S(lang, "choose.searchLabel")}).fill("Video 16");
       const list = dialog.getByRole("listbox", {name: S(lang, "choose.list", {category: C.video})});
@@ -398,6 +409,7 @@ for (const {lang, dir} of LANGS) {
     test("T-165: a service with the risk flag asks Enable Anyway before it is added, and Back writes nothing", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       await dialog.getByRole("checkbox", {name: S(lang, "choose.selectCategory", {category: C.news})}).check({force: true});
       await dialog.getByRole("button", {name: addName(lang, 1)}).click();
@@ -421,6 +433,7 @@ for (const {lang, dir} of LANGS) {
         },
       });
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       const redirect = press(dialog, lang, "redirect", S(lang, "choose.actionSubject"));
       await expect(redirect).toBeEnabled();
@@ -449,6 +462,7 @@ for (const {lang, dir} of LANGS) {
       // The one never-proxied service of Video would take Redirect away from the selection (T-521), and this case is about the sets.
       mock.screens.catalogServices.find((x) => x.slug === "video-008")!.redirect_allowed = true;
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       await dialog.getByRole("checkbox", {name: S(lang, "choose.selectCategory", {category: C.video})}).check({force: true});
       await press(dialog, lang, "redirect", S(lang, "choose.actionSubject")).click();
@@ -464,6 +478,7 @@ for (const {lang, dir} of LANGS) {
     test("T-166: Redirect before any service is chosen opens the profile's own destinations, not an empty set", async ({page, context, baseURL}) => {
       await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       await press(dialog, lang, "redirect", S(lang, "choose.actionSubject")).click();
       const step = stepDialog(page, lang);
@@ -475,6 +490,7 @@ for (const {lang, dir} of LANGS) {
     test("T-521: a Redirect chosen first goes back to Block when a service that is never proxied joins the selection", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       const subject = S(lang, "choose.actionSubject");
       await dialog.getByRole("button", {name: toggleName(lang, C.video)}).click();
@@ -501,6 +517,7 @@ for (const {lang, dir} of LANGS) {
         },
       });
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       const subject = S(lang, "choose.actionSubject");
       await press(dialog, lang, "redirect", subject).click();
@@ -520,6 +537,7 @@ for (const {lang, dir} of LANGS) {
     test("T-521: a selection with a service that is never proxied has no Redirect, with its reason", async ({page, context, baseURL}) => {
       const mock = await openProfiles(context, baseURL);
       await page.goto(`${profilePath(lang, PROFILE.home, "services")}?serviceDialog=choose`);
+      await ready(page);
       const dialog = chooseDialog(page, lang);
       await dialog.getByRole("checkbox", {name: S(lang, "choose.selectCategory", {category: C.shop})}).check({force: true});
       await expect(press(dialog, lang, "block", S(lang, "choose.actionSubject"))).toBeVisible();

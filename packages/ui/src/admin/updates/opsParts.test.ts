@@ -3,7 +3,6 @@ import {UPDATE_CLASSES} from "@ctrlz/api-client/admin/hooks/opsTypes.ts";
 import {describe, expect, it} from "vitest";
 
 import {
-  activateEffect,
   alertKey,
   alertsOfKinds,
   bundleExpired,
@@ -99,20 +98,15 @@ describe("alerts", () => {
 });
 
 describe("bundles", () => {
-  it("activates a staged or previous row and no other", () => {
-    expect(canActivate({state: "staged"})).toBe(true);
-    expect(canActivate({state: "previous"})).toBe(true);
-    expect(canActivate({state: "active"})).toBe(false);
-    expect(canActivate({state: "failed"})).toBe(false);
-  });
-
-  it("says that activating a binary kind installs nothing, and that a data kind goes into use", () => {
-    expect(activateEffect("geoip")).toBe("puts_in_use");
-    expect(activateEffect("dnsroot")).toBe("puts_in_use");
-    expect(activateEffect("xray")).toBe("names_only");
-    expect(activateEffect("unbound")).toBe("names_only");
-    expect(activateEffect("node")).toBe("names_only");
-    expect(activateEffect("os_debs")).toBe("names_only");
+  // O13-r2-1: the route accepts a staged row of a binary kind only; a data kind is `kind_refused` and a previous row is `bundle_state`.
+  it("offers Activate for a staged row of a binary kind and for no other row", () => {
+    for (const kind of ["node", "xray", "unbound", "os_debs"] as const) {
+      expect(canActivate({kind, state: "staged"}), kind).toBe(true);
+      expect(canActivate({kind, state: "previous"}), `${kind} previous`).toBe(false);
+      expect(canActivate({kind, state: "active"}), `${kind} active`).toBe(false);
+      expect(canActivate({kind, state: "failed"}), `${kind} failed`).toBe(false);
+    }
+    for (const kind of ["filters", "services", "geoip", "dnsroot"] as const) expect(canActivate({kind, state: "staged"}), `${kind} staged`).toBe(false);
   });
 
   it("rolls back only an active row of a kind with an importer, and only with a previous row to go back to", () => {

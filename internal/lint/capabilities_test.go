@@ -255,9 +255,10 @@ var stdCapabilities = map[string]map[string]string{
 		"tools/mutants":  "the mutation tool restores the tree when interrupted",
 	},
 	"os/exec": {
-		"internal/mutant":  "the mutation tool runs go test in a scratch copy of the tree",
-		"deploy":           "the one place a Go test builds a docker command (deploy.Docker, deploy.DockerRun, deploy.PinReaper); TestGoRunsNoContainerCommandOutsideDeploy fails for any other",
-		"internal/toolcmd": "the one place go and git are started: it judges the verb, the flags and the environment (admin-r18-13)",
+		"internal/mutant":   "the mutation tool runs go test in a scratch copy of the tree",
+		"deploy":            "the one place a Go test builds a docker command (deploy.Docker, deploy.DockerRun, deploy.PinReaper); TestGoRunsNoContainerCommandOutsideDeploy fails for any other",
+		"internal/toolcmd":  "the one place go and git are started: it judges the verb, the flags and the environment (admin-r18-13)",
+		"internal/hostexec": "the one place the host tool starts a program as root: a closed list of names written as literals (nft, systemctl, ip, sysctl, netplan, dpkg-query and sh for the release's own scripts), a fixed environment, a bounded output and a kill after the delay",
 	},
 	"testing": {
 		"internal/authtest":           "a harness",
@@ -298,6 +299,7 @@ var osMembers = map[string][]string{
 	"internal/app":                         {"DirFS", "Getenv", "Open", "ReadFile", "Stderr", "Stdout"},                                                                                                                                                     // the roles read their environment and log to stdout; load-fixture reads a lab file and prints its result; the hub reads its key files (CTRLZ_HUB_HOST and the secrets of 3.2) from the paths Compose mounts
 	"internal/domainapply":                 {"ErrNotExist", "FileMode", "Getenv", "Lstat", "MkdirAll", "O_CREATE", "O_EXCL", "O_RDONLY", "O_WRONLY", "Open", "OpenFile", "OpenRoot", "ReadDir", "ReadFile", "Remove", "Rename", "Stat", "Stderr", "Stdout"}, // the apply step writes the Caddy certificate files by temp file and rename, reads the .env, opens the snippet through os.Root so a link cannot make it read outside the directory (certsonly.go), checks with Lstat that the pair of an ACME snippet is a regular file and not a link (acme.go), reads the files of the Caddy directory that Caddy can also write through readBounded (Lstat, then OpenRoot and a root.OpenFile with O_RDONLY, so the open is read-only and cannot leave the directory, boundedfile.go), and prints the new one
 	"internal/bundleroot":                  {"File", "FileInfo", "O_RDONLY", "OpenRoot", "Root"},                                                                                                                                                            // the reader of a directory the worker writes (OPS 6.2 item 8, O2b): the mount point is opened once as an os.Root for each operation and every file is reached through it, and fstat judges the descriptor before it is read
+	"internal/updates":                     {"File", "O_CREATE", "O_EXCL", "O_RDONLY", "O_WRONLY", "OpenRoot", "Root"},                                                                                                                                      // the update worker (OPS 6.2): the inbox and the bundles tree are each opened as one os.Root and every file is reached through it, so a link an upload plants cannot lead out; files of the staging directory are created exclusively
 	"internal/geoip":                       {"File", "FileInfo", "O_RDONLY", "OpenRoot", "Root"},                                                                                                                                                            // the DB-IP mmdb files, active.json and the names file of /srv/ctrlz/geoip (written by the worker, read here): every file is opened through one os.Root (OPS 6.2 item 8), by a name built from a hash, and judged by fstat on the descriptor before it is read or mapped
 	"internal/hub/hubinstall":              {"File"},                                                                                                                                                                                                        // GET /install/* returns the *os.File of a bundle file that internal/bundleroot opened: every read of the directory the worker writes goes through that package (OPS 6.2 item 8)
 	"internal/hub/hubtrust":                {"Chmod", "Chown", "CreateTemp", "FileMode", "Lstat", "ModeSetgid", "ReadFile", "Remove", "Rename", "Stat", "WriteFile"},                                                                                        // the pin file hub_tls.spki and the NTS key and leaf go by a temporary file in their own directory and a rename, so nobody reads half of one; the NTS leaf is read back to judge it, the debt marker is an empty file, and a renewed key keeps the group of the one it replaces unless the directory is setgid, which already gives the group (Stat, Chown, ModeSetgid); the host chrony start mark is read with Lstat so a link planted at its name is not taken for it
@@ -320,12 +322,17 @@ var osMembers = map[string][]string{
 	"shared/cmd/sharedtool":                {"Args", "Chmod", "CreateTemp", "Exit", "MkdirAll", "ReadDir", "ReadFile", "Remove", "Rename", "Stat", "Stderr", "Stdout"},                                                                                      // the checksum tool reads the module tree and rewrites CHECKSUMS and the copy through a temp file, a chmod and a rename
 
 	// The root of trust and the panel host tool (p6-ops 4, 9.7; package O4): files of the trust directory and the secrets directory by temp file, link and rename, so no reader sees half a root and no key is overwritten.
-	"internal/trust":     {"Chmod", "CreateTemp", "ErrNotExist", "FileMode", "Link", "MkdirAll", "Open", "ReadDir", "Remove", "Rename"}, // writeAtomic and WriteNew (a key is created whole and never replaces one), the chain directory, the capped readers
-	"internal/rootcmd":   {"MkdirAll", "Stat", "Stderr", "Stdout"},                                                                      // the offline tool: its output directory, the check for the marks of a panel server, the terminal
-	"internal/hostcli":   {"Chmod", "ErrExist", "ErrNotExist", "Lstat", "MkdirAll", "Stat", "Stderr", "Stdin", "Stdout"},                // the host tool: the secrets directory (Lstat refuses a link, Chmod tightens one made by hand to 0700), the terminal and the answer to the question of root install
-	"internal/hostcheck": {"Geteuid", "ReadFile"},                                                                                       // the first four refusals of the install: who runs it, and /etc/os-release and /proc/1/comm
-	"internal/hostlock":  {"ErrNotExist", "File", "Lstat", "ModeSymlink", "O_CREATE", "O_RDWR", "Open", "OpenFile"},                     // /run/ctrlz-host.lock opened or created (listed in openExistingDirs), and restore.json read
-	"cmd/ctrlz-host":     {"Args", "Exit", "Interrupt"},                                                                                 // the command line, the exit status and the stop signal of the host tool
+	"internal/trust":     {"Chmod", "CreateTemp", "ErrNotExist", "FileMode", "Link", "MkdirAll", "Open", "ReadDir", "Remove", "Rename"},          // writeAtomic and WriteNew (a key is created whole and never replaces one), the chain directory, the capped readers
+	"internal/rootcmd":   {"MkdirAll", "Stat", "Stderr", "Stdout"},                                                                               // the offline tool: its output directory, the check for the marks of a panel server, the terminal
+	"internal/hostcli":   {"Chmod", "ErrExist", "ErrNotExist", "Lstat", "MkdirAll", "ReadFile", "Readlink", "Stat", "Stderr", "Stdin", "Stdout"}, // the host tool: the secrets directory (Lstat refuses a link, Chmod tightens one made by hand to 0700), the terminal and the answer to the question of root install
+	"internal/hostcheck": {"Geteuid", "ReadFile"},                                                                                                // the first four refusals of the install: who runs it, and /etc/os-release and /proc/1/comm
+	"internal/hostlock":  {"ErrNotExist", "File", "Lstat", "ModeSymlink", "O_CREATE", "O_RDWR", "Open", "OpenFile"},                              // /run/ctrlz-host.lock opened or created (listed in openExistingDirs), and restore.json read
+	// The host tool of package O10 (p6-ops 9.3 to 9.5, 9.7): it runs as root and writes the host itself. hostops is the install, the firewall apply, the units and doctor, over
+	// scratch paths in tests; hostexec is the closed list of programs it may start. Every write is a temp file and a rename or an exclusive create, and a link is never followed.
+	"internal/hostops":  {"Chmod", "Chown", "ErrExist", "ErrNotExist", "File", "FileInfo", "FileMode", "Lstat", "MkdirAll", "MkdirTemp", "ModePerm", "ModeSetgid", "ModeSymlink", "O_CREATE", "O_EXCL", "O_WRONLY", "Open", "OpenFile", "OpenRoot", "ReadDir", "ReadFile", "Readlink", "Remove", "RemoveAll", "Rename", "Stat", "Symlink"},
+	"internal/hostexec": {"Stat", "Stderr"},                                                                        // the release's script is looked at before it is named, and the output of our own script is the operator's
+	"internal/adminapi": {"ErrDeadlineExceeded", "O_CREATE", "O_EXCL", "O_RDONLY", "O_WRONLY", "OpenRoot", "Root"}, // the bundle upload routes (p6-ops 10.1) open the inbox once as an os.Root at start and reach every file through it by a name built from a uuid or a hash, never from client text; Root is the type of that handle, and ErrDeadlineExceeded is how a chunk body that stopped arriving is told from a fault of ours
+	"cmd/ctrlz-host":    {"Args", "Exit", "Interrupt"},                                                             // the command line, the exit status and the stop signal of the host tool
 }
 
 // syscallMembers and runtimeMembers: the packages that give a raw system call, the call stack and
@@ -334,6 +341,7 @@ var osMembers = map[string][]string{
 var syscallMembers = map[string][]string{
 	"cmd/ctrlz":              {"SIGTERM"},                                                               // the stop signal of the service
 	"internal/bundleroot":    {"O_NOFOLLOW", "O_NONBLOCK", "Stat_t"},                                    // the flags of every open in a directory the worker writes (OPS 6.2 item 8): no final symlink, and a FIFO planted there cannot hang the open; and the identity and change time of the fstat result, which key what a reader remembers about a file (O2b-r4-2)
+	"internal/updates":       {"O_NOFOLLOW", "O_NONBLOCK", "Statfs", "Statfs_t"},                        // the update worker (OPS 6.2): the flags of every open in the inbox and the bundles tree (no final symlink, no hang on a FIFO), and the free space of the filesystem that a file must fit in with 10 percent to spare
 	"internal/domainapply":   {"O_NONBLOCK"},                                                            // the open of a file of the Caddy directory that Caddy can swap for a FIFO between the Lstat and the open: with it the open returns at once and the fstat refuses the file, so the one-shot never hangs holding the host lock (O6-r2-4)
 	"internal/geoip":         {"MAP_SHARED", "Mmap", "Munmap", "O_NOFOLLOW", "O_NONBLOCK", "PROT_READ"}, // the flags of every open in the directory the worker writes (OPS 6.2 item 8): no final symlink, and a FIFO planted there cannot hang the open; and the read-only mapping of the checked descriptor at the checked size (G0-r2-4), because the library's own Open maps whatever size the inode has by then
 	"internal/hub/hubtrust":  {"Stat_t"},                                                                // the group id of the NTS key file, so a renewed key (a new inode) keeps the group chrony reads it by
@@ -341,13 +349,17 @@ var syscallMembers = map[string][]string{
 	"internal/fetch":         {"RawConn"},                                                               // the type of the dialer's Control hook, which judges the address a socket is about to connect to (p6-ops 6.5); it calls nothing on the connection
 
 	"internal/hostlock": {"EWOULDBLOCK", "Flock", "LOCK_EX", "LOCK_NB"}, // the exclusive non-blocking flock of /run/ctrlz-host.lock (p6-ops 9.7)
+	"internal/hostops":  {"Stat_t", "Statfs", "Statfs_t", "Umask"},      // Umask: the install unpacks with 022 (p6-ops 9.3 step 2); the owner of a file for doctor, the free space under /srv/ctrlz for install and doctor, and the volume of the install (p6-ops 9.3, 9.4)
 	"cmd/ctrlz-host":    {"SIGTERM"},                                    // the stop signal of the host tool
+
+	"internal/adminapi": {"Statfs", "Statfs_t"}, // the free part of the filesystem the upload inbox lives on: an upload is refused when it would not leave a tenth of it free (p6-ops 6.2 item 3, 10.1)
 }
 
 var runtimeMembers = map[string][]string{
 	"internal/logattr":         {"Callers", "CallersFrames"}, // logattr.Stack reads the function names, files and lines of the call stack, never a value a frame holds
 	"internal/auth/pwstrength": {"GOMAXPROCS"},               // reads the number of CPUs to size the check pool
 
+	"internal/hostops":   {"NumCPU"}, // the CPU floor of the install (p6-ops 9.3 step 1)
 	"internal/hostcheck": {"GOARCH"}, // the architecture the host tool was built for, which the install refuses unless it is amd64 (p6-ops 9.3 step 1)
 }
 
@@ -376,7 +388,7 @@ var anyDirMembers = map[string][]string{
 		"Handler", "HandlerFunc", "Header", "MaxBytesError", "MethodGet", "MethodHead", "MethodOptions", "MethodPost",
 		"NewCrossOriginProtection", "NewRequestWithContext", "NewServeMux", "NoBody", "NotFound", "NotFoundHandler", "Request",
 		"Response", "ResponseWriter", "SameSite", "SameSiteLaxMode", "SameSiteStrictMode", "Server", "StatusBadRequest",
-		"StatusConflict", "StatusForbidden", "StatusInternalServerError", "StatusNotFound", "StatusNotImplemented", "StatusOK",
+		"StatusConflict", "StatusForbidden", "StatusInsufficientStorage", "StatusInternalServerError", "StatusNotFound", "StatusNotImplemented", "StatusOK",
 		"StatusRequestEntityTooLarge", "StatusServiceUnavailable", "StatusTooManyRequests", "StatusUnauthorized",
 		"StatusUnprocessableEntity", "Transport",
 		// The fetch client (p6-ops 6.5): the Date header parser, the round-tripper its ACME guard wraps and two statuses.

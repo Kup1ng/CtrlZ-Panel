@@ -138,12 +138,23 @@ describe("the body limit and the raw-target rules of the web handle (merge-r2)",
     expect(rules()).toContain('respond @body_too_large "Payload Too Large" 413');
   });
 
+  // O13-r2-3, r3-3. A bundle chunk of 1 MiB cannot arrive in a flat 15 s over a throttled link, and Caddy 2.11.9 has no read window per route (request_body knows
+  // max_size and set only; a read_timeout line there stops the whole server from starting, which is what the first run of this change did). So no site or
+  // handle block carries a read window, and the one pace of the listener is the one the admin's chunk route also uses.
+  it("no site block moves a read deadline: request_body has no read_timeout, and the listener has one pace", () => {
+    expect(text, "request_body has no read_timeout or write_timeout in Caddy 2.11.9").not.toMatch(/^\s*(read_timeout|write_timeout)\b/m);
+    const global = text.slice(0, text.indexOf("\n}\n"));
+    // 15 s without progress and 32 KB/s at the least: 47 s for 1 MiB, under the 60 s that read_body leaves.
+    expect(global).toContain("read_body_idle 15s 32768");
+    expect(global).toMatch(/read_body 60s/);
+  });
+
   // Caddy has no read deadline unless one is set, and request_buffers holds a body in Caddy's heap while it is read (merge-r3-5, merge-r3-12).
   it("the global block sets a header and a body read deadline", () => {
     // The first block of the file has no name, so blocks() does not read it: it ends at the first closing brace in column 0.
     const global = text.slice(0, text.indexOf("\n}\n"));
     // HTTP/1.1 and HTTP/2 only (D82): no HTTP/3 listener and no Alt-Svc, because only a completed TCP handshake proves the address a claim press names.
-    expect(global).toMatch(/servers \{\n(?:\t\t#.*\n)*\t\tprotocols h1 h2\n\t\tmax_header_size 1MB\n\t\ttimeouts \{\n\t\t\tread_header 10s\n\t\t\tread_body 15s\n\t\t\}\n\t\}/);
+    expect(global).toMatch(/servers \{\n(?:\t\t#.*\n)*\t\tprotocols h1 h2\n\t\tmax_header_size 1MB\n\t\ttimeouts \{\n\t\t\tread_header 10s\n\t\t\tread_body 60s\n\t\t\tread_body_idle 15s 32768\n\t\t\}\n\t\}/);
   });
 
   // merge-r3-4. A target that is not origin-form never reaches Next. It is the first respond of the rules, so nothing is judged on it first.

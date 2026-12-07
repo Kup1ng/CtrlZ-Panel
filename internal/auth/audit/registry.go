@@ -40,5 +40,6 @@ func AdminEvents() []AdminEvent {
 		PairCreate{}, PairUpdate{}, PairDelete{}, GlobalPairSet{},
 		FreeDNSChange{}, DomainChange{}, CertificateUpload{}, CertificateRetire{},
 		XrayConfigCreate{}, XrayConfigUpdate{}, XrayConfigDelete{}, XrayConfigReveal{}, XrayConfigCopy{}, XrayFetch{}, ProxySettingsChange{}, NodeResolverUpdate{}, NodeBindChange{},
+		AcmeSettingsChange{}, AcmeTermsAccepted{}, AcmeAccountDeactivate{}, AcmeIssue{}, CertificateRevoke{}, BundleUpload{}, BundleActivate{}, BundleRollback{}, NodeBundleFetch{}, UpdateClassChange{},
 	}
 }

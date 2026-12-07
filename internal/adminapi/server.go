@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"os"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,6 +23,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/throttle"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/token"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/budget"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
@@ -80,11 +83,28 @@ type Deps struct {
 	// Intake holds the public intake keys an uploaded certificate's private key is sealed to (p4-nodes 3.3). Nil when the
 	// deployment mounts none; POST /certificates then answers service_unavailable.
 	Intake *Intake
+	// InboxDir is the directory an uploaded bundle waits in until the worker takes it (CTRLZ_INBOX_DIR, p6-ops 6.2, 10.1): the one read-write
+	// mount of the admin. New opens it as an os.Root, so no name a route builds can leave it. Empty when the deployment mounts none; the
+	// upload routes then answer service_unavailable.
+	InboxDir string
+	// Trust reads root.json for GET /trust, from the directory no container writes (CTRLZ_TRUST_DIR). Nil answers service_unavailable.
+	Trust *bundleroot.Tree
+	// EABSealer seals an EAB HMAC to the public half of acme_key (p6-ops 3.3). Nil makes PUT /settings/acme with eab answer service_unavailable;
+	// nothing the admin holds opens a sealed value.
+	EABSealer EABSealer
 	// TrustedProxies are the peers that may set X-Forwarded-For (CTRLZ_TRUSTED_PROXY).
 	TrustedProxies []netip.Prefix
 	// NewOneTime replaces password.NewOneTime; only tests set it, to plant a
 	// canary and prove the generated password reaches no log (18.4).
 	NewOneTime func() (secret.String, error)
+
+	// opsStore replaces the admin's store for the P6 operations routes. Only the handler tests set it, with a fake.
+	opsStore opsStore
+
+	// clock replaces the session manager's clock for the P6 operations routes, and diskSpace the free-space reading of the inbox
+	// filesystem. Only tests set them.
+	clock     func() time.Time
+	diskSpace func(dir string) (free, total uint64, ok bool)
 
 	// certRoots replaces the embedded public roots the upload route verifies a chain against. Only tests set it, with a
 	// private root of their own; production leaves it nil.
@@ -141,6 +161,10 @@ type Server struct {
 	markers  *marker.Service
 	// stepOps are the operations of the admin document, which a fresh call matches its `for` against (p1-auth 3.5a).
 	stepOps []apispec.Operation
+	// inbox is the one os.Root of the admin (p6-ops 10.1): every file the upload routes touch is opened through it. Nil without InboxDir.
+	inbox *os.Root
+	// chunkBusy holds the (admin, upload) keys a chunk is being written or finished for: one at a time per upload (10.1).
+	chunkBusy sync.Map
 }
 
 var _ gen.StrictServerInterface = (*Server)(nil)
@@ -190,6 +214,13 @@ func New(d Deps, health httpx.Health) (http.Handler, error) {
 	if s.slots == nil {
 		s.slots = newLookupSlots(deferredLookupSlots)
 	}
+	if d.InboxDir != "" {
+		root, err := os.OpenRoot(d.InboxDir)
+		if err != nil {
+			return nil, errors.New("adminapi: CTRLZ_INBOX_DIR cannot be opened")
+		}
+		s.inbox = root
+	}
 	strict := gen.NewStrictHandlerWithOptions(s, nil, gen.StrictHTTPServerOptions{
 		RequestErrorHandlerFunc: built.RequestError, ResponseErrorHandlerFunc: built.ResponseError,
 	})
@@ -206,7 +237,12 @@ func New(d Deps, health httpx.Health) (http.Handler, error) {
 
 // now is the clock of the session manager, so a test that moves it moves every
 // rule of this package with it.
-func (s *Server) now() time.Time { return s.d.Sessions.Now() }
+func (s *Server) now() time.Time {
+	if s.d.clock != nil {
+		return s.d.clock()
+	}
+	return s.d.Sessions.Now()
+}
 
 // resolver is the admin half of spec 2.3 step 9.
 type resolver struct{ m *session.Manager }

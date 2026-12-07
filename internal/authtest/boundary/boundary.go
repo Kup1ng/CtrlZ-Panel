@@ -134,6 +134,9 @@ type built struct {
 	params           []param
 	body             any // nil: no body
 	bodySchema       *openapi3.Schema
+	// raw is the body of an application/octet-stream operation (the chunk route of p6-ops 10.1): one byte, sent with that content type. The
+	// bytes have no schema to mutate, so such an operation gets its baseline and its parameter cases and no body cases.
+	raw []byte
 }
 
 func forOperation(path, method string, item *openapi3.PathItem, op *openapi3.Operation) ([]Case, error) {
@@ -152,15 +155,19 @@ func forOperation(path, method string, item *openapi3.PathItem, op *openapi3.Ope
 		b.params = append(b.params, param{name: p.Name, in: p.In, schema: p.Schema.Value, value: v})
 	}
 	if op.RequestBody != nil && op.RequestBody.Value != nil {
-		mt := op.RequestBody.Value.Content.Get("application/json")
-		if mt == nil || mt.Schema == nil {
-			return nil, fmt.Errorf("the request body is not application/json")
+		if op.RequestBody.Value.Content.Get("application/octet-stream") != nil && op.RequestBody.Value.Content.Get("application/json") == nil {
+			b.raw = []byte{0}
+		} else {
+			mt := op.RequestBody.Value.Content.Get("application/json")
+			if mt == nil || mt.Schema == nil {
+				return nil, fmt.Errorf("the request body is neither application/json nor application/octet-stream")
+			}
+			v, err := sample(mt.Schema.Value, 0)
+			if err != nil {
+				return nil, fmt.Errorf("body: %w", err)
+			}
+			b.body, b.bodySchema = v, mt.Schema.Value
 		}
-		v, err := sample(mt.Schema.Value, 0)
-		if err != nil {
-			return nil, fmt.Errorf("body: %w", err)
-		}
-		b.body, b.bodySchema = v, mt.Schema.Value
 	}
 
 	var out []Case
@@ -262,6 +269,9 @@ func (b built) request(name string, m *mutation) (Case, error) {
 		}
 		c.Body = body
 		c.Header["Content-Type"] = "application/json"
+	} else if b.raw != nil {
+		c.Body = b.raw
+		c.Header["Content-Type"] = "application/octet-stream"
 	}
 	return c, nil
 }

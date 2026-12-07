@@ -243,6 +243,9 @@ var named = sync.OnceValue(func() map[Realm]map[string]namedRow {
 			"audit-note":     {"", all(Allow)},
 			"sms":            {"", all(Allow)},
 			"audit":          {"", all(Allow)},
+			// Read-only (p6-ops 9.3, 9.7): the bundle rows and the ACME accounts, with no sealed column.
+			"bundles": {"", all(Allow)},
+			"acme":    {"", all(Allow)},
 		},
 	}
 })

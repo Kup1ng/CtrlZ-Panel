@@ -70,7 +70,10 @@ func (r *rig) goodRecord(t *testing.T, label string, n int) (id, fp string) {
 }
 
 // testInstaller makes an installer over an in-memory pin file and one signed node bundle.
-func testInstaller(t *testing.T) *nodeadmin.Installer {
+func testInstaller(t *testing.T) *nodeadmin.Installer { return testInstallerAt(t, 0) }
+
+// testInstallerAt is testInstaller with the node floor of versions.json at floor (0: no versions.json, as before the file existed).
+func testInstallerAt(t *testing.T, floor uint64) *nodeadmin.Installer {
 	t.Helper()
 	now := time.Now()
 	var keys []*signv1.PublicKey
@@ -109,12 +112,16 @@ func testInstaller(t *testing.T) *nodeadmin.Installer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trust := fstest.MapFS{"root.json": {Data: rj}}
+	if floor > 0 {
+		trust["versions.json"] = &fstest.MapFile{Data: []byte(fmt.Sprintf(`{"node": %d, "panel": 1}`, floor))}
+	}
 	pin := sha256.Sum256([]byte("hub key"))
 	inst, err := nodeadmin.NewInstaller(nodeadmin.InstallConfig{
 		HubHost: "hub.example.test",
 		Public:  fstest.MapFS{"hub_tls.spki": {Data: []byte(base64.StdEncoding.EncodeToString(pin[:]) + "\n")}},
 		Bundles: fstest.MapFS{"node/1/manifest.json": {Data: ej}},
-		Trust:   fstest.MapFS{"root.json": {Data: rj}},
+		Trust:   trust,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -155,6 +162,13 @@ func TestCreateNodeEnrollment(t *testing.T) {
 	b.post("/node-enrollments", enrollBody).want(503, "service_unavailable")
 	if r.count(t, rows) != before {
 		t.Fatal("an enrolment was made although no command could be shown")
+	}
+
+	// A node bundle below the floor of versions.json is no bundle (p6-ops 6.2 item 10): the answer is its own code, and again no enrolment.
+	r.h = r.handler(t, func(d *Deps) { d.Install = testInstallerAt(t, 2) })
+	b.post("/node-enrollments", enrollBody).want(409, "no_node_bundle")
+	if r.count(t, rows) != before {
+		t.Fatal("an enrolment was made although no node bundle passed")
 	}
 
 	r.withInstall(t)

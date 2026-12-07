@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +14,23 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/admission"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
+
+// parkedInTurnQueue counts the goroutines that are blocked inside the turn semaphore's queue. OrdinaryWaiting rises before a request
+// joins that queue (the count is taken under the admission lock, the queue is joined after it is released), so a test that needs
+// "waiter i is in line before waiter i+1 starts" must look here and not at the count: a goroutine in Acquire has joined the queue only
+// once it sits in its select, which its stack header says (red-2 of O3b: waiter 1 overtook waiter 0 in the gap).
+func parkedInTurnQueue() int {
+	buf := make([]byte, 1<<20)
+	buf = buf[:runtime.Stack(buf, true)]
+	n := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		head, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(head, "[select") && strings.Contains(g, "semaphore.(*Weighted).Acquire") {
+			n++
+		}
+	}
+	return n
+}
 
 func newAdm(t *testing.T, c admission.Config) *admission.Admission {
 	t.Helper()
@@ -262,7 +281,7 @@ func TestOrdinaryTurnsAreBoundedForEachTenantAndOtherTenantsAreNotBehindThem(t *
 			// The turn is held until the test has read the order.
 		}()
 		// Waiter i is in line before waiter i+1 starts.
-		testwait.Until(t, 5*time.Second, "the waiter is in line", func() bool { return b.OrdinaryWaiting("t") == i+1 })
+		testwait.Until(t, 5*time.Second, "the waiter is in line", func() bool { return b.OrdinaryWaiting("t") == i+1 && parkedInTurnQueue() == i+1 })
 	}
 	// The line is full (2): a third waiter is refused at once, not after the wait.
 	start = time.Now()

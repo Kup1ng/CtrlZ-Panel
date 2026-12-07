@@ -244,3 +244,8 @@ func (n ClassName) Valid() bool {
 	}
 	return false
 }
+
+// AdminUpload is the class of the one raw-body operation, PUT /bundle-uploads/{id}/chunks/{n} (p6-ops 10.1): 1200 a minute per session. The
+// pipeline reads an operation with this class as a raw body of at most httpx.RawBodyLimit bytes, which it streams to the handler and never
+// buffers, parses or checks for UTF-8; every other body of the admin stays JSON of at most 64 KiB.
+const AdminUpload = "admin-upload"

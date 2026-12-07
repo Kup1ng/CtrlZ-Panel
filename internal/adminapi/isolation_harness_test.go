@@ -1,12 +1,17 @@
 package adminapi
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest/isolation"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 )
 
@@ -415,6 +420,115 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 			func() *aresp {
 				return e.b.put("/nodes/"+e.id+"/bind-addresses", map[string]any{"dns_bind_ip": "10.77.0.1", "proxy_bind_ip": "10.77.0.2"})
 			}),
+		// The P6 operations routes (p6-ops 10.1). Updates, bundles, uploads, trust, ACME and certificates are the console's: no tenant owns a row
+		// of any of them, so each write case is that it succeeds, moves the row it claims and leaves both tenants' digests as they were.
+		"listUpdates": e.reads(login, "/updates", nil),
+		"setUpdateEnabled": e.elsewhere(200, "switches an update class, which no tenant owns", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'update.class'`,
+			func() {
+				e.login()
+				r.env.Exec(t, `UPDATE ctrlz.update_status SET enabled = true WHERE class = 'filters'`)
+			},
+			func() *aresp { return e.b.put("/updates/filters", map[string]any{"enabled": false}) }),
+		"fetchUpdate": e.elsewhere(202, "asks the worker to fetch a class, a row no tenant owns", `SELECT count(*) FROM ctrlz.bundle_requests WHERE action = 'fetch'`,
+			func() {
+				e.login()
+				r.env.Exec(t, `UPDATE ctrlz.update_status SET online = true WHERE class = 'filters'`)
+			},
+			func() *aresp { return e.b.post("/updates/filters:fetch", nil) }),
+		"listBundles": e.reads(login, "/bundles", nil),
+		"activateBundle": e.elsewhere(202, "asks the worker to activate a staged bundle", `SELECT count(*) FROM ctrlz.bundle_requests WHERE action = 'activate'`,
+			func() { e.login(); e.id = isoBundle(t, r, "node", 91, "staged") },
+			func() *aresp { return e.b.post("/bundles/"+e.id+":activate", nil) }),
+		"rollbackBundle": e.elsewhere(202, "asks the worker to roll a catalog kind back", `SELECT count(*) FROM ctrlz.bundle_requests WHERE action = 'rollback'`,
+			func() {
+				e.login()
+				r.env.Exec(t, `DELETE FROM ctrlz.bundles WHERE kind = 'services'`)
+				isoBundle(t, r, "services", 90, "previous")
+				e.id = isoBundle(t, r, "services", 91, "active")
+			},
+			func() *aresp { return e.b.post("/bundles/"+e.id+":rollback", nil) }),
+		"getBundleUpload": e.reads(func() {
+			e.login()
+			r.env.Exec(t, `DELETE FROM ctrlz.bundle_uploads`)
+			r.env.Exec(t, `INSERT INTO ctrlz.bundle_uploads (admin_id, size_bytes, sha256) VALUES ($1, 10, decode(repeat('ab', 32), 'hex'))`, seedAdmin)
+		}, "/bundle-uploads", nil),
+		"startBundleUpload": e.elsewhere(201, "opens an upload, a row no tenant owns", `SELECT count(*) FROM ctrlz.bundle_uploads`,
+			func() { e.withInbox(); r.env.Exec(t, `DELETE FROM ctrlz.bundle_uploads`) },
+			func() *aresp {
+				return e.b.post("/bundle-uploads", map[string]any{"size_bytes": 5, "sha256": isoSHA("hello")})
+			}),
+		"putBundleChunk": e.elsewhere(200, "counts a chunk of the admin's own upload", `SELECT coalesce(sum(next_chunk), 0) FROM ctrlz.bundle_uploads`,
+			func() { e.withInbox(); e.id = e.startUpload("hello") },
+			func() *aresp {
+				return e.b.call("PUT", "/bundle-uploads/"+e.id+"/chunks/0", []byte("hello"), map[string]string{"Content-Type": "application/octet-stream"})
+			}),
+		"finishBundleUpload": e.elsewhere(202, "hands the finished file to the worker", `SELECT count(*) FROM ctrlz.bundle_uploads WHERE state = 'received'`,
+			func() {
+				e.withInbox()
+				e.id = e.startUpload("hello")
+				e.b.call("PUT", "/bundle-uploads/"+e.id+"/chunks/0", []byte("hello"), map[string]string{"Content-Type": "application/octet-stream"}).want(200, "")
+			},
+			func() *aresp { return e.b.post("/bundle-uploads/"+e.id+":finish", nil) }),
+		"deleteBundleUpload": e.elsewhere(204, "drops the admin's own open upload", `SELECT 1 - count(*) FROM ctrlz.bundle_uploads WHERE state = 'open'`,
+			func() { e.withInbox(); e.id = e.startUpload("hello") },
+			func() *aresp { return e.b.call("DELETE", "/bundle-uploads/"+e.id, nil) }),
+		"getNodeBundles": e.reads(func() { e.login(); e.id = seedNode1 }, "/nodes/{id}/bundles", nil),
+		"fetchNodeBundle": e.elsewhere(202, "writes the want of a node, a row no tenant owns", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'node.bundle_fetch'`,
+			func() { e.login(); isoBundle(t, r, "xray", 95, "staged") },
+			func() *aresp {
+				return e.b.post("/nodes/"+seedNode1+"/bundles:fetch", map[string]any{"kind": "xray", "version": 95})
+			}),
+		"getTrust": e.reads(func() {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "root.json"), []byte(`{"version":"1","expiresAt":"4102444800","threshold":1}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.h = r.handler(t, func(d *Deps) { d.Trust = bundleroot.New(dir) })
+			e.login()
+		}, "/trust", nil),
+		"getAcmeSettings": e.reads(login, "/settings/acme", nil),
+		"putAcmeSettings": e.elsewhere(200, "changes the ACME switch, a row no tenant owns", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'acme.settings'`,
+			func() {
+				e.login()
+				r.env.Exec(t, `UPDATE ctrlz.acme_settings SET enabled = false, auto_panel = false, auto_admin = false`)
+			},
+			func() *aresp {
+				return e.b.put("/settings/acme", map[string]any{"enabled": true, "ca": "letsencrypt", "auto_panel": false, "auto_admin": false})
+			}),
+		"acceptAcmeTerms": e.elsewhere(200, "accepts a CA's terms, a row no tenant owns", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'acme.terms_accepted'`,
+			func() {
+				e.login()
+				r.env.Exec(t, `UPDATE ctrlz.acme_accounts SET state = 'terms', terms_url = 'https://ca.example.test/terms', accepted_terms_url = NULL WHERE ca = 'letsencrypt'`)
+			},
+			func() *aresp {
+				return e.b.post("/acme/accounts/letsencrypt:accept-terms", map[string]any{"terms_url": "https://ca.example.test/terms"})
+			}),
+		"deactivateAcmeAccount": e.elsewhere(202, "asks for an ACME account to be deactivated", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'acme.account_deactivate'`,
+			func() {
+				e.login()
+				r.env.Exec(t, `UPDATE ctrlz.acme_accounts SET state = 'ready', kid_url = 'https://acme.example.test/acct/1', deactivate_requested_at = NULL WHERE ca = 'letsencrypt'`)
+			},
+			func() *aresp { return e.b.post("/acme/accounts/letsencrypt:deactivate", nil) }),
+		"listAcmeOrders": e.reads(login, "/acme/orders", nil),
+		"issueCertificate": e.elsewhere(202, "queues an order, a row no tenant owns", `SELECT count(*) FROM ctrlz.acme_orders`,
+			func() {
+				e.login()
+				r.env.Exec(t, `DELETE FROM ctrlz.acme_orders`)
+				r.env.Exec(t, `UPDATE ctrlz.acme_accounts SET state = 'ready', kid_url = 'https://acme.example.test/acct/1', deactivate_requested_at = NULL WHERE ca = 'letsencrypt'`)
+				r.env.Exec(t, `UPDATE ctrlz.acme_settings SET enabled = true, ca = 'letsencrypt', auto_panel = true, caa_panel_seen_at = now()`)
+			},
+			func() *aresp {
+				return e.b.post("/certificates:issue", map[string]any{"kind": "panel", "purpose": "issue"})
+			}),
+		"revokeCertificate": e.elsewhere(202, "asks for an issued row to be revoked", `SELECT count(*) FROM ctrlz.certificate_revocations`,
+			func() {
+				e.login()
+				r.env.Scan(t, `INSERT INTO ctrlz.certificates (kind, chain_pem, wrapped_key_ct, not_before, not_after, state, names, source, issue_slot)
+VALUES ('panel', 'x', decode('00', 'hex'), now() - interval '1 day', now() + interval '60 days', 'active', ARRAY['panel.example.test'], 'issued', 1) RETURNING id::text`, nil, &e.id)
+			},
+			func() *aresp {
+				return e.b.post("/certificates/"+e.id+":revoke", map[string]any{"reason": "superseded"})
+			}),
 	}
 }
 
@@ -423,4 +537,41 @@ func (e *admIso) alert() {
 	t := e.t()
 	e.r.env.Exec(t, `DELETE FROM ctrlz.alerts`)
 	e.r.env.Scan(t, `INSERT INTO ctrlz.alerts (severity, kind, params) VALUES ('warning', 'test_open', '{}') RETURNING id::text`, nil, &e.id)
+}
+
+// isoBundle inserts a bundle row for the isolation cases and returns its id. The kind is cleared of the state first, so the one-active and
+// one-previous indexes of the table never refuse the arrangement.
+func isoBundle(t *testing.T, r *rig, kind string, version int, state string) string {
+	t.Helper()
+	if state == "active" || state == "previous" {
+		r.env.Exec(t, `DELETE FROM ctrlz.bundles WHERE kind = $1 AND state = $2`, kind, state)
+	}
+	var id string
+	r.env.Scan(t, `INSERT INTO ctrlz.bundles (kind, version, sha256, store_ref, state, origin, signer, manifest_sha256, size_bytes)
+VALUES ($1, $2, decode(repeat('ab', 32), 'hex'), $4, $3, 'upload', 'panel', decode(repeat('cd', 32), 'hex'), 10) RETURNING id::text`,
+		[]any{kind, version, state, fmt.Sprintf("%s/%d", kind, version)}, &id)
+	return id
+}
+
+// isoSHA is the hex SHA-256 of text.
+func isoSHA(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
+}
+
+// withInbox gives the handler an inbox directory of its own, as the admin process has one when the inbox is mounted, and signs in.
+func (e *admIso) withInbox() {
+	dir := e.t().TempDir()
+	e.r.h = e.r.handler(e.t(), func(d *Deps) { d.InboxDir = dir })
+	e.login()
+}
+
+// startUpload opens the admin's one upload for the bytes of text and returns its id. Any older upload goes first (one is open at a time).
+func (e *admIso) startUpload(text string) string {
+	e.r.env.Exec(e.t(), `DELETE FROM ctrlz.bundle_uploads`)
+	var c struct {
+		ID string `json:"id"`
+	}
+	e.b.post("/bundle-uploads", map[string]any{"size_bytes": len(text), "sha256": isoSHA(text)}).want(201, "").json(&c)
+	return c.ID
 }

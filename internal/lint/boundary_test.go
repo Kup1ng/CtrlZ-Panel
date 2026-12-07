@@ -283,6 +283,9 @@ func checkBoundsUsed(raw []byte) ([]string, map[string]bool, error) {
 		for _, m := range []string{"GET", "POST", "PUT", "PATCH", "DELETE"} {
 			if op := item.GetOperation(m); op != nil && op.RequestBody != nil && op.RequestBody.Value != nil {
 				for _, mt := range sortedKeys(op.RequestBody.Value.Content) {
+					if mt == rawMedia {
+						continue
+					}
 					closed.schema(m+" "+p+".requestBody."+mt, op.RequestBody.Value.Content[mt].Schema)
 				}
 			}
@@ -310,6 +313,9 @@ func checkBoundsUsed(raw []byte) ([]string, map[string]bool, error) {
 			}
 			if op.RequestBody != nil && op.RequestBody.Value != nil {
 				for _, mt := range sortedKeys(op.RequestBody.Value.Content) {
+					if mt == rawMedia {
+						continue
+					}
 					empty.schema(m+" "+p+".requestBody."+mt, op.RequestBody.Value.Content[mt].Schema)
 				}
 			}
@@ -473,9 +479,16 @@ func (c *boundsCheck) body(at string, b *openapi3.RequestBodyRef) {
 		return
 	}
 	for _, mt := range sortedKeys(b.Value.Content) {
+		if mt == rawMedia {
+			continue
+		}
 		c.schema(at+"."+mt, b.Value.Content[mt].Schema)
 	}
 }
+
+// rawMedia is the media type of a raw-body operation (p6-ops 10.1, the chunk of a bundle upload). Its bytes are not text and have no characters to
+// probe or a length to bound by a schema: x-ctrlz-max-body and the pipeline start-up check hold the cap, and the handler counts every byte.
+const rawMedia = "application/octet-stream"
 
 func (c *boundsCheck) response(at string, r *openapi3.ResponseRef) {
 	if r == nil || r.Value == nil {

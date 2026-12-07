@@ -23,7 +23,11 @@ export function SecretHoldScope({children}: {children: ReactNode}) {
 
 export const useSecretHold = (): SecretHold => useContext(Context).hold;
 
-/** Tells the scope what this panel holds, and that it holds nothing once it is gone. */
+/**
+ * Tells the scope what this panel holds, and that it holds nothing once it is gone. A layout effect, so the report and the re-render it causes
+ * finish in the commit that drew the link, before the browser can deliver a key: with a passive effect there was a window after the link was
+ * visible in which Escape closed the dialog without asking (red-2 of O3b).
+ */
 export function useReportSecretHold(pending: boolean, shown: boolean) {
   const {report} = useContext(Context);
   useLayoutEffect(() => {

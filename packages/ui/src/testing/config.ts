@@ -72,6 +72,11 @@ export function defineE2eConfig(app: E2eApp, env: NodeJS.ProcessEnv = process.en
       channel: env.E2E_CHANNEL ?? "chrome",
       // Caddy's local CA in stack mode. Harmless over http.
       ignoreHTTPSErrors: true,
+      // An action or a navigation has no limit of its own by default, so one that waits for something that never comes ran until the test timeout, and
+      // the report said only "Test timeout of 60000ms exceeded" with no line (api-tokens.spec.ts, the giving-up case, GitHub run 47718096448, no trace
+      // kept). With these two, the call that waited fails by name with its call log, well inside the test's time.
+      actionTimeout: 30_000,
+      navigationTimeout: 30_000,
       // A closing popover, select list or dialog stays in the page until its exit animation ends, and the stylesheet's own floor (base.css, T-465) makes that
       // one frame. On a loaded runner an animation of 150 to 300 ms is long enough for the next step of a case to find two lists, two dialogs or a
       // button that is still moving, which is a fact about the machine and not about the page (the first complete run of the web job, 2026-12-05).

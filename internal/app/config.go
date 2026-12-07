@@ -121,6 +121,13 @@ type Config struct {
 	// Worker only. It is parsed strictly where it is used (internal/worker/periodic).
 	DDNSResolver string
 
+	// BundlesDir, InboxDir and TrustDir are the host directories of p6-ops 3.3 (/srv/ctrlz/bundles, /srv/ctrlz/inbox, /etc/ctrlz/trust), and
+	// CatalogKeyFile and EgressProxyFile the two secret files the update engine reads. ReleaseMirror is CTRLZ_RELEASE_MIRROR. Worker only.
+	// The update engine (internal/updates) runs when BundlesDir is set; then InboxDir and TrustDir must be too (a half configuration stops
+	// the process, as the compiler's does), and the two files are optional (no catalog_key means no geoip or dnsroot is published, and
+	// no egress_proxy means a direct client).
+	BundlesDir, InboxDir, TrustDir, CatalogKeyFile, EgressProxyFile, ReleaseMirror string
+
 	// Env is production (the default), dev or test. Only test may run without
 	// key files (see keyring wiring in runtime.go); anything else is a start
 	// error, so a typo cannot loosen a deployment.
@@ -186,6 +193,9 @@ type Config struct {
 	// Install is the admin's view of the hub: the host and the two read-only volumes the install command is made
 	// from. Zero for every other role.
 	Install InstallConfig
+
+	// Ops is the admin's view of the inbox and the public half of acme_key (p6-ops 10.1). Zero for every other role.
+	Ops OpsConfig
 
 	// Intake is the admin's view of the two intake public keys an uploaded certificate key is sealed to. Zero for every other role.
 	Intake IntakeConfig
@@ -334,6 +344,12 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 		}
 		c.DDNSResolver = d
 	}
+	if role == RoleWorker {
+		// The directories and files of the update engine (p6-ops 3.3). The hub and the admin read their own copies of the first three
+		// (hub.go), so another role neither reads nor refuses them here.
+		c.BundlesDir, c.InboxDir, c.TrustDir = getenv("CTRLZ_BUNDLES_DIR"), getenv("CTRLZ_INBOX_DIR"), getenv("CTRLZ_TRUST_DIR")
+		c.CatalogKeyFile, c.EgressProxyFile, c.ReleaseMirror = getenv("CTRLZ_CATALOG_KEY_FILE"), getenv("CTRLZ_EGRESS_PROXY_FILE"), getenv("CTRLZ_RELEASE_MIRROR")
+	}
 	if a := getenv("CTRLZ_CH_ADDR"); a != "" && role == RoleWorker {
 		f := getenv("CTRLZ_CH_PASSWORD_FILE")
 		if f == "" {
@@ -364,6 +380,9 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 		return Config{}, errors.New("migrate needs CTRLZ_DB_HOST")
 	}
 	if err := loadIntakeConfig(role, getenv, &c); err != nil {
+		return Config{}, err
+	}
+	if err := loadOpsConfig(role, getenv, &c); err != nil {
 		return Config{}, err
 	}
 	if err := loadHubConfig(role, getenv, &c); err != nil {

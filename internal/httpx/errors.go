@@ -139,6 +139,34 @@ const (
 	CodePreviewUnavailable = "preview_unavailable"
 	// P5 Domain Test (p5-analytics 8.2, 10.2): the tenant already has two tests running.
 	CodeTestRunning = "test_running"
+
+	// P6 operations (p6-ops 10.1): the update classes, the bundle rows, the page upload, ACME and certificates. The list is the one of
+	// P6_OPS_ERROR_CODES in packages/api-client/src/errors.ts, which a test holds to this file. CodeNoNodeBundle is the install
+	// command's (6.2 item 10): no signed `node` bundle at or above the floor, so no command can be made.
+	CodeClassFixed       = "class_fixed"
+	CodeClassOfflineOnly = "class_offline_only"
+	CodeBundleState      = "bundle_state"
+	CodeKindRefused      = "kind_refused"
+	CodeBelowMinVersion  = "below_min_version"
+	CodeUploadOpen       = "upload_open"
+	CodeUploadTooLarge   = "upload_too_large"
+	CodeNoSpace          = "no_space"
+	CodeChunkOrder       = "chunk_order"
+	CodeChunkSize        = "chunk_size"
+	CodeUploadHash       = "upload_hash"
+	CodeACMEEABNeeded    = "acme_eab_needed"
+	CodeCAACA            = "caa_ca"
+	CodeCAANotSeen       = "caa_not_seen"
+	CodeTermsChanged     = "terms_changed"
+	CodeACMENotReady     = "acme_not_ready"
+	CodeOrderOpen        = "order_open"
+	CodeDomainNotSet     = "domain_not_set"
+	CodeZoneNotLive      = "zone_not_live"
+	CodeTestWildcardOnly = "test_wildcard_only"
+	CodeAutoOff          = "auto_off"
+	CodeRevokeUploaded   = "revoke_uploaded"
+	CodeRevokeOpen       = "revoke_open"
+	CodeNoNodeBundle     = "no_node_bundle"
 )
 
 // FieldError names one invalid field. The code is a stable machine value, never

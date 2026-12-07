@@ -155,3 +155,4 @@ NTS # the Network Time Security protocol, in the admin alert about the host cloc
 chrony # the name of the clock daemon on the panel host, in the same alert
 stuck # the literal error word that a node configuration shows, quoted in the Xray alert
 ClickHouse # name of the statistics database, shown in the admin Overview ingest block
+tree # the name of the marker file the operator creates by hand, as in the tree_missing text of the bundles page; it must be typed as written

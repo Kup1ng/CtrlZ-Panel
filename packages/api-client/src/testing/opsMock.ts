@@ -1,5 +1,6 @@
 import {
   BUNDLE_KINDS,
+  DATA_BUNDLE_KINDS,
   ROLLBACK_BUNDLE_KINDS,
   UPDATE_CLASSES,
   UPLOAD_CHUNK_BYTES,
@@ -26,7 +27,8 @@ import type {MockCall, MockHandler, MockKey, MockReply} from "./mock.ts";
 // The rules it keeps are the ones a page shows:
 //   - a write needs the fresh TOTP window only when `state.freshRequired` is set (the window opens on `POST /auth/totp/fresh`);
 //   - `certificate` has no switch of its own (`class_fixed`) and no fetch (`class_offline_only`); a class with no online source has no fetch either;
-//   - `:activate` takes a staged or previous row, `:rollback` an active row of a kind with an importer that has a previous row;
+//   - `:activate` takes a staged row of a binary kind only (a data kind is `kind_refused` 422, any other state `bundle_state` 409), `:rollback` an active row
+//     of a kind with an importer that has a previous row; the statuses are the ones of httpx/errors.go (`kind_refused` 422, `upload_too_large` 413);
 //   - one open upload per admin (`upload_open`), 1 byte to 256 MiB, chunks in order, and a finish only after the last one;
 //   - an issued row is revoked for any reason, an uploaded one for `key_compromise` only, and `key_compromise` takes every row of the holder.
 // The routes that O13 has not built are the reason for this file: it is the only server these pages have until then.
@@ -56,6 +58,8 @@ export type OpsMockState = {
 };
 
 const fail = (status: number, code: string): MockReply => ({status, body: errorBody(code)});
+/** The statuses of the real routes (httpx/errors.go): a kind the route does not take is 422, an upload past the cap is 413. */
+const kindRefused = (): MockReply => fail(422, "kind_refused");
 const ok = (body: unknown, status = 200): MockReply => ({status, body});
 /** The segment of the path at `index` with a `:verb` suffix cut off: `/bundles/abc:activate` gives `abc`. */
 const idOf = (call: MockCall, index = 2): string => call.path.split("/")[index]!.split(":")[0]!;
@@ -141,11 +145,11 @@ export function createOpsMock(initial: Partial<OpsMockState> = {}): {state: OpsM
     "POST /bundles/{id}:activate": write("POST /bundles/{id}:activate", (call) => {
       const row = bundle(idOf(call));
       if (!row) return fail(404, "not_found");
-      if (row.state !== "staged" && row.state !== "previous") return fail(409, "bundle_state");
+      // The real route checks the kind first: a data kind is activated by its importer when it is staged (O13-r2-1).
+      if ((DATA_BUNDLE_KINDS as readonly string[]).includes(row.kind)) return kindRefused();
+      if (row.state !== "staged") return fail(409, "bundle_state");
       for (const other of state.bundles) {
-        if (other.kind !== row.kind) continue;
-        if (other.state === "previous") other.state = "staged";
-        else if (other.state === "active") other.state = "previous";
+        if (other.kind === row.kind && other.state === "active") other.state = "previous";
       }
       row.state = "active";
       row.activated_at = new Date().toISOString();
@@ -154,7 +158,7 @@ export function createOpsMock(initial: Partial<OpsMockState> = {}): {state: OpsM
     "POST /bundles/{id}:rollback": write("POST /bundles/{id}:rollback", (call) => {
       const row = bundle(idOf(call));
       if (!row) return fail(404, "not_found");
-      if (!(ROLLBACK_BUNDLE_KINDS as readonly string[]).includes(row.kind)) return fail(409, "kind_refused");
+      if (!(ROLLBACK_BUNDLE_KINDS as readonly string[]).includes(row.kind)) return kindRefused();
       const previous = state.bundles.find((b) => b.kind === row.kind && b.state === "previous");
       if (row.state !== "active" || !previous) return fail(409, "bundle_state");
       row.state = "staged";
@@ -182,7 +186,7 @@ export function createOpsMock(initial: Partial<OpsMockState> = {}): {state: OpsM
       const body = call.body as {size_bytes: number; sha256: string};
       if (state.upload && state.upload.state === "open") return fail(409, "upload_open");
       if (!Number.isInteger(body.size_bytes) || body.size_bytes < 1 || !/^[0-9a-f]{64}$/.test(body.sha256)) return fail(422, "validation_failed");
-      if (body.size_bytes > UPLOAD_MAX_BYTES) return fail(422, "upload_too_large");
+      if (body.size_bytes > UPLOAD_MAX_BYTES) return fail(413, "upload_too_large");
       state.chunks = [];
       state.upload = {id: newId(), size_bytes: body.size_bytes, sha256: body.sha256, next_chunk: 0, state: "open", created_at: new Date().toISOString()};
       state.uploadChecksLeft = 1;
@@ -214,7 +218,7 @@ export function createOpsMock(initial: Partial<OpsMockState> = {}): {state: OpsM
     "GET /nodes/{id}/bundles": () => ok(state.nodeBundles),
     "POST /nodes/{id}/bundles:fetch": write("POST /nodes/{id}/bundles:fetch", (call) => {
       const body = call.body as {kind: BundleKind; version: number};
-      if (!(BUNDLE_KINDS as readonly string[]).includes(body.kind) || !FETCH_KINDS.includes(body.kind)) return fail(409, "kind_refused");
+      if (!(BUNDLE_KINDS as readonly string[]).includes(body.kind) || !FETCH_KINDS.includes(body.kind)) return kindRefused();
       if (state.inactiveNodes.includes(idOf(call))) return fail(409, "node_state");
       const row = state.bundles.find((b) => b.kind === body.kind && b.version === body.version);
       if (!row || (row.state !== "staged" && row.state !== "active")) return fail(409, "bundle_state");

@@ -93,6 +93,10 @@ func loadHubConfig(role Role, getenv Getenv, c *Config) error {
 	}
 	if role != RoleHub {
 		for _, n := range names {
+			// The worker reads these two as the update engine's directories (Config.BundlesDir), where the hub reads them for the node port.
+			if role == RoleWorker && (n == "CTRLZ_BUNDLES_DIR" || n == "CTRLZ_TRUST_DIR") {
+				continue
+			}
 			if getenv(n) != "" {
 				return fmt.Errorf("%s is for the hub only", n)
 			}

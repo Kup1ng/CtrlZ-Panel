@@ -94,7 +94,7 @@ const FeedsPanelDebs = "panel debs/"
 
 // hostScripts are the scripts of scripts/ that run on the host.
 func hostScripts() []string {
-	return []string{"gen-secrets.sh", "domain-apply.sh", "rotate-spool-key.sh"}
+	return []string{"gen-secrets.sh", "domain-apply.sh", "rotate-spool-key.sh", "host-compose.sh", "host-debs.sh"}
 }
 
 // PanelInputs are the inputs of BuildPanel.

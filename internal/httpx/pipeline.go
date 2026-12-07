@@ -170,6 +170,10 @@ func heavy(op apispec.Operation, r *http.Request) bool {
 	if op.Rate == ratelimit.BulkWrite || op.Pool == apispec.PoolPlace {
 		return true
 	}
+	if isRawBody(op) {
+		// A raw chunk is at most 1 MiB, is never spooled or held, and has no tenant: the heavy path is not for it.
+		return false
+	}
 	return op.MaxBody > BulkThreshold && (r.ContentLength < 0 || r.ContentLength > DefaultBodyLimit)
 }
 
@@ -217,8 +221,13 @@ func (p *Pipeline) Build() (*API, error) {
 		if (op.Token == "read" || op.Token == "write") && !op.Auth.NeedsSession() {
 			return nil, errors.New("httpx: an operation that takes an API token has no session: " + op.ID)
 		}
-		if op.MaxBody > BulkThreshold && op.Rate != ratelimit.BulkWrite && op.ID != ruleCreateID {
+		if op.MaxBody > BulkThreshold && op.Rate != ratelimit.BulkWrite && op.ID != ruleCreateID && !isRawBody(op) {
 			return nil, errors.New("httpx: an operation with a body limit above 64 KiB is neither of the bulk-write class nor a rule create: " + op.ID)
+		}
+		if isRawBody(op) {
+			if d := rawBodyDefect(op); d != "" {
+				return nil, errors.New("httpx: " + d)
+			}
 		}
 		if op.StepUp && p.StepUps == nil {
 			return nil, errors.New("httpx: an operation asks for a step-up proof and the pipeline has no spender: " + op.ID)
@@ -229,7 +238,7 @@ func (p *Pipeline) Build() (*API, error) {
 		if (op.Pool == apispec.PoolAnalytics || op.Pool == apispec.PoolStream) && p.Admission == nil {
 			return nil, errors.New("httpx: an analytics operation has no admission point: " + op.ID)
 		}
-		if op.Rate == ratelimit.BulkWrite || op.MaxBody > BulkThreshold || op.Pool == apispec.PoolPlace {
+		if op.Rate == ratelimit.BulkWrite || (op.MaxBody > BulkThreshold && !isRawBody(op)) || op.Pool == apispec.PoolPlace {
 			if p.Admission == nil {
 				return nil, errors.New("httpx: a heavy operation has no admission point: " + op.ID)
 			}
@@ -284,7 +293,7 @@ func (a *API) perOp(next http.Handler) http.Handler {
 		}
 		// A rule create that is not heavy keeps the default limit (spec 6.5); every other operation takes its own.
 		isHeavy := heavy(op, r)
-		if op.MaxBody > 0 && (isHeavy || op.MaxBody <= BulkThreshold) {
+		if op.MaxBody > 0 && (isHeavy || op.MaxBody <= BulkThreshold || isRawBody(op)) {
 			SetBodyLimit(r, op.MaxBody)
 		}
 		if declaredTooLarge(r) {
@@ -510,7 +519,11 @@ func (a *API) perOp(next http.Handler) http.Handler {
 		// Step 8a: the request against its schema (rule boundary-input). A heavy operation is checked in its slot instead
 		// (serveHeavy), so no body of that size is read into memory before the work has its weight.
 		if a.check != nil && !isHeavy {
-			if e := a.check.Check(r, op.Key()); e != nil {
+			check := a.check.Check
+			if isRawBody(op) {
+				check = a.check.CheckRaw
+			}
+			if e := check(r, op.Key()); e != nil {
 				a.refuse(w, r, e)
 				return
 			}
@@ -734,6 +747,9 @@ func (a *API) serveResolved(w http.ResponseWriter, r *http.Request, next http.Ha
 			a.refuse(w, r, e)
 			return
 		}
+	}
+	if isRawBody(op) {
+		limitRawBody(w, r, rawBodyPace())
 	}
 	if isHeavy {
 		a.serveHeavy(w, r, next, op, res, in)

@@ -143,6 +143,8 @@ export const ERROR_CODES = [
   "auto_off",
   "revoke_uploaded",
   "revoke_open",
+  // The install command with no node bundle above the floor (p6-ops 6.2 item 10), from POST /node-enrollments.
+  "no_node_bundle",
   // Client-only codes, never sent by the API (see CLIENT_ONLY_CODES).
   "unknown",
   "logout_all_incomplete",
@@ -158,7 +160,7 @@ export const P4_ERROR_CODES = ["fingerprint_mismatch","enrollment_state","key_re
  * The codes of p6-ops 10.1, written here with their texts before O13 brings the routes (and their `internal/httpx` constants) to this tree, as
  * the P4 codes were: the test against internal/httpx allows one of these that Go does not have yet, and holds the ones it has to the list.
  */
-export const P6_OPS_ERROR_CODES = ["class_fixed","class_offline_only","bundle_state","kind_refused","below_min_version","upload_open","upload_too_large","no_space","chunk_order","chunk_size","upload_hash","acme_eab_needed","caa_ca","caa_not_seen","terms_changed","acme_not_ready","order_open","domain_not_set","zone_not_live","test_wildcard_only","auto_off","revoke_uploaded","revoke_open"] as const;
+export const P6_OPS_ERROR_CODES = ["class_fixed","class_offline_only","bundle_state","kind_refused","below_min_version","upload_open","upload_too_large","no_space","chunk_order","chunk_size","upload_hash","acme_eab_needed","caa_ca","caa_not_seen","terms_changed","acme_not_ready","order_open","domain_not_set","zone_not_live","test_wildcard_only","auto_off","revoke_uploaded","revoke_open","no_node_bundle"] as const;
 
 /**
  * Codes the client makes up. `unknown` stands for any answer it cannot read.

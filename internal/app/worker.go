@@ -117,6 +117,15 @@ func startWorker(ctx context.Context, cfg Config, resolvConf string, rt *Runtime
 	loops := map[workerLoop]func(context.Context) error{
 		loopSMS: sender.Run, loopSweep: sweeper.Run, loopAdminJobs: jobs.Run, loopBatchJobs: batch.Run, loopPeriodic: periodicJobs.Run, loopAnalytics: janitor.Run,
 	}
+
+	// The update engine of P6 (6.1 to 6.6), under its own lease so a second worker does nothing. No bundles directory, no engine.
+	updateEngine, err := newUpdates(cfg, st, log)
+	if err != nil {
+		return nil, err
+	}
+	if updateEngine != nil {
+		loops[loopUpdates] = updateEngine.Run
+	}
 	if compilerStore != nil || cfg.ArtifactsDir != "" {
 		if compilerStore == nil || cfg.ArtifactsDir == "" {
 			return nil, errors.New("the compiler needs both CTRLZ_DB_COMPILER_PASSWORD_FILE and CTRLZ_ARTIFACTS_DIR")
@@ -170,12 +179,13 @@ const (
 	loopCompiler  workerLoop = "compiler"
 	loopPeriodic  workerLoop = "periodic"
 	loopAnalytics workerLoop = "analytics"
+	loopUpdates   workerLoop = "updates"
 	loopStop      workerLoop = "stop" // the goroutine that waits for the loops at shutdown
 )
 
 // Valid reports membership.
 func (l workerLoop) Valid() bool {
-	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopStop
+	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopUpdates || l == loopStop
 }
 
 // resolvConfPath is the file Docker writes the worker's forwarding targets into (see resolvguard). startWorker takes the path as an

@@ -21,3 +21,6 @@ var PreviewWantedForTest = previewWanted
 
 // HubCHPasswordForTest returns the exact password startHub hands to hubingest.OpenCH.
 func HubCHPasswordForTest(h HubConfig) string { return h.chPassword.Reveal() }
+
+// NewUpdatesForTest exposes newUpdates, so a test can hold the configuration rules of the update engine without a database.
+var NewUpdatesForTest = newUpdates

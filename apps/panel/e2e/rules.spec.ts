@@ -1036,12 +1036,21 @@ for (const {lang, dir} of LANGS) {
       await expect(list.getByRole("listitem").first()).toBeVisible();
       const listCalls = () => mock.calls.filter((c) => c.method === "GET" && c.path === `/profiles/${PROFILE.home}/rules`).length;
       // Three pages are loaded when the person flips switches.
+      // The height is read and the scroll made in one task of the page: a scroll to the end of the list after the third page has landed would
+      // (rightly) ask for a fourth, and that request, sent a moment after `before` is read below, was the one this spec counted as a switch's.
       await expect
-        .poll(async () => {
-          await scrollList(page, "end");
-          return list.getAttribute("style");
-        })
-        .toContain("height: 16800px");
+        .poll(async () =>
+          page.locator(".virtual-rows").evaluate((area) => {
+            const listEl = area.querySelector<HTMLElement>("[role=list]")!;
+            if (listEl.style.height === "16800px") return listEl.style.height;
+            let el: HTMLElement | null = area.parentElement;
+            while (el && !["auto", "scroll", "overlay"].includes(getComputedStyle(el).overflowY)) el = el.parentElement;
+            const scroller = el ?? (document.scrollingElement as HTMLElement);
+            scroller.scrollTop = scroller.scrollHeight;
+            return listEl.style.height;
+          }),
+        )
+        .toBe("16800px");
       await expect(list.getByRole("listitem").first()).toBeVisible();
       // Scrolling to the end of the pages that are there rightly asks for the next one, and a poll that lands on the third page after its own scroll has
       // sent that request a moment before the height shows. The switches are counted from the moment the list is quiet: two reads 400 ms apart agree.

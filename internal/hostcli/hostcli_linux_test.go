@@ -480,13 +480,55 @@ func TestOfflineCommandsAreNotThisTool(t *testing.T) {
 			t.Errorf("root %s: exit %d, %q", c, got, b.stderr.String())
 		}
 	}
-	for _, c := range []string{"install", "bundle", "os", "firewall", "doctor", "status"} {
+	for _, c := range []string{"bundle", "os"} {
 		if got := b.run(false, c); got != ExitNotBuilt {
 			t.Errorf("%s: exit %d", c, got)
 		}
 	}
 	if got := b.run(false); got != ExitUsage {
 		t.Errorf("no command: %d", got)
+	}
+}
+
+func TestRestoreClosedIsTheConditionOfThePanelUnit(t *testing.T) {
+	b := newBox(t)
+	if got := b.run(false, "restore-closed"); got != ExitOK {
+		t.Fatalf("no restore.json: exit %d", got)
+	}
+	if err := os.WriteFile(b.restore, []byte(`{"started_at":"2026-12-01T10:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.run(false, "restore-closed"); got != ExitRestore {
+		t.Fatalf("an open restore: exit %d, want %d (a unit start must be skipped)", got, ExitRestore)
+	}
+	if err := os.WriteFile(b.restore, []byte(`{"finished_at":"2026-12-01T11:00:00Z"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.run(false, "restore-closed"); got != ExitOK {
+		t.Fatalf("a finished restore: exit %d", got)
+	}
+}
+
+func TestInstallAndFirewallRefuseWrongUseBeforeTouchingTheHost(t *testing.T) {
+	b := newBox(t)
+	for _, args := range [][]string{
+		{"install"},
+		{"install", "panel.ctrlz"},
+		{"install", "--root-hash", "ab", "--profile", "huge", "panel.ctrlz"},
+		{"install", "--root-hash", "ab", "panel.ctrlz"},
+		{"firewall"},
+		{"firewall", "show"},
+	} {
+		if got := b.run(false, args...); got != ExitUsage {
+			t.Errorf("%v: exit %d, want usage", args, got)
+		}
+	}
+	b.facts.Euid = 1000
+	if got := b.run(false, "firewall", "apply"); got != hostcheck.CodeNotRoot {
+		t.Errorf("firewall apply as a user: exit %d, want %d", got, hostcheck.CodeNotRoot)
+	}
+	if got := b.run(false, "install", "--check", "--root-hash", "ab", "panel.ctrlz"); got == ExitOK {
+		t.Error("install --check as a user passed")
 	}
 }
 

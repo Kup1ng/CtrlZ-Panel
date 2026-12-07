@@ -450,6 +450,21 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export E2E_COMPOSE_ENV="$work/env"`:                           "the path of the substitution file of the throw-away e2e project (names, ports, a directory), which the admin stack spec hands to docker compose to move the TOTP stamp of its session (D88); no credential",
 		`(cd "apps/$app" && E2E_MODE=stack pnpm exec playwright test)`: "a switch for the test run",
 	},
+	// The host tool's verbs (p6-ops 9.2 to 9.5): run as root by `ctrlz` for the length of one command, never a long-running process.
+	"scripts/host-compose.sh": {
+		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --wait --wait-timeout "$wait"`:                                                                    "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
+		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" stop`:                                                                                                   "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
+		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" up -d --no-deps --force-recreate "$@"`:                                                                  "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
+		`id=$(docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" ps --status running -q worker 2>/dev/null | head -n 1)`:                                                 "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
+		`docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" run --rm --no-deps -T -v "$tmp:/out" admin ctrlz-admin bootstrap --out-file /out/otp >&2 2>"$errf" || rc=$?`: "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
+		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}'`:                                  "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
+		`exec docker compose -f docker-compose.yml -f release.yml --env-file "$envfile" exec -T admin ctrlz-admin "$@"`:                                                                         "Compose's own --env-file: the substitution file /etc/ctrlz/compose.env the operator keeps (hosts, ports, profile and the resolver lines), which holds no secret and sets no container's environment; the verb runs as root for the length of one command",
+		`CTRLZ_IMAGE="ctrlz/panel:$1" exec sh "$here/scripts/gen-secrets.sh" /srv/ctrlz/secrets`:                                                                                                "the name of the image gen-secrets.sh runs to prove the keys, a tag; the script is the one the release ships and sets no credential",
+	},
+	"scripts/host-debs.sh": {
+		`export PATH`:                           "the search path of an offline package install the host tool starts as root, a list of directories",
+		`export DEBIAN_FRONTEND=noninteractive`: "tells apt and dpkg not to ask a question; a switch and no credential",
+	},
 	"scripts/rotate-spool-key.sh": {
 		`docker compose -f "$here/deploy/compose/docker-compose.yml" --env-file "$CTRLZ_ENV_FILE" restart hub`: "Compose's own --env-file: the substitution file the operator already " +
 			"gives every compose command of this host (image names, ports, a directory path); the line restarts the hub and sets no container's environment",
@@ -548,10 +563,10 @@ func TestNoPasswordIsAnEnvironmentOfALongRunningProcess(t *testing.T) {
 			if strings.HasSuffix(p, ".example") || strings.HasSuffix(p, ".conf") || strings.HasSuffix(p, ".lua") || strings.HasSuffix(p, ".env") || strings.HasSuffix(p, ".go") || strings.HasSuffix(p, ".html") {
 				return nil // a template or a file of values is data, not a command; a page is markup, and its class=... and id=... are attributes, not assignments (the claim page)
 			}
-			// A systemd unit is settings, not a shell line: `Description=Ctrl Z renewal` or `ExecStopPost=/x --recover` would
+			// A systemd unit (a .service, .timer or .path) is settings, not a shell line: `Description=Ctrl Z renewal` or `ExecStopPost=/x --recover` would
 			// read as an assignment before a command. What the rule is about, an environment for a process, has its own keys in a
 			// unit, and none of them may be set in a unit of this tree (a password goes through a credential file, never here).
-			if strings.HasSuffix(p, ".service") || strings.HasSuffix(p, ".timer") {
+			if strings.HasSuffix(p, ".service") || strings.HasSuffix(p, ".timer") || strings.HasSuffix(p, ".path") {
 				b, rerr := os.ReadFile(p)
 				if rerr != nil {
 					return rerr

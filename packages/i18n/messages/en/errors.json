@@ -105,6 +105,7 @@
   "auto_off": "Automatic issuing for this host is off. Turn its switch on first.",
   "revoke_uploaded": "An uploaded certificate is revoked here only for the reason key compromise. Otherwise revoke it at its own authority.",
   "revoke_open": "A revocation is already open for this certificate.",
+  "no_node_bundle": "No node bundle is imported yet that the install command can use. Import a signed node bundle first (Updates), then make the command again.",
   "unknown": "Something went wrong. Try again.",
   "logout_all_incomplete": "Other sessions were not ended. Sign in again and repeat Log out all.",
   "fields": {

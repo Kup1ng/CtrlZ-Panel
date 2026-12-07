@@ -119,6 +119,9 @@ func wallClockAllowed() map[string]wallUse {
 	const injected = "the default of an injected clock (`now`, `Now`): the component decides its windows on the function it is given and a test replaces it; it reads no stored security stamp"
 	return map[string]wallUse{
 		"internal/admincli/admincli.go::Env.withDefaults":  {1, injected},
+		"internal/hostops/doctor.go::Doctor":               {1, injected + " (the age of firewall.json that doctor judges is read through DoctorEnv.Now)"},
+		"internal/hostops/firewall.go::ApplyFirewall":      {1, injected + " (FirewallEnv.Now: the run's own reading, which stamps firewall.json and the freshness of the node file it judges; a test replaces it)"},
+		"internal/hostops/install.go::Install":             {1, injected + " (InstallEnv.Now: the clock check of step 1 and the wait of step 6; a test replaces it)"},
 		"internal/afterwork/afterwork.go::New":             {1, injected},
 		"internal/cachex/loader.go::New":                   {1, injected + " (the TTL and pause of a cache)"},
 		"internal/ratelimit/limiter.go::New":               {1, injected + " (the bucket refill of the limiter, which stamps its own keys)"},

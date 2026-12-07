@@ -21,9 +21,12 @@ type CertRow struct {
 	NotAfter  time.Time
 	CreatedAt time.Time
 	ChainPEM  string
+	// ACMECA and AriStart are filled by CertsPage and CertByID only: the CA an issued row came from, and the start of its ARI window (5.4).
+	ACMECA   string
+	AriStart *time.Time
 }
 
-const qCertsPage = `SELECT id, kind, source, state, names, not_before, not_after, created_at FROM ctrlz.certificates
+const qCertsPage = `SELECT id, kind, source, state, names, not_before, not_after, created_at, COALESCE(acme_ca, ''), ari_start FROM ctrlz.certificates
 WHERE ($1::uuid IS NULL OR id < $1) ORDER BY id DESC LIMIT $2`
 
 // CertsPage lists rows newest first (ids are uuidv7). Rows of the private CAs are listed beside the uploaded ones, so the
@@ -37,7 +40,7 @@ func (g GlobalTx) CertsPage(before uuid.UUID, limit int) ([]CertRow, error) {
 	var out []CertRow
 	for rows.Next() {
 		var c CertRow
-		if err := rows.Scan(&c.ID, &c.Kind, &c.Source, &c.State, &c.Names, &c.NotBefore, &c.NotAfter, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Kind, &c.Source, &c.State, &c.Names, &c.NotBefore, &c.NotAfter, &c.CreatedAt, &c.ACMECA, &c.AriStart); err != nil {
 			return nil, sanitize(err)
 		}
 		out = append(out, c)

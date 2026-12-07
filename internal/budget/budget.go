@@ -413,6 +413,9 @@ func All() []Bucket {
 			DeferredGate: "MayBeOneTime", DeferredBound: "try"},
 		{Layer: RateClass, Service: Admin, Name: "admin-read", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(300)},
 		{Layer: RateClass, Service: Admin, Name: "admin-write", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(60)},
+		// The chunk route of the bundle upload (p6-ops 10.1, 12): a 256 MiB file is 256 chunks and the page sends them back to back, so the class is
+		// 20 times the write class; it is per session like it, and only the one raw-body operation names it.
+		{Layer: RateClass, Service: Admin, Name: "admin-upload", Source: Subject, Parts: []Part{PartSession}, Limits: perMin(1200)},
 		{Layer: RateClass, Service: Admin, Name: "session-lookup", Source: Proof, Parts: []Part{PartCookie}, Limits: perMin(120)},
 		{Layer: RateClass, Service: Admin, Name: "session-miss", Source: Proof, Parts: []Part{PartTokenSession}, Limits: perMin(30)},
 

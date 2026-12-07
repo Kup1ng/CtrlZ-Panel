@@ -22,11 +22,18 @@ export const loadedFlags = (): Table | null => table;
 
 /** Loads the table once. Tests call it to have the flags before they render. */
 export function loadFlags(): Promise<Table> {
-  loading ??= import("./flagTable.generated.ts").then((m) => {
-    table = m.FLAGS;
-    for (const listener of listeners) listener();
-    return m.FLAGS;
-  });
+  loading ??= import("./flagTable.generated.ts").then(
+    (m) => {
+      table = m.FLAGS;
+      for (const listener of listeners) listener();
+      return m.FLAGS;
+    },
+    (err: unknown) => {
+      // A chunk that failed once (a cut connection) must not stay failed until a reload: the next call tries again (O3b-r1-3).
+      loading = null;
+      throw err;
+    },
+  );
   return loading;
 }
 
@@ -74,7 +81,8 @@ export function Flag({code, label, className}: FlagProps): ReactElement {
   // The table is a store outside React: the first flag of a page starts the load, and every flag redraws when it arrives.
   const loaded = useSyncExternalStore(subscribe, snapshot, serverSnapshot);
   useEffect(() => {
-    void loadFlags();
+    // A failed chunk leaves the empty box and the next flag that mounts tries again; the rejection is not an unhandled one (O3b-r1-3).
+    loadFlags().catch(() => {});
   }, []);
   return flagElement(loaded ? flagDrawing(code) : undefined, label, className);
 }

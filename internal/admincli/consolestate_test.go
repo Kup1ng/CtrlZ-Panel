@@ -58,6 +58,8 @@ var consoleCommandKinds = map[string]consoleKind{
 	"rekey":          {kindAudited, "rewrites sealed values (admin_users.totp_secret_ct, sms_gateways.credentials_ct) and writes key.rekeyed in the same transaction whatever the other values did"},
 	"audit-note":     {kindAudited, "the row is the whole change"},
 	"audit":          {kindReads, "verifies the chain and changes nothing"},
+	"bundles":        {kindReads, "lists the bundle rows through a read-only transaction and writes nothing"},
+	"acme":           {kindReads, "lists the ACME accounts without a sealed column through a read-only transaction and writes nothing"},
 	"sms":            {kindAudited, "pending reads; confirm makes pending gateway credentials the active ones and discard drops them, each writing sms.gateway_change in the same transaction"},
 }
 
@@ -268,6 +270,13 @@ var consoleSamples = map[string][]consoleSample{
 	},
 	"audit": {
 		{"verify", nil, []string{"audit", "verify"}, 0, false},
+	},
+	"bundles": {
+		{"the rows", nil, []string{"bundles", "--json"}, 0, false},
+		{"one kind, plain", nil, []string{"bundles", "--kind", "node"}, 0, false},
+	},
+	"acme": {
+		{"the accounts", nil, []string{"acme", "--json"}, 0, false},
 	},
 }
 

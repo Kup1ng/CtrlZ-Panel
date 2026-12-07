@@ -29,6 +29,7 @@ export const UPDATE_ERROR_CODES = [
   "zone_invalid",
   "clock_wrong",
   "node_refused",
+  "tree_missing",
 ] as const;
 export type UpdateErrorCode = (typeof UPDATE_ERROR_CODES)[number];
 

@@ -115,11 +115,16 @@ func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, 
 			closeFn()
 			return nil, func() {}, ierr
 		}
-		h, err = adminapi.New(adminapi.Deps{
+		deps := adminapi.Deps{
 			Install: install, Intake: intake,
 			Log: log, Store: st, Sessions: sessions, Limiter: limiter, Keys: rt.Keys, Hasher: rt.Hasher,
 			AdminHost: cfg.AdminHost, PanelHost: cfg.PanelHost, Env: string(cfg.Env), Strict: strict, PlainHTTPOrigin: plainHTTPOrigin(cfg.Env), TrustedProxies: cfg.TrustedProxies,
-		}, health)
+		}
+		if oerr := opsDeps(cfg, &deps); oerr != nil {
+			closeFn()
+			return nil, func() {}, oerr
+		}
+		h, err = adminapi.New(deps, health)
 	}
 	if err != nil {
 		closeFn()

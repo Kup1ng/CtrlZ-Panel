@@ -369,6 +369,7 @@ func Bounds() []Bound {
 		{"maxNodeConfigs", "exits one node holds (p4b-proxy 3.2 item 2, 64): every writer of a config takes the node's row first (lockedNode, NodeFormLock) and counts under it, and the trigger node_location_configs_limit counts again under the same lock when the row is written, so two racing writers are ordered and neither passes the limit on a stale count; the admin's own write, with no tenant request and no Won to return"},
 		{"maxNodeBytes", "fragment bytes one node holds (p4b-proxy 3.2 item 2, 2 MiB): counted under the node's row like maxNodeConfigs and again by the trigger node_location_configs_limit under the same lock, so racing writers are ordered; the admin's own write, with no tenant request and no Won to return"},
 		{"maxFile", "length of one install file the installer reads (nodeadmin), checked on the file in hand; nothing shared that racing actors could spend"},
+		{"maxUpload", "size of one bundle upload the admin takes (p6-ops 10.1, 256 MiB): checked on the size_bytes field of one request in hand before a row exists; the one-open-upload rule is a unique index of the table and the chunk counter moves by one conditional UPDATE, so nothing here is an amount that racing actors spend"},
 		// P5 B2: limits of the hub's analytics ingest (p5-analytics 5). Each is checked on bytes, a record or a map in hand, in the hub's
 		// own process, by one reader or one writer goroutine; nothing in a database is spent that racing actors could win.
 		{"MaxBatch", "bytes of one WAL record's batch (hubwal): checked on the record in hand when it is appended and when it is read back; nothing shared that racing actors could spend"},
@@ -428,6 +429,19 @@ func Bounds() []Bound {
 		{"MaxActiveIssued", "active issued rows per kind (p6-ops 12), looked at by the issuer before the CA is asked so that an order that cannot be stored is not issued; a look and not the decision, which the insert of the row makes (acme Orders.FinishOrder, ErrSlotsFull)"},
 		{"MaxErrorDetail", "length of acme_orders.error_detail, cut on the CA's text in hand before it is stored; nothing shared that racing actors could spend"},
 		{"maxSnippet", "size above which a file in a snippet's place is not one of ours (internal/domainapply), judged on the file in hand; nothing shared that racing actors could spend"},
+		{"maxHintBytes", "size of index.json or the Xray release answer the mirror fetch reads (internal/updates, p6-ops 6.5): the fetch client's own byte cap on the one response in hand; nothing shared that racing actors could spend"},
+		{"maxInboxEntries", "names one pass reads of the inbox directory (internal/updates, p6-ops 6.2): one worker holds the lease and reads one directory; nothing shared that racing actors could spend"},
+		{"maxPublishFiles", "files Publish reads from the directory of one version (internal/updates, p6-ops 6.4): a size of the one directory in hand under the lease; nothing shared that racing actors could spend"},
+		{"maxRequestsPerTick", "operator requests one pass answers (internal/updates, p6-ops 6.2 item 5): one worker holds the lease and takes the rows one at a time, so this is a pace and not a share"},
 		{"maxPairFile", "size above which a file in the place of a certificate or key of the Caddy directory is not one of ours (internal/domainapply), judged on the file in hand; nothing shared that racing actors could spend"},
+		// O10: the host tool (p6-ops 9.3 to 9.5). Each is checked on the one file, listing or output in hand, in the one root process that
+		// holds /run/ctrlz-firewall.lock or /run/ctrlz-host.lock; nothing is stored or shared that racing actors could spend.
+		{"MaxAddrs", "addresses one set of the node file may hold (internal/hostfw, p6-ops 9.5), counted on the one file in hand by the reader; a refused file is a failure of the run, nothing shared that racing actors could spend"},
+		{"MaxAge", "how old written_at of the node file may be before enrol_open is false (internal/hostfw, p6-ops 9.5): compared with the host's clock on the file in hand; stored nowhere"},
+		{"MaxAhead", "how far in front of the host's clock written_at of the node file may be (internal/hostfw, p6-ops 9.5): compared on the file in hand; stored nowhere"},
+		{"MaxResolvers", "pinned resolvers the host file holds (internal/hostops, p6-ops 9.5), counted on the one file in hand; a root file only an operator edits"},
+		{"maxIPJSON", "bytes of the output of one ip -j the firewall run reads (internal/hostops), cut on the output in hand; nothing shared that racing actors could spend"},
+		{"maxOut", "bytes of standard output the host tool keeps of one program it starts (internal/hostexec), cut on the output in hand; nothing shared that racing actors could spend"},
+		{"maxWalk", "entries of the release's configuration tree doctor looks at (internal/hostops, p6-ops 9.4), counted in one walk in hand so a directory a service filled cannot make it run long; nothing shared that racing actors could spend"},
 	}
 }

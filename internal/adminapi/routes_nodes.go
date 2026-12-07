@@ -3,6 +3,7 @@ package adminapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -132,8 +133,11 @@ func (s *Server) CreateNodeEnrollment(ctx context.Context, req gen.CreateNodeEnr
 	}
 	command, err := s.d.Install.Command(token, addrs, s.now())
 	if err != nil {
-		// Which file was missing is the operator's to find in the deployment; the answer says only that
-		// the command cannot be made yet.
+		// No node bundle above the floor is the one case with an answer of its own (p6-ops 6.2 item 10): the admin imports one. Which other
+		// file was missing is the operator's to find in the deployment; the answer says only that the command cannot be made yet.
+		if errors.Is(err, nodeadmin.ErrNoNodeBundle) {
+			return nil, errConflict(httpx.CodeNoNodeBundle)
+		}
 		return nil, httpx.Unavailable()
 	}
 	var id uuid.UUID

@@ -83,6 +83,7 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_ARGON2_CONCURRENCY": "1", "CTRLZ_DB_MAX_CONNS": "${CTRLZ_ADMIN_DB_MAX_CONNS:-5}", "CTRLZ_DB_PASSWORD_FILE": composeEnvFile,
 		"CTRLZ_LISTEN": ":8081", "CTRLZ_PANEL_HOST": "${CTRLZ_PANEL_HOST:-panel.localhost}", "CTRLZ_TRUSTED_PROXY": "10.213.78.200",
 		"CTRLZ_HUB_HOST": "${CTRLZ_HUB_HOST:-localhost}", "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust",
+		"CTRLZ_INBOX_DIR": "/srv/ctrlz/inbox", "CTRLZ_ACME_KEY_PUB_FILE": composeEnvFile,
 		"CTRLZ_WILDCARD_INTAKE_PUB_FILE": composeEnvFile, "CTRLZ_WEB_INTAKE_PUB_FILE": composeEnvFile,
 		"CTRLZ_VALKEY_ADDR": "valkey-admin:6379", "CTRLZ_VALKEY_PASSWORD_FILE": composeEnvFile, "CTRLZ_VALKEY_USER": "admin",
 		"GOMEMLIMIT": "${GOMEMLIMIT_ADMIN:-96MiB}",
@@ -94,7 +95,11 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_CH_USER": "ctrlz_janitor", "CTRLZ_CH_PASSWORD_FILE": composeEnvFile,
 		// The optional release mirror of the update classes (p6-ops 6.1): empty, or an HTTPS base that the worker parses strictly; no credential.
 		"CTRLZ_RELEASE_MIRROR": "${CTRLZ_RELEASE_MIRROR:-}",
-		"GOMEMLIMIT":           "${GOMEMLIMIT_WORKER:-560MiB}",
+		// The update engine of p6-ops 6 (O3b-r1-10): its three directories at the paths the worker mounts, and the two secret files it reads.
+		// composeupdates_test.go holds the values to the mounts; this row is what lets them be in the file at all.
+		"CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_INBOX_DIR": "/srv/ctrlz/inbox", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust",
+		"CTRLZ_CATALOG_KEY_FILE": composeEnvFile, "CTRLZ_EGRESS_PROXY_FILE": composeEnvFile,
+		"GOMEMLIMIT": "${GOMEMLIMIT_WORKER:-560MiB}",
 	},
 	"hub": {
 		"CTRLZ_DB_MAX_CONNS": "${CTRLZ_HUB_DB_MAX_CONNS:-16}", "CTRLZ_DB_PASSWORD_FILE": composeEnvFile,

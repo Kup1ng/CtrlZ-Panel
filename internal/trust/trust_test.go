@@ -934,3 +934,63 @@ func TestInstallRepairProvesTheFileAgainstThePreviousRoot(t *testing.T) {
 		t.Errorf("roots/3.json is not the proven file")
 	}
 }
+
+func TestFirstInstallWritesTheDirectoryAndKeepsAHigherRoot(t *testing.T) {
+	ks := newKeyset(t)
+	r := firstRoot(t, ks)
+	raw, err := EncodeRoot(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !GrantHas(r, signv1.Role_ROLE_POLICY, PublicOf(ks.policy)) || GrantHas(r, signv1.Role_ROLE_POLICY, PublicOf(ks.catalog)) {
+		t.Fatal("GrantHas does not tell this host's key from another")
+	}
+	dir := t.TempDir()
+	if err := FirstInstall(dir, raw, PublicOf(ks.catalog), Versions{Panel: "1.0.0", Node: 5}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadRootFile(filepath.Join(dir, RootFile))
+	if err != nil || got.Version != r.Version {
+		t.Fatalf("root %v %v", got, err)
+	}
+	keys, err := ReadCatalogKeys(dir)
+	if err != nil || len(keys.Panel) != 1 || keys.Panel[0] != KeyIDHex(PublicOf(ks.catalog)) || len(keys.Offline) != 0 {
+		t.Fatalf("%+v %v", keys, err)
+	}
+	// An older release installed again lowers neither the node version nor the root.
+	if err := FirstInstall(dir, raw, PublicOf(ks.catalog), Versions{Panel: "0.9.0", Node: 3}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	v, err := ReadVersions(dir)
+	if err != nil || v.Node != 5 || v.Panel != "0.9.0" {
+		t.Fatalf("%+v %v", v, err)
+	}
+	// An installed root of a higher version stays.
+	higher := proto.Clone(r).(*signv1.Root)
+	higher.Version = r.Version + 1
+	hb, _ := EncodeRoot(higher)
+	if err := writeAtomic(dir, RootFile, hb, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := FirstInstall(dir, raw, PublicOf(ks.catalog), Versions{Panel: "1.0.0", Node: 5}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := ReadRootFile(filepath.Join(dir, RootFile)); after.Version != higher.Version {
+		t.Fatal("a rotation was undone by installing the release again")
+	}
+	if err := FirstInstall(t.TempDir(), []byte("{}"), PublicOf(ks.catalog), Versions{}, false, false); err == nil {
+		t.Fatal("a root that is not a root was installed")
+	}
+}
+
+func TestFirstInstallRestoreWritesNoCatalogKeys(t *testing.T) {
+	ks := newKeyset(t)
+	raw, _ := EncodeRoot(firstRoot(t, ks))
+	dir := t.TempDir()
+	if err := FirstInstall(dir, raw, PublicOf(ks.catalog), Versions{Panel: "1"}, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, CatalogKeysFile)); !os.IsNotExist(err) {
+		t.Fatal("a restore install wrote catalog-keys.json")
+	}
+}

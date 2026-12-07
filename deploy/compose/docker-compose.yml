@@ -307,6 +307,9 @@ services:
       CTRLZ_BUNDLES_DIR: /srv/ctrlz/bundles
       # root.json comes from the trust directory (root-owned, read-only) and never from the bundles directory the worker writes (p6-ops 3.3, O2b-r1-3).
       CTRLZ_TRUST_DIR: /etc/ctrlz/trust
+      # The upload inbox (the one read-write bind of the admin) and the public half of acme_key, which an EAB value is sealed to (p6-ops 3.3, 10.1).
+      CTRLZ_INBOX_DIR: /srv/ctrlz/inbox
+      CTRLZ_ACME_KEY_PUB_FILE: /run/secrets/acme_key_pub
       # The public halves of the intake keys: an uploaded certificate's private key is sealed to them (spec P4 3.3, 4.3).
       CTRLZ_WILDCARD_INTAKE_PUB_FILE: /run/secrets/wildcard_intake_pub
       CTRLZ_WEB_INTAKE_PUB_FILE: /run/secrets/web_intake_pub
@@ -368,6 +371,13 @@ services:
       # The optional release mirror of the update classes (p6-ops 6.1): an HTTPS base with index.json and the .ctrlz files. Empty, the default, means
       # offline only. It can withhold a release, never forge one, since every file is verified against the root.
       CTRLZ_RELEASE_MIRROR: ${CTRLZ_RELEASE_MIRROR:-}
+      # The update engine of p6-ops 6 (internal/updates): the three directories come together or not at all (a worker with none of them has no
+      # engine, so no inbox import, scheduler, alerts or retention), and the two secrets are the files mounted below.
+      CTRLZ_BUNDLES_DIR: /srv/ctrlz/bundles
+      CTRLZ_INBOX_DIR: /srv/ctrlz/inbox
+      CTRLZ_TRUST_DIR: /etc/ctrlz/trust
+      CTRLZ_CATALOG_KEY_FILE: /run/secrets/catalog_key
+      CTRLZ_EGRESS_PROXY_FILE: /run/secrets/egress_proxy
     # The preview job and the janitor are two ClickHouse users, one secret each (P5 3.4). The rest is P6's (p6-ops 3.3): acme_key (X25519, seals the
     # ACME account keys and EAB values) with its public half, catalog_key (Ed25519, signs the geoip and dnsroot manifests), egress_proxy (one line or
     # empty: the proxy of internal/fetch) and the public halves of the two intake keys, to which an issued key is sealed. The worker is the one

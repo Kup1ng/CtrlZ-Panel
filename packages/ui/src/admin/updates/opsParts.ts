@@ -113,11 +113,13 @@ export const ROLLBACK_KINDS = ROLLBACK_BUNDLE_KINDS;
 
 export const isDataKind = (kind: BundleKind): boolean => DATA_KINDS.includes(kind);
 
-/** A `staged` or `previous` row can be named active; an `active` one already is and a `failed` one holds no files (`bundle_state`). */
-export const canActivate = (row: Pick<BundleRow, "state">): boolean => row.state === "staged" || row.state === "previous";
-
-/** What `:activate` does to a bundle of this kind, for the confirm: a data kind goes into use, any other only changes what the node pages offer first. */
-export const activateEffect = (kind: BundleKind): "puts_in_use" | "names_only" => (isDataKind(kind) ? "puts_in_use" : "names_only");
+/**
+ * Only a `staged` row of a binary kind can be named active (p6-ops 10.1, O13-r2-1). A data kind is activated by its importer when it is
+ * staged, so the route answers `kind_refused` for it; a `previous` row answers `bundle_state` (it comes back through `:rollback`), and an
+ * `active` or `failed` row is not one to activate. What the action does is always the one `names_only` text: it changes the version the node
+ * pages offer first and installs nothing.
+ */
+export const canActivate = (row: Pick<BundleRow, "state" | "kind">): boolean => row.state === "staged" && !isDataKind(row.kind);
 
 /**
  * Rollback goes from the `active` row to the `previous` one of the same kind, and only where the kind has an importer that can. Without a

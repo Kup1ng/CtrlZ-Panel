@@ -140,7 +140,7 @@ func (e Env) withDefaults() Env {
 // added to the switch without a line here, or without a row in the table of what each
 // credential state may do, fails TestCommandsMatchTheDispatch or TestEveryOperationHasARow.
 func Commands() []string {
-	return []string{"bootstrap", "reset-password", "reset-totp", "unlock", "keys", "rekey", "audit-note", "audit", "sms"}
+	return []string{"bootstrap", "reset-password", "reset-totp", "unlock", "keys", "rekey", "audit-note", "audit", "sms", "bundles", "acme"}
 }
 
 // Run is `ctrlz-admin <command>`. It returns the process exit code.
@@ -176,6 +176,10 @@ func RunWith(ctx context.Context, args []string, env Env) int {
 		err = runAudit(ctx, env, rest)
 	case "sms":
 		err = runSMS(ctx, env, rest)
+	case "bundles":
+		err = runBundles(ctx, env, rest)
+	case "acme":
+		err = runACME(ctx, env, rest)
 	default:
 		fmt.Fprintf(env.Stderr, "ctrlz-admin: unknown command %q\n", cmd)
 		return usage(env.Stderr)
@@ -228,6 +232,8 @@ func usageTo(w io.Writer) {
   sms pending                                  list gateway credentials saved in the panel that wait for you
   sms confirm <provider> --hint H --fingerprint F   make those credentials the active ones (the panel cannot); F is what the PUT that saved them returned
   sms discard <provider>                       drop those credentials (the panel refuses a new pair while one waits)
+  bundles [--kind K] [--json]                  the bundle rows (kind, version, state, error code); install step 6 reads --json
+  acme [--json]                                the ACME accounts without a key or an EAB secret
 `)
 }
 

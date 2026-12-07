@@ -59,33 +59,48 @@ import (
 // toolcmd.Go and toolcmd.Git, which judge the verb, the flags and the environment by value, and expose no field
 // of the command to reassign. A program added here is a reviewed line.
 var execPrograms = map[string]string{
-	"touch":  "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
-	"mkfifo": "the tests of internal/bundleroot and internal/hub/hubinstall plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
+	"nft":        "internal/hostexec runs it as root, with a fixed environment and from a closed list: loads and checks the host firewall table",
+	"systemctl":  "internal/hostexec runs it as root, with a fixed environment and from a closed list: reloads, enables and masks the host units and restarts chrony",
+	"ip":         "internal/hostexec runs it as root, with a fixed environment and from a closed list: reads the addresses, routes and neighbours of the host",
+	"sysctl":     "internal/hostexec runs it as root, with a fixed environment and from a closed list: reads the kernel settings the firewall relies on",
+	"netplan":    "internal/hostexec runs it as root, with a fixed environment and from a closed list: applies the override the install wrote",
+	"dpkg-query": "internal/hostexec runs it as root, with a fixed environment and from a closed list: asks which packages are installed (the refusal of a foreign container engine)",
+	"sh":         "internal/hostexec runs it as root, with a fixed environment and from a closed list: runs the release's own scripts, which are the only place a container runtime is named",
+	"touch":      "internal/hub/hubtrust/nts_dropin_test.go runs the host's touch the way the chrony drop-in does, on a scratch file",
+	"mkfifo":     "the tests of internal/bundleroot, internal/hub/hubinstall and internal/updates plant a FIFO the way a compromised worker can (O2b-r1-4); syscall is not allowed in a test file, so the host's mkfifo makes it, with no shell, on a path in t.TempDir",
 }
 
 // execProgramFile narrows a program of execPrograms to the files that may start it (HA-r1-2): touch is the drop-in test's
 // and nobody else's, so a later hub or node file that runs it with a path it was given still fails the lint. A program with no
 // entry here may be started by any file.
 var execProgramFile = map[string][]string{
-	"touch":  {"internal/hub/hubtrust/nts_dropin_test.go"},
-	"mkfifo": {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go"},
+	"nft":        {"internal/hostexec/hostexec.go"},
+	"systemctl":  {"internal/hostexec/hostexec.go"},
+	"ip":         {"internal/hostexec/hostexec.go"},
+	"sysctl":     {"internal/hostexec/hostexec.go"},
+	"netplan":    {"internal/hostexec/hostexec.go"},
+	"dpkg-query": {"internal/hostexec/hostexec.go"},
+	"sh":         {"internal/hostexec/hostexec.go"},
+	"touch":      {"internal/hub/hubtrust/nts_dropin_test.go"},
+	"mkfifo":     {"internal/bundleroot/bundleroot_unix_test.go", "internal/hub/hubinstall/workerdir_unix_test.go", "internal/updates/hygiene_unix_test.go"},
 }
 
 // execFromVariable are the files that start the host shell through a variable (found with LookPath), each with
 // the reason.
 var execFromVariable = map[string]string{
-	"internal/admincli/keyidentity_test.go":     "runs scripts/gen-secrets.sh with the host shell",
-	"internal/admincli/review_r5_admin_test.go": "runs scripts/gen-secrets.sh with the host shell",
-	"internal/lint/clientscript_test.go":        "runs scripts/client/ctrlz-linux.sh with the host shell, against a scratch tree and stand-in commands",
-	"internal/lint/composenet_test.go":          "runs scripts/compose-net-test.sh with the host shell",
-	"internal/lint/domainapplyscript_test.go":   "runs scripts/domain-apply.sh against a stub docker on the PATH, with the host shell",
-	"internal/lint/domainapplycerts_test.go":    "runs scripts/domain-apply.sh --certs-only against a stub docker on the PATH, with the host shell",
-	"internal/lint/composesmoke_test.go":        "runs a block of scripts/compose-smoke.sh with the host shell",
-	"internal/lint/compose_p1_test.go":          "runs scripts/image-smoke.sh with the host shell",
-	"internal/lint/compose_test.go":             "runs scripts/gen-secrets.sh with the host shell",
-	"internal/lint/secretcanary_test.go":        "runs scripts/secret-canary.sh with the host shell",
-	"internal/lint/selectprofile_test.go":       "runs scripts/select-profile.sh in a scratch tree with the host shell",
-	"internal/lint/rotatespool_test.go":         "runs scripts/rotate-spool-key.sh against a stub docker on the PATH, with the host shell",
+	"internal/admincli/keyidentity_test.go":       "runs scripts/gen-secrets.sh with the host shell",
+	"internal/admincli/review_r5_admin_test.go":   "runs scripts/gen-secrets.sh with the host shell",
+	"internal/lint/clientscript_test.go":          "runs scripts/client/ctrlz-linux.sh with the host shell, against a scratch tree and stand-in commands",
+	"internal/lint/composenet_test.go":            "runs scripts/compose-net-test.sh with the host shell",
+	"internal/lint/domainapplyscript_test.go":     "runs scripts/domain-apply.sh against a stub docker on the PATH, with the host shell",
+	"internal/lint/domainapplycerts_test.go":      "runs scripts/domain-apply.sh --certs-only against a stub docker on the PATH, with the host shell",
+	"internal/lint/composesmoke_test.go":          "runs a block of scripts/compose-smoke.sh with the host shell",
+	"internal/lint/compose_p1_test.go":            "runs scripts/image-smoke.sh with the host shell",
+	"internal/lint/compose_test.go":               "runs scripts/gen-secrets.sh with the host shell",
+	"internal/lint/secretcanary_test.go":          "runs scripts/secret-canary.sh with the host shell",
+	"internal/lint/selectprofile_test.go":         "runs scripts/select-profile.sh in a scratch tree with the host shell",
+	"internal/lint/rotatespool_test.go":           "runs scripts/rotate-spool-key.sh against a stub docker on the PATH, with the host shell",
+	"internal/lint/hostcompose_bootstrap_test.go": "runs the admin-bootstrap verb of scripts/host-compose.sh against a stub docker on the PATH, with the host shell",
 }
 
 // execSelf are the files that re-run the running test binary, named os.Args[0], in a child process (to read what

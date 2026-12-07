@@ -74,6 +74,8 @@ func notKeyCommands() map[string]string {
 		"ctrlz-admin audit":          "walks the audit hash chain",
 		"ctrlz catalog":              "the lab command that loads a catalog fixture: it reads no key file and judges no sealed value (the catalog key is data of the fixture)",
 		"ctrlz domain-apply":         "opens the sealed key of an uploaded panel or admin certificate with the web intake key (an X25519 key of its own, not a keyring key); it derives no keyring key and decides no keyring identity",
+		"ctrlz-admin bundles":        "lists bundle rows; no key is read and no sealed column is selected",
+		"ctrlz-admin acme":           "lists the ACME accounts without key_ct or eab_hmac_ct, which the admin role cannot select; it opens nothing",
 		"ctrlz-admin sms":            "copies pending sealed SMS credentials over the active ones without opening them; a rekey re-seals both",
 		"ctrlz root":                 "the offline root-of-trust tool (p6-ops 4.1): generates, reads and signs with Ed25519 root key files that a person holds off the host; no keyring key is derived and no sealed value is opened, and the key files are not of the key domains",
 		"ctrlz migrate-analytics":    "applies the ClickHouse migrations with the ClickHouse migrator's own password file; no sealed value, no key file of the key domains and nothing derived",

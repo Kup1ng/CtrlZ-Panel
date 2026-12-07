@@ -28,7 +28,7 @@
 # containers possibly still running: running the script again repairs it, it is safe to repeat.
 # The stack must be up (the one-shot reaches the database over the compose network and the Caddy volume must exist).
 #
-# `domain-apply.sh --certs-only` (p6-ops 5.6) is the daily timer's run (deploy/host/systemd/ctrlz-cert-apply.*): for hosts that are
+# `domain-apply.sh --certs-only` (p6-ops 5.6) is the daily timer's run (deploy/host/units/ctrlz-cert-apply.*): for hosts that are
 # already applied it picks the certificates again, and only a renewal's new pair and snippet change. The one-shot keeps the snippet
 # it replaces as <host>.caddy.prev; the script validates the Caddyfile in a one-shot of the Caddy image, restarts caddy only when a
 # file changed, waits 30 s for it, and records applied_panel_cert_id and applied_admin_cert_id. After a failure the kept snippets are

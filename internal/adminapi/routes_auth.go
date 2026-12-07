@@ -299,9 +299,9 @@ func (s *Server) loginHolding(ctx context.Context, b gen.AdminLoginRequest, defe
 					httpx.SetCookie(ctx, c)
 				}
 			}
-			state := gen.Ready
+			state := gen.AdminLoginResultStateReady
 			if credstate.Class(credstate.Admin, apispec.Admin, cur.State) != credstate.Allow {
-				state = gen.SetupRequired
+				state = gen.AdminLoginResultStateSetupRequired
 			}
 			return gen.AdminLoginResult{State: state}, nil
 		},

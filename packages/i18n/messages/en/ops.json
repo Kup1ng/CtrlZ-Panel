@@ -139,6 +139,7 @@
     "zone_invalid": "the root zone did not pass its checks",
     "clock_wrong": "the clock of the panel or of the source is off",
     "node_refused": "a node refused the bundle",
+    "tree_missing": "the bundles directory is not the one the panel expects; check the mount, or create its .tree file by hand if the data was lost",
     "unknown": "something went wrong"
   },
   "acmeError": {
@@ -287,7 +288,6 @@
       "asked": "Rollback of {name} was asked"
     },
     "effect": {
-      "puts_in_use": "Version {version} of {name} goes into use. The version in use now becomes the previous one, and every node that wants this kind fetches the new one.",
       "names_only": "This only changes the version that the node pages offer first. Nothing is installed anywhere: installing stays a command that you run on each node.",
       "rollback": "The importer of {name} is asked to bring the previous version back. Nodes then fetch it, and version {version} stays on the panel as a staged one."
     }

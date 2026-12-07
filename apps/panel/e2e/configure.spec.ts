@@ -550,7 +550,13 @@ for (const {lang, dir} of LANGS) {
       };
       const closers = {
         "the X": (page: Page) => dialog(page).getByRole("button", {name: commonText(lang, "close"), exact: true}).click(),
-        Escape: (page: Page) => page.keyboard.press("Escape"),
+        // A key goes to the focused element. After Stay here the confirm unmounts and React Aria hands the focus back to the dialog a frame later;
+        // an Escape sent in that gap lands on the body and nothing handles it (the red en run of 47889042372). A person's Escape is never that
+        // fast, so the test waits for the focus to be somewhere before it presses, which is what a person waits for.
+        Escape: async (page: Page) => {
+          await page.waitForFunction(() => document.activeElement !== null && document.activeElement !== document.body);
+          await page.keyboard.press("Escape");
+        },
       };
 
       for (const [how, close] of Object.entries(closers)) {

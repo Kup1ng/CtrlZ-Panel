@@ -391,6 +391,7 @@
     "window_too_long": "This window is longer than the counts allow. Choose a shorter one.",
     "same_node": "Choose two different nodes.",
     "unknown_node": "This node is not in the list.",
+    "wildcard_only": "A zone can be named only for a wildcard certificate.",
     "body": {
       "invalid": "The text was refused. Check the number of placeholders, and remove any link.",
       "too_long": "The text needs more than one billed part. A login-code text or a security notice must fit one part."
@@ -763,7 +764,8 @@
         "dns_request": "Node DNS status requested",
         "xray_fetch": "Xray version fetched for a node",
         "resolver_update": "Node resolver replaced",
-        "bind_change": "Node bind addresses changed"
+        "bind_change": "Node bind addresses changed",
+        "bundle_fetch": "Bundle fetch requested for a node"
       },
       "pair": {
         "create": "Node pair created",
@@ -778,7 +780,8 @@
       },
       "certificate": {
         "upload": "Certificate uploaded",
-        "retire": "Certificate retired"
+        "retire": "Certificate retired",
+        "revoke": "Certificate revocation requested"
       },
       "xray_config": {
         "create": "Xray exit added",
@@ -786,6 +789,20 @@
         "delete": "Xray exit deleted",
         "reveal": "Xray configuration shown",
         "copy": "Xray exit copied"
+      },
+      "acme": {
+        "settings": "Automatic certificate settings changed",
+        "terms_accepted": "Certificate authority terms accepted",
+        "account_deactivate": "Certificate authority account deactivation requested",
+        "issue": "Certificate order requested"
+      },
+      "bundle": {
+        "upload": "Bundle file uploaded",
+        "activate": "Bundle version activation requested",
+        "rollback": "Bundle rollback requested"
+      },
+      "update": {
+        "class": "Update class switched or fetched now"
       }
     },
     "params": {
@@ -852,7 +869,17 @@
       "mode": "Mode",
       "groups": "Groups",
       "upstreams": "Upstreams",
-      "rules": "Rules"
+      "rules": "Rules",
+      "auto_admin": "Automatic for the admin host",
+      "auto_panel": "Automatic for the panel host",
+      "ca": "Certificate authority",
+      "class": "Update class",
+      "eab_changed": "Account key values given",
+      "fetch": "Fetch requested",
+      "purpose": "Purpose",
+      "reason": "Reason",
+      "rows": "Rows",
+      "size_bytes": "Size in bytes"
     }
   }
 }

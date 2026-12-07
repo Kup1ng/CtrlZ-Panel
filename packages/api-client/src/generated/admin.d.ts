@@ -686,9 +686,10 @@ export interface paths {
          * Make an enrolment token and its install command (p4-nodes 4.2 step 1)
          * @description The token is 32 random bytes, valid 15 minutes, single use, optionally bound to a source address.
          *     Only its SHA-256 is stored. The install command, which holds the token, is in this response and
-         *     nowhere else. When the pin file of the hub, `root.json` or a verified node bundle is not there yet
-         *     the answer is `service_unavailable` and no enrolment is made. Errors: `address_refused`,
-         *     `service_unavailable`, `totp_fresh_required`.
+         *     nowhere else. When the pin file of the hub or `root.json` is not there yet the answer is
+         *     `service_unavailable` and no enrolment is made; when no node bundle passes the checks above the floor
+         *     of `versions.json` (p6-ops 6.2 item 10) it is `no_node_bundle`, also with no enrolment. Errors:
+         *     `address_refused`, `no_node_bundle`, `service_unavailable`, `totp_fresh_required`.
          */
         post: operations["createNodeEnrollment"];
         delete?: never;
@@ -1415,6 +1416,408 @@ export interface paths {
          */
         put: operations["putProxySettings"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The ten update classes with their state (p6-ops 6.1, 6.6, 10.1)
+         * @description One row for each class of 3.2 item 4, in the order of the matrix of 6.1. `path` is the word of the offline column of 6.1 and `held_reason`
+         *     is what an importer holds a version for. Nothing here is a URL, a header or a body.
+         */
+        get: operations["listUpdates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/{class}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch an update class on or off (p6-ops 10.1)
+         * @description The class `certificate` has no switch of its own: its one switch is `acme_settings.enabled`, set by `PUT /settings/acme`. Errors: `class_fixed`.
+         */
+        put: operations["setUpdateEnabled"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/updates/{class}:fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to fetch a class now (p6-ops 10.1)
+         * @description Writes a `fetch` request that the worker takes; the admin has no route out. Errors: `class_offline_only`.
+         */
+        post: operations["fetchUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bundles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The bundle rows, newest first (p6-ops 10.1)
+         * @description Never a path of the store or a hash of a file.
+         */
+        get: operations["listBundles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bundles/{id}:activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Name a staged bundle version as the one the node pages offer first (p6-ops 6.2 item 5, 10.1)
+         * @description Writes an `activate` request that the worker takes. Only a `staged` row of a binary kind; it changes the version the node pages offer first
+         *     and installs nothing. A data kind (`filters`, `services`, `geoip`, `dnsroot`) is activated by its importer when it is staged, so asking for
+         *     it here is `kind_refused`. Errors: `not_found`, `bundle_state`, `below_min_version`, `kind_refused`.
+         */
+        post: operations["activateBundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bundles/{id}:rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)
+         * @description Only `filters`, `services` and `geoip` have an importer that can roll back; the id is the `active` row, and its `previous` row must exist.
+         *     Errors: `not_found`, `bundle_state`, `kind_refused`, `below_min_version`.
+         */
+        post: operations["rollbackBundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bundle-uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The open or latest upload of this admin (p6-ops 10.2)
+         * @description An admin has at most one open upload, so a reload or a second opening finds it here, and so does the result of a finished one.
+         */
+        get: operations["getBundleUpload"];
+        put?: never;
+        /**
+         * Open an upload of a bundle file (p6-ops 6.2, 10.1)
+         * @description The file goes in 1 MiB chunks; `sha256` is the hash of the whole file as the browser computed it, and `:finish` compares it with the one
+         *     the server computes. Errors: `upload_open`, `upload_too_large`, `no_space`.
+         */
+        post: operations["startBundleUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bundle-uploads/{id}/chunks/{n}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * One chunk of an upload (p6-ops 10.1)
+         * @description A raw body of `application/octet-stream`, 1 MiB, the last one shorter, streamed to the inbox by a 32 KiB buffer and never held. The chunk
+         *     that was expected is `next_chunk`; a chunk that was counted already, or one that is not the expected one, is `chunk_order` and writes nothing; a body of the wrong length is `chunk_size` and counts nothing, so the same chunk can be sent again. Errors: `not_found`, `chunk_order`, `chunk_size`.
+         */
+        put: operations["putBundleChunk"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bundle-uploads/{id}:finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End an upload and hand the file to the worker (p6-ops 6.2 item 1, 10.1)
+         * @description The server hashes the file it holds and compares it with the hash given at the start; a file that agrees is renamed to `<sha256>.ctrlz`
+         *     in the inbox and the upload is `received`. Errors: `not_found`, `chunk_order`, `upload_hash`.
+         */
+        post: operations["finishBundleUpload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/bundle-uploads/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Drop an upload that has not been handed over (p6-ops 10.1)
+         * @description Another admin's upload is `not_found`. Errors: `not_found`.
+         */
+        delete: operations["deleteBundleUpload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{id}/bundles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a node was asked to fetch, holds and runs (p6-ops 7.1, 10.1)
+         * @description Wanted, fetched and installed for each kind a node can fetch, and what its last heartbeat said of its root, root zone and reboot. Errors: `not_found`.
+         */
+        get: operations["getNodeBundles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/nodes/{id}/bundles:fetch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask a node to fetch a bundle version (p6-ops 7.1, 10.1)
+         * @description Writes the node's `node_bundle_wants` row for the kind; the hub lists it in `wanted_bundles`. Only an active node, and only `node`, `xray`,
+         *     `unbound` and `os_debs` (the others are served to every node by the hub). The version must be `staged` or `active`.
+         *     Errors: `not_found`, `bundle_state`, `kind_refused`, `node_state`.
+         */
+        post: operations["fetchNodeBundle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The root of trust, its grants and what each node holds (p6-ops 4.2, 10.1)
+         * @description Key ids and times only, never a key.
+         */
+        get: operations["getTrust"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/acme": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The ACME switch, CA, accounts and host records (p6-ops 5.2, 5.6, 10.1)
+         * @description The `eab` fields are write-only: the answer says whether they are set and holds no value.
+         */
+        get: operations["getAcmeSettings"];
+        /**
+         * Change the ACME settings (p6-ops 5.2, 5.6, 10.1)
+         * @description `eab` is sealed to the public half of `acme_key` and never read back. `auto_panel` and `auto_admin` need the CA `letsencrypt` and the CAA
+         *     records of 5.6 seen in the last 24 hours. Errors: `acme_eab_needed`, `caa_ca`, `caa_not_seen`.
+         */
+        put: operations["putAcmeSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acme/accounts/{ca}:accept-terms": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept the CA's terms for an account (p6-ops 5.2, 10.1)
+         * @description The value must be the `terms_url` the worker stored; a different one is refused. Errors: `terms_changed`.
+         */
+        post: operations["acceptAcmeTerms"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acme/accounts/{ca}:deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to deactivate an account at its CA (p6-ops 5.2, 10.1)
+         * @description Errors: `acme_not_ready`.
+         */
+        post: operations["deactivateAcmeAccount"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/acme/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The last ACME orders with acked and seen for each node (p6-ops 5.3, 10.1)
+         * @description Never a challenge value or a token.
+         */
+        get: operations["listAcmeOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/certificates:issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue an ACME order now (p6-ops 5.3, 5.4, 10.1)
+         * @description `zone` goes with `wildcard` only. A `test` order is for `wildcard` and uses the staging CA. For `panel` and `admin` the switch of the host
+         *     and the CAA records of 5.6 must stand. Errors: `acme_not_ready`, `order_open`, `domain_not_set`, `zone_not_live`, `test_wildcard_only`,
+         *     `auto_off`, `caa_not_seen`.
+         */
+        post: operations["issueCertificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/certificates/{id}:revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for the revocation of an active certificate (p6-ops 5.5, 10.1)
+         * @description The answer lists every row it took: with `key_compromise` that is every active row of the holder, issued or uploaded. An uploaded row is
+         *     revoked at its own CA, so only `key_compromise` is taken for it and the row is done when it is retired.
+         *     Errors: `not_found`, `revoke_uploaded`, `revoke_open`.
+         */
+        post: operations["revokeCertificate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2170,6 +2573,10 @@ export interface components {
             not_after: string;
             /** Format: date-time */
             created_at: string;
+            ca?: components["schemas"]["AcmeAccountCa"];
+            /** Format: date-time */
+            renew_at?: string;
+            revocation?: components["schemas"]["CertificateRevocationView"];
         };
         CertificatePage: {
             items: components["schemas"]["CertificateView"][];
@@ -2394,6 +2801,269 @@ export interface components {
             grant_width: "exact" | "prefix24" | "carrier";
             probe_urls: string[];
         };
+        /** @enum {string} */
+        UpdateClassName: "filters" | "services" | "geoip" | "dnsroot" | "xray" | "unbound" | "node" | "panel" | "os" | "certificate";
+        /** @enum {string} */
+        BundleKind: "filters" | "services" | "geoip" | "dnsroot" | "xray" | "unbound" | "node" | "os_debs";
+        /** @enum {string} */
+        AcmeCaName: "letsencrypt" | "zerossl";
+        /** @enum {string} */
+        AcmeAccountCa: "letsencrypt" | "letsencrypt_staging" | "zerossl";
+        /** @enum {string} */
+        CertificateKindName: "wildcard" | "panel" | "admin";
+        UpdateRow: {
+            class: components["schemas"]["UpdateClassName"];
+            /** @enum {string} */
+            state: "ok" | "failing" | "stale" | "off" | "never";
+            enabled: boolean;
+            online: boolean;
+            /** @enum {string} */
+            path: "source_files" | "root_zone" | "bundle" | "server_bundle" | "certificate_upload";
+            /** Format: int64 */
+            active_version?: number;
+            /** Format: date-time */
+            activated_at?: string;
+            available_version?: string;
+            /** Format: date-time */
+            last_try_at?: string;
+            /** Format: date-time */
+            last_ok_at?: string;
+            /** Format: date-time */
+            next_try_at?: string;
+            failures: number;
+            last_error?: string;
+            held_reason?: string;
+        };
+        UpdatesView: {
+            items: components["schemas"]["UpdateRow"][];
+        };
+        UpdateEnabledRequest: {
+            enabled: boolean;
+        };
+        BundleRequestAccepted: {
+            /** Format: uuid */
+            id: string;
+        };
+        BundleRow: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["BundleKind"];
+            /** Format: int64 */
+            version: number;
+            tag?: string;
+            /** @enum {string} */
+            origin: "upload" | "cli" | "mirror" | "built";
+            /** @enum {string} */
+            signer: "panel" | "offline";
+            /** Format: int64 */
+            size_bytes: number;
+            /** @enum {string} */
+            state: "staged" | "active" | "previous" | "failed";
+            /** Format: date-time */
+            built_at?: string;
+            /** Format: date-time */
+            expires_at?: string;
+            /** Format: date-time */
+            activated_at?: string;
+            /** Format: int64 */
+            min_version?: number;
+            error_code?: string;
+        };
+        BundlePage: {
+            items: components["schemas"]["BundleRow"][];
+            next_cursor?: string;
+        };
+        BundleUploadStart: {
+            /** Format: int64 */
+            size_bytes: number;
+            /** @example 0000000000000000000000000000000000000000000000000000000000000000 */
+            sha256: string;
+        };
+        BundleUploadCreated: {
+            /** Format: uuid */
+            id: string;
+            chunk_bytes: number;
+        };
+        BundleUploadView: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int64 */
+            size_bytes: number;
+            sha256: string;
+            next_chunk: number;
+            /** @enum {string} */
+            state: "open" | "received" | "taken" | "failed";
+            error_code?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ChunkAccepted: {
+            next_chunk: number;
+        };
+        NodeBundleRow: {
+            /** @enum {string} */
+            kind: "geoip" | "dnsroot" | "xray" | "unbound" | "node" | "os_debs";
+            tag?: string;
+            /** Format: int64 */
+            wanted?: number;
+            /** Format: int64 */
+            fetched?: number;
+            /** @enum {string} */
+            fetch_state?: "fetching" | "ready" | "failed";
+            fetch_code?: string;
+            /** Format: int64 */
+            installed?: number;
+        };
+        RootZoneView: {
+            /** @enum {string} */
+            state: "none" | "fresh" | "stale_online" | "stale_isolated";
+            /** Format: int64 */
+            serial?: number;
+            /** Format: date-time */
+            expires_at?: string;
+        };
+        NodeBundlesView: {
+            items: components["schemas"]["NodeBundleRow"][];
+            /** Format: int64 */
+            root_version?: number;
+            root_zone?: components["schemas"]["RootZoneView"];
+            reboot_required: boolean;
+            os_version?: string;
+        };
+        NodeBundleFetchRequest: {
+            kind: components["schemas"]["BundleKind"];
+            /** Format: int64 */
+            version: number;
+        };
+        TrustGrant: {
+            /** @enum {string} */
+            role: "bundle" | "policy" | "catalog";
+            key_ids: string[];
+            threshold: number;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        TrustNode: {
+            /** Format: uuid */
+            node_id: string;
+            name: string;
+            /** Format: int64 */
+            root_version?: number;
+        };
+        TrustView: {
+            /** Format: int64 */
+            root_version: number;
+            /** Format: date-time */
+            root_expires_at: string;
+            grants: components["schemas"]["TrustGrant"][];
+            nodes: components["schemas"]["TrustNode"][];
+        };
+        AcmeAccountView: {
+            ca: components["schemas"]["AcmeAccountCa"];
+            /** @enum {string} */
+            state: "new" | "terms" | "ready" | "failed";
+            terms_url?: string;
+            accepted: boolean;
+            deactivate_requested: boolean;
+            error_code?: string;
+            kid_url?: string;
+            eab_set: boolean;
+        };
+        AcmeCnameView: {
+            name: string;
+            target: string;
+        };
+        AcmeHostView: {
+            /** @enum {string} */
+            kind: "panel" | "admin";
+            host: string;
+            caa: string[];
+            /** Format: date-time */
+            caa_seen_at?: string;
+            cname?: components["schemas"]["AcmeCnameView"];
+        };
+        AcmeSettingsView: {
+            enabled: boolean;
+            ca: components["schemas"]["AcmeCaName"];
+            auto_panel: boolean;
+            auto_admin: boolean;
+            accounts: components["schemas"]["AcmeAccountView"][];
+            hosts: components["schemas"]["AcmeHostView"][];
+        };
+        AcmeEab: {
+            kid: string;
+            hmac: string;
+        };
+        AcmeSettingsPut: {
+            enabled: boolean;
+            ca: components["schemas"]["AcmeCaName"];
+            auto_panel: boolean;
+            auto_admin: boolean;
+            eab?: components["schemas"]["AcmeEab"];
+        };
+        AcceptTermsRequest: {
+            /** @example https://example.org/terms.pdf */
+            terms_url: string;
+        };
+        AcmeOrderNode: {
+            /** Format: uuid */
+            node_id: string;
+            name: string;
+            /** Format: date-time */
+            acked_at?: string;
+            /** Format: date-time */
+            seen_at?: string;
+        };
+        AcmeOrderRow: {
+            /** Format: uuid */
+            id: string;
+            ca?: components["schemas"]["AcmeAccountCa"];
+            kind: components["schemas"]["CertificateKindName"];
+            /** @enum {string} */
+            purpose: "issue" | "renew" | "test";
+            names: string[];
+            /** @enum {string} */
+            state: "queued" | "presenting" | "validating" | "waiting_node" | "done" | "failed";
+            error_code?: string;
+            error_detail?: string;
+            missing_nodes?: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            finished_at?: string;
+            /** Format: date-time */
+            next_try_at?: string;
+            nodes: components["schemas"]["AcmeOrderNode"][];
+        };
+        AcmeOrderPage: {
+            items: components["schemas"]["AcmeOrderRow"][];
+            next_cursor?: string;
+        };
+        IssueRequest: {
+            kind: components["schemas"]["CertificateKindName"];
+            /** @enum {string} */
+            purpose: "issue" | "test";
+            /** @example dns.example.org */
+            zone?: string;
+        };
+        IssueAccepted: {
+            /** Format: uuid */
+            order_id: string;
+        };
+        RevokeRequest: {
+            /** @enum {string} */
+            reason: "key_compromise" | "superseded" | "cessation";
+        };
+        RevokeAccepted: {
+            ids: string[];
+        };
+        CertificateRevocationView: {
+            /** @enum {string} */
+            reason: "key_compromise" | "superseded" | "cessation";
+            /** Format: date-time */
+            done_at?: string;
+            error_code?: string;
+        };
     };
     responses: {
         /** @description A step-up token for the one request named in `for`. The window is not opened or moved. */
@@ -2451,6 +3121,8 @@ export interface components {
         };
     };
     parameters: {
+        UpdateClass: components["schemas"]["UpdateClassName"];
+        AcmeCa: components["schemas"]["AcmeAccountCa"];
         Id: string;
         /**
          * @description The single-use token a `for` call of `/auth/totp/fresh` made for this very request (p1-auth 3.5a). A credential: never
@@ -4460,6 +5132,516 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProxySettings"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listUpdates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The classes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatesView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setUpdateEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                class: components["parameters"]["UpdateClass"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEnabledRequest"];
+            };
+        };
+        responses: {
+            /** @description The class after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateRow"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    fetchUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                class: components["parameters"]["UpdateClass"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundleRequestAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listBundles: {
+        parameters: {
+            query?: {
+                kind?: components["schemas"]["BundleKind"];
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundlePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    activateBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundleRequestAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rollbackBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundleRequestAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getBundleUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundleUploadView"];
+                };
+            };
+            /** @description This admin has none. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    startBundleUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BundleUploadStart"];
+            };
+        };
+        responses: {
+            /** @description Opened. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundleUploadCreated"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putBundleChunk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                n: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Taken. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChunkAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    finishBundleUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Received, being checked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BundleUploadView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteBundleUpload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Dropped. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getNodeBundles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The node's bundles. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeBundlesView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    fetchNodeBundle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeBundleFetchRequest"];
+            };
+        };
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getTrust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The root. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrustView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getAcmeSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeSettingsView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    putAcmeSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcmeSettingsPut"];
+            };
+        };
+        responses: {
+            /** @description The settings after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeSettingsView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    acceptAcmeTerms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ca: components["parameters"]["AcmeCa"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptTermsRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeAccountView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deactivateAcmeAccount: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ca: components["parameters"]["AcmeCa"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeAccountView"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAcmeOrders: {
+        parameters: {
+            query?: {
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcmeOrderPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    issueCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IssueRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssueAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    revokeCertificate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeRequest"];
+            };
+        };
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeAccepted"];
                 };
             };
             default: components["responses"]["Problem"];

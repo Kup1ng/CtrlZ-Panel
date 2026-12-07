@@ -1,7 +1,8 @@
 // Package hostcli is the command line of the panel host tool, `ctrlz-host` (installed as /usr/local/sbin/ctrlz, p6-ops 9.7).
 // This is its skeleton: the dispatch, the checks and the lock every command shares, and the two commands of package O4,
-// `keys` and `root install`. The other commands of 9.7 are rows of the table below that answer "not built yet" and name the
-// package that builds them, so a package adds a row and a file and changes nothing here.
+// `keys` and `root install`, and, from O10, `install`, `firewall apply`, `doctor`, `status` and `restore-closed`. The commands
+// that are not built are rows of the table below that answer "not built yet" and name the package that builds them, so a package
+// adds a row and a file and changes nothing here.
 //
 // Every command that changes the host runs as root on Ubuntu 24.04 (hostcheck), takes /run/ctrlz-host.lock (hostlock) and
 // prints no secret: it prints key ids, which are public. Output goes to the terminal; run from a unit, the journal has it.
@@ -18,6 +19,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
@@ -61,6 +63,10 @@ type Env struct {
 	// the compose runner belongs to O10 (hostops), which gives it here; until then it is nil and `root install` says it did the
 	// part on disk and ends with ExitPartial.
 	Recreate func(ctx context.Context, services []string) error
+
+	// Ops are the seams of the commands of O10 (install, firewall, doctor, status). A nil field is the real host; a test or the lab
+	// replaces one. ImportBundle, the import of 6.2 in this process, is O3b's: while it is nil, `install` ends at step 6 with ExitNotBuilt.
+	Ops hostops.InstallEnv
 
 	// AllowLab lets a root with the lab keys be installed: a lab build only.
 	AllowLab bool
@@ -109,13 +115,15 @@ func commands() map[string]handler {
 	return map[string]handler{
 		"keys": runKeys,
 		"root": runRoot,
-		// O10 (host tool and install): install, install --check, install --restore, bundle, os, firewall, doctor, status.
-		"install":  notBuilt("install", "O10"),
-		"bundle":   notBuilt("bundle", "O10"),
-		"os":       notBuilt("os", "O10"),
-		"firewall": notBuilt("firewall", "O10"),
-		"doctor":   notBuilt("doctor", "O10"),
-		"status":   notBuilt("status", "O10"),
+		// O10: install (with --check and --restore), firewall apply, restore-closed (the ExecCondition of ctrlz-panel.service), doctor, status.
+		"install":        runInstall,
+		"firewall":       runFirewall,
+		"restore-closed": runRestoreClosed,
+		"doctor":         runDoctor,
+		"status":         runStatus,
+		// Seams: bundle import and verify are the import of 6.2 (O3b); os upgrade is the os part of 7.3 on the panel host.
+		"bundle": notBuilt("bundle", "O3b"),
+		"os":     notBuilt("os", "P7"),
 	}
 }
 
@@ -142,7 +150,9 @@ func Run(ctx context.Context, args []string, env Env) int {
 func usage(env Env) int {
 	fmt.Fprintln(env.Stderr, "usage: ctrlz-host keys --out DIR | keys --new catalog [--out DIR]")
 	fmt.Fprintln(env.Stderr, "       ctrlz-host root install [--yes] FILE")
-	fmt.Fprintln(env.Stderr, "       ctrlz-host install | bundle | os | firewall | doctor | status   (not built yet)")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host install [--check|--restore] --root-hash H [--root FILE] --hub-host A,B [--panel-host H] [--admin-host H] [--profile small|standard] [--ntp a,b] FILE")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host firewall apply | doctor | status | restore-closed")
+	fmt.Fprintln(env.Stderr, "       ctrlz-host bundle | os   (not built yet)")
 	return ExitUsage
 }
 

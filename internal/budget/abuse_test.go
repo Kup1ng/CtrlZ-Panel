@@ -388,7 +388,12 @@ func newHarnessCap(t *testing.T, svc ratelimit.Service, deadCap int) *harness {
 		if c.Key == ratelimit.BySession {
 			auth = apispec.Session
 		}
-		ops = append(ops, apispec.Operation{ID: c.Name, Method: "POST", Path: "/c/" + c.Name, Auth: auth, Rate: c.Name})
+		op := apispec.Operation{ID: c.Name, Method: "POST", Path: "/c/" + c.Name, Auth: auth, Rate: c.Name}
+		// The upload class is the raw-body kind (p6-ops 10.1), which the pipeline starts only with its 1 MiB cap on the operation.
+		if c.Name == ratelimit.AdminUpload {
+			op.MaxBody = httpx.RawBodyLimit
+		}
+		ops = append(ops, op)
 	}
 	now := time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 	lim := ratelimit.New(ratelimit.Config{Service: svc, LocalOnly: true, Now: func() time.Time { return now }})

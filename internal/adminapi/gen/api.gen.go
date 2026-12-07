@@ -18,6 +18,138 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AcmeAccountCa.
+const (
+	AcmeAccountCaLetsencrypt        AcmeAccountCa = "letsencrypt"
+	AcmeAccountCaLetsencryptStaging AcmeAccountCa = "letsencrypt_staging"
+	AcmeAccountCaZerossl            AcmeAccountCa = "zerossl"
+)
+
+// Valid indicates whether the value is a known member of the AcmeAccountCa enum.
+func (e AcmeAccountCa) Valid() bool {
+	switch e {
+	case AcmeAccountCaLetsencrypt:
+		return true
+	case AcmeAccountCaLetsencryptStaging:
+		return true
+	case AcmeAccountCaZerossl:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AcmeAccountViewState.
+const (
+	AcmeAccountViewStateFailed AcmeAccountViewState = "failed"
+	AcmeAccountViewStateNew    AcmeAccountViewState = "new"
+	AcmeAccountViewStateReady  AcmeAccountViewState = "ready"
+	AcmeAccountViewStateTerms  AcmeAccountViewState = "terms"
+)
+
+// Valid indicates whether the value is a known member of the AcmeAccountViewState enum.
+func (e AcmeAccountViewState) Valid() bool {
+	switch e {
+	case AcmeAccountViewStateFailed:
+		return true
+	case AcmeAccountViewStateNew:
+		return true
+	case AcmeAccountViewStateReady:
+		return true
+	case AcmeAccountViewStateTerms:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AcmeCaName.
+const (
+	AcmeCaNameLetsencrypt AcmeCaName = "letsencrypt"
+	AcmeCaNameZerossl     AcmeCaName = "zerossl"
+)
+
+// Valid indicates whether the value is a known member of the AcmeCaName enum.
+func (e AcmeCaName) Valid() bool {
+	switch e {
+	case AcmeCaNameLetsencrypt:
+		return true
+	case AcmeCaNameZerossl:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AcmeHostViewKind.
+const (
+	AcmeHostViewKindAdmin AcmeHostViewKind = "admin"
+	AcmeHostViewKindPanel AcmeHostViewKind = "panel"
+)
+
+// Valid indicates whether the value is a known member of the AcmeHostViewKind enum.
+func (e AcmeHostViewKind) Valid() bool {
+	switch e {
+	case AcmeHostViewKindAdmin:
+		return true
+	case AcmeHostViewKindPanel:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AcmeOrderRowPurpose.
+const (
+	AcmeOrderRowPurposeIssue AcmeOrderRowPurpose = "issue"
+	AcmeOrderRowPurposeRenew AcmeOrderRowPurpose = "renew"
+	AcmeOrderRowPurposeTest  AcmeOrderRowPurpose = "test"
+)
+
+// Valid indicates whether the value is a known member of the AcmeOrderRowPurpose enum.
+func (e AcmeOrderRowPurpose) Valid() bool {
+	switch e {
+	case AcmeOrderRowPurposeIssue:
+		return true
+	case AcmeOrderRowPurposeRenew:
+		return true
+	case AcmeOrderRowPurposeTest:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AcmeOrderRowState.
+const (
+	AcmeOrderRowStateDone        AcmeOrderRowState = "done"
+	AcmeOrderRowStateFailed      AcmeOrderRowState = "failed"
+	AcmeOrderRowStatePresenting  AcmeOrderRowState = "presenting"
+	AcmeOrderRowStateQueued      AcmeOrderRowState = "queued"
+	AcmeOrderRowStateValidating  AcmeOrderRowState = "validating"
+	AcmeOrderRowStateWaitingNode AcmeOrderRowState = "waiting_node"
+)
+
+// Valid indicates whether the value is a known member of the AcmeOrderRowState enum.
+func (e AcmeOrderRowState) Valid() bool {
+	switch e {
+	case AcmeOrderRowStateDone:
+		return true
+	case AcmeOrderRowStateFailed:
+		return true
+	case AcmeOrderRowStatePresenting:
+		return true
+	case AcmeOrderRowStateQueued:
+		return true
+	case AcmeOrderRowStateValidating:
+		return true
+	case AcmeOrderRowStateWaitingNode:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AddressGivenUpKind.
 const (
 	Dns   AddressGivenUpKind = "dns"
@@ -41,16 +173,16 @@ func (e AddressGivenUpKind) Valid() bool {
 
 // Defines values for AdminLoginResultState.
 const (
-	Ready         AdminLoginResultState = "ready"
-	SetupRequired AdminLoginResultState = "setup_required"
+	AdminLoginResultStateReady         AdminLoginResultState = "ready"
+	AdminLoginResultStateSetupRequired AdminLoginResultState = "setup_required"
 )
 
 // Valid indicates whether the value is a known member of the AdminLoginResultState enum.
 func (e AdminLoginResultState) Valid() bool {
 	switch e {
-	case Ready:
+	case AdminLoginResultStateReady:
 		return true
-	case SetupRequired:
+	case AdminLoginResultStateSetupRequired:
 		return true
 	default:
 		return false
@@ -93,6 +225,174 @@ func (e AlertRowSeverity) Valid() bool {
 	case Info:
 		return true
 	case Warning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BundleKind.
+const (
+	BundleKindDnsroot  BundleKind = "dnsroot"
+	BundleKindFilters  BundleKind = "filters"
+	BundleKindGeoip    BundleKind = "geoip"
+	BundleKindNode     BundleKind = "node"
+	BundleKindOsDebs   BundleKind = "os_debs"
+	BundleKindServices BundleKind = "services"
+	BundleKindUnbound  BundleKind = "unbound"
+	BundleKindXray     BundleKind = "xray"
+)
+
+// Valid indicates whether the value is a known member of the BundleKind enum.
+func (e BundleKind) Valid() bool {
+	switch e {
+	case BundleKindDnsroot:
+		return true
+	case BundleKindFilters:
+		return true
+	case BundleKindGeoip:
+		return true
+	case BundleKindNode:
+		return true
+	case BundleKindOsDebs:
+		return true
+	case BundleKindServices:
+		return true
+	case BundleKindUnbound:
+		return true
+	case BundleKindXray:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BundleRowOrigin.
+const (
+	Built  BundleRowOrigin = "built"
+	Cli    BundleRowOrigin = "cli"
+	Mirror BundleRowOrigin = "mirror"
+	Upload BundleRowOrigin = "upload"
+)
+
+// Valid indicates whether the value is a known member of the BundleRowOrigin enum.
+func (e BundleRowOrigin) Valid() bool {
+	switch e {
+	case Built:
+		return true
+	case Cli:
+		return true
+	case Mirror:
+		return true
+	case Upload:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BundleRowSigner.
+const (
+	BundleRowSignerOffline BundleRowSigner = "offline"
+	BundleRowSignerPanel   BundleRowSigner = "panel"
+)
+
+// Valid indicates whether the value is a known member of the BundleRowSigner enum.
+func (e BundleRowSigner) Valid() bool {
+	switch e {
+	case BundleRowSignerOffline:
+		return true
+	case BundleRowSignerPanel:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BundleRowState.
+const (
+	BundleRowStateActive   BundleRowState = "active"
+	BundleRowStateFailed   BundleRowState = "failed"
+	BundleRowStatePrevious BundleRowState = "previous"
+	BundleRowStateStaged   BundleRowState = "staged"
+)
+
+// Valid indicates whether the value is a known member of the BundleRowState enum.
+func (e BundleRowState) Valid() bool {
+	switch e {
+	case BundleRowStateActive:
+		return true
+	case BundleRowStateFailed:
+		return true
+	case BundleRowStatePrevious:
+		return true
+	case BundleRowStateStaged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BundleUploadViewState.
+const (
+	BundleUploadViewStateFailed   BundleUploadViewState = "failed"
+	BundleUploadViewStateOpen     BundleUploadViewState = "open"
+	BundleUploadViewStateReceived BundleUploadViewState = "received"
+	BundleUploadViewStateTaken    BundleUploadViewState = "taken"
+)
+
+// Valid indicates whether the value is a known member of the BundleUploadViewState enum.
+func (e BundleUploadViewState) Valid() bool {
+	switch e {
+	case BundleUploadViewStateFailed:
+		return true
+	case BundleUploadViewStateOpen:
+		return true
+	case BundleUploadViewStateReceived:
+		return true
+	case BundleUploadViewStateTaken:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CertificateKindName.
+const (
+	CertificateKindNameAdmin    CertificateKindName = "admin"
+	CertificateKindNamePanel    CertificateKindName = "panel"
+	CertificateKindNameWildcard CertificateKindName = "wildcard"
+)
+
+// Valid indicates whether the value is a known member of the CertificateKindName enum.
+func (e CertificateKindName) Valid() bool {
+	switch e {
+	case CertificateKindNameAdmin:
+		return true
+	case CertificateKindNamePanel:
+		return true
+	case CertificateKindNameWildcard:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CertificateRevocationViewReason.
+const (
+	CertificateRevocationViewReasonCessation     CertificateRevocationViewReason = "cessation"
+	CertificateRevocationViewReasonKeyCompromise CertificateRevocationViewReason = "key_compromise"
+	CertificateRevocationViewReasonSuperseded    CertificateRevocationViewReason = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the CertificateRevocationViewReason enum.
+func (e CertificateRevocationViewReason) Valid() bool {
+	switch e {
+	case CertificateRevocationViewReasonCessation:
+		return true
+	case CertificateRevocationViewReasonKeyCompromise:
+		return true
+	case CertificateRevocationViewReasonSuperseded:
 		return true
 	default:
 		return false
@@ -194,19 +494,19 @@ func (e FreeCounterRowTransport) Valid() bool {
 
 // Defines values for IngestStatusState.
 const (
-	Delayed IngestStatusState = "delayed"
-	Ok      IngestStatusState = "ok"
-	Stopped IngestStatusState = "stopped"
+	IngestStatusStateDelayed IngestStatusState = "delayed"
+	IngestStatusStateOk      IngestStatusState = "ok"
+	IngestStatusStateStopped IngestStatusState = "stopped"
 )
 
 // Valid indicates whether the value is a known member of the IngestStatusState enum.
 func (e IngestStatusState) Valid() bool {
 	switch e {
-	case Delayed:
+	case IngestStatusStateDelayed:
 		return true
-	case Ok:
+	case IngestStatusStateOk:
 		return true
-	case Stopped:
+	case IngestStatusStateStopped:
 		return true
 	default:
 		return false
@@ -237,6 +537,24 @@ func (e InviteRowState) Valid() bool {
 	}
 }
 
+// Defines values for IssueRequestPurpose.
+const (
+	IssueRequestPurposeIssue IssueRequestPurpose = "issue"
+	IssueRequestPurposeTest  IssueRequestPurpose = "test"
+)
+
+// Valid indicates whether the value is a known member of the IssueRequestPurpose enum.
+func (e IssueRequestPurpose) Valid() bool {
+	switch e {
+	case IssueRequestPurposeIssue:
+		return true
+	case IssueRequestPurposeTest:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for LocaleCode.
 const (
 	LocaleCodeEn LocaleCode = "en"
@@ -249,6 +567,57 @@ func (e LocaleCode) Valid() bool {
 	case LocaleCodeEn:
 		return true
 	case LocaleCodeFa:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeBundleRowFetchState.
+const (
+	NodeBundleRowFetchStateFailed   NodeBundleRowFetchState = "failed"
+	NodeBundleRowFetchStateFetching NodeBundleRowFetchState = "fetching"
+	NodeBundleRowFetchStateReady    NodeBundleRowFetchState = "ready"
+)
+
+// Valid indicates whether the value is a known member of the NodeBundleRowFetchState enum.
+func (e NodeBundleRowFetchState) Valid() bool {
+	switch e {
+	case NodeBundleRowFetchStateFailed:
+		return true
+	case NodeBundleRowFetchStateFetching:
+		return true
+	case NodeBundleRowFetchStateReady:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for NodeBundleRowKind.
+const (
+	NodeBundleRowKindDnsroot NodeBundleRowKind = "dnsroot"
+	NodeBundleRowKindGeoip   NodeBundleRowKind = "geoip"
+	NodeBundleRowKindNode    NodeBundleRowKind = "node"
+	NodeBundleRowKindOsDebs  NodeBundleRowKind = "os_debs"
+	NodeBundleRowKindUnbound NodeBundleRowKind = "unbound"
+	NodeBundleRowKindXray    NodeBundleRowKind = "xray"
+)
+
+// Valid indicates whether the value is a known member of the NodeBundleRowKind enum.
+func (e NodeBundleRowKind) Valid() bool {
+	switch e {
+	case NodeBundleRowKindDnsroot:
+		return true
+	case NodeBundleRowKindGeoip:
+		return true
+	case NodeBundleRowKindNode:
+		return true
+	case NodeBundleRowKindOsDebs:
+		return true
+	case NodeBundleRowKindUnbound:
+		return true
+	case NodeBundleRowKindXray:
 		return true
 	default:
 		return false
@@ -413,19 +782,19 @@ func (e ProxySettingsGrantWidth) Valid() bool {
 
 // Defines values for RegistrationMode.
 const (
-	Closed RegistrationMode = "closed"
-	Invite RegistrationMode = "invite"
-	Open   RegistrationMode = "open"
+	RegistrationModeClosed RegistrationMode = "closed"
+	RegistrationModeInvite RegistrationMode = "invite"
+	RegistrationModeOpen   RegistrationMode = "open"
 )
 
 // Valid indicates whether the value is a known member of the RegistrationMode enum.
 func (e RegistrationMode) Valid() bool {
 	switch e {
-	case Closed:
+	case RegistrationModeClosed:
 		return true
-	case Invite:
+	case RegistrationModeInvite:
 		return true
-	case Open:
+	case RegistrationModeOpen:
 		return true
 	default:
 		return false
@@ -555,6 +924,51 @@ func (e ResolverUpstreamInKind) Valid() bool {
 	}
 }
 
+// Defines values for RevokeRequestReason.
+const (
+	RevokeRequestReasonCessation     RevokeRequestReason = "cessation"
+	RevokeRequestReasonKeyCompromise RevokeRequestReason = "key_compromise"
+	RevokeRequestReasonSuperseded    RevokeRequestReason = "superseded"
+)
+
+// Valid indicates whether the value is a known member of the RevokeRequestReason enum.
+func (e RevokeRequestReason) Valid() bool {
+	switch e {
+	case RevokeRequestReasonCessation:
+		return true
+	case RevokeRequestReasonKeyCompromise:
+		return true
+	case RevokeRequestReasonSuperseded:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RootZoneViewState.
+const (
+	Fresh         RootZoneViewState = "fresh"
+	None          RootZoneViewState = "none"
+	StaleIsolated RootZoneViewState = "stale_isolated"
+	StaleOnline   RootZoneViewState = "stale_online"
+)
+
+// Valid indicates whether the value is a known member of the RootZoneViewState enum.
+func (e RootZoneViewState) Valid() bool {
+	switch e {
+	case Fresh:
+		return true
+	case None:
+		return true
+	case StaleIsolated:
+		return true
+	case StaleOnline:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SmsGatewayRowRole.
 const (
 	Disabled SmsGatewayRowRole = "disabled"
@@ -636,6 +1050,123 @@ func (e StepUpTargetMethod) Valid() bool {
 	case POST:
 		return true
 	case PUT:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TrustGrantRole.
+const (
+	TrustGrantRoleBundle  TrustGrantRole = "bundle"
+	TrustGrantRoleCatalog TrustGrantRole = "catalog"
+	TrustGrantRolePolicy  TrustGrantRole = "policy"
+)
+
+// Valid indicates whether the value is a known member of the TrustGrantRole enum.
+func (e TrustGrantRole) Valid() bool {
+	switch e {
+	case TrustGrantRoleBundle:
+		return true
+	case TrustGrantRoleCatalog:
+		return true
+	case TrustGrantRolePolicy:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateClassName.
+const (
+	UpdateClassNameCertificate UpdateClassName = "certificate"
+	UpdateClassNameDnsroot     UpdateClassName = "dnsroot"
+	UpdateClassNameFilters     UpdateClassName = "filters"
+	UpdateClassNameGeoip       UpdateClassName = "geoip"
+	UpdateClassNameNode        UpdateClassName = "node"
+	UpdateClassNameOs          UpdateClassName = "os"
+	UpdateClassNamePanel       UpdateClassName = "panel"
+	UpdateClassNameServices    UpdateClassName = "services"
+	UpdateClassNameUnbound     UpdateClassName = "unbound"
+	UpdateClassNameXray        UpdateClassName = "xray"
+)
+
+// Valid indicates whether the value is a known member of the UpdateClassName enum.
+func (e UpdateClassName) Valid() bool {
+	switch e {
+	case UpdateClassNameCertificate:
+		return true
+	case UpdateClassNameDnsroot:
+		return true
+	case UpdateClassNameFilters:
+		return true
+	case UpdateClassNameGeoip:
+		return true
+	case UpdateClassNameNode:
+		return true
+	case UpdateClassNameOs:
+		return true
+	case UpdateClassNamePanel:
+		return true
+	case UpdateClassNameServices:
+		return true
+	case UpdateClassNameUnbound:
+		return true
+	case UpdateClassNameXray:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateRowPath.
+const (
+	UpdateRowPathBundle            UpdateRowPath = "bundle"
+	UpdateRowPathCertificateUpload UpdateRowPath = "certificate_upload"
+	UpdateRowPathRootZone          UpdateRowPath = "root_zone"
+	UpdateRowPathServerBundle      UpdateRowPath = "server_bundle"
+	UpdateRowPathSourceFiles       UpdateRowPath = "source_files"
+)
+
+// Valid indicates whether the value is a known member of the UpdateRowPath enum.
+func (e UpdateRowPath) Valid() bool {
+	switch e {
+	case UpdateRowPathBundle:
+		return true
+	case UpdateRowPathCertificateUpload:
+		return true
+	case UpdateRowPathRootZone:
+		return true
+	case UpdateRowPathServerBundle:
+		return true
+	case UpdateRowPathSourceFiles:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for UpdateRowState.
+const (
+	UpdateRowStateFailing UpdateRowState = "failing"
+	UpdateRowStateNever   UpdateRowState = "never"
+	UpdateRowStateOff     UpdateRowState = "off"
+	UpdateRowStateOk      UpdateRowState = "ok"
+	UpdateRowStateStale   UpdateRowState = "stale"
+)
+
+// Valid indicates whether the value is a known member of the UpdateRowState enum.
+func (e UpdateRowState) Valid() bool {
+	switch e {
+	case UpdateRowStateFailing:
+		return true
+	case UpdateRowStateNever:
+		return true
+	case UpdateRowStateOff:
+		return true
+	case UpdateRowStateOk:
+		return true
+	case UpdateRowStateStale:
 		return true
 	default:
 		return false
@@ -760,6 +1291,112 @@ func (e PutSmsTemplateParamsLocale) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// AcceptTermsRequest defines model for AcceptTermsRequest.
+type AcceptTermsRequest struct {
+	TermsUrl string `json:"terms_url"`
+}
+
+// AcmeAccountCa defines model for AcmeAccountCa.
+type AcmeAccountCa string
+
+// AcmeAccountView defines model for AcmeAccountView.
+type AcmeAccountView struct {
+	Accepted            bool                 `json:"accepted"`
+	Ca                  AcmeAccountCa        `json:"ca"`
+	DeactivateRequested bool                 `json:"deactivate_requested"`
+	EabSet              bool                 `json:"eab_set"`
+	ErrorCode           *string              `json:"error_code,omitempty"`
+	KidUrl              *string              `json:"kid_url,omitempty"`
+	State               AcmeAccountViewState `json:"state"`
+	TermsUrl            *string              `json:"terms_url,omitempty"`
+}
+
+// AcmeAccountViewState defines model for AcmeAccountView.State.
+type AcmeAccountViewState string
+
+// AcmeCaName defines model for AcmeCaName.
+type AcmeCaName string
+
+// AcmeCnameView defines model for AcmeCnameView.
+type AcmeCnameView struct {
+	Name   string `json:"name"`
+	Target string `json:"target"`
+}
+
+// AcmeEab defines model for AcmeEab.
+type AcmeEab struct {
+	Hmac string `json:"hmac"`
+	Kid  string `json:"kid"`
+}
+
+// AcmeHostView defines model for AcmeHostView.
+type AcmeHostView struct {
+	Caa       []string         `json:"caa"`
+	CaaSeenAt *time.Time       `json:"caa_seen_at,omitempty"`
+	Cname     *AcmeCnameView   `json:"cname,omitempty"`
+	Host      string           `json:"host"`
+	Kind      AcmeHostViewKind `json:"kind"`
+}
+
+// AcmeHostViewKind defines model for AcmeHostView.Kind.
+type AcmeHostViewKind string
+
+// AcmeOrderNode defines model for AcmeOrderNode.
+type AcmeOrderNode struct {
+	AckedAt *time.Time         `json:"acked_at,omitempty"`
+	Name    string             `json:"name"`
+	NodeId  openapi_types.UUID `json:"node_id"`
+	SeenAt  *time.Time         `json:"seen_at,omitempty"`
+}
+
+// AcmeOrderPage defines model for AcmeOrderPage.
+type AcmeOrderPage struct {
+	Items      []AcmeOrderRow `json:"items"`
+	NextCursor *string        `json:"next_cursor,omitempty"`
+}
+
+// AcmeOrderRow defines model for AcmeOrderRow.
+type AcmeOrderRow struct {
+	Ca           *AcmeAccountCa        `json:"ca,omitempty"`
+	CreatedAt    time.Time             `json:"created_at"`
+	ErrorCode    *string               `json:"error_code,omitempty"`
+	ErrorDetail  *string               `json:"error_detail,omitempty"`
+	FinishedAt   *time.Time            `json:"finished_at,omitempty"`
+	Id           openapi_types.UUID    `json:"id"`
+	Kind         CertificateKindName   `json:"kind"`
+	MissingNodes *[]openapi_types.UUID `json:"missing_nodes,omitempty"`
+	Names        []string              `json:"names"`
+	NextTryAt    *time.Time            `json:"next_try_at,omitempty"`
+	Nodes        []AcmeOrderNode       `json:"nodes"`
+	Purpose      AcmeOrderRowPurpose   `json:"purpose"`
+	State        AcmeOrderRowState     `json:"state"`
+}
+
+// AcmeOrderRowPurpose defines model for AcmeOrderRow.Purpose.
+type AcmeOrderRowPurpose string
+
+// AcmeOrderRowState defines model for AcmeOrderRow.State.
+type AcmeOrderRowState string
+
+// AcmeSettingsPut defines model for AcmeSettingsPut.
+type AcmeSettingsPut struct {
+	AutoAdmin bool       `json:"auto_admin"`
+	AutoPanel bool       `json:"auto_panel"`
+	Ca        AcmeCaName `json:"ca"`
+	Eab       *AcmeEab   `json:"eab,omitempty"`
+	Enabled   bool       `json:"enabled"`
+}
+
+// AcmeSettingsView defines model for AcmeSettingsView.
+type AcmeSettingsView struct {
+	Accounts  []AcmeAccountView `json:"accounts"`
+	AutoAdmin bool              `json:"auto_admin"`
+	AutoPanel bool              `json:"auto_panel"`
+	Ca        AcmeCaName        `json:"ca"`
+	Enabled   bool              `json:"enabled"`
+	Hosts     []AcmeHostView    `json:"hosts"`
 }
 
 // AddressGivenUp defines model for AddressGivenUp.
@@ -899,6 +1536,72 @@ type AuditRow struct {
 	Target *string   `json:"target,omitempty"`
 }
 
+// BundleKind defines model for BundleKind.
+type BundleKind string
+
+// BundlePage defines model for BundlePage.
+type BundlePage struct {
+	Items      []BundleRow `json:"items"`
+	NextCursor *string     `json:"next_cursor,omitempty"`
+}
+
+// BundleRequestAccepted defines model for BundleRequestAccepted.
+type BundleRequestAccepted struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+// BundleRow defines model for BundleRow.
+type BundleRow struct {
+	ActivatedAt *time.Time         `json:"activated_at,omitempty"`
+	BuiltAt     *time.Time         `json:"built_at,omitempty"`
+	ErrorCode   *string            `json:"error_code,omitempty"`
+	ExpiresAt   *time.Time         `json:"expires_at,omitempty"`
+	Id          openapi_types.UUID `json:"id"`
+	Kind        BundleKind         `json:"kind"`
+	MinVersion  *int64             `json:"min_version,omitempty"`
+	Origin      BundleRowOrigin    `json:"origin"`
+	Signer      BundleRowSigner    `json:"signer"`
+	SizeBytes   int64              `json:"size_bytes"`
+	State       BundleRowState     `json:"state"`
+	Tag         *string            `json:"tag,omitempty"`
+	Version     int64              `json:"version"`
+}
+
+// BundleRowOrigin defines model for BundleRow.Origin.
+type BundleRowOrigin string
+
+// BundleRowSigner defines model for BundleRow.Signer.
+type BundleRowSigner string
+
+// BundleRowState defines model for BundleRow.State.
+type BundleRowState string
+
+// BundleUploadCreated defines model for BundleUploadCreated.
+type BundleUploadCreated struct {
+	ChunkBytes int                `json:"chunk_bytes"`
+	Id         openapi_types.UUID `json:"id"`
+}
+
+// BundleUploadStart defines model for BundleUploadStart.
+type BundleUploadStart struct {
+	Sha256    string `json:"sha256"`
+	SizeBytes int64  `json:"size_bytes"`
+}
+
+// BundleUploadView defines model for BundleUploadView.
+type BundleUploadView struct {
+	CreatedAt time.Time             `json:"created_at"`
+	ErrorCode *string               `json:"error_code,omitempty"`
+	Id        openapi_types.UUID    `json:"id"`
+	NextChunk int                   `json:"next_chunk"`
+	Sha256    string                `json:"sha256"`
+	SizeBytes int64                 `json:"size_bytes"`
+	State     BundleUploadViewState `json:"state"`
+}
+
+// BundleUploadViewState defines model for BundleUploadView.State.
+type BundleUploadViewState string
+
 // CertificateCreated defines model for CertificateCreated.
 type CertificateCreated struct {
 	Id       openapi_types.UUID `json:"id"`
@@ -906,22 +1609,38 @@ type CertificateCreated struct {
 	NotAfter time.Time          `json:"not_after"`
 }
 
+// CertificateKindName defines model for CertificateKindName.
+type CertificateKindName string
+
 // CertificatePage defines model for CertificatePage.
 type CertificatePage struct {
 	Items      []CertificateView `json:"items"`
 	NextCursor *string           `json:"next_cursor,omitempty"`
 }
 
+// CertificateRevocationView defines model for CertificateRevocationView.
+type CertificateRevocationView struct {
+	DoneAt    *time.Time                      `json:"done_at,omitempty"`
+	ErrorCode *string                         `json:"error_code,omitempty"`
+	Reason    CertificateRevocationViewReason `json:"reason"`
+}
+
+// CertificateRevocationViewReason defines model for CertificateRevocationView.Reason.
+type CertificateRevocationViewReason string
+
 // CertificateView defines model for CertificateView.
 type CertificateView struct {
-	CreatedAt time.Time             `json:"created_at"`
-	Id        openapi_types.UUID    `json:"id"`
-	Kind      CertificateViewKind   `json:"kind"`
-	Names     []string              `json:"names"`
-	NotAfter  time.Time             `json:"not_after"`
-	NotBefore time.Time             `json:"not_before"`
-	Source    CertificateViewSource `json:"source"`
-	State     CertificateViewState  `json:"state"`
+	Ca         *AcmeAccountCa             `json:"ca,omitempty"`
+	CreatedAt  time.Time                  `json:"created_at"`
+	Id         openapi_types.UUID         `json:"id"`
+	Kind       CertificateViewKind        `json:"kind"`
+	Names      []string                   `json:"names"`
+	NotAfter   time.Time                  `json:"not_after"`
+	NotBefore  time.Time                  `json:"not_before"`
+	RenewAt    *time.Time                 `json:"renew_at,omitempty"`
+	Revocation *CertificateRevocationView `json:"revocation,omitempty"`
+	Source     CertificateViewSource      `json:"source"`
+	State      CertificateViewState       `json:"state"`
 }
 
 // CertificateViewKind defines model for CertificateView.Kind.
@@ -932,6 +1651,11 @@ type CertificateViewSource string
 
 // CertificateViewState defines model for CertificateView.State.
 type CertificateViewState string
+
+// ChunkAccepted defines model for ChunkAccepted.
+type ChunkAccepted struct {
+	NextChunk int `json:"next_chunk"`
+}
 
 // ConfirmNodeEnrollmentRequest defines model for ConfirmNodeEnrollmentRequest.
 type ConfirmNodeEnrollmentRequest struct {
@@ -1103,6 +1827,21 @@ type InviteRow struct {
 // InviteRowState defines model for InviteRow.State.
 type InviteRowState string
 
+// IssueAccepted defines model for IssueAccepted.
+type IssueAccepted struct {
+	OrderId openapi_types.UUID `json:"order_id"`
+}
+
+// IssueRequest defines model for IssueRequest.
+type IssueRequest struct {
+	Kind    CertificateKindName `json:"kind"`
+	Purpose IssueRequestPurpose `json:"purpose"`
+	Zone    *string             `json:"zone,omitempty"`
+}
+
+// IssueRequestPurpose defines model for IssueRequest.Purpose.
+type IssueRequestPurpose string
+
 // KeptRow defines model for KeptRow.
 type KeptRow struct {
 	EndpointId openapi_types.UUID `json:"endpoint_id"`
@@ -1126,6 +1865,38 @@ type NodeAddressesRequest struct {
 type NodeBindRequest struct {
 	DnsBindIp   string `json:"dns_bind_ip"`
 	ProxyBindIp string `json:"proxy_bind_ip"`
+}
+
+// NodeBundleFetchRequest defines model for NodeBundleFetchRequest.
+type NodeBundleFetchRequest struct {
+	Kind    BundleKind `json:"kind"`
+	Version int64      `json:"version"`
+}
+
+// NodeBundleRow defines model for NodeBundleRow.
+type NodeBundleRow struct {
+	FetchCode  *string                  `json:"fetch_code,omitempty"`
+	FetchState *NodeBundleRowFetchState `json:"fetch_state,omitempty"`
+	Fetched    *int64                   `json:"fetched,omitempty"`
+	Installed  *int64                   `json:"installed,omitempty"`
+	Kind       NodeBundleRowKind        `json:"kind"`
+	Tag        *string                  `json:"tag,omitempty"`
+	Wanted     *int64                   `json:"wanted,omitempty"`
+}
+
+// NodeBundleRowFetchState defines model for NodeBundleRow.FetchState.
+type NodeBundleRowFetchState string
+
+// NodeBundleRowKind defines model for NodeBundleRow.Kind.
+type NodeBundleRowKind string
+
+// NodeBundlesView defines model for NodeBundlesView.
+type NodeBundlesView struct {
+	Items          []NodeBundleRow `json:"items"`
+	OsVersion      *string         `json:"os_version,omitempty"`
+	RebootRequired bool            `json:"reboot_required"`
+	RootVersion    *int64          `json:"root_version,omitempty"`
+	RootZone       *RootZoneView   `json:"root_zone,omitempty"`
 }
 
 // NodeDnsRequestAccepted defines model for NodeDnsRequestAccepted.
@@ -1477,6 +2248,29 @@ type ResolverUpstreamIn struct {
 // ResolverUpstreamInKind defines model for ResolverUpstreamIn.Kind.
 type ResolverUpstreamInKind string
 
+// RevokeAccepted defines model for RevokeAccepted.
+type RevokeAccepted struct {
+	Ids []openapi_types.UUID `json:"ids"`
+}
+
+// RevokeRequest defines model for RevokeRequest.
+type RevokeRequest struct {
+	Reason RevokeRequestReason `json:"reason"`
+}
+
+// RevokeRequestReason defines model for RevokeRequest.Reason.
+type RevokeRequestReason string
+
+// RootZoneView defines model for RootZoneView.
+type RootZoneView struct {
+	ExpiresAt *time.Time        `json:"expires_at,omitempty"`
+	Serial    *int64            `json:"serial,omitempty"`
+	State     RootZoneViewState `json:"state"`
+}
+
+// RootZoneViewState defines model for RootZoneView.State.
+type RootZoneViewState string
+
 // RowParams The values an audit row or an alert was recorded with. Scalars and short lists of text, so a row never carries a structure the document does not bound.
 type RowParams = map[string]interface{}
 
@@ -1642,6 +2436,69 @@ type TakenClaim struct {
 // TotpCodeRequest defines model for TotpCodeRequest.
 type TotpCodeRequest struct {
 	Code string `json:"code"`
+}
+
+// TrustGrant defines model for TrustGrant.
+type TrustGrant struct {
+	ExpiresAt time.Time      `json:"expires_at"`
+	KeyIds    []string       `json:"key_ids"`
+	Role      TrustGrantRole `json:"role"`
+	Threshold int            `json:"threshold"`
+}
+
+// TrustGrantRole defines model for TrustGrant.Role.
+type TrustGrantRole string
+
+// TrustNode defines model for TrustNode.
+type TrustNode struct {
+	Name        string             `json:"name"`
+	NodeId      openapi_types.UUID `json:"node_id"`
+	RootVersion *int64             `json:"root_version,omitempty"`
+}
+
+// TrustView defines model for TrustView.
+type TrustView struct {
+	Grants        []TrustGrant `json:"grants"`
+	Nodes         []TrustNode  `json:"nodes"`
+	RootExpiresAt time.Time    `json:"root_expires_at"`
+	RootVersion   int64        `json:"root_version"`
+}
+
+// UpdateClassName defines model for UpdateClassName.
+type UpdateClassName string
+
+// UpdateEnabledRequest defines model for UpdateEnabledRequest.
+type UpdateEnabledRequest struct {
+	Enabled bool `json:"enabled"`
+}
+
+// UpdateRow defines model for UpdateRow.
+type UpdateRow struct {
+	ActivatedAt      *time.Time      `json:"activated_at,omitempty"`
+	ActiveVersion    *int64          `json:"active_version,omitempty"`
+	AvailableVersion *string         `json:"available_version,omitempty"`
+	Class            UpdateClassName `json:"class"`
+	Enabled          bool            `json:"enabled"`
+	Failures         int             `json:"failures"`
+	HeldReason       *string         `json:"held_reason,omitempty"`
+	LastError        *string         `json:"last_error,omitempty"`
+	LastOkAt         *time.Time      `json:"last_ok_at,omitempty"`
+	LastTryAt        *time.Time      `json:"last_try_at,omitempty"`
+	NextTryAt        *time.Time      `json:"next_try_at,omitempty"`
+	Online           bool            `json:"online"`
+	Path             UpdateRowPath   `json:"path"`
+	State            UpdateRowState  `json:"state"`
+}
+
+// UpdateRowPath defines model for UpdateRow.Path.
+type UpdateRowPath string
+
+// UpdateRowState defines model for UpdateRow.State.
+type UpdateRowState string
+
+// UpdatesView defines model for UpdatesView.
+type UpdatesView struct {
+	Items []UpdateRow `json:"items"`
 }
 
 // UploadCertificateRequest defines model for UploadCertificateRequest.
@@ -1925,6 +2782,9 @@ type XrayReleases struct {
 	Releases []string          `json:"releases"`
 }
 
+// AcmeCa defines model for AcmeCa.
+type AcmeCa = AcmeAccountCa
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -1946,6 +2806,9 @@ type StepUpToken = string
 // TemplateKey defines model for TemplateKey.
 type TemplateKey = string
 
+// UpdateClass defines model for UpdateClass.
+type UpdateClass = UpdateClassName
+
 // Problem defines model for Problem.
 type Problem = Error
 
@@ -1960,6 +2823,13 @@ type StepUpMade = StepUp
 
 // Unavailable defines model for Unavailable.
 type Unavailable = Error
+
+// ListAcmeOrdersParams defines parameters for ListAcmeOrders.
+type ListAcmeOrdersParams struct {
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
 
 // ListAlertsParams defines parameters for ListAlerts.
 type ListAlertsParams struct {
@@ -1976,6 +2846,15 @@ type ListAuditParams struct {
 
 	// Action An exact action name.
 	Action *string `form:"action,omitempty" json:"action,omitempty"`
+}
+
+// ListBundlesParams defines parameters for ListBundles.
+type ListBundlesParams struct {
+	Kind *BundleKind `form:"kind,omitempty" json:"kind,omitempty"`
+
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListCertificatesParams defines parameters for ListCertificates.
@@ -2110,14 +2989,26 @@ type RevealXrayConfigParams struct {
 	XCtrlzStepUp *StepUpToken `json:"X-Ctrlz-Step-Up,omitempty"`
 }
 
+// AcceptAcmeTermsJSONRequestBody defines body for AcceptAcmeTerms for application/json ContentType.
+type AcceptAcmeTermsJSONRequestBody = AcceptTermsRequest
+
 // AdminLoginJSONRequestBody defines body for AdminLogin for application/json ContentType.
 type AdminLoginJSONRequestBody = AdminLoginRequest
 
 // AdminTotpFreshJSONRequestBody defines body for AdminTotpFresh for application/json ContentType.
 type AdminTotpFreshJSONRequestBody = AdminFreshRequest
 
+// StartBundleUploadJSONRequestBody defines body for StartBundleUpload for application/json ContentType.
+type StartBundleUploadJSONRequestBody = BundleUploadStart
+
 // UploadCertificateJSONRequestBody defines body for UploadCertificate for application/json ContentType.
 type UploadCertificateJSONRequestBody = UploadCertificateRequest
+
+// RevokeCertificateJSONRequestBody defines body for RevokeCertificate for application/json ContentType.
+type RevokeCertificateJSONRequestBody = RevokeRequest
+
+// IssueCertificateJSONRequestBody defines body for IssueCertificate for application/json ContentType.
+type IssueCertificateJSONRequestBody = IssueRequest
 
 // CreateInviteJSONRequestBody defines body for CreateInvite for application/json ContentType.
 type CreateInviteJSONRequestBody = CreateInviteRequest
@@ -2149,6 +3040,9 @@ type PutNodeAddressesJSONRequestBody = NodeAddressesRequest
 // PutNodeBindAddressesJSONRequestBody defines body for PutNodeBindAddresses for application/json ContentType.
 type PutNodeBindAddressesJSONRequestBody = NodeBindRequest
 
+// FetchNodeBundleJSONRequestBody defines body for FetchNodeBundle for application/json ContentType.
+type FetchNodeBundleJSONRequestBody = NodeBundleFetchRequest
+
 // CreateNodeDnsRequestJSONRequestBody defines body for CreateNodeDnsRequest for application/json ContentType.
 type CreateNodeDnsRequestJSONRequestBody = NodeDnsRequestBody
 
@@ -2175,6 +3069,9 @@ type CreatePairJSONRequestBody = PairRequest
 
 // UpdatePairJSONRequestBody defines body for UpdatePair for application/json ContentType.
 type UpdatePairJSONRequestBody = PairRequest
+
+// PutAcmeSettingsJSONRequestBody defines body for PutAcmeSettings for application/json ContentType.
+type PutAcmeSettingsJSONRequestBody = AcmeSettingsPut
 
 // PutDomainSettingsJSONRequestBody defines body for PutDomainSettings for application/json ContentType.
 type PutDomainSettingsJSONRequestBody = DomainRequest
@@ -2215,6 +3112,9 @@ type PutSmsTemplateJSONRequestBody = SmsTemplateRequest
 // ReissueOneTimePasswordJSONRequestBody defines body for ReissueOneTimePassword for application/json ContentType.
 type ReissueOneTimePasswordJSONRequestBody = Empty
 
+// SetUpdateEnabledJSONRequestBody defines body for SetUpdateEnabled for application/json ContentType.
+type SetUpdateEnabledJSONRequestBody = UpdateEnabledRequest
+
 // CreateUserJSONRequestBody defines body for CreateUser for application/json ContentType.
 type CreateUserJSONRequestBody = CreateUserRequest
 
@@ -2229,6 +3129,15 @@ type ParseXrayTextJSONRequestBody = XrayParseRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// AcceptAcmeTerms Accept the CA's terms for an account (p6-ops 5.2, 10.1)
+	// (POST /acme/accounts/{ca}:accept-terms)
+	AcceptAcmeTerms(w http.ResponseWriter, r *http.Request, ca AcmeCa)
+	// DeactivateAcmeAccount Ask the worker to deactivate an account at its CA (p6-ops 5.2, 10.1)
+	// (POST /acme/accounts/{ca}:deactivate)
+	DeactivateAcmeAccount(w http.ResponseWriter, r *http.Request, ca AcmeCa)
+	// ListAcmeOrders The last ACME orders with acked and seen for each node (p6-ops 5.3, 10.1)
+	// (GET /acme/orders)
+	ListAcmeOrders(w http.ResponseWriter, r *http.Request, params ListAcmeOrdersParams)
 	// ListAlerts Operator alerts, unresolved first
 	// (GET /alerts)
 	ListAlerts(w http.ResponseWriter, r *http.Request, params ListAlertsParams)
@@ -2247,6 +3156,30 @@ type ServerInterface interface {
 	// AdminTotpFresh Prove the authenticator again, for the next two hours, or make a step-up token for one request
 	// (POST /auth/totp/fresh)
 	AdminTotpFresh(w http.ResponseWriter, r *http.Request)
+	// GetBundleUpload The open or latest upload of this admin (p6-ops 10.2)
+	// (GET /bundle-uploads)
+	GetBundleUpload(w http.ResponseWriter, r *http.Request)
+	// StartBundleUpload Open an upload of a bundle file (p6-ops 6.2, 10.1)
+	// (POST /bundle-uploads)
+	StartBundleUpload(w http.ResponseWriter, r *http.Request)
+	// DeleteBundleUpload Drop an upload that has not been handed over (p6-ops 10.1)
+	// (DELETE /bundle-uploads/{id})
+	DeleteBundleUpload(w http.ResponseWriter, r *http.Request, id Id)
+	// PutBundleChunk One chunk of an upload (p6-ops 10.1)
+	// (PUT /bundle-uploads/{id}/chunks/{n})
+	PutBundleChunk(w http.ResponseWriter, r *http.Request, id Id, n int)
+	// FinishBundleUpload End an upload and hand the file to the worker (p6-ops 6.2 item 1, 10.1)
+	// (POST /bundle-uploads/{id}:finish)
+	FinishBundleUpload(w http.ResponseWriter, r *http.Request, id Id)
+	// ListBundles The bundle rows, newest first (p6-ops 10.1)
+	// (GET /bundles)
+	ListBundles(w http.ResponseWriter, r *http.Request, params ListBundlesParams)
+	// ActivateBundle Name a staged bundle version as the one the node pages offer first (p6-ops 6.2 item 5, 10.1)
+	// (POST /bundles/{id}:activate)
+	ActivateBundle(w http.ResponseWriter, r *http.Request, id Id)
+	// RollbackBundle Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)
+	// (POST /bundles/{id}:rollback)
+	RollbackBundle(w http.ResponseWriter, r *http.Request, id Id)
 	// ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
 	// (GET /certificates)
 	ListCertificates(w http.ResponseWriter, r *http.Request, params ListCertificatesParams)
@@ -2256,6 +3189,12 @@ type ServerInterface interface {
 	// RetireCertificate Retire an uploaded certificate (p4-nodes 4.3, 9.2)
 	// (POST /certificates/{id}:retire)
 	RetireCertificate(w http.ResponseWriter, r *http.Request, id Id)
+	// RevokeCertificate Ask for the revocation of an active certificate (p6-ops 5.5, 10.1)
+	// (POST /certificates/{id}:revoke)
+	RevokeCertificate(w http.ResponseWriter, r *http.Request, id Id)
+	// IssueCertificate Queue an ACME order now (p6-ops 5.3, 5.4, 10.1)
+	// (POST /certificates:issue)
+	IssueCertificate(w http.ResponseWriter, r *http.Request)
 	// ListFreeDnsCounters The free DNS counters, hourly, by node, transport, outcome and rcode (p4-nodes 9.2, T-339)
 	// (GET /free-dns/counters)
 	ListFreeDnsCounters(w http.ResponseWriter, r *http.Request, params ListFreeDnsCountersParams)
@@ -2319,6 +3258,12 @@ type ServerInterface interface {
 	// PutNodeBindAddresses Change the bind addresses of a node (p4b-proxy 9.1, 13.1)
 	// (PUT /nodes/{id}/bind-addresses)
 	PutNodeBindAddresses(w http.ResponseWriter, r *http.Request, id Id)
+	// GetNodeBundles What a node was asked to fetch, holds and runs (p6-ops 7.1, 10.1)
+	// (GET /nodes/{id}/bundles)
+	GetNodeBundles(w http.ResponseWriter, r *http.Request, id Id)
+	// FetchNodeBundle Ask a node to fetch a bundle version (p6-ops 7.1, 10.1)
+	// (POST /nodes/{id}/bundles:fetch)
+	FetchNodeBundle(w http.ResponseWriter, r *http.Request, id Id)
 	// CreateNodeDnsRequest Ask the hub to hold, release or fail back a node's DNS answer (SC 8a.4, Requests)
 	// (POST /nodes/{id}/dns-requests)
 	CreateNodeDnsRequest(w http.ResponseWriter, r *http.Request, id Id)
@@ -2364,6 +3309,12 @@ type ServerInterface interface {
 	// UpdatePair Change the members of a pair (p4-nodes 9.2)
 	// (PUT /pairs/{id})
 	UpdatePair(w http.ResponseWriter, r *http.Request, id Id)
+	// GetAcmeSettings The ACME switch, CA, accounts and host records (p6-ops 5.2, 5.6, 10.1)
+	// (GET /settings/acme)
+	GetAcmeSettings(w http.ResponseWriter, r *http.Request)
+	// PutAcmeSettings Change the ACME settings (p6-ops 5.2, 5.6, 10.1)
+	// (PUT /settings/acme)
+	PutAcmeSettings(w http.ResponseWriter, r *http.Request)
 	// GetDomainSettings The domain settings (p4-nodes 9.2, 10.4)
 	// (GET /settings/domain)
 	GetDomainSettings(w http.ResponseWriter, r *http.Request)
@@ -2442,6 +3393,18 @@ type ServerInterface interface {
 	// ReissueOneTimePassword Issue a user a new one-time password (T-536)
 	// (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
 	ReissueOneTimePassword(w http.ResponseWriter, r *http.Request, tenantId openapi_types.UUID, userId openapi_types.UUID, params ReissueOneTimePasswordParams)
+	// GetTrust The root of trust, its grants and what each node holds (p6-ops 4.2, 10.1)
+	// (GET /trust)
+	GetTrust(w http.ResponseWriter, r *http.Request)
+	// ListUpdates The ten update classes with their state (p6-ops 6.1, 6.6, 10.1)
+	// (GET /updates)
+	ListUpdates(w http.ResponseWriter, r *http.Request)
+	// SetUpdateEnabled Switch an update class on or off (p6-ops 10.1)
+	// (PUT /updates/{class})
+	SetUpdateEnabled(w http.ResponseWriter, r *http.Request, class UpdateClass)
+	// FetchUpdate Ask the worker to fetch a class now (p6-ops 10.1)
+	// (POST /updates/{class}:fetch)
+	FetchUpdate(w http.ResponseWriter, r *http.Request, class UpdateClass)
 	// ListUsers Users, newest first
 	// (GET /users)
 	ListUsers(w http.ResponseWriter, r *http.Request, params ListUsersParams)
@@ -2468,6 +3431,24 @@ type ServerInterface interface {
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
 
 type Unimplemented struct{}
+
+// AcceptAcmeTerms Accept the CA's terms for an account (p6-ops 5.2, 10.1)
+// (POST /acme/accounts/{ca}:accept-terms)
+func (_ Unimplemented) AcceptAcmeTerms(w http.ResponseWriter, r *http.Request, ca AcmeCa) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeactivateAcmeAccount Ask the worker to deactivate an account at its CA (p6-ops 5.2, 10.1)
+// (POST /acme/accounts/{ca}:deactivate)
+func (_ Unimplemented) DeactivateAcmeAccount(w http.ResponseWriter, r *http.Request, ca AcmeCa) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAcmeOrders The last ACME orders with acked and seen for each node (p6-ops 5.3, 10.1)
+// (GET /acme/orders)
+func (_ Unimplemented) ListAcmeOrders(w http.ResponseWriter, r *http.Request, params ListAcmeOrdersParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
 
 // ListAlerts Operator alerts, unresolved first
 // (GET /alerts)
@@ -2505,6 +3486,54 @@ func (_ Unimplemented) AdminTotpFresh(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetBundleUpload The open or latest upload of this admin (p6-ops 10.2)
+// (GET /bundle-uploads)
+func (_ Unimplemented) GetBundleUpload(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// StartBundleUpload Open an upload of a bundle file (p6-ops 6.2, 10.1)
+// (POST /bundle-uploads)
+func (_ Unimplemented) StartBundleUpload(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteBundleUpload Drop an upload that has not been handed over (p6-ops 10.1)
+// (DELETE /bundle-uploads/{id})
+func (_ Unimplemented) DeleteBundleUpload(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutBundleChunk One chunk of an upload (p6-ops 10.1)
+// (PUT /bundle-uploads/{id}/chunks/{n})
+func (_ Unimplemented) PutBundleChunk(w http.ResponseWriter, r *http.Request, id Id, n int) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FinishBundleUpload End an upload and hand the file to the worker (p6-ops 6.2 item 1, 10.1)
+// (POST /bundle-uploads/{id}:finish)
+func (_ Unimplemented) FinishBundleUpload(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListBundles The bundle rows, newest first (p6-ops 10.1)
+// (GET /bundles)
+func (_ Unimplemented) ListBundles(w http.ResponseWriter, r *http.Request, params ListBundlesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ActivateBundle Name a staged bundle version as the one the node pages offer first (p6-ops 6.2 item 5, 10.1)
+// (POST /bundles/{id}:activate)
+func (_ Unimplemented) ActivateBundle(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RollbackBundle Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)
+// (POST /bundles/{id}:rollback)
+func (_ Unimplemented) RollbackBundle(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
 // (GET /certificates)
 func (_ Unimplemented) ListCertificates(w http.ResponseWriter, r *http.Request, params ListCertificatesParams) {
@@ -2520,6 +3549,18 @@ func (_ Unimplemented) UploadCertificate(w http.ResponseWriter, r *http.Request,
 // RetireCertificate Retire an uploaded certificate (p4-nodes 4.3, 9.2)
 // (POST /certificates/{id}:retire)
 func (_ Unimplemented) RetireCertificate(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RevokeCertificate Ask for the revocation of an active certificate (p6-ops 5.5, 10.1)
+// (POST /certificates/{id}:revoke)
+func (_ Unimplemented) RevokeCertificate(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// IssueCertificate Queue an ACME order now (p6-ops 5.3, 5.4, 10.1)
+// (POST /certificates:issue)
+func (_ Unimplemented) IssueCertificate(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2649,6 +3690,18 @@ func (_ Unimplemented) PutNodeBindAddresses(w http.ResponseWriter, r *http.Reque
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetNodeBundles What a node was asked to fetch, holds and runs (p6-ops 7.1, 10.1)
+// (GET /nodes/{id}/bundles)
+func (_ Unimplemented) GetNodeBundles(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FetchNodeBundle Ask a node to fetch a bundle version (p6-ops 7.1, 10.1)
+// (POST /nodes/{id}/bundles:fetch)
+func (_ Unimplemented) FetchNodeBundle(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // CreateNodeDnsRequest Ask the hub to hold, release or fail back a node's DNS answer (SC 8a.4, Requests)
 // (POST /nodes/{id}/dns-requests)
 func (_ Unimplemented) CreateNodeDnsRequest(w http.ResponseWriter, r *http.Request, id Id) {
@@ -2736,6 +3789,18 @@ func (_ Unimplemented) DeletePair(w http.ResponseWriter, r *http.Request, id Id)
 // UpdatePair Change the members of a pair (p4-nodes 9.2)
 // (PUT /pairs/{id})
 func (_ Unimplemented) UpdatePair(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetAcmeSettings The ACME switch, CA, accounts and host records (p6-ops 5.2, 5.6, 10.1)
+// (GET /settings/acme)
+func (_ Unimplemented) GetAcmeSettings(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PutAcmeSettings Change the ACME settings (p6-ops 5.2, 5.6, 10.1)
+// (PUT /settings/acme)
+func (_ Unimplemented) PutAcmeSettings(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -2895,6 +3960,30 @@ func (_ Unimplemented) ReissueOneTimePassword(w http.ResponseWriter, r *http.Req
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// GetTrust The root of trust, its grants and what each node holds (p6-ops 4.2, 10.1)
+// (GET /trust)
+func (_ Unimplemented) GetTrust(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListUpdates The ten update classes with their state (p6-ops 6.1, 6.6, 10.1)
+// (GET /updates)
+func (_ Unimplemented) ListUpdates(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetUpdateEnabled Switch an update class on or off (p6-ops 10.1)
+// (PUT /updates/{class})
+func (_ Unimplemented) SetUpdateEnabled(w http.ResponseWriter, r *http.Request, class UpdateClass) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// FetchUpdate Ask the worker to fetch a class now (p6-ops 10.1)
+// (POST /updates/{class}:fetch)
+func (_ Unimplemented) FetchUpdate(w http.ResponseWriter, r *http.Request, class UpdateClass) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListUsers Users, newest first
 // (GET /users)
 func (_ Unimplemented) ListUsers(w http.ResponseWriter, r *http.Request, params ListUsersParams) {
@@ -2945,6 +4034,104 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// AcceptAcmeTerms operation middleware
+func (siw *ServerInterfaceWrapper) AcceptAcmeTerms(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ca" -------------
+	var ca AcmeCa
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ca", chi.URLParam(r, "ca"), &ca, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ca", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcceptAcmeTerms(w, r, ca)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeactivateAcmeAccount operation middleware
+func (siw *ServerInterfaceWrapper) DeactivateAcmeAccount(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "ca" -------------
+	var ca AcmeCa
+
+	err = runtime.BindStyledParameterWithOptions("simple", "ca", chi.URLParam(r, "ca"), &ca, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "ca", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeactivateAcmeAccount(w, r, ca)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAcmeOrders operation middleware
+func (siw *ServerInterfaceWrapper) ListAcmeOrders(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAcmeOrdersParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAcmeOrders(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListAlerts operation middleware
 func (siw *ServerInterfaceWrapper) ListAlerts(w http.ResponseWriter, r *http.Request) {
@@ -3119,6 +4306,232 @@ func (siw *ServerInterfaceWrapper) AdminTotpFresh(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// GetBundleUpload operation middleware
+func (siw *ServerInterfaceWrapper) GetBundleUpload(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBundleUpload(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// StartBundleUpload operation middleware
+func (siw *ServerInterfaceWrapper) StartBundleUpload(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.StartBundleUpload(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteBundleUpload operation middleware
+func (siw *ServerInterfaceWrapper) DeleteBundleUpload(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteBundleUpload(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutBundleChunk operation middleware
+func (siw *ServerInterfaceWrapper) PutBundleChunk(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "n" -------------
+	var n int
+
+	err = runtime.BindStyledParameterWithOptions("simple", "n", chi.URLParam(r, "n"), &n, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "n", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutBundleChunk(w, r, id, n)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FinishBundleUpload operation middleware
+func (siw *ServerInterfaceWrapper) FinishBundleUpload(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FinishBundleUpload(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListBundles operation middleware
+func (siw *ServerInterfaceWrapper) ListBundles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListBundlesParams
+
+	// ------------- Optional query parameter "kind" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "kind", r.URL.Query(), &params.Kind, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "kind"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "kind", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListBundles(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ActivateBundle operation middleware
+func (siw *ServerInterfaceWrapper) ActivateBundle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ActivateBundle(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RollbackBundle operation middleware
+func (siw *ServerInterfaceWrapper) RollbackBundle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RollbackBundle(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListCertificates operation middleware
 func (siw *ServerInterfaceWrapper) ListCertificates(w http.ResponseWriter, r *http.Request) {
 
@@ -3223,6 +4636,46 @@ func (siw *ServerInterfaceWrapper) RetireCertificate(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RetireCertificate(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RevokeCertificate operation middleware
+func (siw *ServerInterfaceWrapper) RevokeCertificate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevokeCertificate(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// IssueCertificate operation middleware
+func (siw *ServerInterfaceWrapper) IssueCertificate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.IssueCertificate(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3789,6 +5242,58 @@ func (siw *ServerInterfaceWrapper) PutNodeBindAddresses(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// GetNodeBundles operation middleware
+func (siw *ServerInterfaceWrapper) GetNodeBundles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetNodeBundles(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FetchNodeBundle operation middleware
+func (siw *ServerInterfaceWrapper) FetchNodeBundle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FetchNodeBundle(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // CreateNodeDnsRequest operation middleware
 func (siw *ServerInterfaceWrapper) CreateNodeDnsRequest(w http.ResponseWriter, r *http.Request) {
 
@@ -4243,6 +5748,34 @@ func (siw *ServerInterfaceWrapper) UpdatePair(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdatePair(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAcmeSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetAcmeSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAcmeSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PutAcmeSettings operation middleware
+func (siw *ServerInterfaceWrapper) PutAcmeSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PutAcmeSettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4859,6 +6392,86 @@ func (siw *ServerInterfaceWrapper) ReissueOneTimePassword(w http.ResponseWriter,
 	handler.ServeHTTP(w, r)
 }
 
+// GetTrust operation middleware
+func (siw *ServerInterfaceWrapper) GetTrust(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTrust(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListUpdates operation middleware
+func (siw *ServerInterfaceWrapper) ListUpdates(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListUpdates(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetUpdateEnabled operation middleware
+func (siw *ServerInterfaceWrapper) SetUpdateEnabled(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "class" -------------
+	var class UpdateClass
+
+	err = runtime.BindStyledParameterWithOptions("simple", "class", chi.URLParam(r, "class"), &class, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "class", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetUpdateEnabled(w, r, class)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// FetchUpdate operation middleware
+func (siw *ServerInterfaceWrapper) FetchUpdate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "class" -------------
+	var class UpdateClass
+
+	err = runtime.BindStyledParameterWithOptions("simple", "class", chi.URLParam(r, "class"), &class, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "class", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.FetchUpdate(w, r, class)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListUsers operation middleware
 func (siw *ServerInterfaceWrapper) ListUsers(w http.ResponseWriter, r *http.Request) {
 
@@ -5409,6 +7022,69 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/settings/proxy", wrapper.PutProxySettings)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/updates", wrapper.ListUpdates)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/updates/{class}", wrapper.SetUpdateEnabled)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/updates/{class}:fetch", wrapper.FetchUpdate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/bundles", wrapper.ListBundles)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/bundles/{id}:activate", wrapper.ActivateBundle)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/bundles/{id}:rollback", wrapper.RollbackBundle)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/bundle-uploads", wrapper.GetBundleUpload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/bundle-uploads", wrapper.StartBundleUpload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/bundle-uploads/{id}/chunks/{n}", wrapper.PutBundleChunk)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/bundle-uploads/{id}:finish", wrapper.FinishBundleUpload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/bundle-uploads/{id}", wrapper.DeleteBundleUpload)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/nodes/{id}/bundles", wrapper.GetNodeBundles)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/nodes/{id}/bundles:fetch", wrapper.FetchNodeBundle)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/trust", wrapper.GetTrust)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/settings/acme", wrapper.GetAcmeSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/settings/acme", wrapper.PutAcmeSettings)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/acme/accounts/{ca}:accept-terms", wrapper.AcceptAcmeTerms)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/acme/accounts/{ca}:deactivate", wrapper.DeactivateAcmeAccount)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/acme/orders", wrapper.ListAcmeOrders)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/certificates:issue", wrapper.IssueCertificate)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/certificates/{id}:revoke", wrapper.RevokeCertificate)
+	})
 
 	return r
 }
@@ -5436,6 +7112,136 @@ type SessionExpiredJSONResponse Error
 type StepUpMadeJSONResponse StepUp
 
 type UnavailableJSONResponse Error
+
+type AcceptAcmeTermsRequestObject struct {
+	Ca   AcmeCa `json:"ca"`
+	Body *AcceptAcmeTermsJSONRequestBody
+}
+
+type AcceptAcmeTermsResponseObject interface {
+	VisitAcceptAcmeTermsResponse(w http.ResponseWriter) error
+}
+
+type AcceptAcmeTerms200JSONResponse AcmeAccountView
+
+func (response AcceptAcmeTerms200JSONResponse) VisitAcceptAcmeTermsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptAcmeTermsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response AcceptAcmeTermsdefaultJSONResponse) VisitAcceptAcmeTermsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeactivateAcmeAccountRequestObject struct {
+	Ca AcmeCa `json:"ca"`
+}
+
+type DeactivateAcmeAccountResponseObject interface {
+	VisitDeactivateAcmeAccountResponse(w http.ResponseWriter) error
+}
+
+type DeactivateAcmeAccount202JSONResponse AcmeAccountView
+
+func (response DeactivateAcmeAccount202JSONResponse) VisitDeactivateAcmeAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeactivateAcmeAccountdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DeactivateAcmeAccountdefaultJSONResponse) VisitDeactivateAcmeAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAcmeOrdersRequestObject struct {
+	Params ListAcmeOrdersParams
+}
+
+type ListAcmeOrdersResponseObject interface {
+	VisitListAcmeOrdersResponse(w http.ResponseWriter) error
+}
+
+type ListAcmeOrders200JSONResponse AcmeOrderPage
+
+func (response ListAcmeOrders200JSONResponse) VisitListAcmeOrdersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAcmeOrdersdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListAcmeOrdersdefaultJSONResponse) VisitListAcmeOrdersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListAlertsRequestObject struct {
 	Params ListAlertsParams
@@ -5737,6 +7543,353 @@ func (response AdminTotpFreshdefaultJSONResponse) VisitAdminTotpFreshResponse(w 
 	return err
 }
 
+type GetBundleUploadRequestObject struct {
+}
+
+type GetBundleUploadResponseObject interface {
+	VisitGetBundleUploadResponse(w http.ResponseWriter) error
+}
+
+type GetBundleUpload200JSONResponse BundleUploadView
+
+func (response GetBundleUpload200JSONResponse) VisitGetBundleUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBundleUpload204Response struct {
+}
+
+func (response GetBundleUpload204Response) VisitGetBundleUploadResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type GetBundleUploaddefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetBundleUploaddefaultJSONResponse) VisitGetBundleUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBundleUploadRequestObject struct {
+	Body *StartBundleUploadJSONRequestBody
+}
+
+type StartBundleUploadResponseObject interface {
+	VisitStartBundleUploadResponse(w http.ResponseWriter) error
+}
+
+type StartBundleUpload201JSONResponse BundleUploadCreated
+
+func (response StartBundleUpload201JSONResponse) VisitStartBundleUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type StartBundleUploaddefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response StartBundleUploaddefaultJSONResponse) VisitStartBundleUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteBundleUploadRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeleteBundleUploadResponseObject interface {
+	VisitDeleteBundleUploadResponse(w http.ResponseWriter) error
+}
+
+type DeleteBundleUpload204Response struct {
+}
+
+func (response DeleteBundleUpload204Response) VisitDeleteBundleUploadResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteBundleUploaddefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DeleteBundleUploaddefaultJSONResponse) VisitDeleteBundleUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutBundleChunkRequestObject struct {
+	Id   Id  `json:"id"`
+	N    int `json:"n"`
+	Body io.Reader
+}
+
+type PutBundleChunkResponseObject interface {
+	VisitPutBundleChunkResponse(w http.ResponseWriter) error
+}
+
+type PutBundleChunk200JSONResponse ChunkAccepted
+
+func (response PutBundleChunk200JSONResponse) VisitPutBundleChunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutBundleChunkdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutBundleChunkdefaultJSONResponse) VisitPutBundleChunkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishBundleUploadRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type FinishBundleUploadResponseObject interface {
+	VisitFinishBundleUploadResponse(w http.ResponseWriter) error
+}
+
+type FinishBundleUpload202JSONResponse BundleUploadView
+
+func (response FinishBundleUpload202JSONResponse) VisitFinishBundleUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FinishBundleUploaddefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response FinishBundleUploaddefaultJSONResponse) VisitFinishBundleUploadResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBundlesRequestObject struct {
+	Params ListBundlesParams
+}
+
+type ListBundlesResponseObject interface {
+	VisitListBundlesResponse(w http.ResponseWriter) error
+}
+
+type ListBundles200JSONResponse BundlePage
+
+func (response ListBundles200JSONResponse) VisitListBundlesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListBundlesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListBundlesdefaultJSONResponse) VisitListBundlesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ActivateBundleRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type ActivateBundleResponseObject interface {
+	VisitActivateBundleResponse(w http.ResponseWriter) error
+}
+
+type ActivateBundle202JSONResponse BundleRequestAccepted
+
+func (response ActivateBundle202JSONResponse) VisitActivateBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ActivateBundledefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ActivateBundledefaultJSONResponse) VisitActivateBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackBundleRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type RollbackBundleResponseObject interface {
+	VisitRollbackBundleResponse(w http.ResponseWriter) error
+}
+
+type RollbackBundle202JSONResponse BundleRequestAccepted
+
+func (response RollbackBundle202JSONResponse) VisitRollbackBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RollbackBundledefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RollbackBundledefaultJSONResponse) VisitRollbackBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListCertificatesRequestObject struct {
 	Params ListCertificatesParams
 }
@@ -5847,6 +8000,93 @@ type RetireCertificatedefaultJSONResponse struct {
 }
 
 func (response RetireCertificatedefaultJSONResponse) VisitRetireCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeCertificateRequestObject struct {
+	Id   Id `json:"id"`
+	Body *RevokeCertificateJSONRequestBody
+}
+
+type RevokeCertificateResponseObject interface {
+	VisitRevokeCertificateResponse(w http.ResponseWriter) error
+}
+
+type RevokeCertificate202JSONResponse RevokeAccepted
+
+func (response RevokeCertificate202JSONResponse) VisitRevokeCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RevokeCertificatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RevokeCertificatedefaultJSONResponse) VisitRevokeCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueCertificateRequestObject struct {
+	Body *IssueCertificateJSONRequestBody
+}
+
+type IssueCertificateResponseObject interface {
+	VisitIssueCertificateResponse(w http.ResponseWriter) error
+}
+
+type IssueCertificate202JSONResponse IssueAccepted
+
+func (response IssueCertificate202JSONResponse) VisitIssueCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type IssueCertificatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response IssueCertificatedefaultJSONResponse) VisitIssueCertificateResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -6729,6 +8969,87 @@ func (response PutNodeBindAddressesdefaultJSONResponse) VisitPutNodeBindAddresse
 	return err
 }
 
+type GetNodeBundlesRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetNodeBundlesResponseObject interface {
+	VisitGetNodeBundlesResponse(w http.ResponseWriter) error
+}
+
+type GetNodeBundles200JSONResponse NodeBundlesView
+
+func (response GetNodeBundles200JSONResponse) VisitGetNodeBundlesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetNodeBundlesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetNodeBundlesdefaultJSONResponse) VisitGetNodeBundlesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FetchNodeBundleRequestObject struct {
+	Id   Id `json:"id"`
+	Body *FetchNodeBundleJSONRequestBody
+}
+
+type FetchNodeBundleResponseObject interface {
+	VisitFetchNodeBundleResponse(w http.ResponseWriter) error
+}
+
+type FetchNodeBundle202Response struct {
+}
+
+func (response FetchNodeBundle202Response) VisitFetchNodeBundleResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type FetchNodeBundledefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response FetchNodeBundledefaultJSONResponse) VisitFetchNodeBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type CreateNodeDnsRequestRequestObject struct {
 	Id   Id `json:"id"`
 	Body *CreateNodeDnsRequestJSONRequestBody
@@ -7364,6 +9685,91 @@ type UpdatePairdefaultJSONResponse struct {
 }
 
 func (response UpdatePairdefaultJSONResponse) VisitUpdatePairResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAcmeSettingsRequestObject struct {
+}
+
+type GetAcmeSettingsResponseObject interface {
+	VisitGetAcmeSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetAcmeSettings200JSONResponse AcmeSettingsView
+
+func (response GetAcmeSettings200JSONResponse) VisitGetAcmeSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAcmeSettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetAcmeSettingsdefaultJSONResponse) VisitGetAcmeSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAcmeSettingsRequestObject struct {
+	Body *PutAcmeSettingsJSONRequestBody
+}
+
+type PutAcmeSettingsResponseObject interface {
+	VisitPutAcmeSettingsResponse(w http.ResponseWriter) error
+}
+
+type PutAcmeSettings200JSONResponse AcmeSettingsView
+
+func (response PutAcmeSettings200JSONResponse) VisitPutAcmeSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PutAcmeSettingsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PutAcmeSettingsdefaultJSONResponse) VisitPutAcmeSettingsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -8499,6 +10905,177 @@ func (response ReissueOneTimePassworddefaultJSONResponse) VisitReissueOneTimePas
 	return err
 }
 
+type GetTrustRequestObject struct {
+}
+
+type GetTrustResponseObject interface {
+	VisitGetTrustResponse(w http.ResponseWriter) error
+}
+
+type GetTrust200JSONResponse TrustView
+
+func (response GetTrust200JSONResponse) VisitGetTrustResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTrustdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetTrustdefaultJSONResponse) VisitGetTrustResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUpdatesRequestObject struct {
+}
+
+type ListUpdatesResponseObject interface {
+	VisitListUpdatesResponse(w http.ResponseWriter) error
+}
+
+type ListUpdates200JSONResponse UpdatesView
+
+func (response ListUpdates200JSONResponse) VisitListUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUpdatesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListUpdatesdefaultJSONResponse) VisitListUpdatesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetUpdateEnabledRequestObject struct {
+	Class UpdateClass `json:"class"`
+	Body  *SetUpdateEnabledJSONRequestBody
+}
+
+type SetUpdateEnabledResponseObject interface {
+	VisitSetUpdateEnabledResponse(w http.ResponseWriter) error
+}
+
+type SetUpdateEnabled200JSONResponse UpdateRow
+
+func (response SetUpdateEnabled200JSONResponse) VisitSetUpdateEnabledResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetUpdateEnableddefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response SetUpdateEnableddefaultJSONResponse) VisitSetUpdateEnabledResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FetchUpdateRequestObject struct {
+	Class UpdateClass `json:"class"`
+}
+
+type FetchUpdateResponseObject interface {
+	VisitFetchUpdateResponse(w http.ResponseWriter) error
+}
+
+type FetchUpdate202JSONResponse BundleRequestAccepted
+
+func (response FetchUpdate202JSONResponse) VisitFetchUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type FetchUpdatedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response FetchUpdatedefaultJSONResponse) VisitFetchUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListUsersRequestObject struct {
 	Params ListUsersParams
 }
@@ -8812,6 +11389,15 @@ func (response ListXrayReleasesdefaultJSONResponse) VisitListXrayReleasesRespons
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// AcceptAcmeTerms Accept the CA's terms for an account (p6-ops 5.2, 10.1)
+	// (POST /acme/accounts/{ca}:accept-terms)
+	AcceptAcmeTerms(ctx context.Context, request AcceptAcmeTermsRequestObject) (AcceptAcmeTermsResponseObject, error)
+	// DeactivateAcmeAccount Ask the worker to deactivate an account at its CA (p6-ops 5.2, 10.1)
+	// (POST /acme/accounts/{ca}:deactivate)
+	DeactivateAcmeAccount(ctx context.Context, request DeactivateAcmeAccountRequestObject) (DeactivateAcmeAccountResponseObject, error)
+	// ListAcmeOrders The last ACME orders with acked and seen for each node (p6-ops 5.3, 10.1)
+	// (GET /acme/orders)
+	ListAcmeOrders(ctx context.Context, request ListAcmeOrdersRequestObject) (ListAcmeOrdersResponseObject, error)
 	// ListAlerts Operator alerts, unresolved first
 	// (GET /alerts)
 	ListAlerts(ctx context.Context, request ListAlertsRequestObject) (ListAlertsResponseObject, error)
@@ -8830,6 +11416,30 @@ type StrictServerInterface interface {
 	// AdminTotpFresh Prove the authenticator again, for the next two hours, or make a step-up token for one request
 	// (POST /auth/totp/fresh)
 	AdminTotpFresh(ctx context.Context, request AdminTotpFreshRequestObject) (AdminTotpFreshResponseObject, error)
+	// GetBundleUpload The open or latest upload of this admin (p6-ops 10.2)
+	// (GET /bundle-uploads)
+	GetBundleUpload(ctx context.Context, request GetBundleUploadRequestObject) (GetBundleUploadResponseObject, error)
+	// StartBundleUpload Open an upload of a bundle file (p6-ops 6.2, 10.1)
+	// (POST /bundle-uploads)
+	StartBundleUpload(ctx context.Context, request StartBundleUploadRequestObject) (StartBundleUploadResponseObject, error)
+	// DeleteBundleUpload Drop an upload that has not been handed over (p6-ops 10.1)
+	// (DELETE /bundle-uploads/{id})
+	DeleteBundleUpload(ctx context.Context, request DeleteBundleUploadRequestObject) (DeleteBundleUploadResponseObject, error)
+	// PutBundleChunk One chunk of an upload (p6-ops 10.1)
+	// (PUT /bundle-uploads/{id}/chunks/{n})
+	PutBundleChunk(ctx context.Context, request PutBundleChunkRequestObject) (PutBundleChunkResponseObject, error)
+	// FinishBundleUpload End an upload and hand the file to the worker (p6-ops 6.2 item 1, 10.1)
+	// (POST /bundle-uploads/{id}:finish)
+	FinishBundleUpload(ctx context.Context, request FinishBundleUploadRequestObject) (FinishBundleUploadResponseObject, error)
+	// ListBundles The bundle rows, newest first (p6-ops 10.1)
+	// (GET /bundles)
+	ListBundles(ctx context.Context, request ListBundlesRequestObject) (ListBundlesResponseObject, error)
+	// ActivateBundle Name a staged bundle version as the one the node pages offer first (p6-ops 6.2 item 5, 10.1)
+	// (POST /bundles/{id}:activate)
+	ActivateBundle(ctx context.Context, request ActivateBundleRequestObject) (ActivateBundleResponseObject, error)
+	// RollbackBundle Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)
+	// (POST /bundles/{id}:rollback)
+	RollbackBundle(ctx context.Context, request RollbackBundleRequestObject) (RollbackBundleResponseObject, error)
 	// ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
 	// (GET /certificates)
 	ListCertificates(ctx context.Context, request ListCertificatesRequestObject) (ListCertificatesResponseObject, error)
@@ -8839,6 +11449,12 @@ type StrictServerInterface interface {
 	// RetireCertificate Retire an uploaded certificate (p4-nodes 4.3, 9.2)
 	// (POST /certificates/{id}:retire)
 	RetireCertificate(ctx context.Context, request RetireCertificateRequestObject) (RetireCertificateResponseObject, error)
+	// RevokeCertificate Ask for the revocation of an active certificate (p6-ops 5.5, 10.1)
+	// (POST /certificates/{id}:revoke)
+	RevokeCertificate(ctx context.Context, request RevokeCertificateRequestObject) (RevokeCertificateResponseObject, error)
+	// IssueCertificate Queue an ACME order now (p6-ops 5.3, 5.4, 10.1)
+	// (POST /certificates:issue)
+	IssueCertificate(ctx context.Context, request IssueCertificateRequestObject) (IssueCertificateResponseObject, error)
 	// ListFreeDnsCounters The free DNS counters, hourly, by node, transport, outcome and rcode (p4-nodes 9.2, T-339)
 	// (GET /free-dns/counters)
 	ListFreeDnsCounters(ctx context.Context, request ListFreeDnsCountersRequestObject) (ListFreeDnsCountersResponseObject, error)
@@ -8902,6 +11518,12 @@ type StrictServerInterface interface {
 	// PutNodeBindAddresses Change the bind addresses of a node (p4b-proxy 9.1, 13.1)
 	// (PUT /nodes/{id}/bind-addresses)
 	PutNodeBindAddresses(ctx context.Context, request PutNodeBindAddressesRequestObject) (PutNodeBindAddressesResponseObject, error)
+	// GetNodeBundles What a node was asked to fetch, holds and runs (p6-ops 7.1, 10.1)
+	// (GET /nodes/{id}/bundles)
+	GetNodeBundles(ctx context.Context, request GetNodeBundlesRequestObject) (GetNodeBundlesResponseObject, error)
+	// FetchNodeBundle Ask a node to fetch a bundle version (p6-ops 7.1, 10.1)
+	// (POST /nodes/{id}/bundles:fetch)
+	FetchNodeBundle(ctx context.Context, request FetchNodeBundleRequestObject) (FetchNodeBundleResponseObject, error)
 	// CreateNodeDnsRequest Ask the hub to hold, release or fail back a node's DNS answer (SC 8a.4, Requests)
 	// (POST /nodes/{id}/dns-requests)
 	CreateNodeDnsRequest(ctx context.Context, request CreateNodeDnsRequestRequestObject) (CreateNodeDnsRequestResponseObject, error)
@@ -8947,6 +11569,12 @@ type StrictServerInterface interface {
 	// UpdatePair Change the members of a pair (p4-nodes 9.2)
 	// (PUT /pairs/{id})
 	UpdatePair(ctx context.Context, request UpdatePairRequestObject) (UpdatePairResponseObject, error)
+	// GetAcmeSettings The ACME switch, CA, accounts and host records (p6-ops 5.2, 5.6, 10.1)
+	// (GET /settings/acme)
+	GetAcmeSettings(ctx context.Context, request GetAcmeSettingsRequestObject) (GetAcmeSettingsResponseObject, error)
+	// PutAcmeSettings Change the ACME settings (p6-ops 5.2, 5.6, 10.1)
+	// (PUT /settings/acme)
+	PutAcmeSettings(ctx context.Context, request PutAcmeSettingsRequestObject) (PutAcmeSettingsResponseObject, error)
 	// GetDomainSettings The domain settings (p4-nodes 9.2, 10.4)
 	// (GET /settings/domain)
 	GetDomainSettings(ctx context.Context, request GetDomainSettingsRequestObject) (GetDomainSettingsResponseObject, error)
@@ -9025,6 +11653,18 @@ type StrictServerInterface interface {
 	// ReissueOneTimePassword Issue a user a new one-time password (T-536)
 	// (POST /tenants/{tenant_id}/users/{user_id}/one-time-password)
 	ReissueOneTimePassword(ctx context.Context, request ReissueOneTimePasswordRequestObject) (ReissueOneTimePasswordResponseObject, error)
+	// GetTrust The root of trust, its grants and what each node holds (p6-ops 4.2, 10.1)
+	// (GET /trust)
+	GetTrust(ctx context.Context, request GetTrustRequestObject) (GetTrustResponseObject, error)
+	// ListUpdates The ten update classes with their state (p6-ops 6.1, 6.6, 10.1)
+	// (GET /updates)
+	ListUpdates(ctx context.Context, request ListUpdatesRequestObject) (ListUpdatesResponseObject, error)
+	// SetUpdateEnabled Switch an update class on or off (p6-ops 10.1)
+	// (PUT /updates/{class})
+	SetUpdateEnabled(ctx context.Context, request SetUpdateEnabledRequestObject) (SetUpdateEnabledResponseObject, error)
+	// FetchUpdate Ask the worker to fetch a class now (p6-ops 10.1)
+	// (POST /updates/{class}:fetch)
+	FetchUpdate(ctx context.Context, request FetchUpdateRequestObject) (FetchUpdateResponseObject, error)
 	// ListUsers Users, newest first
 	// (GET /users)
 	ListUsers(ctx context.Context, request ListUsersRequestObject) (ListUsersResponseObject, error)
@@ -9085,6 +11725,91 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// AcceptAcmeTerms operation middleware
+func (sh *strictHandler) AcceptAcmeTerms(w http.ResponseWriter, r *http.Request, ca AcmeCa) {
+	var request AcceptAcmeTermsRequestObject
+
+	request.Ca = ca
+
+	var body AcceptAcmeTermsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcceptAcmeTerms(ctx, request.(AcceptAcmeTermsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcceptAcmeTerms")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcceptAcmeTermsResponseObject); ok {
+		if err := validResponse.VisitAcceptAcmeTermsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeactivateAcmeAccount operation middleware
+func (sh *strictHandler) DeactivateAcmeAccount(w http.ResponseWriter, r *http.Request, ca AcmeCa) {
+	var request DeactivateAcmeAccountRequestObject
+
+	request.Ca = ca
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeactivateAcmeAccount(ctx, request.(DeactivateAcmeAccountRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeactivateAcmeAccount")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeactivateAcmeAccountResponseObject); ok {
+		if err := validResponse.VisitDeactivateAcmeAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAcmeOrders operation middleware
+func (sh *strictHandler) ListAcmeOrders(w http.ResponseWriter, r *http.Request, params ListAcmeOrdersParams) {
+	var request ListAcmeOrdersRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAcmeOrders(ctx, request.(ListAcmeOrdersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAcmeOrders")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAcmeOrdersResponseObject); ok {
+		if err := validResponse.VisitListAcmeOrdersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListAlerts operation middleware
@@ -9251,6 +11976,220 @@ func (sh *strictHandler) AdminTotpFresh(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// GetBundleUpload operation middleware
+func (sh *strictHandler) GetBundleUpload(w http.ResponseWriter, r *http.Request) {
+	var request GetBundleUploadRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetBundleUpload(ctx, request.(GetBundleUploadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBundleUpload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBundleUploadResponseObject); ok {
+		if err := validResponse.VisitGetBundleUploadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// StartBundleUpload operation middleware
+func (sh *strictHandler) StartBundleUpload(w http.ResponseWriter, r *http.Request) {
+	var request StartBundleUploadRequestObject
+
+	var body StartBundleUploadJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.StartBundleUpload(ctx, request.(StartBundleUploadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "StartBundleUpload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(StartBundleUploadResponseObject); ok {
+		if err := validResponse.VisitStartBundleUploadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteBundleUpload operation middleware
+func (sh *strictHandler) DeleteBundleUpload(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeleteBundleUploadRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteBundleUpload(ctx, request.(DeleteBundleUploadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteBundleUpload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteBundleUploadResponseObject); ok {
+		if err := validResponse.VisitDeleteBundleUploadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutBundleChunk operation middleware
+func (sh *strictHandler) PutBundleChunk(w http.ResponseWriter, r *http.Request, id Id, n int) {
+	var request PutBundleChunkRequestObject
+
+	request.Id = id
+	request.N = n
+
+	request.Body = r.Body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutBundleChunk(ctx, request.(PutBundleChunkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutBundleChunk")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutBundleChunkResponseObject); ok {
+		if err := validResponse.VisitPutBundleChunkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FinishBundleUpload operation middleware
+func (sh *strictHandler) FinishBundleUpload(w http.ResponseWriter, r *http.Request, id Id) {
+	var request FinishBundleUploadRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.FinishBundleUpload(ctx, request.(FinishBundleUploadRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FinishBundleUpload")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FinishBundleUploadResponseObject); ok {
+		if err := validResponse.VisitFinishBundleUploadResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListBundles operation middleware
+func (sh *strictHandler) ListBundles(w http.ResponseWriter, r *http.Request, params ListBundlesParams) {
+	var request ListBundlesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListBundles(ctx, request.(ListBundlesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListBundles")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListBundlesResponseObject); ok {
+		if err := validResponse.VisitListBundlesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ActivateBundle operation middleware
+func (sh *strictHandler) ActivateBundle(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ActivateBundleRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ActivateBundle(ctx, request.(ActivateBundleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ActivateBundle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ActivateBundleResponseObject); ok {
+		if err := validResponse.VisitActivateBundleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RollbackBundle operation middleware
+func (sh *strictHandler) RollbackBundle(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RollbackBundleRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RollbackBundle(ctx, request.(RollbackBundleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RollbackBundle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RollbackBundleResponseObject); ok {
+		if err := validResponse.VisitRollbackBundleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListCertificates operation middleware
 func (sh *strictHandler) ListCertificates(w http.ResponseWriter, r *http.Request, params ListCertificatesParams) {
 	var request ListCertificatesRequestObject
@@ -9329,6 +12268,70 @@ func (sh *strictHandler) RetireCertificate(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RetireCertificateResponseObject); ok {
 		if err := validResponse.VisitRetireCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RevokeCertificate operation middleware
+func (sh *strictHandler) RevokeCertificate(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RevokeCertificateRequestObject
+
+	request.Id = id
+
+	var body RevokeCertificateJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RevokeCertificate(ctx, request.(RevokeCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RevokeCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RevokeCertificateResponseObject); ok {
+		if err := validResponse.VisitRevokeCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// IssueCertificate operation middleware
+func (sh *strictHandler) IssueCertificate(w http.ResponseWriter, r *http.Request) {
+	var request IssueCertificateRequestObject
+
+	var body IssueCertificateJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.IssueCertificate(ctx, request.(IssueCertificateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "IssueCertificate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(IssueCertificateResponseObject); ok {
+		if err := validResponse.VisitIssueCertificateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -9940,6 +12943,65 @@ func (sh *strictHandler) PutNodeBindAddresses(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// GetNodeBundles operation middleware
+func (sh *strictHandler) GetNodeBundles(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetNodeBundlesRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetNodeBundles(ctx, request.(GetNodeBundlesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetNodeBundles")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetNodeBundlesResponseObject); ok {
+		if err := validResponse.VisitGetNodeBundlesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FetchNodeBundle operation middleware
+func (sh *strictHandler) FetchNodeBundle(w http.ResponseWriter, r *http.Request, id Id) {
+	var request FetchNodeBundleRequestObject
+
+	request.Id = id
+
+	var body FetchNodeBundleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.FetchNodeBundle(ctx, request.(FetchNodeBundleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FetchNodeBundle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FetchNodeBundleResponseObject); ok {
+		if err := validResponse.VisitFetchNodeBundleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // CreateNodeDnsRequest operation middleware
 func (sh *strictHandler) CreateNodeDnsRequest(w http.ResponseWriter, r *http.Request, id Id) {
 	var request CreateNodeDnsRequestRequestObject
@@ -10391,6 +13453,61 @@ func (sh *strictHandler) UpdatePair(w http.ResponseWriter, r *http.Request, id I
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdatePairResponseObject); ok {
 		if err := validResponse.VisitUpdatePairResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAcmeSettings operation middleware
+func (sh *strictHandler) GetAcmeSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetAcmeSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetAcmeSettings(ctx, request.(GetAcmeSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAcmeSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAcmeSettingsResponseObject); ok {
+		if err := validResponse.VisitGetAcmeSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PutAcmeSettings operation middleware
+func (sh *strictHandler) PutAcmeSettings(w http.ResponseWriter, r *http.Request) {
+	var request PutAcmeSettingsRequestObject
+
+	var body PutAcmeSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PutAcmeSettings(ctx, request.(PutAcmeSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PutAcmeSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PutAcmeSettingsResponseObject); ok {
+		if err := validResponse.VisitPutAcmeSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -11136,6 +14253,113 @@ func (sh *strictHandler) ReissueOneTimePassword(w http.ResponseWriter, r *http.R
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReissueOneTimePasswordResponseObject); ok {
 		if err := validResponse.VisitReissueOneTimePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTrust operation middleware
+func (sh *strictHandler) GetTrust(w http.ResponseWriter, r *http.Request) {
+	var request GetTrustRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTrust(ctx, request.(GetTrustRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTrust")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTrustResponseObject); ok {
+		if err := validResponse.VisitGetTrustResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListUpdates operation middleware
+func (sh *strictHandler) ListUpdates(w http.ResponseWriter, r *http.Request) {
+	var request ListUpdatesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListUpdates(ctx, request.(ListUpdatesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListUpdates")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListUpdatesResponseObject); ok {
+		if err := validResponse.VisitListUpdatesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetUpdateEnabled operation middleware
+func (sh *strictHandler) SetUpdateEnabled(w http.ResponseWriter, r *http.Request, class UpdateClass) {
+	var request SetUpdateEnabledRequestObject
+
+	request.Class = class
+
+	var body SetUpdateEnabledJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetUpdateEnabled(ctx, request.(SetUpdateEnabledRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetUpdateEnabled")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetUpdateEnabledResponseObject); ok {
+		if err := validResponse.VisitSetUpdateEnabledResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// FetchUpdate operation middleware
+func (sh *strictHandler) FetchUpdate(w http.ResponseWriter, r *http.Request, class UpdateClass) {
+	var request FetchUpdateRequestObject
+
+	request.Class = class
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.FetchUpdate(ctx, request.(FetchUpdateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "FetchUpdate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(FetchUpdateResponseObject); ok {
+		if err := validResponse.VisitFetchUpdateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

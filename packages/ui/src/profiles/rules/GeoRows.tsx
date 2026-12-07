@@ -26,26 +26,30 @@ const geoOf = (form: Form): Pick<Geo, "side" | "negated"> => ({side: form.starts
 
 const codesOf = (table: Readonly<Record<string, unknown>>) => Object.keys(table).filter((code) => /^[A-Z]{2}$/.test(code));
 
-/** The ISO codes that have a flag, once the flag set is loaded: `null` until then. */
-function useCountryCodes(): string[] | null {
+/** The ISO codes that have a flag, once the flag set is loaded: `null` until then. `failed` says the load was refused (the box is then usable, if empty). */
+function useCountryCodes(): {codes: string[] | null; failed: boolean} {
   const [codes, setCodes] = useState<string[] | null>(() => {
     const table = loadedFlags();
     return table ? codesOf(table) : null;
   });
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
-    void loadFlags().then((table) => live && setCodes(codesOf(table)));
+    loadFlags().then(
+      (table) => live && setCodes(codesOf(table)),
+      () => live && setFailed(true),
+    );
     return () => {
       live = false;
     };
   }, []);
-  return codes;
+  return {codes, failed};
 }
 
 function CountryBox({value, onChange, label, isDisabled}: {value: string; onChange: (code: string) => void; label: string; isDisabled?: boolean}) {
   const t = useTranslations("rules");
   const format = useAppFormat();
-  const codes = useCountryCodes();
+  const {codes, failed} = useCountryCodes();
   const items = useMemo(() => (codes ?? []).map((code) => ({code, name: format.regionName(code)})).sort((a, b) => format.compare(a.name, b.name)), [codes, format]);
   return (
     <ComboBox
@@ -54,7 +58,8 @@ function CountryBox({value, onChange, label, isDisabled}: {value: string; onChan
       className="min-w-40 flex-1"
       // A box that is typed into before the flag set (its own chunk) has arrived has no countries to list, and the menu that the typing should have
       // opened never opens when they arrive. The box is not for typing until the list is there; it is a moment on the first one of a page.
-      isDisabled={isDisabled || codes === null}
+      // A chunk that failed leaves the box enabled and empty, so a saved country can still be cleared (O3b-r1-3).
+      isDisabled={isDisabled || (codes === null && !failed)}
       selectedKey={value === "" ? null : value}
       onSelectionChange={(key) => typeof key === "string" && onChange(key)}
       defaultFilter={(text, input) => input === "" || fold(text).includes(fold(input)) || fold(text).startsWith(fold(input))}

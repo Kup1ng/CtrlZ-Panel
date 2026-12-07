@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -451,5 +452,69 @@ func TestInstallCommandTriesAtMostMaxCandidatesDirectories(t *testing.T) {
 	s.bundles["node/"+strconv.Itoa(2+maxCandidates-1)+"/manifest.json"] = &fstest.MapFile{Data: []byte(`{"payloadType":"x"}`)}
 	if _, err := installer(t, s).Command("T", testAddrs, now); !errors.Is(err, ErrNoInstall) {
 		t.Fatalf("a ninth candidate was tried: %v", err)
+	}
+}
+
+// p6-ops 6.2 item 10: the install command names the newest node bundle that verifies at or above the node version of versions.json, a file in the
+// root-owned trust directory. A bundle below it, or none at all, is ErrNoNodeBundle (which is also ErrNoInstall, so older callers still refuse).
+func TestInstallCommandHonoursTheNodeFloorOfVersionsJSON(t *testing.T) {
+	now := time.Now()
+	s := writeBundle(t, now, []uint64{1, 2}, false)
+	s.trust["versions.json"] = &fstest.MapFile{Data: []byte(`{"node": 2, "panel": 7, "reboot_required": false}`)}
+	cmd, err := installer(t, s).Command("T", testAddrs, now)
+	if err != nil {
+		t.Fatalf("floor 2 with version 2 present: %v", err)
+	}
+	if !strings.Contains(cmd, hex.EncodeToString(sha256Of(s.script))) {
+		t.Errorf("the command does not name version 2's script: %q", cmd)
+	}
+	s.trust["versions.json"] = &fstest.MapFile{Data: []byte(`{"node": 3}`)}
+	if _, err := installer(t, s).Command("T", testAddrs, now); !errors.Is(err, ErrNoNodeBundle) || !errors.Is(err, ErrNoInstall) {
+		t.Errorf("floor 3 with versions 1 and 2: err = %v", err)
+	}
+	// The worker owns the bundle tree: with no bundle in it at all the answer is the same, and it is not a missing volume.
+	empty := writeBundle(t, now, nil, false)
+	if _, err := installer(t, empty).Command("T", testAddrs, now); !errors.Is(err, ErrNoNodeBundle) {
+		t.Errorf("an empty tree: err = %v", err)
+	}
+}
+
+func TestNodeFloorFileIsReadStrictly(t *testing.T) {
+	now := time.Now()
+	for name, data := range map[string]string{"not json": `{`, "a negative floor": `{"node": -1}`, "a text floor": `{"node": "2"}`} {
+		s := writeBundle(t, now, []uint64{1}, false)
+		s.trust["versions.json"] = &fstest.MapFile{Data: []byte(data)}
+		err := func() error { _, err := installer(t, s).Command("T", testAddrs, now); return err }()
+		if !errors.Is(err, ErrNoInstall) || errors.Is(err, ErrNoNodeBundle) {
+			t.Errorf("%s: err = %v, want ErrNoInstall and not ErrNoNodeBundle (a guessed floor would be the one wrong answer)", name, err)
+		}
+	}
+	// No file is no floor: a host installed before versions.json existed keeps working.
+	s := writeBundle(t, now, []uint64{1}, false)
+	if _, err := installer(t, s).Command("T", testAddrs, now); err != nil {
+		t.Errorf("no versions.json: %v", err)
+	}
+}
+
+func sha256Of(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
+
+// denyReadDir is a bundle tree whose directories cannot be listed: a wrong owner or a bad mount, which an import cannot fix.
+type denyReadDir struct{ fs.FS }
+
+func (denyReadDir) ReadDir(string) ([]fs.DirEntry, error) { return nil, fs.ErrPermission }
+
+// O13-r1-8: a listing that fails for a reason other than a missing directory is the deployment's fault (ErrNoInstall, 503) and not "import a
+// node bundle".
+//
+// Fails if: scriptHash answers ErrNoNodeBundle for every ReadDir failure.
+func TestInstallCommandAFaultOfTheBundleTreeIsNotNoNodeBundle(t *testing.T) {
+	now := time.Now()
+	s := writeBundle(t, now, []uint64{1}, false)
+	i, err := NewInstaller(InstallConfig{HubHost: "203.0.113.5, hub.example.test", Public: s.public, Bundles: denyReadDir{s.bundles}, Trust: s.trust})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := i.Command("T", testAddrs, now); !errors.Is(err, ErrNoInstall) || errors.Is(err, ErrNoNodeBundle) {
+		t.Fatalf("err = %v, want ErrNoInstall and not ErrNoNodeBundle", err)
 	}
 }

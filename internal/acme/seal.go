@@ -63,3 +63,35 @@ func (s *Sealer) Open(sealed []byte) ([]byte, error) {
 	}
 	return out, nil
 }
+
+// PublicSealer is the admin's half of the sealer: it holds the public half of acme_key and can seal, never open (3.3). The
+// admin writes the EAB HMAC of a CA with it, and nothing the admin holds reads that value back.
+type PublicSealer struct {
+	pub hpke.PublicKey
+}
+
+// NewPublicSealer reads the PKIX PEM of the public half of acme_key.
+func NewPublicSealer(pubPEM []byte) (*PublicSealer, error) {
+	b, _ := pem.Decode(pubPEM)
+	if b == nil || b.Type != "PUBLIC KEY" {
+		return nil, ErrSealKey
+	}
+	k, err := x509.ParsePKIXPublicKey(b.Bytes)
+	if err != nil {
+		return nil, ErrSealKey
+	}
+	pub, ok := k.(*ecdh.PublicKey)
+	if !ok || pub.Curve() != ecdh.X25519() {
+		return nil, ErrSealKey
+	}
+	hk, err := hpke.NewDHKEMPublicKey(pub)
+	if err != nil {
+		return nil, ErrSealKey
+	}
+	return &PublicSealer{pub: hk}, nil
+}
+
+// Seal encrypts to the public half; a value it makes opens under Sealer.Open of the matching private key.
+func (s *PublicSealer) Seal(plaintext []byte) ([]byte, error) {
+	return hpke.Seal(s.pub, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte(sealInfo), plaintext)
+}
