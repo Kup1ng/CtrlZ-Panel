@@ -218,7 +218,12 @@ for (const {lang, dir} of LANGS) {
       await page.getByRole("button", {name: A("create.open")}).first().click();
       await dialog(page).getByRole("textbox", {name: A("dialog.name")}).fill("Nope");
       await dialog(page).getByRole("button", {name: A("create.submit")}).click();
-      await page.getByRole("dialog").last().getByRole("button", {name: lang === "fa" ? "انصراف" : "Cancel"}).click();
+      // The step-up dialog opens when the 403 has come back, so it is waited for by what only it holds (the password field) and not taken as "the last
+      // dialog" at the moment the form was sent, when the last one is still the form. The form's own Cancel is disabled while its call is in flight.
+      const step = dialog(page).filter({has: page.locator('input[name="password"]')});
+      await expect(step).toBeVisible();
+      await step.getByRole("button", {name: lang === "fa" ? "انصراف" : "Cancel"}).click();
+      await expect(step).toHaveCount(0);
       await expect(page.getByRole("dialog").getByRole("textbox", {name: A("dialog.name")})).toHaveValue("Nope");
       expect(mock.count("POST /api-tokens")).toBe(1);
       expect(mock.screens.tokens).toHaveLength(4);

@@ -33,6 +33,9 @@ describe("defineE2eConfig", () => {
     expect(config.workers).toBe(2);
     expect(config.use?.baseURL).toBe("http://localhost:3410");
     expect(config.use?.channel).toBe("chrome");
+    // A hung action must fail by name before the test's own timeout, which reports no line.
+    expect(config.use?.actionTimeout).toBeLessThan(config.timeout ?? 0);
+    expect(config.use?.navigationTimeout).toBeLessThan(config.timeout ?? 0);
     expect(config.webServer).toBeUndefined();
     expect(defineE2eConfig("panel", {E2E_WORKERS: "8"}).workers).toBe(2);
     expect(defineE2eConfig("panel", {E2E_WORKERS: "1"}).workers).toBe(1);
