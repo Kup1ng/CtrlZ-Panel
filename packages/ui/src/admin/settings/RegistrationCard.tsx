@@ -100,6 +100,8 @@ function Editor({current}: {current: RegistrationSettings}) {
   const modeChanged = draft !== null && pickedFrom !== null && current.mode !== pickedFrom && draft !== current.mode && answeredFor !== current.mode;
   const conflicted = modeChanged || (draft === "open" && daysChanged);
   const busy = useRef(false);
+  // The numbers are on screen: the impact region fills a moment after the draft opens, and moves the button down when it does.
+  const [numbersShown, setNumbersShown] = useState(false);
   const impact = useRegistrationImpact(draft ?? undefined);
   const shown = draft ?? current.mode;
 
@@ -107,7 +109,7 @@ function Editor({current}: {current: RegistrationSettings}) {
     if (busy.current || form.blocked || draft === null || conflicted) return;
     // The numbers are what the admin agrees to: a Retry of a failed save and Enter come here without the button, and a count
     // that failed to refresh (TanStack keeps the old data and sets the error) is not a count the page shows (wp10-r3-6).
-    if (impact.isPending || impact.error || !impact.data) return;
+    if (!numbersShown || impact.isPending || impact.error || !impact.data) return;
     if (draft === "open" && (days === undefined || !Number.isInteger(days) || days < GRACE_DAYS_MIN || days > GRACE_DAYS_MAX)) {
       return form.setFieldError("open_grace_days", t("settings.registration.graceRange", {min: GRACE_DAYS_MIN, max: GRACE_DAYS_MAX}));
     }
@@ -201,7 +203,7 @@ function Editor({current}: {current: RegistrationSettings}) {
           ) : null}
 
           {/* The impact is shown before the button that applies it. It is asked for the draft, never cached across drafts. */}
-          <LiveStatus className="bg-surface-secondary flex flex-col gap-1 rounded-(--radius-box) p-4 text-sm" testId="registration-impact">
+          <LiveStatus className="bg-surface-secondary flex flex-col gap-1 rounded-(--radius-box) p-4 text-sm" testId="registration-impact" onFilledChange={setNumbersShown}>
             <span className="font-medium">{t("settings.registration.impact.title", {mode: t(`settings.registration.mode.${draft}`)})}</span>
             {impact.isPending ? (
               <span className="text-muted">{t("settings.impactLoading")}</span>
@@ -227,7 +229,7 @@ function Editor({current}: {current: RegistrationSettings}) {
               type="submit"
               isPending={pending}
               // The numbers are what the admin agrees to, so the button waits for them.
-              isDisabled={impact.isPending || !impact.data || impact.error !== null || conflicted || form.retryIn > 0}
+              isDisabled={!numbersShown || impact.isPending || !impact.data || impact.error !== null || conflicted || form.retryIn > 0}
             >
               {form.retryIn > 0 ? t("settings.retryIn", {seconds: form.retryIn}) : t("settings.registration.confirm", {mode: t(`settings.registration.mode.${draft}`)})}
             </PrimaryButton>

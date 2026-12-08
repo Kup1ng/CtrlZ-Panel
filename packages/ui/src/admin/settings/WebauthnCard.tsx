@@ -97,6 +97,8 @@ function Editor({current}: {current: WebauthnConfig}) {
   const impact = useWebauthnImpact(lookup);
   // After a refetch that failed TanStack keeps the old data and sets the error: those numbers are not the ones the page says
   // it could not read, so they do not count (wp10-r3-6).
+  // The panel fills a moment after it appears and moves the Save button down when it does; Save waits for it (see LiveStatus).
+  const [panelFilled, setPanelFilled] = useState(false);
   const impactReady = !rpChanged || (lookup !== undefined && impact.data !== undefined && !impact.error);
   // A malformed name is answered with 400 `validation_failed`: the value is wrong, not the count, and Retry would only
   // ask the same question again (wp10-r1-3).
@@ -112,6 +114,7 @@ function Editor({current}: {current: WebauthnConfig}) {
     if (name === "") return form.setFieldError("rp_id", t("settings.webauthn.rpRequired"));
     // The same wait as the Save button's. Retry of a failed save comes here without the button, and the RP ID may have been
     // edited since: a value whose impact was never shown must not be written, because it makes every passkey stale (wp10-r3-6).
+    if (rpChanged && !rpEmpty && !panelFilled) return;
     if (rpChanged && (!impactReady || rpRejected)) return;
     if (hasInvisible(name)) return form.setFieldError("rp_id", t("settings.webauthn.rpInvalid"));
     busy.current = true;
@@ -220,7 +223,7 @@ function Editor({current}: {current: WebauthnConfig}) {
       </div>
 
       {rpChanged && !rpEmpty ? (
-        <LiveStatus className="bg-surface-secondary flex flex-col gap-1 rounded-(--radius-box) p-4 text-sm" testId="webauthn-impact">
+        <LiveStatus className="bg-surface-secondary flex flex-col gap-1 rounded-(--radius-box) p-4 text-sm" testId="webauthn-impact" onFilledChange={setPanelFilled}>
           <span className="font-medium">{t("settings.webauthn.impact.title")}</span>
           {!impactReady && !impact.error ? (
             <span className="text-muted">{t("settings.impactLoading")}</span>
@@ -249,7 +252,7 @@ function Editor({current}: {current: WebauthnConfig}) {
         <Button variant="tertiary" isDisabled={!dirty || pending} onPress={reset}>
           {t("settings.discard")}
         </Button>
-        <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || !impactReady || conflicted || form.retryIn > 0}>
+        <PrimaryButton type="submit" isPending={pending} isDisabled={!dirty || !impactReady || (rpChanged && !rpEmpty && !panelFilled) || conflicted || form.retryIn > 0}>
           {form.retryIn > 0 ? t("settings.retryIn", {seconds: form.retryIn}) : t("settings.webauthn.submit")}
         </PrimaryButton>
       </div>
