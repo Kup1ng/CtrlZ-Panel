@@ -472,9 +472,10 @@ type AcmeAck struct {
 	SeenAt      *time.Time
 }
 
-// A repeated ack (the node's stream came back) moves the time and keeps seen_at, so a node that has answered is not asked again from nothing.
+// A repeated ack (the node's stream came back) moves the time and clears seen_at: the hub asks the node again from nothing (p6-ops 5.9), and a
+// row that kept the old sighting would leave the node out of the worker's missing_nodes while the hub still waits for it.
 const qAcmeAckRecord = `INSERT INTO ctrlz.acme_challenge_acks (challenge_id, node_id, acked_at) VALUES ($1, $2, $3)
-ON CONFLICT (challenge_id, node_id) DO UPDATE SET acked_at = EXCLUDED.acked_at`
+ON CONFLICT (challenge_id, node_id) DO UPDATE SET acked_at = EXCLUDED.acked_at, seen_at = NULL`
 
 // AcmeAckRecord writes the node's AcmeAck (hub).
 func (g GlobalTx) AcmeAckRecord(challenge, node uuid.UUID, at time.Time) error {

@@ -15,8 +15,9 @@
 // every new stream) and which it saw answer. A hub that restarts therefore probes again from the acks it is sent next, and seen_at in the
 // database is for the worker's missing-nodes list (5.3 step 6) and the admin's page, not for the hub's own decision.
 //
-// Offer is the Control stream's reader: it must not block and must not touch the database (hubctl.Intake), so it only queues the ack, bounded,
-// and the pass writes it. No name, value or address is logged.
+// Offer is the Control stream's reader: it must not block and must not touch the database (hubctl.Intake), so it only marks the node's state
+// in memory ("the ack row is owed") and the pass writes the row. There is no queue to fill: the state is one mark for each (challenge, node),
+// and a node's repeat on the same stream is dropped, so no node can take work from another. No name, value or address is logged.
 package hubacme
 
 import (
@@ -35,6 +36,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Shared/zone"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -53,10 +55,7 @@ const (
 	ProbeEvery = 2 * time.Second
 	// Newest is how many challenges one read takes, so a worker that writes rows without end cannot make the hub send without end.
 	Newest = 16
-	// AckQueue bounds the acks waiting for the pass. A node acks each open challenge once per stream, so 16 challenges of a few nodes are far
-	// under it; past it an ack is dropped and the node acks again on its next stream.
-	AckQueue = 256
-	// AcksPerPass bounds the database writes of one pass.
+	// AcksPerPass bounds the ack rows one pass writes.
 	AcksPerPass = 64
 	// ProbesPerRound bounds the DoT connections one round of probes opens, so a table with many nodes cannot hold the loop for long.
 	ProbesPerRound = 8
@@ -114,16 +113,17 @@ type chal struct {
 type nodeState struct {
 	acked bool
 	seen  bool
-	next  time.Time // the earliest time of the next probe
+	// onStream is set by an ack and cleared when the node's stream opens again (Opened). An honest node acks a challenge once per stream, so a
+	// second ack on the same stream is a repeat that Offer drops: one node cannot make the relay write or probe without end.
+	onStream bool
+	// owed means the ack row is not written yet, or must be written again (a repeated ack clears seen_at). The node is not probed while it is
+	// owed, so a seen_at written by a probe is never cleared by an older ack's write; a write that failed stays owed and is tried on the next pass.
+	owed bool
+	next time.Time // the earliest time of the next probe
 }
 
-type ackIn struct {
-	id   uuid.UUID
-	node uuid.UUID
-}
-
-// held is what the mutex guards. It is a type of its own so that Relay, which owns the ack channel, holds no mutex itself: the lint of
-// internal/lint reads a struct with a mutex beside a channel or a time.Time as a hand-written cache, and this is a work list, not a cache.
+// held is what the mutex guards. It is a type of its own so that Relay holds no mutex itself: the lint of internal/lint reads a struct with a
+// mutex beside a time.Time or a channel as a hand-written cache, and this is a work list, not a cache.
 type held struct {
 	mu     sync.Mutex
 	open   map[uuid.UUID]*chal
@@ -133,10 +133,9 @@ type held struct {
 // Relay is the hub's ACME relay. The zero value is not usable; call New.
 type Relay struct {
 	held
-	cfg  Config
-	acks chan ackIn
+	cfg Config
 
-	dropped atomic.Uint64 // acks for a challenge the hub does not hold, or past the queue
+	dropped atomic.Uint64 // acks for a challenge the hub does not hold, or a repeat on the same stream
 }
 
 // New returns a relay with no sender; SetSender is called once the Control server exists.
@@ -147,7 +146,7 @@ func New(cfg Config) *Relay {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
-	return &Relay{held: held{open: map[uuid.UUID]*chal{}}, cfg: cfg, acks: make(chan ackIn, AckQueue)}
+	return &Relay{held: held{open: map[uuid.UUID]*chal{}}, cfg: cfg}
 }
 
 // SetSender sets where challenges go. It is called before Run.
@@ -157,7 +156,7 @@ func (r *Relay) SetSender(s Sender) {
 	r.mu.Unlock()
 }
 
-// Dropped counts the acks Offer did not take: a token the hub holds no challenge for, or a full queue.
+// Dropped counts the acks Offer did not take: a token the hub holds no challenge for, or a repeat from a node that acked it on its current stream.
 func (r *Relay) Dropped() uint64 { return r.dropped.Load() }
 
 // Offer is hubctl.Intake: it takes the AcmeAck of a node and nothing else, without blocking.
@@ -171,19 +170,25 @@ func (r *Relay) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 		r.dropped.Add(1)
 		return
 	}
-	// A token the hub did not send is dropped here, before any queue or statement, so a node that acks what nobody asked costs a map lookup.
+	// A token the hub did not send is dropped here, before any statement, so a node that acks what nobody asked costs a map lookup.
 	r.mu.Lock()
-	_, held := r.open[id]
-	r.mu.Unlock()
-	if !held {
+	defer r.mu.Unlock()
+	c := r.open[id]
+	if c == nil {
 		r.dropped.Add(1)
 		return
 	}
-	select {
-	case r.acks <- ackIn{id: id, node: node}:
-	default:
-		r.dropped.Add(1)
+	st := c.nodes[node]
+	if st == nil {
+		st = &nodeState{}
+		c.nodes[node] = st
 	}
+	if st.onStream {
+		r.dropped.Add(1)
+		return
+	}
+	// A repeated ack on a new stream means the node's dns process may have come back too: ask again from nothing, once the row is written.
+	st.onStream, st.acked, st.seen, st.owed, st.next = true, true, false, true, time.Time{}
 }
 
 // tokenID reads the 16 bytes of a challenge id.
@@ -203,6 +208,10 @@ func (r *Relay) Opened(node uuid.UUID) {
 	msgs := make([]*hubv1.HubMessage, 0, len(r.open))
 	for _, c := range r.open {
 		msgs = append(msgs, message(c))
+		// The node acks the challenges it is sent now, so the acks of its earlier stream no longer stand for it.
+		if st := c.nodes[node]; st != nil {
+			st.onStream = false
+		}
 	}
 	r.mu.Unlock()
 	if s == nil {
@@ -273,7 +282,7 @@ func (r *Relay) pass(ctx context.Context) {
 	rows, err := r.cfg.Store.HubAcmeChallenges(ctx, now, fqdns, Newest)
 	if err != nil {
 		// What was held stands: a database that is slow for a second must not make the hub forget a challenge a node is answering.
-		r.cfg.Log.Warn("acme relay: reading the challenges failed", slog.String("unit", string(unitRelay)))
+		r.cfg.Log.Warn("acme relay: reading the challenges failed", logattr.Enum("unit", unitRelay))
 		return
 	}
 	fresh := r.merge(rows, zoneOf)
@@ -285,7 +294,7 @@ func (r *Relay) pass(ctx context.Context) {
 			s.Broadcast(m)
 		}
 	}
-	r.takeAcks(ctx, now)
+	r.recordAcks(ctx, now)
 	r.settle(ctx, now)
 }
 
@@ -331,34 +340,47 @@ func sortedIDs(in []uuid.UUID) []uuid.UUID {
 	return out
 }
 
-// takeAcks writes the acks Offer queued and marks those nodes to be asked at once.
-func (r *Relay) takeAcks(ctx context.Context, now time.Time) {
-	for i := 0; i < AcksPerPass; i++ {
-		select {
-		case a := <-r.acks:
-			r.mu.Lock()
-			c := r.open[a.id]
-			r.mu.Unlock()
-			if c == nil {
-				continue // the challenge left between Offer and now
+// recordAcks writes the ack rows Offer marked owed, at most AcksPerPass a pass. A node outside the name servers of the latest table gets no
+// row (its row would serve no list and its address is never asked), but its mark stays, so a node the admin adds to the table later is written
+// and asked without a new ack. With no table, or one that names no name server, every mark is written: nothing can be needed then.
+// A write that fails (a database that is slow, or a challenge the worker deleted) leaves the mark: the next pass tries again, and a challenge that
+// is gone leaves the open set.
+func (r *Relay) recordAcks(ctx context.Context, now time.Time) {
+	var inTable map[uuid.UUID]bool
+	if ns := zone.NameServers(r.cfg.Table()); len(ns) > 0 {
+		inTable = make(map[uuid.UUID]bool, len(ns))
+		for _, n := range ns {
+			inTable[uuid.UUID(n.ID)] = true
+		}
+	}
+	type write struct{ challenge, node uuid.UUID }
+	var jobs []write
+	r.mu.Lock()
+	for _, c := range r.open {
+		for id, st := range c.nodes {
+			if len(jobs) >= AcksPerPass {
+				break
 			}
-			if err := r.cfg.Store.HubAcmeAckRecord(ctx, a.id, a.node, now); err != nil {
-				// A challenge the worker deleted between the read and the ack is a foreign key failure and means there is nothing to record;
-				// any other failure is the same to the node, which acks again on its next stream.
-				continue
+			if st.owed && (inTable == nil || inTable[id]) {
+				jobs = append(jobs, write{c.id, id})
 			}
-			r.mu.Lock()
-			st := c.nodes[a.node]
-			if st == nil {
-				st = &nodeState{}
-				c.nodes[a.node] = st
-			}
-			// A repeated ack means the node's stream came back and its dns process may have too: ask again from nothing.
-			st.acked, st.seen, st.next = true, false, time.Time{}
-			r.mu.Unlock()
-		default:
+		}
+	}
+	r.mu.Unlock()
+	for _, j := range jobs {
+		if ctx.Err() != nil {
 			return
 		}
+		if err := r.cfg.Store.HubAcmeAckRecord(ctx, j.challenge, j.node, now); err != nil {
+			continue
+		}
+		r.mu.Lock()
+		if c := r.open[j.challenge]; c != nil {
+			if st := c.nodes[j.node]; st != nil {
+				st.owed = false
+			}
+		}
+		r.mu.Unlock()
 	}
 }
 
@@ -453,7 +475,7 @@ func (r *Relay) probeRound(ctx context.Context) {
 		}
 		for id, st := range c.nodes {
 			addr, ok := addrs[id]
-			if !ok || !addr.IsValid() || !st.acked || st.seen || now.Before(st.next) || len(jobs) >= ProbesPerRound {
+			if !ok || !addr.IsValid() || !st.acked || st.owed || st.seen || now.Before(st.next) || len(jobs) >= ProbesPerRound {
 				continue
 			}
 			st.next = now.Add(ProbeEvery)
@@ -475,7 +497,8 @@ func (r *Relay) probeRound(ctx context.Context) {
 		}
 		r.mu.Lock()
 		if c := r.open[j.id]; c != nil {
-			if st := c.nodes[j.node]; st != nil {
+			// A repeated ack that came while the node was asked resets the mark; the answer is counted again after the next probe.
+			if st := c.nodes[j.node]; st != nil && !st.owed {
 				st.seen = true
 			}
 		}

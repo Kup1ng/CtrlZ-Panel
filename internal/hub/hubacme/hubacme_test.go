@@ -31,6 +31,9 @@ type fakeStore struct {
 	needed   map[uuid.UUID][]uuid.UUID
 	ready    map[uuid.UUID]time.Time
 	neededWr int
+	// recordErr fails HubAcmeAckRecord while set; records counts every call.
+	recordErr error
+	records   int
 	// leaky makes the fake return rows whatever their name, as a faulty statement would.
 	leaky bool
 }
@@ -61,9 +64,12 @@ func (f *fakeStore) HubAcmeChallenges(_ context.Context, now time.Time, fqdns []
 func (f *fakeStore) HubAcmeAckRecord(_ context.Context, c, n uuid.UUID, _ time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.acks[[2]uuid.UUID{c, n}]; !ok {
-		f.acks[[2]uuid.UUID{c, n}] = false
+	f.records++
+	if f.recordErr != nil {
+		return f.recordErr
 	}
+	// The statement clears seen_at on a repeated ack, as the table's row does (store.qAcmeAckRecord).
+	f.acks[[2]uuid.UUID{c, n}] = false
 	return nil
 }
 
@@ -265,25 +271,79 @@ func TestAnAckForAnUnknownTokenIsDropped(t *testing.T) {
 	}
 }
 
-// The queue is bounded: past it an ack is dropped and Offer returns at once.
-func TestOfferNeverBlocksOnAFullQueue(t *testing.T) {
-	g := newRig(t, 1)
+// O5-r1-4: a node that acks the same challenge again and again on one stream is counted once. The relay keeps no queue a flood could fill, so the
+// other node's single ack still reaches its row, and the flood costs no more than one write.
+func TestOneNodesFloodOfAcksTakesNothingFromTheOtherNode(t *testing.T) {
+	g := newRig(t, 2)
 	id := g.addChallenge("_acme-challenge."+testZone, "V")
 	g.r.pass(ctx)
 	done := make(chan struct{})
 	go func() {
-		for i := 0; i < AckQueue+50; i++ {
+		for i := 0; i < 5000; i++ {
 			g.ack(id, g.node(0))
 		}
 		close(done)
 	}()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(5 * time.Second):
 		t.Fatal("Offer blocked")
 	}
-	if g.r.Dropped() != 50 {
+	g.ack(id, g.node(1))
+	g.r.pass(ctx)
+	if g.r.Dropped() != 4999 {
 		t.Fatalf("dropped %d", g.r.Dropped())
+	}
+	if len(g.st.acks) != 2 || g.st.records != 2 {
+		t.Fatalf("rows %d, writes %d; want 2 and 2", len(g.st.acks), g.st.records)
+	}
+	g.r.pass(ctx)
+	if g.st.records != 2 {
+		t.Fatalf("a settled ack was written again: %d writes", g.st.records)
+	}
+}
+
+// O5-r1-4: a node that is not a name server of the latest table gets no row, and a node the table gains later is written without a new ack.
+func TestANodeOutsideTheTableGetsNoRowUntilTheTableHasIt(t *testing.T) {
+	g := newRig(t, 2)
+	id := g.addChallenge("_acme-challenge."+testZone, "V")
+	g.r.pass(ctx)
+	out := uuid.New()
+	g.ack(id, out)
+	g.ack(id, g.node(0))
+	g.r.pass(ctx)
+	if _, ok := g.st.acks[[2]uuid.UUID{id, out}]; ok || g.st.records != 1 {
+		t.Fatalf("a node outside the table was written: %d writes", g.st.records)
+	}
+	// The admin puts the node into the table: its mark was kept, so the row is written on the next pass.
+	g.nodes = append(g.nodes, zone.Node{ID: zone.NodeID(out), DNSIP: netip.AddrFrom4([4]byte{192, 0, 2, 99}), Slot: 3})
+	g.r.pass(ctx)
+	if _, ok := g.st.acks[[2]uuid.UUID{id, out}]; !ok {
+		t.Fatal("a node the table gained was never written")
+	}
+}
+
+// O5-r1-1: an ack whose write fails is tried again on the next pass, and the node is not asked until the row is there, so a seen_at is never
+// written for a row that does not exist and the ack of a healthy node is not lost to one bad second.
+func TestAnAckWhoseWriteFailsIsWrittenAgainAndTheNodeCounts(t *testing.T) {
+	g := newRig(t, 1)
+	id := g.addChallenge("_acme-challenge."+testZone, "V")
+	g.r.pass(ctx)
+	g.pr.serves[g.nodeIP[g.node(0)]] = []string{"V"}
+	g.st.recordErr = errors.New("database down")
+	g.ack(id, g.node(0))
+	g.r.pass(ctx)
+	g.r.probeRound(ctx)
+	if len(g.pr.asked) != 0 {
+		t.Fatalf("a node whose row is not written was asked: %v", g.pr.asked)
+	}
+	g.st.recordErr = nil
+	g.r.pass(ctx)
+	g.now = g.now.Add(ProbeEvery)
+	g.r.probeRound(ctx)
+	g.r.pass(ctx)
+	if _, ok := g.st.ready[id]; !ok || !g.st.acks[[2]uuid.UUID{id, g.node(0)}] {
+		t.Fatalf("the node never counted: ready %v, rows %v", g.st.ready, g.st.acks)
 	}
 }
 
@@ -424,8 +484,14 @@ func TestARepeatedAckIsAskedAgain(t *testing.T) {
 	g.pr.mu.Lock()
 	n := len(g.pr.asked)
 	g.pr.mu.Unlock()
+	// The same stream repeating itself is dropped; only a new stream's ack asks again.
+	g.ack(id, g.node(0))
+	g.r.Opened(g.node(0))
 	g.ack(id, g.node(0))
 	g.r.pass(ctx)
+	if g.st.acks[[2]uuid.UUID{id, g.node(0)}] {
+		t.Fatal("the row kept seen_at after a repeated ack")
+	}
 	g.r.probeRound(ctx)
 	g.pr.mu.Lock()
 	defer g.pr.mu.Unlock()

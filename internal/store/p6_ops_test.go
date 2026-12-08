@@ -132,8 +132,15 @@ func TestP6AcmeOrderLifeAndChallenges(t *testing.T) {
 		if err := g.AcmeAckRecord(ch, node, now); err != nil {
 			return err
 		}
+		if ok, err := g.AcmeAckSeen(ch, node, now.Add(time.Millisecond)); err != nil || !ok {
+			return fmt.Errorf("first seen: %v %v", ok, err)
+		}
 		if err := g.AcmeAckRecord(ch, node, now.Add(time.Second)); err != nil { // the stream came back
 			return err
+		}
+		// O5-r1-3: the hub asks again from nothing, so the row no longer says the node was seen.
+		if acks, err := g.AcmeAcks(ch); err != nil || len(acks) != 1 || acks[0].SeenAt != nil || !acks[0].AckedAt.Equal(now.Add(time.Second)) {
+			return fmt.Errorf("a repeated ack leaves %+v: %v", acks, err)
 		}
 		if ok, err := g.AcmeAckSeen(ch, node, now.Add(2*time.Second)); err != nil || !ok {
 			return fmt.Errorf("seen: %v %v", ok, err)
