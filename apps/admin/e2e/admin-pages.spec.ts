@@ -2295,6 +2295,45 @@ for (const {lang, dir} of LANGS) {
         await expect(page.getByTestId("registration-draft")).toHaveCount(0);
       });
 
+      // RF-r1-1: the panel's text arrives 120 ms after the panel is inserted and moves the button down. With the page clock paused the
+      // counts are in but the text is not, so only the gating on "the numbers are on screen" can keep the button off (LiveStatus).
+      test("registration and passkey: the button stays off while the impact text is not on screen, and opens when it is", async ({page, context, baseURL}) => {
+        const start = new Date("2026-11-17T14:00:00Z");
+        await page.clock.install({time: start});
+        const mock = await openAdmin(context, baseURL, {
+          handlers: {
+            ...rest,
+            "GET /settings/registration": reg("invite"),
+            "GET /settings/registration/impact": {body: {graced: 2, suspended_at_once: 1}},
+            "GET /settings/webauthn/impact": {body: {credentials: 1, users: 1, enforced_users: 0}},
+          },
+        });
+        await goto(page, "/settings", A("pages.settings.title"));
+        await page.clock.pauseAt(new Date(start.getTime() + 60_000));
+        await page.getByRole("radio", {name: A("settings.registration.mode.closed")}).click();
+        await expect.poll(() => mock.count("GET /settings/registration/impact")).toBeGreaterThan(0);
+        // The answer needs a real moment to reach the page; the page's own timers do not move.
+        await page.waitForTimeout(300);
+        const confirm = page.getByRole("button", {name: A("settings.registration.confirm", {mode: A("settings.registration.mode.closed")})});
+        await expect(page.getByTestId("impact-graced")).toHaveCount(0);
+        await expect(confirm).toBeDisabled();
+        await page.clock.runFor(120);
+        await expect(page.getByTestId("impact-graced")).toBeVisible();
+        await expect(confirm).toBeEnabled();
+
+        const card = page.getByTestId("settings-webauthn");
+        await card.locator('input[name="rp_id"]').fill("example.ir");
+        const save = card.getByRole("button", {name: A("settings.webauthn.submit")});
+        await page.clock.runFor(500);
+        await expect.poll(() => mock.count("GET /settings/webauthn/impact")).toBeGreaterThan(0);
+        await page.waitForTimeout(300);
+        await expect(card.getByTestId("impact-credentials")).toHaveCount(0);
+        await expect(save).toBeDisabled();
+        await page.clock.runFor(120);
+        await expect(card.getByTestId("impact-credentials")).toBeVisible();
+        await expect(save).toBeEnabled();
+      });
+
       test("the confirm button waits for the numbers, and a failed count is said", async ({page, context, baseURL}) => {
         await openAdmin(context, baseURL, {handlers: {...rest, "GET /settings/registration": reg("invite"), "GET /settings/registration/impact": err(503, "service_unavailable")}});
         await goto(page, "/settings", A("pages.settings.title"));
