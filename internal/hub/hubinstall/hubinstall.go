@@ -119,13 +119,13 @@ type Handler struct {
 	rootAt     stamp
 	root       *signv1.Root
 	rootJSON   []byte
-	bundles    map[uint64]*cachedBundle
+	bundles    map[bkey]*cachedBundle
 	// bad remembers for cacheTTL a version whose manifest was read and failed a check, so a directory the worker filled with garbage costs one
 	// verification in that time and not one for each request.
-	bad     map[uint64]stamp // keyed on the state of the failing file as well as the version (O2b-r3-2, O2b-r4-2)
-	checks  *hublimit.Slots  // concurrent manifest reads and verifications, maxChecks
-	reads   atomic.Uint64    // manifests read from the tree, so a test can pin what a remembered failure costs
-	wait    time.Duration    // how long bundle() waits for a place in checks: checkWait, shorter in a test
+	bad     map[bkey]stamp  // keyed on the state of the failing file as well as the version (O2b-r3-2, O2b-r4-2)
+	checks  *hublimit.Slots // concurrent manifest reads and verifications, maxChecks
+	reads   atomic.Uint64   // manifests read from the tree, so a test can pin what a remembered failure costs
+	wait    time.Duration   // how long bundle() waits for a place in checks: checkWait, shorter in a test
 	recheck time.Duration
 	// busyLooks counts the looks that found every place taken, so a test waits on that condition and not on a time.
 	busyLooks atomic.Uint64
@@ -170,8 +170,8 @@ func New(cfg Config) *Handler {
 		staticOpen: hublimit.NewSlots(StaticInFlight),
 		staticSrc:  hublimit.NewCounts(StaticPerSource),
 		bytes:      hublimit.NewKeyed(BundleBytesPerSec, 2*BundleBytesPerSec, cfg.Now),
-		bundles:    make(map[uint64]*cachedBundle),
-		bad:        make(map[uint64]stamp),
+		bundles:    make(map[bkey]*cachedBundle),
+		bad:        make(map[bkey]stamp),
 		checks:     hublimit.NewSlots(maxChecks),
 		wait:       checkWait,
 		recheck:    TokenRecheck,
@@ -283,9 +283,40 @@ func checkRootKeys(root *signv1.Root, deny []string) error {
 	return nil
 }
 
-// nodeFile is the path of a file of node bundle version under the bundles directory, for the tree to open.
+// bkey names one bundle: the manifest of a kind and version is checked, remembered and refused apart from every other.
+type bkey struct {
+	kind    signv1.Kind
+	version uint64
+}
+
+// kindDir is the directory of a kind under the bundles tree, and "" for a kind the hub serves no file of (p6-ops 7.1: the six that a node may
+// fetch; services and filters are never among them, a services bundle holds the never-proxied list in plain text, D42).
+func kindDir(k signv1.Kind) string {
+	switch k {
+	case signv1.Kind_KIND_NODE:
+		return "node"
+	case signv1.Kind_KIND_GEOIP:
+		return "geoip"
+	case signv1.Kind_KIND_DNSROOT:
+		return "dnsroot"
+	case signv1.Kind_KIND_XRAY:
+		return "xray"
+	case signv1.Kind_KIND_UNBOUND:
+		return "unbound"
+	case signv1.Kind_KIND_OS_DEBS:
+		return "os_debs"
+	}
+	return ""
+}
+
+// bundleFile is the path of a file of a bundle under the bundles directory, for the tree to open. The kind has been through kindDir.
+func bundleFile(kind signv1.Kind, version uint64, rel string) string {
+	return kindDir(kind) + "/" + strconv.FormatUint(version, 10) + "/" + rel
+}
+
+// nodeFile is bundleFile for the node kind, the one the install door serves.
 func nodeFile(version uint64, rel string) string {
-	return "node/" + strconv.FormatUint(version, 10) + "/" + rel
+	return bundleFile(signv1.Kind_KIND_NODE, version, rel)
 }
 
 // bundle loads and verifies the manifest of node bundle version: its signature against the root's
@@ -297,8 +328,18 @@ func nodeFile(version uint64, rel string) string {
 // checks every time, from naming a bundle the hub would skip (O2b-r3-2). A file that is missing or unreadable is not remembered, since
 // that costs one failed open. The reads that do happen share maxChecks places.
 func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
+	return h.bundleOf(signv1.Kind_KIND_NODE, version)
+}
+
+// bundleOf is bundle for any kind a node may fetch. The manifest is verified for that kind, so a manifest of another kind placed in the directory
+// does not verify, and a data kind's file list is held to its closed list (manifest.CheckNodeFiles) before the first file is named.
+func (h *Handler) bundleOf(kind signv1.Kind, version uint64) (*cachedBundle, error) {
+	if kindDir(kind) == "" {
+		return nil, ErrNoFile
+	}
+	key := bkey{kind, version}
 	h.mu.Lock()
-	if c := h.bundles[version]; c != nil && h.cfg.Now().Sub(c.at) < cacheTTL {
+	if c := h.bundles[key]; c != nil && h.cfg.Now().Sub(c.at) < cacheTTL {
 		h.mu.Unlock()
 		return c, nil
 	}
@@ -307,15 +348,15 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, st, err := h.bundleTree.OpenFile(nodeFile(version, "manifest.json"))
+	f, st, err := h.bundleTree.OpenFile(bundleFile(kind, version, "manifest.json"))
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	key := failKey{file: bundleroot.StampOf(st), root: sha256.Sum256(rootJSON)}
+	fk := failKey{file: bundleroot.StampOf(st), root: sha256.Sum256(rootJSON)}
 	h.mu.Lock()
 	now := h.cfg.Now()
-	if b, ok := h.bad[version]; ok && b.key == key && now.Sub(b.t) < cacheTTL {
+	if b, ok := h.bad[key]; ok && b.key == fk && now.Sub(b.t) < cacheTTL {
 		h.mu.Unlock()
 		return nil, errors.New("hubinstall: the manifest failed a check a moment ago")
 	}
@@ -332,7 +373,7 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	c, remember, err := h.checkBundle(raw, root, version)
+	c, remember, err := h.checkBundle(raw, root, kind, version)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err != nil {
@@ -340,17 +381,17 @@ func (h *Handler) bundle(version uint64) (*cachedBundle, error) {
 			if len(h.bad) >= maxBad {
 				clear(h.bad)
 			}
-			h.bad[version] = stamp{t: now, key: key}
+			h.bad[key] = stamp{t: now, key: fk}
 		} else {
-			delete(h.bad, version)
+			delete(h.bad, key)
 		}
 		return nil, err
 	}
-	delete(h.bad, version)
+	delete(h.bad, key)
 	if len(h.bundles) >= maxCached {
 		clear(h.bundles)
 	}
-	h.bundles[version] = c
+	h.bundles[key] = c
 	return c, nil
 }
 
@@ -395,12 +436,12 @@ func (h *Handler) takeCheck() (func(), bool) {
 
 // checkBundle checks the manifest bytes; remember is true when they failed a check that more time cannot change. A manifest dated in
 // the future (a clock a little behind the signer's) passes once the clock catches up, so it is checked again on every request.
-func (h *Handler) checkBundle(raw []byte, root *signv1.Root, version uint64) (c *cachedBundle, remember bool, err error) {
+func (h *Handler) checkBundle(raw []byte, root *signv1.Root, kind signv1.Kind, version uint64) (c *cachedBundle, remember bool, err error) {
 	env := &signv1.Envelope{}
 	if err := (protojson.UnmarshalOptions{}).Unmarshal(raw, env); err != nil {
 		return nil, true, errors.New("hubinstall: the manifest does not decode")
 	}
-	m, err := manifest.VerifyManifest(env, root, signv1.Kind_KIND_NODE, h.cfg.Now().Unix())
+	m, err := manifest.VerifyManifest(env, root, kind, h.cfg.Now().Unix())
 	if err != nil {
 		return nil, true, errors.New("hubinstall: the manifest does not verify")
 	}
@@ -412,6 +453,11 @@ func (h *Handler) checkBundle(raw []byte, root *signv1.Root, version uint64) (c 
 	}
 	if _, err := manifest.NewIndex(m); err != nil {
 		return nil, true, errors.New("hubinstall: the manifest has no usable index")
+	}
+	// A data kind lists only the files of its closed list (a signed geoip manifest that names other files gives no byte of another file), and
+	// the check is the one the agent makes before its first file call (p6-ops 4.3).
+	if err := manifest.CheckNodeFiles(m); err != nil {
+		return nil, true, errors.New("hubinstall: the manifest lists a file its kind may not")
 	}
 	sizes := make(map[string]uint64, len(m.GetFiles()))
 	for _, f := range m.GetFiles() {
@@ -702,16 +748,16 @@ const manifestFile = "manifest.json"
 // version, an unverified manifest, a name the manifest does not list and a file that is not what it says.
 var ErrNoFile = errors.New("hubinstall: no such bundle file")
 
-// OpenBundleFile opens one file of the node bundle `version` for FetchBundle (5.1: "on this door and on FetchBundle"). The
-// lookup is the one of the HTTP door: the manifest of that version must verify, the path must pass manifest.CheckPath and be
-// listed in it, and the file is opened under an os.Root on the bundle's directory and must be a regular file of the size the
-// manifest signs. A client string is never joined to a path. This is the one function P6 replaces when it adds the catalog
-// kinds. The caller closes the file.
-func (h *Handler) OpenBundleFile(version uint64, rel string) (*os.File, int64, error) {
+// OpenBundleFile opens one file of the bundle of `kind` and `version` for FetchBundle (p4-nodes 5.1, p6-ops 7.1). The lookup is the one of
+// the HTTP door: the manifest of that kind and version must verify, the path must pass manifest.CheckPath and be listed in it, and the file is
+// opened under an os.Root on the bundle's directory and must be a regular file of the size the manifest signs. A client string is never joined
+// to a path. Whether the calling node may have this bundle is not asked here: that is the gate of hubxfer (the node's wanted_bundles at the
+// call). The caller closes the file.
+func (h *Handler) OpenBundleFile(kind signv1.Kind, version uint64, rel string) (*os.File, int64, error) {
 	if err := manifest.CheckPath(rel); err != nil {
 		return nil, 0, ErrNoFile
 	}
-	c, err := h.bundle(version)
+	c, err := h.bundleOf(kind, version)
 	if errors.Is(err, ErrBusy) {
 		return nil, 0, ErrBusy
 	}
@@ -728,7 +774,7 @@ func (h *Handler) OpenBundleFile(version uint64, rel string) (*os.File, int64, e
 	if !found {
 		return nil, 0, ErrNoFile
 	}
-	f, _, err := h.bundleTree.OpenFile(nodeFile(version, rel))
+	f, _, err := h.bundleTree.OpenFile(bundleFile(kind, version, rel))
 	if err != nil {
 		return nil, 0, ErrNoFile
 	}

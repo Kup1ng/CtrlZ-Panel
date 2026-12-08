@@ -3,6 +3,7 @@ package hubinstall
 import (
 	"bytes"
 	"errors"
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,7 +36,7 @@ func TestTheRootIsReadFromTheTrustDirNotTheBundlesDir(t *testing.T) {
 	if err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("the root served is not the trust directory's: %v", err)
 	}
-	if _, _, err := h.OpenBundleFile(1, "manifest.json"); !errors.Is(err, ErrNoFile) {
+	if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json"); !errors.Is(err, ErrNoFile) {
 		t.Errorf("a bundle signed by the root of the bundles directory verified: %v", err)
 	}
 
@@ -44,7 +45,7 @@ func TestTheRootIsReadFromTheTrustDirNotTheBundlesDir(t *testing.T) {
 	if _, _, err := h.loadRoot(); err == nil {
 		t.Error("a root was read from the bundles directory")
 	}
-	if _, _, err := h.OpenBundleFile(1, "manifest.json"); !errors.Is(err, ErrNoFile) {
+	if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json"); !errors.Is(err, ErrNoFile) {
 		t.Errorf("a bundle was served with no root in the trust directory: %v", err)
 	}
 }

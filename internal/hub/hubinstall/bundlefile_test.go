@@ -96,22 +96,22 @@ func TestOpenBundleFileServesTheVerifiedManifest(t *testing.T) {
 	raw := writeBundle(t, dir, now)
 	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
 
-	f, size, err := h.OpenBundleFile(1, "manifest.json")
+	f, size, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json")
 	if err != nil {
 		t.Fatalf("the manifest is not served: %v", err)
 	}
 	if got := readAll(t, f, size); !bytes.Equal(got, raw) || size != int64(len(raw)) {
 		t.Fatalf("served %d bytes, want the %d of the verified manifest", len(got), len(raw))
 	}
-	if f, size, err := h.OpenBundleFile(1, "bin/x"); err != nil || string(readAll(t, f, size)) != "binary" {
+	if f, size, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "bin/x"); err != nil || string(readAll(t, f, size)) != "binary" {
 		t.Fatalf("a listed file: %v", err)
 	}
 	for _, rel := range []string{"unlisted", "Manifest.json", "../manifest.json", "node/1/manifest.json"} {
-		if _, _, err := h.OpenBundleFile(1, rel); !errors.Is(err, ErrNoFile) {
+		if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, rel); !errors.Is(err, ErrNoFile) {
 			t.Errorf("%q: %v, want ErrNoFile", rel, err)
 		}
 	}
-	if _, _, err := h.OpenBundleFile(2, "manifest.json"); !errors.Is(err, ErrNoFile) {
+	if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 2, "manifest.json"); !errors.Is(err, ErrNoFile) {
 		t.Errorf("a version that is not there: %v", err)
 	}
 
@@ -119,7 +119,7 @@ func TestOpenBundleFileServesTheVerifiedManifest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "node", "1", "manifest.json"), append(bytes.Clone(raw), ' '), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := h.OpenBundleFile(1, "manifest.json"); !errors.Is(err, ErrNoFile) {
+	if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json"); !errors.Is(err, ErrNoFile) {
 		t.Errorf("a manifest that changed after it verified: %v", err)
 	}
 }
@@ -133,7 +133,7 @@ func TestOpenBundleFileRefusesAManifestThatDoesNotVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := New(Config{BundlesDir: dir, TrustDir: dir, Now: func() time.Time { return now }})
-	if _, _, err := h.OpenBundleFile(1, "manifest.json"); !errors.Is(err, ErrNoFile) {
+	if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json"); !errors.Is(err, ErrNoFile) {
 		t.Fatalf("an unverified manifest was served: %v", err)
 	}
 }

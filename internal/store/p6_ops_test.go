@@ -72,7 +72,8 @@ func TestP6AcmeOrderLifeAndChallenges(t *testing.T) {
 		return err
 	})
 
-	now := time.Now()
+	// timestamptz keeps microseconds, so the clock is cut to them: a stored time read back is then Equal to the one written.
+	now := time.Now().Truncate(time.Microsecond)
 	var claimed store.AcmeOrder
 	global(t, ctx, worker, func(g store.GlobalTx) error {
 		o, ok, err := g.AcmeOrderClaim(now)
@@ -132,10 +133,24 @@ func TestP6AcmeOrderLifeAndChallenges(t *testing.T) {
 		if err := g.AcmeAckRecord(ch, node, now); err != nil {
 			return err
 		}
+		if ok, err := g.AcmeAckSeen(ch, node, now.Add(time.Millisecond), now); err != nil || !ok {
+			return fmt.Errorf("first seen: %v %v", ok, err)
+		}
 		if err := g.AcmeAckRecord(ch, node, now.Add(time.Second)); err != nil { // the stream came back
 			return err
 		}
-		if ok, err := g.AcmeAckSeen(ch, node, now.Add(2*time.Second)); err != nil || !ok {
+		// O5-r1-3: the hub asks again from nothing, so the row no longer says the node was seen.
+		if acks, err := g.AcmeAcks(ch); err != nil || len(acks) != 1 || acks[0].SeenAt != nil || !acks[0].AckedAt.Equal(now.Add(time.Second)) {
+			return fmt.Errorf("a repeated ack leaves %+v: %v", acks, err)
+		}
+		// O5-r1-2: a sighting taken after the first ack but written after the repeated one must not put seen_at back.
+		if ok, err := g.AcmeAckSeen(ch, node, now.Add(1500*time.Millisecond), now); err != nil || ok {
+			return fmt.Errorf("a stale sighting was written: %v %v", ok, err)
+		}
+		if acks, err := g.AcmeAcks(ch); err != nil || len(acks) != 1 || acks[0].SeenAt != nil {
+			return fmt.Errorf("a stale sighting left %+v: %v", acks, err)
+		}
+		if ok, err := g.AcmeAckSeen(ch, node, now.Add(2*time.Second), now.Add(time.Second)); err != nil || !ok {
 			return fmt.Errorf("seen: %v %v", ok, err)
 		}
 		if ok, err := g.AcmeChallengeReady(ch, now.Add(3*time.Second)); err != nil || !ok {

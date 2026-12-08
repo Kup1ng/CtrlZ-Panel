@@ -226,6 +226,56 @@ type HubConfigRead struct {
 	// the same). It is not part of this read: the fragments are credentials of exits, up to 2 MiB, and are read again only when
 	// the counter moved.
 	Xray []NodeConfigRow
+	// Wanted is NodeConfig.wanted_bundles (p6-ops 7.1), read in the same snapshot as the rest.
+	Wanted []HubWanted
+}
+
+// HubWanted is a kind and version a node may fetch.
+type HubWanted struct {
+	Kind    string
+	Version uint64
+}
+
+// The active geoip and dnsroot are every node's. A node's own want of node, xray, unbound or os_debs counts while that version is staged or
+// active, so a version the worker dropped, failed or put aside as previous is not offered, and a want for a version that does not exist is
+// nothing. Eight rows at most: the kinds are a closed list of six and a want is one row a kind.
+const qHubWanted = `SELECT kind, version FROM ctrlz.bundles WHERE kind IN ('geoip', 'dnsroot') AND state = 'active'
+UNION ALL
+SELECT w.kind, w.version FROM ctrlz.node_bundle_wants w
+JOIN ctrlz.bundles b ON b.kind = w.kind AND b.version = w.version AND b.state IN ('staged', 'active')
+WHERE w.node_id = $1 AND w.kind IN ('node', 'xray', 'unbound', 'os_debs')
+ORDER BY 1 LIMIT 8`
+
+func hubWantedIn(g GlobalTx, node uuid.UUID) ([]HubWanted, error) {
+	rows, err := g.tx.Query(g.ctx, qHubWanted, node)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []HubWanted
+	for rows.Next() {
+		var w HubWanted
+		var v int64
+		if err := rows.Scan(&w.Kind, &v); err != nil {
+			return nil, sanitize(err)
+		}
+		if v > 0 {
+			w.Version = uint64(v)
+			out = append(out, w)
+		}
+	}
+	return out, sanitize(rows.Err())
+}
+
+// HubWantedBundles is what FetchBundle asks at each call (p6-ops 7.1): the node's wanted_bundles as of now, so a want that was taken away, or a
+// version that stopped being staged or active, ends the node's access to it at the next file. It is read on the outside pool, which is the
+// pool of what a node can cause.
+func (s *Store) HubWantedBundles(ctx context.Context, node uuid.UUID) (out []HubWanted, err error) {
+	err = s.WithGlobal(ctx, TxOpts{ReadOnly: true}, func(g GlobalTx) (err error) {
+		out, err = hubWantedIn(g, node)
+		return err
+	})
+	return out, err
 }
 
 const qHubConfigNode = `SELECT status, spki_sha256, COALESCE(host(dns_bind_ip), ''), COALESCE(host(dns_advertised_ip), ''),
@@ -310,7 +360,8 @@ func (s *Store) HubConfigLoad(ctx context.Context, id uuid.UUID) (r HubConfigRea
 		if until != nil {
 			r.PrevUntil = *until
 		}
-		return nil
+		r.Wanted, err = hubWantedIn(g, id)
+		return err
 	})
 	return r, err
 }

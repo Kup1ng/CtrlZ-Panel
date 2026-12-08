@@ -75,6 +75,7 @@ internal/hostlock
 internal/hostops
 internal/httpx
 internal/hub
+internal/hub/hubacme
 internal/hub/hubalert
 internal/hub/hubblock
 internal/hub/hubctl

@@ -759,8 +759,11 @@ func driveOTPEnding(t *testing.T, e *raceEnv) {
 	if err != nil || !b.Allowed {
 		t.Fatal(b, err)
 	}
-	// Row a is the one every actor wants: expired, out of claims, no live claim.
-	e.exec(t, `UPDATE ctrlz.otp_challenges SET expires_at = now() - interval '1 second', delivery_attempts = 3, delivery_claimed_until = NULL, created_at = created_at - interval '1 minute' WHERE id = $1`, a.ID)
+	// Row a is the one every actor wants: expired, out of claims, no live claim. Its created_at is not
+	// moved: a refund goes to the Tehran day of created_at, so a shift of a minute that crossed the
+	// midnight (20:30 UTC, where a CI run can land) sent the refund to a day with no count and the
+	// global slot never came back (red-1 of run 47910929090). Row b is not ended, so no order needs it.
+	e.exec(t, `UPDATE ctrlz.otp_challenges SET expires_at = now() - interval '1 second', delivery_attempts = 3, delivery_claimed_until = NULL WHERE id = $1`, a.ID)
 	var refunds atomic.Int32
 	race(spenders, func(i int, hold func()) {
 		err := e.globalErr(e.worker, func(g store.GlobalTx) error {
@@ -801,7 +804,9 @@ func driveOTPEnding(t *testing.T, e *raceEnv) {
 		want       int
 	}{{"phone", phone, 2}, {"global", "all", 1}, {"ip", "198.51.100.0/24", 2}} {
 		// The world-wide count is the sum of its sixteen shards (db-r18-2), any other key is its own row.
-		if n := e.count(t, `SELECT COALESCE(sum(count), 0) FROM ctrlz.sms_counters WHERE scope = $1 AND (key = $2 OR ($1 = 'global' AND $2 = 'all' AND key LIKE 'all:%')) AND day = (now() AT TIME ZONE 'Asia/Tehran')::date`, c.scope, c.key); n != c.want {
+		// Summed over every day, not today's: the fixture is fresh, and two issues that straddled the
+		// Tehran midnight would otherwise put one slot on each day.
+		if n := e.count(t, `SELECT COALESCE(sum(count), 0) FROM ctrlz.sms_counters WHERE scope = $1 AND (key = $2 OR ($1 = 'global' AND $2 = 'all' AND key LIKE 'all:%'))`, c.scope, c.key); n != c.want {
 			t.Errorf("%s %s reads %d after one row of two ended, want %d", c.scope, c.key, n, c.want)
 		}
 	}

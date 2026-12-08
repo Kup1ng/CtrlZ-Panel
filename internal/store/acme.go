@@ -472,9 +472,10 @@ type AcmeAck struct {
 	SeenAt      *time.Time
 }
 
-// A repeated ack (the node's stream came back) moves the time and keeps seen_at, so a node that has answered is not asked again from nothing.
+// A repeated ack (the node's stream came back) moves the time and clears seen_at: the hub asks the node again from nothing (p6-ops 5.9), and a
+// row that kept the old sighting would leave the node out of the worker's missing_nodes while the hub still waits for it.
 const qAcmeAckRecord = `INSERT INTO ctrlz.acme_challenge_acks (challenge_id, node_id, acked_at) VALUES ($1, $2, $3)
-ON CONFLICT (challenge_id, node_id) DO UPDATE SET acked_at = EXCLUDED.acked_at`
+ON CONFLICT (challenge_id, node_id) DO UPDATE SET acked_at = EXCLUDED.acked_at, seen_at = NULL`
 
 // AcmeAckRecord writes the node's AcmeAck (hub).
 func (g GlobalTx) AcmeAckRecord(challenge, node uuid.UUID, at time.Time) error {
@@ -482,11 +483,14 @@ func (g GlobalTx) AcmeAckRecord(challenge, node uuid.UUID, at time.Time) error {
 	return sanitize(err)
 }
 
-const qAcmeAckSeen = `UPDATE ctrlz.acme_challenge_acks SET seen_at = $3 WHERE challenge_id = $1 AND node_id = $2`
+// The sighting is written only over the ack it was taken after: a repeated ack written while the node was being asked has moved acked_at and
+// cleared seen_at, and an answer that predates it must not put the old sighting back.
+const qAcmeAckSeen = `UPDATE ctrlz.acme_challenge_acks SET seen_at = $3 WHERE challenge_id = $1 AND node_id = $2 AND acked_at = $4`
 
-// AcmeAckSeen writes the time the prober saw the value in the node's answer (hub).
-func (g GlobalTx) AcmeAckSeen(challenge, node uuid.UUID, at time.Time) (bool, error) {
-	tag, err := g.tx.Exec(g.ctx, qAcmeAckSeen, challenge, node, at)
+// AcmeAckSeen writes the time the prober saw the value in the node's answer (hub). ackedAt is the acked_at of the ack row the probe was started
+// after; false means no such row stands (any more).
+func (g GlobalTx) AcmeAckSeen(challenge, node uuid.UUID, at, ackedAt time.Time) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qAcmeAckSeen, challenge, node, at, ackedAt)
 	if err != nil {
 		return false, sanitize(err)
 	}

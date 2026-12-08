@@ -5,6 +5,7 @@ package hubinstall
 import (
 	"errors"
 	"fmt"
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +60,7 @@ func TestAFifoOrALinkInTheBundlesDirectoryDoesNotHangOrLeadTheHub(t *testing.T) 
 		h, bundles, _ := newHub(t)
 		replaceWithFifo(t, filepath.Join(bundles, "node", "1", "manifest.json"))
 		within(t, "OpenBundleFile", func() {
-			if _, _, err := h.OpenBundleFile(1, "manifest.json"); !errors.Is(err, ErrNoFile) {
+			if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json"); !errors.Is(err, ErrNoFile) {
 				t.Errorf("err = %v, want ErrNoFile", err)
 			}
 		})
@@ -76,14 +77,14 @@ func TestAFifoOrALinkInTheBundlesDirectoryDoesNotHangOrLeadTheHub(t *testing.T) 
 	})
 	t.Run("a FIFO as a listed file", func(t *testing.T) {
 		h, bundles, _ := newHub(t)
-		if f, _, err := h.OpenBundleFile(1, "manifest.json"); err != nil { // the manifest is verified and cached
+		if f, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json"); err != nil { // the manifest is verified and cached
 			t.Fatal(err)
 		} else {
 			f.Close()
 		}
 		replaceWithFifo(t, filepath.Join(bundles, "node", "1", "bin", "x"))
 		within(t, "OpenBundleFile", func() {
-			if _, _, err := h.OpenBundleFile(1, "bin/x"); !errors.Is(err, ErrNoFile) {
+			if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "bin/x"); !errors.Is(err, ErrNoFile) {
 				t.Errorf("err = %v, want ErrNoFile", err)
 			}
 		})
@@ -107,7 +108,7 @@ func TestAFifoOrALinkInTheBundlesDirectoryDoesNotHangOrLeadTheHub(t *testing.T) 
 		if err := os.Symlink(outside, x); err != nil {
 			t.Skipf("no symlinks here: %v", err)
 		}
-		if _, _, err := h.OpenBundleFile(1, "bin/x"); !errors.Is(err, ErrNoFile) {
+		if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "bin/x"); !errors.Is(err, ErrNoFile) {
 			t.Errorf("a link out of the tree was served: %v", err)
 		}
 	})
@@ -120,7 +121,7 @@ func TestAFifoOrALinkInTheBundlesDirectoryDoesNotHangOrLeadTheHub(t *testing.T) 
 		if err := os.Symlink(filepath.Join(other, "1"), filepath.Join(bundles, "node", "1")); err != nil {
 			t.Skipf("no symlinks here: %v", err)
 		}
-		if _, _, err := h.OpenBundleFile(1, "manifest.json"); !errors.Is(err, ErrNoFile) {
+		if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json"); !errors.Is(err, ErrNoFile) {
 			t.Errorf("a bundle behind a link out of the tree was served: %v", err)
 		}
 	})

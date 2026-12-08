@@ -95,7 +95,29 @@ type busyErr struct{}
 func (busyErr) Error() string { return "busy" }
 func (busyErr) Busy() bool    { return true }
 
-func (b bundles) OpenBundleFile(v uint64, p string) (*os.File, int64, error) {
+// wants is what the gate says each node may fetch; a node that is not in it has nothing. err is what the read of it fails with.
+type wants struct {
+	mu  sync.Mutex
+	m   map[uuid.UUID][]store.HubWanted
+	err error
+}
+
+func (w *wants) HubWantedBundles(_ context.Context, n uuid.UUID) ([]store.HubWanted, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.m[n], w.err
+}
+
+func (w *wants) set(n uuid.UUID, in ...store.HubWanted) {
+	w.mu.Lock()
+	w.m[n] = in
+	w.mu.Unlock()
+}
+
+func (b bundles) OpenBundleFile(k signv1.Kind, v uint64, p string) (*os.File, int64, error) {
+	if k != signv1.Kind_KIND_NODE && k != signv1.Kind_KIND_GEOIP {
+		return nil, 0, os.ErrNotExist
+	}
 	if v == 77 {
 		return nil, 0, fmt.Errorf("wrapped: %w", busyErr{})
 	}
@@ -146,6 +168,7 @@ type world struct {
 	files  files
 	pub    ed25519.PublicKey
 	a, b   uuid.UUID
+	wants  *wants
 }
 
 func newWorld(t *testing.T) *world {
@@ -155,11 +178,11 @@ func newWorld(t *testing.T) *world {
 	if err := os.WriteFile(filepath.Join(dir, "x"), bytes.Repeat([]byte("z"), hubxfer.ChunkBytes+5), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	w := &world{log: &fakeLog{}, bounds: bounds{}, files: files{t.TempDir()}, pub: pub, a: uuid.New(), b: uuid.New()}
+	w := &world{log: &fakeLog{}, bounds: bounds{}, files: files{t.TempDir()}, pub: pub, a: uuid.New(), b: uuid.New(), wants: &wants{m: map[uuid.UUID][]store.HubWanted{}}}
 	for i := uint64(1); i <= 5; i++ {
 		w.log.rows = append(w.log.rows, entry(i))
 	}
-	w.svc = hubxfer.New(hubxfer.Service{Log: w.log, Bounds: w.bounds, Files: w.files, Bundles: bundles{dir}, Signer: hubsign.New(priv), Now: time.Now})
+	w.svc = hubxfer.New(hubxfer.Service{Log: w.log, Bounds: w.bounds, Files: w.files, Bundles: bundles{dir}, Wanted: w.wants, Signer: hubsign.New(priv), Now: time.Now})
 	return w
 }
 
@@ -289,8 +312,9 @@ func TestBlobResumesAtTheOffsetInChunksAndTheLastIsMarked(t *testing.T) {
 	}
 }
 
-func TestBundleServesOnlyTheNodeKindByExactLookup(t *testing.T) {
+func TestBundleServesOnlyWhatTheNodeWantsByExactLookup(t *testing.T) {
 	w := newWorld(t)
+	w.wants.set(w.a, store.HubWanted{Kind: "node", Version: 3})
 	get := func(k signv1.Kind, v uint64, p string, off uint64) (*stream[hubv1.BlobChunk], error) {
 		st := &stream[hubv1.BlobChunk]{ctx: ctxOf(w.a)}
 		return st, w.svc.FetchBundle(&hubv1.FetchBundleRequest{Kind: k, Version: v, Path: p, Offset: off}, st)
@@ -298,6 +322,11 @@ func TestBundleServesOnlyTheNodeKindByExactLookup(t *testing.T) {
 	st, err := get(signv1.Kind_KIND_NODE, 3, "bin/x", 0)
 	if err != nil || len(st.sent) != 2 || !st.sent[1].Last || len(st.sent[1].Data) != 5 {
 		t.Fatalf("bundle: %v", err)
+	}
+	// Another node, which the gate lists nothing for, is told the bundle is not there although the same bundle is wanted of node a.
+	st = &stream[hubv1.BlobChunk]{ctx: ctxOf(w.b)}
+	if err := w.svc.FetchBundle(&hubv1.FetchBundleRequest{Kind: signv1.Kind_KIND_NODE, Version: 3, Path: "bin/x"}, st); status.Code(err) != codes.NotFound || len(st.sent) != 0 {
+		t.Fatalf("a node that wants nothing: %v", err)
 	}
 	for name, c := range map[string]struct {
 		k signv1.Kind
@@ -320,10 +349,63 @@ func TestBundleServesOnlyTheNodeKindByExactLookup(t *testing.T) {
 // Fails if: FetchBundle maps every OpenBundleFile error to NotFound.
 func TestBundleBusyIsUnavailableNotNotFound(t *testing.T) {
 	w := newWorld(t)
+	w.wants.set(w.a, store.HubWanted{Kind: "node", Version: 77})
 	st := &stream[hubv1.BlobChunk]{ctx: ctxOf(w.a)}
 	err := w.svc.FetchBundle(&hubv1.FetchBundleRequest{Kind: signv1.Kind_KIND_NODE, Version: 77, Path: "bin/x"}, st)
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("a busy bundle: %v", err)
+	}
+}
+
+// The gate of p6-ops 7.1: manifest.json included, a kind and version that is not in the calling node's wanted_bundles at that call is NotFound, so a
+// services or filters bundle (never fetchable), an unwanted version of a wanted kind, a want that was taken away and a node with no want at all get
+// no byte; a gate that cannot be read is Unavailable, never an answer of "not wanted".
+//
+// Fails if: the kind and version are not both compared, the gate is read once and remembered, or a read error is NotFound.
+func TestBundleIsGatedByTheNodesWantsAtEachCall(t *testing.T) {
+	w := newWorld(t)
+	get := func(n uuid.UUID, k signv1.Kind, v uint64, p string) (*stream[hubv1.BlobChunk], error) {
+		st := &stream[hubv1.BlobChunk]{ctx: ctxOf(n)}
+		return st, w.svc.FetchBundle(&hubv1.FetchBundleRequest{Kind: k, Version: v, Path: p}, st)
+	}
+	w.wants.set(w.a, store.HubWanted{Kind: "node", Version: 3}, store.HubWanted{Kind: "geoip", Version: 9})
+	if st, err := get(w.a, signv1.Kind_KIND_NODE, 3, "bin/x"); err != nil || len(st.sent) == 0 {
+		t.Fatalf("a wanted bundle: %v", err)
+	}
+	// The kind and the version are compared together: node 9 and geoip 3 are each listed under the other kind only.
+	for name, c := range map[string]struct {
+		k signv1.Kind
+		v uint64
+	}{
+		"geoip at the node's version": {signv1.Kind_KIND_GEOIP, 3},
+		"node at the geoip's version": {signv1.Kind_KIND_NODE, 9},
+		"services":                    {signv1.Kind_KIND_SERVICES, 3},
+		"filters":                     {signv1.Kind_KIND_FILTERS, 3},
+		"unspecified":                 {signv1.Kind_KIND_UNSPECIFIED, 3},
+		"version zero":                {signv1.Kind_KIND_NODE, 0},
+	} {
+		st, err := get(w.a, c.k, c.v, "bin/x")
+		if status.Code(err) != codes.NotFound || len(st.sent) != 0 {
+			t.Errorf("%s: %v (%d chunks)", name, err, len(st.sent))
+		}
+	}
+	// Taken away: the very next call finds nothing.
+	w.wants.set(w.a)
+	if st, err := get(w.a, signv1.Kind_KIND_NODE, 3, "bin/x"); status.Code(err) != codes.NotFound || len(st.sent) != 0 {
+		t.Fatalf("a want that was taken away: %v", err)
+	}
+	// An unreadable gate is a retry.
+	w.wants.set(w.a, store.HubWanted{Kind: "node", Version: 3})
+	w.wants.mu.Lock()
+	w.wants.err = fmt.Errorf("database down")
+	w.wants.mu.Unlock()
+	if _, err := get(w.a, signv1.Kind_KIND_NODE, 3, "bin/x"); status.Code(err) != codes.Unavailable {
+		t.Fatalf("an unreadable gate: %v", err)
+	}
+	// A service with no gate wired serves nothing.
+	open := hubxfer.New(hubxfer.Service{Log: w.log, Bounds: w.bounds, Files: w.files, Bundles: bundles{t.TempDir()}, Now: time.Now})
+	if err := open.FetchBundle(&hubv1.FetchBundleRequest{Kind: signv1.Kind_KIND_NODE, Version: 3, Path: "bin/x"}, &stream[hubv1.BlobChunk]{ctx: ctxOf(w.a)}); status.Code(err) != codes.NotFound {
+		t.Fatalf("no gate: %v", err)
 	}
 }
 

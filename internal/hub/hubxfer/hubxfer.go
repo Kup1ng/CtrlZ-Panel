@@ -101,9 +101,15 @@ type Files interface {
 	Open(hash []byte) (*os.File, int64, error)
 }
 
-// Bundles is the one lookup of FetchBundle (5.1): the file of a verified bundle, by exact name.
+// Bundles is the one lookup of FetchBundle (5.1): the file of a verified bundle of a kind, by exact name.
 type Bundles interface {
-	OpenBundleFile(version uint64, path string) (*os.File, int64, error)
+	OpenBundleFile(kind signv1.Kind, version uint64, path string) (*os.File, int64, error)
+}
+
+// Wanted is the gate of FetchBundle (p6-ops 7.1): the bundles a node may have at this moment, which is its NodeConfig.wanted_bundles. It is asked at
+// each call and not remembered, so a want that was taken away ends the node's access at its next file.
+type Wanted interface {
+	HubWantedBundles(ctx context.Context, node uuid.UUID) ([]store.HubWanted, error)
 }
 
 // Signer signs a head.
@@ -117,7 +123,9 @@ type Service struct {
 	Bounds  Bounds
 	Files   Files
 	Bundles Bundles
-	Signer  Signer
+	// Wanted gates FetchBundle. Nil wants nothing for anyone: a hub built without it serves no bundle file, the safe side of a missing wire.
+	Wanted Wanted
+	Signer Signer
 	// Deciding says whether this hub holds the hub-decider lease; nil means it always does. A hub without it signs no head: a second
 	// hub started by mistake would otherwise sign heads that the first one's release point withholds (H-r1-9).
 	Deciding func() bool
@@ -538,17 +546,56 @@ func (s *Service) GetSnapshot(req *hubv1.GetSnapshotRequest, srv grpc.ServerStre
 	return status.Error(codes.FailedPrecondition, "no snapshot in range")
 }
 
-// FetchBundle streams one file of a verified bundle. Only the node bundle exists before P6; every other kind is not found.
+// wantWord is the word of a kind in the rows of bundles and node_bundle_wants, "" for a kind a node may not fetch.
+func wantWord(k signv1.Kind) string {
+	switch k {
+	case signv1.Kind_KIND_GEOIP:
+		return "geoip"
+	case signv1.Kind_KIND_DNSROOT:
+		return "dnsroot"
+	case signv1.Kind_KIND_NODE:
+		return "node"
+	case signv1.Kind_KIND_XRAY:
+		return "xray"
+	case signv1.Kind_KIND_UNBOUND:
+		return "unbound"
+	case signv1.Kind_KIND_OS_DEBS:
+		return "os_debs"
+	}
+	return ""
+}
+
+// gateTimeout bounds the read of the node's wants, so a slow database costs a node an Unavailable and not a held stream.
+const gateTimeout = 3 * time.Second
+
+// FetchBundle streams one file of a verified bundle, manifest included, and only of a kind and version that is in the calling node's
+// wanted_bundles at this call (p6-ops 7.1). Every other request is NotFound, whatever the tree holds: a services bundle carries the never-proxied
+// list in plain text (D42), and a version nobody asked this node to take is not for it. A failed read of the gate is Unavailable, which a node
+// retries, and never an answer of "not wanted".
 func (s *Service) FetchBundle(req *hubv1.FetchBundleRequest, srv grpc.ServerStreamingServer[hubv1.BlobChunk]) error {
 	ctx := srv.Context()
 	node, err := nodeOf(ctx)
 	if err != nil {
 		return err
 	}
-	if req.GetKind() != signv1.Kind_KIND_NODE {
+	word := wantWord(req.GetKind())
+	if word == "" || s.Wanted == nil || req.GetVersion() == 0 {
 		return status.Error(codes.NotFound, "no such bundle")
 	}
-	f, size, err := s.Bundles.OpenBundleFile(req.GetVersion(), req.GetPath())
+	gctx, cancel := context.WithTimeout(ctx, gateTimeout)
+	wants, err := s.Wanted.HubWantedBundles(gctx, node)
+	cancel()
+	if err != nil {
+		return status.Error(codes.Unavailable, "try again")
+	}
+	wanted := false
+	for _, w := range wants {
+		wanted = wanted || (w.Kind == word && w.Version == req.GetVersion())
+	}
+	if !wanted {
+		return status.Error(codes.NotFound, "no such bundle")
+	}
+	f, size, err := s.Bundles.OpenBundleFile(req.GetKind(), req.GetVersion(), req.GetPath())
 	var busy interface{ Busy() bool }
 	if errors.As(err, &busy) && busy.Busy() {
 		// No place to check the manifest right now: nothing is wrong with the bundle, so the code is Unavailable and not NotFound. The

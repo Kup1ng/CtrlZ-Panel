@@ -49,6 +49,13 @@ type versionInfo struct {
 	// SpoolBytes and SpoolDroppedRows are the node's log spool (P5 3.2 item 7): sealed bytes waiting, and rows deleted over its cap since the agent started.
 	SpoolBytes       uint64 `json:"spool_bytes"`
 	SpoolDroppedRows uint64 `json:"spool_dropped_rows"`
+	// P6 (p6-ops 3.2 item 6, 7.4): what the node says of the bundles it was told to fetch, its root and its local root zone. The words are the
+	// lower-case names the admin's readers take (internal/adminapi parseNodeBundleInfo), never a number of an enum a later shared may extend.
+	Bundles        []bundleJSON  `json:"bundles"`
+	RootVersion    uint64        `json:"root_version"`
+	RootZone       *rootZoneJSON `json:"root_zone,omitempty"`
+	RebootRequired bool          `json:"reboot_required"`
+	OSVersion      string        `json:"os_version"`
 }
 
 type proxyJSON struct {
@@ -88,7 +95,7 @@ func p4bKey(h *hubv1.Heartbeat) string {
 			k += "|" + hex.EncodeToString(id)
 		}
 	}
-	return k
+	return k + "#" + bundleKey(h)
 }
 
 func beatOf(h *hubv1.Heartbeat) (store.HubBeat, error) {
@@ -98,7 +105,9 @@ func beatOf(h *hubv1.Heartbeat) (store.HubBeat, error) {
 		SpoolBytes: h.SpoolBytes, SpoolDroppedRows: h.SpoolDroppedRows,
 		Upstreams: []healthJSON{}, Locations: []healthJSON{},
 		BindError: bindErrorName(h.BindError), XrayVersion: h.XrayVersion,
+		RootVersion: h.RootVersion, RebootRequired: h.RebootRequired, OSVersion: h.OsVersion, RootZone: rootZoneReport(h.RootZone),
 	}
+	v.Bundles, _ = bundleReports(h.Bundles)
 	if p := h.Proxy; p != nil {
 		v.Proxy = &proxyJSON{Listening: p.Listening, OpenConnections: p.OpenConnections}
 	}

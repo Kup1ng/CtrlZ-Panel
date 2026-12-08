@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/manifest"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/bundleroot"
@@ -305,13 +306,13 @@ func TestNoFreePlaceIsBusyNotAFailedManifest(t *testing.T) {
 		t.Fatal("a busy answer was remembered as a failed manifest")
 	}
 	now = now.Add(cacheTTL + time.Second) // version 1 expires from the cache
-	if _, _, err := h.OpenBundleFile(1, "manifest.json"); !errors.Is(err, ErrBusy) || errors.Is(err, ErrNoFile) {
+	if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json"); !errors.Is(err, ErrBusy) || errors.Is(err, ErrNoFile) {
 		t.Fatalf("OpenBundleFile of a valid bundle with no place free: %v, want ErrBusy", err)
 	}
 	for _, r := range rels {
 		r()
 	}
-	if _, _, err := h.OpenBundleFile(1, "manifest.json"); err != nil {
+	if _, _, err := h.OpenBundleFile(signv1.Kind_KIND_NODE, 1, "manifest.json"); err != nil {
 		t.Fatalf("not served once a place is free: %v", err)
 	}
 }

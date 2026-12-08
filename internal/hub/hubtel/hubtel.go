@@ -201,6 +201,7 @@ type Telemetry struct {
 	dropCountersPart, dropCountersItems, dropCountersRate                 counter
 	wroteBeats, wroteActivity, wroteLearned, wroteFree                    counter
 	unknownFault                                                          counter // a Heartbeat fault this shared does not define (G-XG-32)
+	unknownBundle                                                         counter // a bundles item or a root zone state this shared does not define (SH14-r1-3)
 
 	alerts alertQ
 
@@ -326,7 +327,7 @@ func (t *Telemetry) Stats() Stats {
 		"wrote_unblock": t.wroteUnblock.n.Load(), "sent_block_key": t.sentBlockKey.n.Load(),
 		"drop_counters_part": t.dropCountersPart.n.Load(), "drop_counters_items": t.dropCountersItems.n.Load(), "drop_counters_rate": t.dropCountersRate.n.Load(),
 		"wrote_beats": t.wroteBeats.n.Load(), "wrote_activity": t.wroteActivity.n.Load(), "wrote_learned": t.wroteLearned.n.Load(),
-		"wrote_free": t.wroteFree.n.Load(), "unknown_fault": t.unknownFault.n.Load(),
+		"wrote_free": t.wroteFree.n.Load(), "unknown_fault": t.unknownFault.n.Load(), "unknown_bundle": t.unknownBundle.n.Load(),
 	}
 }
 
@@ -338,6 +339,7 @@ func (t *Telemetry) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 		t.skew(node, b.Heartbeat)
 		t.outdated(node, b.Heartbeat)
 		t.p4bBeat(node, b.Heartbeat)
+		t.p6Beat(b.Heartbeat)
 		t.spoolDropping(node, b.Heartbeat)
 	case *hubv1.NodeMessage_QuarantineReport:
 		t.quarantineOffer(node, b.QuarantineReport)

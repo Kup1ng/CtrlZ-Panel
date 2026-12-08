@@ -11,6 +11,7 @@ import (
 
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtrust"
@@ -27,6 +28,9 @@ type ConfigBuilder struct {
 	// SpoolPublicKey is the public half of the hub's spool_key, which the node seals its log and counter files to (P5 3.2 item 8). Empty sends none, and
 	// the node then writes no sealed file and counts every window as lost.
 	SpoolPublicKey []byte
+	// RootChain is NodeConfig.root_chain (p6-ops 4.2 step 3): the marshalled envelopes of the newest root versions, read once from the trust
+	// directory at the hub's start (a root install recreates the hub). Empty for a hub whose root was never rotated.
+	RootChain [][]byte
 }
 
 // MaxNodeConfig is the largest NodeConfig the hub sends (p4b-proxy 11). The 64 fragments of the database's own bound are 2 MiB, and
@@ -151,6 +155,8 @@ func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) 
 		})
 	}
 	c.SpoolPublicKey = b.SpoolPublicKey
+	c.RootChain = b.RootChain
+	c.WantedBundles = wantedOf(r.Wanted)
 	if err := wire.ValidateNodeConfig(c); err != nil {
 		return nil, err
 	}
@@ -158,6 +164,41 @@ func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) 
 		return nil, ErrConfigTooLarge
 	}
 	return c, nil
+}
+
+// wantedOf is wanted_bundles: a kind this build names, once, in the order the store gave. A kind that is none of the six the wire allows is
+// left out here rather than refused by the validator, because a row the database allows (a later phase's kind) must not keep every node on its
+// last config.
+func wantedOf(in []store.HubWanted) []*hubv1.WantedBundle {
+	var out []*hubv1.WantedBundle
+	seen := map[signv1.Kind]bool{}
+	for _, w := range in {
+		k, ok := wantedKind(w.Kind)
+		if !ok || seen[k] || w.Version == 0 || w.Version > wire.MaxBundleVersion {
+			continue
+		}
+		seen[k] = true
+		out = append(out, &hubv1.WantedBundle{Kind: k, Version: w.Version})
+	}
+	return out
+}
+
+func wantedKind(s string) (signv1.Kind, bool) {
+	switch s {
+	case "geoip":
+		return signv1.Kind_KIND_GEOIP, true
+	case "dnsroot":
+		return signv1.Kind_KIND_DNSROOT, true
+	case "node":
+		return signv1.Kind_KIND_NODE, true
+	case "xray":
+		return signv1.Kind_KIND_XRAY, true
+	case "unbound":
+		return signv1.Kind_KIND_UNBOUND, true
+	case "os_debs":
+		return signv1.Kind_KIND_OS_DEBS, true
+	}
+	return 0, false
 }
 
 // Hash is the SHA-256 of the content, version aside: the hub sends again only when it changes (4.4, L1).

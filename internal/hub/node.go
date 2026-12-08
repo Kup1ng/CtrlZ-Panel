@@ -3,6 +3,8 @@ package hub
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubacme"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubblock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubdomtest"
@@ -21,6 +24,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtel"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubxfer"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/intakeseal"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/trust"
 )
 
 // nodeHub is the NodeHub server of the hub for every method but RenewCert: the Control stream (hubctl) and the transfer
@@ -132,6 +136,10 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 			h.roots = &hubblock.Roots{Auth: auth, Store: rs, Now: d.Now, Log: d.Log}
 		}
 	}
+	chain, err := rootChain(d.TrustDir)
+	if err != nil {
+		return nil, err
+	}
 	dir, eval := h.logView(d, signer)
 	// The analytics ingest (P5): its keys and the public half every NodeConfig carries. A key that does not parse stops the start, so a hub
 	// that runs seals and opens with the key it says it has.
@@ -174,6 +182,19 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 			intake = teeIntake{intake, h.dt}
 		}
 	}
+	// The ACME relay of p6-ops 5.3 reads the AcmeAck of the Control stream beside the telemetry, and needs the log view for the latest table. Its
+	// prober is the one wireFailover builds after the Control server, so it is reached through acmeProber.
+	if d.Stores.Acme != nil && h.view != nil && h.fail != nil {
+		h.acme = hubacme.New(hubacme.Config{
+			Store: d.Stores.Acme, Prober: acmeProber{h}, Zones: func() []string { return h.zones.live(d) },
+			Table: domainTestRouter{h}.table, Now: d.Now, Log: d.Log,
+		})
+		if intake == nil {
+			intake = h.acme
+		} else {
+			intake = teeIntake{intake, h.acme}
+		}
+	}
 	h.feed = &hubctl.Feed{St: d.Stores.Stream, Roll: h.Roll, Log: d.Log}
 	h.wireRole(d)
 	decider := &hubctl.LeaseDecider{Lease: h.lease, Trackers: tr, Eval: eval, Streams: func() int { return h.ctl.Streams() }}
@@ -181,7 +202,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 		Roll: h.Roll, Store: d.Stores.Stream, Decider: decider, Trackers: tr, Free: h.feed, Intake: intake, Now: d.Now, Log: d.Log,
 		Certs:     hubctl.NewCerts(h.CAs, wild, d.Now),
 		Role:      h.role,
-		Config:    &hubctl.ConfigBuilder{Now: d.Now, BlockRootEpoch: blockEpoch, SpoolPublicKey: spoolPub},
+		Config:    &hubctl.ConfigBuilder{Now: d.Now, BlockRootEpoch: blockEpoch, SpoolPublicKey: spoolPub, RootChain: chain},
 		Accepting: h.accepting, Opened: h.opened, HeadSent: h.headSent,
 	})
 	if blockKeys != nil {
@@ -190,8 +211,28 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	if h.dt != nil {
 		h.dt.SetSender(h.ctl)
 	}
+	if h.acme != nil {
+		h.acme.SetSender(h.ctl)
+	}
 	h.wireFailover(d)
 	h.feed.OnFreeOff = h.ctl.FreeOff
-	xfer := hubxfer.New(hubxfer.Service{Log: d.Stores.Transfer, Bounds: h.Roll, Files: arts, Bundles: install, Signer: signer, Deciding: h.lease.Held, Now: d.Now, Logger: d.Log})
+	xfer := hubxfer.New(hubxfer.Service{Log: d.Stores.Transfer, Bounds: h.Roll, Files: arts, Bundles: install, Wanted: d.Stores.Wanted, Signer: signer, Deciding: h.lease.Held, Now: d.Now, Logger: d.Log})
 	return &nodeHub{ctl: h.ctl, xfer: xfer, tel: h.tel}, nil
+}
+
+// rootChain reads NodeConfig.root_chain from the trust directory once, at the start (p6-ops 4.2 step 3): a root install changes that directory
+// and recreates the hub, so the chain is read as often as it changes. A directory that has no root.json yet is a hub that was started before the
+// first install, and it sends no chain; any other fault stops the start, because a hub must not run on a trust directory it reads half of.
+func rootChain(trustDir string) ([][]byte, error) {
+	if trustDir == "" {
+		return nil, nil
+	}
+	chain, err := trust.LoadChain(trustDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("hub: the root chain: %w", err)
+	}
+	return chain, nil
 }

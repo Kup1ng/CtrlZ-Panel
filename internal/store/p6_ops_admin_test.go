@@ -150,7 +150,7 @@ func TestP6AdminAcksRevocationsAndCertificates(t *testing.T) {
 				return err
 			}
 		}
-		_, err := g.AcmeAckSeen(ch2, node, now.Add(time.Second))
+		_, err := g.AcmeAckSeen(ch2, node, now.Add(time.Second), now)
 		return err
 	})
 	// A node that acked two challenges of one order shows once (the GROUP BY of the statement), with its sighting.

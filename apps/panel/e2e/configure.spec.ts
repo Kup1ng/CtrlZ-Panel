@@ -550,11 +550,11 @@ for (const {lang, dir} of LANGS) {
       };
       const closers = {
         "the X": (page: Page) => dialog(page).getByRole("button", {name: commonText(lang, "close"), exact: true}).click(),
-        // A key goes to the focused element. After Stay here the confirm unmounts and React Aria hands the focus back to the dialog a frame later;
-        // an Escape sent in that gap lands on the body and nothing handles it (the red en run of 47889042372). A person's Escape is never that
-        // fast, so the test waits for the focus to be somewhere before it presses, which is what a person waits for.
+        // Escape is handled by the dialog, so it needs the focus inside it. The Create button leaves the page when the link shows, and the question's own
+        // close hands the focus back in the next frame, so an Escape sent in that gap has the body as its target and asks nothing (red-1 of the O3b run: the
+        // second Escape of the Persian run). The test waits for the focus, as a person's Escape always does.
         Escape: async (page: Page) => {
-          await page.waitForFunction(() => document.activeElement !== null && document.activeElement !== document.body);
+          await expect(page.locator('[role="dialog"]:focus-within')).toHaveCount(1);
           await page.keyboard.press("Escape");
         },
       };

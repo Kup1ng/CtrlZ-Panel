@@ -53,3 +53,26 @@ func TestZoneCacheTellsUnknownFromNoneAndDoesNotReadOnEveryCall(t *testing.T) {
 		t.Fatalf("reads %d, want 3", zs.reads)
 	}
 }
+
+// The ACME relay asks for every live zone each second: a zone that is moving has two, the old one kept until transition_until, and the asking
+// does not become a read each time (the 30 s window of get stands).
+func TestZoneCacheLiveListsBothZonesOfATransitionWithoutReadingEachCall(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	zs := &zoneStore{zones: store.HubZones{DNSZone: "new.example.ir", PrevDNSZone: "old.example.ir", TransitionUntil: now.Add(time.Hour)}}
+	d := Deps{Stores: Stores{Control: zs}, Now: func() time.Time { return now }}
+	var c zoneCache
+	for i := 0; i < 5; i++ {
+		got := c.live(d)
+		if len(got) != 2 || got[0] != "new.example.ir" || got[1] != "old.example.ir" {
+			t.Fatalf("live %v", got)
+		}
+	}
+	if zs.reads != 1 {
+		t.Fatalf("reads %d, want 1", zs.reads)
+	}
+	// After the transition only the new zone is live.
+	now = now.Add(2 * time.Hour)
+	if got := c.live(d); len(got) != 1 || got[0] != "new.example.ir" {
+		t.Fatalf("after the transition: %v", got)
+	}
+}

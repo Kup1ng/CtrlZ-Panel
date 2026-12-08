@@ -49,7 +49,15 @@ type UploadedWildcards struct {
 	open    *hubalert.Open     // ends the alert of a certificate when it works again, ended, or is no longer an active row
 	// alertZone is the zone a certificate was found unusable for, so a certificate that stops being chosen for that zone ends its alert.
 	alertZone map[uuid.UUID]string
+	// refused are the rows an alert of cert_row_refused was raised for in this run (p6-ops 5.5: when it first refuses a row), and the day and
+	// the count of the raises, so a table full of bad rows costs eight alerts a day and not one for each row.
+	refused      map[uuid.UUID]bool
+	refusedDay   int64
+	refusedToday int
 }
+
+// maxRefusedAlertsPerDay is the bound of 5.5 on cert_row_refused.
+const maxRefusedAlertsPerDay = 8
 
 // Alerter raises an alert on the telemetry pool (the method hubtrust.Alerter has, so the same value serves).
 type Alerter interface {
@@ -76,7 +84,7 @@ type chosen struct {
 // NewUploadedWildcards builds it. keyPEM is the hub's wildcard_intake_key (PKCS #8 PEM, X25519); it is kept for the life of
 // the process, like the hub's other keys.
 func NewUploadedWildcards(rows WildcardRows, keyPEM []byte, now func() time.Time) *UploadedWildcards {
-	return &UploadedWildcards{rows: rows, key: keyPEM, now: now, roots: certcheck.EmbeddedRoots(), memo: make(map[string]chosen), alerted: make(map[uuid.UUID]bool), alertZone: make(map[uuid.UUID]string)}
+	return &UploadedWildcards{rows: rows, key: keyPEM, now: now, roots: certcheck.EmbeddedRoots(), memo: make(map[string]chosen), alerted: make(map[uuid.UUID]bool), alertZone: make(map[uuid.UUID]string), refused: make(map[uuid.UUID]bool)}
 }
 
 // WithRoots replaces the public roots a chain must verify to. Only tests set it, with a root of their own.
@@ -205,7 +213,7 @@ func (u *UploadedWildcards) choice(ctx context.Context, zone string, now time.Ti
 	in := make([]certcheck.Row, len(rows))
 	sealed := make(map[uuid.UUID][]byte, len(rows))
 	for i, r := range rows {
-		in[i] = certcheck.Row{ID: r.ID, State: "active", ChainPEM: r.ChainPEM}
+		in[i] = certcheck.Row{ID: r.ID, State: "active", ChainPEM: r.ChainPEM, Revoked: r.Revoked}
 		sealed[r.ID] = r.SealedKey
 	}
 	m = chosen{at: now}
@@ -221,6 +229,7 @@ func (u *UploadedWildcards) choice(ctx context.Context, zone string, now time.Ti
 	}
 	u.mu.Unlock()
 	u.settleOthers(zone, rows, m)
+	u.refuse(ctx, zone, rows, now)
 	return m, nil
 }
 
@@ -248,5 +257,51 @@ func (u *UploadedWildcards) settleOthers(zone string, rows []store.HubWildcardRo
 		delete(u.alertZone, r.ID)
 		u.mu.Unlock()
 		u.open.Good(key)
+	}
+}
+
+// refuse raises cert_row_refused for an active row whose chain the hub would never serve: it does not parse, or it does not verify to a public
+// root (p6-ops 5.5, "a row that SQL wrote past the writer is never served"). A row that is only for another zone, or has ended, is not that: it
+// is how a row looks after a zone moves or a certificate runs out, and the zone then falls back to the private CA by Choose. The alert is raised
+// the first time a run refuses the row and at most maxRefusedAlertsPerDay times a day; nothing ends it but an admin's ack. The params name the
+// certificate and the reason, never the chain.
+func (u *UploadedWildcards) refuse(ctx context.Context, zone string, rows []store.HubWildcardRow, now time.Time) {
+	if u.alerts == nil {
+		return
+	}
+	for _, r := range rows {
+		u.mu.Lock()
+		done := u.refused[r.ID]
+		u.mu.Unlock()
+		if done {
+			continue
+		}
+		reason := ""
+		if _, err := certcheck.ParseChain([]byte(r.ChainPEM)); err != nil {
+			reason = "not_a_chain"
+		} else if _, err := certcheck.Check([]byte(r.ChainPEM), certcheck.Wildcard, certcheck.Scope{Zones: []string{zone}}, now, certcheck.Options{Roots: u.roots}); errors.Is(err, certcheck.ErrNotPublic) {
+			reason = "not_public"
+		}
+		if reason == "" {
+			continue
+		}
+		u.mu.Lock()
+		day := now.Unix() / 86400
+		if u.refusedDay != day {
+			u.refusedDay, u.refusedToday = day, 0
+		}
+		if u.refusedToday >= maxRefusedAlertsPerDay {
+			u.mu.Unlock()
+			return // the rest wait for tomorrow or the next run; nothing is marked, so they are not forgotten
+		}
+		u.refusedToday++
+		u.refused[r.ID] = true
+		u.mu.Unlock()
+		if err := u.alerts.HubAlert(ctx, "critical", store.HubAlertCertRowRefused, map[string]string{"key": r.ID.String(), "certificate_id": r.ID.String(), "reason": reason}); err != nil {
+			u.mu.Lock()
+			delete(u.refused, r.ID)
+			u.refusedToday--
+			u.mu.Unlock()
+		}
 	}
 }

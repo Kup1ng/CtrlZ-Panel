@@ -36,6 +36,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubacme"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubblock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubdomtest"
@@ -96,6 +97,11 @@ type Stores struct {
 	// server; then no telemetry is taken and the uploads answer Unimplemented.
 	Tel     hubtel.TelemetryStore
 	Outside hubtel.OutsideStore
+	// Wanted is the gate of FetchBundle (p6-ops 7.1), read at each call on the outside pool: a node asking for a bundle is a message an outside
+	// party can cause. Nil serves no bundle file.
+	Wanted hubxfer.Wanted
+	// Acme is the ACME relay's reads and writes (p6-ops 5.3 steps 3 to 5) on the control pool. Nil, or no log view, and the hub relays no challenge.
+	Acme hubacme.Store
 	// View reads the log for the hub's log view (5.5) on the control pool; Eval is the failover loop's own pool, L4 (5.6, 1 connection, a statement timeout of
 	// 1 s). Nil in tests that replace the NodeHub server; then there is no log view, no revocation and no failover, and the hub decides on
 	// the lease and the heartbeats alone, as it did before 5.5.
@@ -209,7 +215,9 @@ type Hub struct {
 	lease    *hubctl.Lease
 	zones    zoneCache
 	// dt is the Domain Test of P5 10.2, nil where the domain-test pool or the log view is not given; domtestTable is the zone table it routes by.
-	dt           *hubdomtest.Service
+	dt *hubdomtest.Service
+	// acme is the ACME dns-01 relay of p6-ops 5.3, nil where Stores.Acme or the log view is not given.
+	acme         *hubacme.Relay
 	domtestTable domtestTableBox
 	// publicRoots joins the zone CA in the probes' pool while uploaded wildcards are served: a node then presents a public chain.
 	publicRoots *x509.CertPool
@@ -373,6 +381,12 @@ func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 			u  unit
 			fn func(context.Context)
 		}{unitCtl, h.dt.Run})
+	}
+	if h.acme != nil {
+		loops = append(loops, struct {
+			u  unit
+			fn func(context.Context)
+		}{unitCtl, h.acme.Run})
 	}
 	if h.role != nil {
 		// The role check runs whether or not the failover loop does: the hold is about Plain DNS on one node, not about the pair.

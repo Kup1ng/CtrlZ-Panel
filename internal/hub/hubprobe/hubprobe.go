@@ -242,45 +242,59 @@ func SOANames(zoneName string) (mname, rname string) {
 // ---- DoT
 
 func (p *Prober) dot(ctx context.Context, addr netip.Addr, zoneName string) error {
-	ctx, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
-	defer cancel()
 	z := fqdn(zoneName)
-	raw, err := p.dial(ctx, addr, p.cfg.DoTPort)
+	q, err := SOAQuery(z)
 	if err != nil {
 		return err
+	}
+	resp, err := p.exchange(ctx, addr, z, q)
+	if err != nil {
+		return err
+	}
+	return CheckSOA(q, resp, z)
+}
+
+// exchange is one DoT round trip to addr: the handshake validates the zone's certificate for the name ns1.<zone> against the configured roots (the
+// check of every part of the probe), then one framed query and one framed answer, all inside the probe's timeout. The answer's bytes are the
+// caller's to judge.
+func (p *Prober) exchange(ctx context.Context, addr netip.Addr, z string, q []byte) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
+	defer cancel()
+	raw, err := p.dial(ctx, addr, p.cfg.DoTPort)
+	if err != nil {
+		return nil, err
 	}
 	conn := tls.Client(raw, p.tlsConfig("ns1."+strings.TrimSuffix(z, "."), "dot"))
 	defer conn.Close()
 	// The deadline is the probe's own timeout on the injected clock, not the context's: a context deadline is a machine-clock value.
 	_ = conn.SetDeadline(p.cfg.Now().Add(p.cfg.Timeout))
 	if err := conn.HandshakeContext(ctx); err != nil {
-		return err
-	}
-	q, err := SOAQuery(z)
-	if err != nil {
-		return err
+		return nil, err
 	}
 	frame := append([]byte{byte(len(q) >> 8), byte(len(q))}, q...)
 	if _, err := conn.Write(frame); err != nil {
-		return err
+		return nil, err
 	}
 	var lenb [2]byte
 	if _, err := io.ReadFull(conn, lenb[:]); err != nil {
-		return err
+		return nil, err
 	}
 	n := int(lenb[0])<<8 | int(lenb[1])
 	if n < 12 || n > 4096 {
-		return errors.New("probe: bad DoT frame length")
+		return nil, errors.New("probe: bad DoT frame length")
 	}
 	resp := make([]byte, n)
 	if _, err := io.ReadFull(conn, resp); err != nil {
-		return err
+		return nil, err
 	}
-	return CheckSOA(q, resp, z)
+	return resp, nil
 }
 
 // SOAQuery builds the query `<zone> SOA`, class IN, recursion not desired, with a random id.
-func SOAQuery(z string) ([]byte, error) {
+func SOAQuery(z string) ([]byte, error) { return query(z, 6) }
+
+// query builds a one-question query of qtype, class IN, recursion not desired, with a random id.
+func query(z string, qtype uint16) ([]byte, error) {
 	var id [2]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
@@ -295,7 +309,7 @@ func SOAQuery(z string) ([]byte, error) {
 		q = append(q, byte(len(l)))
 		q = append(q, l...)
 	}
-	q = append(q, 0, 0, 6, 0, 1) // root, QTYPE SOA, QCLASS IN
+	q = append(q, 0, byte(qtype>>8), byte(qtype), 0, 1) // root, QTYPE, QCLASS IN
 	return q, nil
 }
 

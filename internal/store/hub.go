@@ -426,6 +426,9 @@ const (
 	// HubAlertWildcardUnusable says the uploaded wildcard chosen for a zone cannot be served: its key does not open with the
 	// hub's intake key, is not a key, or is not the leaf's. No node gets that zone's certificate while it lasts.
 	HubAlertWildcardUnusable HubAlertKind = "wildcard_unusable"
+	// HubAlertCertRowRefused says an active wildcard row is no certificate the hub will serve: its chain does not parse, or does not verify to a
+	// public root (p6-ops 5.5). Keyed by the certificate id; only an admin's ack ends it, because nothing the hub sees says the row was fixed.
+	HubAlertCertRowRefused HubAlertKind = "cert_row_refused"
 	// HubAlertNTSLeafWritten says the hub wrote a new NTS leaf for the panel host's chrony (7.10): chrony reads it only at start, so
 	// the operator restarts it.
 	HubAlertNTSLeafWritten HubAlertKind = "nts_leaf_written"
@@ -446,6 +449,14 @@ const (
 	HubAlertXrayUpgradeBlocked HubAlertKind = "xray_upgrade_blocked"
 	// HubAlertProxyUnreachable says PROXY_IP of a node does not answer on 443 from the hub or from the nodes that can judge (9.2).
 	HubAlertProxyUnreachable HubAlertKind = "proxy_unreachable"
+
+	// The four alert kinds of p6-ops 6.6 that a node's Heartbeat.faults decides (7.4), keyed by the node's id and closed by the same
+	// ctrlz_fn.node_alert_close (migration 0117 gives it twelve kinds): the root chain a node refused (4.2), the local root zone it refused
+	// (8.3), a root zone that went stale while the node is cut off (8.3) and a host filter that touches the node's addresses (7.5).
+	HubAlertRootRefused       HubAlertKind = "root_refused"
+	HubAlertRootZoneRefused   HubAlertKind = "root_zone_refused"
+	HubAlertRootStaleIsolated HubAlertKind = "root_stale_isolated"
+	HubAlertHostFilter        HubAlertKind = "host_filter"
 )
 
 // HubAlertIsNodeKind says whether a kind is one of P4b's, which ctrlz_fn.node_alert_close ends (it closes these kinds and no other,
@@ -453,7 +464,8 @@ const (
 func HubAlertIsNodeKind(kind HubAlertKind) bool {
 	switch kind {
 	case HubAlertNFTFailed, HubAlertXrayDown, HubAlertBlockKeyMissing, HubAlertGrantsFull, HubAlertXrayStuck, HubAlertLocationDown,
-		HubAlertXrayUpgradeBlocked, HubAlertProxyUnreachable:
+		HubAlertXrayUpgradeBlocked, HubAlertProxyUnreachable,
+		HubAlertRootRefused, HubAlertRootZoneRefused, HubAlertRootStaleIsolated, HubAlertHostFilter:
 		return true
 	}
 	return false
@@ -509,21 +521,27 @@ func (s *Store) HubAlertResolve(ctx context.Context, kind HubAlertKind, key stri
 	return closed, err
 }
 
-// HubWildcardRow is an uploaded wildcard certificate as the hub reads it: the chain and the key sealed to the hub's own
-// intake key (intakeseal.Wildcard), which the hub alone can open (p4-nodes 3.3, 4.3).
+// HubWildcardRow is a wildcard certificate row, uploaded or issued, as the hub reads it: the chain and the key sealed to the hub's own
+// intake key (intakeseal.Wildcard), which the hub alone can open (p4-nodes 3.3, 4.3; p6-ops 5.5).
 type HubWildcardRow struct {
 	ID        uuid.UUID
 	ChainPEM  string
 	SealedKey []byte // never logged, printed or sent as it is: the hub opens it and seals the key again for one node
+	// Revoked says the row is named in certificate_revocations (p6-ops 5.4): certcheck.Choose picks such a row only when no other is.
+	Revoked bool
 }
 
 // The limit of 400 is a ceiling and not a page: an uploaded certificate ends or is retired by hand, so a few rows are
 // active at once.
-const qHubWildcards = `SELECT id, chain_pem, wrapped_key_ct FROM ctrlz.certificates
-WHERE kind = 'wildcard' AND source = 'uploaded' AND state = 'active' AND wrapped_key_ct IS NOT NULL ORDER BY id DESC LIMIT 400`
+const qHubWildcards = `SELECT c.id, c.chain_pem, c.wrapped_key_ct,
+  EXISTS (SELECT 1 FROM ctrlz.certificate_revocations r WHERE r.certificate_id = c.id)
+FROM ctrlz.certificates c
+WHERE c.kind = 'wildcard' AND c.state = 'active' AND c.wrapped_key_ct IS NOT NULL ORDER BY c.id DESC LIMIT 400`
 
-// HubWildcardRows reads the active uploaded wildcard rows. The row-level policy hub_read already lets the hub see this kind
-// (it reads the zone CA rows through the same table); the choice among the rows is certcheck.Choose's, made by the caller.
+// HubWildcardRows reads the active wildcard rows of any source, each with whether certificate_revocations names it (p6-ops 5.5: Choose
+// takes the row that ends last whatever its source, and a revoked one only when no other is). The row-level policy hub_read already lets
+// the hub see this kind (it reads the zone CA rows through the same table), and migration 0117 gives it SELECT on the one column of
+// certificate_revocations; the choice among the rows is certcheck.Choose's, made by the caller.
 func (s *Store) HubWildcardRows(ctx context.Context) ([]HubWildcardRow, error) {
 	var out []HubWildcardRow
 	err := s.WithGlobal(ctx, TxOpts{ReadOnly: true}, func(g GlobalTx) error {
@@ -534,7 +552,7 @@ func (s *Store) HubWildcardRows(ctx context.Context) ([]HubWildcardRow, error) {
 		defer rows.Close()
 		for rows.Next() {
 			var r HubWildcardRow
-			if err := rows.Scan(&r.ID, &r.ChainPEM, &r.SealedKey); err != nil {
+			if err := rows.Scan(&r.ID, &r.ChainPEM, &r.SealedKey, &r.Revoked); err != nil {
 				return sanitize(err)
 			}
 			out = append(out, r)

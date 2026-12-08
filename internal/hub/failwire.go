@@ -3,6 +3,8 @@ package hub
 import (
 	"context"
 	"crypto/x509"
+	"errors"
+	"net/netip"
 	"sync/atomic"
 	"time"
 
@@ -122,6 +124,20 @@ func (h *Hub) opened(node uuid.UUID) {
 	if h.keeper != nil {
 		h.keeper.Opened(node)
 	}
+	if h.acme != nil {
+		h.acme.Opened(node)
+	}
+}
+
+// acmeProber is the ACME relay's view of the prober. The relay is part of the Control stream's intake, which exists before the prober does
+// (wireFailover builds that after the server), so it asks h.prober at the call and not at the construction.
+type acmeProber struct{ h *Hub }
+
+func (p acmeProber) TXT(ctx context.Context, addr netip.Addr, zoneName, name string) ([]string, error) {
+	if p.h.prober == nil {
+		return nil, errors.New("hub: no prober")
+	}
+	return p.h.prober.TXT(ctx, addr, zoneName, name)
 }
 
 func (h *Hub) headSent(node uuid.UUID, seq uint64, at time.Time) {
@@ -214,9 +230,10 @@ func (h *Hub) zoneRoots() *x509.CertPool {
 // so the hub is not ready on the strength of it. Every attempt, a failed one or an empty answer too, stamps the cache, so a
 // database that is slow or down costs one read of 2 s per window and not one per call.
 type zoneCache struct {
-	zone  atomic.Pointer[string] // the last successful answer, "" when none was live
-	at    atomic.Int64           // unix nanos the window of the next read counts from, 0 for none
-	known atomic.Bool            // a read has succeeded at least once
+	zone  atomic.Pointer[string]   // the last successful answer, "" when none was live
+	all   atomic.Pointer[[]string] // every live zone of that answer, for what must follow a zone while it moves (the ACME relay)
+	at    atomic.Int64             // unix nanos the window of the next read counts from, 0 for none
+	known atomic.Bool              // a read has succeeded at least once
 }
 
 const (
@@ -230,6 +247,16 @@ func (z *zoneCache) last() (string, bool) {
 		return *p, known
 	}
 	return "", known
+}
+
+// live returns every live zone: the last answer get kept, read again at most as often as get reads (so a caller that asks every second does not
+// make the hub read every second).
+func (z *zoneCache) live(d Deps) []string {
+	z.get(d)
+	if p := z.all.Load(); p != nil {
+		return *p
+	}
+	return nil
 }
 
 // get returns the live zone ("" for none) and whether the answer is known.
@@ -252,6 +279,7 @@ func (z *zoneCache) get(d Deps) (zone string, known bool) {
 		cur = live[0]
 	}
 	z.zone.Store(&cur)
+	z.all.Store(&live)
 	z.known.Store(true)
 	z.at.Store(now.UnixNano())
 	return cur, true

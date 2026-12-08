@@ -58,6 +58,9 @@ func nodeKinds() []nodeKind {
 		{store.HubAlertNFTFailed, "critical"}, {store.HubAlertXrayDown, "critical"}, {store.HubAlertBlockKeyMissing, "warning"},
 		{store.HubAlertGrantsFull, "warning"}, {store.HubAlertXrayStuck, "warning"}, {store.HubAlertLocationDown, "warning"},
 		{store.HubAlertXrayUpgradeBlocked, "warning"},
+		// P6 (p6-ops 6.6): the four faults of the root chain, the local root zone and the host filter, each with the severity of its row.
+		{store.HubAlertRootRefused, "warning"}, {store.HubAlertRootZoneRefused, "warning"},
+		{store.HubAlertRootStaleIsolated, "critical"}, {store.HubAlertHostFilter, "warning"},
 	}
 }
 
@@ -74,6 +77,14 @@ func faultKind(f hubv1.NodeFault) store.HubAlertKind {
 		return store.HubAlertGrantsFull
 	case hubv1.NodeFault_NODE_FAULT_XRAY_STUCK:
 		return store.HubAlertXrayStuck
+	case hubv1.NodeFault_NODE_FAULT_ROOT_REFUSED:
+		return store.HubAlertRootRefused
+	case hubv1.NodeFault_NODE_FAULT_ROOT_ZONE_REFUSED:
+		return store.HubAlertRootZoneRefused
+	case hubv1.NodeFault_NODE_FAULT_ROOT_STALE_ISOLATED:
+		return store.HubAlertRootStaleIsolated
+	case hubv1.NodeFault_NODE_FAULT_HOST_FILTER:
+		return store.HubAlertHostFilter
 	}
 	return ""
 }
