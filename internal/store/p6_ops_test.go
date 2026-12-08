@@ -72,7 +72,8 @@ func TestP6AcmeOrderLifeAndChallenges(t *testing.T) {
 		return err
 	})
 
-	now := time.Now()
+	// timestamptz keeps microseconds, so the clock is cut to them: a stored time read back is then Equal to the one written.
+	now := time.Now().Truncate(time.Microsecond)
 	var claimed store.AcmeOrder
 	global(t, ctx, worker, func(g store.GlobalTx) error {
 		o, ok, err := g.AcmeOrderClaim(now)
