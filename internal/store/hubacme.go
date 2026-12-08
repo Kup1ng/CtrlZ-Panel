@@ -35,10 +35,10 @@ func (s *Store) HubAcmeAckRecord(ctx context.Context, challenge, node uuid.UUID,
 	return s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) error { return g.AcmeAckRecord(challenge, node, at) })
 }
 
-// HubAcmeAckSeen writes the time the prober saw the value in the node's answer.
-func (s *Store) HubAcmeAckSeen(ctx context.Context, challenge, node uuid.UUID, at time.Time) (ok bool, err error) {
+// HubAcmeAckSeen writes the time the prober saw the value in the node's answer, over the ack row written at ackedAt and no newer one.
+func (s *Store) HubAcmeAckSeen(ctx context.Context, challenge, node uuid.UUID, at, ackedAt time.Time) (ok bool, err error) {
 	err = s.WithGlobal(ctx, TxOpts{}, func(g GlobalTx) (err error) {
-		ok, err = g.AcmeAckSeen(challenge, node, at)
+		ok, err = g.AcmeAckSeen(challenge, node, at, ackedAt)
 		return err
 	})
 	return ok, err

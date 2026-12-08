@@ -23,11 +23,14 @@ var t0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 
 // fakeStore is the control pool: rows the worker wrote, and a log of what the hub wrote back.
 type fakeStore struct {
-	mu       sync.Mutex
-	rows     []store.AcmeChallengeHub
-	asked    [][]string
-	readErr  error
-	acks     map[[2]uuid.UUID]bool // (challenge, node) -> seen
+	mu      sync.Mutex
+	rows    []store.AcmeChallengeHub
+	asked   [][]string
+	readErr error
+	acks    map[[2]uuid.UUID]bool // (challenge, node) -> seen
+	ackedAt map[[2]uuid.UUID]time.Time
+	// onNeeded runs inside HubAcmeNeeded with no lock held: a test's way to let a node's ack arrive between two writes of one pass.
+	onNeeded func(challenge uuid.UUID)
 	needed   map[uuid.UUID][]uuid.UUID
 	ready    map[uuid.UUID]time.Time
 	neededWr int
@@ -39,7 +42,7 @@ type fakeStore struct {
 }
 
 func newFakeStore() *fakeStore {
-	return &fakeStore{acks: map[[2]uuid.UUID]bool{}, needed: map[uuid.UUID][]uuid.UUID{}, ready: map[uuid.UUID]time.Time{}}
+	return &fakeStore{acks: map[[2]uuid.UUID]bool{}, ackedAt: map[[2]uuid.UUID]time.Time{}, needed: map[uuid.UUID][]uuid.UUID{}, ready: map[uuid.UUID]time.Time{}}
 }
 
 func (f *fakeStore) HubAcmeChallenges(_ context.Context, now time.Time, fqdns []string, limit int) ([]store.AcmeChallengeHub, error) {
@@ -61,7 +64,7 @@ func (f *fakeStore) HubAcmeChallenges(_ context.Context, now time.Time, fqdns []
 	return out, nil
 }
 
-func (f *fakeStore) HubAcmeAckRecord(_ context.Context, c, n uuid.UUID, _ time.Time) error {
+func (f *fakeStore) HubAcmeAckRecord(_ context.Context, c, n uuid.UUID, at time.Time) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.records++
@@ -70,20 +73,24 @@ func (f *fakeStore) HubAcmeAckRecord(_ context.Context, c, n uuid.UUID, _ time.T
 	}
 	// The statement clears seen_at on a repeated ack, as the table's row does (store.qAcmeAckRecord).
 	f.acks[[2]uuid.UUID{c, n}] = false
+	f.ackedAt[[2]uuid.UUID{c, n}] = at
 	return nil
 }
 
-func (f *fakeStore) HubAcmeAckSeen(_ context.Context, c, n uuid.UUID, _ time.Time) (bool, error) {
+func (f *fakeStore) HubAcmeAckSeen(_ context.Context, c, n uuid.UUID, _, ackedAt time.Time) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.acks[[2]uuid.UUID{c, n}]; !ok {
-		return false, nil
+	if _, ok := f.acks[[2]uuid.UUID{c, n}]; !ok || !f.ackedAt[[2]uuid.UUID{c, n}].Equal(ackedAt) {
+		return false, nil // as the statement: written over the ack row the probe followed, and no newer one
 	}
 	f.acks[[2]uuid.UUID{c, n}] = true
 	return true, nil
 }
 
 func (f *fakeStore) HubAcmeNeeded(_ context.Context, c uuid.UUID, n []uuid.UUID) error {
+	if f.onNeeded != nil {
+		f.onNeeded(c)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.needed[c] = slices.Clone(n)
@@ -129,9 +136,14 @@ type fakeProber struct {
 	serves map[netip.Addr][]string
 	fail   map[netip.Addr]bool
 	asked  []string
+	// during runs inside TXT before the answer is given, with no lock held: the node's stream comes back while it is being asked.
+	during func()
 }
 
 func (p *fakeProber) TXT(_ context.Context, a netip.Addr, zoneName, name string) ([]string, error) {
+	if p.during != nil {
+		p.during()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.asked = append(p.asked, zoneName+"|"+name)
@@ -538,5 +550,92 @@ func TestARoundOpensAtMostTheBoundedNumberOfProbes(t *testing.T) {
 	g.r.probeRound(ctx)
 	if len(g.pr.asked) != ProbesPerRound {
 		t.Fatalf("asked %d", len(g.pr.asked))
+	}
+}
+
+// O5-r1-1: a repeated ack that comes while a probe is out, and whose row the pass writes before the probe returns, leaves the node unseen: the
+// answer predates the new stream. The clock is held still, so the row's time is the same and the hub's own generation is what refuses the answer.
+func TestAnAnswerTakenBeforeARepeatedAckDoesNotCount(t *testing.T) {
+	g := newRig(t, 1)
+	id := g.addChallenge("_acme-challenge."+testZone, "V")
+	g.r.pass(ctx)
+	g.pr.serves[g.nodeIP[g.node(0)]] = []string{"V"}
+	g.ack(id, g.node(0))
+	g.r.pass(ctx)
+	g.pr.during = func() {
+		g.pr.during = nil
+		g.r.Opened(g.node(0))
+		g.ack(id, g.node(0))
+		g.r.recordAcks(ctx, g.now)
+	}
+	g.r.probeRound(ctx)
+	g.r.pass(ctx)
+	if _, ok := g.st.ready[id]; ok {
+		t.Fatal("ready on an answer taken before the repeated ack")
+	}
+	// The next round asks the new stream's node again and counts it.
+	g.now = g.now.Add(ProbeEvery)
+	g.r.probeRound(ctx)
+	g.r.pass(ctx)
+	if _, ok := g.st.ready[id]; !ok {
+		t.Fatal("not ready after the answer that follows the repeated ack")
+	}
+}
+
+// O5-r1-2: the same window in the row. The pass has written the repeated ack at a later time, so the probe's write over the old ack is refused and
+// seen_at stays clear until the node is asked again.
+func TestASightingTakenBeforeARepeatedAckDoesNotWriteSeenAt(t *testing.T) {
+	g := newRig(t, 1)
+	id := g.addChallenge("_acme-challenge."+testZone, "V")
+	g.r.pass(ctx)
+	g.pr.serves[g.nodeIP[g.node(0)]] = []string{"V"}
+	g.ack(id, g.node(0))
+	g.r.pass(ctx)
+	g.pr.during = func() {
+		g.pr.during = nil
+		g.now = g.now.Add(time.Second)
+		g.r.Opened(g.node(0))
+		g.ack(id, g.node(0))
+		g.r.recordAcks(ctx, g.now)
+	}
+	g.r.probeRound(ctx)
+	if g.st.acks[[2]uuid.UUID{id, g.node(0)}] {
+		t.Fatal("seen_at was written over a newer ack")
+	}
+}
+
+// O5-r1-2: ready_at is not set on marks a repeated ack reset after the pass decided. B is ready by its marks; the write of A's needed set, which
+// comes first, is the moment B's node reconnects.
+func TestAReadyDecisionIsTakenAgainBeforeItIsWritten(t *testing.T) {
+	g := newRig(t, 1)
+	a, b := uuid.UUID{1}, uuid.UUID{2} // the pass works in id order
+	g.st.rows = append(g.st.rows, store.AcmeChallengeHub{
+		AcmeChallenge: store.AcmeChallenge{ID: b, OrderID: uuid.New(), FQDN: "_acme-challenge.verify." + testZone, ExpiresAt: g.now.Add(30 * time.Minute)},
+		Value:         "B",
+	})
+	g.r.pass(ctx)
+	g.pr.serves[g.nodeIP[g.node(0)]] = []string{"B"}
+	g.ack(b, g.node(0))
+	g.r.pass(ctx)
+	g.r.probeRound(ctx)
+	// A is new, so its needed set is written in the pass that would make B ready.
+	g.st.rows = append(g.st.rows, store.AcmeChallengeHub{
+		AcmeChallenge: store.AcmeChallenge{ID: a, OrderID: uuid.New(), FQDN: "_acme-challenge." + testZone, ExpiresAt: g.now.Add(30 * time.Minute)},
+		Value:         "A",
+	})
+	g.st.onNeeded = func(c uuid.UUID) {
+		if c != a {
+			return
+		}
+		g.st.onNeeded = nil
+		g.r.Opened(g.node(0))
+		g.ack(b, g.node(0))
+	}
+	g.r.pass(ctx)
+	if _, ok := g.st.ready[b]; ok {
+		t.Fatal("ready_at was written on a mark the repeated ack had reset")
+	}
+	if g.st.onNeeded != nil {
+		t.Fatal("the write of A's needed set never ran")
 	}
 }

@@ -45,7 +45,7 @@ func (a *acmeDB) HubAcmeAckRecord(_ context.Context, c, n uuid.UUID, _ time.Time
 	return nil
 }
 
-func (a *acmeDB) HubAcmeAckSeen(context.Context, uuid.UUID, uuid.UUID, time.Time) (bool, error) {
+func (a *acmeDB) HubAcmeAckSeen(context.Context, uuid.UUID, uuid.UUID, time.Time, time.Time) (bool, error) {
 	return false, nil
 }
 func (a *acmeDB) HubAcmeNeeded(context.Context, uuid.UUID, []uuid.UUID) error { return nil }

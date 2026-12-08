@@ -73,10 +73,14 @@ func TestP6HubAcmeRelayWrappers(t *testing.T) {
 	if err := hub.HubAcmeAckRecord(ctx, uuid.New(), node, now); err == nil {
 		t.Fatal("an ack for a challenge that does not exist was recorded")
 	}
-	if ok, err := hub.HubAcmeAckSeen(ctx, newest, uuid.New(), now); err != nil || ok {
+	if ok, err := hub.HubAcmeAckSeen(ctx, newest, uuid.New(), now, now); err != nil || ok {
 		t.Fatalf("seen for a node that never acked: %v %v", ok, err)
 	}
-	if ok, err := hub.HubAcmeAckSeen(ctx, newest, node, now.Add(time.Second)); err != nil || !ok {
+	// O5-r1-2: a sighting taken after an older ack than the row's is not written.
+	if ok, err := hub.HubAcmeAckSeen(ctx, newest, node, now.Add(time.Second), now.Add(-time.Second)); err != nil || ok {
+		t.Fatalf("seen over another ack: %v %v", ok, err)
+	}
+	if ok, err := hub.HubAcmeAckSeen(ctx, newest, node, now.Add(time.Second), now); err != nil || !ok {
 		t.Fatalf("seen: %v %v", ok, err)
 	}
 	if ok, err := hub.HubAcmeReady(ctx, newest, now.Add(2*time.Second)); err != nil || !ok {

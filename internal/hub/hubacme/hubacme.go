@@ -69,7 +69,7 @@ const (
 type Store interface {
 	HubAcmeChallenges(ctx context.Context, now time.Time, fqdns []string, limit int) ([]store.AcmeChallengeHub, error)
 	HubAcmeAckRecord(ctx context.Context, challenge, node uuid.UUID, at time.Time) error
-	HubAcmeAckSeen(ctx context.Context, challenge, node uuid.UUID, at time.Time) (bool, error)
+	HubAcmeAckSeen(ctx context.Context, challenge, node uuid.UUID, at, ackedAt time.Time) (bool, error)
 	HubAcmeNeeded(ctx context.Context, challenge uuid.UUID, needed []uuid.UUID) error
 	HubAcmeReady(ctx context.Context, challenge uuid.UUID, at time.Time) (bool, error)
 }
@@ -119,7 +119,13 @@ type nodeState struct {
 	// owed means the ack row is not written yet, or must be written again (a repeated ack clears seen_at). The node is not probed while it is
 	// owed, so a seen_at written by a probe is never cleared by an older ack's write; a write that failed stays owed and is tried on the next pass.
 	owed bool
-	next time.Time // the earliest time of the next probe
+	// gen counts the acks Offer took from the node for this challenge. A probe and a write carry the gen they started with, and what they found
+	// counts only if it is unchanged: an answer taken before a repeated ack says nothing about the node after it.
+	gen uint64
+	// ackedAt is the time of the last ack row written (to the microsecond, as Postgres keeps it). HubAcmeAckSeen is written over that row only,
+	// so a sighting that commits after a newer ack row cannot put seen_at back.
+	ackedAt time.Time
+	next    time.Time // the earliest time of the next probe
 }
 
 // held is what the mutex guards. It is a type of its own so that Relay holds no mutex itself: the lint of internal/lint reads a struct with a
@@ -189,6 +195,7 @@ func (r *Relay) Offer(node uuid.UUID, m *hubv1.NodeMessage) {
 	}
 	// A repeated ack on a new stream means the node's dns process may have come back too: ask again from nothing, once the row is written.
 	st.onStream, st.acked, st.seen, st.owed, st.next = true, true, false, true, time.Time{}
+	st.gen++
 }
 
 // tokenID reads the 16 bytes of a challenge id.
@@ -353,7 +360,10 @@ func (r *Relay) recordAcks(ctx context.Context, now time.Time) {
 			inTable[uuid.UUID(n.ID)] = true
 		}
 	}
-	type write struct{ challenge, node uuid.UUID }
+	type write struct {
+		challenge, node uuid.UUID
+		gen             uint64
+	}
 	var jobs []write
 	r.mu.Lock()
 	for _, c := range r.open {
@@ -362,22 +372,28 @@ func (r *Relay) recordAcks(ctx context.Context, now time.Time) {
 				break
 			}
 			if st.owed && (inTable == nil || inTable[id]) {
-				jobs = append(jobs, write{c.id, id})
+				jobs = append(jobs, write{c.id, id, st.gen})
 			}
 		}
 	}
 	r.mu.Unlock()
+	// Postgres keeps microseconds; the probe names the row by this exact time.
+	at := now.Truncate(time.Microsecond)
 	for _, j := range jobs {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := r.cfg.Store.HubAcmeAckRecord(ctx, j.challenge, j.node, now); err != nil {
+		if err := r.cfg.Store.HubAcmeAckRecord(ctx, j.challenge, j.node, at); err != nil {
 			continue
 		}
 		r.mu.Lock()
 		if c := r.open[j.challenge]; c != nil {
 			if st := c.nodes[j.node]; st != nil {
-				st.owed = false
+				st.ackedAt = at
+				// An ack that came while the row was being written may have missed the statement: the mark stays, and the next pass writes again.
+				if st.gen == j.gen {
+					st.owed = false
+				}
 			}
 		}
 		r.mu.Unlock()
@@ -406,21 +422,16 @@ func (r *Relay) settle(ctx context.Context, now time.Time) {
 	for _, c := range r.open {
 		t := todo{id: c.id, writeNeeded: !slices.Equal(c.needed, want)}
 		if !c.ready && len(want) > 0 {
-			all := true
-			for _, n := range want {
-				if st := c.nodes[n]; st == nil || !st.seen {
-					all = false
-					break
-				}
-			}
 			// A challenge whose needed set is about to change waits for the next pass, so ready_at never rests on a set the row does not hold.
-			t.ready = all && !t.writeNeeded
+			t.ready = allSeen(c, want) && !t.writeNeeded
 		}
 		if t.writeNeeded || t.ready {
 			work = append(work, t)
 		}
 	}
 	r.mu.Unlock()
+	// A fixed order, so a pass does the same on the same state.
+	slices.SortFunc(work, func(a, b todo) int { return bytes.Compare(a.id[:], b.id[:]) })
 	for _, t := range work {
 		if t.writeNeeded {
 			if err := r.cfg.Store.HubAcmeNeeded(ctx, t.id, want); err != nil {
@@ -433,6 +444,15 @@ func (r *Relay) settle(ctx context.Context, now time.Time) {
 			r.mu.Unlock()
 		}
 		if t.ready {
+			// The decision was taken under the lock and the writes before this one took time: a repeated ack that came since has reset a mark, and
+			// ready_at must not rest on a sighting the node's new stream has not confirmed. What is left is the call itself.
+			r.mu.Lock()
+			c := r.open[t.id]
+			stands := c != nil && !c.ready && allSeen(c, want)
+			r.mu.Unlock()
+			if !stands {
+				continue
+			}
 			// false means ready_at was set already (the row was read ready); either way the hub has nothing more to do for it.
 			if _, err := r.cfg.Store.HubAcmeReady(ctx, t.id, now); err != nil {
 				continue
@@ -446,13 +466,25 @@ func (r *Relay) settle(ctx context.Context, now time.Time) {
 	}
 }
 
+// allSeen says whether every node of want has shown the value for this challenge. The caller holds the mutex.
+func allSeen(c *chal, want []uuid.UUID) bool {
+	for _, n := range want {
+		if st := c.nodes[n]; st == nil || !st.seen {
+			return false
+		}
+	}
+	return true
+}
+
 type probeJob struct {
-	id    uuid.UUID
-	node  uuid.UUID
-	zone  string
-	fqdn  string
-	value string
-	addr  netip.Addr
+	id      uuid.UUID
+	node    uuid.UUID
+	zone    string
+	fqdn    string
+	value   string
+	addr    netip.Addr
+	gen     uint64    // the node's ack generation when the probe was taken
+	ackedAt time.Time // the ack row the probe follows
 }
 
 // probeRound is step 4: each acked node that has not shown the value is asked, once every ProbeEvery, for the TXT of the name, over DoT, and
@@ -479,7 +511,7 @@ func (r *Relay) probeRound(ctx context.Context) {
 				continue
 			}
 			st.next = now.Add(ProbeEvery)
-			jobs = append(jobs, probeJob{id: c.id, node: id, zone: c.zone, fqdn: c.fqdn, value: c.value, addr: addr})
+			jobs = append(jobs, probeJob{id: c.id, node: id, zone: c.zone, fqdn: c.fqdn, value: c.value, addr: addr, gen: st.gen, ackedAt: st.ackedAt})
 		}
 	}
 	r.mu.Unlock()
@@ -491,14 +523,16 @@ func (r *Relay) probeRound(ctx context.Context) {
 		if err != nil || !slices.Contains(vals, j.value) {
 			continue
 		}
-		ok, err := r.cfg.Store.HubAcmeAckSeen(ctx, j.id, j.node, now)
+		// The row is written over the ack the probe followed only (ackedAt), so an answer that predates a repeated ack cannot put seen_at back.
+		ok, err := r.cfg.Store.HubAcmeAckSeen(ctx, j.id, j.node, now, j.ackedAt)
 		if err != nil || !ok {
-			continue // the row of the ack is not there yet; the next round asks again
+			continue // the row of the ack is not there, or a newer ack replaced it; the next round asks again
 		}
 		r.mu.Lock()
 		if c := r.open[j.id]; c != nil {
-			// A repeated ack that came while the node was asked resets the mark; the answer is counted again after the next probe.
-			if st := c.nodes[j.node]; st != nil && !st.owed {
+			// A repeated ack that came while the node was asked has moved gen: the answer is counted again after the next probe, whether or not
+			// the pass has written the new ack row yet.
+			if st := c.nodes[j.node]; st != nil && st.gen == j.gen && !st.owed {
 				st.seen = true
 			}
 		}
