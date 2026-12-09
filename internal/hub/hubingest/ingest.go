@@ -118,6 +118,9 @@ type Config struct {
 
 	// LogsQuota and CountersQuota are the bytes of WAL each node may hold (5.3); zero takes 12 GiB and 512 MiB.
 	LogsQuota, CountersQuota int64
+	// DiskFree reads the free fraction of a WAL disk; nil takes the real statfs. A test pins it because the temp filesystem of a runner has
+	// whatever space is left, and the end of hub_wal_full needs 13 percent of it (P5F-r3-2).
+	DiskFree func(path string) float64
 
 	// Tunables for tests; zero takes the numbers of 5.2 to 5.4.
 	SegmentBytes   int64
@@ -147,6 +150,9 @@ const (
 )
 
 func (c *Config) defaults() {
+	if c.DiskFree == nil {
+		c.DiskFree = freeFraction
+	}
 	if c.LogsQuota <= 0 {
 		c.LogsQuota = defLogsQuota
 	}

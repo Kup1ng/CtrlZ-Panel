@@ -222,7 +222,7 @@ func (in *Ingest) append(ctx context.Context, ns *nodeStream, root string, kind 
 		}
 		return ackOf(id, false, telemetryv1.AckRefusal_ACK_REFUSAL_FULL)
 	}
-	if ns.log.Size()+int64(len(raw)) > ns.quota || freeFraction(root) < MinFreeFraction {
+	if ns.log.Size()+int64(len(raw)) > ns.quota || in.cfg.DiskFree(root) < MinFreeFraction {
 		ns.mu.Unlock()
 		in.st.add("wal_full", 1)
 		in.alert.fire("warning", store.HubAlertWALFull, ns.node.String())
@@ -277,10 +277,10 @@ func (in *Ingest) walRecovered(ns *nodeStream, kind hubwal.Kind) {
 	if kind != kindLogs {
 		own, other = in.counters, in.logs
 	}
-	if !walAccepts(ns, own.root) {
+	if !in.walAccepts(ns, own.root) {
 		return
 	}
-	if o := other.get(ns.node); o != nil && !walAccepts(o, other.root) {
+	if o := other.get(ns.node); o != nil && !in.walAccepts(o, other.root) {
 		return
 	}
 	in.alert.ok(store.HubAlertWALFull, key)
@@ -295,8 +295,8 @@ const walCloseFraction = 0.9
 const walCloseFreeMargin = 0.03
 
 // walAccepts says whether a stream is clear of both of the refusals of append: its quota and the free floor of its disk.
-func walAccepts(ns *nodeStream, root string) bool {
-	return float64(ns.log.Size()) < float64(ns.quota)*walCloseFraction && walDiskClear(freeFraction(root))
+func (in *Ingest) walAccepts(ns *nodeStream, root string) bool {
+	return float64(ns.log.Size()) < float64(ns.quota)*walCloseFraction && walDiskClear(in.cfg.DiskFree(root))
 }
 
 // walDiskClear says whether a free fraction is far enough above the floor to end hub_wal_full (the disk half of walAccepts).

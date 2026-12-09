@@ -382,7 +382,11 @@ func TestIngestStoppedIsNotEndedAtTheFirstLookOfARestartWhileClickHouseIsUnprove
 // A disk that takes writes and fails every fsync must not end hub_wal_full at each append: the end waits for a successful fsync, so the
 // alert stays one row for as long as the fsync fails (P5F-r2-1), and ends once an fsync works again.
 func TestWALFullIsNotEndedWhileEveryFsyncFails(t *testing.T) {
-	w := newWorld(t, func(c *Config) { c.LogsQuota = 2000 })
+	// The disk is pinned clear so the test does not depend on the free space of the runner's temp filesystem (P5F-r3-2).
+	w := newWorld(t, func(c *Config) {
+		c.LogsQuota = 2000
+		c.DiskFree = func(string) float64 { return 1 }
+	})
 	var failSync atomic.Bool
 	w.in.logs.opt.SyncFile = func(f *os.File) error {
 		if failSync.Load() {
