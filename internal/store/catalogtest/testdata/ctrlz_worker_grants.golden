@@ -175,7 +175,7 @@ table catalog_public_sources SELECT
 table catalog_public_sources UPDATE
 table catalog_requests DELETE
 table catalog_requests SELECT
-table catalog_requests UPDATE (error, finished_at, state)
+table catalog_requests UPDATE (error, finished_at, started_at, state)
 table catalog_revisions DELETE
 table catalog_revisions INSERT
 table catalog_revisions SELECT

@@ -426,7 +426,7 @@ tables:
     worker: "S"
     admin: "S I(target,key,op,value,note,created_by) D"
   catalog_requests:
-    worker: "S U(state,error,finished_at) D"
+    worker: "S U(state,error,started_at,finished_at) D"
     admin: "S I(kind,params,params_sha256,requested_by)"
   catalog_public_sources:
     tenant: "S"

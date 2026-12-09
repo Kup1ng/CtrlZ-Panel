@@ -59,7 +59,7 @@ SELECT GREATEST(COALESCE(max(version), 0) + 1, floor(extract(epoch FROM now())):
 // CatalogVersionStage makes the staged row of a build and returns its number. key is the table hash key of the version; inputs is the JSON of 6.4.
 func (g GlobalTx) CatalogVersionStage(key []byte, sysnames *int64, trigger string, inputs []byte) (int64, error) {
 	var v int64
-	err := g.tx.QueryRow(g.ctx, qCatalogVersionStage, key, sysnames, trigger, inputs).Scan(&v)
+	err := g.tx.QueryRow(g.ctx, qCatalogVersionStage, key, sysnames, trigger, jsonObject(inputs)).Scan(&v)
 	return v, sanitize(err)
 }
 
@@ -67,7 +67,7 @@ const qCatalogVersionBuilt = `UPDATE ctrlz.catalog_versions SET report = $2, bui
 
 // CatalogVersionBuilt records the report of a finished build on its staged row. ErrCatalogVersionState when the row is not staged any more.
 func (g GlobalTx) CatalogVersionBuilt(version int64, report []byte, buildMs int32) error {
-	tag, err := g.tx.Exec(g.ctx, qCatalogVersionBuilt, version, report, buildMs)
+	tag, err := g.tx.Exec(g.ctx, qCatalogVersionBuilt, version, jsonObject(report), buildMs)
 	if err != nil {
 		return sanitize(err)
 	}
@@ -222,7 +222,8 @@ type CatalogDue struct {
 // a purge is the caller's to check.
 const qCatalogVersionsDue = `SELECT v.version, v.state, v.retired_at FROM ctrlz.catalog_versions v
 WHERE v.state IN ('retired', 'failed')
-  AND (v.retired_at IS NULL OR v.retired_at < now() - interval '90 days'
+  AND (v.retired_at IS NULL
+    OR (v.retired_at < now() - interval '90 days' AND v.version < (SELECT max(version) FROM ctrlz.catalog_versions))
     OR EXISTS (SELECT 1 FROM ctrlz.catalog_filter_table t WHERE t.version = v.version)
     OR EXISTS (SELECT 1 FROM ctrlz.catalog_file f WHERE f.version = v.version)
     OR EXISTS (SELECT 1 FROM ctrlz.catalog_rewrites r WHERE r.version = v.version)
@@ -296,8 +297,20 @@ func (g GlobalTx) CatalogVersionDrop(version int64) error {
 }
 
 // CatalogStagedDrop deletes the row of a staged version with its files: the clean stop of a build (6.4). A version in another state is left as it is.
+// The table, file and rewrite rows go with the version row (their foreign keys cascade), but catalog_common_domains has no foreign key (3.2), so its
+// rows are deleted here: the hourly step only finds a version that still has a row, and an orphan of a dropped one would stay for ever.
 func (g GlobalTx) CatalogStagedDrop(version int64) error {
-	_, err := g.tx.Exec(g.ctx, qCatalogStagedDrop, version)
+	v, ok, err := g.CatalogVersionGet(version)
+	if err != nil {
+		return err
+	}
+	if !ok || v.State != "staged" {
+		return nil
+	}
+	if _, err := g.tx.Exec(g.ctx, qCatalogPurgeCommon, version); err != nil {
+		return sanitize(err)
+	}
+	_, err = g.tx.Exec(g.ctx, qCatalogStagedDrop, version)
 	return sanitize(err)
 }
 

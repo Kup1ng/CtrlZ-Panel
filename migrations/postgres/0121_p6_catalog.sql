@@ -99,6 +99,14 @@ ALTER TABLE ctrlz.catalog_versions
 UPDATE ctrlz.catalog_versions SET released_at = created_at WHERE state IN ('current', 'previous') AND released_at IS NULL;
 ALTER TABLE ctrlz.catalog_versions DROP CONSTRAINT catalog_versions_state_check;
 ALTER TABLE ctrlz.catalog_versions ADD CONSTRAINT catalog_versions_state_check CHECK (state IN ('staged', 'current', 'previous', 'failed', 'retired'));
+-- `ctrlz catalog load-fixture` used to demote every current row to previous and never retire the old previous, and a hand-made second current row is
+-- possible too, so a panel that ran it three times holds two `previous` rows and the two unique indexes below would fail with 23505 and roll the whole
+-- migration back. The greatest number of each state stays; a surplus current row becomes previous (it was one), then every previous but the greatest
+-- is retired, with the clock of the database (the hourly step of 3.3 purges it later like any retired one).
+UPDATE ctrlz.catalog_versions SET state = 'previous'
+  WHERE state = 'current' AND version < (SELECT pg_catalog.max(version) FROM ctrlz.catalog_versions WHERE state = 'current');
+UPDATE ctrlz.catalog_versions SET state = 'retired', retired_at = pg_catalog.now()
+  WHERE state = 'previous' AND version < (SELECT pg_catalog.max(version) FROM ctrlz.catalog_versions WHERE state = 'previous');
 CREATE UNIQUE INDEX catalog_versions_current_uq ON ctrlz.catalog_versions (state) WHERE state = 'current';
 CREATE UNIQUE INDEX catalog_versions_previous_uq ON ctrlz.catalog_versions (state) WHERE state = 'previous';
 
@@ -217,6 +225,9 @@ CREATE TABLE ctrlz.catalog_requests (
   error         text CONSTRAINT catalog_requests_error_len CHECK (pg_catalog.char_length(error) <= 500),
   requested_by  uuid REFERENCES ctrlz.admin_users (id) ON DELETE SET NULL,
   created_at    timestamptz NOT NULL DEFAULT pg_catalog.now(),
+  -- The worker sets it when it takes the request. The hourly step that fails a request nobody finished counts from here and not from created_at,
+  -- because a request may wait in the queue for longer than any bound (a stopped worker, asks behind a 15-minute build).
+  started_at    timestamptz,
   finished_at   timestamptz
 );
 CREATE UNIQUE INDEX catalog_requests_open_uq ON ctrlz.catalog_requests (kind, params_sha256) WHERE state IN ('queued', 'running');
@@ -275,10 +286,10 @@ GRANT SELECT ON ctrlz.catalog_overrides TO ctrlz_worker, ctrlz_admin;
 GRANT INSERT (target, key, op, value, note, created_by) ON ctrlz.catalog_overrides TO ctrlz_admin;
 GRANT DELETE ON ctrlz.catalog_overrides TO ctrlz_admin;
 
--- The admin asks; the worker answers (state, error, finished_at) and deletes what is 90 days old. No INSERT for the worker.
+-- The admin asks; the worker answers (state, error, started_at, finished_at) and deletes what is 90 days old. No INSERT for the worker.
 GRANT SELECT, INSERT (kind, params, params_sha256, requested_by) ON ctrlz.catalog_requests TO ctrlz_admin;
 GRANT SELECT, DELETE ON ctrlz.catalog_requests TO ctrlz_worker;
-GRANT UPDATE (state, error, finished_at) ON ctrlz.catalog_requests TO ctrlz_worker;
+GRANT UPDATE (state, error, started_at, finished_at) ON ctrlz.catalog_requests TO ctrlz_worker;
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ctrlz.catalog_public_sources TO ctrlz_worker;
 GRANT SELECT ON ctrlz.catalog_public_sources TO ctrlz_admin, ctrlz_tenant;

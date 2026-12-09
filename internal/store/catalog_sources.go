@@ -259,6 +259,15 @@ func (g GlobalTx) CatalogRevisionSetState(id uuid.UUID, state string, reasons []
 
 // Requests -----------------------------------------------------------------------------------------
 
+// jsonObject turns a missing document into the empty object: an explicit NULL does not take the column default of a NOT NULL jsonb column, so a
+// caller with nothing to say (a rebuild has no parameters, a fixture no inputs) would be refused with a constraint error.
+func jsonObject(b []byte) []byte {
+	if b == nil {
+		return []byte("{}")
+	}
+	return b
+}
+
 // CatalogRequest is a row of catalog_requests.
 type CatalogRequest struct {
 	ID          uuid.UUID
@@ -282,7 +291,7 @@ func (g GlobalTx) CatalogRequestQueue(kind string, params, paramsSHA256 []byte, 
 	// Under READ COMMITTED the worker may answer the open request between the INSERT that conflicted and the SELECT that names it: the SELECT then
 	// finds nothing, and the ask is free to be made again. A second round is enough, because a third conflict needs a third request to open and end.
 	for try := 0; try < 2; try++ {
-		ok, err := notFound(g.tx.QueryRow(g.ctx, qCatalogRequestInsert, kind, params, paramsSHA256, nilUUID(by)).Scan(&id))
+		ok, err := notFound(g.tx.QueryRow(g.ctx, qCatalogRequestInsert, kind, jsonObject(params), paramsSHA256, nilUUID(by)).Scan(&id))
 		if err != nil || ok {
 			return id, ok, err
 		}
@@ -298,7 +307,7 @@ func (g GlobalTx) CatalogRequestQueue(kind string, params, paramsSHA256 []byte, 
 }
 
 // One request at a time, the oldest first, and one a second worker holds is skipped (the shape of every take).
-const qCatalogRequestTake = `UPDATE ctrlz.catalog_requests SET state = 'running'
+const qCatalogRequestTake = `UPDATE ctrlz.catalog_requests SET state = 'running', started_at = now()
 WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.catalog_requests WHERE state = 'queued'` + keyOrder + ` LIMIT 1` + lockUpdateSkipLocked + `))
 RETURNING id, kind, params`
 
@@ -311,13 +320,14 @@ func (g GlobalTx) CatalogRequestTake() (CatalogRequest, bool, error) {
 }
 
 // A request is `running` from its take until its answer, and a worker that dies between the two leaves it so for good: the partial unique index counts
-// a running row as open, so the same ask would be answered with the dead row's id for ever. The table has no started_at, so age is counted from
-// created_at; a caller picks a bound longer than a request can wait and run (the 15 minutes of a build, 6.4, behind another one), and the worker that
-// has just taken the lease, which has none running of its own, passes zero.
+// a running row as open, so the same ask would be answered with the dead row's id for ever. Age is counted from started_at, the take, and not from
+// created_at: a request may wait in the queue for longer than any bound (a stopped worker, asks behind a 15-minute build), and one taken just now is
+// not interrupted. A caller picks a bound just above the 15 minutes of a build (6.4); the worker that has just taken the lease, which has none running
+// of its own, passes zero.
 const qCatalogRequestsInterrupted = `UPDATE ctrlz.catalog_requests SET state = 'failed', error = 'interrupted', finished_at = now()
-WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.catalog_requests WHERE state = 'running' AND created_at <= now() - make_interval(secs => $1::double precision)` + orderedUpdate + `))`
+WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.catalog_requests WHERE state = 'running' AND COALESCE(started_at, created_at) <= now() - make_interval(secs => $1::double precision)` + orderedUpdate + `))`
 
-// CatalogRequestsInterrupted fails the running requests created at least age ago with the code `interrupted` and returns how many it failed (worker).
+// CatalogRequestsInterrupted fails the running requests taken at least age ago with the code `interrupted` and returns how many it failed (worker).
 func (g GlobalTx) CatalogRequestsInterrupted(age time.Duration) (int, error) {
 	tag, err := g.tx.Exec(g.ctx, qCatalogRequestsInterrupted, age.Seconds())
 	if err != nil {
