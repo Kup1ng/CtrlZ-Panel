@@ -1677,32 +1677,6 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/XrayConfigList"}
         default: {$ref: "#/components/responses/Problem"}
-  /nodes/{id}/xray:fetch:
-    post:
-      tags: [nodes]
-      operationId: fetchXray
-      summary: Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
-      description: |
-        Only a node that is active takes the request. The version must be a release this build has an allow-list for. The node
-        fetches the bundle and verifies it; the owner then runs the upgrade on the host. Errors: `not_found`, `node_state`,
-        `validation_failed`, `totp_fresh_required`.
-      x-ctrlz-auth: admin-fresh
-      x-ctrlz-rate: admin-write
-      x-ctrlz-token: none
-      parameters:
-        - {$ref: "#/components/parameters/Id"}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: "#/components/schemas/XrayFetchRequest"}
-      responses:
-        "202":
-          description: Asked.
-          content:
-            application/json:
-              schema: {$ref: "#/components/schemas/XrayFetchAccepted"}
-        default: {$ref: "#/components/responses/Problem"}
   /xray-configs:parse:
     post:
       tags: [nodes]
@@ -3544,18 +3518,6 @@ components:
           type: array
           maxItems: 64
           items: {type: string, maxLength: 64, pattern: *text}
-    XrayFetchRequest:
-      type: object
-      additionalProperties: false
-      required: [version]
-      properties:
-        version: {type: string, minLength: 6, maxLength: 32, pattern: *release, example: "v26.11.9"}
-    XrayFetchAccepted:
-      type: object
-      required: [node_id, version]
-      properties:
-        node_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
-        version: {type: string, maxLength: 32, pattern: *release}
     XrayLocationNode:
       type: object
       required: [node_id, configs, enabled_configs, available, pair_peer_has]
@@ -3616,7 +3578,6 @@ components:
         status: {type: string, maxLength: 8, enum: [pending, active, revoked]}
         installed: {type: string, maxLength: 32, pattern: *text}
         fetched: {type: string, maxLength: 32, pattern: *text}
-        fetch_requested: {type: string, maxLength: 32, pattern: *release}
         upgrade_version: {type: string, maxLength: 32, pattern: *text}
         upgrade_ok: {type: boolean}
         upgrade_failed_ids:

@@ -2659,17 +2659,6 @@ type XrayCreateRequest struct {
 	Configs []XrayConfigInput `json:"configs"`
 }
 
-// XrayFetchAccepted defines model for XrayFetchAccepted.
-type XrayFetchAccepted struct {
-	NodeId  openapi_types.UUID `json:"node_id"`
-	Version string             `json:"version"`
-}
-
-// XrayFetchRequest defines model for XrayFetchRequest.
-type XrayFetchRequest struct {
-	Version string `json:"version"`
-}
-
 // XrayIssue defines model for XrayIssue.
 type XrayIssue struct {
 	Msg  string `json:"msg"`
@@ -2745,7 +2734,6 @@ type XrayNodeRefused struct {
 
 // XrayNodeRelease defines model for XrayNodeRelease.
 type XrayNodeRelease struct {
-	FetchRequested   *string               `json:"fetch_requested,omitempty"`
 	Fetched          *string               `json:"fetched,omitempty"`
 	Installed        *string               `json:"installed,omitempty"`
 	Name             string                `json:"name"`
@@ -3055,9 +3043,6 @@ type CreateXrayConfigsJSONRequestBody = XrayCreateRequest
 // CopyXrayConfigsJSONRequestBody defines body for CopyXrayConfigs for application/json ContentType.
 type CopyXrayConfigsJSONRequestBody = XrayCopyRequest
 
-// FetchXrayJSONRequestBody defines body for FetchXray for application/json ContentType.
-type FetchXrayJSONRequestBody = XrayFetchRequest
-
 // ApproveNodeJSONRequestBody defines body for ApproveNode for application/json ContentType.
 type ApproveNodeJSONRequestBody = Empty
 
@@ -3285,9 +3270,6 @@ type ServerInterface interface {
 	// CopyXrayConfigs Copy configs to another node (p4b-proxy 7.3, 13.1)
 	// (POST /nodes/{id}/xray-configs:copy)
 	CopyXrayConfigs(w http.ResponseWriter, r *http.Request, id Id)
-	// FetchXray Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
-	// (POST /nodes/{id}/xray:fetch)
-	FetchXray(w http.ResponseWriter, r *http.Request, id Id)
 	// ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
 	// (POST /nodes/{id}:approve)
 	ApproveNode(w http.ResponseWriter, r *http.Request, id Id, params ApproveNodeParams)
@@ -3741,12 +3723,6 @@ func (_ Unimplemented) CreateXrayConfigs(w http.ResponseWriter, r *http.Request,
 // CopyXrayConfigs Copy configs to another node (p4b-proxy 7.3, 13.1)
 // (POST /nodes/{id}/xray-configs:copy)
 func (_ Unimplemented) CopyXrayConfigs(w http.ResponseWriter, r *http.Request, id Id) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-// FetchXray Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
-// (POST /nodes/{id}/xray:fetch)
-func (_ Unimplemented) FetchXray(w http.ResponseWriter, r *http.Request, id Id) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -5505,32 +5481,6 @@ func (siw *ServerInterfaceWrapper) CopyXrayConfigs(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
-// FetchXray operation middleware
-func (siw *ServerInterfaceWrapper) FetchXray(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id Id
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.FetchXray(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // ApproveNode operation middleware
 func (siw *ServerInterfaceWrapper) ApproveNode(w http.ResponseWriter, r *http.Request) {
 
@@ -6997,9 +6947,6 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/nodes/{id}/xray-configs:copy", wrapper.CopyXrayConfigs)
-	})
-	r.Group(func(r chi.Router) {
-		r.Post(options.BaseURL+"/nodes/{id}/xray:fetch", wrapper.FetchXray)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/xray-configs:parse", wrapper.ParseXrayText)
@@ -9356,50 +9303,6 @@ func (response CopyXrayConfigsdefaultJSONResponse) VisitCopyXrayConfigsResponse(
 	return err
 }
 
-type FetchXrayRequestObject struct {
-	Id   Id `json:"id"`
-	Body *FetchXrayJSONRequestBody
-}
-
-type FetchXrayResponseObject interface {
-	VisitFetchXrayResponse(w http.ResponseWriter) error
-}
-
-type FetchXray202JSONResponse XrayFetchAccepted
-
-func (response FetchXray202JSONResponse) VisitFetchXrayResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(202)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type FetchXraydefaultJSONResponse struct {
-	Body       Error
-	Headers    ProblemResponseHeaders
-	StatusCode int
-}
-
-func (response FetchXraydefaultJSONResponse) VisitFetchXrayResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if response.Headers.RetryAfter != nil {
-		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
-	}
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type ApproveNodeRequestObject struct {
 	Id     Id `json:"id"`
 	Params ApproveNodeParams
@@ -11545,9 +11448,6 @@ type StrictServerInterface interface {
 	// CopyXrayConfigs Copy configs to another node (p4b-proxy 7.3, 13.1)
 	// (POST /nodes/{id}/xray-configs:copy)
 	CopyXrayConfigs(ctx context.Context, request CopyXrayConfigsRequestObject) (CopyXrayConfigsResponseObject, error)
-	// FetchXray Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
-	// (POST /nodes/{id}/xray:fetch)
-	FetchXray(ctx context.Context, request FetchXrayRequestObject) (FetchXrayResponseObject, error)
 	// ApproveNode Move a pending node to active (p4-nodes 4.2 step 5)
 	// (POST /nodes/{id}:approve)
 	ApproveNode(ctx context.Context, request ApproveNodeRequestObject) (ApproveNodeResponseObject, error)
@@ -13206,39 +13106,6 @@ func (sh *strictHandler) CopyXrayConfigs(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CopyXrayConfigsResponseObject); ok {
 		if err := validResponse.VisitCopyXrayConfigsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// FetchXray operation middleware
-func (sh *strictHandler) FetchXray(w http.ResponseWriter, r *http.Request, id Id) {
-	var request FetchXrayRequestObject
-
-	request.Id = id
-
-	var body FetchXrayJSONRequestBody
-	if err := runtime.BindJSONBody(r, &body); err != nil {
-		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
-		return
-	}
-	request.Body = &body
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
-		return sh.ssi.FetchXray(ctx, request.(FetchXrayRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "FetchXray")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(FetchXrayResponseObject); ok {
-		if err := validResponse.VisitFetchXrayResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

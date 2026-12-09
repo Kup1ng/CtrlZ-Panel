@@ -23,7 +23,7 @@ func xrayRow(n int, size int) store.NodeConfigRow {
 func TestNodeConfigCarriesWhatP4bAdds(t *testing.T) {
 	r := configRead("hybrid")
 	r.GrantWidth, r.ProbeURLs = "prefix24", []string{"http://www.gstatic.com/generate_204"}
-	r.XraySchemaVersion, r.XrayFetchVersion = "v26.11.9", "v26.12.1"
+	r.XraySchemaVersion = "v26.11.9"
 	r.Xray = []store.NodeConfigRow{xrayRow(0, 400), xrayRow(1, 400)}
 	r.Xray[1].AcceptedUnknown = []string{"outbounds[0].settings.extra"}
 	b := testBuilder()
@@ -32,7 +32,7 @@ func TestNodeConfigCarriesWhatP4bAdds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.GrantWidth != hubv1.GrantWidth_GRANT_WIDTH_PREFIX24 || len(c.ProbeUrls) != 1 || c.XraySchemaVersion != "v26.11.9" || c.XrayFetchVersion != "v26.12.1" ||
+	if c.GrantWidth != hubv1.GrantWidth_GRANT_WIDTH_PREFIX24 || len(c.ProbeUrls) != 1 || c.XraySchemaVersion != "v26.11.9" ||
 		!bytes.Equal(c.BlockRootEpoch, b.BlockRootEpoch) {
 		t.Fatalf("scalars: %+v", c)
 	}

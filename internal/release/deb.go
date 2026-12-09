@@ -21,6 +21,8 @@ import (
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/rootzone"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/rootkey"
 )
 
 // The three packages that move only by an `unbound` bundle or the node bundle, whose checks and rollback the
@@ -30,7 +32,7 @@ func unboundPackages() []string { return []string{"unbound", "libunbound8", "dns
 
 // RootKeyTag is the key tag of the root KSK that signs since 2026-10-11 (p6-ops finding 5): a dns-root-data
 // without it does not validate the root, so no bundle that carries one ships.
-const RootKeyTag = 38696
+const RootKeyTag = rootkey.CurrentTag
 
 // rootTrust names one key the builder accepts as a root trust anchor: the DS (digest type 2) IANA publishes.
 // The tag alone is 16 bits and names no key, so a tag test would pass a DS of this tag for another key.
@@ -41,13 +43,15 @@ type rootTrust struct {
 }
 
 // rootKSKs is the allowlist: the current root KSK and the one before it, which dns-root-data may still list
-// while IANA publishes both. It is a function and not a variable so no code can widen it at run time; tests
-// give the checks a list of their own, because a test key cannot have the real digest.
+// while IANA publishes both. The list itself is internal/rootkey, the one the panel worker proves root zones
+// with. It is a function and not a variable so no code can widen it at run time; tests give the checks a list
+// of their own, because a test key cannot have the real digest.
 func rootKSKs() []rootTrust {
-	return []rootTrust{
-		{RootKeyTag, 8, "683d2d0acb8c9b712a1948b27f741219298d0a450d612c483af444a4c0fb2b16"},
-		{20326, 8, "e06d44b80b8f1d39a95c0b0d7c65d08458e880409bbc683457104237c7f8ec8d"},
+	var out []rootTrust
+	for _, k := range rootkey.KSKs() {
+		out = append(out, rootTrust{Tag: k.Tag, Algorithm: k.Algorithm, Digest: k.Digest})
 	}
+	return out
 }
 
 // anchorDigest is the SHA-256 DS digest of an anchor, in hex. A DS anchor carries it; a DNSKEY anchor (the form

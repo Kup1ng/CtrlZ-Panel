@@ -671,43 +671,6 @@ func (s *Server) CopyXrayConfigs(ctx context.Context, req gen.CopyXrayConfigsReq
 	return gen.CopyXrayConfigs201JSONResponse(out), nil
 }
 
-// FetchXray is POST /nodes/{id}/xray:fetch.
-func (s *Server) FetchXray(ctx context.Context, req gen.FetchXrayRequestObject) (gen.FetchXrayResponseObject, error) {
-	if req.Body == nil {
-		return nil, httpx.BadRequest()
-	}
-	p, err := principal(ctx)
-	if err != nil {
-		return nil, err
-	}
-	version := req.Body.Version
-	known := false
-	for _, r := range xrayschema.Releases() {
-		known = known || r == version
-	}
-	err = s.global(ctx, func(g store.GlobalTx) error {
-		n, err := lockedNode(g, req.Id)
-		if err != nil {
-			return err
-		}
-		if n.Status != "active" {
-			return errNodeState()
-		}
-		if !known {
-			return errValidation("version", "unknown_release")
-		}
-		if err := g.NodeXrayFetchSet(req.Id, version); err != nil {
-			return err
-		}
-		_, err = audit.Admin(g, s.now(), p.AdminID, httpx.ClientIPFrom(g.Context()), audit.XrayFetch{Node: req.Id, Version: audit.XrayReleaseOf(version)})
-		return err
-	})
-	if err != nil {
-		return nil, err
-	}
-	return gen.FetchXray202JSONResponse(gen.XrayFetchAccepted{NodeId: req.Id, Version: version}), nil
-}
-
 // ListXrayReleases is GET /xray/releases: the releases this build holds an allow-list for, and per node what it reports and which of its
 // stored configs each release's allow-list refuses.
 func (s *Server) ListXrayReleases(ctx context.Context, _ gen.ListXrayReleasesRequestObject) (gen.ListXrayReleasesResponseObject, error) {
@@ -724,11 +687,6 @@ func (s *Server) ListXrayReleases(ctx context.Context, _ gen.ListXrayReleasesReq
 				Installed: nonEmpty(info.version), Fetched: nonEmpty(info.fetched), UpgradeVersion: nonEmpty(info.upgradeVersion), UpgradeOk: info.upgradeOK}
 			if len(info.failedIDs) > 0 {
 				row.UpgradeFailedIds = &info.failedIDs
-			}
-			if v, err := g.NodeXrayFetchGet(n.ID); err != nil {
-				return err
-			} else {
-				row.FetchRequested = nonEmpty(v)
 			}
 			if n.Status != "revoked" {
 				cfgs, err := g.XrayConfigsOfNode(n.ID)

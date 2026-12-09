@@ -366,7 +366,9 @@ func (e *Engine) resignKind(ctx context.Context, root *signv1.Root, k Kind) erro
 	kn := KindName(k)
 	var active *store.Bundle
 	err := e.db.Do(ctx, func(tx Tx) error {
-		rows, err := tx.BundlesOfKind(kn, 8)
+		// The whole kind, as installedRoot reads it: refused dnsroot uploads leave failed rows with higher versions above the active
+		// one, and a short window would lose it (O8b-r2-3).
+		rows, err := tx.BundlesOfKind(kn, listLimit)
 		for i := range rows {
 			if rows[i].State == "active" {
 				b := rows[i]

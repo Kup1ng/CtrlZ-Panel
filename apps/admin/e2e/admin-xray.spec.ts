@@ -177,24 +177,20 @@ for (const {lang, dir} of LANGS) {
       await expect(table.getByTestId("location-2").locator('[data-shared="false"]')).toContainText(N("xray.page.locations.missingOn", {node: "tehran-2"}));
     });
 
-    test("the Xray page lists the refused exits and asks a node to fetch a release with a fresh code", async ({page, context, baseURL}) => {
+    test("the Xray page lists the refused exits and sends the fetch of a release to the Versions tab of the node", async ({page, context, baseURL}) => {
       const w = world();
       const row = xrayConfigFixture(w.a.id, {tag: "de-one"});
       const releases = xrayReleasesFixture([w.a, w.b]);
       releases.nodes[0] = {...releases.nodes[0]!, refused: [{release: "v26.11.9", config_ids: [row.id]}]};
-      const handlers = fresh(
-        {...w.handlers, "GET /xray/releases": {body: releases}, "GET /nodes/{id}/xray-configs": {body: {items: [row]}}},
-        "POST /nodes/{id}/xray:fetch",
-        {status: 202, body: {node_id: w.a.id, version: "v26.11.9"}},
-      );
+      const handlers: Handlers = {...w.handlers, "GET /xray/releases": {body: releases}, "GET /nodes/{id}/xray-configs": {body: {items: [row]}}};
       const mock = await openAdmin(context, baseURL, {handlers});
       await goto(page, "/xray", N("pages.xray.title"));
       const first = page.getByTestId("xray-node-tehran-1");
       await expect(first.getByTestId("xray-refused-tehran-1")).toContainText("de-one");
-      await page.getByTestId("xray-fetch-tehran-1").click();
-      await typeFresh(page);
-      await expect.poll(() => bodies(mock, "POST", `/nodes/${w.a.id}/xray:fetch`).length).toBe(1);
-      expect(bodies(mock, "POST", `/nodes/${w.a.id}/xray:fetch`)[0]).toEqual({version: "v26.11.9"});
+      // O13b: the P4b button and its route are gone; the card points to bundles:fetch on the node page, where the fetch is asked for like any other.
+      await expect(first.getByTestId("xray-fetch-tehran-1")).toHaveCount(0);
+      await expect(first.getByTestId("xray-versions-tehran-1")).toHaveAttribute("href", new RegExp(`/nodes/${w.a.id}[?]tab=versions$`));
+      expect(bodies(mock, "POST", `/nodes/${w.a.id}/xray:fetch`)).toHaveLength(0);
     });
 
     test("the proxy settings are saved with a fresh code and refuse a repeated probe address before asking the route", async ({page, context, baseURL}) => {

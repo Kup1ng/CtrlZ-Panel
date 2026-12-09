@@ -30,22 +30,19 @@ func (s *Store) HubProxySettings(ctx context.Context) (p ProxySettings, err erro
 }
 
 // NodeXray is what the hub reads of a node to know whether its configs changed: the counter that every write of a config
-// steps (node_location_configs_limit) and the release the admin asked the node to fetch, empty for none.
+// steps (node_location_configs_limit). The release a node fetches is no longer here: wanted_bundles carries it (p6-ops 7.1).
 type NodeXray struct {
-	Rev          int64
-	FetchVersion string
+	Rev int64
 }
 
 const qHubNodeRev = `SELECT xray_rev FROM ctrlz.nodes WHERE id = $1`
 
-const qHubNodeXray = `SELECT xray_rev, COALESCE(xray_fetch_version, '') FROM ctrlz.nodes WHERE id = $1`
-
-// HubNodeXray reads the counter and the fetch version of a node; found is false for a node that is gone. The hub reads the
+// HubNodeXray reads the counter of a node; found is false for a node that is gone. The hub reads the
 // fragments again only when the counter moved.
 func (s *Store) HubNodeXray(ctx context.Context, node uuid.UUID) (x NodeXray, found bool, err error) {
 	err = s.WithGlobal(ctx, TxOpts{ReadOnly: true}, func(g GlobalTx) error {
 		var e error
-		found, e = notFound(g.tx.QueryRow(g.ctx, qHubNodeXray, node).Scan(&x.Rev, &x.FetchVersion))
+		found, e = notFound(g.tx.QueryRow(g.ctx, qHubNodeRev, node).Scan(&x.Rev))
 		return e
 	})
 	return x, found, err

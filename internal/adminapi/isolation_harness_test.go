@@ -403,10 +403,6 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 			func() *aresp {
 				return e.b.post("/nodes/"+seedNode1+"/xray-configs:copy", map[string]any{"to_node_id": seedNode2, "ids": []string{e.id}})
 			}),
-		"fetchXray": e.elsewhere(202, "asks a node to fetch an Xray release", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'node.xray_fetch'`, login,
-			func() *aresp {
-				return e.b.post("/nodes/"+seedNode1+"/xray:fetch", map[string]any{"version": "v26.11.9"})
-			}),
 		"putProxySettings": e.elsewhere(200, "changes the grant width", `SELECT count(*) FROM ctrlz.audit_log WHERE action = 'settings.proxy'`, login,
 			func() *aresp {
 				return e.b.put("/settings/proxy", map[string]any{"grant_width": "carrier", "probe_urls": []string{"http://probe.example.org/204"}})

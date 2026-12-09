@@ -146,7 +146,7 @@ func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) 
 	// P4b (11): the width of a Grant, the probe list, the releases and the configs of the node's enabled rows. A disabled row is not in
 	// r.Xray (the read takes the enabled ones), so the validator's "no disabled row on the wire" holds by construction.
 	c.GrantWidth, c.ProbeUrls = grantWidthOf(r.GrantWidth), r.ProbeURLs
-	c.XraySchemaVersion, c.XrayFetchVersion = r.XraySchemaVersion, r.XrayFetchVersion
+	c.XraySchemaVersion = r.XraySchemaVersion
 	c.BlockRootEpoch = b.BlockRootEpoch
 	for _, x := range r.Xray {
 		c.XrayConfigs = append(c.XrayConfigs, &hubv1.XrayConfig{

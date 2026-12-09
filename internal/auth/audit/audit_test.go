@@ -80,7 +80,6 @@ func adminEvents() []audit.AdminEvent {
 		audit.XrayConfigUpdate{Config: id, Node: id, Tag: audit.XrayTagOf("de-one"), Priority: 1, Enabled: true, FragmentChanged: true},
 		audit.XrayConfigDelete{Config: id, Node: id, Tag: audit.XrayTagOf("de-one")}, audit.XrayConfigReveal{Config: id, Node: id},
 		audit.XrayConfigCopy{Config: id, From: id, Node: id, Tag: audit.XrayTagOf("de-one-2")},
-		audit.XrayFetch{Node: id, Version: audit.XrayReleaseOf("v26.11.9")},
 		audit.ProxySettingsChange{FromWidth: audit.GrantWidthExact, ToWidth: audit.GrantWidthPrefix, ProbeURLs: 2},
 		audit.NodeResolverUpdate{Node: id, Mode: audit.ResolveHybrid, Groups: 2, Upstreams: 3, Rules: 4}, audit.NodeBindChange{Node: id, DNSChanged: true},
 		audit.AcmeSettingsChange{FromEnabled: false, ToEnabled: true, CA: audit.AcmeLetsEncrypt, AutoPanel: true, EABChanged: false}, audit.AcmeTermsAccepted{CA: audit.AcmeZeroSSL},
@@ -113,7 +112,7 @@ func TestEveryEventFieldIsClosed(t *testing.T) {
 	// a probe of plain letters and an underscore is inside the NodeName grammar and would be a member.
 	probe := "x_not_a_member_9!"
 	for _, ty := range []reflect.Type{reflect.TypeOf(audit.Method("")), reflect.TypeOf(audit.Via("")), reflect.TypeOf(audit.RegMode("")),
-		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.XrayRelease("")), reflect.TypeOf(audit.GrantWidthName("")), reflect.TypeOf(audit.ResolveModeName("")), reflect.TypeOf(audit.UpdateClassName("")), reflect.TypeOf(audit.BundleKindName("")), reflect.TypeOf(audit.AcmeCA("")), reflect.TypeOf(audit.OrderPurpose("")), reflect.TypeOf(audit.RevokeReason("")),
+		reflect.TypeOf(audit.KeyDomain("")), reflect.TypeOf(audit.AlertKind("")), reflect.TypeOf(audit.Field("")), reflect.TypeOf(audit.Host("")), reflect.TypeOf(audit.NodeName("")), reflect.TypeOf(audit.NodeAddr("")), reflect.TypeOf(audit.DNSRequestKind("")), reflect.TypeOf(audit.CertKind("")), reflect.TypeOf(audit.DomainName("")), reflect.TypeOf(audit.XrayTag("")), reflect.TypeOf(audit.XrayPath("")), reflect.TypeOf(audit.GrantWidthName("")), reflect.TypeOf(audit.ResolveModeName("")), reflect.TypeOf(audit.UpdateClassName("")), reflect.TypeOf(audit.BundleKindName("")), reflect.TypeOf(audit.AcmeCA("")), reflect.TypeOf(audit.OrderPurpose("")), reflect.TypeOf(audit.RevokeReason("")),
 		reflect.TypeOf(sms.TemplateKey("")), reflect.TypeOf(sms.Locale(""))} {
 		v := reflect.New(ty).Elem()
 		v.SetString(probe)

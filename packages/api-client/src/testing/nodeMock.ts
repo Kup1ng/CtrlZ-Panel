@@ -510,14 +510,6 @@ export function createNodeMock(initial: Partial<NodeMockState> = {}): {state: No
       state.xrayConfigs.push(...made);
       return ok({items: made}, 201);
     }),
-    "POST /nodes/{id}/xray:fetch": write("POST /nodes/{id}/xray:fetch", (call) => {
-      const n = node(idOf(call));
-      if (!n) return fail(404, "not_found");
-      if (n.status !== "active") return fail(409, "node_state");
-      const version = (call.body as {version: string}).version;
-      if (version !== "v26.11.9") return fail(422, "validation_failed");
-      return ok({node_id: n.id, version}, 202);
-    }),
     "POST /xray-configs:parse": write("POST /xray-configs:parse", (call) => {
       const body = call.body as {node_id: string; text: string};
       if (!node(body.node_id)) return fail(404, "not_found");

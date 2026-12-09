@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/rootzone"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/fetch"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
@@ -39,6 +42,11 @@ type Config struct {
 	// Resign are the checks that let the worker sign the active content of a kind again (6.2 item 9): CAT's for geoip (the files must
 	// be those of its active rows), O8b's for dnsroot (the zone passes 8.2). A kind with no check is never signed again.
 	Resign map[Kind]ResignCheck
+
+	// RootAnchors are the root KSKs the panel proves a root zone against (p6-ops 8.2; internal/rootkey holds the compiled-in list). With
+	// them New registers the dnsroot importer, its fetch function and its re-signing check, so none of those may also be given in
+	// Importers, Fetchers or Resign. Without them the dnsroot class stages its files and says no_importer.
+	RootAnchors []rootzone.Anchor
 
 	// Catalog, Root and Release are the fetch clients of the three classes that have one (6.5). Nil means that source is off.
 	Catalog, Root, Release fetch.Getter
@@ -185,7 +193,36 @@ func New(cfg Config) (*Engine, error) {
 		}
 		e.fetchers[c] = f
 	}
+	if len(cfg.RootAnchors) > 0 {
+		if err := e.registerDNSRoot(cfg); err != nil {
+			return nil, err
+		}
+	}
 	return e, nil
+}
+
+// registerDNSRoot adds the three halves of the dnsroot class (dnsroot.go). A second owner of any of them is a configuration error, not a
+// quiet override: the zone is proven by one check only.
+func (e *Engine) registerDNSRoot(cfg Config) error {
+	if _, dup := e.importer[signv1.Kind_KIND_DNSROOT]; dup {
+		return errors.New("updates: RootAnchors and an importer for dnsroot")
+	}
+	if _, dup := e.fetchers[ClassDNSRoot]; dup {
+		return errors.New("updates: RootAnchors and a fetch function for dnsroot")
+	}
+	if _, dup := cfg.Resign[signv1.Kind_KIND_DNSROOT]; dup {
+		return errors.New("updates: RootAnchors and a re-signing check for dnsroot")
+	}
+	e.importer[signv1.Kind_KIND_DNSROOT] = dnsrootImporter{e: e}
+	e.fetchers[ClassDNSRoot] = e.dnsrootFetch
+	// The caller's map is not ours to change.
+	resign := make(map[Kind]ResignCheck, len(cfg.Resign)+1)
+	for k, f := range cfg.Resign {
+		resign[k] = f
+	}
+	resign[signv1.Kind_KIND_DNSROOT] = e.dnsrootResign
+	e.cfg.Resign = resign
+	return nil
 }
 
 // Run is the worker job: a pass every Poll until the context ends. A pass that fails is logged by its step and the loop goes on.

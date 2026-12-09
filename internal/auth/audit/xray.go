@@ -69,22 +69,6 @@ func (p XrayPath) Valid() bool { return p == XrayPathInvalid || xrayPathGrammar(
 
 func xrayPathGrammar(s string) bool { return xrayschema.ValidPath(s) && logattr.FewDigits(s) }
 
-// XrayRelease is an Xray release tag (v26.11.9), or empty.
-type XrayRelease string
-
-// XrayReleaseOf maps a tag to its member; a tag outside the form is empty.
-func XrayReleaseOf(s string) XrayRelease {
-	if xrayReleaseGrammar(s) {
-		return XrayRelease(s)
-	}
-	return ""
-}
-
-// Valid reports membership.
-func (r XrayRelease) Valid() bool { return r == "" || xrayReleaseGrammar(string(r)) }
-
-func xrayReleaseGrammar(s string) bool { return xrayschema.ValidReleaseTag(s) }
-
 // GrantWidthName is the grant width setting (p4b-proxy 3.2 item 6).
 type GrantWidthName string
 
@@ -146,11 +130,6 @@ type (
 		Tag     XrayTag    `json:"tag"`
 		Unknown []XrayPath `json:"accepted_unknown"`
 	}
-	// XrayFetch records the request that a node fetch an Xray release.
-	XrayFetch struct {
-		Node    uuid.UUID   `json:"-"`
-		Version XrayRelease `json:"version"`
-	}
 	// ProxySettingsChange records a change of the grant width and the probe addresses: the width before and after, and how many probe
 	// addresses there are now. Never the addresses.
 	ProxySettingsChange struct {
@@ -165,7 +144,6 @@ func (XrayConfigUpdate) Action() string    { return "xray_config.update" }
 func (XrayConfigDelete) Action() string    { return "xray_config.delete" }
 func (XrayConfigReveal) Action() string    { return "xray_config.reveal" }
 func (XrayConfigCopy) Action() string      { return "xray_config.copy" }
-func (XrayFetch) Action() string           { return "node.xray_fetch" }
 func (ProxySettingsChange) Action() string { return "settings.proxy" }
 
 func (e XrayConfigCreate) Target() string  { return idTarget("xray_config", e.Config) }
@@ -173,7 +151,6 @@ func (e XrayConfigUpdate) Target() string  { return idTarget("xray_config", e.Co
 func (e XrayConfigDelete) Target() string  { return idTarget("xray_config", e.Config) }
 func (e XrayConfigReveal) Target() string  { return idTarget("xray_config", e.Config) }
 func (e XrayConfigCopy) Target() string    { return idTarget("xray_config", e.Config) }
-func (e XrayFetch) Target() string         { return idTarget("node", e.Node) }
 func (ProxySettingsChange) Target() string { return "proxy_settings" }
 
 func (XrayConfigCreate) adminEvent()    {}
@@ -181,5 +158,4 @@ func (XrayConfigUpdate) adminEvent()    {}
 func (XrayConfigDelete) adminEvent()    {}
 func (XrayConfigReveal) adminEvent()    {}
 func (XrayConfigCopy) adminEvent()      {}
-func (XrayFetch) adminEvent()           {}
 func (ProxySettingsChange) adminEvent() {}

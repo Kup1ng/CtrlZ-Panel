@@ -505,6 +505,8 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 	// The client script runs on a user machine as root, one command at a time. The one export is the locale of the tools
 	// it calls, so a character range in a pattern means ASCII; it is no credential.
 	"scripts/client/ctrlz-linux.sh": {`export LC_ALL`: "the locale of the tools the script calls, a switch and no credential"},
+	// The server script runs as root, one command at a time. Its one export is the locale of the tools it calls.
+	"scripts/install/server.sh": {`export LC_ALL`: "the locale of the tools the script calls, a switch and no credential"},
 	"scripts/secret-canary.sh": {
 		`tr -d '\r' < "$f" | while IFS= read -r line || [ -n "$line" ]; do`: "IFS is emptied for one read, so a line keeps its blanks",
 		`while IFS= read -r line; do`:                                       "IFS is emptied for one read, so a line keeps its blanks",

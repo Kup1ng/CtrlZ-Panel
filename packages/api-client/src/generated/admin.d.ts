@@ -1284,28 +1284,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/nodes/{id}/xray:fetch": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Ask a node to fetch an Xray release (p4b-proxy 7.7 step 2, 13.1)
-         * @description Only a node that is active takes the request. The version must be a release this build has an allow-list for. The node
-         *     fetches the bundle and verifies it; the owner then runs the upgrade on the host. Errors: `not_found`, `node_state`,
-         *     `validation_failed`, `totp_fresh_required`.
-         */
-        post: operations["fetchXray"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/xray-configs:parse": {
         parameters: {
             query?: never;
@@ -2731,15 +2709,6 @@ export interface components {
             errors: components["schemas"]["XrayLineError"][];
             left_out: string[];
         };
-        XrayFetchRequest: {
-            /** @example v26.11.9 */
-            version: string;
-        };
-        XrayFetchAccepted: {
-            /** Format: uuid */
-            node_id: string;
-            version: string;
-        };
         XrayLocationNode: {
             /** Format: uuid */
             node_id: string;
@@ -2786,7 +2755,6 @@ export interface components {
             status: "pending" | "active" | "revoked";
             installed?: string;
             fetched?: string;
-            fetch_requested?: string;
             upgrade_version?: string;
             upgrade_ok?: boolean;
             upgrade_failed_ids?: string[];
@@ -4923,33 +4891,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["XrayConfigList"];
-                };
-            };
-            default: components["responses"]["Problem"];
-        };
-    };
-    fetchXray: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["XrayFetchRequest"];
-            };
-        };
-        responses: {
-            /** @description Asked. */
-            202: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["XrayFetchAccepted"];
                 };
             };
             default: components["responses"]["Problem"];

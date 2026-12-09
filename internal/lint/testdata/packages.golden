@@ -122,6 +122,7 @@ internal/reqledger
 internal/resolvguard
 internal/riverpoll
 internal/rootcmd
+internal/rootkey
 internal/safego
 internal/seccompgen
 internal/secret

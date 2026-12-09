@@ -762,7 +762,6 @@
         "addresses_change": "Node addresses changed",
         "update": "Node edited",
         "dns_request": "Node DNS status requested",
-        "xray_fetch": "Xray version fetched for a node",
         "resolver_update": "Node resolver replaced",
         "bind_change": "Node bind addresses changed",
         "bundle_fetch": "Bundle fetch requested for a node"

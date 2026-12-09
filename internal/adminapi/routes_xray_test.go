@@ -338,7 +338,6 @@ func TestXrayRoutesNeedAFreshAdmin(t *testing.T) {
 	one := map[string]any{"location": map[string]any{"label": "x"}, "tag": "x", "priority": 0, "enabled": true}
 	b.post(fmt.Sprintf("/nodes/%s/xray-configs", seedNode1), xrayCreateBody("n")).want(403, "totp_fresh_required")
 	b.post(fmt.Sprintf("/nodes/%s/xray-configs:copy", seedNode1), map[string]any{"to_node_id": seedNode2, "ids": []string{c.ID}}).want(403, "totp_fresh_required")
-	b.post(fmt.Sprintf("/nodes/%s/xray:fetch", seedNode1), map[string]any{"version": "v26.11.9"}).want(403, "totp_fresh_required")
 	b.post("/xray-configs:parse", map[string]any{"node_id": seedNode1, "text": "vless://x"}).want(403, "totp_fresh_required")
 	b.put(fmt.Sprintf("/xray-configs/%s", c.ID), one).want(403, "totp_fresh_required")
 	b.call("DELETE", fmt.Sprintf("/xray-configs/%s", c.ID), nil).want(403, "totp_fresh_required")
@@ -577,7 +576,7 @@ VALUES ($1, $2, decode(repeat('ab', 32), 'hex'), 'applied', true)`, c.ID, seedNo
 	b.call("DELETE", fmt.Sprintf("/xray-configs/%s", a.ID), nil).want(204, "")
 }
 
-// TestXrayReleasesAndFetch covers GET /xray/releases and the request that a node fetch a release.
+// TestXrayReleasesAndFetch covers GET /xray/releases and that the removed fetch route stays removed.
 func TestXrayReleasesAndFetch(t *testing.T) {
 	r := newRig(t)
 	b, _ := r.admin(t)
@@ -589,7 +588,6 @@ func TestXrayReleasesAndFetch(t *testing.T) {
 			NodeID           string   `json:"node_id"`
 			Installed        string   `json:"installed"`
 			Fetched          string   `json:"fetched"`
-			FetchRequested   string   `json:"fetch_requested"`
 			UpgradeOK        *bool    `json:"upgrade_ok"`
 			UpgradeFailedIDs []string `json:"upgrade_failed_ids"`
 			Refused          []struct {
@@ -616,26 +614,12 @@ func TestXrayReleasesAndFetch(t *testing.T) {
 		}
 	}
 
-	rev := r.count(t, `SELECT xray_rev FROM ctrlz.nodes WHERE id = $1`, seedNode1)
-	var acc struct {
-		NodeID  string `json:"node_id"`
-		Version string `json:"version"`
+	// O13b: the P4b route is gone with its field. A node fetches a release through bundles:fetch (p6-ops 10.1), so the old path is no route
+	// and the page no longer shows a request that was never stored.
+	b.post(fmt.Sprintf("/nodes/%s/xray:fetch", seedNode1), map[string]any{"version": "v26.11.9"}).want(404, "not_found")
+	if r.auditCount(t, "node.xray_fetch") != 0 {
+		t.Fatal("a refused request left an audit row of the removed event")
 	}
-	b.post(fmt.Sprintf("/nodes/%s/xray:fetch", seedNode1), map[string]any{"version": "v26.11.9"}).want(202, "").json(&acc)
-	if acc.NodeID != seedNode1 || acc.Version != "v26.11.9" {
-		t.Fatalf("fetch: %+v", acc)
-	}
-	if r.count(t, `SELECT count(*) FROM ctrlz.nodes WHERE id = $1 AND xray_fetch_version = 'v26.11.9'`, seedNode1) != 1 || r.count(t, `SELECT xray_rev FROM ctrlz.nodes WHERE id = $1`, seedNode1) <= rev {
-		t.Fatal("the request is not stored with a moved counter")
-	}
-	if r.auditCount(t, "node.xray_fetch") != 1 {
-		t.Fatal("no audit row of the fetch")
-	}
-	b.post(fmt.Sprintf("/nodes/%s/xray:fetch", seedNode1), map[string]any{"version": "v99.0.0"}).want(422, "validation_failed")
-	b.post(fmt.Sprintf("/nodes/%s/xray:fetch", uuid.NewString()), map[string]any{"version": "v26.11.9"}).want(404, "not_found")
-	pending := r.addNode(t, 3, "pending", "93.184.230.3", "93.184.230.103", "fetch-pending")
-	b.post(fmt.Sprintf("/nodes/%s/xray:fetch", pending), map[string]any{"version": "v26.11.9"}).want(409, "node_state")
-	b.post(fmt.Sprintf("/nodes/%s/xray:fetch", seedNode1), map[string]any{"version": "26.11.9"}).want(400, "bad_request")
 }
 
 // TestProxySettings covers GET and PUT /settings/proxy.

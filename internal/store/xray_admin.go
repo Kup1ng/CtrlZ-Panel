@@ -1,7 +1,6 @@
 package store
 
 import (
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -470,23 +469,4 @@ func (g GlobalTx) ProxySettingsSet(p ProxySettings) error {
 	}
 	_, err := g.tx.Exec(g.ctx, qProxySettingsSet, p.GrantWidth, urls)
 	return sanitize(err)
-}
-
-// qNodeXrayFetchSet asks a node to fetch a release. The counter moves with it: the hub reads the node's row again when xray_rev moved
-// (11), and a trigger refuses a counter that goes down, so a plus one is the one write that always passes.
-const qNodeXrayFetchSet = `UPDATE ctrlz.nodes SET xray_fetch_version = $2, xray_rev = xray_rev + 1 WHERE id = $1`
-
-// NodeXrayFetchSet records the release the admin asked a node to fetch.
-func (g GlobalTx) NodeXrayFetchSet(node uuid.UUID, version string) error {
-	_, err := g.tx.Exec(g.ctx, qNodeXrayFetchSet, node, strings.TrimSpace(version))
-	return sanitize(err)
-}
-
-const qNodeXrayFetchGet = `SELECT COALESCE(xray_fetch_version, '') FROM ctrlz.nodes WHERE id = $1`
-
-// NodeXrayFetchGet reads the release asked for, empty for none.
-func (g GlobalTx) NodeXrayFetchGet(node uuid.UUID) (string, error) {
-	var v string
-	err := g.tx.QueryRow(g.ctx, qNodeXrayFetchGet, node).Scan(&v)
-	return v, sanitize(err)
 }

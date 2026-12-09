@@ -905,7 +905,7 @@ open:
   nodes:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [cert_serial, name, prev_cert_serial, resolve_mode, spki_sha256, status, version_info, xray_fetch_version]
+    columns: [cert_serial, name, prev_cert_serial, resolve_mode, spki_sha256, status, version_info]
   notifications:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "a closed kind, severity, an in-app link and closed params of a notice the user reads in their own account"

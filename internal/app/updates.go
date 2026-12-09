@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/fetch"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/rootkey"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
@@ -15,8 +16,9 @@ import (
 // run, or a panel host that has not been given the layout of 3.3. The three directories come together or not at all, so a worker that
 // can take an upload but cannot read the root never starts half-configured, and the process stops with the name of what is missing.
 //
-// Importers, fetch functions and re-signing checks are CAT's and O8b's (p6-catalog, p6-ops 8): they register through updates.Config when
-// those packages are built, and until then a data class stages its files and says `no_importer`. The binary classes work with only what is
+// Importers, fetch functions and re-signing checks of the catalogue classes are CAT's (p6-catalog): they register through updates.Config
+// when that package is built, and until then those classes stage their files and say `no_importer`. The root zone is registered by the
+// engine itself from the anchors (p6-ops 8.2). The binary classes work with only what is
 // wired here: the inbox, the release mirror, and the version hint of Xray.
 func newUpdates(cfg Config, st *store.Store, log *slog.Logger) (*updates.Engine, error) {
 	if cfg.BundlesDir == "" && cfg.InboxDir == "" && cfg.TrustDir == "" {
@@ -46,9 +48,15 @@ func newUpdates(cfg Config, st *store.Store, log *slog.Logger) (*updates.Engine,
 	if err != nil {
 		return nil, err
 	}
+	// The root zone source (www.internic.net) has its own client and, with egress_proxy set, the same proxy. The anchors are compiled in:
+	// the zone is proven against them before anything is published (8.2), so a source that lies publishes nothing.
+	root, err := fetch.New(fetch.Config{Class: fetch.ClassRoot, Proxy: proxy})
+	if err != nil {
+		return nil, err
+	}
 	return updates.New(updates.Config{
 		DB: updates.PG{S: st}, Log: log,
 		BundlesDir: cfg.BundlesDir, InboxDir: cfg.InboxDir, TrustDir: cfg.TrustDir, CatalogKeyFile: cfg.CatalogKeyFile,
-		Release: release, MirrorBase: cfg.ReleaseMirror,
+		Release: release, Root: root, RootAnchors: rootkey.Anchors(), MirrorBase: cfg.ReleaseMirror,
 	})
 }

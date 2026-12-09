@@ -1,30 +1,24 @@
 "use client";
 
-import {useFetchXray, useNodeXrayConfigs, useXrayReleases, type XrayNodeRelease} from "@ctrlz/api-client/admin/hooks/xray.ts";
+import {useNodeXrayConfigs, useXrayReleases, type XrayNodeRelease} from "@ctrlz/api-client/admin/hooks/xray.ts";
 import {useAppFormat} from "@ctrlz/i18n/format.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
-import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {Button, Card, Skeleton, toast} from "@heroui/react";
+import {Card, Skeleton} from "@heroui/react";
 import {useTranslations} from "next-intl";
-import {useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {SectionEmpty} from "../../feedback/SectionEmpty.tsx";
 import {SectionError} from "../../feedback/SectionError.tsx";
-import {isHandledError} from "../../feedback/handleApiError.ts";
-import {useErrorText} from "../../feedback/errorText.ts";
 import {PageHeader} from "../../shell/PageHeader.tsx";
 import {CopyButton} from "../shared/CopyButton.tsx";
-import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {RefreshFailed} from "../shared/RefreshFailed.tsx";
 import {keepRetry} from "../shared/restoreFocus.ts";
-import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {refusedCount} from "./xrayParts.ts";
 
-// p4b-proxy 14.1, "Xray" (`/xray`) and 7.7: the releases this panel can check, what each node runs, has fetched and was asked for, the result
+// p4b-proxy 14.1, "Xray" (`/xray`) and 7.7: the releases this panel can check, what each node runs, has fetched, the result
 // of its last upgrade, and the stored exits that the allow-list of each release would refuse, so they are edited before the upgrade. The
-// owner runs the upgrade on the host, one node at a time and the fallback first; the page gives the command with a copy button. Asking a node
-// to fetch a release is the one write here and is admin-fresh.
+// owner runs the upgrade on the host, one node at a time and the fallback first; the page gives the command with a copy button. The fetch of a release is
+// asked for in the Versions tab of the node (p6-ops 10.2, O13b); this page only points there.
 
 export function XrayReleasesPage() {
   const t = useTranslations("nodes");
@@ -63,26 +57,11 @@ export function XrayReleasesPage() {
 function NodeRelease({n, releases}: {n: XrayNodeRelease; releases: string[]}) {
   const t = useTranslations("nodes");
   const format = useAppFormat();
-  const errorText = useErrorText();
-  const fetchRelease = useFetchXray();
-  const {send, pending} = useCheckedWrite();
   const configs = useNodeXrayConfigs(n.node_id);
-  const [version, setVersion] = useState<string | null>(releases.at(-1) ?? null);
-  const active = n.status === "active";
   const tagOf = (id: string) => configs.data?.find((c) => c.id === id)?.tag;
-  const target = version ?? releases.at(-1) ?? "";
+  const target = releases.at(-1) ?? "";
   const failedCount = n.upgrade_failed_ids?.length ?? 0;
   const command = `sudo ctrlz-node upgrade xray ${target}`;
-
-  async function ask() {
-    if (version === null) return;
-    try {
-      await send(() => fetchRelease.mutateAsync({node: n.node_id, version}));
-      toast.success(t("xray.page.xray.fetchAsked", {name: n.name, version}));
-    } catch (error) {
-      if (!isHandledError(error)) toast.danger(errorText(error));
-    }
-  }
 
   return (
     <Card className="gap-4 p-6" role="group" aria-label={n.name} data-testid={`xray-node-${n.name}`}>
@@ -94,10 +73,9 @@ function NodeRelease({n, releases}: {n: XrayNodeRelease; releases: string[]}) {
         </Card.Title>
       </Card.Header>
       <Card.Content className="flex flex-col gap-4">
-        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+        <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
           <Fact label={t("xray.page.xray.columns.installed")} value={n.installed} none={t("xray.page.xray.notReported")} />
           <Fact label={t("xray.page.xray.columns.fetched")} value={n.fetched} none={t("xray.page.xray.none")} />
-          <Fact label={t("xray.page.xray.columns.requested")} value={n.fetch_requested} none={t("xray.page.xray.none")} />
           <div className="flex min-w-0 flex-col gap-0.5">
             <dt className="text-muted text-xs">{t("xray.page.xray.columns.upgrade")}</dt>
             <dd className="text-sm" data-testid={`xray-upgrade-${n.name}`}>
@@ -133,20 +111,12 @@ function NodeRelease({n, releases}: {n: XrayNodeRelease; releases: string[]}) {
           )}
         </div>
 
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2">
           <p className="text-sm font-medium">{t("xray.page.xray.fetchTitle")}</p>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-48">
-              <FieldSelect label={t("xray.page.xray.fetchVersion")} value={version} onChange={setVersion} options={releases.map((r) => ({id: r, label: <Tech>{r}</Tech>, textValue: r}))} isDisabled={!active || pending} />
-            </div>
-            <Button variant="secondary" isDisabled={!active || version === null || pending} isPending={pending} onPress={() => void ask()} data-testid={`xray-fetch-${n.name}`}>
-              <Icon name="download" className="size-4" />
-              {t("xray.page.xray.fetch", {name: n.name})}
-            </Button>
-          </div>
-          {!active ? <p className="text-muted text-xs">{t("xray.page.xray.fetchNeedsActive")}</p> : null}
-          {/* D92: until the catalog release builds the fetch (P6), the bundle is carried to the node by hand. */}
-          <p className="text-muted text-xs">{t("xray.page.xray.fetchByHand")}</p>
+          <p className="text-muted text-xs">{t("xray.page.xray.fetchInVersions")}</p>
+          <Link href={`/nodes/${n.node_id}?tab=versions`} className="text-sm underline-offset-2 hover:underline" data-testid={`xray-versions-${n.name}`}>
+            {t("xray.page.xray.openVersions", {name: n.name})}
+          </Link>
         </div>
 
         <div className="flex flex-col gap-2">

@@ -41,7 +41,6 @@ export const AUDIT_ACTIONS = [
   "node.addresses_change",
   "node.update",
   "node.dns_request",
-  "node.xray_fetch",
   "node.resolver_update",
   "node.bind_change",
   "pair.create",

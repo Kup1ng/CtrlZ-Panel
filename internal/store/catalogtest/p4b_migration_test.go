@@ -315,27 +315,28 @@ func TestP4bProxySettings(t *testing.T) {
 	}
 }
 
-// TestP4bNodeColumns: xray_fetch_version, the bind addresses the admin may now write, and the five refused forms.
+// TestP4bNodeColumns: the column xray_fetch_version that O13b dropped (0119), the bind addresses the admin may now write, and the five refused forms.
 func TestP4bNodeColumns(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	n3 := h.addNode(3, "pending", "192.0.2.62")
 	upd := func(set string) string { return `UPDATE ctrlz.nodes SET ` + set + ` WHERE id = '` + n3 + `'` }
-	want(t, "the admin sets the release to fetch", h.seq("admin", nil, upd(`xray_fetch_version = 'v26.11.9'`)), "")
-	want(t, "the admin clears it", h.seq("admin", nil, upd(`xray_fetch_version = NULL`)), "")
-	want(t, "a release that is no tag", h.seq("admin", nil, upd(`xray_fetch_version = 'latest'`)), "23514")
-	want(t, "a release of 32 bytes", h.seq("admin", nil, upd(`xray_fetch_version = 'v1.2.`+strings.Repeat("9", 27)+`'`)), "")
-	want(t, "a release of 33 bytes, which ValidReleaseTag refuses", h.seq("admin", nil, upd(`xray_fetch_version = 'v1.2.`+strings.Repeat("9", 28)+`'`)), "23514")
+	// 0119 (p6-ops O13b): the column is gone, so each form that named it is an undefined column (42703), the same for every role and for a
+	// write as well as a read. A column that came back, or a grant that outlived it on another name, would change one of these codes.
+	want(t, "the admin sets xray_fetch_version", h.seq("admin", nil, upd("xray_fetch_version = 'v26.11.9'")), "42703")
+	want(t, "the admin clears xray_fetch_version", h.seq("admin", nil, upd("xray_fetch_version = NULL")), "42703")
+	want(t, "the superuser reads xray_fetch_version", h.seq("", nil, `SELECT xray_fetch_version FROM ctrlz.nodes`), "42703")
+	if n := h.one(`SELECT count(*)::int FROM pg_catalog.pg_attribute WHERE attrelid = 'ctrlz.nodes'::regclass AND attname = 'xray_fetch_version' AND NOT attisdropped`); n != 0 {
+		t.Errorf("nodes still has the column xray_fetch_version")
+	}
 	want(t, "the admin sets the bind addresses", h.seq("admin", nil, upd(`dns_bind_ip = '192.0.2.70', proxy_bind_ip = '192.0.2.71'`)), "")
 	for _, ip := range []string{"::ffff:192.0.2.1", "64:ff9b::c000:201", "::c000:201", "2002:c000:201::1", "2001::1", "192.0.2.0/24"} {
 		want(t, "the proxy bind address "+ip, h.seq("admin", nil, upd(`proxy_bind_ip = '`+ip+`'`)), "23514")
 		want(t, "the dns bind address "+ip, h.seq("admin", nil, upd(`dns_bind_ip = '`+ip+`'`)), "23514")
 	}
-	want(t, "the hub reads the two new columns", h.seq("hub", nil, `SELECT xray_fetch_version, xray_rev FROM ctrlz.nodes`), "")
-	want(t, "the hub writes the release", h.seq("hub", nil, upd(`xray_fetch_version = 'v26.11.9'`)), "42501")
+	want(t, "the hub reads the counter", h.seq("hub", nil, `SELECT xray_rev FROM ctrlz.nodes`), "")
 	want(t, "the admin inserts with a counter", h.seq("admin", nil, `INSERT INTO ctrlz.nodes (slot, name, xray_rev) VALUES (4, 'y', 7)`), "42501")
-	want(t, "the admin inserts with a release", h.seq("admin", nil, `INSERT INTO ctrlz.nodes (slot, name, xray_fetch_version) VALUES (4, 'y', 'v26.11.9')`), "42501")
 	for _, r := range []string{"compiler", "worker"} {
-		want(t, r+" reads the release", h.seq(r, nil, `SELECT xray_fetch_version, xray_rev FROM ctrlz.nodes`), "")
+		want(t, r+" reads the counter", h.seq(r, nil, `SELECT xray_rev FROM ctrlz.nodes`), "")
 	}
 }
 

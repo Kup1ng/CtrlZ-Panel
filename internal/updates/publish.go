@@ -47,7 +47,7 @@ func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest
 	}
 	root, err := trust.ReadRootFile(filepath.Join(e.cfg.TrustDir, "root.json"))
 	if err != nil {
-		return 0, errors.New("updates: the root of trust cannot be read")
+		return 0, fmt.Errorf("%w: the root of trust cannot be read: %w", ErrPublishRefused, ErrRootOfTrust)
 	}
 	highest, err := e.highestOf(ctx, kind)
 	if err != nil {
@@ -79,17 +79,24 @@ func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest
 	if err != nil {
 		return 0, err
 	}
+	// The tag of a root zone is its serial, proven on the staged copy (8.2). Other kinds carry none.
+	var tag string
+	if kind == signv1.Kind_KIND_DNSROOT && len(e.cfg.RootAnchors) > 0 {
+		if tag, err = e.dnsrootTag(br, stg); err != nil {
+			return 0, err
+		}
+	}
 	mf := &signv1.Manifest{
-		Kind: kind, Version: version, CreatedAt: now.Unix(), ExpiresAt: now.Unix() + dataDays*86_400, Files: files,
+		Kind: kind, Version: version, CreatedAt: now.Unix(), ExpiresAt: now.Unix() + dataDays*86_400, Files: files, Tag: tag,
 	}
 	if err := manifest.CheckManifest(mf); err != nil {
-		return 0, fmt.Errorf("updates: the files of the manifest are refused: %w", err)
+		return 0, fmt.Errorf("%w: the files of the manifest are refused: %w", ErrPublishRefused, err)
 	}
 	if err := manifest.CheckNodeFiles(mf); err != nil {
-		return 0, fmt.Errorf("updates: the files are not those a node fetches of this kind: %w", err)
+		return 0, fmt.Errorf("%w: the files are not those a node fetches of this kind: %w", ErrPublishRefused, err)
 	}
 	if err := manifest.CheckManifestFresh(mf, now.Unix(), highest); err != nil {
-		return 0, fmt.Errorf("updates: the new version is refused by the freshness rule: %w", err)
+		return 0, fmt.Errorf("%w: the new version is refused by the freshness rule: %w", ErrPublishRefused, err)
 	}
 	payload, err := proto.MarshalOptions{Deterministic: true}.Marshal(mf)
 	if err != nil {
@@ -97,7 +104,7 @@ func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest
 	}
 	signed := &signv1.Envelope{PayloadType: manifest.ManifestPayloadType(kind), Payload: payload}
 	if err := trust.SignManifest(signed, []ed25519.PrivateKey{priv}, root, now); err != nil {
-		return 0, errors.New("updates: the root does not accept the catalog key's signature")
+		return 0, fmt.Errorf("%w: the root does not accept the catalog key's signature: %w", ErrPublishRefused, ErrRootOfTrust)
 	}
 	raw, err := trust.EncodeEnvelope(signed)
 	if err != nil {
@@ -129,7 +136,7 @@ func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest
 	err = e.db.Do(ctx, func(tx Tx) error {
 		moved = false
 		if _, err := tx.BundleStage(store.BundleStage{
-			Kind: kn, Version: int64(version), SHA256: mh[:], ManifestSHA256: mh[:], StoreRef: final, Origin: "built", Signer: "panel",
+			Kind: kn, Version: int64(version), SHA256: mh[:], ManifestSHA256: mh[:], StoreRef: final, Tag: tag, Origin: "built", Signer: "panel",
 			SizeBytes: int64(len(raw)) + totalSize(files), BuiltAt: &built, ExpiresAt: &exp,
 		}); err != nil {
 			return err
@@ -156,6 +163,11 @@ func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest
 
 // ErrPublishKind is Publish's answer for a kind the panel does not sign by itself.
 var ErrPublishKind = errors.New("updates: the panel signs only geoip and dnsroot")
+
+// ErrPublishRefused wraps every answer of Publish that is a verdict on the content or on the root of trust (files a node may not fetch, a
+// version the freshness rule refuses, a root that cannot be read or does not accept the catalog key), as opposed to a store or a disk
+// that failed. A caller that records a failure against its class tells the two apart by it.
+var ErrPublishRefused = errors.New("updates: the panel refuses to publish this")
 
 // ErrNoCatalogKey is Publish's answer when the catalog_key cannot be read: nothing of a data kind is published until it can.
 var ErrNoCatalogKey = errors.New("updates: the catalog key cannot be read")
@@ -240,3 +252,8 @@ func copyDataFiles(dir string, br *os.Root, stg string) ([]*signv1.FileEntry, er
 }
 
 var _ Publisher = (*Engine)(nil)
+
+// ErrRootOfTrust marks, inside an ErrPublishRefused, the refusals that are about the panel's own root.json or its catalog key and not
+// about the content: a root that cannot be read, or that does not name the catalog key (a rotation not yet installed). An importer treats
+// them like ErrNoCatalogKey: the file is not at fault, so it is not marked failed for good (O8b-r1-4).
+var ErrRootOfTrust = errors.New("updates: the root of trust does not allow this signature")

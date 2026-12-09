@@ -283,7 +283,7 @@ tables:
     hub: "S U(last_heartbeat_at,version_info,applied_seq,cert_serial,prev_cert_serial,dns_withdrawn,dns_hold,dns_last_failback_at,dns_flap_until,role_held)"
     compiler: "S"
     worker: "S"
-    admin: "S I(-status-dns_withdrawn-dns_hold-dns_last_failback_at-dns_flap_until-xray_fetch_version-xray_rev-role_held) U(name,resolve_mode,proxy_blocked,dns_advertised_ip,proxy_advertised_ip,status,dns_bind_ip,proxy_bind_ip,xray_fetch_version,xray_rev,free_bind_ip,free_advertised_ip) D"
+    admin: "S I(-status-dns_withdrawn-dns_hold-dns_last_failback_at-dns_flap_until-xray_rev-role_held) U(name,resolve_mode,proxy_blocked,dns_advertised_ip,proxy_advertised_ip,status,dns_bind_ip,proxy_bind_ip,xray_rev,free_bind_ip,free_advertised_ip) D"
     auth: "S(id,dns_advertised_ip,free_advertised_ip,status)"
   node_enrollments:
     hub: "S U(csr_der,spki_sha256,dns_bind_ip,dns_advertised_ip,proxy_bind_ip,proxy_advertised_ip,free_bind_ip,free_advertised_ip,hostname,os_release,node_version,key_fingerprint,state,enrolled_at,enrolled_from,cert_der)"

@@ -142,15 +142,6 @@ export function useParseXray() {
   });
 }
 
-export function useFetchXray() {
-  const invalidate = useInvalidateXray();
-  return useMutation({
-    mutationFn: async ({node, version}: {node: string; version: string}) =>
-      required(await adminApi.POST("/nodes/{id}/xray:fetch", {params: {path: {id: node}}, body: {version}})),
-    onSettled: invalidate,
-  });
-}
-
 export function useSaveProxySettings() {
   const queryClient = useQueryClient();
   return useMutation({

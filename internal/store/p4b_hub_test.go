@@ -40,7 +40,7 @@ func TestHubReadsTheProxySettingsAndTheConfigsOfANode(t *testing.T) {
 		t.Errorf("settings %+v", ps)
 	}
 	x0, found, err := hub.HubNodeXray(f.ctx, p4bNode1)
-	if err != nil || !found || x0.FetchVersion != "" {
+	if err != nil || !found {
 		t.Fatalf("node xray %+v %v %v", x0, found, err)
 	}
 	low := f.p4bConfig(t, p4bNode1, "b-low", 1, true)
@@ -51,13 +51,6 @@ func TestHubReadsTheProxySettingsAndTheConfigsOfANode(t *testing.T) {
 	if err != nil || x1.Rev != x0.Rev+3 {
 		t.Errorf("the counter is %d after three writes from %d (%v)", x1.Rev, x0.Rev, err)
 	}
-	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.nodes SET xray_fetch_version = 'v26.11.9' WHERE id = $1`, p4bNode1); err != nil {
-		t.Fatal(err)
-	}
-	x2, _, _ := hub.HubNodeXray(f.ctx, p4bNode1)
-	if x2.FetchVersion != "v26.11.9" || x2.Rev != x1.Rev {
-		t.Errorf("fetch version %+v", x2)
-	}
 	if _, found, err := hub.HubNodeXray(f.ctx, uuid.New()); err != nil || found {
 		t.Errorf("a node that is not there: found %v, %v", found, err)
 	}
@@ -66,8 +59,8 @@ func TestHubReadsTheProxySettingsAndTheConfigsOfANode(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The counter comes from the snapshot of the rows: it is the one a separate read gives while nothing writes.
-	if rev != x2.Rev {
-		t.Errorf("the counter read with the configs is %d, want %d", rev, x2.Rev)
+	if rev != x1.Rev {
+		t.Errorf("the counter read with the configs is %d, want %d", rev, x1.Rev)
 	}
 	if len(rows) != 2 || rows[0].ID != high || rows[1].ID != low || rows[0].Tag != "a-high" || rows[0].Priority != 9 {
 		t.Fatalf("configs %+v", rows)
