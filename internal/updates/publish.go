@@ -47,7 +47,7 @@ func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest
 	}
 	root, err := trust.ReadRootFile(filepath.Join(e.cfg.TrustDir, "root.json"))
 	if err != nil {
-		return 0, fmt.Errorf("%w: the root of trust cannot be read", ErrPublishRefused)
+		return 0, fmt.Errorf("%w: the root of trust cannot be read: %w", ErrPublishRefused, ErrRootOfTrust)
 	}
 	highest, err := e.highestOf(ctx, kind)
 	if err != nil {
@@ -104,7 +104,7 @@ func (e *Engine) Publish(ctx context.Context, kind Kind, dir string, m *Manifest
 	}
 	signed := &signv1.Envelope{PayloadType: manifest.ManifestPayloadType(kind), Payload: payload}
 	if err := trust.SignManifest(signed, []ed25519.PrivateKey{priv}, root, now); err != nil {
-		return 0, fmt.Errorf("%w: the root does not accept the catalog key's signature", ErrPublishRefused)
+		return 0, fmt.Errorf("%w: the root does not accept the catalog key's signature: %w", ErrPublishRefused, ErrRootOfTrust)
 	}
 	raw, err := trust.EncodeEnvelope(signed)
 	if err != nil {
@@ -252,3 +252,8 @@ func copyDataFiles(dir string, br *os.Root, stg string) ([]*signv1.FileEntry, er
 }
 
 var _ Publisher = (*Engine)(nil)
+
+// ErrRootOfTrust marks, inside an ErrPublishRefused, the refusals that are about the panel's own root.json or its catalog key and not
+// about the content: a root that cannot be read, or that does not name the catalog key (a rotation not yet installed). An importer treats
+// them like ErrNoCatalogKey: the file is not at fault, so it is not marked failed for good (O8b-r1-4).
+var ErrRootOfTrust = errors.New("updates: the root of trust does not allow this signature")

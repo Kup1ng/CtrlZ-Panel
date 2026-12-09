@@ -3,7 +3,6 @@ package updates
 import (
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -66,11 +65,16 @@ func (dnsrootImporter) Rollback(context.Context) (Result, error) {
 // get is the canonical rewrite of what was proven and never the received bytes, as on the node (8.3).
 func (i dnsrootImporter) Import(ctx context.Context, files fs.FS, m *Manifest, origin Origin) (Result, error) {
 	e := i.e
-	zone, ok := readZone(files)
-	if !ok {
-		return Failed(CodeBadFile), nil
+	zone, code := readZone(files)
+	if code != "" {
+		return Failed(code), nil
 	}
 	have, serial, version, err := e.installedRoot(ctx)
+	if errors.Is(err, errRootSerialLost) {
+		// The active row exists and its serial cannot be read: no serial rule would mean that any proven zone, an old one too, replaces it.
+		e.log.Warn("the active root zone has no readable serial")
+		return Failed(CodeImportFailed), nil
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -97,9 +101,17 @@ func (i dnsrootImporter) Import(ctx context.Context, files fs.FS, m *Manifest, o
 	switch {
 	case err == nil:
 		return Activated(v), nil
-	case errors.Is(err, ErrPublishRefused), errors.Is(err, ErrNoCatalogKey):
-		// What the machine says no to, not what it cannot do: a catalog key the root does not name, a root that cannot be read. The class
-		// shows a failure and the alert says which class; a store or a disk that fails is the engine's own error and is not recorded here.
+	case errors.Is(err, ErrNoCatalogKey), errors.Is(err, ErrRootOfTrust):
+		// The panel cannot sign right now (a key file not mounted yet, a root that does not name a rotated key). That says nothing about
+		// the file, so an imported file is not marked failed: it goes back as an error, the engine takes its staged row back and the
+		// file stays in the inbox to be read again once the key is fixed, and the same bytes uploaded later are not "the same file again"
+		// (O8b-r1-4). An online run has no file to keep, so the class shows the failure and the alert says which class.
+		if origin != OriginOnline {
+			return Result{}, err
+		}
+		return Failed(CodeImportFailed), nil
+	case errors.Is(err, ErrPublishRefused):
+		// A verdict on the content (files a node may not fetch, the freshness rule). A store or a disk that fails is the engine's own error.
 		return Failed(CodeImportFailed), nil
 	}
 	return Result{}, err
@@ -140,29 +152,36 @@ func (e *Engine) publishZone(ctx context.Context, canonical []byte, origin Origi
 	return e.Publish(ctx, signv1.Kind_KIND_DNSROOT, filepath.Join(e.cfg.BundlesDir, filepath.FromSlash(stg)), pm)
 }
 
-// readZone reads root.zone from the directory an importer is given, at most one byte over the cap, so Check refuses it by size and not by
-// a truncated read.
-func readZone(files fs.FS) ([]byte, bool) {
-	f, err := files.Open(dnsrootFile)
-	if err != nil {
-		return nil, false
-	}
-	defer f.Close()
-	st, err := f.Stat()
+// readZone reads root.zone from the directory an importer is given. A file over the cap is refused here as zone_invalid, the code Check
+// gives it, without reading it. It reads through package functions of io/fs and not through fs.FS.Open, because the seal and open lint
+// cannot type a value of an interface of the standard library and takes Open for the key ring's.
+func readZone(files fs.FS) ([]byte, Code) {
+	st, err := fs.Stat(files, dnsrootFile)
 	if err != nil || !st.Mode().IsRegular() {
-		return nil, false
+		return nil, CodeBadFile
 	}
-	b, err := io.ReadAll(io.LimitReader(f, rootzone.MaxBytes+1))
-	return b, err == nil
+	if st.Size() > rootzone.MaxBytes {
+		return nil, CodeZoneInvalid
+	}
+	b, err := fs.ReadFile(files, dnsrootFile)
+	if err != nil {
+		return nil, CodeBadFile
+	}
+	return b, ""
 }
 
-// installedRoot is the serial of the active dnsroot row, and its version. The serial is the row's tag (Publish writes it, 8.2); a row
-// with no readable tag says nothing about the serial, and then no serial rule applies, because the alternative is to refuse every zone
-// for a row that an older build left.
+// errRootSerialLost says the active dnsroot row has no tag that reads as a serial.
+var errRootSerialLost = errors.New("updates: the active root zone has no readable serial")
+
+// installedRoot is the serial of the active dnsroot row, and its version. The serial is the row's tag (Publish writes it for every
+// dnsroot row while the engine holds anchors, which the importer needs). The whole kind is read (listLimit), because refused uploads
+// leave failed rows above the active one and a short window would lose the active row, and with it the serial rule that is the only
+// replay guard of an upload. An active row whose tag is no serial is errRootSerialLost: failing closed, since dropping the rule would
+// let an older proven zone replace it (O8b-r1-2, r1-5).
 func (e *Engine) installedRoot(ctx context.Context) (have bool, serial uint32, version uint64, err error) {
 	err = e.db.Do(ctx, func(tx Tx) error {
-		have = false
-		rows, err := tx.BundlesOfKind(KindName(signv1.Kind_KIND_DNSROOT), 8)
+		have, serial, version = false, 0, 0
+		rows, err := tx.BundlesOfKind(KindName(signv1.Kind_KIND_DNSROOT), listLimit)
 		if err != nil {
 			return blinkRead(err)
 		}
@@ -171,9 +190,11 @@ func (e *Engine) installedRoot(ctx context.Context) (have bool, serial uint32, v
 				continue
 			}
 			version = uint64(b.Version)
-			if n, perr := strconv.ParseUint(b.Tag, 10, 32); perr == nil {
-				have, serial = true, uint32(n)
+			n, perr := strconv.ParseUint(b.Tag, 10, 32)
+			if perr != nil {
+				return errRootSerialLost
 			}
+			have, serial = true, uint32(n)
 		}
 		return nil
 	})

@@ -40,8 +40,8 @@ code_primitives:
     why: PBKDF2 with one round over SHA-1 is an HMAC-SHA1 of the salt, so it is a way to compute a code
     only: []
   crypto:
-    why: the bare package names the hash (crypto.SHA1.New) that the HKDF or PBKDF2 above is given. shared/rootzone and its test signer shared/internal/zonemake import it for the types crypto.Hash and crypto.Signer of a DNSSEC signature check (RSA hash selection, a signer handed to the library); neither calls HKDF, PBKDF2 or HMAC, and crypto/hmac stays unlisted for both. internal/release (the release builder, p6-ops 9.1) imports shared/rootzone to prove a root zone before it builds a dnsroot bundle, and so reaches the type through it; it calls none of them either. internal/acme imports it for crypto.Signer alone, the type lego takes an account key and a certificate key as (p6-ops 5.2, 5.3); it names no hash
-    only: [shared/rootzone, shared/internal/zonemake, internal/release, internal/acme]
+    why: the bare package names the hash (crypto.SHA1.New) that the HKDF or PBKDF2 above is given. shared/rootzone and its test signer shared/internal/zonemake import it for the types crypto.Hash and crypto.Signer of a DNSSEC signature check (RSA hash selection, a signer handed to the library); neither calls HKDF, PBKDF2 or HMAC, and crypto/hmac stays unlisted for both. internal/release (the release builder, p6-ops 9.1) imports shared/rootzone to prove a root zone before it builds a dnsroot bundle, and so reaches the type through it; it calls none of them either. internal/updates (the worker, p6-ops 8.2) imports shared/rootzone to prove a root zone before it publishes one, and internal/rootkey to turn the one list of root KSKs into anchors for it; neither calls any of them. internal/acme imports it for crypto.Signer alone, the type lego takes an account key and a certificate key as (p6-ops 5.2, 5.3); it names no hash
+    only: [shared/rootzone, shared/internal/zonemake, internal/release, internal/acme, internal/updates, internal/rootkey]
   golang.org/x/crypto/hkdf:
     why: the same as crypto/hkdf, from the x/crypto module
     only: []
@@ -91,7 +91,7 @@ third_party:
   - path: github.com/Kup1ng/CtrlZ-Shared/policy
     why: the evaluator the nodes run (policy.Decide, NewStack, NewCatalog), which the filter mode preview calls twice for each name it judges, so a preview and a node cannot disagree (internal/worker/preview; p5-analytics 9.2, R45)
   - path: github.com/Kup1ng/CtrlZ-Shared/rootzone
-    why: Check, ParseAnchors and HasTag, which the release builder (internal/release, p6-ops 8.1, 9.1) uses to prove a root zone against the anchors of dns-root-data before a dnsroot bundle is built, and to refuse a dns-root-data without the current key
+    why: Check, ParseAnchors and HasTag, which the release builder (internal/release, p6-ops 8.1, 9.1) uses to prove a root zone against the anchors of dns-root-data before a dnsroot bundle is built, and to refuse a dns-root-data without the current key; the worker (internal/updates, p6-ops 8.2) proves every root zone it fetches or is given with Check before it signs one, and internal/rootkey holds the KSKs that become its anchors
   - path: github.com/Kup1ng/CtrlZ-Shared/route
     why: route.ParseRule, the constructor the node builds a resolver rule with, so a rule the node would refuse is refused at the form (internal/nodeadmin, p4b-proxy 8.1)
   - path: github.com/Kup1ng/CtrlZ-Shared/spool

@@ -470,3 +470,138 @@ func (f getterFunc) Get(ctx context.Context, r fetch.Request, _ io.Writer) (fetc
 	f(ctx, r)
 	return fetch.Response{Status: 200}, nil
 }
+
+// An upload whose signing cannot happen because of the panel (no catalog key, a root.json that cannot be read) is not a verdict on the
+// file: it stays in the inbox, no row says failed, and once the panel can sign the same file imports (O8b-r1-4).
+func TestAnUploadIsKeptWhenThePanelCannotSignAndImportsOnceItCan(t *testing.T) {
+	z := rootAt(t, 2026120400)
+	for name, c := range map[string]struct {
+		break_ func(k *kit) (restore func())
+	}{
+		"no catalog key": {func(k *kit) func() {
+			k.build(func(c *updates.Config) { c.RootAnchors = z.anchor; c.CatalogKeyFile = "" })
+			return func() { k.build(func(c *updates.Config) { c.RootAnchors = z.anchor }) }
+		}},
+		"root.json unreadable": {func(k *kit) func() {
+			path := filepath.Join(k.trust, "root.json")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			return func() { k.write(path, raw) }
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := rootKit(t, z, nil, nil)
+			restore := c.break_(k)
+			file := k.put(k.archive(signv1.Kind_KIND_DNSROOT, 3, map[string]string{"root.zone": string(z.text)}, 4))
+			if err := k.eng.Tick(context.Background()); err == nil {
+				t.Fatal("the pass hid that the panel cannot sign")
+			}
+			if rows := k.db.bundlesOf("dnsroot"); len(rows) != 0 {
+				t.Fatalf("the file left rows behind: %+v", rows)
+			}
+			if st := k.db.class("dnsroot"); st.LastError != "" {
+				t.Fatalf("the class was failed for the panel's own fault: %+v", st)
+			}
+			if !slicesHas(k.inboxNames(), file) {
+				t.Fatal("the file left the inbox")
+			}
+			if !k.stagingEmpty() {
+				t.Fatal("staging left behind")
+			}
+			restore()
+			k.tick()
+			if _, tag := activeRoot(t, k); tag != "2026120400" {
+				t.Fatalf("tag %q", tag)
+			}
+		})
+	}
+}
+
+func slicesHas(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// A zone of the serial the panel holds, offered as an upload, publishes nothing new and leaves the held version active (6.4).
+func TestAnUploadOfTheHeldSerialPublishesNothingNew(t *testing.T) {
+	z := rootAt(t, 2026120400)
+	k := rootKit(t, z, nil, nil)
+	k.put(k.archive(signv1.Kind_KIND_DNSROOT, 3, map[string]string{"root.zone": string(z.text)}, 4))
+	k.tick()
+	v, _ := activeRoot(t, k)
+	before := len(k.db.bundlesOf("dnsroot"))
+	k.put(k.archive(signv1.Kind_KIND_DNSROOT, 20, map[string]string{"root.zone": string(z.text)}, 4))
+	k.tick()
+	if v2, _ := activeRoot(t, k); v2 != v {
+		t.Fatalf("active version %d, held %d", v2, v)
+	}
+	for _, b := range k.db.bundlesOf("dnsroot") {
+		if b.Origin == "built" && uint64(b.Version) != v {
+			t.Fatalf("a second panel-signed version: %+v", b)
+		}
+	}
+	if n := len(k.db.bundlesOf("dnsroot")); n != before+1 {
+		t.Fatalf("%d rows, want the upload's own row and nothing else (had %d)", n, before)
+	}
+	if st := k.db.class("dnsroot"); st.LastError != "" || st.ActiveVersion == nil || uint64(*st.ActiveVersion) != v {
+		t.Fatalf("class row %+v", st)
+	}
+}
+
+// Refused uploads leave failed rows above the active one; however many there are, the serial rule still holds (O8b-r1-2, r1-5).
+func TestTheSerialRuleSurvivesManyFailedRowsAboveTheActiveOne(t *testing.T) {
+	z := rootAt(t, 2026120400)
+	forged := rootAt(t, 2026120400)
+	forged.text = bytes.Replace(forged.text, []byte("198.51.100.1"), []byte("203.0.113.66"), 1)
+	k := rootKit(t, z, nil, nil)
+	k.put(k.archive(signv1.Kind_KIND_DNSROOT, 3, map[string]string{"root.zone": string(z.text)}, 4))
+	k.tick()
+	v, _ := activeRoot(t, k)
+	for i := uint64(0); i < 12; i++ {
+		k.put(k.archive(signv1.Kind_KIND_DNSROOT, 100+i, map[string]string{"root.zone": string(forged.text)}, 4))
+		k.tick()
+	}
+	older := buildRoot(t, 1, 2026080100, epoch.Add(-300*24*time.Hour), epoch.Add(-200*24*time.Hour), "198.51.100.1")
+	k.put(k.archive(signv1.Kind_KIND_DNSROOT, 200, map[string]string{"root.zone": string(older.text)}, 4))
+	k.tick()
+	if v2, tag := activeRoot(t, k); v2 != v || tag != "2026120400" {
+		t.Fatalf("an older zone replaced the active one: v%d tag %s", v2, tag)
+	}
+	if st := k.db.class("dnsroot"); st.LastError != "not_fresh" {
+		t.Fatalf("class row %+v", st)
+	}
+}
+
+// An active row whose tag is no serial is refused for import (fail closed), never read as "no serial rule".
+func TestAnActiveRootRowWithNoSerialRefusesTheImport(t *testing.T) {
+	z := rootAt(t, 2026120400)
+	k := rootKit(t, z, nil, nil)
+	k.put(k.archive(signv1.Kind_KIND_DNSROOT, 3, map[string]string{"root.zone": string(z.text)}, 4))
+	k.tick()
+	v, _ := activeRoot(t, k)
+	// The tag is blanked in the store, as a row an older build left would be.
+	k.db.mu.Lock()
+	for i := range k.db.bundles {
+		if k.db.bundles[i].Kind == "dnsroot" && uint64(k.db.bundles[i].Version) == v {
+			k.db.bundles[i].Tag = ""
+		}
+	}
+	k.db.mu.Unlock()
+	k.put(k.archive(signv1.Kind_KIND_DNSROOT, 20, map[string]string{"root.zone": string(z.text)}, 4))
+	k.tick()
+	if v2, _ := activeRoot(t, k); v2 != v {
+		t.Fatalf("the zone replaced a row whose serial is unknown: v%d", v2)
+	}
+	if st := k.db.class("dnsroot"); st.LastError != "import_failed" {
+		t.Fatalf("class row %+v", st)
+	}
+}
