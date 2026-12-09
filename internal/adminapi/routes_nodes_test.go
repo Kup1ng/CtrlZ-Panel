@@ -704,7 +704,7 @@ func TestConfirmRefusesAFreePairThatCrossesRoles(t *testing.T) {
 }
 
 // The install command names the advertised DNS_IP of every node that is not revoked as --fleet-dns-ips (p6-ops 9.6, T-561), so a new node's
-// host can be refused when its resolver is one of them. A pending node counts (its host runs), a revoked one does not, and the proxy and
+// host can be refused when its resolver is one of them. A pending node and a host that awaits its entry count (the host runs), a revoked node and a rejected record do not, and the proxy and
 // bind addresses of the fleet are no part of it.
 func TestInstallCommandCarriesTheFleetDNSIPs(t *testing.T) {
 	r := newRig(t)
@@ -712,15 +712,21 @@ func TestInstallCommandCarriesTheFleetDNSIPs(t *testing.T) {
 	r.seedRealNodes(t) // the two seeded nodes: 93.184.216.1 and 93.184.216.2
 	r.addNode(t, 3, "pending", "93.184.216.3", "93.184.216.103", "fleet-pending")
 	r.addNode(t, 4, "revoked", "93.184.216.4", "93.184.216.104", "fleet-revoked")
+	// A host that has enrolled and waits for its fingerprint entry has no nodes row yet and runs the node all the same (O11b-r1-1); a record
+	// the admin rejected names no running host.
+	r.record(t, "fleet-awaiting", "10.0.0.7", "93.184.217.7", "10.0.0.8", "93.184.217.107")
+	rejected, _ := r.record(t, "fleet-rejected", "10.0.0.9", "93.184.217.9", "10.0.0.10", "93.184.217.109")
+	r.env.Exec(t, `UPDATE ctrlz.node_enrollments SET state = 'rejected' WHERE id = $1`, rejected)
 	r.withInstall(t)
 	var out struct {
 		Command string `json:"install_command"`
 	}
 	b.post("/node-enrollments", enrollBody).want(201, "").json(&out)
-	if !strings.HasSuffix(out.Command, " --fleet-dns-ips 93.184.216.1,93.184.216.2,93.184.216.3") {
-		t.Fatalf("the command does not end with the fleet of the three nodes in use: %q", out.Command)
+	if !strings.HasSuffix(out.Command, " --fleet-dns-ips 93.184.216.1,93.184.216.2,93.184.216.3,93.184.217.7") {
+		t.Fatalf("the command does not end with the fleet of the three nodes in use and the host awaiting its entry: %q", out.Command)
 	}
-	if strings.Contains(out.Command, "93.184.216.4") || strings.Contains(out.Command, "93.184.216.10") {
-		t.Fatalf("a revoked node or a proxy address is in the fleet: %q", out.Command)
+	if strings.Contains(out.Command, "93.184.216.4") || strings.Contains(out.Command, "93.184.216.10") || strings.Contains(out.Command, "93.184.217.9") ||
+		strings.Contains(out.Command, "93.184.217.107") {
+		t.Fatalf("a revoked node, a rejected record or a proxy address is in the fleet: %q", out.Command)
 	}
 }

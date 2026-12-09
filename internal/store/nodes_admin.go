@@ -412,11 +412,19 @@ func (g GlobalTx) NodeAddressesHeld() ([]netip.Addr, error) {
 	return out, sanitize(rows.Err())
 }
 
-const qNodeFleetDNSIPs = `SELECT dns_advertised_ip FROM ctrlz.nodes WHERE status <> 'revoked' AND dns_advertised_ip IS NOT NULL ORDER BY slot`
+// A host that has enrolled and waits for an admin's fingerprint entry (state pending_approval) already runs the node and has no nodes row yet;
+// its address is only in node_enrollments, and it is the one a second host's resolver must not name either. UNION removes the repeat of an
+// address both tables hold. A rejected, expired or issued record names no running host and is left out.
+const qNodeFleetDNSIPs = `SELECT a FROM (
+  SELECT dns_advertised_ip AS a FROM ctrlz.nodes WHERE status <> 'revoked' AND dns_advertised_ip IS NOT NULL
+  UNION
+  SELECT dns_advertised_ip FROM ctrlz.node_enrollments WHERE state = 'pending_approval' AND dns_advertised_ip IS NOT NULL
+) u ORDER BY a`
 
-// NodeFleetDNSIPs lists the advertised DNS_IP of every node that is not revoked, in slot order. The install command hands them to a new
-// node as --fleet-dns-ips (p6-ops 9.6, T-561): its host's resolver may not name one of them. A revoked node is left out, as in HubNodeAddrs: its
-// row is kept for the record and its address may have been given up. At most four rows exist (nodes_slot_range).
+// NodeFleetDNSIPs lists the advertised DNS_IP of every node that is not revoked and of every host that has enrolled and awaits its
+// confirmation, once each, in address order. The install command hands them to a new node as --fleet-dns-ips (p6-ops 9.6, T-561): its host's
+// resolver may not name one of them. A revoked node is left out, as in HubNodeAddrs: its row is kept for the record and its address may have
+// been given up. At most four node rows exist (nodes_slot_range) and the pending records are few (a record is dropped after 24 hours).
 func (g GlobalTx) NodeFleetDNSIPs() ([]netip.Addr, error) {
 	rows, err := g.tx.Query(g.ctx, qNodeFleetDNSIPs)
 	if err != nil {
