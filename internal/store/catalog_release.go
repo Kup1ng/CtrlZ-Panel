@@ -50,9 +50,11 @@ func (g GlobalTx) CatalogReleaseLock() error {
 	return sanitize(err)
 }
 
-// A version is the next number after the greatest, which is safe because one importer stages at a time (the primary key refuses a second).
+// A version is the greater of the next number after the greatest and the Unix second of the database clock (6.4): a panel restored to an earlier
+// state, or one whose old rows were dropped, never hands out a number that its nodes know for other content. One importer stages at a time (the
+// primary key refuses a second).
 const qCatalogVersionStage = `INSERT INTO ctrlz.catalog_versions (version, key, sysnames_version, trigger, inputs)
-SELECT COALESCE(max(version), 0) + 1, $1::bytea, $2::bigint, $3::text, $4::jsonb FROM ctrlz.catalog_versions RETURNING version`
+SELECT GREATEST(COALESCE(max(version), 0) + 1, floor(extract(epoch FROM now()))::bigint), $1::bytea, $2::bigint, $3::text, $4::jsonb FROM ctrlz.catalog_versions RETURNING version`
 
 // CatalogVersionStage makes the staged row of a build and returns its number. key is the table hash key of the version; inputs is the JSON of 6.4.
 func (g GlobalTx) CatalogVersionStage(key []byte, sysnames *int64, trigger string, inputs []byte) (int64, error) {
@@ -107,7 +109,8 @@ type CatalogReleased struct {
 	Previous int64 // the old current, now previous
 }
 
-const qCatalogReleaseLocations = `INSERT INTO ctrlz.admin_jobs (kind, params) VALUES ('locations_changed', NULL)`
+// params is NOT NULL, and an explicit NULL does not take the column's default, so the empty object is named (AdminJobInsert does the same).
+const qCatalogReleaseLocations = `INSERT INTO ctrlz.admin_jobs (kind, params) VALUES ('locations_changed', '{}'::jsonb)`
 
 const qCatalogVersionsHeld = `SELECT version, state FROM ctrlz.catalog_versions WHERE state IN ('previous', 'current')`
 
@@ -206,16 +209,27 @@ func (g GlobalTx) CatalogVersionList(limit int) ([]CatalogVersion, error) {
 	return out, sanitize(rows.Err())
 }
 
-// CatalogDue is a version whose rows the hourly step may delete (6.5).
+// CatalogDue is a version the hourly step may have work on (6.5).
 type CatalogDue struct {
 	Version   int64
 	State     string
 	RetiredAt *time.Time // nil for a failed version nobody stamped yet
 }
 
-const qCatalogVersionsDue = `SELECT version, state, retired_at FROM ctrlz.catalog_versions WHERE state IN ('retired', 'failed') ORDER BY version LIMIT $1`
+// A retired or failed version has work when it still has rows of files to purge, when it has no retired_at to stamp (a failed one the compiler
+// marked), or when it is past the 90 days after which its row goes (14). One whose files are gone and whose 90 days are not over is left out: it
+// stays 90 days for its report, and listed it would fill the window of limit rows with old versions while the newest ones wait. The 24 h before
+// a purge is the caller's to check.
+const qCatalogVersionsDue = `SELECT v.version, v.state, v.retired_at FROM ctrlz.catalog_versions v
+WHERE v.state IN ('retired', 'failed')
+  AND (v.retired_at IS NULL OR v.retired_at < now() - interval '90 days'
+    OR EXISTS (SELECT 1 FROM ctrlz.catalog_filter_table t WHERE t.version = v.version)
+    OR EXISTS (SELECT 1 FROM ctrlz.catalog_file f WHERE f.version = v.version)
+    OR EXISTS (SELECT 1 FROM ctrlz.catalog_rewrites r WHERE r.version = v.version)
+    OR EXISTS (SELECT 1 FROM ctrlz.catalog_common_domains c WHERE c.version = v.version))
+ORDER BY v.version LIMIT $1`
 
-// CatalogVersionsDue lists the retired and the failed versions, oldest first, at most limit.
+// CatalogVersionsDue lists the retired and the failed versions that have work, oldest first, at most limit.
 func (g GlobalTx) CatalogVersionsDue(limit int) ([]CatalogDue, error) {
 	rows, err := g.tx.Query(g.ctx, qCatalogVersionsDue, int32(limit))
 	if err != nil {
@@ -240,7 +254,8 @@ const (
 	qCatalogPurgeFiles   = `DELETE FROM ctrlz.catalog_file WHERE version = $1`
 	qCatalogPurgeRewrite = `DELETE FROM ctrlz.catalog_rewrites WHERE version = $1`
 	qCatalogPurgeCommon  = `DELETE FROM ctrlz.catalog_common_domains WHERE version = $1`
-	qCatalogVersionDrop  = `DELETE FROM ctrlz.catalog_versions WHERE version = $1 AND state IN ('retired', 'failed')`
+	qCatalogVersionDrop  = `DELETE FROM ctrlz.catalog_versions WHERE version = $1 AND state IN ('retired', 'failed') AND version < (SELECT max(version) FROM ctrlz.catalog_versions)`
+	qCatalogStagedDrop   = `DELETE FROM ctrlz.catalog_versions WHERE version = $1 AND state = 'staged'`
 )
 
 // CatalogVersionPurge deletes the table, file, rewrite and common-domain rows of a version, 24 h after retired_at (the caller checks the age).
@@ -256,17 +271,33 @@ func (g GlobalTx) CatalogVersionPurge(version int64) error {
 	if v.State != "retired" && v.State != "failed" {
 		return ErrCatalogVersionState
 	}
-	for _, q := range []string{qCatalogPurgeTables, qCatalogPurgeFiles, qCatalogPurgeRewrite, qCatalogPurgeCommon} {
-		if _, err := g.tx.Exec(g.ctx, q, version); err != nil {
-			return sanitize(err)
-		}
+	// Four statements and not a loop over them: the SQL lints read the statement at each call as a constant.
+	if _, err := g.tx.Exec(g.ctx, qCatalogPurgeTables, version); err != nil {
+		return sanitize(err)
+	}
+	if _, err := g.tx.Exec(g.ctx, qCatalogPurgeFiles, version); err != nil {
+		return sanitize(err)
+	}
+	if _, err := g.tx.Exec(g.ctx, qCatalogPurgeRewrite, version); err != nil {
+		return sanitize(err)
+	}
+	if _, err := g.tx.Exec(g.ctx, qCatalogPurgeCommon, version); err != nil {
+		return sanitize(err)
 	}
 	return nil
 }
 
-// CatalogVersionDrop deletes the row of a retired or failed version, 90 days after retired_at (the caller checks the age).
+// CatalogVersionDrop deletes the row of a retired or failed version, 90 days after retired_at (the caller checks the age). The row with the greatest
+// number stays, whatever its age: a number that was on the wire is not handed out again for other content (the next stage also numbers from the
+// clock, 6.4).
 func (g GlobalTx) CatalogVersionDrop(version int64) error {
 	_, err := g.tx.Exec(g.ctx, qCatalogVersionDrop, version)
+	return sanitize(err)
+}
+
+// CatalogStagedDrop deletes the row of a staged version with its files: the clean stop of a build (6.4). A version in another state is left as it is.
+func (g GlobalTx) CatalogStagedDrop(version int64) error {
+	_, err := g.tx.Exec(g.ctx, qCatalogStagedDrop, version)
 	return sanitize(err)
 }
 
@@ -367,9 +398,9 @@ func (g GlobalTx) CatalogFilesOf(version int64) ([]CatalogFile, error) {
 type CatalogCompensation int
 
 const (
-	CompensationNone    CatalogCompensation = iota // nothing changed: no such version, already failed or retired, or no previous to return to
+	CompensationNone    CatalogCompensation = iota // nothing changed: no such version, staged, already failed or retired, or no previous to return to
 	CompensationSwapped                            // the bad current version is failed and the previous one is current again
-	CompensationMarked                             // the bad version, which was no longer current, is failed
+	CompensationMarked                             // the bad version, which was the previous one, is failed
 )
 
 const (
@@ -380,7 +411,7 @@ const (
 
 // CompilerCatalogCompensate acts on a version that two nodes failed to apply, after the caller took CatalogReleaseLock and read the states again by this
 // call. While the bad version is current and there is a previous, the references swap at once: the bad one becomes failed and the previous current.
-// A bad version that is no longer current only becomes failed; without a previous nothing changes. The compiler's grant is the state column alone, so
+// A bad version that is now the previous one only becomes failed; a staged one is left; without a previous nothing changes. The compiler's grant is the state column alone, so
 // retired_at is stamped later by the worker (CatalogVersionStampFailed).
 func (g GlobalTx) CompilerCatalogCompensate(bad int64) (CatalogCompensation, error) {
 	var state string
@@ -409,7 +440,8 @@ func (g GlobalTx) CompilerCatalogCompensate(bad int64) (CatalogCompensation, err
 			return CompensationNone, orVersionState(err)
 		}
 		return CompensationSwapped, nil
-	case "staged", "previous":
+	case "previous":
+		// A staged version was never on the wire, so two nodes cannot have failed it, and a number taken from reports must not end a build in progress.
 		if ok, err := move(bad, state, "failed"); err != nil || !ok {
 			return CompensationNone, orVersionState(err)
 		}

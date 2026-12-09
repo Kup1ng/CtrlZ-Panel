@@ -170,22 +170,30 @@ func TestCatalogCompensationSwapsOrMarks(t *testing.T) {
 	if got := comp(v1); got != store.CompensationNone || state(v1) != "current" {
 		t.Errorf("no previous: %v %s", got, state(v1))
 	}
-	// A bad version that is not current only becomes failed.
-	if got := comp(v3); got != store.CompensationMarked || state(v3) != "failed" {
+	// A staged version never was on the wire: a number taken from node reports must not fail a build in progress.
+	if got := comp(v3); got != store.CompensationNone || state(v3) != "staged" {
 		t.Errorf("a staged version: %v %s", got, state(v3))
 	}
+	// A bad version that is the previous one only becomes failed.
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		_, err := g.CatalogRelease(v3, false) // v1 was current, so it is previous now
+		return err
+	})
+	if got := comp(v1); got != store.CompensationMarked || state(v1) != "failed" || state(v3) != "current" {
+		t.Errorf("a previous version: %v %s %s", got, state(v1), state(v3))
+	}
 	// A failed one is left, and the worker stamps its retired_at, which the compiler could not.
-	if got := comp(v3); got != store.CompensationNone {
+	if got := comp(v1); got != store.CompensationNone {
 		t.Errorf("a failed version again: %v", got)
 	}
 	global(t, ctx, worker, func(g store.GlobalTx) error {
-		if row, _, _ := g.CatalogVersionGet(v3); row.RetiredAt != nil {
+		if row, _, _ := g.CatalogVersionGet(v1); row.RetiredAt != nil {
 			t.Errorf("the compiler stamped retired_at")
 		}
-		if err := g.CatalogVersionStampFailed(v3); err != nil {
+		if err := g.CatalogVersionStampFailed(v1); err != nil {
 			return err
 		}
-		if row, _, _ := g.CatalogVersionGet(v3); row.RetiredAt == nil {
+		if row, _, _ := g.CatalogVersionGet(v1); row.RetiredAt == nil {
 			t.Errorf("the worker did not stamp retired_at")
 		}
 		return nil
@@ -258,6 +266,13 @@ func TestCatalogVersionPurge(t *testing.T) {
 		}
 		return nil
 	})
+	// A purged version whose 90 days are not over has no work left: listed, the old ones would fill the window and hide the newest.
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		if due, err := g.CatalogVersionsDue(10); err != nil || len(due) != 0 {
+			t.Errorf("due after the purge: %+v %v", due, err)
+		}
+		return nil
+	})
 	global(t, ctx, worker, func(g store.GlobalTx) error {
 		if err := g.CatalogVersionDrop(old); err != nil {
 			return err
@@ -290,7 +305,7 @@ func TestCatalogSourcesRevisionsAndRequests(t *testing.T) {
 			t.Errorf("sources off: %d %v", n, err)
 		}
 		code := "parse_rate"
-		if err := g.CatalogSourceChecked("hagezi/pro", "held", 3, &code, nil, false); err != nil {
+		if err := g.CatalogSourceChecked("hagezi/pro", "held", 3, &code, nil, false, nil); err != nil {
 			return err
 		}
 		var err error
@@ -479,25 +494,21 @@ func TestCatalogOverridesDomainChecksAndGeoip(t *testing.T) {
 		return nil
 	})
 
-	// A domain that dies, comes back and is asked in turn.
-	global(t, ctx, worker, func(g store.GlobalTx) error {
-		if err := g.CatalogDomainCheckSet("a.example.test", "dead"); err != nil {
-			return err
-		}
-		if err := g.CatalogDomainCheckSet("b.example.test", "alive"); err != nil {
-			return err
-		}
-		if err := g.CatalogDomainCheckSet("a.example.test", "alive"); err != nil {
-			return err
-		}
-		return nil
-	})
+	// A domain that dies, comes back and is asked in turn. Each answer is its own transaction: now() is the start of one, so answers of a single
+	// transaction have the same time and the order of "asked longest ago" would be the pattern's.
+	check := func(pattern, state string) {
+		global(t, ctx, worker, func(g store.GlobalTx) error { return g.CatalogDomainCheckSet(pattern, state) })
+	}
+	check("a.example.test", "dead")
+	check("b.example.test", "alive")
+	check("a.example.test", "alive")
 	var dead, rereg *time.Time
 	var st string
 	if err := db.Scan(ctx, `SELECT state, dead_since, reregistered_at FROM ctrlz.catalog_domain_check WHERE pattern = 'a.example.test'`, nil, &st, &dead, &rereg); err != nil {
 		t.Fatal(err)
 	}
-	if st != "alive" || dead != nil || rereg == nil {
+	// A domain that answers again is alive and nothing more: reregistered_at is the New Domains hit's alone (8.5).
+	if st != "alive" || dead != nil || rereg != nil {
 		t.Errorf("a domain that came back: %s %v %v", st, dead, rereg)
 	}
 	global(t, ctx, worker, func(g store.GlobalTx) error {
@@ -507,6 +518,41 @@ func TestCatalogOverridesDomainChecksAndGeoip(t *testing.T) {
 		}
 		return nil
 	})
+	// A seeded pattern is unknown and never asked, so it comes first; seeding again changes none of the rows that were asked.
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		return g.CatalogDomainChecksSeed([]string{"c.example.test", "a.example.test"})
+	})
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		due, err := g.CatalogDomainChecksDue(2)
+		if err != nil || len(due) != 2 || due[0] != "c.example.test" || due[1] != "b.example.test" {
+			t.Errorf("a seeded pattern comes first: %v %v", due, err)
+		}
+		return nil
+	})
+	var cs string
+	var checked *time.Time
+	if err := db.Scan(ctx, `SELECT state, checked_at FROM ctrlz.catalog_domain_check WHERE pattern = 'c.example.test'`, nil, &cs, &checked); err != nil || cs != "unknown" || checked != nil {
+		t.Errorf("the seeded row: %s %v %v", cs, checked, err)
+	}
+	// A hit of New Domains sets reregistered_at on a pattern first seen more than 35 days ago, and on no other.
+	if err := db.Exec(ctx, `UPDATE ctrlz.catalog_domain_check SET first_seen_at = now() - interval '40 days' WHERE pattern = 'a.example.test'`); err != nil {
+		t.Fatal(err)
+	}
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		if ok, err := g.CatalogDomainReregistered("b.example.test"); err != nil || ok {
+			t.Errorf("a hit on a domain first seen today: %v %v", ok, err)
+		}
+		if ok, err := g.CatalogDomainReregistered("nothing.example.test"); err != nil || ok {
+			t.Errorf("a hit on a domain with no row: %v %v", ok, err)
+		}
+		if ok, err := g.CatalogDomainReregistered("a.example.test"); err != nil || !ok {
+			t.Errorf("a hit on an old domain: %v %v", ok, err)
+		}
+		return nil
+	})
+	if err := db.Scan(ctx, `SELECT reregistered_at FROM ctrlz.catalog_domain_check WHERE pattern = 'a.example.test'`, nil, &rereg); err != nil || rereg == nil {
+		t.Errorf("reregistered_at after the hit: %v %v", rereg, err)
+	}
 
 	// geoip: added inactive, one active of a kind, read by the hub.
 	hub := db.Store(ctx, t, store.RoleHub)

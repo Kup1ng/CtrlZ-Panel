@@ -2,6 +2,7 @@ package catalogtest_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,9 @@ import (
 // catalog checks and the golden grant files.
 
 const sha32 = `decode(repeat('ab', 32), 'hex')`
+
+// pgQuote is a SQL string literal of s (standard strings: only the quote is doubled).
+func pgQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
 
 func sha(n int) string { return fmt.Sprintf(`decode(repeat('%02x', 32), 'hex')`, n) }
 
@@ -111,7 +115,7 @@ func TestP6CatalogContentHasOneWriter(t *testing.T) {
 	want(t, "the no-redirect flags", h.seq("worker", nil, `INSERT INTO ctrlz.catalog_no_redirect_domain (pattern, scope, flags) VALUES ('a.example.test', 'domain', '{a,b}')`), "")
 	want(t, "the no-redirect flags with a null", h.seq("worker", nil, `INSERT INTO ctrlz.catalog_no_redirect_domain (pattern, scope, flags) VALUES ('a.example.test', 'domain', '{a,NULL}')`), "23514")
 	// The category numbers on the wire: 101 to 112, in id order, one each.
-	got, code := h.texts("", nil, `SELECT id || '=' || wire FROM ctrlz.catalog_service_category ORDER BY wire`)
+	got, code := h.texts("admin", nil, `SELECT id || '=' || wire FROM ctrlz.catalog_service_category ORDER BY wire`)
 	want(t, "the category numbers", code, "")
 	if len(got) != 12 || got[0] != "audio=101" || got[11] != "video=112" {
 		t.Errorf("category numbers %v", got)
@@ -198,7 +202,7 @@ func TestP6CatalogSourcesAndRevisions(t *testing.T) {
 		want(t, r+" reads revisions", h.seq(r, nil, `SELECT source_id FROM ctrlz.catalog_revisions`), "42501")
 	}
 	// A source that leaves takes its revisions along; a version that names a revision is another matter (geoip_versions, below).
-	want(t, "a source deleted with its revisions", h.seq("worker", nil, rev("base", 1, "accepted"), `DELETE FROM ctrlz.catalog_sources WHERE id = 'base'`,
+	want(t, "a source deleted with its revisions", h.seq("worker", nil, `DELETE FROM ctrlz.catalog_sources WHERE id = 'base'`,
 		`DO $$ BEGIN IF (SELECT count(*) FROM ctrlz.catalog_revisions WHERE source_id = 'base') <> 0 THEN RAISE EXCEPTION 'left'; END IF; END $$`), "")
 	// geoip_versions names its revision, and a revision that a version names is not deleted.
 	h.exec(`INSERT INTO ctrlz.geoip_versions (kind, version, sha256, revision_id) SELECT 'country', '2026-12', ` + sha32 + `, id FROM ctrlz.catalog_revisions WHERE source_id = 'base'`)
@@ -255,6 +259,16 @@ func TestP6CatalogPublicSourcesAndChecks(t *testing.T) {
 	want(t, "the worker writes a public source", h.seq("worker", nil, ins), "")
 	want(t, "the admin writes a public source", h.seq("admin", nil, ins), "42501")
 	want(t, "the tenant writes a public source", h.seq("tenant", nil, ins), "42501")
+	// The version is shown to every tenant and comes from upstream metadata: a form, not prose, and no control or bidi character.
+	form := func(v string) string {
+		return h.seq("worker", nil, `INSERT INTO ctrlz.catalog_public_sources (id, version) VALUES ('hagezi/pro', `+pgQuote(v)+`)`)
+	}
+	for _, ok := range []string{"2026.1209.1", "v1.2.3+build:5", "2026-12"} {
+		want(t, "the version "+ok, form(ok), "")
+	}
+	for _, bad := range []string{"call us now", string(rune(0x202e)) + "2026", "a\nb", "-1", "", "2026/12"} {
+		want(t, "the version "+bad, form(bad), "23514")
+	}
 	h.exec(ins)
 	for _, r := range []string{"tenant", "admin", "worker"} {
 		got, code := h.texts(r, nil, `SELECT id FROM ctrlz.catalog_public_sources`)
@@ -279,7 +293,7 @@ func TestP6CatalogPublicSourcesAndChecks(t *testing.T) {
 func TestP6CatalogJobKindsPerRole(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	job := func(kind string) string {
-		return fmt.Sprintf(`INSERT INTO ctrlz.admin_jobs (kind, params) VALUES ('%s', NULL)`, kind)
+		return fmt.Sprintf(`INSERT INTO ctrlz.admin_jobs (kind, params) VALUES ('%s', '{}'::jsonb)`, kind)
 	}
 	want(t, "the worker queues locations_changed", h.seq("worker", nil, job("locations_changed")), "")
 	want(t, "the worker queues pair_change", h.seq("worker", nil, job("pair_change")), "42501")
@@ -287,7 +301,7 @@ func TestP6CatalogJobKindsPerRole(t *testing.T) {
 	want(t, "the hub queues domain_change", h.seq("hub", nil, job("domain_change")), "")
 	want(t, "the hub queues locations_changed", h.seq("hub", nil, job("locations_changed")), "42501")
 	want(t, "the admin queues locations_changed", h.seq("admin", nil, job("locations_changed")), "")
-	want(t, "the worker sets the creator", h.seq("worker", nil, `INSERT INTO ctrlz.admin_jobs (kind, params, created_by) VALUES ('locations_changed', NULL, NULL)`), "42501")
+	want(t, "the worker sets the creator", h.seq("worker", nil, `INSERT INTO ctrlz.admin_jobs (kind, params, created_by) VALUES ('locations_changed', '{}'::jsonb, NULL)`), "42501")
 	// The worker ends the job a newer change supersedes: the grant it held before.
 	want(t, "the worker supersedes a job", h.seq("", nil, job("locations_changed"), `SET LOCAL ROLE ctrlz_worker`,
 		`UPDATE ctrlz.admin_jobs SET state = 'failed', finished_at = now() WHERE kind = 'locations_changed'`), "")
@@ -388,7 +402,7 @@ func TestP6CatalogAlertKindsClose(t *testing.T) {
 	if got := call("worker", "worker_alert_close", "catalog_node_lag", nodeC1); got != "0" {
 		t.Errorf("the worker closes %s rows of the hub's kind, want 0", got)
 	}
-	if got := call("hub", "node_alert_close", "catalog_failed", "base"); got != "0" {
+	if got := call("hub", "node_alert_close", "catalog_failed", nodeC1); got != "0" {
 		t.Errorf("the hub closes %s rows of a worker kind, want 0", got)
 	}
 	if got := call("hub", "node_alert_close", "catalog_node_lag", nodeC1); got != "1" {

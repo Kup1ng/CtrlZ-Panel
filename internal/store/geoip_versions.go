@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,12 +32,24 @@ func (g GlobalTx) GeoipVersionAdd(kind, version string, sha256 []byte, revision 
 }
 
 const (
+	qGeoipVersionExists     = `SELECT id FROM ctrlz.geoip_versions WHERE id = $1 AND kind = $2`
 	qGeoipVersionDeactivate = `UPDATE ctrlz.geoip_versions SET active = false WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.geoip_versions WHERE kind = $1 AND active` + orderedUpdate + `))`
 	qGeoipVersionActivate   = `UPDATE ctrlz.geoip_versions SET active = true WHERE id = $1 AND kind = $2`
 )
 
-// GeoipVersionActivate makes a version the active one of its kind and deactivates the one that was (worker). found is false for an id of another kind.
+// ErrGeoipVersionGone is returned when the row to activate vanished after it was found and the active one was deactivated: the caller's transaction is
+// to be rolled back, or no row of the kind stays active.
+var ErrGeoipVersionGone = errors.New("store: the geoip version vanished while it was being activated")
+
+// GeoipVersionActivate makes a version the active one of its kind and deactivates the one that was (worker). found is false for an id that does not
+// exist or is of another kind, and then nothing has changed: the target is looked up before the active row is touched, so a caller that treats
+// found=false as nothing to do and commits does not leave the kind with no active file.
 func (g GlobalTx) GeoipVersionActivate(id uuid.UUID, kind string) (bool, error) {
+	var seen uuid.UUID
+	ok, err := notFound(g.tx.QueryRow(g.ctx, qGeoipVersionExists, id, kind).Scan(&seen))
+	if err != nil || !ok {
+		return false, err
+	}
 	if _, err := g.tx.Exec(g.ctx, qGeoipVersionDeactivate, kind); err != nil {
 		return false, sanitize(err)
 	}
@@ -44,7 +57,10 @@ func (g GlobalTx) GeoipVersionActivate(id uuid.UUID, kind string) (bool, error) 
 	if err != nil {
 		return false, sanitize(err)
 	}
-	return tag.RowsAffected() == 1, nil
+	if tag.RowsAffected() != 1 {
+		return false, ErrGeoipVersionGone
+	}
+	return true, nil
 }
 
 const qGeoipVersionActive = `SELECT id, kind, version, sha256, active, revision_id, build_epoch FROM ctrlz.geoip_versions WHERE active ORDER BY kind`

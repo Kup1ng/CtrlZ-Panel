@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,6 +14,9 @@ import (
 //
 // What is not here: the sweeps of 90-day-old revisions and requests. Each is a bounded-sweep statement the lint reads and pins, and S2 owns the hourly
 // step that runs them. The grants are in place (the worker holds D on both).
+
+// ErrCatalogRequestBusy is returned by CatalogRequestQueue when an identical request kept opening and ending under it: the caller asks again.
+var ErrCatalogRequestBusy = errors.New("store: an identical catalog request keeps changing state; ask again")
 
 // CatalogSource is a row of catalog_sources.
 type CatalogSource struct {
@@ -101,13 +105,15 @@ func (g GlobalTx) CatalogSourceSetEnabled(id string, enabled bool) (bool, error)
 }
 
 // The result of one check of a source (6.2): its state, the count of failures in a row, the code of the last error, the entity tag the upstream gave
-// (nil keeps the old one), and, when it worked, the time of the success.
+// (nil keeps the old one), and, when it worked, the time of the success: the time of the newest content that passed 6.2, which is now for a fetch and
+// the bundle's created_at for a bundle (3.2 item 1). A time in the future is cut to now.
 const qCatalogSourceChecked = `UPDATE ctrlz.catalog_sources SET state = $2, failures = $3, last_error = $4, etag = COALESCE($5, etag),
-  last_checked_at = now(), last_success_at = CASE WHEN $6 THEN now() ELSE last_success_at END WHERE id = $1`
+  last_checked_at = now(), last_success_at = CASE WHEN $6 THEN LEAST(COALESCE($7::timestamptz, now()), now()) ELSE last_success_at END WHERE id = $1`
 
-// CatalogSourceChecked records the result of a check (worker). lastError is a code of the vocabulary of 6.6, never a message.
-func (g GlobalTx) CatalogSourceChecked(id, state string, failures int32, lastError, etag *string, success bool) error {
-	_, err := g.tx.Exec(g.ctx, qCatalogSourceChecked, id, state, failures, lastError, etag, success)
+// CatalogSourceChecked records the result of a check (worker). lastError is a code of the vocabulary of 6.6, never a message. contentAt is the time of
+// the content when success is true and it is not a fetch of now (a bundle's created_at); nil means now.
+func (g GlobalTx) CatalogSourceChecked(id, state string, failures int32, lastError, etag *string, success bool, contentAt *time.Time) error {
+	_, err := g.tx.Exec(g.ctx, qCatalogSourceChecked, id, state, failures, lastError, etag, success, contentAt)
 	return sanitize(err)
 }
 
@@ -165,16 +171,17 @@ type CatalogRevisionNew struct {
 	Sample          []byte
 	LicenceText     *string
 	Body            []byte
+	FetchedAt       *time.Time // the bundle's created_at for a bundle (3.2 item 2); nil is now. A time in the future is cut to now.
 }
 
-const qCatalogRevisionInsert = `INSERT INTO ctrlz.catalog_revisions (source_id, sha256, upstream_version, upstream_time, bytes, counts, origin, state, reasons, sample, licence_text, body)
-VALUES ($1, $2, $3, $4, $5, COALESCE($6, '{}'::jsonb), $7, $8, COALESCE($9, '{}'::text[]), $10, $11, $12) RETURNING id`
+const qCatalogRevisionInsert = `INSERT INTO ctrlz.catalog_revisions (source_id, sha256, upstream_version, upstream_time, bytes, counts, origin, state, reasons, sample, licence_text, body, fetched_at)
+VALUES ($1, $2, $3, $4, $5, COALESCE($6, '{}'::jsonb), $7, $8, COALESCE($9, '{}'::text[]), $10, $11, $12, LEAST(COALESCE($13::timestamptz, now()), now())) RETURNING id`
 
 // CatalogRevisionInsert records a revision (worker). ErrConflict when the source already has a revision with this digest: the caller reads that one.
 func (g GlobalTx) CatalogRevisionInsert(r CatalogRevisionNew) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := g.tx.QueryRow(g.ctx, qCatalogRevisionInsert, r.SourceID, r.SHA256, r.UpstreamVersion, r.UpstreamTime, r.Bytes, r.Counts, r.Origin, r.State,
-		r.Reasons, r.Sample, r.LicenceText, r.Body).Scan(&id)
+		r.Reasons, r.Sample, r.LicenceText, r.Body, r.FetchedAt).Scan(&id)
 	return id, sanitize(err)
 }
 
@@ -230,12 +237,18 @@ func (g GlobalTx) CatalogRevisionBody(id uuid.UUID) ([]byte, bool, error) {
 	return b, ok && b != nil, err
 }
 
-// by is the nil uuid when no person decided: an automatic accept, hold or reject.
+// by is the nil uuid when no person decided: an automatic accept, hold, reject or move to previous. Such a move keeps whoever decided the row before, and
+// its time, so an automatic change never makes a person's accept look unattributed (3.2 item 2). A row that becomes rejected loses its body, licence
+// text and sample in the same statement (6.3): the raw files go with the caller's own cleanup of the artifact store.
 const qCatalogRevisionDecide = `UPDATE ctrlz.catalog_revisions SET state = $2, reasons = COALESCE($3, reasons),
-  decided_by = $4, decided_at = CASE WHEN $4::uuid IS NULL THEN decided_at ELSE now() END WHERE id = $1`
+  decided_by = COALESCE($4::uuid, decided_by), decided_at = CASE WHEN $4::uuid IS NULL THEN decided_at ELSE now() END,
+  body = CASE WHEN $2::text = 'rejected' THEN NULL ELSE body END,
+  licence_text = CASE WHEN $2::text = 'rejected' THEN NULL ELSE licence_text END,
+  sample = CASE WHEN $2::text = 'rejected' THEN NULL ELSE sample END WHERE id = $1`
 
 // CatalogRevisionSetState moves a revision to a state (worker). reasons nil keeps the reasons. A caller that accepts a revision first moves the
-// source's old accepted one to previous: the database allows one accepted and one held revision of a source (ErrConflict otherwise).
+// source's old accepted one to previous: the database allows one accepted and one held revision of a source (ErrConflict otherwise). A move to
+// rejected clears the body, the licence text and the sample.
 func (g GlobalTx) CatalogRevisionSetState(id uuid.UUID, state string, reasons []string, by uuid.UUID) (bool, error) {
 	tag, err := g.tx.Exec(g.ctx, qCatalogRevisionDecide, id, state, reasons, nilUUID(by))
 	if err != nil {
@@ -266,12 +279,22 @@ const qCatalogRequestOpen = `SELECT id FROM ctrlz.catalog_requests WHERE kind = 
 // CatalogRequestQueue asks the worker for something (admin). paramsSHA256 is the digest of the canonical JSON of params, so that the same request twice
 // while one is open is one request: created is false and id is the open one's.
 func (g GlobalTx) CatalogRequestQueue(kind string, params, paramsSHA256 []byte, by uuid.UUID) (id uuid.UUID, created bool, err error) {
-	ok, err := notFound(g.tx.QueryRow(g.ctx, qCatalogRequestInsert, kind, params, paramsSHA256, nilUUID(by)).Scan(&id))
-	if err != nil || ok {
-		return id, ok, err
+	// Under READ COMMITTED the worker may answer the open request between the INSERT that conflicted and the SELECT that names it: the SELECT then
+	// finds nothing, and the ask is free to be made again. A second round is enough, because a third conflict needs a third request to open and end.
+	for try := 0; try < 2; try++ {
+		ok, err := notFound(g.tx.QueryRow(g.ctx, qCatalogRequestInsert, kind, params, paramsSHA256, nilUUID(by)).Scan(&id))
+		if err != nil || ok {
+			return id, ok, err
+		}
+		found, err := notFound(g.tx.QueryRow(g.ctx, qCatalogRequestOpen, kind, paramsSHA256).Scan(&id))
+		if err != nil {
+			return id, false, err
+		}
+		if found {
+			return id, false, nil
+		}
 	}
-	err = g.tx.QueryRow(g.ctx, qCatalogRequestOpen, kind, paramsSHA256).Scan(&id)
-	return id, false, sanitize(err)
+	return id, false, ErrCatalogRequestBusy
 }
 
 // One request at a time, the oldest first, and one a second worker holds is skipped (the shape of every take).
@@ -285,6 +308,22 @@ func (g GlobalTx) CatalogRequestTake() (CatalogRequest, bool, error) {
 	ok, err := notFound(g.tx.QueryRow(g.ctx, qCatalogRequestTake).Scan(&r.ID, &r.Kind, &r.Params))
 	r.State = "running"
 	return r, ok, err
+}
+
+// A request is `running` from its take until its answer, and a worker that dies between the two leaves it so for good: the partial unique index counts
+// a running row as open, so the same ask would be answered with the dead row's id for ever. The table has no started_at, so age is counted from
+// created_at; a caller picks a bound longer than a request can wait and run (the 15 minutes of a build, 6.4, behind another one), and the worker that
+// has just taken the lease, which has none running of its own, passes zero.
+const qCatalogRequestsInterrupted = `UPDATE ctrlz.catalog_requests SET state = 'failed', error = 'interrupted', finished_at = now()
+WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.catalog_requests WHERE state = 'running' AND created_at <= now() - make_interval(secs => $1::double precision)` + orderedUpdate + `))`
+
+// CatalogRequestsInterrupted fails the running requests created at least age ago with the code `interrupted` and returns how many it failed (worker).
+func (g GlobalTx) CatalogRequestsInterrupted(age time.Duration) (int, error) {
+	tag, err := g.tx.Exec(g.ctx, qCatalogRequestsInterrupted, age.Seconds())
+	if err != nil {
+		return 0, sanitize(err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 const qCatalogRequestFinish = `UPDATE ctrlz.catalog_requests SET state = $2, error = $3, finished_at = now() WHERE id = $1 AND state = 'running'`
@@ -372,17 +411,39 @@ func (g GlobalTx) CatalogOverrides() ([]CatalogOverride, error) {
 
 // Domain checks and public sources ---------------------------------------------------------------------
 
-// A dead domain keeps the time it died, and a domain that comes back from dead is marked re-registered (8.5): the page shows both.
+// A dead domain keeps the time it died. A domain that answers again after being dead is simply alive: reregistered_at is not set here, because a
+// domain that recovered is not one that was bought again (8.5); only a hit of New Domains sets it (CatalogDomainReregistered).
 const qCatalogDomainCheckSet = `INSERT INTO ctrlz.catalog_domain_check (pattern, state, checked_at, dead_since)
 VALUES ($1, $2, now(), CASE WHEN $2 = 'dead' THEN now() END)
 ON CONFLICT (pattern) DO UPDATE SET state = EXCLUDED.state, checked_at = now(),
-  dead_since = CASE WHEN EXCLUDED.state = 'dead' THEN COALESCE(catalog_domain_check.dead_since, now()) ELSE NULL END,
-  reregistered_at = CASE WHEN EXCLUDED.state = 'alive' AND catalog_domain_check.state = 'dead' THEN now() ELSE catalog_domain_check.reregistered_at END`
+  dead_since = CASE WHEN EXCLUDED.state = 'dead' THEN COALESCE(catalog_domain_check.dead_since, now()) ELSE NULL END`
 
 // CatalogDomainCheckSet records the answer of a check of one service domain (worker).
 func (g GlobalTx) CatalogDomainCheckSet(pattern, state string) error {
 	_, err := g.tx.Exec(g.ctx, qCatalogDomainCheckSet, pattern, state)
 	return sanitize(err)
+}
+
+// A base brings the first state of a new domain (8.5): the row is `unknown` and never asked, so the daily slice takes it before every other.
+const qCatalogDomainCheckSeed = `INSERT INTO ctrlz.catalog_domain_check (pattern) SELECT p FROM unnest($1::text[]) AS p ORDER BY p ON CONFLICT (pattern) DO NOTHING`
+
+// CatalogDomainChecksSeed makes a row of each pattern that has none, unknown and never asked (worker).
+func (g GlobalTx) CatalogDomainChecksSeed(patterns []string) error {
+	_, err := g.tx.Exec(g.ctx, qCatalogDomainCheckSeed, patterns)
+	return sanitize(err)
+}
+
+// The one place reregistered_at is written (8.5): a hit of New Domains (7 item 6) on a pattern first seen more than 35 days ago. A pattern with no row
+// or a younger one is no hit, so a service's own new domain does not raise it.
+const qCatalogDomainReregistered = `UPDATE ctrlz.catalog_domain_check SET reregistered_at = now() WHERE pattern = $1 AND first_seen_at < now() - interval '35 days'`
+
+// CatalogDomainReregistered records a hit of New Domains on a service domain and says whether the row took it (worker).
+func (g GlobalTx) CatalogDomainReregistered(pattern string) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qCatalogDomainReregistered, pattern)
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 const qCatalogDomainChecksDue = `SELECT pattern FROM ctrlz.catalog_domain_check ORDER BY checked_at NULLS FIRST, pattern LIMIT $1`

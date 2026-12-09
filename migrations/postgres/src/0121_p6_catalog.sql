@@ -229,9 +229,13 @@ ALTER TABLE ctrlz.geoip_versions
 CREATE INDEX geoip_versions_revision_idx ON ctrlz.geoip_versions (revision_id) WHERE revision_id IS NOT NULL;
 
 -- What the tenant's data-sources page shows (15.2): the version and the time of each source of the current version, and one row for DB-IP.
+-- version is the one importer text that every tenant reads, and its source is upstream metadata (a release tag, a header), so it has a form: no
+-- control character, no bidi override and no prose from a list publisher reaches the page under Ctrl Z's name. The importer normalizes anything
+-- else to a date.
 CREATE TABLE ctrlz.catalog_public_sources (
   id         text PRIMARY KEY CONSTRAINT catalog_public_sources_id_form CHECK (id ~ '^[a-z0-9][a-z0-9!./_-]{0,63}$'),
-  version    text NOT NULL CONSTRAINT catalog_public_sources_version_len CHECK (pg_catalog.char_length(version) <= 128),
+  version    text NOT NULL CONSTRAINT catalog_public_sources_version_len CHECK (pg_catalog.char_length(version) <= 128)
+    CONSTRAINT catalog_public_sources_version_form CHECK (version ~ '^[A-Za-z0-9][A-Za-z0-9._+:-]{0,127}$'),
   updated_at timestamptz NOT NULL DEFAULT pg_catalog.now()
 );
 
