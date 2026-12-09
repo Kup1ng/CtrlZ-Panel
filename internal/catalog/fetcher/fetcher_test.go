@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -290,6 +292,8 @@ func TestAPublishedChecksumMustMatch(t *testing.T) {
 		"a different hash":    {hexsum([]byte("other")) + "  a.txt\n", false},
 		"another file's name": {hexsum(listBody) + "  zzz.txt\n", false},
 		"not a hash":          {"<html>nope</html>", false},
+		// Above the cap of the file the answer is a bad checksum file (5.7 item 4), not a source that is too large.
+		"a file above its cap": {strings.Repeat("a", 2*checksumBytes), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := served()
@@ -444,8 +448,23 @@ func TestTheRawBudgetFailsTheSourceThatPassesIt(t *testing.T) {
 	}
 }
 
+// 17.5: a full disk during a write is the code no_space of the source that asked, like the module's own budget; any other write error
+// is the run's.
+func TestADiskFullFailsTheSourceAndAnotherWriteErrorTheRun(t *testing.T) {
+	full := fmt.Errorf("write: %w", syscall.ENOSPC)
+	var fl failure
+	if err := classify(context.Background(), nil, full); !errors.As(err, &fl) || fl.code != updates.CodeNoSpace {
+		t.Errorf("a full disk = %v, want the failure no_space", err)
+	}
+	other := errors.New("input/output error")
+	if err := classify(context.Background(), nil, other); errors.As(err, &fl) || !errors.Is(err, other) {
+		t.Errorf("another write error = %v, want an error of the run", err)
+	}
+}
+
 // 6.2: at most four requests at once, one to a host; and requests to different hosts do run together, so the bound is not met by
-// running one at a time.
+// running one at a time. The first four jobs are on four different hosts, so each of them waits in the hook until all four are in
+// flight: the test passes only if four really overlap, and it cannot pass by luck of timing.
 func TestRequestsAreBoundedAndOnePerHost(t *testing.T) {
 	var srcs []string
 	g := newFake()
@@ -466,7 +485,7 @@ func TestRequestsAreBoundedAndOnePerHost(t *testing.T) {
 		}
 		mu.Lock()
 		n++
-		reached := n == 2
+		reached := n == hostsAtOnce
 		mu.Unlock()
 		if reached {
 			once.Do(func() { close(rendezvous) })
@@ -474,8 +493,8 @@ func TestRequestsAreBoundedAndOnePerHost(t *testing.T) {
 		select {
 		case <-rendezvous:
 		case <-time.After(5 * time.Second):
+			t.Error("the requests to different hosts never overlapped")
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	mustRun(t, newFetcher(t, registry(t, srcs...), &memState{}), source.ClassFilters, g)
 	if g.peak > hostsAtOnce {
@@ -487,7 +506,10 @@ func TestRequestsAreBoundedAndOnePerHost(t *testing.T) {
 	select {
 	case <-rendezvous:
 	default:
-		t.Error("two requests to different hosts never overlapped")
+		t.Error("the requests to different hosts never overlapped")
+	}
+	if g.peak != hostsAtOnce {
+		t.Errorf("peak = %d requests in flight, want exactly %d", g.peak, hostsAtOnce)
 	}
 }
 

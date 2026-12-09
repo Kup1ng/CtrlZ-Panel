@@ -32,6 +32,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/parse"
@@ -351,7 +352,9 @@ func classify(ctx context.Context, err, sinkErr error) error {
 		return ctx.Err()
 	}
 	if sinkErr != nil {
-		if errors.Is(sinkErr, errRawLimit) {
+		// The module's own byte budget and a full disk are the same code for the operator (17.5): this source fails with no_space and the
+		// run goes on, since the next source may be small enough or the space may have been freed.
+		if errors.Is(sinkErr, errRawLimit) || errors.Is(sinkErr, syscall.ENOSPC) {
 			return failure{code: updates.CodeNoSpace}
 		}
 		return fmt.Errorf("fetcher: write: %w", sinkErr)
@@ -558,7 +561,14 @@ func (r *run) pullFiles(ctx context.Context, s *source.Source, month time.Time, 
 func (r *run) checkPublished(ctx context.Context, s *source.Source, got []byte) error {
 	var buf bytes.Buffer
 	if _, err := r.g.Get(ctx, fetch.Request{URL: s.ChecksumURL, MaxBytes: checksumBytes}, &buf); err != nil {
-		return classify(ctx, err, nil)
+		// A checksum file above its cap is a bad checksum file (5.7 item 4), not a source above its size limit: the status page must not
+		// blame max_bytes for a project that started answering with a page of HTML.
+		cerr := classify(ctx, err, nil)
+		var fl failure
+		if errors.As(cerr, &fl) && fl.code == updates.CodeTooLarge {
+			return failure{code: updates.CodeBadFile}
+		}
+		return cerr
 	}
 	name := ""
 	if u, err := url.Parse(s.URLs[0]); err == nil {

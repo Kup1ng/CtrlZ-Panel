@@ -30,40 +30,52 @@ const manifestVersion = 1
 // of the last body, so no file is present) or the code of OPS 6.6 that failed the source (no file is present).
 type Result string
 
-// The two results that are not failures.
+// The results. The failure ones are the codes of OPS 6.6 this fetcher can fail a source with: a closed subset, so the importer can pass
+// one on to the status page as it is. They are declared as constants of Result (not converted from a variable) so that Valid is a
+// plain switch and Code never builds an updates.Code from text.
 const (
 	ResultOK          Result = "ok"
 	ResultNotModified Result = "not_modified"
-)
 
-// failCodes are the codes a source can fail with here: a closed subset of OPS 6.6, so the importer can pass one on to the status page
-// as it is. clock_wrong is among them although it ends the whole run, because the entry that met it is still recorded.
-func failCodes() []updates.Code {
-	return []updates.Code{updates.CodeUnreachable, updates.CodeRefused, updates.CodeTooLarge, updates.CodeBadFile, updates.CodeNoSpace, updates.CodeClockWrong}
-}
+	ResultUnreachable Result = Result(updates.CodeUnreachable)
+	ResultRefused     Result = Result(updates.CodeRefused)
+	ResultTooLarge    Result = Result(updates.CodeTooLarge)
+	ResultBadFile     Result = Result(updates.CodeBadFile)
+	ResultNoSpace     Result = Result(updates.CodeNoSpace)
+	// ResultClockWrong ends the whole run (no manifest is written), so this fetcher never records it in an entry; it is listed so a
+	// bundle built by a later release that does record it is still readable.
+	ResultClockWrong Result = Result(updates.CodeClockWrong)
+)
 
 // Failed reports whether the result is a failure code.
 func (r Result) Failed() bool { return r != ResultOK && r != ResultNotModified }
 
-// Valid says r is one of the two results or a code of failCodes.
+// Valid says r is one of the two results or a failure code of this fetcher.
 func (r Result) Valid() bool {
-	if !r.Failed() {
+	switch r {
+	case ResultOK, ResultNotModified, ResultUnreachable, ResultRefused, ResultTooLarge, ResultBadFile, ResultNoSpace, ResultClockWrong:
 		return true
-	}
-	for _, c := range failCodes() {
-		if Result(c) == r {
-			return true
-		}
 	}
 	return false
 }
 
-// Code returns the failure code of a failed result, and false for ok and not_modified.
+// Code returns the failure code of a failed result, and false for ok and not_modified and for a value outside the list.
 func (r Result) Code() (updates.Code, bool) {
-	if !r.Failed() || !r.Valid() {
-		return "", false
+	switch r {
+	case ResultUnreachable:
+		return updates.CodeUnreachable, true
+	case ResultRefused:
+		return updates.CodeRefused, true
+	case ResultTooLarge:
+		return updates.CodeTooLarge, true
+	case ResultBadFile:
+		return updates.CodeBadFile, true
+	case ResultNoSpace:
+		return updates.CodeNoSpace, true
+	case ResultClockWrong:
+		return updates.CodeClockWrong, true
 	}
-	return updates.Code(r), true
+	return "", false
 }
 
 // Blob is one file of a source's directory: the licence text or a data file.
@@ -117,6 +129,12 @@ var (
 // hostile bundle could use to put text in a log.
 var errManifest = errors.New("fetcher: sources.json breaks a rule")
 
+// fileOpener is the one method of fs.FS the reader opens with. The keyring lint reads every call named Open and wants the receiver's
+// type to be one the repository declares (it cannot resolve io/fs), so the reader names its own.
+type fileOpener interface {
+	Open(name string) (fs.File, error)
+}
+
 func refuse(rule string) error { return fmt.Errorf("%w: %s", errManifest, rule) }
 
 const (
@@ -128,11 +146,12 @@ const (
 // hostile builder made cannot name a path outside the directory, a source the registry lacks, a code the status page has no text
 // for or a file that is not there.
 //
-// The file is read to at most source.MaxSourcesJSON bytes, and the size is checked on the bytes in hand. The sizes of the data files
-// are checked against the files themselves, because a size in the manifest that the file does not have would let the importer
-// believe a bound that is not true.
+// The file is read to at most source.MaxSourcesJSON bytes, and the size is checked on the bytes in hand. The stored files are only
+// checked to be there as regular files: a Size in the manifest is a claim of the builder, not a measured length, so the importer
+// bounds what it decompresses itself as it streams (6.2).
 func ReadManifest(fsys fs.FS, reg *source.Registry, class source.Class) (*Manifest, error) {
-	f, err := fsys.Open(ManifestName)
+	var opener fileOpener = fsys
+	f, err := opener.Open(ManifestName)
 	if err != nil {
 		return nil, refuse("no sources.json")
 	}
@@ -150,7 +169,8 @@ func ReadManifest(fsys fs.FS, reg *source.Registry, class source.Class) (*Manife
 	if err := dec.Decode(&m); err != nil {
 		return nil, refuse("sources.json is not the manifest")
 	}
-	if dec.More() {
+	// More() is false before a closing brace or bracket, so a stray "}" after the object would pass it; only EOF is the end.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, refuse("sources.json has text after the manifest")
 	}
 	if m.Version != manifestVersion || m.Class != class {

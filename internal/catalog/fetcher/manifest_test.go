@@ -131,6 +131,13 @@ func TestReadManifestRefusesWhatABundleMustNotSay(t *testing.T) {
 		"text after the manifest": func(t *testing.T, dir string) {
 			writeRaw(t, dir, `{"version":1,"class":"filters","sources":[]} {}`)
 		},
+		// json.Decoder.More is false before a closing brace or bracket, so these two passed a check made with it.
+		"a closing brace after the manifest": func(t *testing.T, dir string) {
+			writeRaw(t, dir, `{"version":1,"class":"filters","sources":[]}}`)
+		},
+		"a closing bracket after the manifest": func(t *testing.T, dir string) {
+			writeRaw(t, dir, `{"version":1,"class":"filters","sources":[]}]`)
+		},
 		"a manifest above its size": func(t *testing.T, dir string) {
 			writeRaw(t, dir, `{"version":1,"class":"filters","sources":[]}`+strings.Repeat(" ", source.MaxSourcesJSON))
 		},
