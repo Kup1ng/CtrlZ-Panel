@@ -137,7 +137,7 @@ jobs:
       - name: Build the image
         if: matrix.shard.needs_image
         run: |
-          docker build -q -f deploy/docker/Dockerfile -t ctrlz/panel:dev . >/dev/null
+          sh .github/ci/build-image.sh
           echo "CTRLZ_IMAGE=ctrlz/panel:dev" >> "$GITHUB_ENV"
       - name: Run the shard
         env:
@@ -204,7 +204,7 @@ jobs:
       - name: Note the images of the runner
         run: sh .github/ci/images.sh before
       - name: Build the image
-        run: docker build -q -f deploy/docker/Dockerfile -t ctrlz/panel:dev . >/dev/null
+        run: sh .github/ci/build-image.sh
       # compose.sh gives the runner an IPv6 client address of its own and fails when the
       # smoke skips its IPv6 check; see the header of that script.
       - name: Compose smoke

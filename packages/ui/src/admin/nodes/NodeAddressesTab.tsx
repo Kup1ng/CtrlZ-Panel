@@ -95,10 +95,15 @@ function BindCard({node}: {node: NodeView}) {
     if (bad) return form.setFieldError(bad, t("node.addresses.invalid"));
     busy.current = true;
     form.clear();
+    let saved: NodeView | undefined;
     try {
-      const written = await write({options: nodeQueryOptions(node.id), pick: draftOf, seen: base, same}, () => save.mutateAsync({id: node.id, ...next}));
-      if (!written) return;
-      take(next);
+      const written = await write({options: nodeQueryOptions(node.id), pick: draftOf, seen: base, same}, async () => {
+        saved = await save.mutateAsync({id: node.id, ...next});
+      });
+      if (!written || !saved) return;
+      // The node as the hub answered it is the new base, the same document the query now holds (the hook puts it there), so the draft is
+      // never compared with the addresses from before the save.
+      take(draftOf(saved));
       toast.success(t("node.bind.saved"));
     } catch (e) {
       if (!isHandledError(e)) form.fail(e);
