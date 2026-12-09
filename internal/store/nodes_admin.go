@@ -424,7 +424,10 @@ const qNodeFleetDNSIPs = `SELECT a FROM (
 // NodeFleetDNSIPs lists the advertised DNS_IP of every node that is not revoked and of every host that has enrolled and awaits its
 // confirmation, once each, in address order. The install command hands them to a new node as --fleet-dns-ips (p6-ops 9.6, T-561): its host's
 // resolver may not name one of them. A revoked node is left out, as in HubNodeAddrs: its row is kept for the record and its address may have
-// been given up. At most four node rows exist (nodes_slot_range) and the pending records are few (a record is dropped after 24 hours).
+// been given up. At most four node rows exist (nodes_slot_range). The pending records have no count cap of their own, only the 24-hour expiry and the admin
+// who creates the tokens; the install command carries them all (a dropped address would defeat the check) and the OpenAPI maxLength of
+// 2048 on install_command is what bounds the line. A normal install (four nodes) is far inside it; only dozens of unconfirmed hosts at
+// once pass it (O11b-r2-1, recorded, no product impact).
 func (g GlobalTx) NodeFleetDNSIPs() ([]netip.Addr, error) {
 	rows, err := g.tx.Query(g.ctx, qNodeFleetDNSIPs)
 	if err != nil {
