@@ -11,6 +11,7 @@ import {PageHeader} from "../shell/PageHeader.tsx";
 import {AccountSection} from "./AccountSection.tsx";
 import {ConfirmedUntil} from "./ConfirmedUntil.tsx";
 import {DataSection} from "./DataSection.tsx";
+import {DataSourcesLink} from "./DataSourcesLink.tsx";
 import {OptionsSection} from "./OptionsSection.tsx";
 import {PasskeysSection} from "./PasskeysSection.tsx";
 import {PasswordRow} from "./PasswordRow.tsx";
@@ -48,6 +49,7 @@ export function AccountPage() {
               </AccountSection>
               <PasskeysSection me={me} />
               <OptionsSection me={me} />
+              <DataSourcesLink />
               <DataSection me={me} />
             </div>
           </InlineEditGroup>

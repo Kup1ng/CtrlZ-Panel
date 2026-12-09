@@ -426,7 +426,7 @@ function Domains({service: s}: {service: ServiceDetail}) {
           write.clear();
         }}>
           <Label>{t("services.domains.add")}</Label>
-          <Input dir="ltr" placeholder="example.com" />
+          <Input dir="ltr" placeholder={t("exampleDomain")} />
         </TextField>
         <Button type="submit" variant="secondary" isPending={write.pending} isDisabled={cleaned === ""} data-testid="domain-add">
           <Icon name="plus" className="size-4" />

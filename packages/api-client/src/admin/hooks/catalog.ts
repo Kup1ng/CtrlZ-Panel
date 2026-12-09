@@ -1,6 +1,6 @@
-import {infiniteQueryOptions, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
+import {infiniteQueryOptions, keepPreviousData, queryOptions, useInfiniteQuery, useMutation, useQuery, useQueryClient} from "@tanstack/react-query";
 
-import {pollEvery} from "../../activity.ts";
+import {isUserPresent, pollEvery} from "../../activity.ts";
 import {required} from "../../core.ts";
 import {shouldRetry} from "../../queryDefaults.ts";
 import type {
@@ -182,6 +182,8 @@ export const useCatalogServices = (q: ServiceQuery) =>
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor,
     retry: shouldRetry,
+    // The rows and the category list stay while the next search loads, or the category Select would empty on each change of the key.
+    placeholderData: keepPreviousData,
   });
 
 export const useCatalogService = (slug: string | null) =>
@@ -194,19 +196,33 @@ export const useCatalogList = (name: ListName, q: ListQuery) =>
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor,
     retry: shouldRetry,
+    // Only within one list: the rows of another list must never stand in for this one while it loads (the never-proxied one is private).
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[3] === name ? previous : undefined),
   });
 
 export const useCatalogOverrides = () => useQuery({queryKey: catalogKeys.overrides, queryFn: ({signal}) => catalogCalls.overrides(signal), retry: shouldRetry});
 export const useCatalogCoverage = () => useQuery({queryKey: catalogKeys.coverage, queryFn: ({signal}) => catalogCalls.coverage(signal), retry: shouldRetry});
 export const useCatalogGeoip = () => useQuery({queryKey: catalogKeys.geoip, queryFn: ({signal}) => catalogCalls.geoip(signal), refetchInterval: pollEvery(CATALOG_POLL_MS), retry: shouldRetry});
 
-/** The row of a request the admin made, asked every 2 s until it is `done` or `failed`. */
+/**
+ * When to ask for a request's row again. Three things end the poll with no verdict: nobody at the page (every authenticated request slides the
+ * admin's 15-minute idle limit, so a request that stays queued must not keep the session alive, R44), a read that failed with nothing to show (the
+ * row was swept, 404, or the API is down: the note draws the error and its Retry, and a retry resumes the poll), and a terminal state.
+ */
+export function requestPollInterval(query: {status: string; data?: {state: string}}, present: boolean = isUserPresent()): number | false {
+  const state = query.data?.state;
+  if (state === "done" || state === "failed") return false;
+  if (query.status === "error" && !query.data) return false;
+  return present ? REQUEST_POLL_MS : false;
+}
+
+/** The row of a request the admin made, asked every 2 s until it is `done` or `failed` (see `requestPollInterval`). */
 export const useCatalogRequest = (id: string | null) =>
   useQuery({
     queryKey: catalogKeys.request(id ?? ""),
     queryFn: ({signal}) => catalogCalls.request(id!, signal),
     enabled: id !== null,
-    refetchInterval: (query) => (query.state.data && (query.state.data.state === "done" || query.state.data.state === "failed") ? false : REQUEST_POLL_MS),
+    refetchInterval: (query) => requestPollInterval(query.state),
     staleTime: 0,
     retry: shouldRetry,
   });

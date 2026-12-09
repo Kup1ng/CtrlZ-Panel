@@ -49,9 +49,10 @@ export function Block({id, title, text, actions, children, testId}: {id: string;
 
 export const surface = "bg-surface shadow-surface rounded-(--radius-box)";
 
-export function Surface({children, className = "", testId}: {children: ReactNode; className?: string; testId?: string}) {
+/** `scrollLabel` makes the box a keyboard-focusable region: a table that scrolls sideways with nothing focusable inside would be out of reach of the keyboard (axe scrollable-region-focusable). */
+export function Surface({children, className = "", testId, scrollLabel}: {children: ReactNode; className?: string; testId?: string; scrollLabel?: string}) {
   return (
-    <div className={`${surface} ${className}`.trim()} data-testid={testId}>
+    <div className={`${surface} ${className}`.trim()} data-testid={testId} {...(scrollLabel ? {role: "region", "aria-label": scrollLabel, tabIndex: 0} : {})}>
       {children}
     </div>
   );
@@ -85,6 +86,15 @@ export function QueryStates({query, loadingLabel, rows, height}: {query: QueryLi
   return (
     <>
       {query.isPending ? <Loading label={loadingLabel} rows={rows} height={height} /> : null}
+      <QueryErrors query={query} />
+    </>
+  );
+}
+
+/** The two error states of QueryStates without the skeleton, for a read that a tab makes beside its main one and that must not draw a second one. */
+export function QueryErrors({query}: {query: QueryLike}) {
+  return (
+    <>
       {!query.data && !query.isPending ? <SectionError error={query.error} onRetry={keepRetry(() => query.refetch())} /> : null}
       {query.data && query.error && !query.isFetchNextPageError ? <RefreshFailed error={query.error} onRetry={() => query.refetch()} /> : null}
     </>
@@ -123,7 +133,9 @@ export function RequestNote({id}: {id: string | null}) {
       void queryClient.invalidateQueries({queryKey: catalogKeys.all});
     }
   }, [id, state, queryClient]);
-  if (!id || !query.data) return null;
+  if (!id) return null;
+  // A failed read with no row to show is told, with Retry: a note that vanished would leave the admin with a toast and no way to learn what became of it.
+  if (!query.data) return query.isPending ? null : <SectionError error={query.error} onRetry={keepRetry(() => query.refetch())} />;
   const row = query.data;
   const error = row.error;
   const known = error !== null && t.has(`requestErrors.${error}` as never);

@@ -50,7 +50,7 @@ export function CoverageTab() {
           </Block>
 
           <Block id="categories" title={t("coverage.categories.title")} text={t("coverage.categories.text")}>
-            <Surface className="overflow-x-auto">
+            <Surface className="overflow-x-auto" scrollLabel={t("coverage.categories.title")}>
               <table className="w-full min-w-[28rem] text-sm" data-testid="coverage-categories">
                 <caption className="sr-only">{t("coverage.categories.title")}</caption>
                 <thead>

@@ -263,7 +263,7 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
       const kept = state.versionDetails[state.status.current?.version ?? 0]?.report.kept_services ?? [];
       for (const a of body.accept_imports ?? []) {
         // The digest names the rows the admin saw: a build that made other rows keeps the old ones and lists the service again (8.2 item 5).
-        if (!kept.some((k) => k.slug === a.slug && k.rows_sha256 === a.rows_sha256)) return fail(409, "revision_state");
+        if (!kept.some((k) => k.slug === a.slug && k.rows_sha256 === a.rows_sha256 && k.reason !== "limit")) return fail(409, "revision_state");
       }
       const reply = enqueue("rebuild", body);
       if (reply.status === 202 && body.accept_imports?.length) {

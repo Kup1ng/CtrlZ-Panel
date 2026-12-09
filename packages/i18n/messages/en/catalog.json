@@ -97,7 +97,7 @@
     },
     "empty": {
       "title": "No version released yet",
-      "text": "The catalogue has not built its first version. Build now makes one from the accepted revisions."
+      "text": "The catalogue has not built its first version. Build now makes one from the accepted revisions. Until a version is released, the service and filter settings that people save are kept but do not act on DNS yet; their own domain rules work now."
     },
     "current": {
       "title": "Current version"
@@ -244,6 +244,7 @@
       "text": "The new import would add or remove too many rows of these services, so their previous rows stay until you take the new ones.",
       "counts": "{added} rows added, {removed} removed",
       "take": "Take the new rows",
+      "limit": "Over its limit of rows: these rows cannot be taken",
       "takeAll": "Take all ({count})",
       "confirmTitle": "{count, plural, one {Take the new rows of # service?} other {Take the new rows of # services?}}",
       "confirmText": "A build is asked for with the digest of the rows you saw. If the rows changed since, the old ones stay and the service is listed again.",
@@ -616,5 +617,6 @@
       "unreviewed": "Not reviewed"
     },
     "offline": "The names of the reference list that no service covers are in the offline report of the service gate, not on this page."
-  }
+  },
+  "exampleDomain": "example.com"
 }

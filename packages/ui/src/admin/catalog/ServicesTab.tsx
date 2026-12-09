@@ -12,6 +12,7 @@ import {Tech} from "../../data/Tech.tsx";
 import {useUrlDialog} from "../../dialog/useUrlDialog.ts";
 import {useErrorText} from "../../feedback/errorText.ts";
 import {isHandledError} from "../../feedback/handleApiError.ts";
+import {useDebouncedValue} from "../../hooks/useDebouncedValue.ts";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {serviceDialogValue} from "./catalogParts.ts";
@@ -23,6 +24,9 @@ import {ADD_SERVICE_DIALOG, ServiceDialogs} from "./ServiceDialogs.tsx";
 // and services with one domain. "Check domains now" asks the worker for a pass (`POST /catalog/services:check`) and follows the request.
 
 const ALL = "all";
+// The box shows what is typed; the list asks for what was typed a moment ago, so a name typed in the 1,000-service list is one request and not one per key.
+const SEARCH_DELAY_MS = 300;
+const isBlank = (value: string): boolean => value === "";
 
 export function ServicesTab({q, onClearQuery}: {q: string; onClearQuery: () => void}) {
   const t = useTranslations("catalog");
@@ -30,7 +34,8 @@ export function ServicesTab({q, onClearQuery}: {q: string; onClearQuery: () => v
   const [category, setCategory] = useState("");
   const [state, setState] = useState("");
   const [flag, setFlag] = useState<ServiceFlag | "">("");
-  const query = useCatalogServices({q: q.trim(), category, state, flag});
+  const searched = useDebouncedValue(q.trim(), SEARCH_DELAY_MS, isBlank);
+  const query = useCatalogServices({q: searched, category, state, flag});
   const check = useCheckServices();
   const {send, pending} = useCheckedWrite();
   const errorText = useErrorText();

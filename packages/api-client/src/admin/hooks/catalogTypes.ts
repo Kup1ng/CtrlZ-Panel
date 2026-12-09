@@ -127,8 +127,15 @@ export type RevisionDetail = RevisionRow & {
 /** A line of the gate (8.7). `required` is the mark R: it stops a release. */
 export type GateLine = {id: string; required: boolean; passed: boolean; count?: number};
 
-/** A service whose import changed too much and kept its previous rows (8.2 item 5). */
-export type KeptService = {slug: string; added: number; removed: number; added_sample: string[]; removed_sample: string[]; rows_sha256: string};
+/**
+ * A service whose import kept its previous rows (8.2 item 5). `reason` is `churn` (the import changed more than 30%: the admin can take the new
+ * rows) or `limit` (the new rows would take the service over 14 domains, or all services over their limit: they cannot be taken). An absent
+ * `reason` reads as `churn`. A1 builds the field or renames it, and the page changes with it (the shapes A0 invented, see the header).
+ */
+export type KeptService = {slug: string; added: number; removed: number; added_sample: string[]; removed_sample: string[]; rows_sha256: string; reason?: "churn" | "limit"};
+
+/** Whether the admin can take the new rows of a kept service (8.2 item 5: the over-limit ones cannot be taken). */
+export const canTakeRows = (k: KeptService): boolean => k.reason !== "limit";
 
 export type VersionReport = {
   gate: GateLine[];

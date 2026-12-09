@@ -8,6 +8,7 @@ import {useTranslations} from "next-intl";
 import {useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
+import {useDebouncedValue} from "../../hooks/useDebouncedValue.ts";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {cleanPattern} from "./catalogParts.ts";
@@ -19,6 +20,9 @@ import {Block, EmptyBox, QueryStates, StateChip, Surface} from "./CatalogChrome.
 // (`pattern_invalid`, `tld_rule`, `covers_service`, `iranian_name`), and the dialog shows its words; the page only keeps an empty pattern and an empty
 // note from being sent.
 
+// The page header's box shows what is typed; the list asks for what was typed a moment ago (as the Services tab does).
+const SEARCH_DELAY_MS = 300;
+const isBlank = (value: string): boolean => value === "";
 const ORIGINS = ["", "base", "import", "admin"] as const;
 const LIST_KEY = {protected: "protected", "no-redirect": "noRedirect", "infra-denylist": "infra"} as const;
 const NOTE_MAX = 500;
@@ -29,7 +33,9 @@ export function ListsTab({q}: {q: string}) {
   const t = useTranslations("catalog");
   const [list, setList] = useState<ListName>("no-redirect");
   const [origin, setOrigin] = useState("");
-  const query = useCatalogList(list, {q: q.trim(), origin});
+  // As the Services tab: one request for a name typed, not one for each key.
+  const searched = useDebouncedValue(q.trim(), SEARCH_DELAY_MS, isBlank);
+  const query = useCatalogList(list, {q: searched, origin});
   const edit = useEditList();
   const [pending, setPending] = useState<Edit | null>(null);
   const [last, setLast] = useState<Edit | null>(null);
@@ -91,7 +97,7 @@ export function ListsTab({q}: {q: string}) {
           />
         </div>
         <QueryStates query={query} loadingLabel={t("lists.loading")} rows={3} height="h-14" />
-        {query.data && rows.length === 0 ? <EmptyBox testId="lists-empty" title={q.trim() || origin ? t("lists.empty.filteredTitle") : t("lists.empty.title")} text={q.trim() || origin ? t("lists.empty.filteredText") : t("lists.empty.text")} icon="search" /> : null}
+        {query.data && rows.length === 0 ? <EmptyBox testId="lists-empty" title={searched || origin ? t("lists.empty.filteredTitle") : t("lists.empty.title")} text={searched || origin ? t("lists.empty.filteredText") : t("lists.empty.text")} icon="search" /> : null}
         {rows.length > 0 ? (
           <Surface>
             <ul className="divide-separator flex flex-col divide-y" data-testid="lists-rows" aria-label={t(`lists.names.${key}.name`)}>
@@ -144,7 +150,7 @@ export function ListsTab({q}: {q: string}) {
             <p className="text-sm">{t(`lists.names.${key}.addText`)}</p>
             <TextField name="pattern" variant="secondary" fullWidth autoComplete="off" value={pattern} onChange={setPattern}>
               <Label>{t("lists.add.pattern")}</Label>
-              <Input dir="ltr" placeholder="example.com" />
+              <Input dir="ltr" placeholder={t("exampleDomain")} />
             </TextField>
             {list !== "infra-denylist" ? (
               <FieldSelect

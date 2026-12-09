@@ -1,5 +1,6 @@
 import {describe, expect, it} from "vitest";
 
+import {canTakeRows} from "../admin/hooks/catalogTypes.ts";
 import {HELD_LICENCE_REVISION_ID, HELD_REVISION_ID, KEPT_FIXTURE} from "./catalogFixtures.ts";
 import {createCatalogMock} from "./catalogMock.ts";
 import type {MockCall, MockKey} from "./mock.ts";
@@ -109,6 +110,15 @@ describe("requests, rebuild and restore", () => {
     const many = Array.from({length: 101}, (_, i) => ({slug: `s${i}`, rows_sha256: "a".repeat(64)}));
     expect((await m.send("POST /catalog/versions:rebuild", call("POST", "/catalog/versions:rebuild", {accept_imports: many}))).status).toBe(400);
   });
+  it("does not take the rows of a service that is over its limit: they cannot be taken, and it stays listed (8.2 item 5)", async () => {
+    const m = mock();
+    const limited = KEPT_FIXTURE.find((k) => k.reason === "limit")!;
+    expect(canTakeRows(limited)).toBe(false);
+    expect(canTakeRows(KEPT_FIXTURE[0]!)).toBe(true);
+    const refused = await m.send("POST /catalog/versions:rebuild", call("POST", "/catalog/versions:rebuild", {accept_imports: [{slug: limited.slug, rows_sha256: limited.rows_sha256}]}));
+    expect([refused.status, code(refused.body)]).toEqual([409, "revision_state"]);
+    expect(m.state.versionDetails[m.state.status.current!.version]!.report.kept_services.map((k) => k.slug)).toContain(limited.slug);
+  });
   it("restores the pair, and one source; a person-only source needs the revision it replaces; nothing to go back to is refused", async () => {
     const m = mock();
     expect((await m.send("POST /catalog/versions:restore", call("POST", "/catalog/versions:restore", {}))).status).toBe(202);
@@ -138,7 +148,7 @@ describe("services", () => {
     expect((await m.send("POST /catalog/services", call("POST", "/catalog/services", draft()))).status).toBe(201);
     expect(m.state.overrides[0]).toMatchObject({target: "service", key: "new-one", op: "add"});
     expect(code((await m.send("POST /catalog/services", call("POST", "/catalog/services", draft()))).body)).toBe("slug_taken");
-    expect(code((await m.send("POST /catalog/services", call("POST", "/catalog/services", draft({slug: "two", logo: "none", domains: []}))).body)).toBe("logo_unknown");
+    expect(code((await m.send("POST /catalog/services", call("POST", "/catalog/services", draft({slug: "two", logo: "none", domains: []})))).body)).toBe("logo_unknown");
     const iranian = await m.send("POST /catalog/services", call("POST", "/catalog/services", draft({slug: "three", domains: [{pattern: "three.example.ir", kind: "domain"}]})));
     expect([iranian.status, code(iranian.body)]).toEqual([422, "iranian_name"]);
     expect((await m.send("POST /catalog/services", call("POST", "/catalog/services", draft({slug: "three", iranian: true, domains: [{pattern: "three.example.ir", kind: "domain"}]})))).status).toBe(201);

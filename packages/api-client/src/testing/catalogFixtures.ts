@@ -145,6 +145,8 @@ export function versionFixture(version: number, over: Partial<VersionSummary> = 
 export const KEPT_FIXTURE: KeptService[] = [
   {slug: "example-music", added: 120, removed: 4, added_sample: ["a.example-music.com", "b.example-music.com"], removed_sample: ["old.example-music.com"], rows_sha256: "a".repeat(64)},
   {slug: "example-video", added: 2, removed: 80, added_sample: [], removed_sample: ["cdn1.example-video.net", "cdn2.example-video.net"], rows_sha256: "b".repeat(64)},
+  // Over its limit of 14 domains: the new rows cannot be taken (8.2 item 5).
+  {slug: "example-chat", added: 3, removed: 0, added_sample: ["x.example-chat.com"], removed_sample: [], rows_sha256: "c".repeat(64), reason: "limit"},
 ];
 
 export function versionDetailFixture(v: VersionSummary, over: Partial<VersionDetail["report"]> = {}): VersionDetail {

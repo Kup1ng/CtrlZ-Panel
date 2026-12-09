@@ -20,12 +20,24 @@ export function GeoipTab() {
   const format = useAppFormat();
   const query = useCatalogGeoip();
   const files = query.data?.files ?? [];
-  const byKind = GEOIP_KINDS.map((kind) => files.find((f) => f.kind === kind) ?? null);
+  // The file in use is the one shown for a kind: a newer file that is not active yet (a build waiting for the nodes) may be listed before it (15.1).
+  const byKind = GEOIP_KINDS.map((kind) => files.find((f) => f.kind === kind && f.active) ?? files.find((f) => f.kind === kind) ?? null);
+  const next = query.data ? (
+    <p className="text-muted text-sm" data-testid="geoip-next">
+      {query.data.next_try_at ? t("geoip.next", {when: format.relative(query.data.next_try_at)}) : t("geoip.nextNone")}
+    </p>
+  ) : null;
   return (
     <div className="flex flex-col gap-8" data-testid="catalog-geoip">
       <Block id="files" title={t("geoip.title")} text={t("geoip.text")}>
         <QueryStates query={query} loadingLabel={t("geoip.loading")} rows={3} height="h-16" />
-        {query.data && files.length === 0 ? <EmptyBox testId="geoip-empty" title={t("geoip.empty.title")} text={t("geoip.empty.text")} icon="globe" /> : null}
+        {query.data && files.length === 0 ? (
+          <>
+            <EmptyBox testId="geoip-empty" title={t("geoip.empty.title")} text={t("geoip.empty.text")} icon="globe" />
+            {/* With no file yet the next try is the one thing the admin wants to know (16.1). */}
+            {next}
+          </>
+        ) : null}
         {query.data && files.length > 0 ? (
           <Surface>
             <ul className="divide-separator flex flex-col divide-y" data-testid="geoip-files">
@@ -33,9 +45,7 @@ export function GeoipTab() {
                 <FileRow key={kind} kind={kind} file={byKind[i]!} />
               ))}
             </ul>
-            <p className="text-muted border-separator border-t p-4 text-sm" data-testid="geoip-next">
-              {query.data.next_try_at ? t("geoip.next", {when: format.relative(query.data.next_try_at)}) : t("geoip.nextNone")}
-            </p>
+            <div className="border-separator border-t p-4">{next}</div>
           </Surface>
         ) : null}
       </Block>

@@ -1,9 +1,9 @@
-import {HELD_REVISION_ID} from "@ctrlz/api-client/testing/catalogFixtures.ts";
+import {coverageFixture, geoipFixture, HELD_REVISION_ID, sourcesFixture, statusFixture} from "@ctrlz/api-client/testing/catalogFixtures.ts";
 import {createCatalogMock} from "@ctrlz/api-client/testing/catalogMock.ts";
 import type {Page} from "@playwright/test";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
-import {adm, allowAdminErrors, catalogText, gotoShell, LANGS, openAdmin, typeCode, type Handlers, type Lang} from "./admin-support.ts";
+import {adm, allowAdminErrors, catalogText, err, gotoShell, LANGS, openAdmin, typeCode, type Handlers, type Lang} from "./admin-support.ts";
 
 // p6-catalog 16.1 (package A0): the seven tabs of the catalogue in mock mode (spec 17.1), on the model of the routes A1 builds
 // (`api-client/testing/catalogMock.ts`). Every case runs in both languages. The guarantees under test: a write is admin-fresh and repeats once
@@ -45,7 +45,7 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("held-bootmortis")).toBeVisible();
       await expect(page.getByTestId("held-leaving-bootmortis")).toBeVisible();
       await page.getByTestId("held-accept-bootmortis").click();
-      await page.getByRole("dialog").getByRole("textbox").fill("checked by hand");
+      await page.getByRole("alertdialog").getByRole("textbox").fill("checked by hand");
       await page.getByTestId("changes-confirm").click();
       await expect.poll(() => w.catalog.state.writes).toContain("POST /catalog/revisions/{id}:accept");
       expect(JSON.stringify(w.catalog.state.bodies.at(-1))).toContain("checked by hand");
@@ -90,7 +90,7 @@ for (const {lang, dir} of LANGS) {
       await goto(page, "/catalog?tab=lists");
       await expect(page.getByTestId("lists-private")).toBeVisible();
       await page.getByTestId("lists-add").click();
-      const dialog = page.getByRole("dialog");
+      const dialog = page.getByRole("alertdialog");
       await dialog.getByRole("textbox", {name: C("lists.add.pattern")}).fill("example.ir");
       await dialog.getByRole("textbox", {name: C("lists.note.label")}).fill("bank");
       await page.getByTestId("lists-confirm").click();
@@ -104,6 +104,121 @@ for (const {lang, dir} of LANGS) {
       await page.getByTestId("geoip-lookup").getByRole("textbox").fill("203.0.113.9");
       await page.getByTestId("geoip-lookup-submit").click();
       await expect(page.getByTestId("geoip-result")).toBeVisible();
+    });
+
+    // The states that 16.1 names (A0-r1-8). Each one is a screen that a refactor could hide with every happy-path case still green.
+    test("Status: a failed version, an owed restore and a build in progress are each drawn, and a build disables the buttons", async ({page, context, baseURL}) => {
+      const now = Date.now();
+      const w = world({status: statusFixture(now, {failed: {version: 1_765_000_100, error: "gate_failed", at: new Date(now - 60_000).toISOString()}, restore_owed: {never_proxied_missing: 7}, building: true})});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog");
+      await expect(page.getByTestId("status-failed")).toBeVisible();
+      await expect(page.getByTestId("status-owed")).toBeVisible();
+      await expect(page.getByTestId("status-building")).toBeVisible();
+      await expect(page.getByTestId("status-rebuild")).toBeDisabled();
+    });
+
+    test("Status: nothing released yet is said, with no version card", async ({page, context, baseURL}) => {
+      const empty = world({status: statusFixture(Date.now(), {current: null, previous: null, nodes: []})});
+      await openAdmin(context, baseURL, {handlers: empty.handlers});
+      await goto(page, "/catalog");
+      await expect(page.getByTestId("status-empty")).toBeVisible();
+      await expect(page.getByTestId("version-current")).toHaveCount(0);
+    });
+
+    test("Status: a node that is behind and one with no catalogue are told apart", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog");
+      await expect(page.getByTestId("status-node-tehran-1")).toHaveAttribute("data-lag", "current");
+      await expect(page.getByTestId("status-node-tehran-2")).toHaveAttribute("data-lag", "behind");
+      await expect(page.getByTestId("status-node-shiraz-1")).toHaveAttribute("data-lag", "none");
+    });
+
+    test("Changes: a version that cannot be read is an error with Retry, not the green \"nothing waits\"", async ({page, context, baseURL}) => {
+      const quiet = sourcesFixture().map((row) => ({...row, held_revision_id: null, rejected_count: 0}));
+      const w = world({sources: quiet});
+      await openAdmin(context, baseURL, {handlers: {...w.handlers, "GET /catalog/versions/{v}": err(503, "service_unavailable")}});
+      await goto(page, "/catalog?tab=changes");
+      await expect(page.getByRole("alert").first()).toBeVisible();
+      await expect(page.getByTestId("changes-empty")).toHaveCount(0);
+    });
+
+    test("Changes: a service over its limit is listed with its reason and no Take button, and Take all leaves it out", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=changes");
+      await expect(page.getByTestId("kept-limit-example-chat")).toBeVisible();
+      await expect(page.getByTestId("kept-take-example-chat")).toHaveCount(0);
+      await expect(page.getByTestId("kept-take-example-music")).toBeVisible();
+      await page.getByTestId("kept-take-all").click();
+      await page.getByTestId("kept-confirm").click();
+      await expect.poll(() => w.catalog.state.writes).toContain("POST /catalog/versions:rebuild");
+      expect(JSON.stringify(w.catalog.state.bodies.at(-1))).not.toContain("c".repeat(64));
+    });
+
+    test("Request: a 202 is followed to done, the note stops asking, and a lost row is an error with Retry", async ({page, context, baseURL}) => {
+      const w = world();
+      const mock = await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog");
+      await page.getByTestId("status-rebuild").click();
+      await page.getByTestId("status-confirm").click();
+      await expect(page.getByTestId("catalog-request")).toHaveAttribute("data-state", "done", {timeout: 15_000});
+      const reads = () => mock.calls.filter((c) => c.method === "GET" && c.path.startsWith("/catalog/requests/")).length;
+      // The note asks the lists again once when it sees the end, and that includes its own row once more: let that settle, then count.
+      await page.waitForTimeout(1_000);
+      const settled = reads();
+      await page.waitForTimeout(4_500);
+      expect(reads(), "no read after the final state").toBe(settled);
+    });
+
+    test("Request: a request row that cannot be read is told with Retry and is not asked for again", async ({page, context, baseURL, guard}) => {
+      guard.allowConsole(/status of 404/);
+      const w = world();
+      const mock = await openAdmin(context, baseURL, {handlers: {...w.handlers, "GET /catalog/requests/{id}": err(404, "not_found")}});
+      await goto(page, "/catalog");
+      await page.getByTestId("status-rebuild").click();
+      await page.getByTestId("status-confirm").click();
+      await expect(page.getByRole("alert").first()).toBeVisible();
+      const reads = () => mock.calls.filter((c) => c.method === "GET" && c.path.startsWith("/catalog/requests/")).length;
+      const first = reads();
+      await page.waitForTimeout(4_500);
+      expect(reads(), "a failed read ends the poll").toBe(first);
+    });
+
+    test("Filters: a failing, a stale, a held and a switched-off source are each marked", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=filters");
+      await expect(page.getByTestId("filters-list")).toBeVisible();
+      await expect(page.getByTestId("sources-list")).toBeVisible();
+      for (const [id, state] of [["oisd/big", "failing"], ["phishing-database", "stale"], ["geosite", "held"], ["shadowwhisperer/ai", "off"]] as const) {
+        await expect(page.getByTestId(`source-${id}`)).toHaveAttribute("data-state", state);
+      }
+    });
+
+    test("GeoIP: the file in use is shown when a newer file that is not active is listed before it", async ({page, context, baseURL}) => {
+      const view = geoipFixture();
+      const newer = {...view.files[0]!, version: "2027-01", active: false};
+      const w = world({geoip: {...view, files: [newer, ...view.files]}});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=geoip");
+      await expect(page.getByTestId("geoip-file-city")).toHaveAttribute("data-active", "yes");
+    });
+
+    test("GeoIP: with no file yet the next try is still shown", async ({page, context, baseURL}) => {
+      const w = world({geoip: {files: [], next_try_at: geoipFixture().next_try_at}});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=geoip");
+      await expect(page.getByTestId("geoip-empty")).toBeVisible();
+      await expect(page.getByTestId("geoip-next")).toBeVisible();
+    });
+
+    test("Coverage: no version yet says so", async ({page, context, baseURL}) => {
+      const w = world({coverage: {...coverageFixture(), version: null}});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=coverage");
+      await expect(page.getByTestId("coverage-empty")).toBeVisible();
     });
 
     test("The tab is in the address, and a link opens it", async ({page, context, baseURL}) => {

@@ -8,6 +8,7 @@ import {
   useRevision,
   useSourceRevisions,
   useVersion,
+  canTakeRows,
   type KeptService,
   type RevisionRow,
   type SourceRow,
@@ -21,7 +22,7 @@ import {useState} from "react";
 import {Tech} from "../../data/Tech.tsx";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
 import {sortReasons} from "./catalogParts.ts";
-import {Block, EmptyBox, Fact, Loading, QueryStates, StateChip, Surface, useTrackedRequest} from "./CatalogChrome.tsx";
+import {Block, EmptyBox, Fact, Loading, QueryErrors, QueryStates, StateChip, Surface, useTrackedRequest} from "./CatalogChrome.tsx";
 
 // p6-catalog 16.1, tab "Changes to confirm": the revisions that wait (a base and a GeoIP file too) with their counts, every reason, the sample, the
 // never-proxied rows that leave and, where the reason is the licence, both texts side by side; the services whose import kept its previous rows
@@ -52,11 +53,16 @@ export function ChangesTab() {
   const rejected = rows.filter((s) => s.rejected_count > 0);
   const version = useVersion(status.data?.current?.version ?? null);
   const kept = version.data?.report.kept_services ?? [];
-  const nothing = sources.data && status.data && held.length === 0 && rejected.length === 0 && kept.length === 0 && (!status.data.current || !version.isPending);
+  // Only the rows that can be taken are offered; the over-limit ones are listed with their reason (8.2 item 5).
+  const takeable = kept.filter(canTakeRows);
+  // "Nothing waits" is told only when every read it rests on answered: a failed version read has no kept list, and an empty one would be a lie.
+  const nothing = sources.data && status.data && held.length === 0 && rejected.length === 0 && kept.length === 0 && (!status.data.current || version.data);
 
   return (
     <div className="flex flex-col gap-8" data-testid="catalog-changes">
       <QueryStates query={sources} loadingLabel={t("changes.loading")} rows={2} height="h-40" />
+      <QueryErrors query={status} />
+      {status.data?.current ? <QueryErrors query={version} /> : null}
       {tracked.note}
       {nothing ? <EmptyBox testId="changes-empty" title={t("changes.empty.title")} text={t("changes.empty.text")} icon="check" /> : null}
 
@@ -83,9 +89,9 @@ export function ChangesTab() {
           title={t("changes.kept.title")}
           text={t("changes.kept.text")}
           actions={
-            kept.length > 1 ? (
-              <Button size="sm" variant="secondary" onPress={() => setTake(kept.slice(0, 100))} data-testid="kept-take-all">
-                {t("changes.kept.takeAll", {count: Math.min(kept.length, 100)})}
+            takeable.length > 1 ? (
+              <Button size="sm" variant="secondary" onPress={() => setTake(takeable.slice(0, 100))} data-testid="kept-take-all">
+                {t("changes.kept.takeAll", {count: Math.min(takeable.length, 100)})}
               </Button>
             ) : null
           }
@@ -240,7 +246,9 @@ function Sample({title, names}: {title: string; names: string[]}) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <h3 className="text-muted text-xs">{title}</h3>
-      <ul className="bg-default max-h-40 overflow-auto rounded-(--radius-box) p-3 text-sm">
+      {/* A box that scrolls must take the keyboard (axe scrollable-region-focusable). */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+      <ul tabIndex={0} aria-label={title} className="bg-default max-h-40 overflow-auto rounded-(--radius-box) p-3 text-sm">
         {names.map((name) => (
           <li key={name}>
             <Tech className="[overflow-wrap:anywhere]">{name}</Tech>
@@ -256,7 +264,8 @@ function Text({title, text, empty}: {title: string; text: string | null; empty: 
     <div className="flex min-w-0 flex-col gap-1">
       <h3 className="text-muted text-xs">{title}</h3>
       {/* A licence text is the source's own words, in its own language and direction. */}
-      <p dir="auto" className="bg-default max-h-40 overflow-auto rounded-(--radius-box) p-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+      <p dir="auto" role="region" tabIndex={0} aria-label={title} className="bg-default max-h-40 overflow-auto rounded-(--radius-box) p-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
         {text ?? empty}
       </p>
     </div>
@@ -273,9 +282,15 @@ function KeptRow({item, onTake}: {item: KeptService; onTake: () => void}) {
           <Tech className="font-medium">{item.slug}</Tech>
           <span className="text-sm">{t("changes.kept.counts", {added: format.number(item.added), removed: format.number(item.removed)})}</span>
         </div>
-        <Button size="sm" variant="secondary" onPress={onTake} data-testid={`kept-take-${item.slug}`}>
-          {t("changes.kept.take")}
-        </Button>
+        {canTakeRows(item) ? (
+          <Button size="sm" variant="secondary" onPress={onTake} data-testid={`kept-take-${item.slug}`}>
+            {t("changes.kept.take")}
+          </Button>
+        ) : (
+          <span className="text-muted text-sm" data-testid={`kept-limit-${item.slug}`}>
+            {t("changes.kept.limit")}
+          </span>
+        )}
       </div>
       {item.added_sample.length + item.removed_sample.length > 0 ? (
         <div className="grid gap-3 sm:grid-cols-2">

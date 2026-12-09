@@ -1,3 +1,4 @@
+import {dataSourcesFixture} from "./dataSourcesFixtures.ts";
 import {
   announcementFixture,
   errorBody,
@@ -102,6 +103,8 @@ export function defaultHandlers(): Record<MockKey, MockHandler> {
     "GET /analytics/status": () => ({
       body: {state: "ok", newest_ts: 1_700_000_000, retention: {raw_days: 30, aggregate_months: 12}, floors: {endpoints: []}, levels: {none: 0, some: 0, full: 0}, realtime: {used: 0, max: 5}},
     }),
+    // The data sources page of the account (P6 16.3). A spec of that page installs its own over this one.
+    "GET /catalog/data-sources": () => ({body: dataSourcesFixture()}),
     // The shell asks for these on every page: the sidebar's counters and the first-run checklist read them (T-113, T-119). A tenant
     // that has made nothing has none, which is what this answers; a spec of the P2 and P3 screens installs `screenHandlers` over them.
     "GET /profiles": () => ({body: {items: []}}),
