@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -451,7 +450,7 @@ func TestTheRawBudgetFailsTheSourceThatPassesIt(t *testing.T) {
 // 17.5: a full disk during a write is the code no_space of the source that asked, like the module's own budget; any other write error
 // is the run's.
 func TestADiskFullFailsTheSourceAndAnotherWriteErrorTheRun(t *testing.T) {
-	full := fmt.Errorf("write: %w", syscall.ENOSPC)
+	full := fmt.Errorf("write: %w", errDiskFull())
 	var fl failure
 	if err := classify(context.Background(), nil, full); !errors.As(err, &fl) || fl.code != updates.CodeNoSpace {
 		t.Errorf("a full disk = %v, want the failure no_space", err)

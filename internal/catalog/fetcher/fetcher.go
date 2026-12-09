@@ -354,7 +354,7 @@ func classify(ctx context.Context, err, sinkErr error) error {
 	if sinkErr != nil {
 		// The module's own byte budget and a full disk are the same code for the operator (17.5): this source fails with no_space and the
 		// run goes on, since the next source may be small enough or the space may have been freed.
-		if errors.Is(sinkErr, errRawLimit) || errors.Is(sinkErr, syscall.ENOSPC) {
+		if errors.Is(sinkErr, errRawLimit) || errors.Is(sinkErr, errDiskFull()) {
 			return failure{code: updates.CodeNoSpace}
 		}
 		return fmt.Errorf("fetcher: write: %w", sinkErr)
@@ -745,3 +745,8 @@ func (s *sink) discard() {
 }
 
 func (s *sink) gzipMagic() bool { return len(s.first) == 2 && s.first[0] == 0x1f && s.first[1] == 0x8b }
+
+// errDiskFull is the error a write returns when the volume has no room (ENOSPC). It is a function, not a variable, so the package
+// holds no mutable state; it is the one place the package names syscall, and the test takes the value from here instead of importing
+// syscall itself, because only non-test files of the listed directories may.
+func errDiskFull() error { return syscall.ENOSPC }

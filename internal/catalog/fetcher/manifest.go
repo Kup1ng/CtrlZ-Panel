@@ -231,12 +231,22 @@ func judgeEntry(fsys fs.FS, s *source.Source, e *Entry) error {
 	if len(e.Files) != len(s.URLs) {
 		return refuse("the files are not the source's URLs")
 	}
+	// The files of one source share one max_bytes budget online (pullFiles hands each request what the earlier ones left), so a
+	// bundle built elsewhere is held to the sum too. Each size is checked against the whole budget before it is added, which keeps
+	// the running total far from overflow whatever the manifest says.
+	var total int64
 	for i := range e.Files {
 		if want := fmt.Sprintf("%d.gz", i); e.Files[i].Name != want {
 			return refuse("a file out of order")
 		}
 		if e.Files[i].Size > s.MaxBytes {
 			return refuse("a file above max_bytes")
+		}
+		if e.Files[i].Size > 0 {
+			total += e.Files[i].Size
+		}
+		if total > s.MaxBytes {
+			return refuse("the files together above max_bytes")
 		}
 		if err := judgeBlob(fsys, s, &e.Files[i], 0); err != nil {
 			return err

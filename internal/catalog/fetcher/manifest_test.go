@@ -193,3 +193,32 @@ func TestWriteManifestHoldsTheSizeLimit(t *testing.T) {
 		t.Fatal("a manifest above 1 MiB was written")
 	}
 }
+
+// 5.7 items 3 and 5: the files of one source share one max_bytes budget, so a bundle whose files each fit but together do not is
+// refused, as the online run would have refused the file that passed the budget. The sum may reach max_bytes exactly.
+func TestReadManifestHoldsTheSumOfAFilesSizes(t *testing.T) {
+	g := newFake()
+	g.set(licenceURL, reply{body: licenceText})
+	serveMonth(g, "2026-12", "dec")
+	reg := geoRegistry(t) // max_bytes 4096, three files
+	dir, _ := mustRun(t, newFetcher(t, reg, &memState{}), source.ClassGeoIP, g)
+	for _, tc := range []struct {
+		sizes [3]int64
+		ok    bool
+	}{
+		{[3]int64{1365, 1365, 1366}, true},
+		{[3]int64{1365, 1365, 1367}, false},
+		{[3]int64{4096, 1, 0}, false},
+		{[3]int64{3000, 3000, 3000}, false},
+	} {
+		rewrite(t, dir, func(m *Manifest) {
+			for i := range tc.sizes {
+				m.Sources[0].Files[i].Size = tc.sizes[i]
+			}
+		})
+		_, err := ReadManifest(os.DirFS(dir), reg, source.ClassGeoIP)
+		if (err == nil) != tc.ok {
+			t.Errorf("sizes %v: err = %v, want ok = %v", tc.sizes, err, tc.ok)
+		}
+	}
+}
