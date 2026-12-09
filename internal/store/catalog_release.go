@@ -256,7 +256,7 @@ const (
 	qCatalogPurgeRewrite = `DELETE FROM ctrlz.catalog_rewrites WHERE version = $1`
 	qCatalogPurgeCommon  = `DELETE FROM ctrlz.catalog_common_domains WHERE version = $1`
 	qCatalogVersionDrop  = `DELETE FROM ctrlz.catalog_versions WHERE version = $1 AND state IN ('retired', 'failed') AND version < (SELECT max(version) FROM ctrlz.catalog_versions)`
-	qCatalogStagedDrop   = `DELETE FROM ctrlz.catalog_versions WHERE version = $1 AND state = 'staged'`
+	qCatalogStagedDrop   = `DELETE FROM ctrlz.catalog_versions WHERE version = $1 AND state = 'staged' RETURNING version`
 )
 
 // CatalogVersionPurge deletes the table, file, rewrite and common-domain rows of a version, 24 h after retired_at (the caller checks the age).
@@ -300,18 +300,18 @@ func (g GlobalTx) CatalogVersionDrop(version int64) error {
 // The table, file and rewrite rows go with the version row (their foreign keys cascade), but catalog_common_domains has no foreign key (3.2), so its
 // rows are deleted here: the hourly step only finds a version that still has a row, and an orphan of a dropped one would stay for ever.
 func (g GlobalTx) CatalogStagedDrop(version int64) error {
-	v, ok, err := g.CatalogVersionGet(version)
-	if err != nil {
+	// The state check and the delete are one statement, so the row lock is taken before anything else is touched: a CatalogRelease that commits
+	// staged -> current first makes this DELETE match nothing (READ COMMITTED re-evaluates the state on the new row version), and the common
+	// domains of the now current version are then left alone (M1-r3-2). Reading the state first and purging after it left a window between them.
+	var dropped int64
+	ok, err := notFound(g.tx.QueryRow(g.ctx, qCatalogStagedDrop, version).Scan(&dropped))
+	if err != nil || !ok {
 		return err
-	}
-	if !ok || v.State != "staged" {
-		return nil
 	}
 	if _, err := g.tx.Exec(g.ctx, qCatalogPurgeCommon, version); err != nil {
 		return sanitize(err)
 	}
-	_, err = g.tx.Exec(g.ctx, qCatalogStagedDrop, version)
-	return sanitize(err)
+	return nil
 }
 
 // Files of a version ------------------------------------------------------------------------------

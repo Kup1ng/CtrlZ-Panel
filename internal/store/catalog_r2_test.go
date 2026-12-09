@@ -148,3 +148,56 @@ func TestCatalogStagedDropTakesItsCommonDomains(t *testing.T) {
 		t.Errorf("common domains of another version: %d %v", n, err)
 	}
 }
+
+// TestCatalogStagedDropLosesToARelease (M1-r3-2): a drop that meets a release of the same version in flight must leave the released version whole. The
+// release holds the row of the staged version (its UPDATE) until it commits; the drop is one DELETE ... WHERE state = 'staged' that waits for that
+// lock, finds the row current when it gets it, and matches nothing, so the common domains of the now current version are not purged. A drop that read
+// the state first and purged after it saw 'staged' in its snapshot and deleted them.
+func TestCatalogStagedDropLosesToARelease(t *testing.T) {
+	ctx, db := p6Setup(t)
+	worker := db.Store(ctx, t, store.RoleWorker)
+	var v int64
+	global(t, ctx, worker, func(g store.GlobalTx) error {
+		v = stage(t, g, "schedule")
+		return g.CatalogCommonDomainAdd(v, "released.example.test")
+	})
+	released := make(chan struct{})
+	commit := make(chan struct{})
+	releaseDone := make(chan error, 1)
+	go func() {
+		releaseDone <- worker.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+			if _, err := g.CatalogRelease(v, false); err != nil {
+				return err
+			}
+			close(released)
+			<-commit
+			return nil
+		})
+	}()
+	select {
+	case <-released:
+	case err := <-releaseDone:
+		t.Fatalf("the release ended before it held the row: %v", err)
+	}
+	dropDone := make(chan error, 1)
+	go func() {
+		dropDone <- worker.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.CatalogStagedDrop(v) })
+	}()
+	// The drop reaches its DELETE and waits on the row lock of the release; if it has not yet, it runs after the commit and the outcome is the same.
+	time.Sleep(500 * time.Millisecond)
+	close(commit)
+	if err := <-releaseDone; err != nil {
+		t.Fatalf("the release: %v", err)
+	}
+	if err := <-dropDone; err != nil {
+		t.Fatalf("the drop: %v", err)
+	}
+	var state string
+	if err := db.Scan(ctx, `SELECT state FROM ctrlz.catalog_versions WHERE version = $1`, []any{v}, &state); err != nil || state != "current" {
+		t.Errorf("the version after a drop that met its release: %q %v", state, err)
+	}
+	var n int
+	if err := db.Scan(ctx, `SELECT count(*) FROM ctrlz.catalog_common_domains WHERE version = $1`, []any{v}, &n); err != nil || n != 1 {
+		t.Errorf("common domains of the released version: %d %v", n, err)
+	}
+}
