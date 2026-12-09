@@ -235,7 +235,6 @@ func (in *Ingest) append(ctx context.Context, ns *nodeStream, root string, kind 
 		in.alert.fire("warning", store.HubAlertWALFull, ns.node.String())
 		return refuse()
 	}
-	in.walRecovered(ns, kind)
 	e := &ringEntry{id: id, done: make(chan struct{})}
 	ns.ring.add(e)
 	ns.mu.Unlock()
@@ -249,6 +248,9 @@ func (in *Ingest) append(ctx context.Context, ns *nodeStream, root string, kind 
 			ns.ring.remove(e) // cut from the ring with the record, so the node resends a new batch
 		} else {
 			e.ok = true
+			// The end of hub_wal_full waits for the fsync: a disk that takes writes and fails every fsync would otherwise end the alert at each
+			// append and raise it again at the next failure, a closed row and a new one for every batch of the node.
+			in.walRecovered(ns, kind)
 		}
 		close(e.done)
 		ns.mu.Unlock()
@@ -263,7 +265,7 @@ func (in *Ingest) append(ctx context.Context, ns *nodeStream, root string, kind 
 	return in.answer(ctx, e)
 }
 
-// walRecovered ends hub_wal_full for the node when an append has just been taken and the node's other stream would take one too: the
+// walRecovered ends hub_wal_full for the node when an append has just been made durable and the node's other stream would take one too: the
 // alert is keyed by the node and raised by either stream, so it is over only when neither is full. The check is paid only when an end is
 // owed (hubalert.Open.Owes), not at every append. The caller holds ns.mu.
 func (in *Ingest) walRecovered(ns *nodeStream, kind hubwal.Kind) {
@@ -288,10 +290,17 @@ func (in *Ingest) walRecovered(ns *nodeStream, kind hubwal.Kind) {
 // takes a small batch now and then is one alert and not a row for each.
 const walCloseFraction = 0.9
 
+// walCloseFreeMargin is the free space above the floor that ends the alert, for the same reason as walCloseFraction: the batch that is
+// taken at 10.0 percent free puts the disk back under the floor, and the next refusal would open a new row.
+const walCloseFreeMargin = 0.03
+
 // walAccepts says whether a stream is clear of both of the refusals of append: its quota and the free floor of its disk.
 func walAccepts(ns *nodeStream, root string) bool {
-	return float64(ns.log.Size()) < float64(ns.quota)*walCloseFraction && freeFraction(root) >= MinFreeFraction
+	return float64(ns.log.Size()) < float64(ns.quota)*walCloseFraction && walDiskClear(freeFraction(root))
 }
+
+// walDiskClear says whether a free fraction is far enough above the floor to end hub_wal_full (the disk half of walAccepts).
+func walDiskClear(free float64) bool { return free >= MinFreeFraction+walCloseFreeMargin }
 
 // answer waits for the fsync of an entry and says what the node is told. A nil answer means the stream ended first.
 func (in *Ingest) answer(ctx context.Context, e *ringEntry) *telemetryv1.Ack {

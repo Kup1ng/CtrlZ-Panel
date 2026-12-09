@@ -2,15 +2,18 @@ package hubingest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	telemetryv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/telemetry/v1"
 )
 
 // P5F: the ingest ends the alerts of a state that is over (migration 0120), and only those.
@@ -373,5 +376,68 @@ func TestIngestStoppedIsNotEndedAtTheFirstLookOfARestartWhileClickHouseIsUnprove
 	w2.in.stateOnce(ctx)
 	if n := w2.resolved(store.HubAlertIngestStopped, "logs"); n != 1 {
 		t.Fatalf("logs: ended %d times after an insert, want 1", n)
+	}
+}
+
+// A disk that takes writes and fails every fsync must not end hub_wal_full at each append: the end waits for a successful fsync, so the
+// alert stays one row for as long as the fsync fails (P5F-r2-1), and ends once an fsync works again.
+func TestWALFullIsNotEndedWhileEveryFsyncFails(t *testing.T) {
+	w := newWorld(t, func(c *Config) { c.LogsQuota = 2000 })
+	var failSync atomic.Bool
+	w.in.logs.opt.SyncFile = func(f *os.File) error {
+		if failSync.Load() {
+			return errors.New("injected fsync failure")
+		}
+		return f.Sync()
+	}
+	key := node1.String()
+	var refused bool
+	for i := uint64(10); i < 60 && !refused; i++ {
+		refused = w.sendLogs(node1, w.logBatch(i, w.row(epA, ago(w, time.Minute), nil))).Refused != 0
+	}
+	if !refused || !w.alerted(store.HubAlertWALFull) {
+		t.Fatal("the logs WAL never filled")
+	}
+	ns := w.in.logs.get(node1)
+	ns.mu.Lock()
+	ns.quota = 1 << 30
+	ns.mu.Unlock()
+	raised, base := w.raised(store.HubAlertWALFull), w.resolved(store.HubAlertWALFull, key)
+	failSync.Store(true)
+	var last *telemetryv1.LogBatch
+	for i := uint64(100); i < 110; i++ {
+		last = w.logBatch(i, w.row(epA, ago(w, time.Minute), nil))
+		if a := w.sendLogs(node1, last); a.Durable {
+			t.Fatalf("batch %d was acknowledged with its fsync failing: %+v", i, a)
+		}
+	}
+	if n := w.resolved(store.HubAlertWALFull, key) - base; n != 0 {
+		t.Fatalf("the alert was ended %d times while every fsync failed, want 0", n)
+	}
+	if n := w.raised(store.HubAlertWALFull) - raised; n != 0 {
+		t.Fatalf("the alert was raised %d more times while every fsync failed, want 0", n)
+	}
+	if w.in.Stats()["wal_sync_failed"] != 10 {
+		t.Fatalf("sync failures counted: %v", w.in.Stats())
+	}
+	failSync.Store(false)
+	if a := w.sendLogs(node1, last); !a.Durable {
+		t.Fatalf("the resend once the fsync works: %+v", a)
+	}
+	if n := w.resolved(store.HubAlertWALFull, key) - base; n != 1 {
+		t.Fatalf("the alert was ended %d times by the append that was made durable, want 1", n)
+	}
+}
+
+// The free-space half of the end has a margin above the floor, as the quota half has: a disk sitting at the floor is taking a batch and
+// refusing the next, and that is one alert and not a row for each (P5F-r2-2).
+func TestWALFullDiskHalfNeedsAMarginAboveTheFloor(t *testing.T) {
+	for _, c := range []struct {
+		free float64
+		want bool
+	}{{MinFreeFraction - 0.01, false}, {MinFreeFraction, false}, {MinFreeFraction + walCloseFreeMargin - 0.001, false}, {MinFreeFraction + walCloseFreeMargin, true}, {1, true}} {
+		if got := walDiskClear(c.free); got != c.want {
+			t.Errorf("walDiskClear(%v) = %v, want %v", c.free, got, c.want)
+		}
 	}
 }
