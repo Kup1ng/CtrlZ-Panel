@@ -482,6 +482,19 @@ func TestAnUploadIsKeptWhenThePanelCannotSignAndImportsOnceItCan(t *testing.T) {
 			k.build(func(c *updates.Config) { c.RootAnchors = z.anchor; c.CatalogKeyFile = "" })
 			return func() { k.build(func(c *updates.Config) { c.RootAnchors = z.anchor }) }
 		}},
+		// The key the panel holds is one no grant of the root names: the second ErrRootOfTrust site, at SignManifest in Publish.
+		"catalog key the root does not name": {func(k *kit) func() {
+			orig, err := os.ReadFile(k.keyFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := os.ReadFile(newKit(t, nil).keyFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k.write(k.keyFile, other)
+			return func() { k.write(k.keyFile, orig) }
+		}},
 		"root.json unreadable": {func(k *kit) func() {
 			path := filepath.Join(k.trust, "root.json")
 			raw, err := os.ReadFile(path)
@@ -581,27 +594,70 @@ func TestTheSerialRuleSurvivesManyFailedRowsAboveTheActiveOne(t *testing.T) {
 	}
 }
 
-// An active row whose tag is no serial is refused for import (fail closed), never read as "no serial rule".
-func TestAnActiveRootRowWithNoSerialRefusesTheImport(t *testing.T) {
+// An active row whose tag is no serial fails closed: no zone, an older one least of all, replaces it. The fault is the panel's state and
+// not the file, so an uploaded file stays in the inbox and no row or class says failed; once the row is repaired the same file imports
+// (O8b-r1-5, r2-4).
+func TestAnActiveRootRowWithNoSerialKeepsTheUploadAndRefusesTheImport(t *testing.T) {
 	z := rootAt(t, 2026120400)
+	newer := rootAt(t, 2026120500)
 	k := rootKit(t, z, nil, nil)
 	k.put(k.archive(signv1.Kind_KIND_DNSROOT, 3, map[string]string{"root.zone": string(z.text)}, 4))
 	k.tick()
 	v, _ := activeRoot(t, k)
-	// The tag is blanked in the store, as a row an older build left would be.
-	k.db.mu.Lock()
-	for i := range k.db.bundles {
-		if k.db.bundles[i].Kind == "dnsroot" && uint64(k.db.bundles[i].Version) == v {
-			k.db.bundles[i].Tag = ""
+	setTag := func(tag string) {
+		k.db.mu.Lock()
+		defer k.db.mu.Unlock()
+		for i := range k.db.bundles {
+			if k.db.bundles[i].Kind == "dnsroot" && uint64(k.db.bundles[i].Version) == v {
+				k.db.bundles[i].Tag = tag
+			}
 		}
 	}
-	k.db.mu.Unlock()
-	k.put(k.archive(signv1.Kind_KIND_DNSROOT, 20, map[string]string{"root.zone": string(z.text)}, 4))
-	k.tick()
+	// The tag is blanked in the store, as a row an older build left would be.
+	setTag("")
+	before := len(k.db.bundlesOf("dnsroot"))
+	file := k.put(k.archive(signv1.Kind_KIND_DNSROOT, 20, map[string]string{"root.zone": string(newer.text)}, 4))
+	if err := k.eng.Tick(context.Background()); err == nil {
+		t.Fatal("the pass hid that the panel's own state is broken")
+	}
 	if v2, _ := activeRoot(t, k); v2 != v {
 		t.Fatalf("the zone replaced a row whose serial is unknown: v%d", v2)
 	}
-	if st := k.db.class("dnsroot"); st.LastError != "import_failed" {
-		t.Fatalf("class row %+v", st)
+	if n := len(k.db.bundlesOf("dnsroot")); n != before {
+		t.Fatalf("%d rows, had %d: the file left a row behind", n, before)
+	}
+	if st := k.db.class("dnsroot"); st.LastError != "" {
+		t.Fatalf("the class was failed for the panel's own fault: %+v", st)
+	}
+	if !slicesHas(k.inboxNames(), file) || !k.stagingEmpty() {
+		t.Fatal("the file left the inbox, or staging was left behind")
+	}
+	setTag("2026120400")
+	k.tick()
+	if _, tag := activeRoot(t, k); tag != "2026120500" {
+		t.Fatalf("tag %q: the kept file did not import once the row was repaired", tag)
+	}
+}
+
+// Many refused uploads leave failed rows above the active one; the zone is still signed again at half its life. (The retention that runs
+// just before the re-sign trims those rows, so this holds the end result and cannot tell the window of resignKind apart; O8b-r2-3.)
+func TestTheRootReSignFindsTheActiveRowBelowManyFailedOnes(t *testing.T) {
+	z := rootAt(t, 2026120400)
+	forged := rootAt(t, 2026120400)
+	forged.text = bytes.Replace(forged.text, []byte("198.51.100.1"), []byte("203.0.113.66"), 1)
+	g := &fakeGetter{bodies: map[string][]byte{rootURL: z.text}}
+	k := rootKit(t, z, g, nil)
+	k.request("fetch", "", "dnsroot", 0)
+	k.tick()
+	v1, _ := activeRoot(t, k)
+	for i := uint64(0); i < 12; i++ {
+		k.put(k.archive(signv1.Kind_KIND_DNSROOT, uint64(v1)+100+i, map[string]string{"root.zone": string(forged.text)}, 4))
+		k.tick()
+	}
+	g.bodies = nil // the clock below would make the class due; keep it from fetching
+	k.clock.Add(46*24*time.Hour + 61*time.Minute)
+	k.tick()
+	if v2, tag := activeRoot(t, k); v2 <= v1 || tag != "2026120400" {
+		t.Fatalf("active v%d tag %s: the zone was not signed again (was v%d)", v2, tag, v1)
 	}
 }

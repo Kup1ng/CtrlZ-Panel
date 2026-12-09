@@ -73,6 +73,11 @@ func (i dnsrootImporter) Import(ctx context.Context, files fs.FS, m *Manifest, o
 	if errors.Is(err, errRootSerialLost) {
 		// The active row exists and its serial cannot be read: no serial rule would mean that any proven zone, an old one too, replaces it.
 		e.log.Warn("the active root zone has no readable serial")
+		// The fault is the panel's state and not the file, so an imported file is kept, as in the unsigned case below: marking it failed
+		// would make the same bytes "the same file again" for good, even after the row is repaired (O8b-r2-4). Failing closed stays.
+		if origin != OriginOnline {
+			return Result{}, err
+		}
 		return Failed(CodeImportFailed), nil
 	}
 	if err != nil {
