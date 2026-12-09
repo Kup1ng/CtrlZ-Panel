@@ -1112,3 +1112,67 @@ func TestTheFirstHeartbeatAfterAHubStartRaisesNoSpoolAlertForAnOldCount(t *testi
 		t.Fatalf("%d alerts for a rise after the baseline", n)
 	}
 }
+
+// spoolResolves empties the writer's queue and counts the endings of node_spool_dropping for one key.
+func spoolResolves(w *world, key string) int {
+	n := 0
+	for {
+		select {
+		case a := <-w.tel.alerts:
+			if a.resolve && a.kind == store.HubAlertNodeSpoolDropping && a.key == key {
+				n++
+			}
+		default:
+			return n
+		}
+	}
+}
+
+// node_spool_dropping ends after SpoolCalmBeats Heartbeats in a row whose count did not rise: a rise in between starts the count over,
+// and another node's calm Heartbeats end nothing of this node's.
+func TestASpoolAlertEndsAfterSixCalmHeartbeatsAndARiseStartsTheCountOver(t *testing.T) {
+	w := newWorld(t)
+	offer := func(node uuid.UUID, rows uint64) {
+		w.tel.Offer(node, &hubv1.NodeMessage{Body: &hubv1.NodeMessage_Heartbeat{Heartbeat: hb(w, func(h *hubv1.Heartbeat) { h.SpoolDroppedRows = rows })}})
+	}
+	key := id(1).String()
+	offer(id(1), 0)
+	offer(id(1), 50) // a rise: the alert is raised
+	if n := spoolRaises(w); n != 1 {
+		t.Fatalf("%d raises for a rise", n)
+	}
+	for i := 0; i < SpoolCalmBeats-1; i++ {
+		offer(id(1), 50)
+	}
+	if n := spoolResolves(w, key); n != 0 {
+		t.Fatalf("the alert was ended after %d calm Heartbeats", SpoolCalmBeats-1)
+	}
+	offer(id(1), 60) // dropping again: the count starts over
+	spoolRaises(w)
+	for i := 0; i < SpoolCalmBeats-1; i++ {
+		offer(id(1), 60)
+	}
+	if n := spoolResolves(w, key); n != 0 {
+		t.Fatalf("the alert was ended %d times before SpoolCalmBeats calm Heartbeats since the last rise", n)
+	}
+	// Another node's calm Heartbeats are its own key.
+	for i := 0; i < SpoolCalmBeats+2; i++ {
+		offer(id(2), 7)
+	}
+	if n := spoolResolves(w, key); n != 0 {
+		t.Fatalf("a calm node ended the alert of another: %d", n)
+	}
+	offer(id(1), 60)
+	if n := spoolResolves(w, key); n != 1 {
+		t.Fatalf("the alert was ended %d times after SpoolCalmBeats calm Heartbeats, want 1", n)
+	}
+	offer(id(1), 60)
+	if n := spoolResolves(w, key); n != 0 {
+		t.Fatalf("a calm Heartbeat after the end asked again: %d", n)
+	}
+	// A restart of the agent (a lower count) is calm, not a rise.
+	offer(id(1), 3)
+	if n := spoolRaises(w); n != 0 {
+		t.Fatalf("a lower count raised %d alerts", n)
+	}
+}

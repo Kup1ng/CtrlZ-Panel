@@ -163,7 +163,7 @@ func TestTheFirstLookAfterAStartEndsAnAlertAnEarlierProcessLeft(t *testing.T) {
 func TestAKindWithNoEndIsNeverResolvedByTheIngest(t *testing.T) {
 	w := newWorld(t, nil)
 	for _, k := range []store.HubAlertKind{store.HubAlertIngestBlockDropped, store.HubAlertIngestCheckpointLost, store.HubAlertIngestWALDropped,
-		store.HubAlertLogBatchRefused, store.HubAlertWALFull, store.HubAlertNodeLogBudget, store.HubAlertNodeSpoolDropping} {
+		store.HubAlertLogBatchRefused, store.HubAlertNodeSpoolDropping} {
 		w.in.alert.fire("warning", k, "x")
 		w.in.alert.ok(k, "x")
 		if n := len(w.res); n != 0 {
@@ -211,13 +211,167 @@ func TestTheKindsTheIngestEndsAreInTheMigrationsList(t *testing.T) {
 			t.Errorf("the ingest ends %s and hub_alert_close does not accept it", k)
 		}
 	}
-	if len(ends) != 3 {
-		t.Errorf("the ingest ends %v, want ingest_stopped, ingest_delayed and clickhouse_disk", ends)
+	if len(ends) != 5 {
+		t.Errorf("the ingest ends %v, want ingest_stopped, ingest_delayed, clickhouse_disk, hub_wal_full and node_log_budget", ends)
 	}
 	// The four records of a loss stay with an admin's ack: the function must not close them either.
 	for _, k := range []store.HubAlertKind{store.HubAlertIngestBlockDropped, store.HubAlertIngestCheckpointLost, store.HubAlertIngestWALDropped, store.HubAlertLogBatchRefused} {
 		if slices.Contains(accepted, string(k)) {
 			t.Errorf("hub_alert_close accepts %s, a record that an admin acknowledges", k)
 		}
+	}
+}
+
+// hub_wal_full is keyed by the node and raised by either of its streams, so it ends only when an append has been taken and the node's other
+// stream would take one too.
+func TestWALFullIsEndedOnlyWhenBothStreamsOfTheNodeTakeAppends(t *testing.T) {
+	w := newWorld(t, func(c *Config) { c.LogsQuota = 2000 })
+	key := node1.String()
+	start := (w.clk.now().Unix() - 900) / 300 * 300
+	var refused bool
+	for i := uint64(10); i < 60 && !refused; i++ {
+		refused = w.sendLogs(node1, w.logBatch(i, w.row(epA, ago(w, time.Minute), nil))).Refused != 0
+	}
+	if !refused || !w.alerted(store.HubAlertWALFull) {
+		t.Fatal("the logs WAL never filled")
+	}
+	ns := w.in.logs.get(node1)
+	ns.mu.Lock()
+	ns.quota = ns.log.Size() // exactly full, whatever the size of a batch
+	ns.mu.Unlock()
+	base := w.resolved(store.HubAlertWALFull, key)
+	// The counters stream takes an append, the logs stream is still full: the node is not clear.
+	if a := w.sendCounters(node1, w.counterBatch(1, start, 300, counterRows(epA))); !a.Durable {
+		t.Fatalf("counters: %+v", a)
+	}
+	if n := w.resolved(store.HubAlertWALFull, key) - base; n != 0 {
+		t.Fatalf("the alert was ended %d times while the logs WAL is full", n)
+	}
+	ns.mu.Lock()
+	ns.quota = 1 << 30
+	ns.mu.Unlock()
+	if a := w.sendCounters(node1, w.counterBatch(2, start+300, 300, counterRows(epA))); !a.Durable {
+		t.Fatalf("counters: %+v", a)
+	}
+	if n := w.resolved(store.HubAlertWALFull, key) - base; n != 1 {
+		t.Fatalf("the alert was ended %d times once both streams take appends, want 1", n)
+	}
+	if a := w.sendLogs(node1, w.logBatch(500, w.row(epA, ago(w, time.Minute), nil))); !a.Durable {
+		t.Fatalf("logs: %+v", a)
+	}
+	if n := w.resolved(store.HubAlertWALFull, key) - base; n != 1 {
+		t.Fatalf("a later append asked again: %d", n)
+	}
+	// Another node's key is not this node's.
+	if n := w.resolved(store.HubAlertWALFull, node2.String()); n != 0 {
+		t.Fatalf("node 2 never sent and has %d resolutions", n)
+	}
+	// The same state returning is a new alert at once.
+	before := w.raised(store.HubAlertWALFull)
+	ns.mu.Lock()
+	ns.quota = ns.log.Size()
+	ns.mu.Unlock()
+	w.sendLogs(node1, w.logBatch(501, w.row(epA, ago(w, time.Minute), nil)))
+	if w.raised(store.HubAlertWALFull) != before+1 {
+		t.Fatalf("a second fill raised %d times, want 1", w.raised(store.HubAlertWALFull)-before)
+	}
+}
+
+// A WAL that could not append for a cause that is gone (a failed segment create) is ended by the append that then works.
+func TestWALFullFromAFailedAppendIsEndedByTheNextAppend(t *testing.T) {
+	w := newWorld(t, func(c *Config) { c.SegmentBytes = 1 })
+	key := node1.String()
+	if a := w.sendLogs(node1, w.logBatch(1, w.row(epA, ago(w, time.Minute), nil))); !a.Durable {
+		t.Fatalf("the first batch: %+v", a)
+	}
+	blocker := filepath.Join(w.in.logs.root, node1.String(), "000000000002.seg")
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := w.logBatch(2, w.row(epA, ago(w, 2*time.Minute), nil))
+	if a := w.sendLogs(node1, second); a.Durable {
+		t.Fatalf("a batch the WAL could not take: %+v", a)
+	}
+	base := w.resolved(store.HubAlertWALFull, key)
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
+	if a := w.sendLogs(node1, second); !a.Durable {
+		t.Fatalf("the resend: %+v", a)
+	}
+	if n := w.resolved(store.HubAlertWALFull, key) - base; n != 1 {
+		t.Fatalf("the alert was ended %d times by the append that worked, want 1", n)
+	}
+}
+
+// node_log_budget ends with the UTC day that resets the budget, for a node that has gone quiet as well as for one that sends again.
+func TestNodeLogBudgetIsEndedByTheNewDayAndNotBefore(t *testing.T) {
+	w := newWorld(t, nil)
+	key := node1.String()
+	if !w.in.caps.intakeBudget(node1, w.clk.now(), 1, NodeDayLogBytes-10, false) {
+		t.Fatal("the first charge fits")
+	}
+	if a := w.sendLogs(node1, w.logBatch(1, w.row(epA, ago(w, time.Minute), nil))); a.Durable || !w.alerted(store.HubAlertNodeLogBudget) {
+		t.Fatalf("ack %+v", a)
+	}
+	ctx := context.Background()
+	w.in.stateOnce(ctx)
+	if n := w.resolved(store.HubAlertNodeLogBudget, key); n != 0 {
+		t.Fatalf("the alert was ended %d times on the day of the refusal", n)
+	}
+	w.clk.add(24 * time.Hour)
+	w.in.stateOnce(ctx) // a node that has gone quiet is ended by the look of the state loop
+	if n := w.resolved(store.HubAlertNodeLogBudget, key); n != 1 {
+		t.Fatalf("the alert was ended %d times by the new day, want 1", n)
+	}
+	w.in.stateOnce(ctx)
+	if n := w.resolved(store.HubAlertNodeLogBudget, key); n != 1 {
+		t.Fatalf("a second look asked again: %d", n)
+	}
+	// A node that sends on the new day: the batch ends it, and the sweep after finds nothing more.
+	w2 := newWorld(t, nil)
+	w2.in.caps.intakeBudget(node1, w2.clk.now(), 1, NodeDayLogBytes-10, false)
+	w2.sendLogs(node1, w2.logBatch(1, w2.row(epA, ago(w2, time.Minute), nil)))
+	w2.clk.add(24 * time.Hour)
+	if a := w2.sendLogs(node1, w2.logBatch(2, w2.row(epA, ago(w2, time.Minute), nil))); !a.Durable {
+		t.Fatalf("the batch of the new day: %+v", a)
+	}
+	w2.in.stateOnce(ctx)
+	if n := w2.resolved(store.HubAlertNodeLogBudget, key); n != 1 {
+		t.Fatalf("the alert was ended %d times, want 1", n)
+	}
+	// Another node's refusal is its own key.
+	if n := w2.resolved(store.HubAlertNodeLogBudget, node2.String()); n != 0 {
+		t.Fatalf("node 2 was never refused and has %d resolutions", n)
+	}
+}
+
+// After a restart the stopped flag is false while ClickHouse may still be failing: the row an earlier process raised is ended only once this
+// process has seen ClickHouse answer, and not at the first look.
+func TestIngestStoppedIsNotEndedAtTheFirstLookOfARestartWhileClickHouseIsUnproven(t *testing.T) {
+	ctx := context.Background()
+	// The gate has not opened: ClickHouse has not answered since the start.
+	w := newWorld(t, nil)
+	w.in.gate.Store(false)
+	w.in.stateOnce(ctx)
+	for _, s := range []string{"logs", "counters"} {
+		if n := w.resolved(store.HubAlertIngestStopped, s); n != 0 {
+			t.Fatalf("%s: ended %d times with the gate closed", s, n)
+		}
+	}
+	// The gate is open and a stream holds a batch it has not inserted: ClickHouse has answered the schema, but not an insert.
+	w2 := newWorld(t, nil)
+	w2.sendLogs(node1, w2.logBatch(1, w2.row(epA, ago(w2, time.Minute), nil)))
+	w2.in.stateOnce(ctx)
+	if n := w2.resolved(store.HubAlertIngestStopped, "logs"); n != 0 {
+		t.Fatalf("logs: ended %d times with a backlog and no insert", n)
+	}
+	if n := w2.resolved(store.HubAlertIngestStopped, "counters"); n != 1 {
+		t.Fatalf("counters has nothing to insert and a gate that answered: ended %d times, want 1", n)
+	}
+	w2.step(streamLogs)
+	w2.in.stateOnce(ctx)
+	if n := w2.resolved(store.HubAlertIngestStopped, "logs"); n != 1 {
+		t.Fatalf("logs: ended %d times after an insert, want 1", n)
 	}
 }

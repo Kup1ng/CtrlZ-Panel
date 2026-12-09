@@ -103,6 +103,10 @@ func (in *Ingest) stateOnce(ctx context.Context) {
 			in.alert.ok(store.HubAlertClickHouseDisk, "hub")
 		}
 	}
+	// A day roll ends the node_log_budget of every node it had turned away, whether or not the node has sent since.
+	for _, n := range in.caps.budgetEnded(now) {
+		in.alert.ok(store.HubAlertNodeLogBudget, n.String())
+	}
 	for _, s := range []streamKind{streamLogs, streamCounters} {
 		i := int(s) - 1
 		st := store.HubIngestState{BacklogBytes: in.backlog(s), State: "ok", DiskFreePct: int(in.diskPct.Load())}
@@ -134,7 +138,10 @@ func (in *Ingest) stateOnce(ctx context.Context) {
 		if behind.IsZero() {
 			behind = in.started.t
 		}
-		if !in.stopped[i].Load() {
+		// The stopped flag is not kept over a restart, so "not stopped" says nothing about ClickHouse until this process has seen it answer:
+		// the gate has opened, and the stream has inserted or has nothing to insert. Before that an alert an earlier process raised for a
+		// ClickHouse that is still down would be ended at the first look.
+		if !in.stopped[i].Load() && in.gate.Load() && (in.lastInsert[i].Load() > 0 || st.BacklogBytes == 0) {
 			in.alert.ok(store.HubAlertIngestStopped, s.name())
 		}
 		switch {

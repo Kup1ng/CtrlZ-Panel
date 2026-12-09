@@ -176,17 +176,36 @@ func (t *Telemetry) CoveragePass(ctx context.Context) {
 	_ = t.cfg.Store.HubCoverageCheck(wctx, t.cfg.Now())
 }
 
+// SpoolCalmBeats is how many Heartbeats in a row must show no new dropped rows before node_spool_dropping is ended. A spool that is over its
+// cap drops in bursts between Heartbeats, so one quiet beat does not mean the loss has stopped.
+const SpoolCalmBeats = 6
+
 // spoolDropping raises node_spool_dropping when a Heartbeat says the agent has deleted more log rows over its spool cap than the last one did
 // (5.5): the node is losing rows because the hub is away or slow. The count is since the agent started, so a lower number is a restart and
-// only moves the baseline.
+// only moves the baseline. SpoolCalmBeats Heartbeats in a row that did not rise end the alert (hub_alert_close, migration 0120).
 func (t *Telemetry) spoolDropping(node uuid.UUID, h *hubv1.Heartbeat) {
 	t.mu.Lock()
 	prev, seen := t.spoolRows[node]
 	t.spoolRows[node] = h.SpoolDroppedRows
+	rose := seen && h.SpoolDroppedRows > prev
+	calm := 0
+	if !rose {
+		calm = min(t.spoolCalm[node]+1, SpoolCalmBeats)
+	}
+	t.spoolCalm[node] = calm
 	t.mu.Unlock()
-	// The first Heartbeat from a node since this hub started only sets the baseline: the count is since the agent started, so a drop that
-	// ended long ago would otherwise raise the alert again at every hub restart.
-	if seen && h.SpoolDroppedRows > prev {
-		t.raise("warning", store.HubAlertNodeSpoolDropping, map[string]string{"key": node.String()}, nil)
+	key := node.String()
+	switch {
+	case rose:
+		// The first Heartbeat from a node since this hub started only sets the baseline: the count is since the agent started, so a drop
+		// that ended long ago would otherwise raise the alert again at every hub restart.
+		notRaised := t.spoolOpen.Raising(key)
+		if !t.raise("warning", store.HubAlertNodeSpoolDropping, map[string]string{"key": key}, notRaised) {
+			notRaised()
+		}
+	case calm >= SpoolCalmBeats:
+		// Asked at every calm beat from here on: Good costs a lookup unless a resolution is owed, and one that was refused or failed is
+		// then asked again.
+		t.spoolOpen.Good(key)
 	}
 }

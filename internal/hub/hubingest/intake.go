@@ -67,9 +67,10 @@ func (s *stats) snapshot() map[string]uint64 {
 // alerter raises an alert at most once in Every for one kind and key, so a condition that holds for hours is one row and not a stream
 // of inserts (the alerts table also holds one open row for a kind and key).
 //
-// The kinds in open are the ones that describe a state which ends by itself (ingest_stopped, ingest_delayed, clickhouse_disk): the
-// caller says ok when the state is over and the alerter asks hub_alert_close to end the row (migration 0120). The other kinds are records
-// of a loss or of a node's own condition and stay open until an admin acknowledges them.
+// The kinds in open are the ones that describe a state which ends by itself (ingest_stopped, ingest_delayed, clickhouse_disk,
+// hub_wal_full, node_log_budget): the caller says ok when the state is over and the alerter asks hub_alert_close to end the row (migration
+// 0120). node_spool_dropping ends too, but its Heartbeats are in hubtel, which follows it. The other kinds are records of a loss and stay
+// open until an admin acknowledges them.
 type alerter struct {
 	raise func(sev string, kind store.HubAlertKind, params map[string]string) bool
 	now   func() time.Time
@@ -83,7 +84,7 @@ type alerter struct {
 // the answer for a hub with no telemetry pool and for a test double that only raises.
 func newAlerter(raise func(string, store.HubAlertKind, map[string]string) bool, resolve hubalert.Resolve, now func() time.Time) *alerter {
 	a := &alerter{raise: raise, now: now, every: time.Hour, open: map[store.HubAlertKind]*hubalert.Open{}}
-	for _, k := range []store.HubAlertKind{store.HubAlertIngestStopped, store.HubAlertIngestDelayed, store.HubAlertClickHouseDisk} {
+	for _, k := range []store.HubAlertKind{store.HubAlertIngestStopped, store.HubAlertIngestDelayed, store.HubAlertClickHouseDisk, store.HubAlertWALFull, store.HubAlertNodeLogBudget} {
 		a.open[k] = hubalert.NewOpen(k, resolve, now)
 	}
 	return a
@@ -118,6 +119,15 @@ func (a *alerter) fire(sev string, kind store.HubAlertKind, key string) {
 			notRaised()
 		}
 	}
+}
+
+// owes says whether ok for kind and key would ask for a resolution now, so a caller whose proof of the end costs a statfs pays it only then.
+func (a *alerter) owes(kind store.HubAlertKind, key string) bool {
+	if a == nil {
+		return false
+	}
+	o := a.open[kind]
+	return o != nil && o.Owes(key)
 }
 
 // ok says the state of kind for key does not hold now. It ends the open alert of a kind that has an end, and it forgets the hourly wait
@@ -170,6 +180,11 @@ func (in *Ingest) Logs(ctx context.Context, node uuid.UUID, b *telemetryv1.LogBa
 			in.alert.fire("warning", store.HubAlertNodeLogBudget, key)
 			return false
 		}
+		// A batch that fits ends the alert only when the node was not turned away today: the end of this kind is the new day. A node that
+		// has not been refused also closes the row an earlier process left (the first look of hubalert.Open).
+		if !in.caps.budgetRefused(node) {
+			in.alert.ok(store.HubAlertNodeLogBudget, key)
+		}
 		return true
 	}, func() { in.caps.refund(node, int(b.Count), len(b.Sealed)) })
 }
@@ -220,6 +235,7 @@ func (in *Ingest) append(ctx context.Context, ns *nodeStream, root string, kind 
 		in.alert.fire("warning", store.HubAlertWALFull, ns.node.String())
 		return refuse()
 	}
+	in.walRecovered(ns, kind)
 	e := &ringEntry{id: id, done: make(chan struct{})}
 	ns.ring.add(e)
 	ns.mu.Unlock()
@@ -245,6 +261,36 @@ func (in *Ingest) append(ctx context.Context, ns *nodeStream, root string, kind 
 		}
 	})
 	return in.answer(ctx, e)
+}
+
+// walRecovered ends hub_wal_full for the node when an append has just been taken and the node's other stream would take one too: the
+// alert is keyed by the node and raised by either stream, so it is over only when neither is full. The check is paid only when an end is
+// owed (hubalert.Open.Owes), not at every append. The caller holds ns.mu.
+func (in *Ingest) walRecovered(ns *nodeStream, kind hubwal.Kind) {
+	key := ns.node.String()
+	if !in.alert.owes(store.HubAlertWALFull, key) {
+		return
+	}
+	own, other := in.logs, in.counters
+	if kind != kindLogs {
+		own, other = in.counters, in.logs
+	}
+	if !walAccepts(ns, own.root) {
+		return
+	}
+	if o := other.get(ns.node); o != nil && !walAccepts(o, other.root) {
+		return
+	}
+	in.alert.ok(store.HubAlertWALFull, key)
+}
+
+// walCloseFraction is how far under its quota a WAL must be to count as taking appends again, so a stream that sits at the quota and
+// takes a small batch now and then is one alert and not a row for each.
+const walCloseFraction = 0.9
+
+// walAccepts says whether a stream is clear of both of the refusals of append: its quota and the free floor of its disk.
+func walAccepts(ns *nodeStream, root string) bool {
+	return float64(ns.log.Size()) < float64(ns.quota)*walCloseFraction && freeFraction(root) >= MinFreeFraction
 }
 
 // answer waits for the fsync of an entry and says what the node is told. A nil answer means the stream ended first.
