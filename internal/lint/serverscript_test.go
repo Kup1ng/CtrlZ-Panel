@@ -38,7 +38,7 @@ const (
 func ssUnits() []string {
 	return []string{
 		"apt-daily.timer", "apt-daily.service", "apt-daily-upgrade.timer", "apt-daily-upgrade.service", "motd-news.timer",
-		"motd-news.service", "esm-cache.service", "fwupd-refresh.timer", "fwupd-refresh.service",
+		"motd-news.service", "esm-cache.service", "apt-news.service", "update-notifier-motd.timer", "update-notifier-motd.service", "fwupd-refresh.timer", "fwupd-refresh.service",
 		"update-notifier-download.timer", "update-notifier-download.service",
 	}
 }
@@ -50,6 +50,8 @@ type ssBox struct {
 	root  string
 	stub  string
 	bin   string
+	// dir is the working directory of the script; empty means the test process's own.
+	dir string
 }
 
 // ssShells are the shells the tests run the script in.
@@ -106,7 +108,14 @@ while [ $# -gt 0 ]; do
   [ "$1" = --output ] && out=$2
   shift
 done
-[ "$(cat '`+slash+`/curl_rc')" = 0 ] || exit "$(cat '`+slash+`/curl_rc')"
+if [ -s '`+slash+`/curl_seq' ]; then
+  rc=$(head -n 1 '`+slash+`/curl_seq')
+  tail -n +2 '`+slash+`/curl_seq' > '`+slash+`/curl_seq.tmp'
+  mv '`+slash+`/curl_seq.tmp' '`+slash+`/curl_seq'
+else
+  rc=$(cat '`+slash+`/curl_rc')
+fi
+[ "$rc" = 0 ] || exit "$rc"
 cp '`+slash+`/node.sh.body' "$out"
 `)
 	write("dpkg", `cat '`+slash+`/arch'`+"\n")
@@ -166,6 +175,7 @@ func (b *ssBox) run(stdin string, args ...string) (string, int) {
 	// The program is the host shell, found with LookPath: dockerexec_test.go lists this file in execFromVariable.
 	sh := b.sh
 	cmd := exec.Command(sh, append([]string{script}, args...)...)
+	cmd.Dir = b.dir
 	path := filepath.ToSlash(b.bin) + string(os.PathListSeparator) + os.Getenv("PATH")
 	if b.shDir != "" {
 		path += string(os.PathListSeparator) + b.shDir
@@ -637,4 +647,63 @@ func TestServerScriptSourceHoldsTheFixedLimits(t *testing.T) {
 	if regexp.MustCompile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]").Match(src) {
 		t.Errorf("a raw control byte in server.sh")
 	}
+}
+
+// ---- the fetch of node.sh: cut connections and the bound (9.6, O11-r1-1, O11-r1-2) --------------------------------------
+
+func TestServerScriptNodeFetchRetriesACutConnectionUpToFourTimesAndNeverAPinMismatch(t *testing.T) {
+	forShells(t, func(t *testing.T, b *ssBox) {
+		sha := b.nodeScript("#!/bin/sh\ncat >/dev/null\n")
+		// Every exit code of the retry list is tried again, and a later good try succeeds and runs node.sh.
+		for _, rc := range []string{"7", "18", "35", "52", "55", "56"} {
+			_ = os.Remove(filepath.Join(b.stub, "calls.log"))
+			b.setStub("curl_seq", rc+"\n"+rc+"\n")
+			out, got := b.run(ssToken+"\n", ssNodeArgs(sha)...)
+			if got != 0 || strings.Count(b.calls(), "curl ") != 3 {
+				t.Fatalf("curl exit %s: exit %d, %d curl calls, want a good run on the third\n%s\n%s", rc, got, strings.Count(b.calls(), "curl "), out, b.calls())
+			}
+		}
+		// Four repeats after the first try are allowed: the fifth try is the last one.
+		_ = os.Remove(filepath.Join(b.stub, "calls.log"))
+		b.setStub("curl_seq", "56\n56\n56\n56\n")
+		if out, got := b.run(ssToken+"\n", ssNodeArgs(sha)...); got != 0 || strings.Count(b.calls(), "curl ") != 5 {
+			t.Fatalf("four cut connections then a good one: exit %d, %d curl calls\n%s", got, strings.Count(b.calls(), "curl "), out)
+		}
+		// Five cut connections in a row: it gives up, naming the tries, and runs and turns off nothing.
+		_ = os.Remove(filepath.Join(b.stub, "calls.log"))
+		b.setStub("curl_seq", "56\n56\n56\n56\n56\n56\n")
+		out, got := b.run(ssToken+"\n", ssNodeArgs(sha)...)
+		if got != 1 || !strings.Contains(out, "curl exit 56 after 5 tries") || strings.Count(b.calls(), "curl ") != 5 || strings.Contains(b.calls(), "systemctl") {
+			t.Fatalf("exit %d\n%s\n%s", got, out, b.calls())
+		}
+		// Any other failure is not tried again.
+		_ = os.Remove(filepath.Join(b.stub, "calls.log"))
+		b.setStub("curl_seq", "22\n")
+		if out, got = b.run(ssToken+"\n", ssNodeArgs(sha)...); got != 1 || !strings.Contains(out, "curl exit 22") || strings.Count(b.calls(), "curl ") != 1 {
+			t.Fatalf("exit %d\n%s\n%s", got, out, b.calls())
+		}
+	})
+}
+
+// ---- where ctrlz-host is looked for (O11-r1-3) ----------------------------------------------------------------------------
+
+func TestServerScriptPanelNeverTakesCtrlzHostFromTheWorkingDirectory(t *testing.T) {
+	forShells(t, func(t *testing.T, b *ssBox) {
+		bin, sum := ssHostBinary(t, b)
+		// The caller's directory holds a binary and the hash file beside it, as a planted pair would.
+		if err := os.WriteFile(bin+".sha256", []byte(sum+"  ctrlz-host\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		b.dir = filepath.Dir(bin)
+		out, rc := b.run("", "panel", "install", "--root-hash", ssRootSHA)
+		if rc != 1 || !strings.Contains(out, "ctrlz-host binary is not there") || fileExists(filepath.Join(b.stub, "host.ran")) {
+			t.Fatalf("exit %d, the binary of the working directory was used\n%s", rc, out)
+		}
+		// The message of a good run names the file that was checked and run.
+		b.dir = ""
+		out, rc = b.run("", "panel", "--host-bin", filepath.ToSlash(bin), "--host-sha256", sum, "install", "--root-hash", ssRootSHA)
+		if rc != 0 || !strings.Contains(out, "("+filepath.ToSlash(bin)+") matches its SHA-256") {
+			t.Fatalf("exit %d\n%s", rc, out)
+		}
+	})
 }

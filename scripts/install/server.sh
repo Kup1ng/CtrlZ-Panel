@@ -208,11 +208,11 @@ run_panel() {
 	*) die "only keys and install are run from here; every other command of ctrlz-host is run as ctrlz once the install is done" ;;
 	esac
 	if [ -z "$HOSTBIN" ]; then
-		if [ -e ./ctrlz-host ]; then
-			HOSTBIN=./ctrlz-host
-		else
-			HOSTBIN=$(dirname "$0")/ctrlz-host
-		fi
+		# Only the directory this script was read from, never the caller's working directory: a directory that
+		# another account can write (/tmp, a home) would supply both the binary and the .sha256 it is checked
+		# against, and the binary runs as root. The directory is made absolute so the message below names the file.
+		_dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || die 'cannot find the directory of this script; give --host-bin'
+		HOSTBIN=$_dir/ctrlz-host
 	fi
 	# A link may point anywhere the next user can change.
 	[ -f "$HOSTBIN" ] && [ ! -L "$HOSTBIN" ] || die 'the ctrlz-host binary is not there (a regular file, not a link); give --host-bin'
@@ -228,7 +228,7 @@ run_panel() {
 	cp "$HOSTBIN" "$WORK/ctrlz-host" || die 'cannot copy ctrlz-host'
 	chmod 0700 "$WORK/ctrlz-host"
 	printf '%s  %s\n' "$HOSTSUM" "$WORK/ctrlz-host" | sha256sum -c --status - || die 'ctrlz-host does not match its SHA-256; nothing was run'
-	say 'ctrlz-host matches its SHA-256'
+	say "ctrlz-host ($HOSTBIN) matches its SHA-256"
 	_rc=0
 	"$WORK/ctrlz-host" "$@" || _rc=$?
 	exit "$_rc"
@@ -283,7 +283,7 @@ check_resolver() {
 
 # The host's own downloads (p6-ops 9.6, question 5): a node downloads from the panel only, and the `os` class replaces
 # these. Each unit is masked, which stops it and keeps a package's postinst from enabling it again.
-DOWNLOAD_UNITS="apt-daily.timer apt-daily.service apt-daily-upgrade.timer apt-daily-upgrade.service motd-news.timer motd-news.service esm-cache.service fwupd-refresh.timer fwupd-refresh.service update-notifier-download.timer update-notifier-download.service"
+DOWNLOAD_UNITS="apt-daily.timer apt-daily.service apt-daily-upgrade.timer apt-daily-upgrade.service motd-news.timer motd-news.service esm-cache.service apt-news.service update-notifier-motd.timer update-notifier-motd.service fwupd-refresh.timer fwupd-refresh.service update-notifier-download.timer update-notifier-download.service"
 
 stop_host_downloads() {
 	_failed=
@@ -302,8 +302,8 @@ stop_host_downloads() {
 }
 
 # fetch_script: node.sh from the hub, under the hub's key pin and nowhere else. -k skips only the chain, which no
-# public root signs; the pin is the authentication. A cut connection is tried again a few times, as node.sh does for
-# its own requests, because the hub's door closes a source that opens connections too fast.
+# public root signs; the pin is the authentication. A cut connection is tried again up to 4 times (5 tries in
+# all, the bound of 9.6, which a test pins), as node.sh does for its own requests, because the hub's door closes a source that opens connections too fast.
 fetch_script() {
 	_n=1
 	while :; do
@@ -316,7 +316,7 @@ fetch_script() {
 		7 | 18 | 35 | 52 | 55 | 56) ;;
 		*) die "fetching node.sh failed (curl exit $_rc)" ;;
 		esac
-		[ "$_n" -lt 4 ] || die "fetching node.sh failed (curl exit $_rc after $_n tries)"
+		[ "$_n" -lt 5 ] || die "fetching node.sh failed (curl exit $_rc after $_n tries)"
 		sleep "$_n"
 		_n=$((_n + 1))
 	done
