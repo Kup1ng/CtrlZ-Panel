@@ -202,10 +202,10 @@ func (d *DB) Catalog(ctx context.Context) (cur store.CatalogVersionRow, found bo
 	return cur, found, err
 }
 
-// QuarantinedSeqs lists the seqs two nodes reported the same failure on.
-func (d *DB) QuarantinedSeqs(ctx context.Context, limit int) (out []uint64, err error) {
+// FailedCatalogVersions lists the versions whose table two active nodes reported as unusable.
+func (d *DB) FailedCatalogVersions(ctx context.Context, limit int) (out []uint64, err error) {
 	err = d.st.WithGlobal(ctx, readOnly(), func(g store.GlobalTx) (err error) {
-		out, err = g.CompilerQuarantinedSeqs(limit)
+		out, err = g.CompilerFailedCatalogVersions(limit)
 		return err
 	})
 	return out, err

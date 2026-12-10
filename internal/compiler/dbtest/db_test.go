@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"sync"
 	"testing"
@@ -140,7 +141,7 @@ func TestTheCompilerWritesWhatTheRealTablesHold(t *testing.T) {
 	c := w.compiler(t, "w1")
 	w.run(t, c)
 
-	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n == 0 {
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log`); n == 0 {
 		t.Fatal("nothing was written")
 	}
 	if n := w.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`); n != 0 {
@@ -161,7 +162,7 @@ func TestTheCompilerWritesWhatTheRealTablesHold(t *testing.T) {
 	if n := w.count(t, `SELECT count(*) FROM ctrlz.policy_artifacts WHERE gc_after_seq IS NULL`); n < 2 {
 		t.Fatalf("%d bound artifacts", n)
 	}
-	before := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`)
+	before := w.count(t, `SELECT count(*) FROM ctrlz.config_log`)
 
 	// A second process sees the same log and adds nothing, and a change of tenant A reaches the log without touching B.
 	if err := w.db.Exec(w.ctx, `DELETE FROM ctrlz.leases WHERE name = 'compiler'`); err != nil {
@@ -169,7 +170,7 @@ func TestTheCompilerWritesWhatTheRealTablesHold(t *testing.T) {
 	}
 	c2 := w.compiler(t, "w2")
 	w.run(t, c2)
-	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != before {
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log`); n != before {
 		t.Fatalf("a restart wrote %d entries", n-before)
 	}
 	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.rules (tenant_id, profile_id, rule_key, match_kind, action) VALUES ($1, $2, 'new.example.test', 'domain', 'block')`, w.A.Tenant, w.A.Profile); err != nil {
@@ -180,7 +181,7 @@ func TestTheCompilerWritesWhatTheRealTablesHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.run(t, c2)
-	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != before+1 {
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log`); n != before+1 {
 		t.Fatalf("a change of one profile wrote %d entries, want 1", n-before)
 	}
 	if n := w.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`); n != 0 {
@@ -218,7 +219,7 @@ func TestAnEntryThatMeetsAMovedHeadIsRefused(t *testing.T) {
 	if err := db.Commit(w.ctx, gap); !errors.Is(err, compiler.ErrHeadMoved) {
 		t.Fatalf("a gap: %v", err)
 	}
-	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != 1 {
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log`); n != 1 {
 		t.Fatalf("%d rows in the log", n)
 	}
 }
@@ -355,10 +356,6 @@ func TestTwoNodesFailingTheCurrentCatalogSwapItBack(t *testing.T) {
 	}
 	c := w.compiler(t, "w1")
 	w.run(t, c)
-	var seq int64
-	if err := w.db.Scan(w.ctx, `SELECT max(seq) FROM ctrlz.config_log WHERE class = 'catalog'`, nil, &seq); err != nil {
-		t.Fatal(err)
-	}
 	if got := c.View().Catalog.CatalogVersion; int64(got) != v2.Version {
 		t.Fatalf("version %d in force, want %d", got, v2.Version)
 	}
@@ -369,9 +366,22 @@ func TestTwoNodesFailingTheCurrentCatalogSwapItBack(t *testing.T) {
 		}
 		return st
 	}
+	// The table a node reports is the hash of a file of the version; the hub stores it as hex.
+	hashOf := func(v int64) string {
+		var h string
+		if err := w.db.Scan(w.ctx, `SELECT encode(hash, 'hex') FROM ctrlz.catalog_filter_table WHERE version = $1 ORDER BY filter_id, mode LIMIT 1`, []any{v}, &h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	bad := hashOf(v2.Version)
 	node := func(name string) string {
 		var id string
-		if err := w.db.Scan(w.ctx, `INSERT INTO ctrlz.nodes (slot, name, status) SELECT COALESCE(max(slot), 0) + 1, $1::text, 'pending' FROM ctrlz.nodes RETURNING id::text`, []any{name}, &id); err != nil {
+		if err := w.db.Scan(w.ctx, `INSERT INTO ctrlz.nodes (slot, name, status, dns_advertised_ip, dns_bind_ip)
+SELECT COALESCE(max(slot), 0) + 1, $1::text, 'pending', ('192.0.2.' || (COALESCE(max(slot), 0) + 1))::inet, ('192.0.2.' || (COALESCE(max(slot), 0) + 1))::inet FROM ctrlz.nodes RETURNING id::text`, []any{name}, &id); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.db.Exec(w.ctx, `UPDATE ctrlz.nodes SET status = 'active' WHERE id = $1::uuid`, id); err != nil {
 			t.Fatal(err)
 		}
 		return id
@@ -381,17 +391,44 @@ func TestTwoNodesFailingTheCurrentCatalogSwapItBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n1, n2 := node("q1"), node("q2")
-	// One node's report acts locally and changes nothing here; two reports of different items or reasons are two failures, not one.
-	report(n1, seq, "aa", "bad_table")
-	report(n2, seq, "bb", "bad_table")
-	w.clk.t = w.clk.t.Add(time.Minute)
-	w.run(t, c)
-	if state(v2.Version) != "current" || state(v1.Version) != "previous" {
-		t.Fatalf("the states moved on reports that are not the same failure: %s %s", state(v2.Version), state(v1.Version))
+	unchanged := func(what string) {
+		t.Helper()
+		w.clk.t = w.clk.t.Add(time.Minute)
+		w.run(t, c)
+		if state(v2.Version) != "current" || state(v1.Version) != "previous" {
+			t.Fatalf("%s: the states moved: %s %s", what, state(v2.Version), state(v1.Version))
+		}
 	}
+	n1, n2, n3 := node("q1"), node("q2"), node("q3")
+	// One node's report acts locally and changes nothing here; reports of different items or reasons are different failures, not one.
+	report(n1, 40, "aa", "bad_table")
+	report(n2, 40, "bb", "bad_table")
+	report(n1, 41, bad, "reason_a")
+	report(n2, 41, bad, "reason_b")
+	unchanged("not the same failure")
+	// A node that was revoked no longer speaks for the fleet, whatever it reported before.
+	report(n1, 42, bad, "revoked_peer")
+	report(n3, 42, bad, "revoked_peer")
+	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.nodes SET status = 'revoked' WHERE id = $1::uuid`, n3); err != nil {
+		t.Fatal(err)
+	}
+	unchanged("a revoked node's report")
+	// A report older than the window does not count, and a cleared one neither.
+	for _, n := range []string{n1, n2} {
+		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason, reported_at) VALUES ($1::uuid, 43, $2, 'stale', now() - interval '15 days')`, n, bad); err != nil {
+			t.Fatal(err)
+		}
+		report(n, 44, bad, "cleared")
+	}
+	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.node_quarantine SET cleared_at = now() WHERE reason = 'cleared'`); err != nil {
+		t.Fatal(err)
+	}
+	unchanged("a stale and a cleared report")
+	// Two active nodes, each at the head it had when it judged the set (not the seq of the entry that carried the reference, and not the same
+	// seq), report the table of the current version: it is failed and the previous one is current again.
 	before := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`)
-	report(n2, seq, "aa", "bad_table")
+	report(n1, 900, bad, "bad_table")
+	report(n2, 1_000_003, bad, "bad_table")
 	w.clk.t = w.clk.t.Add(time.Minute)
 	w.run(t, c)
 	if state(v2.Version) != "failed" || state(v1.Version) != "current" {
@@ -409,16 +446,43 @@ func TestTwoNodesFailingTheCurrentCatalogSwapItBack(t *testing.T) {
 	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != before+1 || state(v1.Version) != "current" {
 		t.Fatal("the same reports acted twice")
 	}
-	// A cleared report no longer counts.
-	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.node_quarantine SET cleared_at = now()`); err != nil {
+}
+
+// A table that the previous and the current version both hold is reported once by two nodes: the previous one is failed first, and the
+// current one, with nothing left to return to, stays. The query lists the previous version first for that.
+func TestATableOfBothVersionsFailsThePreviousFirst(t *testing.T) {
+	w := newWorld(t)
+	shared := sha256.Sum256([]byte("a shared table"))
+	sum := hex.EncodeToString(shared[:])
+	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.catalog_versions (version, key, state) VALUES (5, decode(repeat('ab', 16), 'hex'), 'previous'), (6, decode(repeat('ab', 16), 'hex'), 'current');
+INSERT INTO ctrlz.catalog_filter_table (filter_id, mode, version, hash, size, entries) VALUES ('ads-trackers', 'strict', 5, decode('`+sum+`', 'hex'), 1, 0), ('ads-trackers', 'strict', 6, decode('`+sum+`', 'hex'), 1, 0)`); err != nil {
 		t.Fatal(err)
 	}
-	var seqs []uint64
-	if err := w.st.WithGlobal(w.ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
-		seqs, err = g.CompilerQuarantinedSeqs(10)
-		return err
-	}); err != nil || len(seqs) != 0 {
-		t.Fatalf("cleared reports counted: %v %v", seqs, err)
+	for i, slot := range []int{1, 2} {
+		var id string
+		if err := w.db.Scan(w.ctx, `INSERT INTO ctrlz.nodes (slot, name, status, dns_advertised_ip, dns_bind_ip) VALUES ($1::smallint, $2::text, 'pending', $3::inet, $3::inet) RETURNING id::text`, []any{slot, fmt.Sprintf("n%d", slot), fmt.Sprintf("192.0.2.%d", slot)}, &id); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.db.Exec(w.ctx, `UPDATE ctrlz.nodes SET status = 'active' WHERE id = $1::uuid`, id); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason) VALUES ($1::uuid, $2, $3, 'bad_table')`, id, 10+i, sum); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := compiler.NewDB(w.st)
+	got, err := db.FailedCatalogVersions(w.ctx, 4)
+	if err != nil || len(got) != 2 || got[0] != 5 || got[1] != 6 {
+		t.Fatalf("the versions named: %v %v, want the previous (5) before the current (6)", got, err)
+	}
+	c := w.compiler(t, "w1")
+	w.run(t, c)
+	var s5, s6 string
+	if err := w.db.Scan(w.ctx, `SELECT (SELECT state FROM ctrlz.catalog_versions WHERE version = 5), (SELECT state FROM ctrlz.catalog_versions WHERE version = 6)`, nil, &s5, &s6); err != nil {
+		t.Fatal(err)
+	}
+	if s5 != "failed" || s6 != "current" {
+		t.Fatalf("states %s %s, want the previous failed and the current kept", s5, s6)
 	}
 }
 
@@ -555,7 +619,7 @@ func TestACommitChecksItsFilesUnderTheLogLock(t *testing.T) {
 	if err := db.Commit(w.ctx, second); !errors.Is(err, boom) {
 		t.Fatalf("a failed file write: %v", err)
 	}
-	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != 1 {
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log`); n != 1 {
 		t.Fatalf("%d rows in the log, an entry without its files was written", n)
 	}
 }

@@ -91,7 +91,7 @@ func loadFixture(ctx context.Context, path string, getenv Getenv, out io.Writer)
 const defaultCatalogDir = "/srv/ctrlz/catalog"
 
 // both puts a file into two stores, the first one first.
-type both [2]catalogfx.Files
+type both []catalogfx.Files
 
 func (b both) Put(hash, data []byte) error {
 	for _, f := range b {

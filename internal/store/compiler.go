@@ -444,29 +444,45 @@ func (g GlobalTx) CompilerCatalogCurrent() (CatalogVersionRow, bool, error) {
 	return c, true, sanitize(rw.Err())
 }
 
-// The quarantine seqs that two nodes reported (p4-nodes 6.4, p6-catalog 6.5): the compiler reads node_quarantine (grant S) to find the entry a
-// catalog version failed on. The same item and reason from two distinct nodes, both still uncleared, is the rule the hub's alert uses
-// (HubQuarantineAdd); the newest seqs first, so a bound keeps the ones that matter.
-const qCompilerQuarantineSeqs = `SELECT seq FROM ctrlz.node_quarantine WHERE cleared_at IS NULL
-GROUP BY seq, item, reason HAVING count(DISTINCT node_id) >= 2 ORDER BY seq DESC LIMIT $1`
+// The catalog versions that two nodes failed (p4-nodes 6.4, p6-catalog 6.5). The node reports a table that matches its hash and does not open as a
+// QuarantineReport whose item is the table's hash, at its own applied seq (Node reportCatalogBlob), and the hub stores the item as hex. The seq is
+// the node's head when it judged the set, not the seq of the entry that carried the reference, and two nodes judge at different heads, so the
+// version is found by the hash: the current and previous versions that hold a table or file of that hash. Only an active node counts (a revoked
+// node's rows stay but no longer speak for the fleet), and only a report no older than CompilerReportWindow, so the aggregate does not grow with
+// the table. The same item and reason from two distinct nodes is the rule the hub's alert uses (HubQuarantineAdd). A previous version is listed
+// before the current one: when both hold the table, the previous is failed first and the current then has nothing to return to.
+const qCompilerFailedCatalogVersions = `WITH reported AS (
+  SELECT q.item FROM ctrlz.node_quarantine q JOIN ctrlz.nodes n ON n.id = q.node_id AND n.status = 'active'
+  WHERE q.cleared_at IS NULL AND q.reported_at > now() - ($2::int * interval '1 second')
+  GROUP BY q.item, q.reason HAVING count(DISTINCT q.node_id) >= 2
+), held AS (
+  SELECT version, encode(hash, 'hex') AS item FROM ctrlz.catalog_filter_table
+  UNION
+  SELECT version, encode(hash, 'hex') FROM ctrlz.catalog_file
+)
+SELECT v.version FROM ctrlz.catalog_versions v JOIN held h ON h.version = v.version
+WHERE v.state IN ('current', 'previous') AND h.item IN (SELECT item FROM reported)
+GROUP BY v.version, v.state ORDER BY (v.state = 'previous') DESC, v.version DESC LIMIT $1`
 
-// CompilerQuarantinedSeqs lists up to limit distinct log seqs on which at least two nodes reported the same quarantined item for the same
-// reason, newest first. The compiler maps a seq to the catalog version its entry carried and compensates that version.
-func (g GlobalTx) CompilerQuarantinedSeqs(limit int) ([]uint64, error) {
-	rows, err := g.tx.Query(g.ctx, qCompilerQuarantineSeqs, int32(limit))
+// CompilerReportWindow is how old a node's report may be and still count: a report is made once per reference, and a version that is still
+// current or previous after this long has been judged by the worker or the admin.
+const CompilerReportWindow = 14 * 24 * time.Hour
+
+// CompilerFailedCatalogVersions lists up to limit catalog versions, current or previous, that hold a table two active nodes reported as
+// quarantined for the same reason; a previous version first. The compiler compensates each (CompilerCatalogCompensate).
+func (g GlobalTx) CompilerFailedCatalogVersions(limit int) ([]uint64, error) {
+	rows, err := g.tx.Query(g.ctx, qCompilerFailedCatalogVersions, int32(limit), int32(CompilerReportWindow/time.Second))
 	if err != nil {
 		return nil, sanitize(err)
 	}
 	defer rows.Close()
 	var out []uint64
 	for rows.Next() {
-		var s int64
-		if err := rows.Scan(&s); err != nil {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
 			return nil, sanitize(err)
 		}
-		if n := len(out); n == 0 || out[n-1] != uint64(s) {
-			out = append(out, uint64(s))
-		}
+		out = append(out, uint64(v))
 	}
 	return out, sanitize(rows.Err())
 }

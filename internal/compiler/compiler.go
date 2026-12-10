@@ -184,10 +184,9 @@ type Compiler struct {
 	cost map[uuid.UUID]uint64
 	// blobUse is the bytes of new blob files each tenant caused in its current window.
 	blobUse map[uuid.UUID]*blobUse
-	// compensateAt is when the reports were last read, and judged the seqs already acted on or found to carry no catalog (compensate). Both
-	// live in memory: a new lease reads the reports again, and a version already failed answers CompensationNone.
+	// compensateAt is when the node reports were last read (compensate). It is in memory only: a new lease reads them again at once. Nothing
+	// is remembered about what was answered, because the store call is idempotent and what it answered can change with a release.
 	compensateAt time.Time
-	judged       map[uint64]bool
 	// compile is CompileTenantWith; a test replaces it.
 	compile func(in *TenantInput, now time.Time, prev func(string) *policyv1.EndpointRecord) *Output
 }
@@ -199,7 +198,7 @@ func New(cfg Config) (*Compiler, error) {
 	}
 	cfg.defaults()
 	return &Compiler{cfg: cfg, seen: map[uuid.UUID]time.Time{}, alerted: map[string]time.Time{}, needCatalog: map[uuid.UUID]bool{}, retry: map[uuid.UUID]bool{}, waiting: map[uuid.UUID]time.Time{}, compile: CompileTenantWith,
-		cost: map[uuid.UUID]uint64{}, blobUse: map[uuid.UUID]*blobUse{}, judged: map[uint64]bool{}}, nil
+		cost: map[uuid.UUID]uint64{}, blobUse: map[uuid.UUID]*blobUse{}}, nil
 }
 
 // blobUse is one tenant's new blob bytes in a window that began at start.
@@ -350,7 +349,7 @@ func (c *Compiler) drop() {
 	// full pass after the next lease refills it. Kept, a stale entry would raise catalog_missing for a tenant that has switched off.
 	c.needCatalog = map[uuid.UUID]bool{}
 	c.first, c.last = time.Time{}, time.Time{}
-	c.compensateAt, c.judged = time.Time{}, map[uint64]bool{}
+	c.compensateAt = time.Time{}
 }
 
 // load builds the view: the latest snapshot that reads, plus the entries after it, each checked against the chain.
@@ -612,66 +611,40 @@ func catalogRef(cur *store.CatalogVersionRow) (*policyv1.CatalogRef, error) {
 	return ref, nil
 }
 
-// compensate is the compiler's part of the undo of 6.5: when two nodes report the same quarantined item at the seq of an entry that carried a
-// catalog reference, the version of that reference is failed and the previous one made current again (CatalogCompensate, under the release
-// lock, which it takes before the log's lock is ever asked for). The pass that follows reads the version now current and writes the entry
-// that restores the previous reference; a failed version is never current again, so none is emitted twice.
+// compensate is the compiler's part of the undo of 6.5: when two active nodes report the same quarantined table of a catalog version, that
+// version is failed and, when it is the current one with a previous behind it, the previous one is made current again (CatalogCompensate,
+// under the release lock, which it takes before the log's lock is ever asked for). The pass that follows reads the version now current and
+// writes the entry that restores the previous reference; a failed version is never current again, so none is emitted twice.
 //
-// The seq is mapped to a version through the entry itself and not through memory of what this process wrote: a lease taken after the
-// failure, or a restart, finds the same reports and the same entry. Every seq is judged once per lease (judged); an error leaves it for the
-// next read. A report that names a policy entry has no catalog in it and is left to the hub's alert.
+// The version comes from the table's hash and not from a log seq. A node judges a set after its fetch, so the seq it reports is its applied
+// head at that moment, never the seq of the entry that carried the reference, and two nodes report two different seqs for one failure. It
+// does not come from memory of what this process wrote either, so a lease taken after the failure, or a restart, finds the same reports.
+//
+// Nothing is remembered between reads. The answer can change without the reports changing: a failed first version answers None while it
+// is current with no previous, and must be marked once a release makes it the previous one. The call is cheap and idempotent under the lock,
+// and an error is simply asked again at the next read.
 func (c *Compiler) compensate(ctx context.Context, now time.Time) {
 	if !c.compensateAt.IsZero() && now.Sub(c.compensateAt) < c.cfg.CompensateEvery {
 		return
 	}
 	c.compensateAt = now
 	be := c.cfg.Backend
-	seqs, err := be.QuarantinedSeqs(ctx, compensateScan)
+	versions, err := be.FailedCatalogVersions(ctx, compensateScan)
 	if err != nil {
 		c.cfg.Log.Warn("compiler: node reports not read")
 		return
 	}
-	if len(c.judged) > 4*compensateScan {
-		c.judged = map[uint64]bool{}
-	}
-	for _, seq := range seqs {
-		if seq == 0 || c.judged[seq] {
-			continue
+	// The store lists a previous version before the current one, so a table that both hold marks the previous failed first, and the current,
+	// which then has nothing to return to, stays as it is.
+	for _, v := range versions {
+		if _, err := be.CatalogCompensate(ctx, int64(v)); err != nil {
+			c.cfg.Log.Warn("compiler: a catalog version was not compensated")
 		}
-		version, isCatalog, err := c.catalogAt(ctx, seq)
-		if err != nil {
-			c.cfg.Log.Warn("compiler: a reported entry was not read")
-			continue
-		}
-		if isCatalog {
-			if _, err := be.CatalogCompensate(ctx, int64(version)); err != nil {
-				c.cfg.Log.Warn("compiler: a catalog version was not compensated")
-				continue
-			}
-		}
-		c.judged[seq] = true
 	}
 }
 
-// compensateScan bounds how many reported seqs one read looks at, newest first.
-const compensateScan = 64
-
-// catalogAt reads the entry at seq and says which catalog version it carried; isCatalog is false for an entry that carries none, or one that
-// the log no longer holds.
-func (c *Compiler) catalogAt(ctx context.Context, seq uint64) (version uint64, isCatalog bool, err error) {
-	err = c.cfg.Backend.LogAfter(ctx, seq-1, 1, func(r store.LogRow) error {
-		if r.Seq != seq {
-			return nil
-		}
-		e, derr := wire.DecodeEntry(r.Payload)
-		if derr != nil || e.Catalog == nil {
-			return nil
-		}
-		version, isCatalog = e.Catalog.CatalogVersion, true
-		return nil
-	})
-	return version, isCatalog, err
-}
+// compensateScan bounds how many versions one read looks at: only the current and the previous one can be named.
+const compensateScan = 4
 
 // differs says whether the sources hold anything an entry would carry.
 func (s *sources) differs() bool {

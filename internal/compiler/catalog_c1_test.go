@@ -145,17 +145,6 @@ func TestARefusedReferenceRaisesCatalogFailedAndKeepsTheOneInForce(t *testing.T)
 	}
 }
 
-// catalogSeq is the seq of the newest entry that carries a catalog reference.
-func catalogSeq(e *env) uint64 {
-	var seq uint64
-	for i := 1; i <= e.m.seqs(); i++ {
-		if e.entry(i).Catalog != nil {
-			seq = uint64(i)
-		}
-	}
-	return seq
-}
-
 // swapBack is the answer of the store for a version that is current with a previous behind it: the previous becomes current.
 func swapBack(e *env, prev *store.CatalogVersionRow) {
 	e.m.onCompensate = func(bad int64) store.CatalogCompensation {
@@ -164,7 +153,7 @@ func swapBack(e *env, prev *store.CatalogVersionRow) {
 	}
 }
 
-func TestTwoNodesFailingACatalogEntryBringTheRestoringEntry(t *testing.T) {
+func TestTwoNodesFailingACatalogTableBringTheRestoringEntry(t *testing.T) {
 	e := newEnv(t, nil)
 	v1, v2 := fullCatalogRow(1), fullCatalogRow(2)
 	v2.Tables[0].Size = 31 // another reference, so that the swap back is a change
@@ -172,18 +161,17 @@ func TestTwoNodesFailingACatalogEntryBringTheRestoringEntry(t *testing.T) {
 	e.settle()
 	e.m.catalog = v2
 	e.settle()
-	seq := catalogSeq(e)
-	if e.entry(int(seq)).Catalog.CatalogVersion != 2 {
+	n := e.m.seqs()
+	if e.entry(n).Catalog.CatalogVersion != 2 {
 		t.Fatal("version 2 was not carried")
 	}
-	n := e.m.seqs()
 	swapBack(e, v1)
-	// One node is not enough: the store's query only returns a seq that two nodes reported, so nothing is asked.
+	// One node is not enough: the store's query only returns a version when two nodes reported one of its tables, so nothing is asked.
 	e.settle()
 	if len(e.m.compensated) != 0 || e.m.seqs() != n {
-		t.Fatal("a compensation ran with no seq reported twice")
+		t.Fatal("a compensation ran with no table reported twice")
 	}
-	e.m.quarantined = []uint64{seq}
+	e.m.failed = []uint64{2}
 	e.settle()
 	if len(e.m.compensated) != 1 || e.m.compensated[0] != 2 {
 		t.Fatalf("compensated %v, want [2]", e.m.compensated)
@@ -191,7 +179,7 @@ func TestTwoNodesFailingACatalogEntryBringTheRestoringEntry(t *testing.T) {
 	if e.m.seqs() != n+1 || e.entry(n+1).Catalog == nil || e.entry(n+1).Catalog.CatalogVersion != 1 {
 		t.Fatal("the entry that restores version 1 was not written in the same pass")
 	}
-	// The report is still there, and nothing is judged twice: no second compensation, no second entry.
+	// The version is failed, so the store no longer names it: no second compensation, no second entry.
 	e.settle()
 	if len(e.m.compensated) != 1 || e.m.seqs() != n+1 {
 		t.Fatalf("the same report acted twice: %v, %d entries", e.m.compensated, e.m.seqs()-n)
@@ -199,23 +187,34 @@ func TestTwoNodesFailingACatalogEntryBringTheRestoringEntry(t *testing.T) {
 	e.node()
 }
 
-func TestAReportOnAPolicyEntryCompensatesNothing(t *testing.T) {
-	e, _ := catalogEnv(t, false, false)
+// C1-r1-1 and C1-r1-5: a version that is current with no previous answers None, and that answer is not final. A release makes it the previous
+// one, and 6.5 then says it is only marked failed; the compiler must ask again, or the swap of a later failure lands on a version two nodes
+// already refused.
+func TestAVersionWithNothingToReturnToIsAskedAgainAfterARelease(t *testing.T) {
+	e := newEnv(t, nil)
 	e.m.catalog = fullCatalogRow(1)
 	e.settle()
-	var policy uint64
-	for i := 1; i <= e.m.seqs(); i++ {
-		if e.entry(i).Catalog == nil {
-			policy = uint64(i)
+	hasPrevious := false
+	e.m.onCompensate = func(bad int64) store.CatalogCompensation {
+		if !hasPrevious {
+			return store.CompensationNone
 		}
+		return store.CompensationMarked
 	}
-	if policy == 0 {
-		t.Fatal("no policy entry")
-	}
-	e.m.quarantined = []uint64{policy, 9999} // 9999 is an entry the log never had
+	e.m.failed = []uint64{1}
 	e.settle()
-	if len(e.m.compensated) != 0 {
-		t.Fatalf("compensated %v for a policy entry or an entry that is not in the log", e.m.compensated)
+	if len(e.m.compensated) < 2 {
+		t.Fatalf("asked %d times while it was current with no previous: an answer of None must not be remembered", len(e.m.compensated))
+	}
+	hasPrevious = true // a release put another version in front of it
+	e.settle()
+	if len(e.m.failed) != 0 {
+		t.Fatal("the version was never marked once it became the previous one")
+	}
+	asked := len(e.m.compensated)
+	e.settle()
+	if len(e.m.compensated) != asked {
+		t.Fatalf("asked %d more times after the mark", len(e.m.compensated)-asked)
 	}
 }
 
@@ -223,10 +222,9 @@ func TestACompensationThatFailsIsTriedAgain(t *testing.T) {
 	e := newEnv(t, nil)
 	e.m.catalog = fullCatalogRow(1)
 	e.settle()
-	seq := catalogSeq(e)
-	e.m.quarantined = []uint64{seq}
+	e.m.failed = []uint64{1}
 	calls := 0
-	e.m.onCompensate = nil
+	e.m.onCompensate = func(int64) store.CatalogCompensation { return store.CompensationMarked }
 	e.m.compensateErr = func() error {
 		calls++
 		if calls == 1 {
@@ -235,10 +233,7 @@ func TestACompensationThatFailsIsTriedAgain(t *testing.T) {
 		return nil
 	}
 	e.settle()
-	if calls < 2 {
-		t.Fatalf("the compensation was asked %d times, want a retry after the failure", calls)
-	}
 	if calls != 2 {
-		t.Fatalf("asked %d times: a judged seq must not be asked again", calls)
+		t.Fatalf("the compensation was asked %d times, want the failure and one retry that succeeds", calls)
 	}
 }

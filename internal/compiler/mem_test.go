@@ -29,9 +29,11 @@ type memBackend struct {
 	freeOn  bool
 	freeQPS int
 	catalog *store.CatalogVersionRow
-	// quarantined are the seqs two nodes reported the same failure on; compensated records each version CatalogCompensate was asked about, and
-	// onCompensate (when set) answers it and moves m.catalog the way the swap moves the current version.
-	quarantined  []uint64
+	// failed are the catalog versions one of whose tables two nodes reported (the store lists a previous one first); a version leaves the list
+	// when CatalogCompensate swaps or marks it, as it leaves the store's query when it is no longer current or previous. compensated records
+	// each version CatalogCompensate was asked about, and onCompensate (when set) answers it and moves m.catalog the way the swap moves the
+	// current version.
+	failed       []uint64
 	compensated  []int64
 	onCompensate func(bad int64) store.CatalogCompensation
 	// compensateErr, when set, is asked at each CatalogCompensate and fails the call with what it returns.
@@ -199,11 +201,10 @@ func (m *memBackend) Catalog(context.Context) (store.CatalogVersionRow, bool, er
 	return *m.catalog, true, nil
 }
 
-func (m *memBackend) QuarantinedSeqs(_ context.Context, limit int) ([]uint64, error) {
+func (m *memBackend) FailedCatalogVersions(_ context.Context, limit int) ([]uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := append([]uint64(nil), m.quarantined...)
-	sort.Slice(out, func(i, j int) bool { return out[i] > out[j] })
+	out := append([]uint64(nil), m.failed...)
 	if len(out) > limit {
 		out = out[:limit]
 	}
@@ -222,7 +223,17 @@ func (m *memBackend) CatalogCompensate(_ context.Context, bad int64) (store.Cata
 	if m.onCompensate == nil {
 		return store.CompensationNone, nil
 	}
-	return m.onCompensate(bad), nil
+	res := m.onCompensate(bad)
+	if res == store.CompensationSwapped || res == store.CompensationMarked {
+		kept := m.failed[:0:0]
+		for _, v := range m.failed {
+			if int64(v) != bad {
+				kept = append(kept, v)
+			}
+		}
+		m.failed = kept
+	}
+	return res, nil
 }
 
 func (m *memBackend) Snapshots(_ context.Context, limit int) ([]store.SnapshotRow, error) {
