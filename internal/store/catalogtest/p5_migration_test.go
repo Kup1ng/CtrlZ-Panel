@@ -295,6 +295,52 @@ func TestP5PurgeTenant(t *testing.T) {
 	want(t, "the worker sets the status", code, "42501")
 }
 
+// TestP5PurgeTenantTraces: worker_purge_tenant_traces removes the invite, the notice SMS (by the user's phone and by the id of the tenant's
+// notification, for a phone the user changed) of a tenant that is ready for the purge, and nothing for one that is not ready or that an
+// admin holds (T314-r2-4, T314-r2-5). Another tenant's rows are never touched.
+func TestP5PurgeTenantTraces(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	a, b := h.A.Tenant.String(), h.B.Tenant.String()
+	ready := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%[1]s'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 7 WHERE id = '%[1]s'`, b)
+	// For each tenant: the invite it registered through, a notice to the phone of its user, and a notice to a phone no user has, which only
+	// the id of the tenant's notification ties to it.
+	seed := func(tenant, tag string) string {
+		return fmt.Sprintf(`INSERT INTO ctrlz.invites (token_hash, phone_e164, expires_at, accepted_tenant_id, used_at)
+			VALUES (sha256('t314-%[2]s'::bytea), '+98915000000%[2]s', now() + interval '1 day', '%[1]s', now());
+			INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale)
+			SELECT 'notice', u.phone_e164, 'notice_passkey', 'fa' FROM ctrlz.users u WHERE u.tenant_id = '%[1]s';
+			INSERT INTO ctrlz.sms_outbox (id, kind, phone_e164, template_key, locale)
+			SELECT n.id, 'notice', '+98916000000%[2]s', 'notice_recovery', 'fa' FROM ctrlz.notifications n WHERE n.tenant_id = '%[1]s' ORDER BY n.id LIMIT 1`, tenant, tag)
+	}
+	both := seed(a, "1") + "; " + seed(b, "2")
+	call := `SELECT ctrlz_fn.worker_purge_tenant_traces('` + b + `')`
+	// invites / notices of B / notices of A, each counted by what names the tenant.
+	count := fmt.Sprintf(`SELECT (SELECT count(*) FROM ctrlz.invites WHERE accepted_tenant_id = '%[1]s')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.sms_outbox WHERE phone_e164 IN ('+98916000000' || '2') OR phone_e164 IN (SELECT phone_e164 FROM ctrlz.users WHERE tenant_id = '%[1]s'))::text || '/' ||
+		(SELECT count(*) FROM ctrlz.invites WHERE accepted_tenant_id = '%[2]s')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.sms_outbox WHERE phone_e164 IN ('+98916000000' || '1') OR phone_e164 IN (SELECT phone_e164 FROM ctrlz.users WHERE tenant_id = '%[2]s'))::text`, b, a)
+
+	got, code := h.p5Run("", nil, []string{ready, both}, count)
+	wantVal(t, "the seed: one invite and two notices for each tenant", got, code, "1/2/1/2", "")
+	got, code = h.p5Run("", nil, []string{ready, both, call}, count)
+	wantVal(t, "a tenant that is ready loses its invite and both notices, and the other tenant keeps its own", got, code, "0/0/1/2", "")
+	for name, arrange := range map[string]string{
+		"deleting for an hour only": `UPDATE ctrlz.tenants SET deleted_at = now() - interval '1 hour' WHERE id = '` + b + `'`,
+		"no purge sequence":         `UPDATE ctrlz.tenants SET purge_seq = NULL WHERE id = '` + b + `'`,
+		"a hold on the account":     `UPDATE ctrlz.tenants SET admin_hold = true WHERE id = '` + b + `'`,
+		"a hold on an Endpoint":     `UPDATE ctrlz.endpoints SET admin_hold = true WHERE tenant_id = '` + b + `'`,
+		"a suspended claim":         `UPDATE ctrlz.ip_claims SET state = 'suspended' WHERE tenant_id = '` + b + `'`,
+	} {
+		got, code = h.p5Run("", nil, []string{ready, both, arrange, call}, count)
+		wantVal(t, name+": nothing is removed", got, code, "1/2/1/2", "")
+	}
+	// The function is the worker's alone.
+	for _, role := range []string{"tenant", "hub", "compiler", "admin", "keytool"} {
+		_, code := h.p5Run(role, &b, []string{ready}, `SELECT ctrlz_fn.worker_purge_tenant_traces($1::uuid)`, b)
+		want(t, role+" calls the trace purge", code, "42501")
+	}
+}
+
 // TestP5DeletingStampsTheClock: every way a tenant becomes 'deleting' starts a new deletion. A tenant that was put back to active keeps the
 // deleted_at and the purge_seq of its first deletion, and an admin that sets the status again (ctrlz_admin holds UPDATE (status)) must not
 // find the purge ready at once: the trigger tenants_deleting_stamp sets the clock to now() and clears the sequence (review P5C-r2-2).

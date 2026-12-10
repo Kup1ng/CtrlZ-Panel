@@ -59,7 +59,7 @@ tables:
     tenant: "S I(tenant_id,kind,severity,params) U(read_at)"
     worker: "I"
     admin: "I"
-    auth: "I(tenant_id,kind,severity,params)"
+    auth: "S(tenant_id,id) I(tenant_id,kind,severity,params)"
   announcement_reads:
     tenant: "S I"
     worker: "D"
@@ -252,7 +252,7 @@ tables:
     scoped: "I(id,kind,phone_e164,template_key,locale)"
     worker: "S U(state,attempts,claimed_until,last_error,sent_at,params_ct) D"
     admin: "S(id,kind,gateway_id,state,attempts,last_error,created_by,created_at,sent_at) I(id,kind,gateway_id,phone_e164,template_key,locale,params_ct,created_by)"
-    auth: "S(kind,phone_e164) D"
+    auth: "S(id,phone_e164) D"
   sms_deliveries:
     worker: "S I"
     auth: "S(id,created_at) D"

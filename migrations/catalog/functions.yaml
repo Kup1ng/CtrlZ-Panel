@@ -657,7 +657,7 @@ security_definer:
     auth_owner_reason: "deletes the rows of four global tables that name an ending account's tenant or phone without a foreign key (P5 7.4, T-314), which the cascade of worker_purge_tenant cannot reach; ctrlz_auth holds the DELETE and the worker names the id, and the function does nothing for a tenant that is not deleting, a day old and past its sequence"
     execute: [worker]
     ranks: [auth_tickets, otp_challenges, invites, sms_outbox]
-    no_trail: "the account is ending and these rows exist only to sign it in, invite it or message it: a ticket, a login code, the invite it registered through and the invite message to its phone; the account's tenant audit rows go with the tenant"
+    no_trail: "the account is ending and these rows exist only to sign it in, invite it or message it: a ticket, a login code, the invite it registered through and the security notice SMS to its phone (kind notice, found by phone and by the id of the tenant's notification); the account's tenant audit rows go with the tenant"
 
 helpers:
   - {name: analytics_read_floors_keep_greater, args: "", returns: trigger, ranks: []}

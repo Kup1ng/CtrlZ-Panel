@@ -77,6 +77,7 @@ policy idempotency_keys tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz
 policy ip_claims auth_claims ALL PERMISSIVE using=true check=-
 policy ip_claims tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy job_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy notifications auth_purge_notices SELECT PERMISSIVE using=true check=-
 policy notifications tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy otp_challenges auth_challenges ALL PERMISSIVE using=true check=true
 policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -146,6 +147,7 @@ table ip_claims UPDATE
 table node_pairs SELECT
 table nodes SELECT (dns_advertised_ip, free_advertised_ip, id, status)
 table notifications INSERT (kind, params, severity, tenant_id)
+table notifications SELECT (id, tenant_id)
 table otp_challenges DELETE
 table otp_challenges INSERT
 table otp_challenges SELECT
@@ -167,7 +169,7 @@ table sms_deliveries DELETE
 table sms_deliveries SELECT (created_at, id)
 table sms_gateways SELECT (provider, role, unusable_now)
 table sms_outbox DELETE
-table sms_outbox SELECT (kind, phone_e164)
+table sms_outbox SELECT (id, phone_e164)
 table system_settings SELECT
 table tenant_audit_log INSERT (action, params, target, tenant_id, user_id)
 table tenant_entitlements INSERT

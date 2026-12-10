@@ -141,8 +141,9 @@ func (r *rig) node() *quarantine.State {
 
 // seedTraces gives each tenant one row in every global table that names it, or its phone, with no foreign key: the rows a cascade from
 // tenants cannot reach. SeedScoped writes the ticket, the announcement and the login code stamped with the tenant; the invite the user
-// registered through and the invite message to its phone are written here. Without them the value-column checks below would pass for
-// want of a row, which is how the invite and outbox traces stayed unseen (T314-r1-1, -2, -5).
+// registered through and the security notices (kind 'notice') in the outbox are written here: one to the phone of the user, and one to a
+// phone the user no longer has, which only the id of the tenant's notification ties to it (T314-r2-4). Without them the value-column checks
+// below would pass for want of a row, which is how the invite and outbox traces stayed unseen (T314-r1-1, -2, -5; r2-1, -2, -6).
 func (r *rig) seedTraces() {
 	r.t.Helper()
 	conn := r.super()
@@ -151,11 +152,18 @@ func (r *rig) seedTraces() {
 			r.t.Fatal(err)
 		}
 		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.invites (token_hash, phone_e164, expires_at, accepted_tenant_id, used_at)
-			VALUES (sha256(convert_to('t314-invite-' || $3::text, 'UTF8')), $1, now() + interval '30 days', $2, now())`, ids.Phone, ids.Tenant, ids.Index); err != nil {
+			VALUES (sha256(convert_to('t314-invite-' || $3::text, 'UTF8')), $1, now() + interval '30 days', $2, now())`, ids.Phone, ids.Tenant, fmt.Sprint(ids.Index)); err != nil {
 			r.t.Fatal(err)
 		}
-		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale) VALUES ('invite', $1, 'invite', 'fa')`, ids.Phone); err != nil {
+		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale) VALUES ('notice', $1, 'notice_passkey', 'fa')`, ids.Phone); err != nil {
 			r.t.Fatal(err)
+		}
+		// The id of a notice is the id of the notification that raised it (tenant_notice_sms); this phone belongs to no user of the tenant.
+		tag, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.sms_outbox (id, kind, phone_e164, template_key, locale)
+			SELECT n.id, 'notice', $2, 'notice_recovery', 'fa' FROM ctrlz.notifications n WHERE n.tenant_id = $1 ORDER BY n.id LIMIT 1`,
+			ids.Tenant, fmt.Sprintf("+98914000000%d", ids.Index))
+		if err != nil || tag.RowsAffected() != 1 {
+			r.t.Fatalf("the notice of a notification of tenant %d was not seeded: %v (%d rows)", ids.Index, err, tag.RowsAffected())
 		}
 	}
 }
@@ -820,16 +828,22 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 		t.Errorf("the other tenant's phone can register a second account: ok=%v err=%v", ok, err)
 	}
 
-	// The other tenant's invite message and its tickets stay (the value columns are compared with the counts of before the purge above, and
-	// the outbox, which no column of the walk names, here).
-	var keptOutbox, goneOutbox int
-	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'invite' AND phone_e164 = $1`, []any{kept.Phone}, &keptOutbox)
-	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'invite' AND phone_e164 = $1`, []any{gone.Phone}, &goneOutbox)
-	if keptOutbox != 1 || goneOutbox != 0 {
-		t.Errorf("invite messages in the outbox: the other tenant's phone has %d (want 1), the deleted tenant's has %d (want 0)", keptOutbox, goneOutbox)
+	// The other tenant's notices and its tickets stay (the value columns are compared with the counts of before the purge above, and the
+	// outbox, which no column of the walk names, here). Both notices of the deleted tenant go: the one to its phone and the one to a phone it
+	// no longer has, which only the id of its notification ties to it.
+	var keptOutbox, goneOutbox, goneOldPhone int
+	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'notice' AND (phone_e164 = $1 OR phone_e164 = $2)`, []any{kept.Phone, fmt.Sprintf("+98914000000%d", kept.Index)}, &keptOutbox)
+	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'notice' AND phone_e164 = $1`, []any{gone.Phone}, &goneOutbox)
+	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE phone_e164 = $1`, []any{fmt.Sprintf("+98914000000%d", gone.Index)}, &goneOldPhone)
+	if keptOutbox != 2 || goneOutbox != 0 || goneOldPhone != 0 {
+		t.Errorf("notices in the outbox: the other tenant has %d (want 2), the deleted tenant's phone has %d and its old phone %d (want 0 and 0)", keptOutbox, goneOutbox, goneOldPhone)
 	}
 
 	// ---- 8. The one trace that stays has a bound: 30 days after it is done (7.3, 7.4) ------------------------------------------------
+	// An account that kept its analytics opened no purge (checked above), so there is no row whose bound could be read.
+	if keep {
+		return
+	}
 	var purges int
 	env.Scan(t, `SELECT count(*) FROM ctrlz.analytics_purges WHERE tenant_id = $1`, []any{gone.Tenant}, &purges)
 	if purges == 0 {

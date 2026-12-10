@@ -130,9 +130,9 @@ func (s pgStore) AccountPurgeOpen(ctx context.Context, tenant uuid.UUID, before,
 	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.AccountPurgeOpen(tenant, before, raised) })
 }
 
-// TenantPurge first removes the rows the cascade of the purge cannot reach (invites, outbox invite messages, tickets and login codes
+// TenantPurge first removes the rows the cascade of the purge cannot reach (invites, outbox notice messages, tickets and login codes
 // that name the account), in a transaction of its own because they rank below what the cascade locks, and then purges the tenant. The
-// first is idempotent and holds nothing the second needs, so a purge that is refused (held, not ready) leaves only rows that were of no
+// first is idempotent and holds nothing the second needs, and does nothing for a held account (an admin ends a hold, the user does not, 7.4), so a purge that is refused leaves only rows that were of no
 // use to an ending account.
 func (s pgStore) TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, held bool, err error) {
 	if err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
