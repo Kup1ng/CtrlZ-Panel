@@ -9,6 +9,8 @@ import {
   emptyDraft,
   gateLook,
   isBlankName,
+  isLongName,
+  NAME_MAX,
   isIranianTld,
   isPersonOnly,
   localName,
@@ -123,6 +125,14 @@ describe("patterns", () => {
     expect(isBlankName("\u200f")).toBe(true);
     expect(isBlankName(" \u200e\u200c ")).toBe(true);
     expect(isBlankName("\u200fOne")).toBe(false);
+  });
+  // The add form and the edit form judge the length the same way, and the input stops at the same number.
+  it("calls a name over NAME_MAX long after cleaning, and the create check agrees", () => {
+    expect(isLongName("a".repeat(NAME_MAX))).toBe(false);
+    expect(isLongName("a".repeat(NAME_MAX) + "​")).toBe(false);
+    expect(isLongName("a".repeat(NAME_MAX + 1))).toBe(true);
+    const r = buildServiceCreate({...emptyDraft(), slug: "one", category: "tools", name_en: "a".repeat(NAME_MAX + 1), name_fa: "می", domains: "one.example.com"});
+    expect(r.ok).toBe(false);
   });
   it("splits lines and commas, drops blanks and repeats, and keeps the first order", () => {
     expect(parseLines("a.example.com\n\n B.example.com ,a.example.com,*.c.example.com")).toEqual(["a.example.com", "b.example.com", "c.example.com"]);

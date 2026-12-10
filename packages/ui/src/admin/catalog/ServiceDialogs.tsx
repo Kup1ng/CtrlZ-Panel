@@ -15,7 +15,7 @@ import {cleanProse, stripInvisible} from "../../forms/invisible.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
-import {buildServiceCreate, cleanPattern, emptyDraft, isBlankName, parseRegions, serviceOfDialog, type DraftError, type ServiceDraft} from "./catalogParts.ts";
+import {buildServiceCreate, cleanPattern, emptyDraft, isBlankName, isLongName, NAME_MAX, parseRegions, serviceOfDialog, type DraftError, type ServiceDraft} from "./catalogParts.ts";
 import {categoryName, Fact, StateChip, useGuardedWrite} from "./CatalogChrome.tsx";
 
 // p6-catalog 15.1 and 16.1, tab "Services": the panel of one service (`?dialog=service.<slug>`) and the form that adds one (`?dialog=addService`).
@@ -95,12 +95,12 @@ function AddForm({categories, onClose}: {categories: ServiceCategory[]; onClose:
       <div className="grid gap-4 sm:grid-cols-2">
         <TextField name="name_en" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} isInvalid={!!errors.name_en} value={draft.name_en} onChange={(v) => set("name_en", v)}>
           <Label>{t("services.fields.nameEn")}</Label>
-          <Input dir="ltr" maxLength={80} />
+          <Input dir="ltr" maxLength={NAME_MAX} />
           <FieldError>{message("name_en")}</FieldError>
         </TextField>
         <TextField name="name_fa" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} isInvalid={!!errors.name_fa} value={draft.name_fa} onChange={(v) => set("name_fa", v)}>
           <Label>{t("services.fields.nameFa")}</Label>
-          <Input dir="rtl" maxLength={80} />
+          <Input dir="rtl" maxLength={NAME_MAX} />
           <FieldError>{message("name_fa")}</FieldError>
         </TextField>
       </div>
@@ -285,6 +285,9 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
   const regions = parseRegions(form.regions);
   const regionsBad = regions.some((r) => !/^[A-Z]{2}$/.test(r));
   const hasPersian = /[؀-ۿ]/.test(form.name_fa);
+  // The add form refuses a name over NAME_MAX before the call; the edit form judges it the same way so the route is not the first to say so.
+  const enBad = isBlankName(form.name_en) || isLongName(form.name_en);
+  const faBad = !hasPersian || isLongName(form.name_fa);
 
   async function submit() {
     // Only what changed is sent, so a field another admin moved is not written back from this form's old copy.
@@ -292,7 +295,7 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
     const nameEn = cleanProse(form.name_en);
     const nameFa = cleanProse(form.name_fa);
     // The button is disabled for this, but Enter in a field submits the form too.
-    if (nameEn === "") return;
+    if (enBad || faBad) return;
     const logo = stripInvisible(form.logo).trim();
     if (nameEn !== s.name_en) body.name_en = nameEn;
     if (nameFa !== s.name_fa) body.name_fa = nameFa;
@@ -320,13 +323,13 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
       data-testid="service-edit-form"
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField name="name_en" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} isInvalid={isBlankName(form.name_en)} value={form.name_en} onChange={(v) => set("name_en", v)}>
+        <TextField name="name_en" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} isInvalid={enBad} value={form.name_en} onChange={(v) => set("name_en", v)}>
           <Label>{t("services.fields.nameEn")}</Label>
-          <Input dir="ltr" maxLength={80} />
+          <Input dir="ltr" maxLength={NAME_MAX} />
         </TextField>
-        <TextField name="name_fa" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} isInvalid={!hasPersian} value={form.name_fa} onChange={(v) => set("name_fa", v)}>
+        <TextField name="name_fa" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} isInvalid={faBad} value={form.name_fa} onChange={(v) => set("name_fa", v)}>
           <Label>{t("services.fields.nameFa")}</Label>
-          <Input dir="rtl" maxLength={80} />
+          <Input dir="rtl" maxLength={NAME_MAX} />
           <FieldError>{t("services.errors.name_fa")}</FieldError>
         </TextField>
       </div>
@@ -369,7 +372,7 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
         <Button variant="tertiary" isDisabled={write.pending} onPress={onDone}>
           {c("cancel")}
         </Button>
-        <PrimaryButton type="submit" isPending={write.pending} isDisabled={regionsBad || !hasPersian || isBlankName(form.name_en)} data-testid="service-edit-submit">
+        <PrimaryButton type="submit" isPending={write.pending} isDisabled={regionsBad || faBad || enBad} data-testid="service-edit-submit">
           {c("save")}
         </PrimaryButton>
       </div>

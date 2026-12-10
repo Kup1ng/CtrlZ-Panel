@@ -83,7 +83,8 @@ export function isIranianTld(pattern: string): boolean {
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const SLUG_MAX = 48;
-const NAME_MAX = 64;
+/** The longest service name the routes accept; the add and edit inputs and the checks all use this one number. */
+export const NAME_MAX = 64;
 const PERSIAN_LETTER = /[؀-ۿ]/;
 const HOST_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/;
 /** The limit of 14 effective domains of a service (14, D31). */
@@ -119,14 +120,17 @@ export const parseLines = (text: string): string[] => {
 
 export const parseRegions = (text: string): string[] => [...new Set(text.split(/[\s,]+/).map((c) => c.trim().toUpperCase()).filter(Boolean))];
 
+/** A name that is nothing once the invisible characters are gone: the form and the request must agree on it, so the field is marked before the round trip. */
+export const isBlankName = (value: string) => cleanProse(value) === "";
+
+/** A name the request would refuse for its length once the invisible characters are gone; the inputs stop at NAME_MAX, so this catches a paste. */
+export const isLongName = (value: string) => cleanProse(value).length > NAME_MAX;
+
 /**
  * The checks of 15.1's `POST /catalog/services` that the browser can make before the call: the slug, the two names (the Persian one needs a Persian
  * letter, 8.3), a category, one domain at least and 14 at most, and country codes of two capital letters. The routes decide everything else (a taken
  * slug, a refused domain, an Iranian name), so the page shows their answer and never guesses it.
  */
-/** A name that is nothing once the invisible characters are gone: the form and the request must agree on it, so the field is marked before the round trip. */
-export const isBlankName = (value: string) => cleanProse(value) === "";
-
 export function buildServiceCreate(d: ServiceDraft): DraftResult {
   const errors: Partial<Record<keyof ServiceDraft, DraftError>> = {};
   const slug = stripInvisible(d.slug).trim();
