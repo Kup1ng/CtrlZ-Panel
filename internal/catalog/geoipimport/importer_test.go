@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -718,7 +717,7 @@ func TestARefusalWhoseDigestAlreadyHasARevisionIsStillRecorded(t *testing.T) {
 // an error that leaves the run with no code and no alert.
 func TestAFullVolumeAtTheNamesFileIsNoSpace(t *testing.T) {
 	h := newHarness(t)
-	h.imp.names = func(io.Writer, []geoip.NameRow) error { return fmt.Errorf("write names: %w", syscall.ENOSPC) }
+	h.imp.names = func(io.Writer, []geoip.NameRow) error { return fmt.Errorf("write names: %w", osDiskFull()) }
 	r, err := h.imp.Import(context.Background(), os.DirFS(h.write(offerOf(t, month1, "2026-11"))), nil, updates.OriginOnline)
 	must(t, err)
 	wantFailed(t, r, updates.CodeNoSpace)

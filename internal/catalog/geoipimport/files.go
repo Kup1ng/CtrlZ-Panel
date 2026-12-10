@@ -160,6 +160,10 @@ func diskOr(err error) error {
 
 var errDiskFull = errors.New("geoipimport: the volume is full")
 
+// osDiskFull is the error a write returns when the volume has no room (ENOSPC). It lives in a non-test file because the
+// syscall import is allowed only there (internal/lint dockerexec), and the tests need a real ENOSPC to feed diskOr.
+func osDiskFull() error { return syscall.ENOSPC }
+
 // writeTemp writes bytes made by fill to a new temporary file, syncs it and returns its name.
 func writeTemp(root *os.Root, suffix string, fill func(io.Writer) error) (name string, err error) {
 	rnd, err := randomSuffix()
