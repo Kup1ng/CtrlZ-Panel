@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -33,38 +34,90 @@ const (
 // checksPoll is how often RunChecks looks at the clock; a run is due when a day has passed since the last one began.
 const checksPoll = 10 * time.Minute
 
+// unit names the loop for the log line of a kept panic (safego).
+type unit string
+
+const unitChecks unit = "catalog_checks"
+
+// Valid reports membership of the closed set.
+func (u unit) Valid() bool { return u == unitChecks }
+
+// checkAsk is one ask of a check_domains request: reply gets true when a run began under the lease and false when none did. It has room for the answer, so
+// the loop never waits for a reader that gave up.
+type checkAsk chan<- bool
+
+// askWait is how long a request waits for the loop to say whether a run began; the loop reads its asks at once unless a run is in progress, which the
+// request sees first (checksRunning).
+const askWait = 5 * time.Second
+
 // RunChecks is the worker loop of the daily domain checks (8.5). It runs apart from the update engine on purpose: a run lasts up to an hour, and as a step
 // of the engine it would hold the engine's lease and its one goroutine, so the admin's requests (6.1: answered within 15 s), an owed restore and every
 // import of every class would wait for the resolver. It takes its own lease `catalog_checks`, so one worker runs it, and it ends with the context. A restart
-// runs it at once, which asks only the domains not asked in 7 days.
+// runs it at once, which asks only the domains not asked in 7 days. A pass that did not get the lease is tried again at the next poll, not in a day.
 func (c *Catalog) RunChecks(ctx context.Context) error {
 	t := time.NewTicker(checksPoll)
 	defer t.Stop()
-	asked := false
+	var ask checkAsk
 	for {
 		now := c.cfg.Now()
-		if last := c.lastChecks.Load(); asked || last == 0 || now.Sub(time.Unix(0, last)) >= 24*time.Hour {
-			c.lastChecks.Store(now.UnixNano())
-			if err := c.checkDomains(ctx); err != nil && ctx.Err() == nil && c.cfg.Log != nil {
-				c.cfg.Log.Error("catalogue domain checks failed", logattr.TypeName("error_type", err))
+		if last := c.lastChecks.Load(); ask != nil || last == 0 || now.Sub(time.Unix(0, last)) >= 24*time.Hour {
+			if c.checksPass(ctx, ask) {
+				c.lastChecks.Store(now.UnixNano())
 			}
+			ask = nil
 		}
-		asked = false
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-t.C:
-		case <-c.nudge:
-			asked = true
+		case ask = <-c.nudge:
 		}
 	}
 }
 
-// nudgeChecks asks RunChecks to run now. One pending ask is all it keeps.
-func (c *Catalog) nudgeChecks() {
+// checksPass is one pass of the loop. A panic in it (a lookup of network data, a pattern of a remote list) costs this pass and the loop goes on at its next
+// tick, as Engine.pass does; it reports whether a run began under the lease. The ask, if there is one, is answered when the lease is taken, not when the run
+// ends: a run lasts up to an hour.
+func (c *Catalog) checksPass(ctx context.Context, ask checkAsk) (ran bool) {
+	defer safego.Keep(c.cfg.Log, unitChecks)
+	answered := false
+	answer := func(v bool) {
+		if ask != nil && !answered {
+			answered = true
+			ask <- v
+		}
+	}
+	defer answer(false) // a pass that ended with no run (no lease, an error, a panic) says so
+	ran, err := c.checkDomains(ctx, func() { answer(true) })
+	if err != nil && ctx.Err() == nil && c.cfg.Log != nil {
+		c.cfg.Log.Error("catalogue domain checks failed", logattr.TypeName("error_type", err))
+	}
+	return ran
+}
+
+// askChecks is a check_domains request (6.1): it answers whether a run is, or was just started, under the lease of this worker. It is false when there is
+// no resolver, when another worker holds the lease, or when the loop did not take the ask in time, so the page does not say the checks ran when they did
+// not (S2-r2-3, S2-r2-6). The run itself ends long after the request does.
+func (c *Catalog) askChecks(ctx context.Context) bool {
+	if c.cfg.Resolver == nil {
+		return false
+	}
+	if c.checksRunning.Load() {
+		return true
+	}
+	reply := make(chan bool, 1)
 	select {
-	case c.nudge <- struct{}{}:
+	case c.nudge <- reply:
 	default:
+		return true // an ask is already waiting for the loop: its run is the one this request wants
+	}
+	select {
+	case ran := <-reply:
+		return ran
+	case <-time.After(askWait):
+		return false
+	case <-ctx.Done():
+		return false
 	}
 }
 
@@ -72,17 +125,33 @@ func (c *Catalog) nudgeChecks() {
 // days, oldest first, 20 a second and for at most an hour; what is left comes first the next day. Any answer is `alive` (a filtered name exists too).
 // An empty answer is NXDOMAIN or no address at all: the first one is remembered as `unknown` with its time, a second one at least 6 days after the first
 // makes the domain `dead`, and a later answer makes it `alive` again. A failed lookup is a timeout and changes nothing. No table changes.
-func (c *Catalog) checkDomains(ctx context.Context) error {
+func (c *Catalog) checkDomains(ctx context.Context, started func()) (ran bool, err error) {
 	if c.cfg.Resolver == nil {
-		return nil
+		return false, nil
 	}
 	var got bool
 	if err := c.do(ctx, func(tx Tx) (err error) {
 		got, err = tx.LeaseTake(checkLeaseName, c.cfg.Holder, int(checkBudget/time.Second)+300)
 		return err
 	}); err != nil || !got {
-		return err
+		return false, err
 	}
+	c.checksRunning.Store(true)
+	started()
+	defer func() {
+		c.checksRunning.Store(false)
+		// The lease is let go by renewing it for a second, as there is no release: another worker (or this one after a restart) need not wait for the
+		// budget and five minutes after a run that ended early. WithoutCancel, because a stop is the usual end.
+		_ = c.do(context.WithoutCancel(ctx), func(tx Tx) error {
+			_, err := tx.LeaseTake(checkLeaseName, c.cfg.Holder, 1)
+			return err
+		})
+	}()
+	return true, c.runChecks(ctx)
+}
+
+// runChecks is the work of a run, with the lease held.
+func (c *Catalog) runChecks(ctx context.Context) error {
 	var now time.Time
 	var due []store.CatalogDomainCheck
 	if err := c.do(ctx, func(tx Tx) error {

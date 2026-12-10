@@ -45,6 +45,10 @@ type fakeDB struct {
 	writes map[string]int
 	// failRelease makes CatalogRelease fail, as a store that is down at the worst moment would.
 	failRelease error
+	// leaseHeldByOther makes LeaseTake refuse, as when another worker holds the lease; leaseCalls counts the takes, and dueRows is what the daily check reads.
+	leaseHeldByOther bool
+	leaseCalls       int
+	dueRows          []store.CatalogDomainCheck
 }
 
 type fakeRev struct {
@@ -620,7 +624,10 @@ func (t *fakeTx) WorkerAlertClose(kind string, key closed.Key) (int, error) {
 	return 0, nil
 }
 
-func (t *fakeTx) LeaseTake(string, string, int) (bool, error) { return true, nil }
+func (t *fakeTx) LeaseTake(string, string, int) (bool, error) {
+	t.d.leaseCalls++
+	return !t.d.leaseHeldByOther, nil
+}
 
 func (d *fakeDB) alertOpen(kind string, key closed.Key) bool {
 	d.mu.Lock()
@@ -656,7 +663,9 @@ func (t *fakeTx) CatalogVersionPurge(v int64) error {
 
 func (t *fakeTx) CatalogVersionDrop(v int64) error { delete(t.d.versions, v); return nil }
 
-func (t *fakeTx) CatalogDomainChecksSeed([]string) error                             { return nil }
-func (t *fakeTx) CatalogDomainCheckSet(string, string) error                         { return nil }
-func (t *fakeTx) CatalogDomainChecksDue(int) ([]string, error)                       { return nil, nil }
-func (t *fakeTx) CatalogDomainChecksDueRows(int) ([]store.CatalogDomainCheck, error) { return nil, nil }
+func (t *fakeTx) CatalogDomainChecksSeed([]string) error       { return nil }
+func (t *fakeTx) CatalogDomainCheckSet(string, string) error   { return nil }
+func (t *fakeTx) CatalogDomainChecksDue(int) ([]string, error) { return nil, nil }
+func (t *fakeTx) CatalogDomainChecksDueRows(int) ([]store.CatalogDomainCheck, error) {
+	return t.d.dueRows, nil
+}

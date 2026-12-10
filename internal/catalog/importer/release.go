@@ -112,7 +112,6 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 	}); err != nil {
 		return builtNothing, 0, err
 	}
-	c.dropRejected(ctx, p.swap)
 	in := c.buildInput(s, version, key, b, p.take)
 	bctx, cancel := context.WithTimeout(ctx, buildLimit)
 	defer cancel()
@@ -123,19 +122,27 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 		var refused *build.RefusedError
 		switch {
 		case errors.As(berr, &refused):
-			return builtFailed, version, c.failStaged(ctx, version, out, ms, "")
+			return builtFailed, version, c.failStaged(ctx, version, out, ms, "", p.swap)
 		case ctx.Err() != nil:
-			// A clean stop deletes the staged row (6.4); a fresh context, because the caller's has ended.
+			// A clean stop deletes the staged row (6.4); a fresh context, because the caller's has ended. The rows a restore changed go back in the same
+			// transaction, so a stop in the middle of a restore leaves the sources of the version that is current (6.5).
 			dctx := context.WithoutCancel(ctx)
-			_ = c.do(dctx, func(tx Tx) error { return tx.CatalogStagedDrop(version) })
+			_ = c.do(dctx, func(tx Tx) error {
+				if err := tx.CatalogStagedDrop(version); err != nil {
+					return err
+				}
+				return undoPutBackRows(tx, p.swap)
+			})
 			return builtNothing, 0, ctx.Err()
 		default:
-			return builtFailed, version, c.failStaged(ctx, version, nil, ms, "build_error")
+			return builtFailed, version, c.failStaged(ctx, version, nil, ms, "build_error", p.swap)
 		}
 	}
 	if err := c.recordAndRelease(ctx, s, b, out, version, ms, p.trigger); err != nil {
 		return builtNothing, 0, err
 	}
+	// Only now is the replaced revision of a restore let go: until its replacement is released, the version that stays current still uses it (S2-r2-5).
+	c.rejectReplaced(ctx, p.swap)
 	return builtReleased, version, nil
 }
 
@@ -181,8 +188,9 @@ func reportJSON(out *build.Output, extra map[string]any) []byte {
 	return b
 }
 
-// failStaged records the report of a refused build on its staged row and makes the row `failed` (6.4), then raises `catalog_build_failed`.
-func (c *Catalog) failStaged(ctx context.Context, version int64, out *build.Output, ms int32, why string) error {
+// failStaged records the report of a refused build on its staged row and makes the row `failed` (6.4), then raises `catalog_build_failed`. The rows a
+// restore put back go back to what they were in the same transaction: a restore that cannot release changes nothing (6.5).
+func (c *Catalog) failStaged(ctx context.Context, version int64, out *build.Output, ms int32, why string, undo []restoreRev) error {
 	extra := map[string]any{}
 	if why != "" {
 		extra["error"] = why
@@ -192,8 +200,10 @@ func (c *Catalog) failStaged(ctx context.Context, version int64, out *build.Outp
 		if err := tx.CatalogVersionBuilt(version, rep, ms); err != nil {
 			return err
 		}
-		_, err := tx.CatalogVersionMove(version, stateStaged, stateFailed)
-		return err
+		if _, err := tx.CatalogVersionMove(version, stateStaged, stateFailed); err != nil {
+			return err
+		}
+		return undoPutBackRows(tx, undo)
 	})
 	if err != nil {
 		return err

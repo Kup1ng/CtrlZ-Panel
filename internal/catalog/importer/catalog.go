@@ -67,8 +67,10 @@ type Catalog struct {
 	baseTried  atomic.Bool
 	// baseRetryAt is when ensureBase may look at the base directory again after a failed try (Unix nanoseconds, zero for at once).
 	baseRetryAt atomic.Int64
-	// nudge asks RunChecks for a run now (a check_domains request); one pending ask is enough.
-	nudge chan struct{}
+	// nudge asks RunChecks for a run now (a check_domains request); one pending ask is enough. checksRunning is set while a run holds the lease in this
+	// process, so a request sees that one is under way.
+	nudge         chan checkAsk
+	checksRunning atomic.Bool
 }
 
 // New checks the configuration. Without a database, registry or disk the importer would fail on its first use, so it fails here.
@@ -79,7 +81,7 @@ func New(cfg Config) (*Catalog, error) {
 	if cfg.Now == nil {
 		cfg.Now = appclock.Now
 	}
-	return &Catalog{cfg: cfg, nudge: make(chan struct{}, 1)}, nil
+	return &Catalog{cfg: cfg, nudge: make(chan checkAsk, 1)}, nil
 }
 
 // do is DB.Do with the context kept first.

@@ -160,8 +160,9 @@ func (c *Catalog) acceptBase(ctx context.Context, files base.Files, origin strin
 	if j.Refused() || later {
 		nr.State = revHeld
 		nr.Reasons = []string{reasonBase}
-		// The sample of a held base is the failed lines of the gate and the services and never-proxied rows that differ from the accepted base: ids,
-		// slugs and counts, at most 100 of each, never a domain.
+		// The sample of a held base is the failed lines of the gate, the service slugs that differ from the accepted base (at most 100 of each), the
+		// counts of the never-proxied rows, and for each file that differs its added and removed rows, the rewrites first (8.1, S2-r2-1).
+		var files []fileSample
 		var lines []string
 		for _, l := range j.Lines {
 			if l.Failed() && (l.Required || l.ID == "limits") {
@@ -174,9 +175,9 @@ func (c *Catalog) acceptBase(ctx context.Context, files base.Files, origin strin
 			smp["added_services"], smp["removed_services"] = cutList(added, sampleMax), cutList(removed, sampleMax)
 			smp["added_no_redirect"] = len(addedNoRedirect(old, b))
 			smp["removed_no_redirect"] = len(addedNoRedirect(b, old))
+			files = baseFileSamples(old, b)
 		}
-		sj, _ := json.Marshal(smp)
-		nr.Sample = sj
+		nr.Sample = fitSample(smp, files)
 	}
 	o, err := c.install(ctx, src, nr, same, nil, contentAt)
 	if err != nil {

@@ -196,34 +196,31 @@ func (c *Catalog) owed(ctx context.Context) (revs []restoreRev, swapped bool, er
 }
 
 // runOwedRestore runs the restore that is owed, if one is: it raises `catalog_restored`, puts the sources back and builds with the trigger `restore`
-// before anything else (6.5), the rows and the staged version in one transaction. It answers whether it released.
-func (c *Catalog) runOwedRestore(ctx context.Context) (bool, error) {
+// before anything else (6.5), the rows and the staged version in one transaction. It answers whether it released, and the version it released.
+func (c *Catalog) runOwedRestore(ctx context.Context) (bool, int64, error) {
 	revs, swapped, err := c.owed(ctx)
 	if err != nil || !swapped {
-		return false, err
+		return false, 0, err
 	}
 	c.applyAlerts(ctx, []alertOp{scopeOp(AlertRestored, sevCritical, scopeRelease, true, 0)})
 	if len(revs) == 0 {
-		return false, nil
+		return false, 0, nil
 	}
-	res, _, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs})
-	return res == builtReleased, err
+	res, version, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs})
+	return res == builtReleased, version, err
 }
 
 // putBackRows changes the revisions of a restore inside the caller's transaction: each returning one becomes `accepted` (decided by `by`, the nil UUID for
-// a restore the worker runs by itself) and the one it replaces `rejected`, except a base, which is `previous` because its body is the only copy of the
-// content and a person may want the newer one back (6.5, last row).
+// a restore the worker runs by itself) and the one it replaces `previous`. The replaced one is not rejected here: rejecting clears its body and its files
+// are dropped, yet the version that is still current uses it until the restore version is released. rejectReplaced does that afterwards (S2-r2-5). A base
+// is never rejected, because its body is the only copy of the content and a person may want the newer one back (6.5, last row).
 func putBackRows(tx Tx, revs []restoreRev, by uuid.UUID) error {
 	for _, r := range revs {
 		if r.bad != nil && r.bad.ID == r.good.ID {
 			continue // already back
 		}
 		if r.bad != nil {
-			to := revRejected
-			if r.source == sourceBase {
-				to = revPrevious
-			}
-			if _, err := tx.CatalogRevisionSetState(r.bad.ID, to, nil, uuid.Nil); err != nil {
+			if _, err := tx.CatalogRevisionSetState(r.bad.ID, revPrevious, nil, uuid.Nil); err != nil {
 				return err
 			}
 		}
@@ -234,10 +231,38 @@ func putBackRows(tx Tx, revs []restoreRev, by uuid.UUID) error {
 	return nil
 }
 
-// dropRejected removes, after the commit, the files of the revisions a restore rejected (6.3). A hash another source still names stays (dropRaw).
-func (c *Catalog) dropRejected(ctx context.Context, revs []restoreRev) {
+// undoPutBackRows is putBackRows run backwards, for a restore whose build was refused, failed or stopped: the returning revision goes back to the state it
+// had and the one it replaced to `accepted`, so the sources are those of the version that is current. Who decided the returning one is not put back: a
+// refused restore of a person leaves that person on a revision that was not accepted, which is the only trace of the try.
+func undoPutBackRows(tx Tx, revs []restoreRev) error {
+	for _, r := range revs {
+		if r.bad != nil && r.bad.ID == r.good.ID {
+			continue
+		}
+		if _, err := tx.CatalogRevisionSetState(r.good.ID, r.good.State, nil, uuid.Nil); err != nil {
+			return err
+		}
+		if r.bad != nil {
+			if _, err := tx.CatalogRevisionSetState(r.bad.ID, revAccepted, nil, uuid.Nil); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// rejectReplaced runs after a restore version is released: the revisions it replaced (but a base) become `rejected`, which clears their bodies (6.3), and
+// their files are removed. A hash another source still names stays (dropRaw). A worker that stops before this leaves them `previous`, which is safe: the
+// sweep of 3.3 still bounds them, and a person can restore them.
+func (c *Catalog) rejectReplaced(ctx context.Context, revs []restoreRev) {
 	for _, r := range revs {
 		if r.bad == nil || r.bad.ID == r.good.ID || r.source == sourceBase {
+			continue
+		}
+		if err := c.do(ctx, func(tx Tx) error {
+			_, err := tx.CatalogRevisionSetState(r.bad.ID, revRejected, nil, uuid.Nil)
+			return err
+		}); err != nil {
 			continue
 		}
 		if src, ok := c.cfg.Reg.Get(r.source); ok {

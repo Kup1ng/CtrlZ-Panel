@@ -132,6 +132,7 @@ func (c *Catalog) acceptDir(ctx context.Context, fsys fs.FS, m *fetcher.Manifest
 		// An export's validator is written after its cuts are decided (6.2). If it were written with the parent's row and the worker died before a cut,
 		// the next fetch would be answered 304 and the cut would never see the new body.
 		cuts := c.cutsOf(src.ID)
+		failedBefore := out.failed
 		o, err := c.acceptEntry(ctx, fsys, src, e, origin, contentAt, len(cuts) > 0)
 		if err != nil {
 			return out, err
@@ -146,7 +147,9 @@ func (c *Catalog) acceptDir(ctx context.Context, fsys fs.FS, m *fetcher.Manifest
 			}
 			out.merge(o)
 		}
-		if pending != nil {
+		// The validator waits for a clean pass: one cut that failed on this body would otherwise be answered 304 on the next poll and shown as ok without
+		// being judged again (S2-r2-2). A bundle never leaves one (6.2: it clears the validator of what it replaces).
+		if pending != nil && out.failed == failedBefore && origin != originBundle {
 			if err := c.do(ctx, func(tx Tx) error { return tx.CatalogSourceEtagSet(src.ID, *pending) }); err != nil {
 				return out, err
 			}

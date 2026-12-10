@@ -95,7 +95,7 @@ func p2NoRedirectWriters() map[string]string {
 	return map[string]string{
 		"CatalogNoRedirectAll": p2Norm("SELECT pattern, scope, origin, flags, missing_runs FROM ctrlz.catalog_no_redirect_domain ORDER BY pattern"),
 		"CatalogNoRedirectUpsert": p2Norm(`INSERT INTO ctrlz.catalog_no_redirect_domain (pattern, scope, origin, flags, missing_runs)
-SELECT u.pattern, u.scope, u.origin, string_to_array(NULLIF(u.flags, ''), ','), u.missing
+SELECT u.pattern, u.scope, u.origin, COALESCE(string_to_array(NULLIF(u.flags, ''), ','), '{}'::text[]), u.missing
 FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::smallint[]) AS u(pattern, scope, origin, flags, missing)
 ORDER BY u.pattern
 ON CONFLICT (pattern) DO UPDATE SET scope = EXCLUDED.scope, origin = EXCLUDED.origin, flags = COALESCE(EXCLUDED.flags, '{}'::text[]),

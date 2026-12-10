@@ -82,7 +82,7 @@ func (c *Catalog) runRequests(ctx context.Context) error {
 // handle runs one request and returns the code of a refusal ("" for done). An error is a failure of the machinery.
 func (c *Catalog) handle(ctx context.Context, req store.CatalogRequest) (string, error) {
 	// An owed restore comes before every request (6.5).
-	if _, err := c.runOwedRestore(ctx); err != nil {
+	if _, _, err := c.runOwedRestore(ctx); err != nil {
 		return "", err
 	}
 	switch req.Kind {
@@ -121,8 +121,11 @@ func (c *Catalog) handle(ctx context.Context, req store.CatalogRequest) (string,
 		}
 		return c.decideRevision(ctx, req.Kind, id, req.RequestedBy)
 	case ReqCheckDomains:
-		// The checks last up to an hour and run on the loop of RunChecks, outside the update engine's lease. The request only asks it to run now.
-		c.nudgeChecks()
+		// The checks last up to an hour and run on the loop of RunChecks, outside the update engine's lease. The request asks it to run now and is done when
+		// a run is under way; it fails when none began (no resolver, the lease is another worker's), so the page never says the checks ran when they did not.
+		if !c.askChecks(ctx) {
+			return errInternal, nil
+		}
 		return "", nil
 	}
 	return errBadRequest, nil

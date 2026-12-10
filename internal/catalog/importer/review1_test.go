@@ -109,7 +109,10 @@ func TestRestoreKeepsTheFilesOfASourceThatStaysOnTheBadExport(t *testing.T) {
 	if err := r.cat.do(ctx, func(tx Tx) error { return putBackRows(tx, revs, uuid.Nil) }); err != nil {
 		t.Fatal(err)
 	}
-	r.cat.dropRejected(ctx, revs)
+	if b.State != revPrevious || !r.cat.hasFiles(parent, bad) {
+		t.Fatalf("before the restore version is released the replaced revision must stay usable: %s", b.State)
+	}
+	r.cat.rejectReplaced(ctx, revs)
 	if b.State != revRejected || g.State != revAccepted || ir.State != revAccepted {
 		t.Fatalf("states: bad %s, good %s, category-ir %s", b.State, g.State, ir.State)
 	}
@@ -426,16 +429,6 @@ func TestVersionWindowKeepsTheLivePair(t *testing.T) {
 	}
 	if currentVersion(vs) == nil || vs[0].Version != 12 {
 		t.Fatalf("the window lost the current version: %+v", vs)
-	}
-}
-
-// A check_domains request only asks the loop to run; it does not run the checks inside the engine's step (S2-r1-15).
-func TestCheckDomainsRequestOnlyNudges(t *testing.T) {
-	r := newRig(t, baseMap())
-	q := r.ask(ReqCheckDomains, struct{}{})
-	r.step()
-	if q.State != "done" || len(r.cat.nudge) != 1 {
-		t.Fatalf("request %s, pending asks %d", q.State, len(r.cat.nudge))
 	}
 }
 

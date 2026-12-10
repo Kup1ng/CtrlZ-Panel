@@ -38,7 +38,7 @@ func (s stepper) Step(ctx context.Context) error {
 			return err
 		}
 	}
-	if _, err := c.runOwedRestore(ctx); err != nil {
+	if _, _, err := c.runOwedRestore(ctx); err != nil {
 		return err
 	}
 	if err := c.runRequests(ctx); err != nil {
