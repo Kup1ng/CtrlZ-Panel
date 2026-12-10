@@ -97,6 +97,10 @@ func pgxAllowed(f file) bool {
 		return true
 	case strings.HasPrefix(f.path, "internal/testpg/"):
 		return true
+	case strings.HasPrefix(f.path, "internal/worker/analytics/tracetest/"):
+		// The no-trace test (T-314) walks pg_catalog and counts rows as the superuser, which only the driver's own types can do; it is a
+		// declared harness (harnessPackages), so no production file imports it.
+		return true
 	}
 	return false
 }

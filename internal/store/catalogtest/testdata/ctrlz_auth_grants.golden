@@ -48,6 +48,7 @@ execute ctrlz_fn.node_upstreams_lock()
 execute ctrlz_fn.profile_tenant_lock()
 execute ctrlz_fn.worker_alert_close(p_kind text, p_key text)
 execute ctrlz_fn.worker_purge_tenant(p_id uuid)
+execute ctrlz_fn.worker_purge_tenant_traces(p_id uuid)
 execute ctrlz_fn.worker_sweep_otp_challenges(p_limit integer)
 execute ctrlz_fn.worker_sweep_sms_counters(p_limit integer)
 execute ctrlz_fn.worker_sweep_sms_deliveries(p_limit integer)
@@ -135,7 +136,8 @@ table auth_tickets UPDATE
 table domain_settings SELECT (applied_panel_host)
 table endpoints SELECT (admin_hold, admin_state, claim_link_hash, claim_link_key, id, legacy_dns, pair_override_node_a, pair_override_node_b, resolver_id, tenant_id)
 table free_dns_settings SELECT (enabled)
-table invites SELECT (expires_at, id, phone_e164, revoked_at, token_hash, used_at)
+table invites DELETE
+table invites SELECT (accepted_tenant_id, expires_at, id, phone_e164, revoked_at, token_hash, used_at)
 table invites UPDATE (accepted_tenant_id, used_at)
 table ip_claims DELETE
 table ip_claims INSERT
@@ -164,6 +166,8 @@ table sms_counters UPDATE
 table sms_deliveries DELETE
 table sms_deliveries SELECT (created_at, id)
 table sms_gateways SELECT (provider, role, unusable_now)
+table sms_outbox DELETE
+table sms_outbox SELECT (kind, phone_e164)
 table system_settings SELECT
 table tenant_audit_log INSERT (action, params, target, tenant_id, user_id)
 table tenant_entitlements INSERT

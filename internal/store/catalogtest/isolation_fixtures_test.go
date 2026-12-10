@@ -276,6 +276,17 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			call: `SELECT ctrlz_fn.worker_purge_tenant($1)`,
 			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Tenant} },
 			own:  "(true)", noCross: true, effect: fxChanges},
+		// T-314 (0128). Keyed by the tenant id like the purge: both tenants are ready to be purged, and B's id must remove B's invite and
+		// nothing of A's. The T-314 trace test (internal/worker/analytics/tracetest) holds the rows of each of the four tables.
+		"worker_purge_tenant_traces": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				ticket(f, s) // a row of the four tables that B's call has to remove, so the case proves it wrote
+				f.exec(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, s.Tenant)
+				f.exec(`UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 1 WHERE id = $1`, s.Tenant)
+			},
+			call: `SELECT ctrlz_fn.worker_purge_tenant_traces($1)`,
+			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Tenant} },
+			own:  "*", noCross: true, effect: fxChanges},
 		"worker_enforce_clear_without_live": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
 				rpInForce(f, s)

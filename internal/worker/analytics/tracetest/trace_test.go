@@ -18,8 +18,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/proto"
 
 	policyv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/policy/v1"
+	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/identity"
 	"github.com/Kup1ng/CtrlZ-Shared/quarantine"
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
@@ -53,6 +55,7 @@ import (
 func allowedTraces() map[string]string {
 	return map[string]string{
 		"analytics_purges": "the record of a removal outlives the tenant on purpose (no foreign key, 0108): a random id and a time, kept until 30 days after the removal is done",
+		"announcements":    "an announcement an admin wrote to this tenant alone: the admin's own text and a random tenant id, no phone and no token; 7.4 allows the rows the admin side wrote that hold random ids only",
 	}
 }
 
@@ -136,6 +139,120 @@ func (r *rig) node() *quarantine.State {
 	return st
 }
 
+// seedTraces gives each tenant one row in every global table that names it, or its phone, with no foreign key: the rows a cascade from
+// tenants cannot reach. SeedScoped writes the ticket, the announcement and the login code stamped with the tenant; the invite the user
+// registered through and the invite message to its phone are written here. Without them the value-column checks below would pass for
+// want of a row, which is how the invite and outbox traces stayed unseen (T314-r1-1, -2, -5).
+func (r *rig) seedTraces() {
+	r.t.Helper()
+	conn := r.super()
+	for _, ids := range []catalogtest.SeedIDs{r.gone, r.kept} {
+		if err := catalogtest.SeedScoped(r.ctx, conn, ids); err != nil {
+			r.t.Fatal(err)
+		}
+		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.invites (token_hash, phone_e164, expires_at, accepted_tenant_id, used_at)
+			VALUES (sha256(convert_to('t314-invite-' || $3::text, 'UTF8')), $1, now() + interval '30 days', $2, now())`, ids.Phone, ids.Tenant, ids.Index); err != nil {
+			r.t.Fatal(err)
+		}
+		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale) VALUES ('invite', $1, 'invite', 'fa')`, ids.Phone); err != nil {
+			r.t.Fatal(err)
+		}
+	}
+}
+
+// blobHashes are the profile blob hashes of every Endpoint record the log holds for the Endpoint, whatever its version.
+func (r *rig) blobHashes(ids catalogtest.SeedIDs) [][]byte {
+	r.t.Helper()
+	var out [][]byte
+	add := func(h []byte) {
+		if len(h) == 32 && !slices.ContainsFunc(out, func(o []byte) bool { return bytes.Equal(o, h) }) {
+			out = append(out, slices.Clone(h))
+		}
+	}
+	for _, row := range r.logRows() {
+		e, err := wire.DecodeEntry(row.Payload)
+		if err != nil {
+			r.t.Fatalf("entry %d does not decode: %v", row.Seq, err)
+		}
+		for _, ep := range e.PutEndpoints {
+			if bytes.Equal(ep.EndpointId, ids.Endpoint[:]) && ep.Base != nil {
+				add(ep.Base.Profile1Hash)
+				add(ep.Base.Profile2Hash)
+			}
+		}
+	}
+	return out
+}
+
+// keptSnapshots reads every snapshot the database still lists and holds it to what the other tenant needs: its Endpoint and claim and
+// nothing of the deleted tenant, and a file for every blob the snapshot names. It is the check that the pruning and the collection of
+// blobs removed what belonged to the deleted tenant and not what the other still uses (the two tenants are seeded with equal profiles,
+// so blobs are shared by hash).
+func (r *rig) keptSnapshots() {
+	r.t.Helper()
+	var refs []string
+	for _, ln := range r.strings(r.super(), `SELECT store_ref FROM ctrlz.config_snapshot ORDER BY seq`) {
+		refs = append(refs, ln[0])
+	}
+	if len(refs) != 2 {
+		r.t.Fatalf("%d snapshots are listed, want 2", len(refs))
+	}
+	for _, ref := range refs {
+		b, err := os.ReadFile(filepath.Join(r.artDir, ref))
+		if err != nil {
+			r.t.Fatalf("a listed snapshot has no file: %v", err)
+		}
+		var snap signv1.Snapshot
+		if err := proto.Unmarshal(b, &snap); err != nil {
+			r.t.Fatalf("snapshot %s does not decode: %v", ref, err)
+		}
+		if len(snap.Endpoints) != 1 || !bytes.Equal(snap.Endpoints[0].EndpointId, r.kept.Endpoint[:]) || len(snap.Claims) != 1 || !bytes.Equal(snap.Claims[0].ClaimId, r.kept.Claim[:]) {
+			r.t.Errorf("snapshot at seq %d holds %d Endpoints and %d claims, want only the other tenant's", snap.Seq, len(snap.Endpoints), len(snap.Claims))
+		}
+		need := map[string][]byte{}
+		for _, ref := range snap.Blobs {
+			need[string(ref.Hash)] = ref.Hash
+		}
+		for _, ep := range snap.Endpoints {
+			if ep.Base != nil {
+				for _, h := range [][]byte{ep.Base.Profile1Hash, ep.Base.Profile2Hash} {
+					if len(h) == 32 {
+						need[string(h)] = h
+					}
+				}
+			}
+		}
+		if len(need) == 0 {
+			r.t.Errorf("snapshot at seq %d names no blob: the check of the other tenant's blobs is blind", snap.Seq)
+		}
+		for _, h := range need {
+			if _, err := r.arts.Get(h); err != nil {
+				r.t.Errorf("snapshot at seq %d names blob %x and the artifact store has no file for it: %v", snap.Seq, h[:4], err)
+			}
+		}
+	}
+	// The log that is left must still bring a node, started from the older snapshot, to the other tenant's records: every blob its
+	// entries bind has to be fetchable.
+	for _, row := range r.logRows() {
+		e, err := wire.DecodeEntry(row.Payload)
+		if err != nil {
+			r.t.Fatalf("entry %d does not decode: %v", row.Seq, err)
+		}
+		for _, ep := range e.PutEndpoints {
+			if ep.Base == nil {
+				continue
+			}
+			for _, h := range [][]byte{ep.Base.Profile1Hash, ep.Base.Profile2Hash} {
+				if len(h) == 32 {
+					if _, err := r.arts.Get(h); err != nil {
+						r.t.Errorf("a kept log entry (seq %d) binds blob %x and the artifact store has no file for it: %v", row.Seq, h[:4], err)
+					}
+				}
+			}
+		}
+	}
+}
+
 // logNames says whether any kept entry of the log puts or deletes an Endpoint or a claim of the tenant, by decoding every entry.
 func (r *rig) logNames(ids catalogtest.SeedIDs) bool {
 	r.t.Helper()
@@ -175,6 +292,9 @@ func (r *rig) logNames(ids catalogtest.SeedIDs) bool {
 type needles struct {
 	text []string
 	raw  [][]byte
+	// personal is the part of text that is not a random id: the phone, the tokens, the resolver id, the prefix and the one-way labels. An
+	// allowed trace (allowedTraces) may hold the tenant's random ids and nothing of this.
+	personal []string
 }
 
 func needlesOf(ids catalogtest.SeedIDs) needles {
@@ -190,11 +310,13 @@ func needlesOf(ids catalogtest.SeedIDs) needles {
 	rid := identity.RIDHash(ids.ResolveID)
 	n.raw = append(n.raw, acct, rid[:])
 	n.text = append(n.text, hex.EncodeToString(acct), hex.EncodeToString(rid[:]))
+	n.personal = append(n.personal, hex.EncodeToString(acct), hex.EncodeToString(rid[:]))
 	for _, w := range []string{
 		ids.Phone, fmt.Sprintf("+98913000000%d", ids.Index), ids.ResolveID, fmt.Sprintf("10.%d.0.1", ids.Index),
 		ids.Session, ids.APIToken, ids.Refresh, ids.Passkey, ids.Share, ids.Download,
 	} {
 		n.text = append(n.text, w, hex.EncodeToString([]byte(w)))
+		n.personal = append(n.personal, w, hex.EncodeToString([]byte(w)))
 	}
 	return n
 }
@@ -417,6 +539,10 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	env.Exec(t, `UPDATE ctrlz.analytics_purges SET before_ts = now() - interval '400 days'`)
 	// An Endpoint with Legacy DNS on compiles its claims, so the log and the nodes carry prefixes as well as Endpoints.
 	env.Exec(t, `UPDATE ctrlz.endpoints SET legacy_dns = true`)
+	r.seedTraces()
+	// A rule only the deleted tenant has, so one of its profile blobs belongs to it alone (the seeded rules are equal, and blobs are shared by
+	// hash): the file of that blob has to go with the pruning, and nothing else names it (T314-r1-8).
+	env.Exec(t, `INSERT INTO ctrlz.rules (tenant_id, profile_id, rule_key, match_kind, action) VALUES ($1, $2, 'gone-only.example.test', 'domain', 'block')`, gone.Tenant, gone.Profile)
 
 	// ---- 0. Controls on the seed: what the walk must be able to see --------------------------------------------------------------
 	own, value := r.catalogWalk()
@@ -432,9 +558,18 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 			}
 		}
 	}
+	// The value columns have no foreign key, so the walk would pass over a table that holds no row of the tenant: each needs one, as the
+	// tenant columns above do.
+	for _, ids := range []catalogtest.SeedIDs{gone, kept} {
+		for _, c := range value {
+			if n := r.count(conn, c, ids.Tenant); n == 0 {
+				t.Errorf("the seed gave no row to %s for tenant %d: the check that it is empty after the purge would pass for want of a row", c, ids.Index)
+			}
+		}
+	}
 	goneNeedles := needlesOf(gone)
 	before := r.scan(goneNeedles)
-	for _, tb := range []string{"ctrlz.users", "ctrlz.sessions", "ctrlz.endpoints", "ctrlz.ip_claims", "ctrlz.profiles", "ctrlz.tenants"} {
+	for _, tb := range []string{"ctrlz.users", "ctrlz.sessions", "ctrlz.endpoints", "ctrlz.ip_claims", "ctrlz.profiles", "ctrlz.tenants", "ctrlz.invites", "ctrlz.sms_outbox", "ctrlz.otp_challenges", "ctrlz.auth_tickets", "ctrlz.announcements"} {
 		if before[tb] == 0 {
 			t.Errorf("the text scan does not find the tenant in %s before the purge: it is blind", tb)
 		}
@@ -456,6 +591,17 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	}
 	if !r.logNames(gone) {
 		t.Fatal("the log does not name the tenant's Endpoint before its account ends: the log scan is blind")
+	}
+	goneOnly := r.onlyIn(r.blobHashes(gone), r.blobHashes(kept))
+	if len(goneOnly) == 0 {
+		t.Fatal("the deleted tenant has no profile blob of its own although it has a rule the other tenant lacks: the blob check is blind")
+	}
+	for _, h := range goneOnly {
+		if _, err := r.arts.Get(h); err != nil {
+			t.Fatalf("a blob of the tenant's own is not in the artifact store before its account ends: %v", err)
+		}
+		goneNeedles.raw = append(goneNeedles.raw, h)
+		goneNeedles.text = append(goneNeedles.text, hex.EncodeToString(h))
 	}
 	if err := r.comp.Snapshot(ctx, r.clk.t); err != nil {
 		t.Fatal(err)
@@ -646,9 +792,21 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 			t.Errorf("%s still names the deleted tenant in %d rows", c, n)
 		}
 	}
+	r.keptSnapshots()
+	for _, h := range goneOnly {
+		if _, err := r.arts.Get(h); err == nil {
+			t.Errorf("the blob %x of the deleted tenant's own rules is still in the artifact store after the pruning", h[:4])
+		}
+	}
+	// An allowed trace may hold the tenant's random ids and nothing personal: the same scan with only the phone, the tokens, the resolver
+	// id, the prefix and the labels has to find nothing in it (T314-r1-9).
+	personal := r.scan(needles{text: goneNeedles.personal})
 	for tb, n := range r.scan(goneNeedles) {
 		short := strings.TrimPrefix(tb, "ctrlz.")
 		if _, ok := allowedTraces()[short]; ok && strings.HasPrefix(tb, "ctrlz.") {
+			if personal[tb] > 0 {
+				t.Errorf("%s, an allowed trace of ids only, holds %d rows that name the deleted tenant by a phone, a token, a resolver id, a prefix or a label", tb, personal[tb])
+			}
 			continue
 		}
 		t.Errorf("%s holds %d rows whose text names the deleted tenant (an id, its phone, a token, its resolver id or a prefix)", tb, n)
@@ -661,4 +819,47 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	if _, ok, err := admin.Admin().CreateUser(ctx, kept.Phone, secret.New("one-time-hash"), "fa"); err != nil || ok {
 		t.Errorf("the other tenant's phone can register a second account: ok=%v err=%v", ok, err)
 	}
+
+	// The other tenant's invite message and its tickets stay (the value columns are compared with the counts of before the purge above, and
+	// the outbox, which no column of the walk names, here).
+	var keptOutbox, goneOutbox int
+	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'invite' AND phone_e164 = $1`, []any{kept.Phone}, &keptOutbox)
+	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'invite' AND phone_e164 = $1`, []any{gone.Phone}, &goneOutbox)
+	if keptOutbox != 1 || goneOutbox != 0 {
+		t.Errorf("invite messages in the outbox: the other tenant's phone has %d (want 1), the deleted tenant's has %d (want 0)", keptOutbox, goneOutbox)
+	}
+
+	// ---- 8. The one trace that stays has a bound: 30 days after it is done (7.3, 7.4) ------------------------------------------------
+	var purges int
+	env.Scan(t, `SELECT count(*) FROM ctrlz.analytics_purges WHERE tenant_id = $1`, []any{gone.Tenant}, &purges)
+	if purges == 0 {
+		t.Fatal("no analytics_purges row names the deleted tenant: the check of its 30 day bound is blind")
+	}
+	env.Exec(t, `UPDATE ctrlz.analytics_purges SET masked_at = COALESCE(masked_at, now() - interval '40 days'), done_at = now() - interval '20 days' WHERE tenant_id = $1`, gone.Tenant)
+	if err := jan.Night(ctx); err != nil {
+		t.Fatalf("the night after 20 days: %v", err)
+	}
+	env.Scan(t, `SELECT count(*) FROM ctrlz.analytics_purges WHERE tenant_id = $1`, []any{gone.Tenant}, &purges)
+	if purges == 0 {
+		t.Error("the purge records of the deleted tenant went 20 days after they were done, before the 30 days of 7.4")
+	}
+	env.Exec(t, `UPDATE ctrlz.analytics_purges SET done_at = now() - interval '31 days' WHERE tenant_id = $1`, gone.Tenant)
+	if err := jan.Night(ctx); err != nil {
+		t.Fatalf("the night after 31 days: %v", err)
+	}
+	env.Scan(t, `SELECT count(*) FROM ctrlz.analytics_purges WHERE tenant_id = $1`, []any{gone.Tenant}, &purges)
+	if purges != 0 {
+		t.Errorf("%d purge records of the deleted tenant are left 31 days after they were done", purges)
+	}
+}
+
+// onlyIn lists the hashes of a that are not in b.
+func (r *rig) onlyIn(a, b [][]byte) [][]byte {
+	var out [][]byte
+	for _, h := range a {
+		if !slices.ContainsFunc(b, func(o []byte) bool { return bytes.Equal(o, h) }) {
+			out = append(out, h)
+		}
+	}
+	return out
 }

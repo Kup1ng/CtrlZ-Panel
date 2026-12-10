@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -125,6 +126,7 @@ func startCHLab(t *testing.T) *chLab {
 	if _, err := migrate.UpAnalytics(ctx, mig); err != nil {
 		t.Fatalf("the ClickHouse migrations: %v", err)
 	}
+	lab.checkTenantTables()
 	return lab
 }
 
@@ -144,6 +146,38 @@ func (l *chLab) connAs(user string) clickhouse.Conn {
 // The seven tables of tenant data in ClickHouse (3.5): the raw log, the 5-minute counters and the five rollups.
 func chTables() []string {
 	return []string{"dns_raw", "counts_5m", "agg_counts", "agg_category", "agg_reason", "agg_geo", "agg_domain"}
+}
+
+// checkTenantTables walks the schema the way the Postgres side does: every table of database ctrlz that has a tenant_id column (a view
+// is not a table of data, its target is) must be in chTables(), and the other way round. A table added by a later migration then fails
+// here and is not silently left out of the seed, the counts and the removal checks; whoever adds it extends chTables() and the seed.
+func (l *chLab) checkTenantTables() {
+	l.t.Helper()
+	conn := l.connAs("migrator")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rows, err := conn.Query(ctx, "SELECT c.table FROM system.columns AS c INNER JOIN system.tables AS t ON t.database = c.database AND t.name = c.table "+
+		"WHERE c.database = 'ctrlz' AND c.name = 'tenant_id' AND t.engine NOT LIKE '%View' ORDER BY c.table")
+	if err != nil {
+		l.t.Fatalf("walk the ClickHouse schema: %v", err)
+	}
+	defer rows.Close()
+	var walked []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			l.t.Fatal(err)
+		}
+		walked = append(walked, name)
+	}
+	if err := rows.Err(); err != nil {
+		l.t.Fatal(err)
+	}
+	want := slices.Clone(chTables())
+	slices.Sort(want)
+	if !slices.Equal(walked, want) {
+		l.t.Fatalf("the tables of ctrlz with a tenant_id column are %v, the test seeds and counts %v: a table was added or dropped, extend chTables() and the seed", walked, want)
+	}
 }
 
 // readable is how many rows of the tenant a reader sees in each table. It is read as the migrator, whose row policy shows every tenant,

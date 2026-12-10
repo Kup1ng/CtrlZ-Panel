@@ -224,7 +224,7 @@ tables:
   invites:
     worker: "S(id,expires_at,used_at) D"
     admin: "S(id,phone_e164,locale,expires_at,created_at,used_at,revoked_at) I(id,token_hash,phone_e164,locale,created_by,expires_at) U(revoked_at)"
-    auth: "S(id,token_hash,phone_e164,expires_at,used_at,revoked_at) U(used_at,accepted_tenant_id)"
+    auth: "S(id,token_hash,phone_e164,expires_at,used_at,revoked_at,accepted_tenant_id) U(used_at,accepted_tenant_id) D"
   otp_challenges:
     worker: "S(id,phone_e164,purpose,code_hash,delivery_ct,expires_at,created_at,delivery_claimed_until,delivery_attempts,consumed_at) U(delivery_ct,delivery_claimed_until,delivery_attempts)"
     scoped: "S(id,tenant_id,phone_e164,purpose,consumed_at)"
@@ -252,6 +252,7 @@ tables:
     scoped: "I(id,kind,phone_e164,template_key,locale)"
     worker: "S U(state,attempts,claimed_until,last_error,sent_at,params_ct) D"
     admin: "S(id,kind,gateway_id,state,attempts,last_error,created_by,created_at,sent_at) I(id,kind,gateway_id,phone_e164,template_key,locale,params_ct,created_by)"
+    auth: "S(kind,phone_e164) D"
   sms_deliveries:
     worker: "S I"
     auth: "S(id,created_at) D"

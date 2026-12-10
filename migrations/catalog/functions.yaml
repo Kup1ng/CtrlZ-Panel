@@ -649,6 +649,15 @@ security_definer:
     ranks: [tenants, idempotency_keys, users, phone_change_requests, recovery_codes, webauthn_credentials, sessions, refresh_tokens, api_tokens, clients, block_pages, profile_filters, profile_options, profile_services, profiles, rule_folders, rules, tenant_assets, notifications, announcement_reads, tenant_audit_log, tenant_entitlements, analytics_read_floors, authorized_ips, block_roots, endpoint_ddns_hosts, domain_tests, endpoint_groups, endpoints, feedback_items, filter_preview_jobs, filter_preview_results, ip_claims, profile_download_tokens, schedule_windows, setup_share_tokens, unblock_requests, batch_jobs, policy_outbox, job_outbox]
     inert_delete: "the purge of a deleting tenant (P5 7.4): a job of its own that runs when nothing inserts for that tenant any more, one statement whose WHERE holds every condition, and the cascade of the foreign keys, whose order lockrank reads from foreign_keys.yaml"
     no_trail: "the account is gone with its audit rows by design; what is kept is the analytics_purges row (a random id, no tenant row behind it) and the admin-side rows that hold random ids only (P5 7.4)"
+  - name: worker_purge_tenant_traces
+    isolation: key
+    args: "p_id uuid"
+    returns: "integer"
+    owner: auth
+    auth_owner_reason: "deletes the rows of four global tables that name an ending account's tenant or phone without a foreign key (P5 7.4, T-314), which the cascade of worker_purge_tenant cannot reach; ctrlz_auth holds the DELETE and the worker names the id, and the function does nothing for a tenant that is not deleting, a day old and past its sequence"
+    execute: [worker]
+    ranks: [auth_tickets, otp_challenges, invites, sms_outbox]
+    no_trail: "the account is ending and these rows exist only to sign it in, invite it or message it: a ticket, a login code, the invite it registered through and the invite message to its phone; the account's tenant audit rows go with the tenant"
 
 helpers:
   - {name: analytics_read_floors_keep_greater, args: "", returns: trigger, ranks: []}
