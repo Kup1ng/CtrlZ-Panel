@@ -57,10 +57,40 @@ func (g GlobalTx) FixtureFilterMode(filterWire, modeWire int) (filter, mode stri
 	return filter, mode, found, err
 }
 
-const qFixtureTableInsert = `INSERT INTO ctrlz.catalog_filter_table (filter_id, mode, version, hash, store_ref, state) VALUES ($1, $2, $3, $4, $5, 'current')`
+const qFixtureTableInsert = `INSERT INTO ctrlz.catalog_filter_table (filter_id, mode, version, hash, size, entries) VALUES ($1, $2, $3, $4, $5, $6)`
 
-// FixtureTableInsert records a filter table of the version; its file is in the artifact store under its hash.
-func (g GlobalTx) FixtureTableInsert(filter, mode string, version int64, hash []byte, ref string) error {
-	_, err := g.tx.Exec(g.ctx, qFixtureTableInsert, filter, mode, version, hash, ref)
+// FixtureTableInsert records a filter table of the version; its file is in the artifact store under its hash. The version row must exist
+// already: catalog_filter_table has a foreign key to it since migration 0121.
+func (g GlobalTx) FixtureTableInsert(filter, mode string, version int64, hash []byte, size, entries int64) error {
+	_, err := g.tx.Exec(g.ctx, qFixtureTableInsert, filter, mode, version, hash, size, entries)
 	return sanitize(err)
+}
+
+const qFixtureRetire = `UPDATE ctrlz.catalog_versions SET state = 'retired', retired_at = now() WHERE version = $1`
+
+// FixtureRetire retires the version that was previous, so that the one that is current can become previous: the table keeps one of each
+// state (migration 0121).
+func (g GlobalTx) FixtureRetire(version int64) error {
+	_, err := g.tx.Exec(g.ctx, qFixtureRetire, version)
+	return sanitize(err)
+}
+
+const qFixturePrevious = `SELECT version FROM ctrlz.catalog_versions WHERE state = 'previous' ORDER BY version`
+
+// FixturePrevious lists the versions that are previous.
+func (g GlobalTx) FixturePrevious() ([]int64, error) {
+	rows, err := g.tx.Query(g.ctx, qFixturePrevious)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			return nil, sanitize(err)
+		}
+		out = append(out, v)
+	}
+	return out, sanitize(rows.Err())
 }

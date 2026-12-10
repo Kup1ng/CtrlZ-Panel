@@ -62,6 +62,9 @@ func advisoryKeys() map[string]string {
 		// The single writer of config_log.seq (the compiler) and the log pruning of the worker take the lock of
 		// PS 10 through ctrlz_fn.config_log_lock (P4 6.1, 8); the rows under it are config_log's, in the band.
 		"ctrlz.config_log": "config_log",
+		// The release of a catalogue version (p6-catalog 6.5) and the compiler's compensation take ctrlz_fn.catalog_release_lock first. The release
+		// then updates admin_jobs (its locations_changed job), so the lock has that rank and not one of the config band, which sits above it.
+		"ctrlz.catalog_release": "admin_jobs",
 	}
 }
 

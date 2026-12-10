@@ -26,6 +26,8 @@ import (
 type fakeScope struct {
 	f      *fakeAnalytics
 	tenant uuid.UUID
+	// acc is the Access the scope was opened with: Tail applies its raw floor as the real reader does.
+	acc analytics.Access
 }
 
 type fakeAnalytics struct {
@@ -33,8 +35,10 @@ type fakeAnalytics struct {
 	mu sync.Mutex
 	// opened lists the tenant of every LoadAccess and every Open, in order: no call may name a tenant that the principal is not.
 	opened []uuid.UUID
-	access map[uuid.UUID]analytics.Access
-	rows   map[uuid.UUID][]analytics.LogRow
+	// openedFloors is the account raw floor of every Open, in order (the stream test reads it to see the floors were read again).
+	openedFloors []time.Time
+	access       map[uuid.UUID]analytics.Access
+	rows         map[uuid.UUID][]analytics.LogRow
 	// clients maps the id of a client row, an Endpoint, a profile or a rule to its tenant: the reader resolves each of them under row level
 	// security (or from the Access of the tenant), so an id of another tenant is not found.
 	clients map[uuid.UUID]uuid.UUID
@@ -60,11 +64,12 @@ func (a *fakeAnalytics) LoadAccess(_ context.Context, tenant uuid.UUID) (analyti
 	return acc, nil
 }
 
-func (a *fakeAnalytics) Open(_ context.Context, tenant uuid.UUID, _ analytics.Access) AnalyticsScope {
+func (a *fakeAnalytics) Open(_ context.Context, tenant uuid.UUID, acc analytics.Access) AnalyticsScope {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.opened = append(a.opened, tenant)
-	return fakeScope{f: a, tenant: tenant}
+	a.openedFloors = append(a.openedFloors, acc.Tenant.Raw)
+	return fakeScope{f: a, tenant: tenant, acc: acc}
 }
 
 func (a *fakeAnalytics) tenantsSeen() map[uuid.UUID]bool {
@@ -180,7 +185,7 @@ func (s fakeScope) Tail(_ context.Context, q analytics.LogQuery, pos analytics.S
 	}
 	var out []analytics.LogRow
 	for _, r := range s.tenantRows() {
-		if r.IngestSeq > pos.IngestSeq && len(out) < limit {
+		if r.IngestSeq > pos.IngestSeq && len(out) < limit && !r.TS.Before(s.acc.Tenant.Raw) {
 			out = append(out, r)
 		}
 	}
@@ -630,6 +635,60 @@ func TestAStreamEndsWhenItsSessionCookieIsRotated(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("B's stream did not reach its own end")
+	}
+}
+
+// T405-r1-4: a Clear while a stream is open. The hub can still insert rows older than the Clear for a while after it (its maps are 30 s
+// behind), and the stream must read the floors again for each poll so that such a row is not pushed as a new live row. The row after the
+// floor is streamed, and a late row of tenant B is never in A's stream.
+func TestAStreamReadsTheFloorsAgainAndHidesARowOlderThanAClear(t *testing.T) {
+	r := newAnalyticsRig(t)
+	f := r.f
+	A, B := f.env.A, f.env.B
+	r.an.access[A.Tenant] = analytics.Access{RawDays: 7, AggMonths: 12, MaxRealtime: 2, IngestState: "ok"}
+	f.srv.streamT = streamTimings{poll: 20 * time.Millisecond, tick: time.Hour, judge: time.Hour, life: 1500 * time.Millisecond, write: 5 * time.Second}
+	ended := make(chan *resp, 1)
+	// Resume after both rows A starts with, so only what arrives later is a candidate.
+	go func() {
+		ended <- r.a.do("GET", "/analytics/logs/stream", nil, map[string]string{"Last-Event-ID": "11.12"})
+	}()
+	testWait(t, "A's stream holds a place", func() bool { return r.an.Streams(A.Tenant.String()) == 1 })
+
+	// The Clear commits: the account's raw floor is now 1700000100.
+	floor := time.Unix(1700000100, 0).UTC()
+	r.an.mu.Lock()
+	r.an.access[A.Tenant] = analytics.Access{RawDays: 7, AggMonths: 12, MaxRealtime: 2, IngestState: "ok", Tenant: analytics.FloorTimes{Raw: floor}}
+	r.an.mu.Unlock()
+	testWait(t, "a poll opened its scope with the new floor", func() bool {
+		r.an.mu.Lock()
+		defer r.an.mu.Unlock()
+		for _, fl := range r.an.openedFloors {
+			if fl.Equal(floor) {
+				return true
+			}
+		}
+		return false
+	})
+	// A late row from before the Clear, then one from after it. B's row is a different tenant's and never appears.
+	r.an.mu.Lock()
+	r.an.rows[A.Tenant] = append(r.an.rows[A.Tenant],
+		logRow(A.Tenant, "before-the-clear.example.com", 12, 5), logRow(A.Tenant, "after-the-clear.example.com", 13, 200))
+	r.an.rows[B.Tenant] = append(r.an.rows[B.Tenant], logRow(B.Tenant, "b-late.example.com", 30, 5))
+	r.an.mu.Unlock()
+	select {
+	case end := <-ended:
+		body := string(end.Body)
+		if strings.Contains(body, "before-the-clear.example.com") {
+			t.Errorf("the stream showed a row older than the Clear as a new row: %s", body)
+		}
+		if !strings.Contains(body, "after-the-clear.example.com") {
+			t.Errorf("the stream did not show the row after the Clear: %s", body)
+		}
+		if strings.Contains(body, "b-late") {
+			t.Errorf("a row of tenant B is in A's stream: %s", body)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stream never ended")
 	}
 }
 

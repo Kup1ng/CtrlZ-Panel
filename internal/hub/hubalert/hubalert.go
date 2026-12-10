@@ -89,6 +89,14 @@ func (o *Open) Good(key string) {
 	o.again(key, wasOpen, at)
 }
 
+// Owes says whether a Good for key would ask for a resolution now: this process raised the alert, or has not looked at the key yet. A
+// caller whose proof that the condition is over costs something (a statfs, a look at another stream) asks first and pays only then.
+func (o *Open) Owes(key string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.open[key] || !o.looked[key]
+}
+
 // Raising is Bad for a caller that is about to raise the alert, and it returns the undo of that raise, for the case that the raise did
 // not happen: the queue refused it, or the writer could not insert it. Good is not the undo: it asks for a resolution, and when that
 // is refused too (the queue is full for the same reason that refused the raise) it puts the state back as raised, so every later look

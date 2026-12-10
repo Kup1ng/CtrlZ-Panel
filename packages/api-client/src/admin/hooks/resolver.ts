@@ -65,6 +65,10 @@ export function usePutNodeBindAddresses() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({id, ...body}: NodeBindRequest & {id: string}) => required(await adminApi.PUT("/nodes/{id}/bind-addresses", {params: {path: {id}}, body})),
+    // The answer is the node after the change. Put it in the node's query before anything else reads it: a form that follows the server
+    // would otherwise see the old addresses until the refetch below lands, take them for another admin's change and put them back in the
+    // fields it has just saved (and report a conflict to an edit typed in that time).
+    onSuccess: (node, {id}) => queryClient.setQueryData(nodeKeys.one(id), node),
     onSettled: () => {
       void queryClient.invalidateQueries({queryKey: nodeKeys.all});
       void queryClient.invalidateQueries({queryKey: nodeKeys.overview});

@@ -19,7 +19,7 @@ import (
 
 // Real-Time (p5-analytics 8.3, T-297): the Activity Log as server-sent events.
 //
-// The stream polls ClickHouse every 2 seconds through the same scope as every other read, so it has one data path and one isolation.
+// The stream polls ClickHouse every 2 seconds through a scope opened again, with the floors read again, for each poll, so it has one data path and one isolation.
 // It holds one of the tenant's Real-Time places for as long as it lives and no ordinary turn and no connection between two polls;
 // each poll takes an analytics turn and skips its tick when there is none. A stream lasts at most 30 minutes, and every 30 seconds
 // its session is judged again without sliding the idle limit (an unattended page must not keep a session alive, FE 8.5).
@@ -183,6 +183,22 @@ func (r *streamResponse) VisitStreamAnalyticsLogsResponse(w http.ResponseWriter)
 			}
 			tick.Reset(r.t.tick)
 		case <-poll.C:
+			// The floors and retention are read again on every poll, as an ordinary Activity Log request reads them (T405-r1-4). The
+			// hub drops a late row below a Clear's floor only once its maps have the floor, so rows older than the Clear can still be
+			// inserted for a while after it; a scope that kept the Access of the stream's opening would show them as new live rows.
+			acc, err := r.s.an.LoadAccess(ctx, r.p.TenantID)
+			switch {
+			case err == nil:
+				r.scope = r.s.an.Open(ctx, r.p.TenantID, acc)
+			case errors.Is(err, admission.ErrAnalyticsBusy), errors.Is(err, admission.ErrAnalyticsBudget):
+				// No Postgres slot now: skip the tick. A poll that could not refresh the floors never runs on the old ones.
+				continue
+			case ctx.Err() != nil:
+				return nil
+			default:
+				end("unavailable")
+				return nil
+			}
 			rows, _, err := r.scope.Tail(ctx, r.q, r.pos, streamRowsMax)
 			switch {
 			case err == nil:

@@ -77,6 +77,9 @@ type Record struct {
 type Options struct {
 	SegmentBytes int64
 	SyncBytes    int64
+	// SyncFile replaces the fsync of the segment file; nil is File.Sync. It is a seam for the fault tests of the intake (a disk that takes
+	// writes and fails every fsync cannot be made on a test machine otherwise); the hub never sets it.
+	SyncFile func(*os.File) error
 }
 
 // Log is the WAL of one node and one stream.
@@ -349,7 +352,11 @@ func (l *Log) syncLocked() error {
 	if l.closed || len(l.wait) == 0 {
 		return nil
 	}
-	err := l.cur.Sync()
+	syncFn := l.opt.SyncFile
+	if syncFn == nil {
+		syncFn = (*os.File).Sync
+	}
+	err := syncFn(l.cur)
 	if err != nil {
 		// Nothing after the last good fsync is trusted: cut it, so a record whose append the intake answers FULL is not also read.
 		cut := l.off - l.dur

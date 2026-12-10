@@ -2,6 +2,7 @@ package source
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"strings"
 	"testing"
@@ -266,5 +267,31 @@ func TestPerflystSmartTVIsASuffixList(t *testing.T) {
 	s, ok := mustLoad(t).Get("perflyst/smarttv")
 	if !ok || s.Match != MatchSuffix {
 		t.Fatalf("perflyst/smarttv: %+v", s)
+	}
+}
+
+// A directory name is one valid path element and is the same for no two ids, so the files of two sources never meet in one
+// directory of a fetched run or a bundle (6.1).
+func TestDirIsOnePathElementAndUniquePerID(t *testing.T) {
+	r := mustLoad(t)
+	seen := map[string]string{}
+	for _, s := range r.Sources() {
+		d := s.Dir()
+		if !fs.ValidPath(d) || strings.Contains(d, "/") || d == "." {
+			t.Errorf("%s: directory %q is not one path element", s.ID, d)
+		}
+		if other, dup := seen[d]; dup {
+			t.Errorf("%s and %s share the directory %q", s.ID, other, d)
+		}
+		seen[d] = s.ID
+	}
+	slashed := Source{ID: "shadowwhisperer/ai"}
+	if got := slashed.Dir(); got != "shadowwhisperer~ai" {
+		t.Errorf("Dir() = %q", got)
+	}
+	// Underscores are legal in an id, so "__" must not stand for the slash.
+	under := Source{ID: "a__b"}
+	if under.Dir() == (&Source{ID: "a/_b"}).Dir() {
+		t.Error("an underscore id collides with a slash id")
 	}
 }

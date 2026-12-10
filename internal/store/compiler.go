@@ -382,7 +382,7 @@ const qCompilerCatalogCurrent = `SELECT version, key, COALESCE(sysnames_version,
 
 const qCompilerCatalogTables = `SELECT f.wire_id, m.wire_id, t.hash FROM ctrlz.catalog_filter_table t
 JOIN ctrlz.catalog_filter f ON f.id = t.filter_id JOIN ctrlz.catalog_filter_mode m ON m.filter_id = t.filter_id AND m.mode = t.mode
-WHERE t.version = $1 AND t.state = 'current' ORDER BY f.wire_id, m.wire_id`
+WHERE t.version = $1 ORDER BY f.wire_id, m.wire_id`
 
 // CompilerCatalogCurrent reads the current catalog version, found false when there is none.
 func (g GlobalTx) CompilerCatalogCurrent() (CatalogVersionRow, bool, error) {

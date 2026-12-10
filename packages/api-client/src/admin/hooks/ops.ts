@@ -3,7 +3,7 @@ import {infiniteQueryOptions, queryOptions, useInfiniteQuery, useMutation, useQu
 import {pollEvery} from "../../activity.ts";
 import {required} from "../../core.ts";
 import {shouldRetry} from "../../queryDefaults.ts";
-import {adminApi} from "../client.ts";
+import {loose} from "./loose.ts";
 import type {
   AcmeAccountCa,
   AcmeOrderRow,
@@ -31,20 +31,6 @@ export * from "./opsTypes.ts";
 // and each call becomes an ordinary typed `adminApi` call with the same arguments; no page or hook changes. Every write is `admin-fresh`, so a
 // screen calls the mutations through `useCheckedWrite().send`.
 
-type Init = {
-  params?: {path?: Record<string, string | number>; query?: Record<string, string | number | undefined>};
-  body?: unknown;
-  signal?: AbortSignal;
-  headers?: Record<string, string>;
-  bodySerializer?: (body: unknown) => unknown;
-};
-type Loose = {
-  GET(path: string, init?: Init): Promise<{data?: unknown}>;
-  POST(path: string, init?: Init): Promise<{data?: unknown}>;
-  PUT(path: string, init?: Init): Promise<{data?: unknown}>;
-  DELETE(path: string, init?: Init): Promise<{data?: unknown}>;
-};
-const loose = adminApi as unknown as Loose;
 
 /** The admin polls these as often as the work changes: an order moves in seconds, a class in minutes. */
 export const OPS_POLL_MS = 15_000;

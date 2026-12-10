@@ -1,5 +1,6 @@
 execute ctrlz.cap_reached(spent numeric, cap numeric)
 execute ctrlz.current_tenant_id()
+execute ctrlz_fn.catalog_release_lock()
 execute ctrlz_fn.config_log_lock()
 execute ctrlz_fn.endpoint_pair_ips()
 execute ctrlz_fn.ip_claim_sweep(p_cutoff_unix bigint, p_max_rows integer, p_batch_id uuid)
@@ -94,6 +95,7 @@ table acme_settings SELECT
 table acme_settings UPDATE (caa_admin_seen_at, caa_panel_seen_at)
 table activity_coverage DELETE
 table activity_coverage SELECT
+table admin_jobs INSERT (kind, params)
 table admin_jobs SELECT
 table admin_jobs UPDATE (finished_at, progress, started_at, state)
 table alerts INSERT
@@ -130,18 +132,31 @@ table bundles DELETE
 table bundles INSERT
 table bundles SELECT
 table bundles UPDATE
+table catalog_common_domains DELETE
 table catalog_common_domains INSERT
 table catalog_common_domains SELECT
 table catalog_common_domains UPDATE
+table catalog_domain_check DELETE
+table catalog_domain_check INSERT
+table catalog_domain_check SELECT
+table catalog_domain_check UPDATE
+table catalog_file DELETE
+table catalog_file INSERT
+table catalog_file SELECT
+table catalog_file UPDATE
+table catalog_filter DELETE
 table catalog_filter INSERT
 table catalog_filter SELECT
 table catalog_filter UPDATE
+table catalog_filter_mode DELETE
 table catalog_filter_mode INSERT
 table catalog_filter_mode SELECT
 table catalog_filter_mode UPDATE
+table catalog_filter_table DELETE
 table catalog_filter_table INSERT
 table catalog_filter_table SELECT
 table catalog_filter_table UPDATE
+table catalog_infra_denylist DELETE
 table catalog_infra_denylist INSERT
 table catalog_infra_denylist SELECT
 table catalog_infra_denylist UPDATE
@@ -149,24 +164,47 @@ table catalog_no_redirect_domain DELETE
 table catalog_no_redirect_domain INSERT
 table catalog_no_redirect_domain SELECT
 table catalog_no_redirect_domain UPDATE
+table catalog_overrides SELECT
+table catalog_protected_domains DELETE
 table catalog_protected_domains INSERT
 table catalog_protected_domains SELECT
 table catalog_protected_domains UPDATE
+table catalog_public_sources DELETE
+table catalog_public_sources INSERT
+table catalog_public_sources SELECT
+table catalog_public_sources UPDATE
+table catalog_requests DELETE
+table catalog_requests SELECT
+table catalog_requests UPDATE (error, finished_at, started_at, state)
+table catalog_revisions DELETE
+table catalog_revisions INSERT
+table catalog_revisions SELECT
+table catalog_revisions UPDATE
+table catalog_rewrites DELETE
 table catalog_rewrites INSERT
 table catalog_rewrites SELECT
 table catalog_rewrites UPDATE
+table catalog_service DELETE
 table catalog_service INSERT
 table catalog_service SELECT
 table catalog_service UPDATE
+table catalog_service_alias DELETE
 table catalog_service_alias INSERT
 table catalog_service_alias SELECT
 table catalog_service_alias UPDATE
+table catalog_service_category DELETE
 table catalog_service_category INSERT
 table catalog_service_category SELECT
 table catalog_service_category UPDATE
+table catalog_service_domain DELETE
 table catalog_service_domain INSERT
 table catalog_service_domain SELECT
 table catalog_service_domain UPDATE
+table catalog_sources DELETE
+table catalog_sources INSERT
+table catalog_sources SELECT
+table catalog_sources UPDATE
+table catalog_versions DELETE
 table catalog_versions INSERT
 table catalog_versions SELECT
 table catalog_versions UPDATE
@@ -200,6 +238,7 @@ table free_dns_counter_batches DELETE
 table free_dns_counter_batches SELECT (received_at)
 table free_dns_counters DELETE
 table free_dns_counters SELECT (bucket_start)
+table geoip_versions DELETE
 table geoip_versions INSERT
 table geoip_versions SELECT
 table geoip_versions UPDATE

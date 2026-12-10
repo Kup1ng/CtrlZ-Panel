@@ -105,8 +105,10 @@ const (
 // HubIngestMaps reads the tenants, the Endpoint index, the read floors and the nodes in one read-only transaction (5.4): the writer
 // judges a piece by one instant of them. Reading all Endpoints at once is a table of a few hundred thousand rows at the target size, read
 // every 30 s on the ingest pool's one connection.
+// REPEATABLE READ is what makes it one instant: at READ COMMITTED each of the four statements would see its own, and a pair change or a
+// floor that commits between them would give a mixed map (T405-r1-3). A read-only transaction at this level cannot fail with 40001.
 func (s *Store) HubIngestMaps(ctx context.Context) (out HubIngestMapsRows, err error) {
-	err = s.WithGlobal(ctx, TxOpts{ReadOnly: true}, func(g GlobalTx) error {
+	err = s.WithGlobal(ctx, TxOpts{ReadOnly: true, Isolation: RepeatableRead}, func(g GlobalTx) error {
 		out = HubIngestMapsRows{Endpoints: map[uuid.UUID]uuid.UUID{}}
 		rows, err := g.tx.Query(g.ctx, qHubMapsTenants)
 		if err != nil {

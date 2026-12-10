@@ -120,6 +120,25 @@ func Load(ctx context.Context, st *store.Store, arts compiler.Artifacts, data []
 		if res.Version, err = g.FixtureNextVersion(); err != nil {
 			return err
 		}
+		// One previous and one current at most (migration 0121): the old previous is retired first, then the current becomes previous, and
+		// only then the new version is written, because its tables have a foreign key to its row.
+		prev, err := g.FixturePrevious()
+		if err != nil {
+			return err
+		}
+		for _, v := range prev {
+			if err := g.FixtureRetire(v); err != nil {
+				return err
+			}
+		}
+		for _, v := range cur {
+			if err := g.FixtureDemote(v); err != nil {
+				return err
+			}
+		}
+		if err := g.FixtureVersionInsert(res.Version, key, 0); err != nil {
+			return err
+		}
 		res.Tables, res.Skipped = 0, 0
 		for _, t := range tables {
 			filter, mode, found, err := g.FixtureFilterMode(int(t.filter), int(t.mode))
@@ -139,17 +158,12 @@ func Load(ctx context.Context, st *store.Store, arts compiler.Artifacts, data []
 			if err := arts.Put(sum[:], b); err != nil {
 				return err
 			}
-			if err := g.FixtureTableInsert(filter, mode, res.Version, sum[:], hex.EncodeToString(sum[:])); err != nil {
+			if err := g.FixtureTableInsert(filter, mode, res.Version, sum[:], int64(len(b)), int64(len(t.entries))); err != nil {
 				return err
 			}
 			res.Tables++
 		}
-		for _, v := range cur {
-			if err := g.FixtureDemote(v); err != nil {
-				return err
-			}
-		}
-		return g.FixtureVersionInsert(res.Version, key, 0)
+		return nil
 	})
 	return res, err
 }

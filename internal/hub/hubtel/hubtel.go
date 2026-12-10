@@ -217,6 +217,7 @@ type Telemetry struct {
 	skewed       map[uuid.UUID]*skewState
 	skewOpen     *hubalert.Open // the end of a clock alert: a node within SkewLimit for SkewClearAfter
 	outdatedOpen *hubalert.Open // the end of a node_outdated_free alert: the node reports a D82 version
+	spoolOpen    *hubalert.Open // the end of a node_spool_dropping alert: SpoolCalmBeats Heartbeats whose count did not rise
 	quar         map[uuid.UUID]*hourWindow
 	quarQ        quarQueue
 	batchAt      map[uuid.UUID]stamp // last accepted ActivityBatch of each node
@@ -231,6 +232,7 @@ type Telemetry struct {
 	lossy       lossyMarks
 	droppedMore atomic.Bool
 	spoolRows   map[uuid.UUID]uint64
+	spoolCalm   map[uuid.UUID]int // Heartbeats in a row, for each node, whose count did not rise (capped at SpoolCalmBeats)
 }
 
 // stamp, alertQ, quarQueue and wakeCh are named types because a struct that holds a mutex and a time.Time or a channel reads to
@@ -284,11 +286,13 @@ func New(cfg Config) *Telemetry {
 		quarQ:     make(quarQueue, QuarantineQueue),
 		batchAt:   make(map[uuid.UUID]stamp),
 		spoolRows: make(map[uuid.UUID]uint64),
+		spoolCalm: make(map[uuid.UUID]int),
 		uploads:   newUploadSlots(),
 		counts:    hublimit.NewKeyed(1, 4, cfg.Now),
 	}
 	t.skewOpen = hubalert.NewOpen(store.HubAlertNodeClockSkew, t.Resolve, cfg.Now)
 	t.outdatedOpen = hubalert.NewOpen(store.HubAlertNodeOutdatedFree, t.Resolve, cfg.Now)
+	t.spoolOpen = hubalert.NewOpen(store.HubAlertNodeSpoolDropping, t.Resolve, cfg.Now)
 	t.p4b = newP4bState(t)
 	t.act = newActivity(t)
 	t.out = newOutside(t)

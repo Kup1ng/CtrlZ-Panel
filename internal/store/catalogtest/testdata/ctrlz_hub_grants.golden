@@ -81,6 +81,7 @@ table block_roots SELECT
 table block_roots UPDATE (cert_der, not_after, not_before, spki_sha256)
 table bundles SELECT
 table catalog_common_domains SELECT
+table catalog_file SELECT
 table catalog_filter SELECT
 table catalog_filter_mode SELECT
 table catalog_filter_table SELECT

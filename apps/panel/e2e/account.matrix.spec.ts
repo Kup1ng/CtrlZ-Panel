@@ -4,7 +4,7 @@ import {LIVE_ANNOUNCER} from "@ctrlz/ui/testing/axeLogic.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectMatrixPage} from "@ctrlz/ui/testing/matrixAssert.ts";
 
-import {acc, allowAccountErrors, type Handlers, type Lang, open, passkeysFixture, PK_STALE, row, TOTP_URI} from "./account-support.ts";
+import {acc, allowAccountErrors, err, type Handlers, type Lang, open, passkeysFixture, PK_STALE, row, TOTP_URI} from "./account-support.ts";
 import {passkeyRowFixture, type meFixture} from "@ctrlz/api-client/testing/fixtures.ts";
 
 // The smoke case of the Account page (spec 17.1, 19.1) on all 12 projects (three widths, two languages,
@@ -20,6 +20,8 @@ type Screen = {
   name: string;
   me?: Parameters<typeof meFixture>[0];
   handlers?: Handlers;
+  /** A page other than the account's own, below it (the data sources page, p6-catalog 16.3). It has no rows of the account to wait for. */
+  path?: string;
   after?: (page: Page, lang: Lang) => Promise<void>;
 };
 
@@ -75,6 +77,20 @@ const SCREENS: Screen[] = [
     name: "two-step-on",
     me: {security: {totp_enabled: true, recovery_codes_left: 2}},
   },
+  // p6-catalog 16.3: the data sources page in its three states.
+  {name: "data-sources", path: "/preferences/account/data-sources", after: async (page) => expect(page.getByTestId("data-sources-table")).toBeVisible()},
+  {
+    name: "data-sources-empty",
+    path: "/preferences/account/data-sources",
+    handlers: {"GET /catalog/data-sources": {body: {sources: []}}},
+    after: async (page) => expect(page.getByTestId("data-sources-empty")).toBeVisible(),
+  },
+  {
+    name: "data-sources-error",
+    path: "/preferences/account/data-sources",
+    handlers: {"GET /catalog/data-sources": err(503, "service_unavailable")},
+    after: async (page) => expect(page.getByRole("alert")).toBeVisible(),
+  },
 ];
 
 for (const screen of SCREENS) {
@@ -83,10 +99,12 @@ for (const screen of SCREENS) {
     // The session gate adopts the account's theme once `/me` answers (spec 5.1), so the account holds the project's.
     await open(context, baseURL, {me: {...screen.me, user: {...screen.me?.user, theme: matrix!.theme}}, handlers: screen.handlers});
     const lang = matrix!.lang;
-    const response = await page.goto(`/${lang}/preferences/account`);
-    await expect(row(page, "phone")).toBeVisible();
-    // The passkey section has loaded: the page does not move under the checks below.
-    await expect(row(page, "enforce")).toBeVisible();
+    const response = await page.goto(`/${lang}${screen.path ?? "/preferences/account"}`);
+    if (!screen.path) {
+      await expect(row(page, "phone")).toBeVisible();
+      // The passkey section has loaded: the page does not move under the checks below.
+      await expect(row(page, "enforce")).toBeVisible();
+    }
     await screen.after?.(page, lang);
     await expectMatrixPage({page, context, response, baseURL, matrix: matrix!});
     await expectAccessible(page, {screen: `account-${screen.name}`, libraryDefects: [LIVE_ANNOUNCER]});

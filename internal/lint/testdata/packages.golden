@@ -52,6 +52,7 @@ internal/caps
 internal/catalog/base
 internal/catalog/build
 internal/catalog/check
+internal/catalog/fetcher
 internal/catalog/gate
 internal/catalog/parse
 internal/catalog/source

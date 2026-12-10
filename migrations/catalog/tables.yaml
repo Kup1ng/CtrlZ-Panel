@@ -120,6 +120,14 @@ global:
   - system_settings
   - update_status
   - webauthn_config
+  # P6 (migration 0121, p6-catalog 3.2): the importer's registry state, its revisions, overrides, requests and public sources.
+  - catalog_domain_check
+  - catalog_file
+  - catalog_overrides
+  - catalog_public_sources
+  - catalog_requests
+  - catalog_revisions
+  - catalog_sources
   # P6 (migration 0117): the ACME issuer, revocation and the bundle store.
   - acme_accounts
   - acme_challenge_acks

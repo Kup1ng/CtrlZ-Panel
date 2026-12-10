@@ -228,6 +228,7 @@ type world struct {
 	prev  []byte
 	in    *Ingest
 	alert []store.HubAlertKind
+	res   []string // "kind/key" of each resolution the ingest asked for, in order
 	amu   sync.Mutex
 }
 
@@ -281,6 +282,12 @@ func (w *world) start(tune func(*Config)) {
 		Raise: func(_ string, k store.HubAlertKind, _ map[string]string) bool {
 			w.amu.Lock()
 			w.alert = append(w.alert, k)
+			w.amu.Unlock()
+			return true
+		},
+		Resolve: func(k store.HubAlertKind, key string, _ func()) bool {
+			w.amu.Lock()
+			w.res = append(w.res, string(k)+"/"+key)
 			w.amu.Unlock()
 			return true
 		},

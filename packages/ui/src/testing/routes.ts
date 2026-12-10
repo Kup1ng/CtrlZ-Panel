@@ -91,6 +91,8 @@ export const PANEL_ROUTES = [
   "/analytics/domain-test",
   "/preferences/api",
   "/preferences/account",
+  // The data sources of the catalogue and their licences, linked from the account page (p6-catalog 16.3).
+  "/preferences/account/data-sources",
   // Any unknown path: the not-found page inside the shell (spec 8.7).
   "/[...rest]",
 ] as const;
@@ -130,6 +132,8 @@ export const ADMIN_ROUTES = [
   "/sms",
   "/settings",
   "/audit",
+  // The catalogue page and its seven tabs (p6-catalog 16.1), one sidebar entry.
+  "/catalog",
   // Any unknown path.
   "/[...rest]",
 ] as const;

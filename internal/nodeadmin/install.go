@@ -99,6 +99,24 @@ type EnrollAddrs struct {
 	DNSBind, DNSAdv, ProxyBind, ProxyAdv netip.Addr
 	// FreeBind and FreeAdv are the FREE_IP pair of SC 5.2b, both valid or both not; a node with none serves no free DNS.
 	FreeBind, FreeAdv netip.Addr
+	// Fleet is the advertised DNS_IP of the nodes that are already enrolled (store NodeFleetDNSIPs), not of this one. The command passes
+	// them as --fleet-dns-ips so that the script refuses a host whose resolver names a node of the fleet (p6-ops 9.6, T-561). Empty for the
+	// first node, and then the option is left out.
+	Fleet []netip.Addr
+}
+
+// fleetList is the value of --fleet-dns-ips: each address once, sorted so the same fleet gives the same line, written by AddrText in the
+// one form the script's canon compares. It holds only the characters 0-9 a-f : . and the comma, which is what the script accepts, so
+// nothing in it can be shell syntax. "" when no address is valid.
+func fleetList(fleet []netip.Addr) string {
+	var texts []string
+	for _, a := range fleet {
+		if a.IsValid() {
+			texts = append(texts, AddrText(a))
+		}
+	}
+	slices.Sort(texts)
+	return strings.Join(slices.Compact(texts), ",")
 }
 
 // Command is the line shown once. token is the 43 characters of hubtoken.New. The line starts with a space so
@@ -132,6 +150,9 @@ func (i *Installer) Command(token string, a EnrollAddrs, now time.Time) (string,
 	// The script refuses one free address without the other, so both go or neither does (p4-nodes 7.9a, Enrolment).
 	if a.FreeBind.IsValid() && a.FreeAdv.IsValid() {
 		b.WriteString(" --free-bind-ip " + AddrText(a.FreeBind) + " --free-advertised-ip " + AddrText(a.FreeAdv))
+	}
+	if f := fleetList(a.Fleet); f != "" {
+		b.WriteString(" --fleet-dns-ips " + f)
 	}
 	return b.String(), nil
 }

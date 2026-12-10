@@ -472,6 +472,22 @@ func TestClickHouseServerConfig(t *testing.T) {
 			t.Errorf("ctrlz.xml: the logger %s is at %q, want none (it logs the text of a failed query)", name, levels[name])
 		}
 	}
+	// T405-r1-5: HTTP serves only /ping and the image's other protocol ports are gone, so no container on backend can send SQL
+	// over HTTP, MySQL or PostgreSQL wire (3.4: services use the native port).
+	hh, ok := root.child("http_handlers")
+	if !ok {
+		t.Fatal("ctrlz.xml has no http_handlers: the HTTP port would take SQL")
+	}
+	if _, has := hh.child("defaults"); has || len(hh.Nodes) != 1 {
+		t.Errorf("http_handlers must hold the one /ping rule and no defaults element, has %d children", len(hh.Nodes))
+	} else if u, _ := hh.Nodes[0].child("url"); u.text() != "/ping" {
+		t.Errorf("the one http_handlers rule is for %q, want /ping", u.text())
+	}
+	for _, name := range []string{"mysql_port", "postgresql_port", "interserver_http_port"} {
+		if n, ok := root.child(name); !ok || n.attr("remove") == "" {
+			t.Errorf("ctrlz.xml does not remove %s: the port would take SQL or replication traffic", name)
+		}
+	}
 	// An empty remote_url_allow_hosts allows every host, so the list holds one name that never resolves.
 	r, ok := root.child("remote_url_allow_hosts")
 	if !ok || len(r.Nodes) != 1 || !strings.HasSuffix(r.Nodes[0].text(), ".invalid") {

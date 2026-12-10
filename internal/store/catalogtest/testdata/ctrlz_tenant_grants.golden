@@ -114,6 +114,7 @@ table catalog_common_domains SELECT
 table catalog_filter SELECT
 table catalog_filter_mode SELECT
 table catalog_no_redirect_domain SELECT
+table catalog_public_sources SELECT
 table catalog_service SELECT
 table catalog_service_category SELECT
 table catalog_service_domain SELECT

@@ -10,6 +10,25 @@
   <!-- Past this a merge waits instead of taking memory a reader or the hub's insert needs. -->
   <merges_mutations_memory_usage_soft_limit from_env="CH_MERGES_SOFT_LIMIT"/>
   <listen_host>0.0.0.0</listen_host>
+  <!-- P5 3.4: services use the native port 9000 and HTTP serves only the health check. Without this the HTTP port
+       takes SQL from any container on backend that has a user's password, with no client library, and the image's
+       MySQL, PostgreSQL and interserver ports do the same. There is no defaults element, so every other URL is
+       refused; the Compose health check is wget in spider mode (a HEAD request) on /ping. -->
+  <http_handlers>
+    <rule>
+      <url>/ping</url>
+      <methods>GET,HEAD</methods>
+      <handler>
+        <type>static</type>
+        <status>200</status>
+        <content_type>text/plain; charset=UTF-8</content_type>
+        <response_content>Ok.</response_content>
+      </handler>
+    </rule>
+  </http_handlers>
+  <mysql_port remove="remove"/>
+  <postgresql_port remove="remove"/>
+  <interserver_http_port remove="remove"/>
   <!-- The server log holds no query text. In 26.8 a failed query (a quota, a row limit, a timeout, a memory
        error, which are the ordinary refusals of 6.2 and 6.3) is logged at Error with its whole text, the
        searched domain and the tenant id included, and a bound parameter is already substituted into it. So the

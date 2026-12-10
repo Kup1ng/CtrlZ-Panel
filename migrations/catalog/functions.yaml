@@ -580,6 +580,16 @@ security_definer:
     auth_owner_reason: "takes the advisory lock of the single writer of config_log.seq and reads no table; pg_advisory_xact_lock is executable by ctrlz_auth alone, so the compiler and the worker's log pruning call this"
     execute: [compiler, worker]
     ranks: [config_log]
+  # P6 catalogue (migration 0121).
+  - name: catalog_release_lock
+    isolation: none
+    isolation_reason: "takes one advisory key, the catalogue release's, and reads and writes no table"
+    args: ""
+    returns: "void"
+    owner: auth
+    auth_owner_reason: "takes the advisory lock of one catalogue release (p6-catalog 6.5) and reads no table; pg_advisory_xact_lock is executable by ctrlz_auth alone, so the compiler's compensation and the worker's release and restore call this. Its rank is admin_jobs, because the release updates that table right after it"
+    execute: [compiler, worker]
+    ranks: [admin_jobs]
   - name: free_dns_public
     isolation: none
     isolation_reason: "reads the free DNS switch and the global pair's FREE_IP addresses, global tables with no tenant data"
@@ -596,7 +606,7 @@ security_definer:
     args: "p_kind text, p_node uuid"
     returns: "integer"
     owner: auth
-    auth_owner_reason: "sets resolved_at of the open alert of one kind and one node, for the eight kinds of P4b 11 and the four of p6-ops 6.6 (migration 0117); the hub holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
+    auth_owner_reason: "sets resolved_at of the open alert of one kind and one node, for the eight kinds of P4b 11, the four of p6-ops 6.6 (migration 0117) and catalog_node_lag of p6-catalog 6.6 (migration 0121); the hub holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
     execute: [hub]
     ranks: [alerts]
   # P4 hub alerts (migration 0106).
@@ -606,7 +616,7 @@ security_definer:
     args: "p_kind text, p_key text"
     returns: "integer"
     owner: auth
-    auth_owner_reason: "sets resolved_at of the open alert of one kind and one key, for the ten kinds the hub raises about nodes and about itself (p4-nodes 7.3); the hub holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
+    auth_owner_reason: "sets resolved_at of the open alert of one kind and one key, for the eighteen kinds the hub raises about nodes, about itself and about its analytics ingest (p4-nodes 7.3, p5-analytics 5.5; migrations 0106, 0107 and 0120); the hub holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
     execute: [hub]
     ranks: [alerts]
   # P6 operations (migration 0117).
@@ -616,7 +626,7 @@ security_definer:
     args: "p_kind text, p_key text"
     returns: "integer"
     owner: auth
-    auth_owner_reason: "sets resolved_at of the open alert of one kind and one key, for the fourteen kinds the worker raises (p6-ops 6.6); the worker holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
+    auth_owner_reason: "sets resolved_at of the open alert of one kind and one key, for the fourteen kinds the worker raises (p6-ops 6.6) and the seven of p6-catalog 6.6 (migration 0121); the worker holds INSERT on alerts only and ctrlz_auth is the owner that holds the one UPDATE (resolved_at)"
     execute: [worker]
     ranks: [alerts]
 

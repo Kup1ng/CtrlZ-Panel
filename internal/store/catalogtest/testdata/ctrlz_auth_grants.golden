@@ -32,6 +32,7 @@ execute ctrlz_fn.auth_ticket_put(p_token_hash bytea, p_kind text, p_tenant uuid,
 execute ctrlz_fn.auth_ticket_take(p_token_hash bytea, p_kind text)
 execute ctrlz_fn.auth_token_by_hash(p_hash bytea)
 execute ctrlz_fn.auth_user_by_phone(p_phone text)
+execute ctrlz_fn.catalog_release_lock()
 execute ctrlz_fn.config_log_lock()
 execute ctrlz_fn.free_dns_public()
 execute ctrlz_fn.hub_alert_close(p_kind text, p_key text)

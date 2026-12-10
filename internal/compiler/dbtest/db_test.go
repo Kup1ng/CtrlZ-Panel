@@ -272,7 +272,7 @@ func TestACatalogAndAFreeDNSValueAreCarried(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.catalog_versions (version, key, state) VALUES (5, decode(repeat('ab', 16), 'hex'), 'current');
-INSERT INTO ctrlz.catalog_filter_table (filter_id, mode, version, hash, store_ref, state) VALUES ('ads-trackers', 'strict', 5, decode('`+hex.EncodeToString(sum[:])+`', 'hex'), 'x', 'current')`); err != nil {
+INSERT INTO ctrlz.catalog_filter_table (filter_id, mode, version, hash, size, entries) VALUES ('ads-trackers', 'strict', 5, decode('`+hex.EncodeToString(sum[:])+`', 'hex'), 1, 0)`); err != nil {
 		t.Fatal(err)
 	}
 	c := w.compiler(t, "w1")

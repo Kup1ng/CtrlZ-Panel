@@ -5,6 +5,7 @@ import type admin from "../messages/fa/admin.json";
 import type analytics from "../messages/fa/analytics.json";
 import type auth from "../messages/fa/auth.json";
 import type common from "../messages/fa/common.json";
+import type catalog from "../messages/fa/catalog.json";
 import type errors from "../messages/fa/errors.json";
 import type feedback from "../messages/fa/feedback.json";
 import type lab from "../messages/fa/lab.json";
@@ -31,6 +32,7 @@ declare module "next-intl" {
       admin: typeof admin;
       analytics: typeof analytics;
       auth: typeof auth;
+      catalog: typeof catalog;
       common: typeof common;
       errors: typeof errors;
       feedback: typeof feedback;

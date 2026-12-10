@@ -246,7 +246,7 @@ tables:
     auth: "S I U D"
   admin_jobs:
     hub: "I(kind,params)"
-    worker: "S U(state,progress,started_at,finished_at)"
+    worker: "S I(kind,params) U(state,progress,started_at,finished_at)"
     admin: "S I U(state,progress,finished_at)"
   sms_outbox:
     scoped: "I(id,kind,phone_e164,template_key,locale)"
@@ -404,75 +404,101 @@ tables:
   geoip_versions:
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
+  # P6 (migration 0121, p6-catalog 3.2 item 11): the worker is the one writer of the content; the admin reads, asks through
+  # catalog_overrides and catalog_requests and switches a source on or off. Only the worker reads catalog_revisions.body.
+  catalog_sources:
+    worker: "S I U D"
+    admin: "S U(enabled)"
+  catalog_revisions:
+    worker: "S I U D"
+    admin: "S(-body)"
+  catalog_file:
+    hub: "S"
+    compiler: "S"
+    worker: "S I U D"
+    admin: "S"
+  catalog_domain_check:
+    worker: "S I U D"
+    admin: "S"
+  catalog_overrides:
+    worker: "S"
+    admin: "S I(target,key,op,value,note,created_by) D"
+  catalog_requests:
+    worker: "S U(state,error,started_at,finished_at) D"
+    admin: "S I(kind,params,params_sha256,requested_by)"
+  catalog_public_sources:
+    tenant: "S"
+    worker: "S I U D"
+    admin: "S"
   catalog_versions:
     tenant: "S(version,state)"
     hub: "S"
     compiler: "S U(state)"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_filter:
     tenant: "S"
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_filter_mode:
     tenant: "S"
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_filter_table:
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_service_category:
     tenant: "S"
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_service:
     tenant: "S"
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_service_domain:
     tenant: "S"
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_service_alias:
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_protected_domains:
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_infra_denylist:
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_common_domains:
     tenant: "S"
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   catalog_rewrites:
     hub: "S"
     compiler: "S"
-    worker: "S I U"
-    admin: "S I U"
+    worker: "S I U D"
+    admin: "S"
   endpoint_types:
     tenant: "S"
     hub: "S"
@@ -483,7 +509,7 @@ tables:
     tenant: "S"
     compiler: "S"
     worker: "S I U D"
-    admin: "S I U D"
+    admin: "S"
   profile_presets:
     tenant: "S"
     hub: "S"

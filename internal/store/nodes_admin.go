@@ -412,6 +412,41 @@ func (g GlobalTx) NodeAddressesHeld() ([]netip.Addr, error) {
 	return out, sanitize(rows.Err())
 }
 
+// A host that has enrolled and waits for an admin's fingerprint entry (state pending_approval) already runs the node and has no nodes row yet;
+// its address is only in node_enrollments, and it is the one a second host's resolver must not name either. UNION removes the repeat of an
+// address both tables hold. A rejected, expired or issued record names no running host and is left out.
+const qNodeFleetDNSIPs = `SELECT a FROM (
+  SELECT dns_advertised_ip AS a FROM ctrlz.nodes WHERE status <> 'revoked' AND dns_advertised_ip IS NOT NULL
+  UNION
+  SELECT dns_advertised_ip FROM ctrlz.node_enrollments WHERE state = 'pending_approval' AND dns_advertised_ip IS NOT NULL
+) u ORDER BY a`
+
+// NodeFleetDNSIPs lists the advertised DNS_IP of every node that is not revoked and of every host that has enrolled and awaits its
+// confirmation, once each, in address order. The install command hands them to a new node as --fleet-dns-ips (p6-ops 9.6, T-561): its host's
+// resolver may not name one of them. A revoked node is left out, as in HubNodeAddrs: its row is kept for the record and its address may have
+// been given up. At most four node rows exist (nodes_slot_range). The pending records have no count cap of their own, only the 24-hour expiry and the admin
+// who creates the tokens; the install command carries them all (a dropped address would defeat the check) and the OpenAPI maxLength of
+// 2048 on install_command is what bounds the line. A normal install (four nodes) is far inside it; only dozens of unconfirmed hosts at
+// once pass it (O11b-r2-1, recorded, no product impact).
+func (g GlobalTx) NodeFleetDNSIPs() ([]netip.Addr, error) {
+	rows, err := g.tx.Query(g.ctx, qNodeFleetDNSIPs)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []netip.Addr
+	for rows.Next() {
+		var a *netip.Addr
+		if err := rows.Scan(scanAddr(&a)); err != nil {
+			return nil, sanitize(err)
+		}
+		if a != nil {
+			out = append(out, a.Unmap())
+		}
+	}
+	return out, sanitize(rows.Err())
+}
+
 // NodeVersion is an active node and the node_version of its last Heartbeat ("" when it has sent none).
 type NodeVersion struct {
 	ID      uuid.UUID

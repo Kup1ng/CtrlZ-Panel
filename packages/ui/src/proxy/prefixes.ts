@@ -9,5 +9,5 @@ export const PANEL_PROTECTED_PREFIXES = ["/profiles", "/endpoints", "/analytics"
 /** A panel session is either cookie: the refresh cookie alone can still be turned into a session by the API. */
 export const PANEL_SESSION_COOKIES = ["__Host-ctrlz_session", "__Host-ctrlz_refresh"] as const;
 
-export const ADMIN_PROTECTED_PREFIXES = ["/overview", "/nodes", "/pair", "/domain", "/certificates", "/locations", "/xray", "/updates", "/runbook", "/users", "/invites", "/sms", "/settings", "/audit", "/setup"] as const;
+export const ADMIN_PROTECTED_PREFIXES = ["/overview", "/nodes", "/pair", "/domain", "/certificates", "/locations", "/xray", "/updates", "/runbook", "/users", "/invites", "/sms", "/settings", "/audit", "/catalog", "/setup"] as const;
 export const ADMIN_SESSION_COOKIES = ["__Host-ctrlz_admin"] as const;

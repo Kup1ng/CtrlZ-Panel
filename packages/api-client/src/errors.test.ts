@@ -17,6 +17,7 @@ import {
   hasCode,
   isApiError,
   P4_ERROR_CODES,
+  P6_CATALOG_ERROR_CODES,
   P6_OPS_ERROR_CODES,
 } from "./errors.ts";
 
@@ -45,9 +46,9 @@ describe("ERROR_CODES", () => {
     // The P4 codes (p4-nodes 9.4) are written here before the branch of the routes is merged: a P4 code that internal/httpx does not
     // have yet is allowed, and one that it has must be in the list like any other. Nothing outside P4_ERROR_CODES may be missing there.
     const inGo = new Set(codes);
-    const pending = new Set<string>([...P4_ERROR_CODES, ...P6_OPS_ERROR_CODES].filter((c) => !inGo.has(c)));
+    const pending = new Set<string>([...P4_ERROR_CODES, ...P6_OPS_ERROR_CODES, ...P6_CATALOG_ERROR_CODES].filter((c) => !inGo.has(c)));
     expect([...ERROR_CODES].filter((c) => !clientOnly.has(c) && !pending.has(c)).sort()).toEqual([...codes].sort());
-    expect([...P4_ERROR_CODES, ...P6_OPS_ERROR_CODES].every((c) => (ERROR_CODES as readonly string[]).includes(c))).toBe(true);
+    expect([...P4_ERROR_CODES, ...P6_OPS_ERROR_CODES, ...P6_CATALOG_ERROR_CODES].every((c) => (ERROR_CODES as readonly string[]).includes(c))).toBe(true);
   });
 
   it("holds every code the two OpenAPI documents name in an Errors sentence", () => {

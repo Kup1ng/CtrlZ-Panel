@@ -1,4 +1,5 @@
 execute ctrlz.current_tenant_id()
+execute ctrlz_fn.catalog_release_lock()
 execute ctrlz_fn.config_log_lock()
 policy analytics_purges tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy analytics_read_floors tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -51,6 +52,7 @@ table authorized_ips SELECT (cidr, endpoint_id, id, tenant_id)
 table block_pages SELECT
 table bundles SELECT
 table catalog_common_domains SELECT
+table catalog_file SELECT
 table catalog_filter SELECT
 table catalog_filter_mode SELECT
 table catalog_filter_table SELECT

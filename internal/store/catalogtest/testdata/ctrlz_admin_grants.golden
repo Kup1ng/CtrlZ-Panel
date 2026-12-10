@@ -124,46 +124,30 @@ table bundle_uploads INSERT (admin_id, sha256, size_bytes)
 table bundle_uploads SELECT
 table bundle_uploads UPDATE (next_chunk, state)
 table bundles SELECT
-table catalog_common_domains INSERT
 table catalog_common_domains SELECT
-table catalog_common_domains UPDATE
-table catalog_filter INSERT
+table catalog_domain_check SELECT
+table catalog_file SELECT
 table catalog_filter SELECT
-table catalog_filter UPDATE
-table catalog_filter_mode INSERT
 table catalog_filter_mode SELECT
-table catalog_filter_mode UPDATE
-table catalog_filter_table INSERT
 table catalog_filter_table SELECT
-table catalog_filter_table UPDATE
-table catalog_infra_denylist INSERT
 table catalog_infra_denylist SELECT
-table catalog_infra_denylist UPDATE
-table catalog_no_redirect_domain DELETE
-table catalog_no_redirect_domain INSERT
 table catalog_no_redirect_domain SELECT
-table catalog_no_redirect_domain UPDATE
-table catalog_protected_domains INSERT
+table catalog_overrides DELETE
+table catalog_overrides INSERT (created_by, key, note, op, target, value)
+table catalog_overrides SELECT
 table catalog_protected_domains SELECT
-table catalog_protected_domains UPDATE
-table catalog_rewrites INSERT
+table catalog_public_sources SELECT
+table catalog_requests INSERT (kind, params, params_sha256, requested_by)
+table catalog_requests SELECT
+table catalog_revisions SELECT (bytes, counts, decided_at, decided_by, fetched_at, id, licence_text, origin, reasons, sample, sha256, source_id, state, upstream_time, upstream_version)
 table catalog_rewrites SELECT
-table catalog_rewrites UPDATE
-table catalog_service INSERT
 table catalog_service SELECT
-table catalog_service UPDATE
-table catalog_service_alias INSERT
 table catalog_service_alias SELECT
-table catalog_service_alias UPDATE
-table catalog_service_category INSERT
 table catalog_service_category SELECT
-table catalog_service_category UPDATE
-table catalog_service_domain INSERT
 table catalog_service_domain SELECT
-table catalog_service_domain UPDATE
-table catalog_versions INSERT
+table catalog_sources SELECT
+table catalog_sources UPDATE (enabled)
 table catalog_versions SELECT
-table catalog_versions UPDATE
 table certificate_revocations INSERT (certificate_id, reason, requested_by)
 table certificate_revocations SELECT
 table certificates INSERT (chain_pem, kind, names, not_after, not_before, source, state, wrapped_key_ct)
@@ -183,9 +167,7 @@ table feedback_items UPDATE (admin_reply, replied_at, status)
 table free_dns_counters SELECT
 table free_dns_settings SELECT
 table free_dns_settings UPDATE (enabled, qps)
-table geoip_versions INSERT
 table geoip_versions SELECT
-table geoip_versions UPDATE
 table invites INSERT (created_by, expires_at, id, locale, phone_e164, token_hash)
 table invites SELECT (created_at, expires_at, id, locale, phone_e164, revoked_at, used_at)
 table invites UPDATE (revoked_at)

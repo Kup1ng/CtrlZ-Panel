@@ -518,3 +518,51 @@ func TestInstallCommandAFaultOfTheBundleTreeIsNotNoNodeBundle(t *testing.T) {
 		t.Fatalf("err = %v, want ErrNoInstall and not ErrNoNodeBundle", err)
 	}
 }
+
+// --fleet-dns-ips is the last option of the command, one entry per address in one form, in a fixed order, and absent when the fleet is
+// empty: node.sh accepts the option and no empty value of it, and an unknown or empty one must never reach a root shell.
+func TestInstallCommandCarriesTheFleet(t *testing.T) {
+	now := time.Now()
+	s := writeBundle(t, now, []uint64{1, 2}, false)
+	inst := installer(t, s)
+
+	none, err := inst.Command("TOKEN-43-CHARS", testAddrs, now)
+	if err != nil || strings.Contains(none, "fleet") {
+		t.Fatalf("a first node has no fleet and no option: %v %q", err, none)
+	}
+
+	with := testAddrs
+	with.FreeBind, with.FreeAdv = addr("10.0.0.7"), addr("93.184.216.200")
+	// Out of order, a repeat, an invalid (zero) address, an IPv4-mapped form and an IPv6 address.
+	with.Fleet = []netip.Addr{addr("93.184.216.9"), addr("2606:4700::1111"), {}, addr("93.184.216.2"), addr("::ffff:93.184.216.9"), addr("93.184.216.2")}
+	cmd, err := inst.Command("TOKEN-43-CHARS", with, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(cmd, " --free-advertised-ip 93.184.216.200 --fleet-dns-ips 2606:4700::1111,93.184.216.2,93.184.216.9") {
+		t.Errorf("fleet option after the free pair, sorted, each once: %q", cmd)
+	}
+	if strings.Count(cmd, "--fleet-dns-ips") != 1 {
+		t.Errorf("the option is given once: %q", cmd)
+	}
+
+	// Only invalid entries leave no option at all (never an empty value).
+	empty := testAddrs
+	empty.Fleet = []netip.Addr{{}}
+	if cmd, err = inst.Command("TOKEN-43-CHARS", empty, now); err != nil || strings.Contains(cmd, "fleet") {
+		t.Errorf("a list with no valid address left an option: %v %q", err, cmd)
+	}
+}
+
+// The value holds only what node.sh and server.sh accept (0-9 a-f A-F : . and the comma), so nothing of it is shell syntax.
+func TestFleetListUsesTheScriptsAlphabet(t *testing.T) {
+	got := fleetList([]netip.Addr{addr("2001:db8::ABCD"), addr("198.51.100.7")})
+	if got != "198.51.100.7,2001:db8::abcd" {
+		t.Fatalf("fleet list %q", got)
+	}
+	for _, c := range got {
+		if !strings.ContainsRune("0123456789abcdefABCDEF:.,", c) {
+			t.Errorf("character %q is outside the script's alphabet", c)
+		}
+	}
+}

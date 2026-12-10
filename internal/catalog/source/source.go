@@ -576,3 +576,8 @@ func (e Expect) NearMax(n int64) bool { return e.Max > 0 && n*5 > e.Max*4 }
 
 // Contains reports whether n lies in [Min, Max].
 func (e Expect) Contains(n int64) bool { return n >= e.Min && n <= e.Max }
+
+// Dir is the name of the directory a fetched source's files go to, in the directory of 6.1 and in a bundle. The id has at most
+// one "/" (the id grammar), and the separator is replaced by "~", which no id may hold, so two ids never share a directory and the
+// name is one path element that fs.ValidPath accepts.
+func (s *Source) Dir() string { return strings.ReplaceAll(s.ID, "/", "~") }

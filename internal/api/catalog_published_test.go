@@ -14,13 +14,17 @@ func TestProfileListsSayWhetherACatalogueIsCurrent(t *testing.T) {
 	pa := a().mustProfile("Catalogue flag A", "custom")
 	pb := b().mustProfile("Catalogue flag B", "custom")
 
-	// No catalogue may be current when the test starts: the ones that are go to previous and come back afterwards.
-	var current []int64
+	// No catalogue may be current when the test starts: the ones that are go to previous and come back afterwards. The table holds one previous
+	// at most (migration 0121), so one that is there goes to retired first and returns last.
+	var current, previous []int64
 	f.env.Scan(t, `SELECT COALESCE(array_agg(version), '{}') FROM ctrlz.catalog_versions WHERE state = 'current'`, nil, &current)
+	f.env.Scan(t, `SELECT COALESCE(array_agg(version), '{}') FROM ctrlz.catalog_versions WHERE state = 'previous'`, nil, &previous)
+	f.env.Exec(t, `UPDATE ctrlz.catalog_versions SET state = 'retired' WHERE state = 'previous'`)
 	f.env.Exec(t, `UPDATE ctrlz.catalog_versions SET state = 'previous' WHERE state = 'current'`)
 	t.Cleanup(func() {
 		f.env.Exec(t, `DELETE FROM ctrlz.catalog_versions WHERE version = 990001`)
 		f.env.Exec(t, `UPDATE ctrlz.catalog_versions SET state = 'current' WHERE version = ANY($1)`, current)
+		f.env.Exec(t, `UPDATE ctrlz.catalog_versions SET state = 'previous' WHERE version = ANY($1)`, previous)
 	})
 
 	type flag struct {

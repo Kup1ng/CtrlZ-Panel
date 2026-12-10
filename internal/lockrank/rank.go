@@ -188,6 +188,9 @@ var rankTable = sync.OnceValue(buildRanks)
 // configBand lists the RankConfig tables.
 func configBand() []string {
 	return []string{
+		// P6 (migration 0121, p6-catalog 3.2): the importer's tables join the band. The release takes ctrlz_fn.catalog_release_lock first (the rank of admin_jobs)
+		// and then writes these in the order of 6.5, which is the code's business and not a rank.
+		"catalog_sources", "catalog_revisions", "catalog_file", "catalog_domain_check", "catalog_overrides", "catalog_requests", "catalog_public_sources",
 		// P6 (migration 0117, p6-ops 3.2): the nine tables of the issuer and the bundle store join the band. Inside it a transaction goes nodes,
 		// acme_settings, acme_accounts, acme_orders, acme_challenges, acme_challenge_acks, certificates, certificate_revocations, bundles,
 		// bundle_requests, bundle_uploads, node_bundle_wants, update_status: the code's business and not a rank (the order of 5.3 step 8 locks

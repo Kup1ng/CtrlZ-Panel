@@ -57,7 +57,9 @@ var claimColumnMention = regexp.MustCompile(`(?i)(?:\b[a-z_][a-z0-9_]*\.)?\b[a-z
 var claimColumns = map[string]bool{"claimed_until": true, "delivery_claimed_until": true, "claim_link_at": true}
 
 // claimColumnDeclaration finds a timestamptz column whose name is a claim or a lease.
-var claimColumnDeclaration = regexp.MustCompile(`(?i)\b([a-z0-9_]*(?:claim|lease)[a-z0-9_]*)\s+timestamptz\b`)
+// `lease` counts at the start of a word of the name (lease_until, leased_at), not inside one: released_at (catalog_versions, p6-catalog 3.2 item 3)
+// is the time a version became current and holds no lease.
+var claimColumnDeclaration = regexp.MustCompile(`(?i)\b((?:[a-z0-9]+_)*(?:[a-z0-9]*claim[a-z0-9]*|lease[a-z0-9]*)(?:_[a-z0-9]+)*)\s+timestamptz\b`)
 
 var (
 	claimIsNull   = regexp.MustCompile(`(?i)^\s+IS\s+(?:NOT\s+)?NULL\b`)

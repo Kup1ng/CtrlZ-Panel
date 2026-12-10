@@ -14,6 +14,8 @@ import enShell from "../../../packages/i18n/messages/en/shell.json";
 import faShell from "../../../packages/i18n/messages/fa/shell.json";
 import enNodes from "../../../packages/i18n/messages/en/nodes.json";
 import faNodes from "../../../packages/i18n/messages/fa/nodes.json";
+import enCatalog from "../../../packages/i18n/messages/en/catalog.json";
+import faCatalog from "../../../packages/i18n/messages/fa/catalog.json";
 import enOps from "../../../packages/i18n/messages/en/ops.json";
 import faOps from "../../../packages/i18n/messages/fa/ops.json";
 import enCommon from "../../../packages/i18n/messages/en/common.json";
@@ -37,6 +39,7 @@ const FILES = {
   common: {fa: faCommon, en: enCommon},
   nodes: {fa: faNodes, en: enNodes},
   ops: {fa: faOps, en: enOps},
+  catalog: {fa: faCatalog, en: enCatalog},
   shell: {fa: faShell, en: enShell},
 } as const;
 
@@ -55,6 +58,8 @@ export const adm = (lang: Lang, path: string, values?: Record<string, string | n
 export const nodesText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("nodes", lang, path, values);
 /** `ops.<path>`, the P6 pages of updates, bundles, trust and certificates. Plurals are not filled in: a spec that needs one reads the number from the page. */
 export const opsText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("ops", lang, path, values);
+/** `catalog.<path>`, the P6 catalogue pages. Plurals are not filled in: a spec that needs one reads the number from the page. */
+export const catalogText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("catalog", lang, path, values);
 export const authText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("auth", lang, path, values);
 export const errText = (lang: Lang, code: string, values?: Record<string, string | number>) => message("errors", lang, code, values);
 export const shellText = (lang: Lang, path: string, values?: Record<string, string | number>) => message("shell", lang, path, values);

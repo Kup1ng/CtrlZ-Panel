@@ -7,8 +7,9 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
 )
 
-// TestP4HubAlertClose: ctrlz_fn.hub_alert_close (0106), EXECUTE for the hub alone, the ten kinds the hub raises and no other, the
-// open row of one kind and one key. The key is text because three of the kinds are about the hub and not about a node.
+// TestP4HubAlertClose: ctrlz_fn.hub_alert_close (0106, 0107, 0120), EXECUTE for the hub alone, the eighteen kinds the hub raises and
+// ends and no other, the open row of one kind and one key. The key is text because some of the kinds are about the hub and not about a
+// node. The four ingest kinds that record a loss (0120) are asked for here too, and nothing closes.
 func TestP4HubAlertClose(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
 	alert := func(kind, key string) {
@@ -18,7 +19,16 @@ func TestP4HubAlertClose(t *testing.T) {
 		return h.one(`SELECT count(*) FROM ctrlz.alerts WHERE kind = $1 AND params ->> 'key' = $2 AND resolved_at IS NULL`, kind, key)
 	}
 	kinds := []string{"node_stream_lost", "node_clock_skew", "node_revocation_pending", "node_cannot_resolve", "failover_withdrawal",
-		"failover_withdrawal_resolve", "failover_event_not_committed", "zone_invalid", "wildcard_unusable", "nts_leaf_written"}
+		"failover_withdrawal_resolve", "failover_event_not_committed", "zone_invalid", "wildcard_unusable", "nts_leaf_written",
+		// 0107 (D82) and 0120 (P5F, the kinds of the analytics ingest that describe a state which ends).
+		"node_address_role", "node_outdated_free", "hub_wal_full", "clickhouse_disk", "ingest_stopped", "ingest_delayed", "node_log_budget",
+		"node_spool_dropping"}
+	// The ingest kinds that record a loss and the kinds an admin alone acknowledges: the function closes none of them.
+	ackOnly := []string{"ingest_block_dropped", "ingest_checkpoint_lost", "ingest_wal_dropped", "log_batch_refused", "cert_row_refused",
+		"node_ca_changed", "zone_ca_reissued", "failover_flapping", "node_quarantine_two_nodes"}
+	for _, k := range ackOnly {
+		alert(k, nodeC1)
+	}
 	for _, k := range kinds {
 		alert(k, nodeC1)
 	}
@@ -41,7 +51,7 @@ func TestP4HubAlertClose(t *testing.T) {
 			t.Errorf("the hub closes %s rows of %s, want 1", got, k)
 		}
 	}
-	for _, k := range []string{"xray_down", "something_else"} {
+	for _, k := range append([]string{"xray_down", "something_else"}, ackOnly...) {
 		if got := call("hub", k, nodeC1); got != "0" {
 			t.Errorf("the hub closes %s rows of %s, which is not one of its kinds, want 0", got, k)
 		}

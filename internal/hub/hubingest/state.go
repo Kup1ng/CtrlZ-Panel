@@ -14,6 +14,9 @@ const (
 	DiskPausePct = 12 // the log stream pauses and every counter row is folded
 	// DelayedAfter is how far behind the newest inserted ts may be, with a WAL that is not empty, before the stream is "delayed" (5.5).
 	DelayedAfter = 10 * time.Minute
+	// DiskCloseMargin is how far above DiskLowPct the disk must be before clickhouse_disk is ended: a disk that merges push across the line
+	// every few seconds is one open alert, not a row for each crossing.
+	DiskCloseMargin = 5
 )
 
 // dropGone deletes, unread, the WAL of a node that is revoked or has been absent from two reads of `nodes` in a row (5.3): what a stolen
@@ -81,6 +84,7 @@ func (in *Ingest) stateLoop(ctx context.Context) {
 
 func (in *Ingest) stateOnce(ctx context.Context) {
 	now := in.cfg.Now()
+	in.statLog.write(in.st.snapshot())
 	pct, derr := in.cfg.Sink.DiskFreePct(ctx)
 	switch {
 	case derr == nil:
@@ -93,9 +97,16 @@ func (in *Ingest) stateOnce(ctx context.Context) {
 		in.diskPct.Store(int32(pct))
 		low := pct < DiskLowPct
 		in.diskLow.Store(low)
-		if low {
+		switch {
+		case low:
 			in.alert.fire("critical", store.HubAlertClickHouseDisk, "hub")
+		case pct >= DiskLowPct+DiskCloseMargin:
+			in.alert.ok(store.HubAlertClickHouseDisk, "hub")
 		}
+	}
+	// A day roll ends the node_log_budget of every node it had turned away, whether or not the node has sent since.
+	for _, n := range in.caps.budgetEnded(now) {
+		in.alert.ok(store.HubAlertNodeLogBudget, n.String())
 	}
 	for _, s := range []streamKind{streamLogs, streamCounters} {
 		i := int(s) - 1
@@ -128,12 +139,20 @@ func (in *Ingest) stateOnce(ctx context.Context) {
 		if behind.IsZero() {
 			behind = in.started.t
 		}
+		// The stopped flag is not kept over a restart, so "not stopped" says nothing about ClickHouse until this process has seen it answer:
+		// the gate has opened, and the stream has inserted or has nothing to insert. Before that an alert an earlier process raised for a
+		// ClickHouse that is still down would be ended at the first look.
+		if !in.stopped[i].Load() && in.gate.Load() && (in.lastInsert[i].Load() > 0 || st.BacklogBytes == 0) {
+			in.alert.ok(store.HubAlertIngestStopped, s.name())
+		}
 		switch {
 		case in.stopped[i].Load() || in.paused[i].Load():
 			st.State = "stopped"
 		case st.BacklogBytes > 0 && now.Sub(behind) > DelayedAfter:
 			st.State = "delayed"
 			in.alert.fire("warning", store.HubAlertIngestDelayed, s.name())
+		default:
+			in.alert.ok(store.HubAlertIngestDelayed, s.name())
 		}
 		wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		if err := in.cfg.DB.HubIngestStateWrite(wctx, s.name(), st); err != nil {

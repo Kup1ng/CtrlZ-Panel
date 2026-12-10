@@ -585,6 +585,8 @@ read_open:
     compiled_hash: "the digest of the compiled policy, which nodes compare"
   api_tokens:
     token_prefix: "the first characters of a token, kept to tell tokens apart in the list; too short to use and never the token (the token is token_hash)"
+  catalog_overrides:
+    key: "what an override names: a service slug, a slug with a domain pattern, an alias or a list pattern; public catalogue vocabulary, not a secret"
   catalog_versions:
     key: "the table hash key of a catalog version, a public identifier nodes use to ask for the table"
   certificates:
@@ -710,6 +712,35 @@ open:
     why: "public content and its digest, which nodes and tenants read freely; no credential (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
     columns: [kind, manifest_sha256, origin, sha256, signer, state, store_ref, tag]
+  # P6 (migration 0121, p6-catalog 3.2): the importer's registry state, revisions, requests and the rest.
+  catalog_sources:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [class, etag, id, last_error, parsing, state]
+  catalog_revisions:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [body, counts, licence_text, origin, reasons, sample, sha256, source_id, state, upstream_version]
+  catalog_file:
+    why: "public content and its digest, which nodes and tenants read freely; no credential (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [hash, kind]
+  catalog_domain_check:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [pattern, state]
+  catalog_overrides:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [note, op, target, value]
+  catalog_requests:
+    why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [error, kind, params, params_sha256, state]
+  catalog_public_sources:
+    why: "public content and its digest, which nodes and tenants read freely; no credential (db-r6-3)"
+    no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
+    columns: [id, version]
   catalog_common_domains:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -725,19 +756,19 @@ open:
   catalog_filter_table:
     why: "public content and its digest, which nodes and tenants read freely; no credential (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [filter_id, hash, mode, state, store_ref]
+    columns: [filter_id, hash, mode]
   catalog_infra_denylist:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [pattern]
+    columns: [origin, pattern]
   catalog_no_redirect_domain:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [pattern, scope]
+    columns: [flags, origin, pattern, scope]
   catalog_protected_domains:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [pattern]
+    columns: [origin, pattern]
   catalog_rewrites:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -745,7 +776,7 @@ open:
   catalog_service:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [allowed_regions, category_id, license, logo_ref, name_en, name_fa, slug, source, state]
+    columns: [allowed_regions, category_id, license, logo_ref, name_en, name_fa, origin, slug, source, state]
   catalog_service_alias:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
@@ -757,11 +788,11 @@ open:
   catalog_service_domain:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [kind, pattern, slug]
+    columns: [kind, license, origin, pattern, slug, source]
   catalog_versions:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"
-    columns: [state]
+    columns: [inputs, report, state, trigger]
   certificates:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "operator-owned content and state (catalog entries, versions, digests, node, gateway and job settings); no column is about a person"

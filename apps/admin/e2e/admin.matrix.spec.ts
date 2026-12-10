@@ -1,4 +1,5 @@
 import {createNodeMock} from "@ctrlz/api-client/testing/nodeMock.ts";
+import {createCatalogMock} from "@ctrlz/api-client/testing/catalogMock.ts";
 import {createOpsMock} from "@ctrlz/api-client/testing/opsMock.ts";
 import {
   adminUserFixture,
@@ -26,7 +27,7 @@ import {LIVE_ANNOUNCER} from "@ctrlz/ui/testing/axeLogic.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectMatrixPage} from "@ctrlz/ui/testing/matrixAssert.ts";
 
-import {adm, allowAdminErrors, createTrigger, err, type Handlers, type Lang, nodesText, openAdmin, opsText, shellText, TOTP_URI} from "./admin-support.ts";
+import {adm, allowAdminErrors, catalogText, createTrigger, err, type Handlers, type Lang, nodesText, openAdmin, opsText, shellText, TOTP_URI} from "./admin-support.ts";
 
 // The smoke case of every admin screen (spec 17.1, 19.2) on all 12 projects (three widths, two languages, two themes): the
 // page renders in the project's language, direction and theme, has no sideways scroll, carries dark text on the accent, and
@@ -81,10 +82,13 @@ const nodeMock = createNodeMock({
 // P6 (p6-ops 10.1): one model of the updates, bundles, upload, trust, ACME and certificate routes answers every P6 page. It is laid over the node
 // mock, so its `GET /certificates` (with the CA and the renewal time) is the one the Certificates page reads.
 const opsMock = createOpsMock();
+// P6 (p6-catalog 15.1, 16.1): one model of the catalogue routes answers the seven tabs. Its paths are all under `/catalog`, so it shares the handler map.
+const catalogMock = createCatalogMock();
 
 const handlers: Handlers = {
   ...nodeMock.handlers,
   ...opsMock.handlers,
+  ...catalogMock.handlers,
   "GET /users": {body: {items: users}},
   "GET /invites": {body: {items: [inviteFixture(), inviteFixture({state: "used"}), inviteFixture({state: "expired"}), inviteFixture({state: "revoked"})]}},
   "GET /audit": {
@@ -185,6 +189,10 @@ const nodesHeading = (key: string) => async (page: Page, lang: Lang) => {
 
 const opsHeading = (key: string) => async (page: Page, lang: Lang) => {
   await expect(page.getByRole("heading", {level: 1, name: opsText(lang, key)})).toBeVisible();
+};
+
+const catalogHeading = (key: string) => async (page: Page, lang: Lang) => {
+  await expect(page.getByRole("heading", {level: 1, name: catalogText(lang, key)})).toBeVisible();
 };
 
 const heading = (key: string) => async (page: Page, lang: Lang) => {
@@ -769,6 +777,22 @@ const SCREENS: Screen[] = [
       await expect(page.getByRole("dialog", {name: adm(lang, "fresh.title")})).toBeVisible();
     },
   },
+  // P6 (p6-catalog 16.1): the seven tabs of the catalogue on the mock of the routes A1 builds.
+  {name: "catalog-status", path: "/catalog", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("version-current")).toBeVisible()},
+  {name: "catalog-status-failed", path: "/catalog", handlers: {"GET /catalog/status": err(503, "service_unavailable")}, ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.locator("[role=alert]:not(#__next-route-announcer__)")).toBeVisible()},
+  {name: "catalog-changes", path: "/catalog?tab=changes", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("changes-held")).toBeVisible()},
+  {name: "catalog-filters", path: "/catalog?tab=filters", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("sources-list")).toBeVisible()},
+  {name: "catalog-services", path: "/catalog?tab=services", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("services-list")).toBeVisible()},
+  {name: "catalog-services-empty", path: "/catalog?tab=services", handlers: {"GET /catalog/services": {body: {items: [], categories: []}}}, ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("services-empty")).toBeVisible()},
+  {
+    name: "catalog-service-add",
+    path: "/catalog?tab=services&dialog=addService",
+    ready: catalogHeading("pages.catalog.title"),
+    after: async (page, lang) => expect(page.getByRole("dialog", {name: catalogText(lang, "services.add.title")})).toBeVisible(),
+  },
+  {name: "catalog-lists", path: "/catalog?tab=lists", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("lists-rows")).toBeVisible()},
+  {name: "catalog-geoip", path: "/catalog?tab=geoip", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("geoip-files")).toBeVisible()},
+  {name: "catalog-coverage", path: "/catalog?tab=coverage", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("coverage-gate")).toBeVisible()},
 ];
 
 for (const screen of SCREENS) {

@@ -50,6 +50,6 @@ func (h *Hub) buildIngest(d Deps, cur, prev []byte) (*hubingest.Ingest, error) {
 	return hubingest.New(hubingest.Config{
 		Dir: d.Ingest.Dir, SpoolKey: cur, SpoolKeyPrev: prev, Sink: d.Ingest.Sink, DB: d.Stores.Ingest,
 		Maps: hubingest.NewHolder(hubingest.StoreSource(d.Stores.Ingest, d.Now), d.Now), View: h.view, Now: d.Now, Log: d.Log,
-		Raise: h.raise, LogsQuota: d.Ingest.LogsQuota, CountersQuota: d.Ingest.CountersQuota,
+		Raise: h.raise, Resolve: h.resolve, LogsQuota: d.Ingest.LogsQuota, CountersQuota: d.Ingest.CountersQuota,
 	})
 }

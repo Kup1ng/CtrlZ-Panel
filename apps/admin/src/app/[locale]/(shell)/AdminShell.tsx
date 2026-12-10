@@ -8,7 +8,7 @@ import {AdminShellFrame} from "@ctrlz/ui/admin/shell/AdminShellFrame.tsx";
 // The admin shell, as a function of the request. Used by (shell)/layout.tsx and by not-found.tsx, which renders
 // inside the shell for a visitor who has an admin session cookie.
 export async function AdminShell({children}: {children: ReactNode}) {
-  const [t, n, o, store] = await Promise.all([getTranslations("admin"), getTranslations("nodes"), getTranslations("ops"), cookies()]);
+  const [t, n, o, c, store] = await Promise.all([getTranslations("admin"), getTranslations("nodes"), getTranslations("ops"), getTranslations("catalog"), cookies()]);
   // The first byte already has the sidebar as the admin left it (T-114), so it does not flash open.
   const defaultSidebarOpen = store.get("sidebar_state")?.value !== "false";
 
@@ -18,6 +18,7 @@ export async function AdminShell({children}: {children: ReactNode}) {
     pair: n("nav.pair"),
     domain: n("nav.domain"),
     certificates: o("nav.certificates"),
+    catalog: c("nav.catalog"),
     updates: o("nav.updates"),
     locations: n("nav.locations"),
     xray: n("nav.xray"),

@@ -7,7 +7,8 @@
     "details": "Details",
     "passkeys": "Passkeys",
     "options": "Options",
-    "data": "Statistics and account"
+    "data": "Statistics and account",
+    "about": "About the data"
   },
   "security": {
     "confirmedUntil": "Confirmed until {time}"
@@ -261,5 +262,28 @@
       }
     },
     "submit": "Delete account"
+  },
+  "dataSources": {
+    "title": "Data sources",
+    "subtitle": "Where the lists and the location data behind filters, services and locations come from.",
+    "loading": "Loading the data sources",
+    "empty": {
+      "title": "No catalogue has been released yet",
+      "text": "The sources appear here once the first catalogue is released."
+    },
+    "table": {
+      "caption": "Data sources with their address, licence, version and date",
+      "name": "Source",
+      "address": "Address",
+      "licence": "Licence",
+      "version": "Version",
+      "updated": "Updated"
+    },
+    "dbip": "IP locations (country, city and network) come from <link>DB-IP.com</link> (DB-IP Lite), under the CC BY 4.0 licence.",
+    "link": {
+      "title": "Data sources",
+      "text": "Where the lists and the location data come from, and their licences.",
+      "open": "Open"
+    }
   }
 }

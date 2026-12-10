@@ -50,6 +50,9 @@ type nodeCaps struct {
 	tenants map[uuid.UUID]*[daySlots]slot
 	// The three counts of the node's own UTC day of the hub (the intake's budget of 5.1 and the ceiling of the counter rows).
 	logRows, logBytes, ctrRows uint64
+	// refused is set when the day budget turned a log batch away and cleared when the day rolls: the end of node_log_budget is the new day,
+	// not a small batch that happens to fit the rest of an overspent one.
+	refused bool
 }
 
 // caps holds the ceilings of 5.4: for each node a table of day slots for each tenant of the maps (256 bytes each: 32 slots of two
@@ -59,8 +62,10 @@ type caps struct {
 	mu    sync.Mutex
 	day   int64 // the UTC day of the hub the slots were last rolled for
 	nodes map[uuid.UUID]*nodeCaps
-	doms  map[domKey]*domArray
-	seed  uint64
+	// rolled holds the nodes whose refusal a day roll ended, until budgetEnded hands them to the alerter.
+	rolled []uuid.UUID
+	doms   map[domKey]*domArray
+	seed   uint64
 }
 
 type domKey struct {
@@ -98,8 +103,12 @@ func (c *caps) roll(now time.Time) {
 			}
 		}
 	}
-	for _, nc := range c.nodes {
+	for n, nc := range c.nodes {
 		nc.logRows, nc.logBytes, nc.ctrRows = 0, 0, 0
+		if nc.refused {
+			nc.refused = false
+			c.rolled = append(c.rolled, n)
+		}
 	}
 	for k := range c.doms {
 		if k.day < day-1 {
@@ -302,11 +311,31 @@ func (c *caps) intakeBudget(node uuid.UUID, now time.Time, rows int, bytes int, 
 		maxRows, maxBytes = maxRows/10, maxBytes/10
 	}
 	if nc.logRows+uint64(rows) > maxRows || nc.logBytes+uint64(bytes) > maxBytes {
+		nc.refused = true
 		return false
 	}
 	nc.logRows += uint64(rows)
 	nc.logBytes += uint64(bytes)
 	return true
+}
+
+// budgetRefused says whether the node has been turned away on the day budget today.
+func (c *caps) budgetRefused(node uuid.UUID) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	nc := c.nodes[node]
+	return nc != nil && nc.refused
+}
+
+// budgetEnded rolls to now's day and returns the nodes whose refusal that day roll ended, once each. A node that has gone quiet is
+// reported here too, which a look at its next batch would not do.
+func (c *caps) budgetEnded(now time.Time) []uuid.UUID {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.roll(now)
+	out := c.rolled
+	c.rolled = nil
+	return out
 }
 
 // refund gives back what intakeBudget charged for a batch the WAL then refused, so a full disk does not spend a node's day.

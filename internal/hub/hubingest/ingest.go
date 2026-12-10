@@ -29,6 +29,7 @@ import (
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	"github.com/Kup1ng/CtrlZ-Shared/spool"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubalert"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hublimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubwal"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/safego"
@@ -112,9 +113,14 @@ type Config struct {
 	Log                    *slog.Logger
 	// Raise queues an alert on the telemetry pool's one alert writer and says whether it took it.
 	Raise func(sev string, kind store.HubAlertKind, params map[string]string) bool
+	// Resolve queues the end of an alert on the same writer, after the raise that opened it. Nil leaves the alerts open for an admin ack.
+	Resolve hubalert.Resolve
 
 	// LogsQuota and CountersQuota are the bytes of WAL each node may hold (5.3); zero takes 12 GiB and 512 MiB.
 	LogsQuota, CountersQuota int64
+	// DiskFree reads the free fraction of a WAL disk; nil takes the real statfs. A test pins it because the temp filesystem of a runner has
+	// whatever space is left, and the end of hub_wal_full needs 13 percent of it (P5F-r3-2).
+	DiskFree func(path string) float64
 
 	// Tunables for tests; zero takes the numbers of 5.2 to 5.4.
 	SegmentBytes   int64
@@ -144,6 +150,9 @@ const (
 )
 
 func (c *Config) defaults() {
+	if c.DiskFree == nil {
+		c.DiskFree = freeFraction
+	}
 	if c.LogsQuota <= 0 {
 		c.LogsQuota = defLogsQuota
 	}
@@ -217,8 +226,9 @@ func New(cfg Config) (*Ingest, error) {
 		cp:           newCheckpoint(join(cfg.Dir, "checkpoint.json")),
 		wakeLogs:     make(wakeSig, 1),
 		wakeCounters: make(wakeSig, 1),
-		alert:        &alerter{raise: cfg.Raise, now: cfg.Now, every: time.Hour},
+		alert:        newAlerter(cfg.Raise, cfg.Resolve, cfg.Now),
 		faults:       newFaultLog(cfg.Log, cfg.Now),
+		statLog:      newStatLog(cfg.Log, cfg.Now),
 		limBatches:   hublimit.NewKeyed(LogBatchesPerSec, LogBatchesPerSec*limitBurstSecs, cfg.Now),
 		limRows:      hublimit.NewKeyed(LogRowsPerSec, LogRowsPerSec*limitBurstSecs, cfg.Now),
 		limBytes:     hublimit.NewKeyed(LogBytesPerSec, LogBytesPerSec*limitBurstSecs, cfg.Now),

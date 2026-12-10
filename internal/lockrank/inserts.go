@@ -325,6 +325,7 @@ func InsertOrder() map[string]InsertKey {
 		"authorized_ips":             {Cols: []string{"cidr"}, Why: "the unique value the caller chooses within an Endpoint (tenant and Endpoint are the same for the whole statement); the id is generated and never collides"},
 		"rules":                      {Cols: []string{"rule_key"}, Why: "the unique value the caller chooses within a profile (tenant and profile are the same for the whole statement); the id is generated and never collides"},
 		"node_location_config_state": {Cols: []string{"config_id"}, Why: "one row per config the node reports; config_id is the primary key and what a second reporter of the same node collides on"},
+		"catalog_domain_check":       {Cols: []string{"pattern"}, Why: "the primary key, which the caller chooses (a service domain) and a second seeder of the same base collides on (P6 M1, 8.5)"},
 	}
 }
 

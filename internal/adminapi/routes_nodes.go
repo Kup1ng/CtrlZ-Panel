@@ -131,6 +131,16 @@ func (s *Server) CreateNodeEnrollment(ctx context.Context, req gen.CreateNodeEnr
 	if err != nil {
 		return nil, err
 	}
+	// The fleet is read first and a failed read fails the request: a command without the list would let the new node's host use another
+	// node as its resolver (p6-ops 9.6, T-561), and the admin could not tell.
+	err = s.readGlobal(ctx, func(g store.GlobalTx) error {
+		var err error
+		addrs.Fleet, err = g.NodeFleetDNSIPs()
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
 	command, err := s.d.Install.Command(token, addrs, s.now())
 	if err != nil {
 		// No node bundle above the floor is the one case with an answer of its own (p6-ops 6.2 item 10): the admin imports one. Which other
