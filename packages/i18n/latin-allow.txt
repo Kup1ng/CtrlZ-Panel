@@ -156,3 +156,8 @@ chrony # the name of the clock daemon on the panel host, in the same alert
 stuck # the literal error word that a node configuration shows, quoted in the Xray alert
 ClickHouse # name of the statistics database, shown in the admin Overview ingest block
 tree # the name of the marker file the operator creates by hand, as in the tree_missing text of the bundles page; it must be typed as written
+DB # the first part of the data provider's name "DB-IP", shown as the provider writes it in the data sources text
+com # the top-level domain of that provider's address "DB-IP.com", and of the example domain placeholder of the catalogue request form
+Lite # the name of the provider's free data set "DB-IP Lite"
+CC # the licence family name "CC BY 4.0", which the licence asks to show as written
+BY # the attribution term of that licence, "CC BY 4.0"

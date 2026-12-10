@@ -779,7 +779,7 @@ const SCREENS: Screen[] = [
   },
   // P6 (p6-catalog 16.1): the seven tabs of the catalogue on the mock of the routes A1 builds.
   {name: "catalog-status", path: "/catalog", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("version-current")).toBeVisible()},
-  {name: "catalog-status-failed", path: "/catalog", handlers: {"GET /catalog/status": err(503, "service_unavailable")}, ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByRole("alert")).toBeVisible()},
+  {name: "catalog-status-failed", path: "/catalog", handlers: {"GET /catalog/status": err(503, "service_unavailable")}, ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.locator("[role=alert]:not(#__next-route-announcer__)")).toBeVisible()},
   {name: "catalog-changes", path: "/catalog?tab=changes", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("changes-held")).toBeVisible()},
   {name: "catalog-filters", path: "/catalog?tab=filters", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("sources-list")).toBeVisible()},
   {name: "catalog-services", path: "/catalog?tab=services", ready: catalogHeading("pages.catalog.title"), after: async (page) => expect(page.getByTestId("services-list")).toBeVisible()},

@@ -13,6 +13,9 @@ import {adm, allowAdminErrors, catalogText, err, gotoShell, LANGS, openAdmin, ty
 test.beforeEach(({guard}) => allowAdminErrors(guard));
 
 const CODE = "123456";
+// Next keeps its own route announcer, a second role=alert that is empty until a navigation is announced. A bare getByRole("alert") can match it before the
+// page draws its error, so a check that waits for "an alert" passes too early (a read counted before it was made) or on nothing at all.
+const PAGE_ALERT = "[role=alert]:not(#__next-route-announcer__)";
 
 function world(over: Parameters<typeof createCatalogMock>[0] = {}) {
   const catalog = createCatalogMock(over);
@@ -91,10 +94,23 @@ for (const {lang, dir} of LANGS) {
       await expect(page.getByTestId("lists-private")).toBeVisible();
       await page.getByTestId("lists-add").click();
       const dialog = page.getByRole("alertdialog");
-      await dialog.getByRole("textbox", {name: C("lists.add.pattern")}).fill("example.ir");
+      await dialog.getByRole("textbox", {name: C("lists.add.pattern")}).fill("bank-new.example.com");
       await dialog.getByRole("textbox", {name: C("lists.note.label")}).fill("bank");
       await page.getByTestId("lists-confirm").click();
       await expect.poll(() => w.catalog.state.writes).toContain("POST /catalog/lists/{list}");
+    });
+
+    test("Lists: a name under .ir is refused by the never-proxied list with its reason, and nothing is added", async ({page, context, baseURL}) => {
+      const w = world();
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await goto(page, "/catalog?tab=lists");
+      await page.getByTestId("lists-add").click();
+      const dialog = page.getByRole("alertdialog");
+      await dialog.getByRole("textbox", {name: C("lists.add.pattern")}).fill("example.ir");
+      await dialog.getByRole("textbox", {name: C("lists.note.label")}).fill("bank");
+      await page.getByTestId("lists-confirm").click();
+      await expect(dialog.getByTestId("action-error")).toBeVisible();
+      expect(w.catalog.state.writes).not.toContain("POST /catalog/lists/{list}");
     });
 
     test("GeoIP: one address is looked up in the files in use", async ({page, context, baseURL}) => {
@@ -140,7 +156,7 @@ for (const {lang, dir} of LANGS) {
       const w = world({sources: quiet});
       await openAdmin(context, baseURL, {handlers: {...w.handlers, "GET /catalog/versions/{v}": err(503, "service_unavailable")}});
       await goto(page, "/catalog?tab=changes");
-      await expect(page.getByRole("alert").first()).toBeVisible();
+      await expect(page.locator(PAGE_ALERT).first()).toBeVisible();
       await expect(page.getByTestId("changes-empty")).toHaveCount(0);
     });
 
@@ -172,14 +188,14 @@ for (const {lang, dir} of LANGS) {
       expect(reads(), "no read after the final state").toBe(settled);
     });
 
-    test("Request: a request row that cannot be read is told with Retry and is not asked for again", async ({page, context, baseURL, guard}) => {
+    test("Request: a request row that cannot be read is told and is not asked for again", async ({page, context, baseURL, guard}) => {
       guard.allowConsole(/status of 404/);
       const w = world();
       const mock = await openAdmin(context, baseURL, {handlers: {...w.handlers, "GET /catalog/requests/{id}": err(404, "not_found")}});
       await goto(page, "/catalog");
       await page.getByTestId("status-rebuild").click();
       await page.getByTestId("status-confirm").click();
-      await expect(page.getByRole("alert").first()).toBeVisible();
+      await expect(page.locator(PAGE_ALERT).first()).toBeVisible();
       const reads = () => mock.calls.filter((c) => c.method === "GET" && c.path.startsWith("/catalog/requests/")).length;
       const first = reads();
       await page.waitForTimeout(4_500);

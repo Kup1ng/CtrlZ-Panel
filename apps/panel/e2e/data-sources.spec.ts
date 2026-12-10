@@ -55,9 +55,12 @@ for (const {lang, dir} of LANGS) {
       let failing = true;
       await open(context, baseURL, {handlers: {"GET /catalog/data-sources": () => (failing ? err(503, "service_unavailable") : {body: dataSourcesFixture()})}});
       await page.goto(path);
-      await expect(page.getByRole("alert")).toBeVisible();
+      // Not the route announcer (a second, empty role=alert): the read is retried twice on a 503 before the page draws its error, and a Retry
+      // clicked on the announcer, or a handler flipped before the error stood, lets the retry succeed and no error ever appears.
+      const alert = page.locator("[role=alert]:not(#__next-route-announcer__)");
+      await expect(alert).toBeVisible();
       failing = false;
-      await page.getByRole("alert").getByRole("button").click();
+      await alert.getByRole("button").click();
       await expect(page.getByTestId("data-sources-table")).toBeVisible();
     });
   });

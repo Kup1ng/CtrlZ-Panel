@@ -161,8 +161,11 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
     state.requests.push(row);
     return ok({request_id: row.id}, 202);
   };
+  // A build the test seeded as running (a status given with building: true) stays running: the worker is not modelled, and the status must not
+  // be rewritten to false by the first read because no request of this mock is open.
+  const seededBuilding = state.status.building;
   const refreshStatus = () => {
-    state.status.building = state.requests.some((r) => !settled(r));
+    state.status.building = seededBuilding || state.requests.some((r) => !settled(r));
     state.status.held_count = state.sources.filter((s) => s.held_revision_id).length;
   };
 
