@@ -103,6 +103,8 @@ func p2NoRedirectAdmin() map[string]struct{ digest, reason string } {
 			reason: "the check before an override is written: one boolean, whether a name is on the list or under a row of scope domain"},
 		"CatalogSizes": {digest: "8a5ad0ef449565d580e33623817479955527f7112fd956ae7d817cc54e3371a5",
 			reason: "the limit check before an override is written: one count of the rows the next build would hold"},
+		"CatalogNoRedirectScope": {digest: "e0b2b69d85e0bc6481466ae418d3f135bb2b62bdcde379ff271f6b1dbf66d790",
+			reason: "the scope of one row of the table, read when a delete of a removal puts the row back, to run the covers_service check with the scope the row has"},
 	}
 }
 

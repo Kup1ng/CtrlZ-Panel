@@ -392,6 +392,11 @@
     "same_node": "Choose two different nodes.",
     "unknown_node": "This node is not in the list.",
     "wildcard_only": "A zone can be named only for a wildcard certificate.",
+    "covers_service": "This pattern would also cover a base or admin domain of a service that is not Iranian.",
+    "iranian": "This name is Iranian and is never redirected. Mark the service as Iranian, or do not add this domain.",
+    "limit": "This would go over the limit.",
+    "not_applicable": "This value does not apply to this request.",
+    "tld_rule": "Names under the Iranian top-level domain are already covered by the suffix rule and are not added one by one.",
     "body": {
       "invalid": "The text was refused. Check the number of placeholders, and remove any link.",
       "too_long": "The text needs more than one billed part. A login-code text or a security notice must fit one part."

@@ -268,6 +268,9 @@ func TestCatalogRebuildAndRestore(t *testing.T) {
 	r.post("/catalog/versions:restore", map[string]any{"source": "base"}).want(409, "revision_state")
 	r.post("/catalog/versions:restore", map[string]any{"source": "base", "replaces": uuid.NewString()}).want(409, "revision_state")
 	r.post("/catalog/versions:restore", map[string]any{"source": "base", "replaces": cur.ID.String()}).want(202, "")
+	// `replaces` is meant only for the three sources a person decides: elsewhere it would make every body a new digest (A1-r3-3).
+	r.post("/catalog/versions:restore", map[string]any{"replaces": cur.ID.String()}).want(422, "validation_failed")
+	r.post("/catalog/versions:restore", map[string]any{"source": "hagezi/light", "replaces": cur.ID.String()}).want(422, "validation_failed")
 	// Another source needs no revision named.
 	r.revision("hagezi/light", "previous", `{"entries": 1}`, "")
 	r.post("/catalog/versions:restore", map[string]any{"source": "hagezi/light"}).want(202, "")
@@ -844,6 +847,21 @@ func TestCatalogDeletingAnIranianSetIsJudged(t *testing.T) {
 	if len(r.c.overrides) != before {
 		t.Fatal("a refused delete moved")
 	}
+}
+
+// Deleting a pending add of a never-proxied name takes the name off the list as far as the next build goes, so it is judged as the list's
+// remove path is: an Iranian service's name stays (A1-r3-4).
+func TestCatalogDeletingANeverProxiedAddKeepsAnIranianName(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	ir, _, _ := r.c.CatalogOverrideAdd("no_redirect", "digikala.com", "add", nil, nil, r.admin)
+	plain, _, _ := r.c.CatalogOverrideAdd("no_redirect", "plain.example.test", "add", nil, nil, r.admin)
+	before := len(r.c.overrides)
+	r.delete("/catalog/overrides/"+ir.String()).want(422, "iranian_name")
+	if len(r.c.overrides) != before {
+		t.Fatal("a refused delete moved")
+	}
+	r.delete("/catalog/overrides/"+plain.String()).want(204, "")
 }
 
 func TestCatalogNeverProxiedScopeDecidesWhatItCovers(t *testing.T) {

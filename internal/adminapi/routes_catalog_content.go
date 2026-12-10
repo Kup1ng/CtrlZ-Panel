@@ -1078,6 +1078,15 @@ func (s *Server) judgeAfterDelete(g catalogTx, o store.CatalogOverride) error {
 				return errUnprocessable(httpx.CodeIranianName, httpx.FieldError{Name: "iranian", Code: "iranian"})
 			}
 		}
+	case o.Target == "no_redirect" && o.Op == "add":
+		// The pending add is gone, which is a removal of the name from the never-proxied list as far as the next build goes: an Iranian service that
+		// gives the name needs it there, and the list's remove path refuses the same state with the same code.
+		if ir, err := g.CatalogIranianDomain(o.Key); err != nil || ir {
+			if err != nil {
+				return err
+			}
+			return errUnprocessable(httpx.CodeIranianName, httpx.FieldError{Name: "remove", Code: "iranian"})
+		}
 	case o.Op == "remove":
 		// A never-proxied row that comes back must not cover a base or admin domain of a service that is not Iranian: the edit route refuses to add such
 		// a row, and the admin may have added the domain while the removal hid the row. The build would otherwise drop the domain at the next release.
@@ -1202,7 +1211,7 @@ func (s *Server) GetCatalogGeoip(ctx context.Context, _ gen.GetCatalogGeoipReque
 		for _, f := range fs {
 			row := gen.CatalogGeoipFile{Kind: gen.CatalogGeoipFileKind(f.Kind), Version: f.Version, BuiltAt: f.BuiltAt.UTC(), Active: f.Active}
 			// The size is the open file's, so it is shown for the file in use and left out when this process has no reader or the file is not open.
-			if k, ok := geoipKinds[f.Kind]; ok && f.Active && s.d.GeoIP != nil {
+			if k, ok := geoipKind(f.Kind); ok && f.Active && s.d.GeoIP != nil {
 				if n := s.d.GeoIP.Size(k); n > 0 {
 					row.SizeBytes = &n
 				}
@@ -1255,5 +1264,16 @@ func (s *Server) LookupCatalogGeoip(_ context.Context, req gen.LookupCatalogGeoi
 	return gen.LookupCatalogGeoip200JSONResponse(out), nil
 }
 
-// geoipKinds maps the kind words of geoip_versions and of the API to the kinds of the reader.
-var geoipKinds = map[string]geoip.Kind{"city": geoip.KindCity, "country": geoip.KindCountry, "asn": geoip.KindASN}
+// geoipKind maps the kind words of geoip_versions and of the API to the kinds of the reader. A function and not a package-level map, so no
+// mutable state is shared between requests.
+func geoipKind(word string) (geoip.Kind, bool) {
+	switch word {
+	case "city":
+		return geoip.KindCity, true
+	case "country":
+		return geoip.KindCountry, true
+	case "asn":
+		return geoip.KindASN, true
+	}
+	return "", false
+}

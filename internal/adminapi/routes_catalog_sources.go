@@ -729,6 +729,12 @@ func (s *Server) RestoreCatalog(ctx context.Context, req gen.RestoreCatalogReque
 			replaces = *req.Body.Replaces
 		}
 	}
+	// `replaces` means something only for the three sources a person decides. Anywhere else it would be a free member of the params, so that the
+	// same restore asked with different values would be different digests and the worker would run several restores back to back (15.1: one open
+	// ask per identity).
+	if replaces != uuid.Nil && !personOnly(src) {
+		return nil, errValidation("replaces", "not_applicable")
+	}
 	// A pointer, because omitempty never omits an array type: the pair restore must store {} and not the nil uuid, so that the worker can tell
 	// "no revision named" from a name by the presence of the member (6.7 item 3).
 	params := struct {
