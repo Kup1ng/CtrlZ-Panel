@@ -1,0 +1,120 @@
+package store
+
+import (
+	"crypto/x509"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/certcheck"
+)
+
+// AppleTrust is how a device trusts the nodes' certificate for the zone now, as the Apple profile needs to know it (P3 7.3). It is the hub's own choice
+// seen from the tenant side: the hub serves a zone with the uploaded or issued wildcard that certcheck.Choose picks, and with its private zone
+// CA when none is (p4-nodes 4.3). The API asks the same question of the same rows, so a profile carries a root exactly when the nodes need one.
+type AppleTrust struct {
+	// Zone is dns_zone, empty while no domain is set.
+	Zone string
+	// Public is true when an active wildcard covers the zone: devices trust it through their own roots and a profile embeds nothing.
+	Public bool
+	// RootDER is the active zone CA certificate (the newest by its insert time, the one the staleness clause compares with) in private mode. It is
+	// nil in public mode, and nil in private mode while the hub has issued no zone CA, which is a zone no profile can serve yet.
+	RootDER []byte
+}
+
+// ErrAppleTrustRow is a certificate row the tenant cannot use as read: a zone CA whose text is not a chain of certificates. It carries no row content.
+var ErrAppleTrustRow = errors.New("store: the zone CA row is not a chain of certificates")
+
+// qAppleWildcards is the hub's own filter (qHubWildcards) minus the two columns the tenant may not read: the sealed key and the revocations. The
+// first would only drop a row the hub cannot serve, and a row is revoked or not does not change whether a wildcard covers the zone (Choose picks a
+// revoked row when it is the only one), so neither changes the mode. LIMIT is the hub's.
+const qAppleWildcards = `SELECT chain_pem FROM ctrlz.certificates WHERE kind = 'wildcard' AND state = 'active' ORDER BY not_before DESC LIMIT 400`
+
+const qAppleZoneCA = `SELECT chain_pem FROM ctrlz.certificates WHERE kind = 'zone_ca' AND state = 'active' ORDER BY created_at DESC, not_before DESC LIMIT 1`
+
+// AppleTrust reads the zone, the active wildcard rows and the active zone CA, and says which mode the zone is in at now. Both tables are global
+// and read as ctrlz_tenant, whose policies show the zone CA rows and the active wildcard rows only (migration 0131).
+func (t Tx) AppleTrust(now time.Time) (AppleTrust, error) {
+	var out AppleTrust
+	zone, err := t.DNSZone()
+	if err != nil {
+		return out, err
+	}
+	out.Zone = zone
+	if zone != "" {
+		rows, err := t.tx.Query(t.ctx, qAppleWildcards)
+		if err != nil {
+			return out, sanitize(err)
+		}
+		chains, err := collectStrings(rows)
+		if err != nil {
+			return out, err
+		}
+		in := make([]certcheck.Row, len(chains))
+		for i, c := range chains {
+			// The id only breaks a tie between two rows that end together, and no tie changes whether one covers the zone.
+			in[i] = certcheck.Row{ID: uuid.UUID{}, State: "active", ChainPEM: c}
+		}
+		roots := t.appleRoots
+		if roots == nil {
+			roots = certcheck.EmbeddedRoots()
+		}
+		if _, _, ok := certcheck.Choose(in, certcheck.Wildcard, certcheck.Scope{Zones: []string{zone}}, now, certcheck.Options{Roots: roots}); ok {
+			out.Public = true
+			return out, nil
+		}
+	}
+	var chain string
+	ok, err := notFound(t.tx.QueryRow(t.ctx, qAppleZoneCA).Scan(&chain))
+	if err != nil || !ok {
+		return out, err
+	}
+	// ParseChain refuses any block that is not a certificate, so a key that landed in the row is an error here and never reaches a profile.
+	certs, err := certcheck.ParseChain([]byte(chain))
+	if err != nil {
+		return out, ErrAppleTrustRow
+	}
+	out.RootDER = certs[0].Raw
+	return out, nil
+}
+
+// WithAppleRoots replaces the public roots a wildcard must verify to in AppleTrust. Only tests call it, with a root of their own; the default is
+// the embedded Mozilla roots, as for the hub.
+func (s *Store) WithAppleRoots(p *x509.CertPool) *Store {
+	s.appleRoots = p
+	return s
+}
+
+// settleRootStale finishes apple_profile_stale for rows read by the Endpoint selects. The statement says whether the active zone CA is newer than
+// the profile (appleRootNewer) and the other clauses of T-248 itself; whether that newer root matters for a profile depends on whether the zone
+// is served under that CA now, which only the Go side can say (it takes the chain checks of certcheck). A profile built while the zone was
+// public holds no root, and one built while it was private holds one; the rule used is the zone's mode now: a reissue marks the profiles of a
+// zone that is private now (a profile made in public mode and still older than the new root lacks the root the zone needs, so it is stale
+// too), and no profile of a public zone. The read happens only when some row needs it, so the common listing costs nothing extra.
+func (t Tx) settleRootStale(rows []EndpointRow) error {
+	need := false
+	for i := range rows {
+		if rows[i].appleRootNewer && !rows[i].AppleStale {
+			need = true
+		}
+	}
+	if !need {
+		return nil
+	}
+	tr, err := t.AppleTrust(appclock.Now())
+	// A zone CA row that holds no certificate is a private zone with a broken root: the profile is stale, and no read of an Endpoint may fail
+	// for it (the download refuses to build with it, which is where it is told).
+	broken := errors.Is(err, ErrAppleTrustRow)
+	if err != nil && !broken {
+		return err
+	}
+	private := broken || (!tr.Public && tr.RootDER != nil)
+	for i := range rows {
+		if rows[i].appleRootNewer && private {
+			rows[i].AppleStale = true
+		}
+	}
+	return nil
+}
