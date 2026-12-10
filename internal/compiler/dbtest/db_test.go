@@ -99,6 +99,24 @@ func (w *world) count(t *testing.T, sql string, args ...any) int {
 	return n
 }
 
+// seededNodes are the two active nodes catalogtest.SeedGlobal inserts, in slots 1 and 2. A fleet has four slots (nodes_slot_range), so a test that
+// needs more than two nodes adds them with addNode in slot 3 or 4 and never computes a slot from the rows that exist.
+var seededNodes = []string{"00000000-0000-7000-8000-0000000000c1", "00000000-0000-7000-8000-0000000000c2"}
+
+// addNode inserts an active node in a free slot and returns its id.
+func addNode(t *testing.T, w *world, slot int) string {
+	t.Helper()
+	var id string
+	if err := w.db.Scan(w.ctx, `INSERT INTO ctrlz.nodes (slot, name, status, dns_advertised_ip, dns_bind_ip) VALUES ($1::smallint, $2::text, 'pending', $3::inet, $3::inet) RETURNING id::text`,
+		[]any{slot, fmt.Sprintf("q%d", slot), fmt.Sprintf("192.0.2.%d", slot)}, &id); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.nodes SET status = 'active' WHERE id = $1::uuid`, id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 // run ticks across the merge window.
 func (w *world) run(t *testing.T, c *compiler.Compiler) {
 	t.Helper()
@@ -375,17 +393,10 @@ func TestTwoNodesFailingTheCurrentCatalogSwapItBack(t *testing.T) {
 		return h
 	}
 	bad := hashOf(v2.Version)
-	node := func(name string) string {
-		var id string
-		if err := w.db.Scan(w.ctx, `INSERT INTO ctrlz.nodes (slot, name, status, dns_advertised_ip, dns_bind_ip)
-SELECT COALESCE(max(slot), 0) + 1, $1::text, 'pending', ('192.0.2.' || (COALESCE(max(slot), 0) + 1))::inet, ('192.0.2.' || (COALESCE(max(slot), 0) + 1))::inet FROM ctrlz.nodes RETURNING id::text`, []any{name}, &id); err != nil {
-			t.Fatal(err)
-		}
-		if err := w.db.Exec(w.ctx, `UPDATE ctrlz.nodes SET status = 'active' WHERE id = $1::uuid`, id); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
+	// The seed already holds two active nodes (slots 1 and 2) and a fleet has four slots at most, so the two seeded nodes speak and a third, in
+	// slot 3, is the one that is revoked.
+	n1, n2 := seededNodes[0], seededNodes[1]
+	n3 := addNode(t, w, 3)
 	report := func(nodeID string, seq int64, item, reason string) {
 		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason) VALUES ($1::uuid, $2, $3, $4)`, nodeID, seq, item, reason); err != nil {
 			t.Fatal(err)
@@ -399,7 +410,6 @@ SELECT COALESCE(max(slot), 0) + 1, $1::text, 'pending', ('192.0.2.' || (COALESCE
 			t.Fatalf("%s: the states moved: %s %s", what, state(v2.Version), state(v1.Version))
 		}
 	}
-	n1, n2, n3 := node("q1"), node("q2"), node("q3")
 	// One node's report acts locally and changes nothing here; reports of different items or reasons are different failures, not one.
 	report(n1, 40, "aa", "bad_table")
 	report(n2, 40, "bb", "bad_table")
@@ -413,22 +423,26 @@ SELECT COALESCE(max(slot), 0) + 1, $1::text, 'pending', ('192.0.2.' || (COALESCE
 		t.Fatal(err)
 	}
 	unchanged("a revoked node's report")
-	// A report older than the window does not count, and a cleared one neither.
+	// A cleared report does not count.
 	for _, n := range []string{n1, n2} {
-		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason, reported_at) VALUES ($1::uuid, 43, $2, 'stale', now() - interval '15 days')`, n, bad); err != nil {
-			t.Fatal(err)
-		}
 		report(n, 44, bad, "cleared")
 	}
 	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.node_quarantine SET cleared_at = now() WHERE reason = 'cleared'`); err != nil {
 		t.Fatal(err)
 	}
-	unchanged("a stale and a cleared report")
+	unchanged("a cleared report")
 	// Two active nodes, each at the head it had when it judged the set (not the seq of the entry that carried the reference, and not the same
 	// seq), report the table of the current version: it is failed and the previous one is current again.
 	before := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`)
-	report(n1, 900, bad, "bad_table")
-	report(n2, 1_000_003, bad, "bad_table")
+	// The reports are a month old: a node reports a refused table once and never again, so age must not make a report forgotten.
+	for _, r := range []struct {
+		node string
+		seq  int64
+	}{{n1, 900}, {n2, 1_000_003}} {
+		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason, reported_at) VALUES ($1::uuid, $2, $3, 'bad_table', now() - interval '30 days')`, r.node, r.seq, bad); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.clk.t = w.clk.t.Add(time.Minute)
 	w.run(t, c)
 	if state(v2.Version) != "failed" || state(v1.Version) != "current" {
@@ -458,14 +472,7 @@ func TestATableOfBothVersionsFailsThePreviousFirst(t *testing.T) {
 INSERT INTO ctrlz.catalog_filter_table (filter_id, mode, version, hash, size, entries) VALUES ('ads-trackers', 'strict', 5, decode('`+sum+`', 'hex'), 1, 0), ('ads-trackers', 'strict', 6, decode('`+sum+`', 'hex'), 1, 0)`); err != nil {
 		t.Fatal(err)
 	}
-	for i, slot := range []int{1, 2} {
-		var id string
-		if err := w.db.Scan(w.ctx, `INSERT INTO ctrlz.nodes (slot, name, status, dns_advertised_ip, dns_bind_ip) VALUES ($1::smallint, $2::text, 'pending', $3::inet, $3::inet) RETURNING id::text`, []any{slot, fmt.Sprintf("n%d", slot), fmt.Sprintf("192.0.2.%d", slot)}, &id); err != nil {
-			t.Fatal(err)
-		}
-		if err := w.db.Exec(w.ctx, `UPDATE ctrlz.nodes SET status = 'active' WHERE id = $1::uuid`, id); err != nil {
-			t.Fatal(err)
-		}
+	for i, id := range seededNodes {
 		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason) VALUES ($1::uuid, $2, $3, 'bad_table')`, id, 10+i, sum); err != nil {
 			t.Fatal(err)
 		}
@@ -483,6 +490,45 @@ INSERT INTO ctrlz.catalog_filter_table (filter_id, mode, version, hash, size, en
 	}
 	if s5 != "failed" || s6 != "current" {
 		t.Fatalf("states %s %s, want the previous failed and the current kept", s5, s6)
+	}
+}
+
+// The service, category and no-redirect tables are files, not filter tables: a report of one of their hashes must name the version too (6.5), and
+// a current version with no previous behind it is not named at all (there is nothing to swap to, and naming it would take the release lock
+// every read). Once a release makes a previous one, the same reports name it and the swap goes back to it.
+func TestAFileTableReportedByTwoNodesNamesTheCurrentVersionOnlyWithAPrevious(t *testing.T) {
+	w := newWorld(t)
+	shared := sha256.Sum256([]byte("a service table"))
+	sum := hex.EncodeToString(shared[:])
+	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.catalog_versions (version, key, state) VALUES (6, decode(repeat('ab', 16), 'hex'), 'current');
+INSERT INTO ctrlz.catalog_file (version, kind, hash, size, entries) VALUES (6, 'service', decode('`+sum+`', 'hex'), 1, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range seededNodes {
+		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason, reported_at) VALUES ($1::uuid, $2, $3, 'bad_table', now() - interval '30 days')`, id, 10+i, sum); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db := compiler.NewDB(w.st)
+	if got, err := db.FailedCatalogVersions(w.ctx, 4); err != nil || len(got) != 0 {
+		t.Fatalf("a current version with no previous is named: %v %v", got, err)
+	}
+	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.catalog_versions (version, key, state) VALUES (5, decode(repeat('cd', 16), 'hex'), 'previous')`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.FailedCatalogVersions(w.ctx, 4)
+	if err != nil || len(got) != 1 || got[0] != 6 {
+		t.Fatalf("the versions named: %v %v, want the current one (6) by the hash of its service file", got, err)
+	}
+	if _, err := db.CatalogCompensate(w.ctx, 6); err != nil {
+		t.Fatal(err)
+	}
+	var s5, s6 string
+	if err := w.db.Scan(w.ctx, `SELECT (SELECT state FROM ctrlz.catalog_versions WHERE version = 5), (SELECT state FROM ctrlz.catalog_versions WHERE version = 6)`, nil, &s5, &s6); err != nil {
+		t.Fatal(err)
+	}
+	if s5 != "current" || s6 != "failed" {
+		t.Fatalf("states %s %s, want the previous current again and the current failed", s5, s6)
 	}
 }
 

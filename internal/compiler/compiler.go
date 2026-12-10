@@ -621,8 +621,9 @@ func catalogRef(cur *store.CatalogVersionRow) (*policyv1.CatalogRef, error) {
 // does not come from memory of what this process wrote either, so a lease taken after the failure, or a restart, finds the same reports.
 //
 // Nothing is remembered between reads. The answer can change without the reports changing: a failed first version answers None while it
-// is current with no previous, and must be marked once a release makes it the previous one. The call is cheap and idempotent under the lock,
-// and an error is simply asked again at the next read.
+// is current with no previous, and must be marked once a release makes it the previous one. The store therefore names a current version only
+// while a previous one exists, so the release lock is not taken every read for an answer known to be None. The call is idempotent under the
+// lock, and an error is simply asked again at the next read.
 func (c *Compiler) compensate(ctx context.Context, now time.Time) {
 	if !c.compensateAt.IsZero() && now.Sub(c.compensateAt) < c.cfg.CompensateEvery {
 		return

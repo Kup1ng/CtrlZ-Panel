@@ -448,30 +448,36 @@ func (g GlobalTx) CompilerCatalogCurrent() (CatalogVersionRow, bool, error) {
 // QuarantineReport whose item is the table's hash, at its own applied seq (Node reportCatalogBlob), and the hub stores the item as hex. The seq is
 // the node's head when it judged the set, not the seq of the entry that carried the reference, and two nodes judge at different heads, so the
 // version is found by the hash: the current and previous versions that hold a table or file of that hash. Only an active node counts (a revoked
-// node's rows stay but no longer speak for the fleet), and only a report no older than CompilerReportWindow, so the aggregate does not grow with
-// the table. The same item and reason from two distinct nodes is the rule the hub's alert uses (HubQuarantineAdd). A previous version is listed
-// before the current one: when both hold the table, the previous is failed first and the current then has nothing to return to.
-const qCompilerFailedCatalogVersions = `WITH reported AS (
-  SELECT q.item FROM ctrlz.node_quarantine q JOIN ctrlz.nodes n ON n.id = q.node_id AND n.status = 'active'
-  WHERE q.cleared_at IS NULL AND q.reported_at > now() - ($2::int * interval '1 second')
-  GROUP BY q.item, q.reason HAVING count(DISTINCT q.node_id) >= 2
+// node's rows stay but no longer speak for the fleet). The same item and reason from two distinct nodes is the rule the hub's alert uses
+// (HubQuarantineAdd). A previous version is listed before the current one: when both hold the table, the previous is failed first and the
+// current then has nothing to return to.
+//
+// No age limit on a report. A node reports a refused table once per reference (the sealed bad.ref keeps a restart from reporting it again), and
+// the gtable header carries the version and the key, so a hash names the one version that holds it: an old report cannot name a newer
+// version. A window would let a bad first version that stays current for weeks age out unmarked, and a later release would then swap back to it.
+// The read is driven from the few hashes of the (at most two) live versions, so it does not grow with the report table.
+//
+// A current version is listed only while a previous one exists. Without one the answer of CompilerCatalogCompensate is None, and listing it
+// would make the compiler take the release lock every read for nothing; a release that creates a previous makes it listed again.
+const qCompilerFailedCatalogVersions = `WITH live AS (
+  SELECT version, state FROM ctrlz.catalog_versions WHERE state IN ('current', 'previous')
 ), held AS (
-  SELECT version, encode(hash, 'hex') AS item FROM ctrlz.catalog_filter_table
+  SELECT t.version, encode(t.hash, 'hex') AS item FROM ctrlz.catalog_filter_table t JOIN live l ON l.version = t.version
   UNION
-  SELECT version, encode(hash, 'hex') FROM ctrlz.catalog_file
+  SELECT f.version, encode(f.hash, 'hex') FROM ctrlz.catalog_file f JOIN live l ON l.version = f.version
 )
-SELECT v.version FROM ctrlz.catalog_versions v JOIN held h ON h.version = v.version
-WHERE v.state IN ('current', 'previous') AND h.item IN (SELECT item FROM reported)
-GROUP BY v.version, v.state ORDER BY (v.state = 'previous') DESC, v.version DESC LIMIT $1`
-
-// CompilerReportWindow is how old a node's report may be and still count: a report is made once per reference, and a version that is still
-// current or previous after this long has been judged by the worker or the admin.
-const CompilerReportWindow = 14 * 24 * time.Hour
+SELECT l.version FROM live l JOIN held h ON h.version = l.version
+WHERE (l.state = 'previous' OR EXISTS (SELECT 1 FROM live p WHERE p.state = 'previous'))
+  AND EXISTS (
+    SELECT 1 FROM ctrlz.node_quarantine q JOIN ctrlz.nodes n ON n.id = q.node_id AND n.status = 'active'
+    WHERE q.item = h.item AND q.cleared_at IS NULL
+    GROUP BY q.reason HAVING count(DISTINCT q.node_id) >= 2)
+GROUP BY l.version, l.state ORDER BY (l.state = 'previous') DESC, l.version DESC LIMIT $1`
 
 // CompilerFailedCatalogVersions lists up to limit catalog versions, current or previous, that hold a table two active nodes reported as
 // quarantined for the same reason; a previous version first. The compiler compensates each (CompilerCatalogCompensate).
 func (g GlobalTx) CompilerFailedCatalogVersions(limit int) ([]uint64, error) {
-	rows, err := g.tx.Query(g.ctx, qCompilerFailedCatalogVersions, int32(limit), int32(CompilerReportWindow/time.Second))
+	rows, err := g.tx.Query(g.ctx, qCompilerFailedCatalogVersions, int32(limit))
 	if err != nil {
 		return nil, sanitize(err)
 	}
