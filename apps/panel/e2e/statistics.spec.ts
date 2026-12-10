@@ -33,15 +33,17 @@ const STEPS = seriesFixture().points;
 
 type ChartMode = "line" | "bars";
 
-/** Where each step is drawn, in viewport pixels, read from the chart's own SVG: the oracle that a drag is measured against. */
-async function drawnStepCentres(chart: Locator, mode: ChartMode): Promise<number[]> {
+/** One reading of where each step is drawn, in viewport pixels, from the chart's own SVG. Empty while the chart has not drawn all of its marks. */
+async function readStepCentres(chart: Locator, mode: ChartMode): Promise<number[]> {
   if (mode === "line") {
+    const curve = chart.locator("path.recharts-line-curve");
+    if ((await curve.count()) === 0) return [];
     // "M x,y L x,y ..." of a linear line: every other number is an x, in the SVG's own pixels.
-    return chart.locator("path.recharts-line-curve").first().evaluate((path) => {
+    return curve.first().evaluate((path) => {
       const svg = (path as unknown as SVGPathElement).ownerSVGElement!;
       const left = svg.getBoundingClientRect().left;
-      const numbers = (path.getAttribute("d") ?? "").match(/-?\d+(?:\.\d+)?/g)!.map(Number);
-      return numbers.filter((_, i) => i % 2 === 0).map((x) => left + x);
+      const numbers = (path.getAttribute("d") ?? "").match(/-?\d+(?:\.\d+)?/g) ?? [];
+      return numbers.map(Number).filter((_, i) => i % 2 === 0).map((x) => left + x);
     });
   }
   // Three bars share a band and are laid out in the order of the series, so the middle series' bars (one per step) are centred on their band.
@@ -51,8 +53,28 @@ async function drawnStepCentres(chart: Locator, mode: ChartMode): Promise<number
       return r.left + r.width / 2;
     }),
   );
-  expect(centres).toHaveLength(3 * STEPS.length);
-  return centres.slice(STEPS.length, 2 * STEPS.length);
+  return centres.length === 3 * STEPS.length ? centres.slice(STEPS.length, 2 * STEPS.length) : [];
+}
+
+/**
+ * Where each step is drawn: the oracle that a drag is measured against. ResponsiveContainer measures after mount and after a mode switch, and a
+ * scrollbar can change the plot's width when the other cards finish loading, so the marks are read until a full set has stood still between two
+ * readings, and only then used for pointer positions.
+ */
+async function drawnStepCentres(chart: Locator, mode: ChartMode): Promise<number[]> {
+  let previous: number[] = [];
+  await expect
+    .poll(
+      async () => {
+        const current = await readStepCentres(chart, mode);
+        const still = current.length === STEPS.length && current.length === previous.length && current.every((x, i) => Math.abs(x - previous[i]!) < 0.5);
+        previous = current;
+        return still;
+      },
+      {message: `the ${mode} chart's ${STEPS.length} steps are drawn and settled`},
+    )
+    .toBe(true);
+  return previous;
 }
 
 const tableRows = (chart: Locator, lang: Lang) => chart.getByRole("region", {name: analyticsText(lang, "chart.table.caption")}).locator("tbody tr");
@@ -122,13 +144,18 @@ for (const {lang, dir} of LANGS) {
       const chart = page.getByTestId("stats-chart");
       const plot = chart.getByTestId("stats-plot");
       await plot.scrollIntoViewIfNeeded();
-      const box = (await plot.boundingBox())!;
-      const xs = await drawnStepCentres(chart, "line");
-      expect(xs).toHaveLength(STEPS.length);
+      await drawnStepCentres(chart, "line");
       // A drag turns a pointer position into a step with a 44px axis on the start side and an 8px margin on the end side (StatsChart). The line must start
-      // and end there, or a drag would pick another step than the one under the pointer.
-      expect(Math.abs(xs[0]! - (box.x + 44))).toBeLessThan(1.5);
-      expect(Math.abs(xs.at(-1)! - (box.x + box.width - 8))).toBeLessThan(1.5);
+      // and end there, or a drag would pick another step than the one under the pointer. The box and the line are read together and again until they
+      // agree, so a width that changes between two readings is not taken for a wrong offset.
+      await expect
+        .poll(async () => {
+          const box = (await plot.boundingBox())!;
+          const xs = await readStepCentres(chart, "line");
+          if (xs.length !== STEPS.length) return Number.POSITIVE_INFINITY;
+          return Math.max(Math.abs(xs[0]! - (box.x + 44)), Math.abs(xs.at(-1)! - (box.x + box.width - 8)));
+        })
+        .toBeLessThan(1.5);
     });
 
     for (const drag of [
