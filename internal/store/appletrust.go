@@ -1,8 +1,10 @@
 package store
 
 import (
+	"crypto/sha256"
 	"crypto/x509"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -52,16 +54,7 @@ func (t Tx) AppleTrust(now time.Time) (AppleTrust, error) {
 		if err != nil {
 			return out, err
 		}
-		in := make([]certcheck.Row, len(chains))
-		for i, c := range chains {
-			// The id only breaks a tie between two rows that end together, and no tie changes whether one covers the zone.
-			in[i] = certcheck.Row{ID: uuid.UUID{}, State: "active", ChainPEM: c}
-		}
-		roots := t.appleRoots
-		if roots == nil {
-			roots = certcheck.EmbeddedRoots()
-		}
-		if _, _, ok := certcheck.Choose(in, certcheck.Wildcard, certcheck.Scope{Zones: []string{zone}}, now, certcheck.Options{Roots: roots}); ok {
+		if t.apple.public(zone, chains, now) {
 			out.Public = true
 			return out, nil
 		}
@@ -83,8 +76,85 @@ func (t Tx) AppleTrust(now time.Time) (AppleTrust, error) {
 // WithAppleRoots replaces the public roots a wildcard must verify to in AppleTrust. Only tests call it, with a root of their own; the default is
 // the embedded Mozilla roots, as for the hub.
 func (s *Store) WithAppleRoots(p *x509.CertPool) *Store {
-	s.appleRoots = p
+	s.apple.setRoots(p)
 	return s
+}
+
+// appleModeTTL is how long the answer of the wildcard choice is reused while the rows it was made from are the same. The choice only changes with
+// the rows, or when a certificate's validity ends, and a few seconds of lateness at that boundary cost nothing, where the choice itself (a chain
+// check of every active wildcard) is too heavy for every Endpoint read (PT-r1-1). The hub keeps its own choice the same way (wildcardTTL).
+const appleModeTTL = 10 * time.Second
+
+// appleState is what the Store keeps for AppleTrust: the public roots, built once (certcheck.EmbeddedRoots parses the whole Mozilla bundle, and
+// its own comment tells a caller that judges many rows to build it once), and the last wildcard choice. The zero value is ready. It holds no
+// tenant data: the key is a hash of the zone and of the chains, which are public.
+type appleState struct {
+	mu       sync.Mutex
+	roots    *x509.CertPool // a test's own roots; nil means the embedded ones
+	embedded *x509.CertPool // built on the first choice that has a wildcard to check
+	memo     struct {
+		key    [sha256.Size]byte
+		at     time.Time
+		public bool
+		set    bool
+	}
+}
+
+func (a *appleState) setRoots(p *x509.CertPool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.roots, a.memo.set = p, false
+}
+
+func (a *appleState) pool() *x509.CertPool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.roots != nil {
+		return a.roots
+	}
+	if a.embedded == nil {
+		a.embedded = certcheck.EmbeddedRoots()
+	}
+	return a.embedded
+}
+
+// public says whether certcheck.Choose finds a wildcard that covers the zone among the chains. No chain is no wildcard, and then the root pool is
+// not even built.
+func (a *appleState) public(zone string, chains []string, now time.Time) bool {
+	if len(chains) == 0 {
+		return false
+	}
+	h := sha256.New()
+	for _, c := range append([]string{zone}, chains...) {
+		// The length goes first, so two lists that join to the same text are two keys.
+		var n [8]byte
+		for i, v := 0, len(c); i < 8; i, v = i+1, v>>8 {
+			n[i] = byte(v)
+		}
+		h.Write(n[:])
+		h.Write([]byte(c))
+	}
+	var key [sha256.Size]byte
+	h.Sum(key[:0])
+	a.mu.Lock()
+	if m := &a.memo; m.set && m.key == key && !now.Before(m.at) && now.Sub(m.at) < appleModeTTL {
+		pub := m.public
+		a.mu.Unlock()
+		return pub
+	}
+	a.mu.Unlock()
+
+	in := make([]certcheck.Row, len(chains))
+	for i, c := range chains {
+		// The id only breaks a tie between two rows that end together, and no tie changes whether one covers the zone.
+		in[i] = certcheck.Row{ID: uuid.UUID{}, State: "active", ChainPEM: c}
+	}
+	_, _, pub := certcheck.Choose(in, certcheck.Wildcard, certcheck.Scope{Zones: []string{zone}}, now, certcheck.Options{Roots: a.pool()})
+
+	a.mu.Lock()
+	a.memo.key, a.memo.at, a.memo.public, a.memo.set = key, now, pub, true
+	a.mu.Unlock()
+	return pub
 }
 
 // settleRootStale finishes apple_profile_stale for rows read by the Endpoint selects. The statement says whether the active zone CA is newer than

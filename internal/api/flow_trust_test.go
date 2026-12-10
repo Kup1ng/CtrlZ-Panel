@@ -109,6 +109,15 @@ func (r *trustRig) wildcard(t *testing.T, chain string, names []string, from, to
 		VALUES ('wildcard', $1, '\x01', $2, $3, 'active', $4::text[], 'uploaded')`, chain, from, to, names)
 }
 
+// zoneCAText is a zone CA row with any text, as a broken hub or a hand edit could leave one.
+func (r *trustRig) zoneCAText(t *testing.T, text string, created time.Time) {
+	t.Helper()
+	r.f.env.Exec(t, `UPDATE ctrlz.certificates SET state = 'retired' WHERE kind = 'zone_ca'`)
+	r.f.env.Exec(t, `INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, names, source, created_at)
+		VALUES ('zone_ca', $1, $2, $3, 'active', ARRAY[$4]::text[], 'issued', $5)`,
+		text, created.Add(-time.Hour), created.Add(24*time.Hour), linkZone, created)
+}
+
 func (r *trustRig) retireWildcards(t *testing.T) {
 	t.Helper()
 	r.f.env.Exec(t, `UPDATE ctrlz.certificates SET state = 'retired' WHERE kind = 'wildcard'`)
@@ -220,7 +229,8 @@ func TestAppleProfileStaleAfterReissueOnlyWhereTheZoneIsPrivate(t *testing.T) {
 	if stale(b, bID) {
 		t.Error("a reissue marked an Endpoint of another tenant that never downloaded a profile")
 	}
-	// The listing says the same as the single read.
+	// The listing says the same as the single read. A has other Endpoints from the fixture, which never downloaded a profile, so the row is
+	// found by its id and the rest must be unmarked.
 	var page struct {
 		Items []struct {
 			ID    string `json:"id"`
@@ -228,8 +238,22 @@ func TestAppleProfileStaleAfterReissueOnlyWhereTheZoneIsPrivate(t *testing.T) {
 		} `json:"items"`
 	}
 	r.a.get("/endpoints").want(200, "").json(&page)
-	if len(page.Items) != 1 || !page.Items[0].Stale {
-		t.Errorf("the list of A shows %+v after the reissue", page.Items)
+	seen := false
+	for _, it := range page.Items {
+		switch {
+		case it.ID == bID:
+			t.Error("the list of A shows an Endpoint of B")
+		case it.ID == aID:
+			seen = true
+			if !it.Stale {
+				t.Errorf("the list of A does not mark the profile with the old root: %+v", page.Items)
+			}
+		case it.Stale:
+			t.Errorf("the list of A marks %s, which never downloaded a profile", it.ID)
+		}
+	}
+	if !seen {
+		t.Errorf("the list of A has no row for its Endpoint: %+v", page.Items)
 	}
 
 	// A profile made after the reissue holds ca2 and is not stale. The api clock moves past the new row first, and the sessions are made again
@@ -252,11 +276,47 @@ func TestAppleProfileStaleAfterReissueOnlyWhereTheZoneIsPrivate(t *testing.T) {
 		t.Error("a reissue marked the profile of a zone served by a public wildcard")
 	}
 
-	// The wildcard goes away and the zone is private again: the profile built public lacks the root the zone now needs, and is marked.
+	// The wildcard goes away and the zone is private again: the profile built public lacks the root the zone now needs, and is marked while the
+	// root is newer than the profile (the reissue above). A zone that turns private with no reissue after the download is not marked: the
+	// row that would say the profile holds no root does not exist (an open question of P3 7.3).
 	r.retireWildcards(t)
 	if !stale(r.a, aID) {
 		t.Error("a profile without a root is not stale once its zone is private and the root is newer")
 	}
+}
+
+// A zone CA row that is no usable root turns the builder off: 409 setup_unavailable on the public route, never a 500 and never a profile that
+// carries the text of the row (PT-r1-3, PT-r1-6). The cases are a text that is no chain, a key block after a certificate, a certificate that is
+// not a CA, a root that has ended, and a CA that another CA signed.
+func TestAppleProfileZoneCARowThatIsNoRootRefuses(t *testing.T) {
+	r := newTrustRig(t)
+	now := r.f.ck.now()
+	good := newTrustCA(t, "zone CA", now.Add(-time.Hour), now.Add(3650*24*time.Hour))
+	keyDER, err := x509.MarshalPKCS8PrivateKey(good.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyBlock := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	ended := newTrustCA(t, "ended zone CA", now.Add(-72*time.Hour), now.Add(-time.Hour))
+	other := newTrustCA(t, "other CA", now.Add(-time.Hour), now.Add(3650*24*time.Hour))
+	issued := other.leaf(t, linkZone, now.Add(-time.Hour), now.Add(24*time.Hour)) // a leaf: no CA, and not self-signed
+
+	for name, text := range map[string]string{
+		"not a chain":            "x",
+		"key block after a cert": good.pem() + keyBlock,
+		"key block alone":        keyBlock,
+		"not a CA":               issued,
+		"ended root":             ended.pem(),
+	} {
+		r.zoneCAText(t, text, now)
+		body := r.fetch(t).want(409, "setup_unavailable").Body
+		if bytes.Contains(body, []byte("PRIVATE KEY")) || strings.Contains(string(body), keyBlock) {
+			t.Errorf("%s: the refusal carries key text", name)
+		}
+	}
+	// With a good row again the same Endpoint downloads, so none of the refusals spent or locked anything for good.
+	r.zoneCA(t, good, now)
+	r.fetch(t).want(200, "")
 }
 
 // Two tenants download in a private zone: both get the one root of the zone, each file names its own Endpoint, and the other tenant's Endpoint is no one's.

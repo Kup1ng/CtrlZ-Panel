@@ -637,3 +637,29 @@ func TestGrammarMatchesIdentity(t *testing.T) {
 		}
 	}
 }
+
+// CheckTrust is the builder's own judgment of a trust, for a caller that reads it from rows and refuses a broken one before it locks anything.
+func TestCheckTrustAgreesWithBuild(t *testing.T) {
+	if err := CheckTrust(StaticTrust{M: TrustPublic}, testNow); err != nil {
+		t.Errorf("public: %v", err)
+	}
+	if err := CheckTrust(StaticTrust{M: TrustPrivateEmbed, DER: rootCA(t)}, testNow); err != nil {
+		t.Errorf("a good root: %v", err)
+	}
+	if err := CheckTrust(StaticTrust{M: TrustPrivateDisabled}, testNow); !errors.Is(err, ErrDisabled) {
+		t.Errorf("disabled: %v", err)
+	}
+	for name, tr := range map[string]StaticTrust{
+		"no root":    {M: TrustPrivateEmbed},
+		"not a CA":   {M: TrustPrivateEmbed, DER: readTestdata(t, "leaf-not-ca.der")},
+		"not a cert": {M: TrustPrivateEmbed, DER: []byte("x")},
+	} {
+		if err := CheckTrust(tr, testNow); !errors.Is(err, ErrInput) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// An ended root is refused the same way: now is after its end.
+	if err := CheckTrust(StaticTrust{M: TrustPrivateEmbed, DER: rootCA(t)}, testNow.AddDate(100, 0, 0)); !errors.Is(err, ErrInput) {
+		t.Errorf("a root that has ended: %v", err)
+	}
+}
