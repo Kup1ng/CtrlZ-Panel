@@ -44,6 +44,25 @@ func (g *recGeo) askedOnly(allowed ...netip.Prefix) bool {
 	return true
 }
 
+// askedExactly reports whether the set of prefixes asked about is the given set, no more and no fewer.
+func (g *recGeo) askedExactly(want map[netip.Prefix]bool) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	got := map[netip.Prefix]bool{}
+	for _, p := range g.asked {
+		got[p] = true
+	}
+	if len(got) != len(want) {
+		return false
+	}
+	for p := range want {
+		if !got[p] {
+			return false
+		}
+	}
+	return true
+}
+
 func (g *recGeo) reset() { g.mu.Lock(); g.asked = nil; g.mu.Unlock() }
 
 func TestPlaceOfIsEmptyWithoutFilesAndPartialWithPartialFiles(t *testing.T) {
@@ -142,13 +161,13 @@ func TestCityAndISPOfAccessRowsAreLookedUpForTheCallersOwnRowsOnly(t *testing.T)
 	}
 	geo.reset()
 	b.get("/endpoints/"+epB+"/authorized-ips").want(200, "")
-	// One lookup per row of B's list, and none for a prefix that is not on it.
-	asked := map[netip.Prefix]bool{}
-	for _, p := range geo.asked {
-		asked[p] = true
+	// The files were asked once per row of B's list and about exactly those prefixes: a prefix of another tenant would pass a count alone.
+	wantB := map[netip.Prefix]bool{}
+	for _, it := range lb.Items {
+		wantB[netip.MustParsePrefix(it.Cidr)] = true
 	}
-	if len(geo.asked) != len(lb.Items) || len(asked) != len(lb.Items) || !asked[pb] || asked[pa] {
-		t.Errorf("B's list of %d rows asked the files %d times", len(lb.Items), len(geo.asked))
+	if !wantB[pb] || wantB[pa] || !geo.askedExactly(wantB) || len(geo.asked) != len(lb.Items) {
+		t.Errorf("B's list of %d rows asked the files %d times, not for exactly its own prefixes", len(lb.Items), len(geo.asked))
 	}
 	// A's session on B's Endpoint is a 404 and asks the files nothing.
 	geo.reset()
@@ -170,18 +189,33 @@ func TestCityAndISPOfAccessRowsAreLookedUpForTheCallersOwnRowsOnly(t *testing.T)
 	var cb struct {
 		Claims []pPlaced `json:"claims"`
 	}
+	geo.reset()
 	b.get("/endpoints/"+epB+"/ip-claims").want(200, "").json(&cb)
-	// B's Endpoint may hold rows of the fixture too; none of them is in the table, and none may carry A's place.
+	// B's Endpoint may hold rows of the fixture too; none of them is in the table, and none may carry A's place. B's own claim must be
+	// on the list, or the loop would pass on an empty one, and the files were asked about the prefixes of B's claims and no others.
+	foundClaim := false
+	wantC := map[netip.Prefix]bool{}
 	for _, c := range cb.Claims {
+		wantC[netip.MustParsePrefix(c.Cidr)] = true
+		if c.Cidr == "203.0.114.7/32" {
+			foundClaim = true
+		}
 		if c.City != nil || c.Isp != nil {
 			t.Errorf("B's claim %s took a place that is not its own", c.Cidr)
 		}
 	}
+	if !foundClaim {
+		t.Fatalf("B's claims hold %d rows and not B's own", len(cb.Claims))
+	}
+	if !geo.askedExactly(wantC) || len(geo.asked) != len(cb.Claims) {
+		t.Errorf("B's %d claims asked the files %d times, not for exactly its own prefixes", len(cb.Claims), len(geo.asked))
+	}
 
 	// A new file acts at once: nothing was stored, so the next answer follows the table.
 	geo.table[pa] = geoip.Info{City: "Karaj", Org: "Alpha Net 2"}
+	la.Items = nil // a fresh slice: see the note on the Clients test about decoding into a reused one
 	a.get("/endpoints/"+epA+"/authorized-ips").want(200, "").json(&la)
-	if la.Items[0].City == nil || *la.Items[0].City != "Karaj" {
+	if len(la.Items) != 1 || la.Items[0].City == nil || *la.Items[0].City != "Karaj" {
 		t.Errorf("the answer did not follow the new file: %+v", la.Items[0])
 	}
 }
@@ -270,8 +304,16 @@ func TestCityAndISPOfClientsAreLookedUpForTheCallersOwnClientsOnly(t *testing.T)
 	// With no files mounted the fields are absent, not empty.
 	f.deps.Geo = nil
 	f.setLimiter(f.deps.Limiter)
-	a.get("/endpoints/"+epA+"/clients").want(200, "").json(&la)
-	for _, c := range la.Items {
+	// A fresh target: json.Unmarshal into a slice reuses its elements without zeroing them, so the city and ISP of the answer above
+	// would survive in a field the new answer leaves out (nil fields are omitted) and the test would fail on its own leftovers.
+	var none struct {
+		Items []pPlacedClient `json:"items"`
+	}
+	a.get("/endpoints/"+epA+"/clients").want(200, "").json(&none)
+	if len(none.Items) != len(la.Items) {
+		t.Fatalf("the list changed size with no GeoIP: %d, was %d", len(none.Items), len(la.Items))
+	}
+	for _, c := range none.Items {
 		if c.City != nil || c.Isp != nil {
 			t.Errorf("a client was placed with no GeoIP: %+v", c)
 		}
