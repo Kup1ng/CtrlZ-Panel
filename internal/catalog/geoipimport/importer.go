@@ -56,8 +56,8 @@ type ActiveBundle struct {
 
 // Published tells the importer what the engine has published, so that it can tell when the nodes' files differ from the rows (10.1:
 // "at start and hourly while they differ from the active rows"). It is a seam: the engine's bundle rows are OPS's, and the adapter that
-// reads them is written where the importer is registered. With none, the importer publishes after each change of the rows and never on
-// its own account.
+// reads them is written where the importer is registered. It is required: without it the repair of a failed publish (the same body offered
+// again, the hourly Maintain) could never tell that the nodes' files differ from the rows, and would silently do nothing.
 type Published interface {
 	ActiveGeoip(ctx context.Context) (ActiveBundle, bool, error)
 }
@@ -71,7 +71,7 @@ type Config struct {
 	Dir string
 	// Publisher signs the files nodes use (updates.Engine is one).
 	Publisher updates.Publisher
-	// Published is optional, see its type.
+	// Published is required, see its type.
 	Published Published
 	// Now is the clock of the date checks; nil reads the application clock.
 	Now func() time.Time
@@ -91,6 +91,8 @@ type Importer struct {
 	srcDir string
 	// maxFile is the cap on one decompressed file (10.1); a test makes it small.
 	maxFile int64
+	// names writes the names file (10.2); a test makes it fail the way a disk does.
+	names func(io.Writer, []geoip.NameRow) error
 }
 
 var _ updates.Importer = (*Importer)(nil)
@@ -98,14 +100,14 @@ var _ updates.Importer = (*Importer)(nil)
 // New checks the registry's entry and builds the importer. The three URLs of the entry must name the city, the ASN and the country file in
 // that order, because the files of a directory are told apart by their place in it.
 func New(c Config) (*Importer, error) {
-	if c.Registry == nil || c.DB == nil || c.Dir == "" || c.Publisher == nil {
-		return nil, errors.New("geoipimport: the registry, the database, the directory and the publisher are required")
+	if c.Registry == nil || c.DB == nil || c.Dir == "" || c.Publisher == nil || c.Published == nil {
+		return nil, errors.New("geoipimport: the registry, the database, the directory, the publisher and the published-bundle reader are required")
 	}
 	s, ok := c.Registry.Get(SourceID)
-	if !ok || s.Class != source.ClassGeoIP || len(s.URLs) != len(kinds) {
+	if !ok || s.Class != source.ClassGeoIP || len(s.URLs) != len(kinds()) {
 		return nil, errors.New("geoipimport: the registry has no geoip source of three files")
 	}
-	for i, k := range kinds {
+	for i, k := range kinds() {
 		if !strings.Contains(s.URLs[i], "-"+strings.ToLower(string(k))+"-") {
 			return nil, errors.New("geoipimport: the URLs of the source are not city, asn and country in that order")
 		}
@@ -124,7 +126,7 @@ func New(c Config) (*Importer, error) {
 	if now == nil {
 		now = appclock.Now
 	}
-	return &Importer{reg: c.Registry, src: s, db: c.DB, dir: c.Dir, pub: c.Publisher, pubd: c.Published, now: now, log: log, srcDir: s.Dir(), maxFile: maxGzip}, nil
+	return &Importer{reg: c.Registry, src: s, db: c.DB, dir: c.Dir, pub: c.Publisher, pubd: c.Published, now: now, log: log, srcDir: s.Dir(), maxFile: maxGzip, names: geoip.WriteNames}, nil
 }
 
 // Kind is geoip.
@@ -269,7 +271,7 @@ func (im *Importer) again(ctx context.Context, snap snapshot, rev *store.Catalog
 	if published {
 		return updates.Activated(v), nil
 	}
-	if origin != updates.OriginOnline && im.pubd != nil {
+	if origin != updates.OriginOnline {
 		if ab, ok, err := im.pubd.ActiveGeoip(ctx); err == nil && ok && ab.Version > 0 {
 			return updates.Activated(ab.Version), nil
 		}
@@ -388,7 +390,7 @@ func (im *Importer) fresh(ctx context.Context, files fs.FS, m *updates.Manifest,
 	defer tmps.clean()
 
 	staged := map[geoip.Kind]staged{}
-	for i, k := range kinds {
+	for i, k := range kinds() {
 		if err := ctx.Err(); err != nil {
 			return updates.Result{}, err
 		}
@@ -450,7 +452,7 @@ func (im *Importer) judge(root *os.Root, tmps *tmpSet, staged map[geoip.Kind]sta
 			_ = r.Close()
 		}
 	}()
-	for _, k := range kinds {
+	for _, k := range kinds() {
 		p := geoip.CheckParams{Now: now}
 		if a, ok := snap.active[k]; ok && a.epoch != nil && a.epoch.Unix() > 0 {
 			p.ActiveEpoch = uint(a.epoch.Unix())
@@ -479,14 +481,14 @@ func (im *Importer) judge(root *os.Root, tmps *tmpSet, staged map[geoip.Kind]sta
 	if err != nil {
 		return refused(v, err)
 	}
-	v.names, err = writeTemp(root, ".tsv", func(w io.Writer) error { return geoip.WriteNames(w, rows) })
+	v.names, err = writeTemp(root, ".tsv", func(w io.Writer) error { return im.names(w, rows) })
 	if err != nil {
-		if errors.Is(err, errDiskFull) {
-			return nil, err
+		// Only WriteNames's own refusal (more rows or bytes than 10.2 allows, a number twice) condemns the file. A disk, permission or
+		// descriptor error is the machinery's: it is returned so nothing is recorded and the same body is judged again when it is fixed.
+		if errors.Is(err, geoip.ErrNamesRefused) {
+			return refused(v, err)
 		}
-		// More rows or bytes than 10.2 allows: the file is refused, and nothing was kept.
-		v.refused = &geoip.CheckError{Kind: geoip.KindASN, Reason: geoip.ReasonRecord}
-		return v, nil
+		return nil, err
 	}
 	tmps.add(v.names)
 	v.counts = counts{
@@ -511,7 +513,7 @@ func (im *Importer) judge(root *os.Root, tmps *tmpSet, staged map[geoip.Kind]sta
 			_ = r.Close()
 		}
 	}()
-	for _, k := range kinds {
+	for _, k := range kinds() {
 		a, err := geoip.OpenActive(im.dir, geoip.FileName(k, hex.EncodeToString(snap.active[k].sha)), k)
 		if err != nil {
 			v.hold("uncompared") // the files of the active rows are gone: nothing to compare with (10.1)
@@ -519,7 +521,7 @@ func (im *Importer) judge(root *os.Root, tmps *tmpSet, staged map[geoip.Kind]sta
 		}
 		actives[k] = a
 	}
-	for _, k := range kinds {
+	for _, k := range kinds() {
 		if geoip.CheckNodeCount(k, actives[k].Reader.Metadata.NodeCount, readers[k].Reader.Metadata.NodeCount) != nil {
 			v.hold("size")
 		}
@@ -543,6 +545,11 @@ func refused(v *verdict, err error) (*verdict, error) {
 		v.refused = ce
 		return v, nil
 	}
+	// The names reader and writer say "this file holds more than 10.2 allows" with their own sentinel; it is the ASN file's fault.
+	if errors.Is(err, geoip.ErrNamesRefused) {
+		v.refused = &geoip.CheckError{Kind: geoip.KindASN, Reason: geoip.ReasonRecord}
+		return v, nil
+	}
 	return nil, err
 }
 
@@ -564,23 +571,31 @@ func (im *Importer) licenceChanged(snap snapshot, text []byte) bool {
 // body is welcome when the clock is right.
 func (im *Importer) refuse(ctx context.Context, snap snapshot, m *updates.Manifest, origin updates.Origin, digest []byte, staged map[geoip.Kind]staged, v *verdict) (updates.Result, error) {
 	im.log.Warn("geoip files refused", logattr.Enum("kind", v.refused.Kind), logattr.Enum("reason", v.refused.Reason))
-	err := im.db.Do(ctx, func(tx Tx) error {
-		c := string(updates.CodeBadFile)
-		if v.refused.Reason != geoip.ReasonFuture {
-			doc, _ := json.Marshal(map[string]string{"refused": string(v.refused.Reason), "kind": string(v.refused.Kind)})
-			var total int64
-			for _, s := range staged {
-				total += s.size
+	record := func(insert bool) error {
+		return im.db.Do(ctx, func(tx Tx) error {
+			c := string(updates.CodeBadFile)
+			if insert {
+				doc, _ := json.Marshal(map[string]string{"refused": string(v.refused.Reason), "kind": string(v.refused.Kind)})
+				var total int64
+				for _, s := range staged {
+					total += s.size
+				}
+				_, err := tx.CatalogRevisionInsert(store.CatalogRevisionNew{
+					SourceID: SourceID, SHA256: digest, Bytes: total, Counts: doc, Origin: originOf(m), State: "rejected", FetchedAt: createdAt(m),
+				})
+				if err != nil {
+					return err
+				}
 			}
-			_, err := tx.CatalogRevisionInsert(store.CatalogRevisionNew{
-				SourceID: SourceID, SHA256: digest, Bytes: total, Counts: doc, Origin: originOf(m), State: "rejected", FetchedAt: createdAt(m),
-			})
-			if err != nil && !errors.Is(err, store.ErrConflict) {
-				return err
-			}
-		}
-		return tx.CatalogSourceChecked(SourceID, "failing", snap.src.Failures+1, &c, nil, false, nil)
-	})
+			return tx.CatalogSourceChecked(SourceID, "failing", snap.src.Failures+1, &c, nil, false, nil)
+		})
+	}
+	err := record(v.refused.Reason != geoip.ReasonFuture)
+	if errors.Is(err, store.ErrConflict) {
+		// The body already has a revision (one this decision did not read). On PostgreSQL the unique violation aborted the transaction,
+		// so it cannot be swallowed inside it; the source is marked in a transaction of its own.
+		err = record(false)
+	}
 	if err != nil {
 		return updates.Result{}, err
 	}
@@ -598,7 +613,7 @@ func originOf(m *updates.Manifest) string {
 func (im *Importer) release(ctx context.Context, root *os.Root, tmps *tmpSet, m *updates.Manifest, origin updates.Origin, e *fetcher.Entry, text, digest []byte, snap snapshot, staged map[geoip.Kind]staged, v *verdict) (updates.Result, error) {
 	// The files come first and get their final names before any row names them. A crash in between leaves files no row names, which the
 	// sweep removes after its grace; the other order would leave rows that name files that are not there.
-	for _, k := range kinds {
+	for _, k := range kinds() {
 		if err := place(root, staged[k].tmp, geoip.FileName(k, staged[k].hexSHA)); err != nil {
 			return updates.Result{}, wrapf("a file cannot be placed", err)
 		}
@@ -611,7 +626,7 @@ func (im *Importer) release(ctx context.Context, root *os.Root, tmps *tmpSet, m 
 
 	newest := v.epochs[geoip.KindCity]
 	var total int64
-	for _, k := range kinds {
+	for _, k := range kinds() {
 		if v.epochs[k].After(newest) {
 			newest = v.epochs[k]
 		}
@@ -647,7 +662,7 @@ func (im *Importer) release(ctx context.Context, root *os.Root, tmps *tmpSet, m 
 			return err
 		}
 		ids := map[geoip.Kind]row{}
-		for _, k := range kinds {
+		for _, k := range kinds() {
 			epoch := v.epochs[k]
 			id, err := tx.GeoipVersionAdd(tableKind(k), month, staged[k].sha, rev, &epoch)
 			if err != nil {
@@ -734,7 +749,7 @@ func deleteRows(tx Tx, rev uuid.UUID) error {
 
 // activate makes the three rows the active ones of their kinds in the transaction the caller is in (10.1: together).
 func activate(tx Tx, rows map[geoip.Kind]row) error {
-	for _, k := range kinds {
+	for _, k := range kinds() {
 		ok, err := tx.GeoipVersionActivate(rows[k].id, tableKind(k))
 		if err != nil {
 			return err
@@ -773,7 +788,7 @@ func (im *Importer) syncPublished(ctx context.Context, arg *updates.Manifest, fo
 		return 0, false, err
 	}
 	need := force
-	if !need && im.pubd != nil {
+	if !need {
 		ab, ok, err := im.pubd.ActiveGeoip(ctx)
 		if err != nil {
 			return 0, false, err

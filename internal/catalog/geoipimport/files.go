@@ -169,7 +169,7 @@ func writeTemp(root *os.Root, suffix string, fill func(io.Writer) error) (name s
 	name = tmpPrefix + rnd + suffix
 	f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileMode)
 	if err != nil {
-		return "", err
+		return "", diskOr(err) // a full inode table is ENOSPC here, not only on a write
 	}
 	err = fill(f)
 	if err == nil {

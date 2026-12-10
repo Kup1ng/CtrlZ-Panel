@@ -82,10 +82,10 @@ func TestNamesLimits(t *testing.T) {
 	for i := range rows {
 		rows[i] = NameRow{ASN: uint32(i), Name: "N"}
 	}
-	if err := WriteNames(&bytes.Buffer{}, rows); err == nil {
-		t.Fatal("the writer wrote more than 200,000 lines")
+	if err := WriteNames(&bytes.Buffer{}, rows); !errors.Is(err, ErrNamesRefused) {
+		t.Fatalf("the writer did not refuse more than 200,000 lines with ErrNamesRefused: %v", err)
 	}
-	if err := WriteNames(&bytes.Buffer{}, []NameRow{{1, "A"}, {1, "B"}}); err == nil {
-		t.Fatal("the writer wrote a number twice")
+	if err := WriteNames(&bytes.Buffer{}, []NameRow{{1, "A"}, {1, "B"}}); !errors.Is(err, ErrNamesRefused) {
+		t.Fatalf("the writer did not refuse a number twice with ErrNamesRefused: %v", err)
 	}
 }

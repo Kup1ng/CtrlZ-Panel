@@ -12,6 +12,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/geoip"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
 )
 
@@ -58,7 +59,7 @@ func (im *Importer) filesOpen(set map[geoip.Kind]row) bool {
 	if set == nil {
 		return false
 	}
-	for _, k := range kinds {
+	for _, k := range kinds() {
 		m, err := geoip.OpenActive(im.dir, geoip.FileName(k, hexOf(set[k])), k)
 		if err != nil {
 			return false
@@ -133,20 +134,35 @@ func (im *Importer) Rollback(ctx context.Context) (updates.Result, error) {
 	if err != nil {
 		return updates.Result{}, err
 	}
-	acc, prev := snap.byState("accepted"), snap.byState("previous")
-	if acc == nil || prev == nil {
+	acc := snap.byState("accepted")
+	if acc == nil {
 		return updates.Failed(updates.CodeFilesMissing), nil
 	}
+	// rotate deletes the rows of the older `previous` revisions but leaves their state, and the order is by fetched_at (a bundle's own date),
+	// so the newest one by date may be a revision with no rows left. The one to go back to is the newest that still holds its three rows.
+	var prev *store.CatalogRevision
 	var prevRows map[geoip.Kind]row
 	err = im.db.Do(ctx, func(tx Tx) error {
-		list, err := tx.GeoipVersionsOfRevision(prev.ID)
-		prevRows = setOf(toRows(list))
-		return err
+		prev, prevRows = nil, nil
+		for i := range snap.revs {
+			if snap.revs[i].State != "previous" {
+				continue
+			}
+			list, err := tx.GeoipVersionsOfRevision(snap.revs[i].ID)
+			if err != nil {
+				return err
+			}
+			if set := setOf(toRows(list)); set != nil {
+				prev, prevRows = &snap.revs[i], set
+				return nil
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return updates.Result{}, err
 	}
-	if !im.filesOpen(prevRows) {
+	if prev == nil || !im.filesOpen(prevRows) {
 		return updates.Failed(updates.CodeFilesMissing), nil
 	}
 	err = im.db.Do(ctx, func(tx Tx) error {

@@ -130,6 +130,7 @@ type spec struct {
 	wrongKnown                     netip.Addr // a known address given a wrong country
 	cityNets                       int        // extra City networks (node count)
 	asns                           map[uint32]string
+	extraASNs                      int // more numbers, each in a network of its own, for a file over the names limit
 	cityType, asnType, countryType string
 }
 
@@ -176,6 +177,9 @@ func (s spec) files(t *testing.T) (city, asn, country []byte) {
 	sort.Ints(nums)
 	for i, n := range nums {
 		an = append(an, net1{fmt.Sprintf("30.%d.0.0/16", i+1), asnRec(uint32(n), s.asns[uint32(n)])})
+	}
+	for i := 0; i < s.extraASNs; i++ {
+		an = append(an, net1{fmt.Sprintf("2c0f:%x:%x::/48", i>>16, i&0xffff), asnRec(uint32(1_000_000+i), "Org")})
 	}
 	return buildMMDB(t, or(s.cityType, "DBIP-City-Lite"), s.epoch, cityNets),
 		buildMMDB(t, or(s.asnType, "DBIP-ASN-Lite"), s.epoch, an),
@@ -284,16 +288,22 @@ func (d *memDB) Do(_ context.Context, fn func(Tx) error) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	work := d.st.clone()
-	if err := fn(&memTx{d: d, s: work}); err != nil {
+	tx := &memTx{d: d, s: work}
+	if err := fn(tx); err != nil {
 		return err
+	}
+	// PostgreSQL aborts a transaction at a unique violation, and a caller that swallowed the error cannot commit (SQLSTATE 25P02).
+	if tx.aborted {
+		return errors.New("current transaction is aborted, commands ignored until end of transaction block")
 	}
 	d.st = work
 	return nil
 }
 
 type memTx struct {
-	d *memDB
-	s *memState
+	d       *memDB
+	s       *memState
+	aborted bool
 }
 
 func (x *memTx) inject(op string) error {
@@ -332,6 +342,7 @@ func (x *memTx) CatalogRevisionInsert(r store.CatalogRevisionNew) (uuid.UUID, er
 	}
 	for _, o := range x.s.revs {
 		if o.SourceID == r.SourceID && bytes.Equal(o.SHA256, r.SHA256) {
+			x.aborted = true
 			return uuid.Nil, store.ErrConflict
 		}
 	}
@@ -351,6 +362,7 @@ func (x *memTx) unique(self uuid.UUID, source, state string) error {
 	}
 	for _, o := range x.s.revs {
 		if o.ID != self && o.SourceID == source && o.State == state {
+			x.aborted = true
 			return store.ErrConflict
 		}
 	}

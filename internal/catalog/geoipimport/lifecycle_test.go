@@ -284,3 +284,21 @@ func TestResignCheckHoldsTheBundleToTheRows(t *testing.T) {
 		t.Error("a missing file passed")
 	}
 }
+
+// rotate leaves the state of the older `previous` revisions, only their rows are gone, and the listing is by date. A rollback goes to the
+// newest previous revision that still has its files, whatever the order puts first.
+func TestRollbackSkipsAPreviousRevisionWithNoRows(t *testing.T) {
+	h, first := twoMonths(t)
+	third := spec{epoch: testNow.Add(-12 * time.Hour)}
+	wantActivated(t, h.online(offerOf(t, third, "2027-01")))
+	h.state().revs[0], h.state().revs[1] = h.state().revs[1], h.state().revs[0] // the rowless month now lists ahead of the one with files
+	if got := h.state().revs[1]; got.State != "previous" {
+		t.Fatalf("setup: %+v", got)
+	}
+	r, err := h.imp.Rollback(context.Background())
+	must(t, err)
+	wantActivated(t, r)
+	if got := activeHashes(h); got["city"] == first["city"] {
+		t.Errorf("the rollback went to the month whose rows were gone: %v", got)
+	}
+}

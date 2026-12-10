@@ -94,8 +94,8 @@ func LoadNames(r io.Reader) (*Names, error) {
 
 // WriteNames writes rows in the form LoadNames reads, sorted by number so the same ASN file
 // gives the same bytes. A row whose name is empty after CleanName is left out (the page shows the
-// number, as it does for an unknown one); a number given twice, or more rows than the limit, is an
-// error and nothing is written.
+// number, as it does for an unknown one); a number given twice, or more rows or bytes than the limit, is an
+// error that wraps ErrNamesRefused (so a caller can tell a file to refuse from a writer that failed) and nothing is written.
 func WriteNames(w io.Writer, rows []NameRow) error {
 	sorted := make([]NameRow, 0, len(rows))
 	for _, r := range rows {
@@ -105,19 +105,19 @@ func WriteNames(w io.Writer, rows []NameRow) error {
 	}
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ASN < sorted[j].ASN })
 	if len(sorted) > MaxNameLines {
-		return fmt.Errorf("geoip: %d names, above the limit of %d", len(sorted), MaxNameLines)
+		return fmt.Errorf("%w: %d names, above the limit of %d", ErrNamesRefused, len(sorted), MaxNameLines)
 	}
 	var b strings.Builder
 	for i, r := range sorted {
 		if i > 0 && sorted[i-1].ASN == r.ASN {
-			return errors.New("geoip: an AS number is named twice")
+			return fmt.Errorf("%w: an AS number is named twice", ErrNamesRefused)
 		}
 		b.WriteString(strconv.FormatUint(uint64(r.ASN), 10))
 		b.WriteByte('\t')
 		b.WriteString(r.Name)
 		b.WriteByte('\n')
 		if b.Len() > MaxNameBytes {
-			return errors.New("geoip: the names file would be above its size limit")
+			return fmt.Errorf("%w: the file would be above its size limit", ErrNamesRefused)
 		}
 	}
 	_, err := io.WriteString(w, b.String())

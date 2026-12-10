@@ -59,11 +59,12 @@ type row struct {
 }
 
 // kinds in the order of the three files of the registry's URLs (city, asn, country: 5.4).
-var kinds = []geoip.Kind{geoip.KindCity, geoip.KindASN, geoip.KindCountry}
+// A function, not a variable, so no caller can reorder the order that the registry's URLs are read in.
+func kinds() []geoip.Kind { return []geoip.Kind{geoip.KindCity, geoip.KindASN, geoip.KindCountry} }
 
 // rowKind maps the lower-case kind of the table to the geoip package's.
 func rowKind(s string) (geoip.Kind, bool) {
-	for _, k := range kinds {
+	for _, k := range kinds() {
 		if strings.EqualFold(string(k), s) {
 			return k, true
 		}
@@ -93,7 +94,7 @@ func setOf(rows []row) map[geoip.Kind]row {
 		}
 		m[r.kind] = r
 	}
-	if len(m) != len(kinds) {
+	if len(m) != len(kinds()) {
 		return nil
 	}
 	return m

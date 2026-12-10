@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,7 +42,7 @@ func TestFirstSetIsAcceptedAndPublished(t *testing.T) {
 	if len(act) != 3 {
 		t.Fatalf("active rows = %d", len(act))
 	}
-	for _, k := range kinds {
+	for _, k := range kinds() {
 		r := act[tableKind(k)]
 		if r.Version != "2026-12" || r.BuildEpoch == nil || r.RevisionID == uuid.Nil {
 			t.Errorf("row %+v", r)
@@ -463,6 +465,8 @@ func TestStructuralFailuresAreRefusedAndRecorded(t *testing.T) {
 		"a file of another database":                   {spec: func(s *spec) { s.cityType = "GeoLite2-City" }},
 		"a known address in the wrong country":         {spec: func(s *spec) { s.wrongKnown = geoip.Known()[0].Addr }},
 		"a file that is not newer than the active one": {spec: func(s *spec) { s.epoch = month1.epoch.Add(-time.Hour) }},
+		// Over the 200,000 names of 10.2: ASNNames stops with ErrNamesRefused, which is a refusal of the file and not an error of the importer.
+		"an ASN file with more names than the limit": {spec: func(s *spec) { s.extraASNs = geoip.MaxNameLines }},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -655,10 +659,55 @@ func TestAFailedTransactionLeavesTheOldSetActive(t *testing.T) {
 func TestNewRefusesARegistryThatIsNotTheThreeFiles(t *testing.T) {
 	reg, err := source.Parse([]byte(strings.Replace(registryYAML(true), "dbip-asn-lite", "dbip-zzz-lite", 1)))
 	must(t, err)
-	if _, err := New(Config{Registry: reg, DB: newMemDB(), Dir: t.TempDir(), Publisher: &fakePub{}}); err == nil {
+	if _, err := New(Config{Registry: reg, DB: newMemDB(), Dir: t.TempDir(), Publisher: &fakePub{}, Published: &fakePub{}}); err == nil {
 		t.Error("URLs out of order were accepted")
 	}
-	if _, err := New(Config{DB: newMemDB(), Dir: t.TempDir(), Publisher: &fakePub{}}); err == nil {
+	if _, err := New(Config{DB: newMemDB(), Dir: t.TempDir(), Publisher: &fakePub{}, Published: &fakePub{}}); err == nil {
 		t.Error("no registry was accepted")
+	}
+}
+
+// A disk, permission or descriptor error while the names file is written is the machinery's: nothing is recorded, and the same body is
+// judged again once the disk is fixed. Only the writer's own refusal (too many rows, a number twice) condemns a file.
+func TestAnErrorWritingTheNamesFileIsNotARefusal(t *testing.T) {
+	h := newHarness(t)
+	h.imp.names = func(io.Writer, []geoip.NameRow) error { return errors.New("write names: input/output error") }
+	o := offerOf(t, month1, "2026-11")
+	if _, err := h.imp.Import(context.Background(), os.DirFS(h.write(o)), nil, updates.OriginOnline); err == nil {
+		t.Fatal("a write error was answered as a result")
+	}
+	if len(h.revs()) != 0 || len(h.state().rows) != 0 {
+		t.Errorf("a disk error left %d revisions and %d rows", len(h.revs()), len(h.state().rows))
+	}
+	if src := h.state().sources["dbip"]; src.State == "failing" || src.Failures != 0 {
+		t.Errorf("a disk error marked the source: %+v", src)
+	}
+	h.imp.names = geoip.WriteNames
+	wantActivated(t, h.online(o))
+}
+
+func TestNewRequiresThePublishedReader(t *testing.T) {
+	if _, err := New(Config{Registry: testRegistry(t), DB: newMemDB(), Dir: t.TempDir(), Publisher: &fakePub{}}); err == nil {
+		t.Error("an importer with no reader of what the engine published was built")
+	}
+}
+
+// A refusal whose digest already has a revision (one the decision did not read) must still be answered Failed(bad_file): on PostgreSQL
+// the unique violation aborts the transaction, so the conflict cannot be swallowed inside it.
+func TestARefusalWhoseDigestAlreadyHasARevisionIsStillRecorded(t *testing.T) {
+	h := newHarness(t)
+	wantActivated(t, h.online(offerOf(t, month1, "2026-11")))
+	known := h.revByState("accepted")
+	snap, err := h.imp.load(context.Background())
+	must(t, err)
+	v := &verdict{refused: &geoip.CheckError{Kind: geoip.KindASN, Reason: geoip.ReasonRecord}}
+	r, err := h.imp.refuse(context.Background(), snap, nil, updates.OriginOnline, known.SHA256, nil, v)
+	must(t, err)
+	wantFailed(t, r, updates.CodeBadFile)
+	if src := h.state().sources["dbip"]; src.State != "failing" || src.Failures != 1 {
+		t.Errorf("source = %+v", src)
+	}
+	if len(h.revs()) != 1 {
+		t.Errorf("%d revisions", len(h.revs()))
 	}
 }
