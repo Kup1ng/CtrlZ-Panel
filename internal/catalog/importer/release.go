@@ -59,6 +59,10 @@ type buildPlan struct {
 	// admin who asked for it, the nil UUID when the worker runs it by itself.
 	swap []restoreRev
 	by   uuid.UUID
+	// owed marks the restore that 6.5 owes after a compensation (a crashed one is owed once more: see owed). The version that is current already has the sources the rows
+	// are put back to, so a build that fails keeps those rows: undoing them would make the failed version's content the accepted one again, and the next
+	// hourly build would release it (S2-r3-1, S2-r3-3).
+	owed bool
 }
 
 // maybeBuild computes the inputs of the build, compares them with the current version's and the newest failed one's (6.1), and builds and releases a
@@ -102,6 +106,10 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 	if _, err := rand.Read(key); err != nil {
 		return builtNothing, 0, err
 	}
+	undo := p.swap
+	if p.owed {
+		undo = nil
+	}
 	var version int64
 	if err := c.do(ctx, func(tx Tx) (err error) {
 		if err := putBackRows(tx, p.swap, p.by); err != nil {
@@ -122,7 +130,7 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 		var refused *build.RefusedError
 		switch {
 		case errors.As(berr, &refused):
-			return builtFailed, version, c.failStaged(ctx, version, out, ms, "", p.swap)
+			return builtFailed, version, c.failStaged(ctx, version, out, ms, "", undo)
 		case ctx.Err() != nil:
 			// A clean stop deletes the staged row (6.4); a fresh context, because the caller's has ended. The rows a restore changed go back in the same
 			// transaction, so a stop in the middle of a restore leaves the sources of the version that is current (6.5).
@@ -131,11 +139,11 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 				if err := tx.CatalogStagedDrop(version); err != nil {
 					return err
 				}
-				return undoPutBackRows(tx, p.swap)
+				return undoPutBackRows(tx, undo)
 			})
 			return builtNothing, 0, ctx.Err()
 		default:
-			return builtFailed, version, c.failStaged(ctx, version, nil, ms, "build_error", p.swap)
+			return builtFailed, version, c.failStaged(ctx, version, nil, ms, "build_error", undo)
 		}
 	}
 	if err := c.recordAndRelease(ctx, s, b, out, version, ms, p.trigger); err != nil {
@@ -143,6 +151,9 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 	}
 	// Only now is the replaced revision of a restore let go: until its replacement is released, the version that stays current still uses it (S2-r2-5).
 	c.rejectReplaced(ctx, p.swap)
+	if p.owed {
+		c.rejectReplaced(ctx, c.replacedByOwed(ctx, s.versions, doc))
+	}
 	return builtReleased, version, nil
 }
 

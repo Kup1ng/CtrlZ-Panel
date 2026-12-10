@@ -109,7 +109,9 @@ func (c *Catalog) askChecks(ctx context.Context) bool {
 	select {
 	case c.nudge <- reply:
 	default:
-		return true // an ask is already waiting for the loop: its run is the one this request wants
+		// An ask is already waiting, and nobody reads its answer: it may be one that timed out, and the loop may not get the lease. This request fails
+		// like any with no run under way rather than say the checks ran (S2-r3-5).
+		return false
 	}
 	select {
 	case ran := <-reply:

@@ -46,6 +46,11 @@ func (c *Catalog) recoverStaged(ctx context.Context) error {
 				}
 				break
 			}
+			if v.Trigger == TriggerRestore {
+				if err := undoCrashedRestore(tx, vs, v); err != nil {
+					return err
+				}
+			}
 			rep, _ := json.Marshal(crashReport{Crashed: true, Crashes: n})
 			if err := tx.CatalogVersionBuilt(v.Version, rep, 0); err != nil {
 				return err
@@ -64,6 +69,56 @@ func (c *Catalog) recoverStaged(ctx context.Context) error {
 	}
 	if crashedTwice {
 		c.raiseBuildFailed(ctx)
+	}
+	return nil
+}
+
+// undoCrashedRestore puts the rows of a restore that died back to what the current version names (6.5: a restore that cannot build changes no row). The
+// swap is not kept anywhere, so it is read from the rows: a source whose revision in the staged inputs is not the one the current version used was
+// flipped by the restore. A restore the worker owed after a compensation flipped nothing the current version lacks (its inputs are the current version's),
+// so it is left alone and its retry carries on (S2-r3-4).
+func undoCrashedRestore(tx Tx, vs []store.CatalogVersion, staged store.CatalogVersion) error {
+	cur := currentVersion(vs)
+	if cur == nil {
+		return nil
+	}
+	cd, sd := docOf(*cur), docOf(staged)
+	ids := make([]string, 0, len(sd.Sources))
+	for id := range sd.Sources {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		if sd.Sources[id] == cd.Sources[id] || cd.Sources[id] == "" {
+			continue
+		}
+		goodSHA, err1 := hex.DecodeString(sd.Sources[id])
+		badSHA, err2 := hex.DecodeString(cd.Sources[id])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		rs, err := tx.CatalogRevisionsOf(id, 50)
+		if err != nil {
+			return err
+		}
+		var good, bad *store.CatalogRevision
+		for i := range rs {
+			switch {
+			case bytes.Equal(rs[i].SHA256, goodSHA):
+				good = &rs[i]
+			case bytes.Equal(rs[i].SHA256, badSHA):
+				bad = &rs[i]
+			}
+		}
+		if good == nil || bad == nil || good.State != revAccepted || bad.State != revPrevious {
+			continue
+		}
+		if _, err := tx.CatalogRevisionSetState(good.ID, revPrevious, nil, uuid.Nil); err != nil {
+			return err
+		}
+		if _, err := tx.CatalogRevisionSetState(bad.ID, revAccepted, nil, uuid.Nil); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -182,8 +237,12 @@ func (c *Catalog) owed(ctx context.Context) (revs []restoreRev, swapped bool, er
 	if bad == nil || bad.State != stateFailed || bad.Trigger == TriggerRestore {
 		return nil, false, nil
 	}
-	for _, v := range vs {
-		if v.Trigger == TriggerRestore && v.Version > bad.Version {
+	for i := range vs {
+		v := &vs[i]
+		// A restore that died is built once more (6.4), by this same step: its rows were put back in the transaction that staged it, so the retry has
+		// no swap of its own to remember (S2-r3-2).
+		retry := v.State == stateFailed && v.ReleasedAt == nil && crashRetryOwed(v)
+		if v.Trigger == TriggerRestore && v.Version > bad.Version && !retry {
 			return nil, false, nil
 		}
 	}
@@ -206,7 +265,7 @@ func (c *Catalog) runOwedRestore(ctx context.Context) (bool, int64, error) {
 	if len(revs) == 0 {
 		return false, 0, nil
 	}
-	res, version, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs})
+	res, version, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs, owed: true})
 	return res == builtReleased, version, err
 }
 
@@ -269,6 +328,48 @@ func (c *Catalog) rejectReplaced(ctx context.Context, revs []restoreRev) {
 			c.dropRaw(ctx, src, r.bad.SHA256)
 		}
 	}
+}
+
+// replacedByOwed finds from the rows what an owed restore replaced: the revisions of the failed version that the build left behind as `previous`. The
+// plan's own swap names them too, but a retry after a crash has none, and a re-run after a clean stop finds the rows already put back (S2-r3-2). A source
+// only a person puts back is left out, as it is when the restore is made.
+func (c *Catalog) replacedByOwed(ctx context.Context, vs []store.CatalogVersion, doc inputsDoc) []restoreRev {
+	var bad *store.CatalogVersion
+	for i := range vs { // newest first
+		if vs[i].ReleasedAt != nil {
+			bad = &vs[i]
+			break
+		}
+	}
+	if bad == nil || bad.State != stateFailed || bad.Trigger == TriggerRestore {
+		return nil
+	}
+	bd := docOf(*bad)
+	ids := make([]string, 0, len(bd.Sources))
+	for id := range bd.Sources {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	var out []restoreRev
+	for _, id := range ids {
+		if personOnly(id) || doc.Sources[id] == "" || doc.Sources[id] == bd.Sources[id] {
+			continue
+		}
+		want, err := hex.DecodeString(bd.Sources[id])
+		if err != nil {
+			continue
+		}
+		var rs []store.CatalogRevision
+		if err := c.do(ctx, func(tx Tx) (err error) { rs, err = tx.CatalogRevisionsOf(id, 50); return err }); err != nil {
+			continue
+		}
+		for i := range rs {
+			if bytes.Equal(rs[i].SHA256, want) && rs[i].State == revPrevious {
+				out = append(out, restoreRev{source: id, bad: &rs[i]})
+			}
+		}
+	}
+	return out
 }
 
 // viewSwap changes a snapshot into what it would be after the restore, without writing a row, so the checks that decide whether the build can run (the
