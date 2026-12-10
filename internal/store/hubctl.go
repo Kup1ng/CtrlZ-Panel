@@ -292,10 +292,10 @@ FROM ctrlz.node_upstreams u LEFT JOIN ctrlz.locations l ON l.id = u.via_location
 WHERE u.node_id = $1 ORDER BY u.group_name, u.position`
 
 // The join resolves a geosite slug in the same snapshot as the rest of the config. catalog_service.slug is the primary key, so a rule gets at most
-// one wire id and the rows of a node are neither multiplied nor lost.
+// one wire id and the rows of a node are neither multiplied nor lost. geosite:ir is never a service tag, even if a row with that slug got in (11.6).
 const qHubConfigRules = `SELECT r.position, r.match_type, COALESCE(r.match_value, ''), r.target_group, r.final_default, COALESCE(s.wire_id, 0)
 FROM ctrlz.node_resolver_rules r
-LEFT JOIN ctrlz.catalog_service s ON r.match_type = 'geosite' AND r.match_value = 'geosite:' || s.slug
+LEFT JOIN ctrlz.catalog_service s ON r.match_type = 'geosite' AND r.match_value = 'geosite:' || s.slug AND s.slug <> 'ir'
 WHERE r.node_id = $1 ORDER BY r.position`
 
 const qHubConfigDomain = `SELECT COALESCE(panel_host, ''), COALESCE(admin_host, ''), COALESCE(dns_zone, ''), COALESCE(prev_dns_zone, ''), transition_until FROM ctrlz.domain_settings`

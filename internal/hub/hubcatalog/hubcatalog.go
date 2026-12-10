@@ -21,6 +21,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -41,8 +42,11 @@ const readTimeout = 10 * time.Second
 // TablesDir is the directory of the volume that holds the tables, named by their hash (3.3).
 const TablesDir = "tables"
 
-// ErrNotServed says the hash is in no row of a served version. It wraps fs.ErrNotExist, so a caller that treats "no such file" alike gets it.
-var ErrNotServed = fmt.Errorf("hubcatalog: not a served table: %w", fs.ErrNotExist)
+// ErrNotServed says the hash is in no row of a served version. What Open returns wraps it together with fs.ErrNotExist, so a caller that treats "no such
+// file" alike gets it too. It is a plain sentinel because the lint of package-level state allows nothing but errors.New.
+var ErrNotServed = errors.New("hubcatalog: not a served table")
+
+func notServed() error { return fmt.Errorf("%w: %w", ErrNotServed, fs.ErrNotExist) }
 
 // ErrFile says a served table's file cannot be sent: it is missing, is not a regular file, or its size is not its row's. The node asks again, and the
 // worker's own check (catalog_build_failed, 3.3) is what raises the alert for it.
@@ -64,6 +68,8 @@ type Config struct {
 type snapshot struct {
 	released uint64
 	files    map[[32]byte]int64 // hash -> the size of its row
+	// warned holds the hashes whose broken file was already logged in this snapshot: a node that asks for one over and over must not set the log volume.
+	warned sync.Map
 }
 
 // Index is the set of served files and the released version.
@@ -125,27 +131,33 @@ func (x *Index) Has(hash []byte) bool {
 func (x *Index) Open(hash []byte) (*os.File, int64, error) {
 	s := x.cur.Load()
 	if s == nil || len(hash) != 32 {
-		return nil, 0, ErrNotServed
+		return nil, 0, notServed()
 	}
 	want, ok := s.files[[32]byte(hash)]
 	if !ok {
-		return nil, 0, ErrNotServed
+		return nil, 0, notServed()
 	}
 	f, st, err := x.tree.OpenFile(TablesDir + "/" + hex.EncodeToString(hash))
 	if err != nil {
-		if x.log != nil {
-			x.log.Warn("a served catalogue table cannot be opened")
-		}
+		s.warnOnce(x.log, hash, "a served catalogue table cannot be opened")
 		return nil, 0, ErrFile
 	}
 	if st.Size() != want {
 		f.Close()
-		if x.log != nil {
-			x.log.Warn("a served catalogue table has another size than its row")
-		}
+		s.warnOnce(x.log, hash, "a served catalogue table has another size than its row")
 		return nil, 0, ErrFile
 	}
 	return f, want, nil
+}
+
+// warnOnce logs msg for a hash once per snapshot, so the line is a sign for the operator and not a counter of a node's requests.
+func (s *snapshot) warnOnce(log *slog.Logger, hash []byte, msg string) {
+	if log == nil {
+		return
+	}
+	if _, seen := s.warned.LoadOrStore([32]byte(hash), struct{}{}); !seen {
+		log.Warn(msg)
+	}
 }
 
 type unit string

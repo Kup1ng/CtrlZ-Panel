@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
@@ -262,5 +264,66 @@ func TestAFileLeavesTheSetWhenItsVersionDoes(t *testing.T) {
 	}
 	if x.Has(old) || !x.Has(cur) {
 		t.Fatalf("old %v cur %v", x.Has(old), x.Has(cur))
+	}
+}
+
+// A link the worker plants in place of a table is refused (OPS 6.2 item 8). The FIFO case lives with bundleroot: this package may not import syscall.
+func TestALinkInPlaceOfATableIsRefused(t *testing.T) {
+	v := newVol(t)
+	sum := sha256.Sum256([]byte("link"))
+	target := filepath.Join(v.dir, "outside")
+	if err := os.WriteFile(target, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, v.path(sum[:])); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	st := &fakeStore{}
+	st.set(store.HubCatalogServed{Released: 1, Files: []store.HubCatalogFile{{Hash: sum[:], Size: 1, Version: 1}}}, nil)
+	x := index(t, v, st)
+	f, _, err := x.Open(sum[:])
+	if f != nil {
+		f.Close()
+	}
+	if !errors.Is(err, hubcatalog.ErrFile) {
+		t.Fatalf("a symlink was opened as a table: %v", err)
+	}
+}
+
+// countingHandler counts the records it is given.
+type countingHandler struct{ n *atomic.Int32 }
+
+func (h countingHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h countingHandler) Handle(context.Context, slog.Record) error {
+	h.n.Add(1)
+	return nil
+}
+func (h countingHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h countingHandler) WithGroup(string) slog.Handler      { return h }
+
+// A node that asks again and again for a served table whose file is broken must not set the hub's log volume: one line per hash until the next refresh (N2-r1-5).
+func TestABrokenServedTableIsLoggedOncePerRefresh(t *testing.T) {
+	v := newVol(t)
+	h := v.put("t", []byte("twelve bytes"))
+	st := &fakeStore{}
+	st.set(store.HubCatalogServed{Released: 1, Files: []store.HubCatalogFile{{Hash: h, Size: 13, Version: 1}}}, nil)
+	var n atomic.Int32
+	x := hubcatalog.New(hubcatalog.Config{Store: st, Dir: v.dir, Log: slog.New(countingHandler{&n})})
+	if err := x.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		if _, _, err := x.Open(h); !errors.Is(err, hubcatalog.ErrFile) {
+			t.Fatalf("open: %v", err)
+		}
+	}
+	if n.Load() != 1 {
+		t.Fatalf("%d log lines for 20 opens of one broken table, want 1", n.Load())
+	}
+	if err := x.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := x.Open(h); !errors.Is(err, hubcatalog.ErrFile) || n.Load() != 2 {
+		t.Fatalf("after a refresh: %v, %d lines, want one more", err, n.Load())
 	}
 }

@@ -39,11 +39,13 @@ func TestPairRoutesRefuseANodeWithoutTheCatalogue(t *testing.T) {
 	setVersion(n4, 1700000000)
 	b.post("/pairs", pb(n3, n4)).want(201, "").json(&made)
 
-	// A change that joins a node judges it; a change that only swaps the members does not.
-	n5 := r.addNode(t, 5, "active", "93.184.230.5", "93.184.230.105", "cat-5")
-	b.put("/pairs/"+made.ID, pb(n3, n5)).want(409, "node_catalog_missing")
-	setVersion(n3, 0) // already a member: not judged by a swap
+	// A change that only swaps the members does not judge them: n3 is already in the pair.
+	setVersion(n3, 0)
 	b.put("/pairs/"+made.ID, pb(n4, n3)).want(200, "")
-	setVersion(n5, 1700000000)
-	b.put("/pairs/"+made.ID, pb(n4, n5)).want(200, "")
+	// A change that joins a node judges it. The four slots are all taken (the two of the fixture and n3, n4), so the joining node is one freed from
+	// its pair: the fixture pair keeps its primary and takes n3 in the place of its fallback.
+	b.call("DELETE", "/pairs/"+made.ID, nil).want(204, "")
+	b.put("/pairs/"+seedPair, pb(seedNode1, n3)).want(409, "node_catalog_missing")
+	setVersion(n3, 1700000000)
+	b.put("/pairs/"+seedPair, pb(seedNode1, n3)).want(200, "")
 }

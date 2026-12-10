@@ -79,6 +79,7 @@ internal/hub
 internal/hub/hubacme
 internal/hub/hubalert
 internal/hub/hubblock
+internal/hub/hubcatalog
 internal/hub/hubctl
 internal/hub/hubdomtest
 internal/hub/hubenroll

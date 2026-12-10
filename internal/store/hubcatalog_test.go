@@ -135,6 +135,11 @@ func TestHubConfigRulesCarryTheServiceWireOfAGeositeSlug(t *testing.T) {
 	if err := f.db.Scan(f.ctx, `SELECT slug, wire_id FROM ctrlz.catalog_service ORDER BY wire_id LIMIT 1`, nil, &slug, &wire); err != nil {
 		t.Fatal(err)
 	}
+	// A service that carries the slug "ir" (the check gate refuses one, N2-r1-4) must still not take geosite:ir over as its tag.
+	if err := f.db.Exec(f.ctx, `INSERT INTO ctrlz.catalog_service (slug, wire_id, category_id, name_en, name_fa)
+		SELECT 'ir', 65535, category_id, 'ir', 'ir' FROM ctrlz.catalog_service LIMIT 1`); err != nil {
+		t.Fatal(err)
+	}
 	f.ruleRow(t, p4bNode1, 1, "geosite", "geosite:"+slug, "world", false)
 	f.ruleRow(t, p4bNode1, 2, "geosite", "geosite:ir", "ir", false)
 	f.ruleRow(t, p4bNode1, 3, "geosite", "geosite:no-such-service", "ir", false)

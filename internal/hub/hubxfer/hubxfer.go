@@ -103,7 +103,7 @@ type Files interface {
 
 // Catalog is the catalogue's tables by hash (p6-catalog 11.2), from a volume the worker writes. Has says whether the hash is a table of a served
 // version; Open opens it and returns the size its row holds, and answers an error that wraps fs.ErrNotExist for a hash that stopped being served, and
-// any other error for a file that cannot be sent now. The file is not hashed here: a table can be 512 MiB, and the node checks the bytes it receives.
+// any other error for a file that cannot be sent now, which the implementation logs itself (once per refresh) and the service answers without a line of its own. The file is not hashed here: a table can be 512 MiB, and the node checks the bytes it receives.
 type Catalog interface {
 	Has(hash []byte) bool
 	Open(hash []byte) (*os.File, int64, error)
@@ -518,7 +518,8 @@ func (s *Service) FetchBlob(req *hubv1.FetchBlobRequest, srv grpc.ServerStreamin
 		if errors.Is(err, os.ErrNotExist) {
 			return status.Error(codes.NotFound, "no such blob")
 		}
-		return s.readErr(err)
+		// The Catalog logs a broken file itself, once per refresh: a line per call here would let a node set the log volume.
+		return status.Error(codes.Unavailable, "try again")
 	}
 	defer f.Close()
 	return s.sendFile(ctx, node, f, size, req.GetOffset(), srv)

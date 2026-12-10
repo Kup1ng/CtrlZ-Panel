@@ -100,3 +100,37 @@ func TestAnEntryWithNoVersionSoaksFromTheAck(t *testing.T) {
 		t.Fatal("an entry with no version did not soak from the ack")
 	}
 }
+
+// A compensation entry restores a lower version. A canary that took the failed version reports a higher number, which must not name the restored one:
+// the soak counts from the heartbeat that reports exactly the restored version (N2-r1-2).
+func TestARollbackEntryIsNamedOnlyByItsExactVersion(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	q := New(Config{Now: c.now, Cap: 10 * time.Minute})
+	q.SetOrder([]string{"canary", "other"})
+	q.Stream("canary", true)
+	q.Stream("other", true)
+	q.WrittenVersion(1, Catalog, 12)
+	q.Ack("canary", 1, true)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 12})
+	c.add(61 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 12})
+	if q.Cursor("other") != 1 {
+		t.Fatal("the forward version was not released after its soak")
+	}
+	q.WrittenVersion(2, Catalog, 11)
+	q.Ack("canary", 2, true)
+	// Still on the failed version 12: 90 s of heartbeats must not count as a soak of the restored set.
+	for i := 0; i < 90; i += 5 {
+		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 12})
+		c.add(5 * time.Second)
+	}
+	if q.Cursor("other") != 1 {
+		t.Fatal("the rollback was released on heartbeats that still report the failed version")
+	}
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 11})
+	c.add(61 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 11})
+	if q.Cursor("other") != 2 {
+		t.Fatalf("the rollback was not released 60 s after the canary reported the restored version: cursor %d", q.Cursor("other"))
+	}
+}

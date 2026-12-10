@@ -67,9 +67,6 @@ func nodeKinds() []nodeKind {
 		// P6 (p6-catalog 11.2, 6.6): the node's catalogue version has not followed the released one for CatalogLagAfter. The hub decides it from the
 		// Heartbeat and the released version it reads, not from a fault the node names.
 		{store.HubAlertCatalogNodeLag, "warning"},
-		// P6 (p6-catalog 11.2, 6.6): the node's catalogue version has not followed the released one for CatalogLagAfter. The hub decides it from the Heartbeat
-		// and the released version it reads, not from a fault the node names.
-		{store.HubAlertCatalogNodeLag, "warning"},
 	}
 }
 

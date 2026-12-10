@@ -35,6 +35,11 @@ func S1(services []Service, history []HistoryEntry) Result {
 		if len(s.Slug) == 0 || len(s.Slug) > 64 || !slugRE.MatchString(s.Slug) {
 			r.add("%q: not a slug", s.Slug)
 		}
+		// "ir" is the geosite the never-proxied list and the two Iranian TLDs ride on (11.6): a service of that slug would take every geosite:ir rule
+		// over as its own tag, so no service may carry it.
+		if s.Slug == "ir" {
+			r.add("ir: the slug is reserved for geosite:ir")
+		}
 		if seenSlug[s.Slug] {
 			r.add("%s: slug appears twice", s.Slug)
 		}

@@ -89,7 +89,11 @@ type held struct {
 	// entries). With one, the soak counts from named, the first moment the canary's Heartbeat named that version (p6-catalog 11.3), and not from
 	// applied: the ack comes before the files do, and 60 s of heartbeats of a node that has no table yet prove nothing about the tables.
 	version uint64
-	named   time.Time
+	// rollback is set for an entry whose version is below one the queue already wrote (a compensation, 6.5, restores a lower version). A canary
+	// that took the failed version reports a higher number than the entry carries, so "at or above" would name it at once and the soak would
+	// prove nothing about the restored set: for a rollback only the exact version names it.
+	rollback bool
+	named    time.Time
 	// beat is set by the first Heartbeat of the canary after it applied the entry: a soak is of heartbeats, and a canary that
 	// went quiet after its ack has shown nothing.
 	beat bool
@@ -108,6 +112,16 @@ type Queue struct {
 	latest  uint64
 	holds   []*held
 	release uint64
+	// topVersion is the highest catalogue version of any entry written, to tell a rollback entry from a forward one.
+	topVersion uint64
+}
+
+// names says whether a node reporting catalogue version v holds what the entry delivers.
+func (h *held) names(v uint64) bool {
+	if h.rollback {
+		return v == h.version
+	}
+	return v >= h.version
 }
 
 // New makes a Queue. The first nodes and entries come from SetOrder and Written.
@@ -155,7 +169,10 @@ func (q *Queue) WrittenVersion(seq uint64, class Class, version uint64) {
 	}
 	q.latest = seq
 	if class == Catalog {
-		h := &held{seq: seq, written: q.cfg.Now(), version: version}
+		h := &held{seq: seq, written: q.cfg.Now(), version: version, rollback: version != 0 && version < q.topVersion}
+		if version > q.topVersion {
+			q.topVersion = version
+		}
 		for _, id := range q.order {
 			if n := q.nodes[id]; n != nil && n.stream {
 				h.canary = id
@@ -188,7 +205,7 @@ func (q *Queue) Ack(id string, seq uint64, ok bool) bool {
 		if h.canary == id && h.applied.IsZero() && seq >= h.seq {
 			if ok {
 				h.applied, h.base = q.cfg.Now(), n.health.Quarantined
-				if h.version != 0 && n.health.CatalogVersion >= h.version {
+				if h.version != 0 && h.names(n.health.CatalogVersion) {
 					h.named = h.applied
 				}
 			} else {
@@ -212,7 +229,7 @@ func (q *Queue) Heartbeat(id string, hl Health) {
 		if h.canary != id || h.applied.IsZero() {
 			continue
 		}
-		if h.version != 0 && h.named.IsZero() && hl.CatalogVersion >= h.version {
+		if h.version != 0 && h.named.IsZero() && h.names(hl.CatalogVersion) {
 			h.named = q.cfg.Now()
 		}
 		if h.version == 0 || !h.named.IsZero() {

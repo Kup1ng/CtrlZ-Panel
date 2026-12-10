@@ -413,6 +413,7 @@
     "pending_confirmation": "Its new credentials wait for the owner's confirmation at the server console.",
     "pending_exists": "A pair of credentials already waits at the server console, so this save was refused. Only the session that saved it holds the fingerprint that confirms it. If you did not just save it yourself, someone else may have: discard it at the console (ctrlz-admin sms discard), check the admin sessions, and then save yours again.",
     "outdated": "This node runs a build older than this change needs.",
+    "catalog_missing": "This node has not fetched the current catalogue yet. Wait until it has, then try again.",
     "listed_twice": "The same value is given twice.",
     "probe_count": "Give one or two addresses.",
     "unknown_release": "This Xray release is not one this panel knows.",

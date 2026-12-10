@@ -183,6 +183,7 @@ func TestS1(t *testing.T) {
 	}
 	mustFail(t, S1(one(func(s []Service) { s[0].Slug = "A_b" }), nil), "not a slug")
 	mustFail(t, S1(one(func(s []Service) { s[1].Slug = "a" }), nil), "twice")
+	mustFail(t, S1(one(func(s []Service) { s[0].Slug = "ir" }), nil), "reserved")
 	mustFail(t, S1(one(func(s []Service) { s[1].WireID = 1 }), nil), "also")
 	mustFail(t, S1(one(func(s []Service) { s[0].WireID = 0 }), nil), "wire id 0")
 	mustFail(t, S1(one(func(s []Service) { s[0].WireID = 1000000 }), nil), "base id is below")
