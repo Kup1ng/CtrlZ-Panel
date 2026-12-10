@@ -1,0 +1,21 @@
+# The Ctrl Z panel stack at boot (p6-ops 9.1, 9.3). It starts Compose with the files of the release and does nothing while a restore is
+# open: the condition below is the host tool's own check of /var/lib/ctrlz-ops/restore.json (exit 30), and a condition that fails
+# skips the start without marking the unit failed, so a restore that is open is not an error of the boot.
+[Unit]
+Description=Ctrl Z panel stack
+After=docker.service network-online.target ctrlz-firewall.service
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecCondition=/usr/local/sbin/ctrlz restore-closed
+ExecStart=/bin/sh /opt/ctrlz/current/scripts/host-compose.sh up 300
+ExecStop=/bin/sh /opt/ctrlz/current/scripts/host-compose.sh stop
+# Five minutes of health wait, with room for a slow Docker.
+TimeoutStartSec=420
+TimeoutStopSec=180
+
+[Install]
+WantedBy=multi-user.target
