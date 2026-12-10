@@ -1079,8 +1079,13 @@ func (s *Server) judgeAfterDelete(g catalogTx, o store.CatalogOverride) error {
 			}
 		}
 	case o.Target == "no_redirect" && o.Op == "add":
-		// The pending add is gone, which is a removal of the name from the never-proxied list as far as the next build goes: an Iranian service that
-		// gives the name needs it there, and the list's remove path refuses the same state with the same code.
+		// The pending add is gone. When nothing else keeps the name on the effective list (a table row, or a row of scope domain above it), that is a
+		// removal of the name as far as the next build goes: an Iranian service that gives the name needs it there, and the list's remove path refuses
+		// the same state with the same code. An add of a name the table already holds is redundant, and undoing it changes nothing the build sees.
+		stays, err := g.CatalogNoRedirectCovers(o.Key)
+		if err != nil || stays {
+			return err
+		}
 		if ir, err := g.CatalogIranianDomain(o.Key); err != nil || ir {
 			if err != nil {
 				return err

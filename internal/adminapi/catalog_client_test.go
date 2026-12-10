@@ -854,6 +854,8 @@ func TestCatalogDeletingAnIranianSetIsJudged(t *testing.T) {
 func TestCatalogDeletingANeverProxiedAddKeepsAnIranianName(t *testing.T) {
 	r := newCatRig(t)
 	r.seedServices()
+	// The name is on the list through the pending add alone: the table does not hold it.
+	r.c.noRedir = nil
 	ir, _, _ := r.c.CatalogOverrideAdd("no_redirect", "digikala.com", "add", nil, nil, r.admin)
 	plain, _, _ := r.c.CatalogOverrideAdd("no_redirect", "plain.example.test", "add", nil, nil, r.admin)
 	before := len(r.c.overrides)
@@ -862,6 +864,18 @@ func TestCatalogDeletingANeverProxiedAddKeepsAnIranianName(t *testing.T) {
 		t.Fatal("a refused delete moved")
 	}
 	r.delete("/catalog/overrides/"+plain.String()).want(204, "")
+}
+
+// An add of a name the table already holds is redundant: deleting it changes nothing the build sees, so an Iranian service's name does not
+// refuse it, and neither does a table row of scope domain above the name (A1-r4-1).
+func TestCatalogDeletingARedundantNeverProxiedAddIsAllowed(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices() // the table holds digikala.com
+	same, _, _ := r.c.CatalogOverrideAdd("no_redirect", "digikala.com", "add", nil, nil, r.admin)
+	r.delete("/catalog/overrides/"+same.String()).want(204, "")
+	r.c.noRedir = []string{"com"}
+	above, _, _ := r.c.CatalogOverrideAdd("no_redirect", "digikala.com", "add", nil, nil, r.admin)
+	r.delete("/catalog/overrides/"+above.String()).want(204, "")
 }
 
 func TestCatalogNeverProxiedScopeDecidesWhatItCovers(t *testing.T) {
