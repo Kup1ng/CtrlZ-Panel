@@ -107,3 +107,25 @@ func TestNamesLookupSaysWhetherTheFileNamedTheNumber(t *testing.T) {
 		t.Errorf("a nil Names named a number: %q %v", s, ok)
 	}
 }
+
+// A name is shown only if the API schema's own pattern accepts it: every character of class C but the half-space is refused, so a
+// response never holds a value its document forbids (G1-r1-3).
+func TestCleanNameRefusesEveryFormatCharacterButTheHalfSpace(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"zero width space", "a\u200bb", ""},
+		{"zero width joiner", "a\u200db", ""},
+		{"soft hyphen", "a\u00adb", ""},
+		{"byte order mark", "\ufeffab", ""},
+		{"word joiner", "a\u2060b", ""},
+		{"private use", "a\ue000b", ""},
+		{"half-space", "a\u200cb", "a\u200cb"},
+	} {
+		if got := CleanName(c.in); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}

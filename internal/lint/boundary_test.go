@@ -82,6 +82,24 @@ func proseField(at string) bool {
 	switch fieldName(at) {
 	case "name", "name_fa", "comment", "message", "title", "lock_message", "alias", "group_name", "names[]", "excluded_ssids[]":
 		return p2Location(at)
+	case "city", "isp", "label":
+		return placeField(at)
+	}
+	return false
+}
+
+// placeField says the path is a place or a network name that G1 fills from the GeoIP files (p6-catalog 10.3): the city and the
+// network of an Authorized IP, a claim and a Client, and the label of a statistics item. geoip.CleanName lets the half-space
+// through, as it does for any name, so these response fields take the `prose` pattern.
+func placeField(at string) bool {
+	rest, ok := strings.CutPrefix(at, "components.schemas.")
+	if !ok {
+		return false
+	}
+	name, _, _ := strings.Cut(rest, ".")
+	switch name {
+	case "AuthorizedIP", "AuthorizedAdded", "IPClaim", "Client", "AnalyticsTop":
+		return true
 	}
 	return false
 }

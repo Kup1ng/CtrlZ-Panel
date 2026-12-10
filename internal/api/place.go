@@ -3,6 +3,7 @@ package api
 import (
 	"net/netip"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/api/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/geoip"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -35,4 +36,20 @@ func (s *Server) placeAuthorized(rows []store.AuthorizedRow) []store.AuthorizedR
 		rows[i].City, rows[i].ISP = s.placeOf(rows[i].CIDR)
 	}
 	return rows
+}
+
+// placeClient sets City and ISP of a Client from its address (p6-catalog 10.3: the Clients list uses the same call). A client with no
+// address, or one that does not parse, has no place; the file's record must cover the single address, as for any other prefix.
+func (s *Server) placeClient(o gen.Client) gen.Client {
+	o.City, o.Isp = nil, nil
+	if o.Ip == nil {
+		return o
+	}
+	a, err := netip.ParseAddr(*o.Ip)
+	if err != nil {
+		return o
+	}
+	a = a.Unmap()
+	o.City, o.Isp = s.placeOf(netip.PrefixFrom(a, a.BitLen()))
+	return o
 }

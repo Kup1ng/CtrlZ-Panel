@@ -93,7 +93,8 @@ func TestCityAndISPOfAccessRowsAreLookedUpForTheCallersOwnRowsOnly(t *testing.T)
 	f.deps.Geo = geo
 	f.setLimiter(f.deps.Limiter)
 	a, b := f.makeSession(A.Tenant, A.User), f.makeSession(B.Tenant, B.User)
-	epA, epB := f.newEndpoint(a, "place-a"), f.newEndpoint(b, "place-b")
+	// B's own seeded Endpoint: newEndpoint would create it under A's profile, which B's session cannot see (a 404).
+	epA, epB := f.newEndpoint(a, "place-a"), B.Endpoint.String()
 	f.env.Exec(t, `UPDATE ctrlz.endpoints SET legacy_dns = true WHERE id = ANY($1::uuid[])`, []uuid.UUID{uuid.MustParse(epA), uuid.MustParse(epB)})
 	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 100`)
 	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 100`)
@@ -160,5 +161,127 @@ func TestCityAndISPOfAccessRowsAreLookedUpForTheCallersOwnRowsOnly(t *testing.T)
 	a.get("/endpoints/"+epA+"/authorized-ips").want(200, "").json(&la)
 	if la.Items[0].City == nil || *la.Items[0].City != "Karaj" {
 		t.Errorf("the answer did not follow the new file: %+v", la.Items[0])
+	}
+}
+
+type pPlacedClient struct {
+	ID   uuid.UUID `json:"id"`
+	IP   *string   `json:"ip"`
+	City *string   `json:"city"`
+	Isp  *string   `json:"isp"`
+}
+
+// The Clients list carries the place of each client's own address (spec 10.3, 16.2), for the caller's Endpoint only, and a client with
+// no address or with an address the files do not cover has none.
+func TestCityAndISPOfClientsAreLookedUpForTheCallersOwnClientsOnly(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A, B := f.env.A, f.env.B
+	ipA, ipB := netip.MustParsePrefix("203.0.113.9/32"), netip.MustParsePrefix("203.0.114.9/32")
+	geo := &recGeo{table: map[netip.Prefix]geoip.Info{
+		ipA: {City: "Tehran", Org: "Alpha Net"},
+		ipB: {City: "Shiraz", Org: "Beta Net"},
+	}}
+	f.deps.Geo = geo
+	f.setLimiter(f.deps.Limiter)
+	a, b := f.makeSession(A.Tenant, A.User), f.makeSession(B.Tenant, B.User)
+	epA, epB := f.newEndpoint(a, "place-clients-a"), B.Endpoint.String()
+	f.env.Exec(t, `INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, source, is_custom, ip) VALUES ($1, $2, 'kid-a', 'auto', false, '203.0.113.9')`, A.Tenant, uuid.MustParse(epA))
+	f.env.Exec(t, `INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, source, is_custom) VALUES ($1, $2, 'noip-a', 'manual', true)`, A.Tenant, uuid.MustParse(epA))
+	f.env.Exec(t, `INSERT INTO ctrlz.clients (tenant_id, endpoint_id, label, source, is_custom, ip) VALUES ($1, $2, 'kid-b', 'auto', false, '203.0.114.9')`, B.Tenant, uuid.MustParse(epB))
+
+	var la struct {
+		Items []pPlacedClient `json:"items"`
+	}
+	geo.reset()
+	a.get("/endpoints/"+epA+"/clients").want(200, "").json(&la)
+	placed := 0
+	for _, c := range la.Items {
+		if c.IP == nil {
+			if c.City != nil || c.Isp != nil {
+				t.Errorf("a client with no address took a place: %+v", c)
+			}
+			continue
+		}
+		if c.City == nil || *c.City != "Tehran" || c.Isp == nil || *c.Isp != "Alpha Net" {
+			t.Errorf("A's client: %+v", c)
+		}
+		placed++
+	}
+	if placed != 1 {
+		t.Fatalf("A's list holds %d clients with an address, want 1", placed)
+	}
+	if !geo.askedOnly(ipA) {
+		t.Error("A's clients list asked the files about an address that is not A's")
+	}
+	var lb struct {
+		Items []pPlacedClient `json:"items"`
+	}
+	geo.reset()
+	b.get("/endpoints/"+epB+"/clients").want(200, "").json(&lb)
+	if len(lb.Items) != 1 || lb.Items[0].City == nil || *lb.Items[0].City != "Shiraz" || lb.Items[0].Isp == nil || *lb.Items[0].Isp != "Beta Net" {
+		t.Fatalf("B's clients: %+v", lb.Items)
+	}
+	if !geo.askedOnly(ipB) {
+		t.Error("B's clients list asked the files about an address that is not B's")
+	}
+	// A's session on B's Endpoint is a 404 and asks the files nothing.
+	geo.reset()
+	a.get("/endpoints/"+epB+"/clients").want(404, "not_found")
+	if len(geo.asked) != 0 {
+		t.Errorf("a refused request asked the files %d times", len(geo.asked))
+	}
+	// With no files mounted the fields are absent, not empty.
+	f.deps.Geo = nil
+	f.setLimiter(f.deps.Limiter)
+	a.get("/endpoints/"+epA+"/clients").want(200, "").json(&la)
+	for _, c := range la.Items {
+		if c.City != nil || c.Isp != nil {
+			t.Errorf("a client was placed with no GeoIP: %+v", c)
+		}
+	}
+}
+
+// The add, patch and auto-delete routes answer with the same place as the lists: a later edit that drops the lookup from one of them
+// would otherwise send the row out with the column's value or none.
+func TestPlaceIsSetOnTheAddPatchAndAutoDeleteAnswers(t *testing.T) {
+	f := newFrig(t, frigOpts{})
+	A := f.env.A
+	wide := netip.MustParsePrefix("198.18.0.0/16")
+	geo := &recGeo{table: map[netip.Prefix]geoip.Info{wide: {City: "Tehran", Org: "Alpha Net"}}}
+	f.deps.Geo = geo
+	f.setLimiter(f.deps.Limiter)
+	a := f.makeSession(A.Tenant, A.User)
+	ep := f.newEndpoint(a, "place-routes")
+	f.env.Exec(t, `UPDATE ctrlz.endpoints SET legacy_dns = true WHERE id = $1`, uuid.MustParse(ep))
+	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 100`)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 100`)
+	// The column of the added row will hold another place; the patch answer must not show it.
+	f.env.Exec(t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source, proof_method, proven_at) VALUES ($1, $2, '198.18.0.0/16'::cidr, 'active', 'link', 'link', now())`, A.Tenant, uuid.MustParse(ep))
+
+	base := "/endpoints/" + ep + "/authorized-ips"
+	var added struct {
+		Items []pPlaced `json:"items"`
+	}
+	a.post(base, map[string]any{"cidrs": []string{wide.String()}}).want(201, "").json(&added)
+	if len(added.Items) != 1 || added.Items[0].City == nil || *added.Items[0].City != "Tehran" || added.Items[0].Isp == nil || *added.Items[0].Isp != "Alpha Net" {
+		t.Fatalf("the add answer: %+v", added.Items)
+	}
+	f.env.Exec(t, `UPDATE ctrlz.authorized_ips SET city = 'column-city', isp = 'column-isp'`)
+	var patched pPlaced
+	a.do("PATCH", base+"/"+added.Items[0].ID.String(), map[string]any{"cleanup_opt_in": true}).want(200, "").json(&patched)
+	if patched.City == nil || *patched.City != "Tehran" || patched.Isp == nil || *patched.Isp != "Alpha Net" {
+		t.Errorf("the patch answer: %+v", patched)
+	}
+	var claims struct {
+		Claims []pPlaced `json:"claims"`
+	}
+	a.get("/endpoints/"+ep+"/ip-claims").want(200, "").json(&claims)
+	if len(claims.Claims) != 1 {
+		t.Fatalf("%d claims", len(claims.Claims))
+	}
+	var toggled pPlaced
+	a.do("PATCH", "/endpoints/"+ep+"/ip-claims/"+claims.Claims[0].ID.String(), map[string]any{"auto_delete": true}).want(200, "").json(&toggled)
+	if toggled.City == nil || *toggled.City != "Tehran" || toggled.Isp == nil || *toggled.Isp != "Alpha Net" {
+		t.Errorf("the auto-delete answer: %+v", toggled)
 	}
 }

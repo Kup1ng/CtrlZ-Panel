@@ -808,7 +808,7 @@ func (s *Server) ListClients(ctx context.Context, req gen.ListClientsRequestObje
 			out.NextCursor = &c
 		}
 		for _, c := range rows {
-			out.Items = append(out.Items, clientOut(c))
+			out.Items = append(out.Items, s.placeClient(clientOut(c)))
 		}
 		out.Count, err = tx.ClientCount(f)
 		return err
@@ -878,7 +878,7 @@ func (s *Server) CreateClient(ctx context.Context, req gen.CreateClientRequestOb
 	if err != nil {
 		return nil, profileError(err)
 	}
-	return gen.CreateClient201JSONResponse(clientOut(c)), nil
+	return gen.CreateClient201JSONResponse(s.placeClient(clientOut(c))), nil
 }
 
 // PatchClient is PATCH /endpoints/{id}/clients/{cid}.
@@ -900,7 +900,7 @@ func (s *Server) PatchClient(ctx context.Context, req gen.PatchClientRequestObje
 	if err != nil {
 		return nil, profileError(err)
 	}
-	return gen.PatchClient200JSONResponse(clientOut(c)), nil
+	return gen.PatchClient200JSONResponse(s.placeClient(clientOut(c))), nil
 }
 
 // BatchClients is POST /endpoints/{id}/clients:batch.
