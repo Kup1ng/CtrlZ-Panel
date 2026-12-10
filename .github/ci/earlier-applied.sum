@@ -11,7 +11,7 @@
 # bodies of auth_otp_issue in 0010, 0011 and 0023 were reworded in round 6 (commit ff1dc2c) before
 # anything was released. Behaviour did not change, and the manifest pins them as they are.
 
-# newest: 0121_p6_catalog.sql
+# newest: 0123_p6_c1_quarantine_item_idx.sql
 
 c86f452cc6bc16552ca1fdc2a3c9fc3dde9d8caa1618e11142adc6a712568e92  0001_schemas.sql
 f0ec3cb2a983c096d185560abc6560872206e81db5573c86a852bd9c468d1b6a  0002_global_tables.sql
@@ -108,3 +108,4 @@ cc1bf5f2566a533c6b623974cd17ba06cf5a9b8c9699c6919a47f45a1971f30b  0118_p6_upload
 dccfbbab0ffc1d3173c2d47aaae45733bc9da3406144327437e2cc01e3a0ce00  0119_p6_drop_xray_fetch_version.sql
 41daf85d877086cd9192574e60316bdd32f36bcd2e5a1af8a9c76b017553b536  0120_p5_hub_alert_close_ingest.sql
 00cf27b8bc860404417f2ebc31e5b16e645c18fe05d147ba4033168c35560c9e  0121_p6_catalog.sql
+426b33bf69e39b083800b23eeeb629df9c45c671e740389d2bb0c93d76e5a80c  0123_p6_c1_quarantine_item_idx.sql

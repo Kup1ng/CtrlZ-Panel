@@ -478,6 +478,11 @@ SELECT l.version FROM live l JOIN held h ON h.version = l.version JOIN failed f 
 WHERE l.state = 'previous' OR EXISTS (SELECT 1 FROM live p WHERE p.state = 'previous')
 GROUP BY l.version, l.state ORDER BY (l.state = 'previous') DESC, l.version DESC LIMIT $1`
 
+// CompilerFailedCatalogVersionsSQL is the text of the read above, exported only so a database test can EXPLAIN exactly what the compiler runs
+// (a stand-in query would pass while the real one regressed to scanning the report table). It carries no data and opens no way around the
+// transaction helpers: running it still takes a GlobalTx.
+const CompilerFailedCatalogVersionsSQL = qCompilerFailedCatalogVersions
+
 // CompilerFailedCatalogVersions lists up to limit catalog versions, current or previous, that hold a table two active nodes reported as
 // quarantined for the same reason; a previous version first. The compiler compensates each (CompilerCatalogCompensate).
 func (g GlobalTx) CompilerFailedCatalogVersions(limit int) ([]uint64, error) {

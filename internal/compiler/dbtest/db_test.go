@@ -673,7 +673,7 @@ func TestACommitChecksItsFilesUnderTheLogLock(t *testing.T) {
 
 // The read of the failed versions must not cost what the report table holds (C1 round 3): nothing prunes node_quarantine, and a node picks the
 // seq of its rows, so one node can fill it. A big table of reports about other items is added; the two reports that matter are still found, and the
-// plan of the restriction the read makes (open rows by item) goes through the partial index, not a scan of the table.
+// plan of the compiler's own read goes through the partial index, not a scan of the table.
 func TestFailedVersionsReadIgnoresAHugeReportTable(t *testing.T) {
 	w := newWorld(t)
 	worker := w.db.Store(w.ctx, t, store.RoleWorker)
@@ -707,7 +707,15 @@ func TestFailedVersionsReadIgnoresAHugeReportTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = super.Close(context.Background()) }()
-	rows, err := super.Query(w.ctx, `EXPLAIN SELECT q.item FROM ctrlz.node_quarantine q WHERE q.cleared_at IS NULL AND q.item IN ($1, $2)`, bad, "aa")
+	// The planner needs real statistics on the tables the read starts from, or it may guess a hash join over a scan.
+	for _, tbl := range []string{"catalog_versions", "catalog_filter_table", "catalog_file"} {
+		if err := w.db.Exec(w.ctx, `ANALYZE ctrlz.`+tbl); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The plan of the real read with its real limit bound, not of a look-alike: a rewrite back to a correlated EXISTS, or an expression
+	// around q.item, must turn this red.
+	rows, err := super.Query(w.ctx, `EXPLAIN `+store.CompilerFailedCatalogVersionsSQL, int32(10))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -720,8 +728,14 @@ func TestFailedVersionsReadIgnoresAHugeReportTable(t *testing.T) {
 		plan += line + "\n"
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if !strings.Contains(plan, "node_quarantine_item_open_idx") {
-		t.Fatalf("the open reports of an item are not read through the partial index:\n%s", plan)
+		t.Fatalf("the compiler's read does not reach the open reports through the partial index:\n%s", plan)
+	}
+	if strings.Contains(plan, "Seq Scan on node_quarantine") {
+		t.Fatalf("the compiler's read scans the report table:\n%s", plan)
 	}
 	for _, n := range []string{n1, n2} {
 		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason) VALUES ($1::uuid, 1000000, $2, 'bad_table')`, n, bad); err != nil {
