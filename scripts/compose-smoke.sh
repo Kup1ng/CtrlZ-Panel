@@ -76,6 +76,11 @@ for f in kek_root kek_user_totp kek_admin_totp kek_sms_cred kek_otp_delivery kek
   [ -s "$secrets/$f" ] || fail "gen-secrets did not make $f"
 done
 
+# The host directories the worker writes (README: install -d -o 65532). Docker creates a missing bind-mount source as root, and the worker (65532) then
+# cannot make raw/ and tables/ under /srv/ctrlz/catalog, so the worker exits at its first start. The directories are made the way an install makes them, by the
+# placeholder image as root with one capability (no sudo on the host, and the same on any Docker host).
+docker run --pull never --rm --user 0 --cap-drop ALL --cap-add CHOWN --network none -v /srv/ctrlz:/srv/ctrlz "$bb"   sh -c 'cd /srv/ctrlz && mkdir -p bundles catalog geoip inbox hostfw && chown 65532:65532 bundles catalog geoip inbox hostfw' >/dev/null 2>&1   || fail "could not make the host directories under /srv/ctrlz"
+
 echo "compose-smoke: starting the stack"
 # stderr goes to a file and its tail is shown on failure: compose reports a failed pull, a refused port or a
 # dependency that exited there and nowhere else, and when nothing had started yet `dc logs` is empty (run

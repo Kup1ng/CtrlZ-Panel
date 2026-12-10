@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/logattr"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -28,6 +29,44 @@ const (
 	domDead    = "dead"
 	domUnknown = "unknown"
 )
+
+// checksPoll is how often RunChecks looks at the clock; a run is due when a day has passed since the last one began.
+const checksPoll = 10 * time.Minute
+
+// RunChecks is the worker loop of the daily domain checks (8.5). It runs apart from the update engine on purpose: a run lasts up to an hour, and as a step
+// of the engine it would hold the engine's lease and its one goroutine, so the admin's requests (6.1: answered within 15 s), an owed restore and every
+// import of every class would wait for the resolver. It takes its own lease `catalog_checks`, so one worker runs it, and it ends with the context. A restart
+// runs it at once, which asks only the domains not asked in 7 days.
+func (c *Catalog) RunChecks(ctx context.Context) error {
+	t := time.NewTicker(checksPoll)
+	defer t.Stop()
+	asked := false
+	for {
+		now := c.cfg.Now()
+		if last := c.lastChecks.Load(); asked || last == 0 || now.Sub(time.Unix(0, last)) >= 24*time.Hour {
+			c.lastChecks.Store(now.UnixNano())
+			if err := c.checkDomains(ctx); err != nil && ctx.Err() == nil && c.cfg.Log != nil {
+				c.cfg.Log.Error("catalogue domain checks failed", logattr.TypeName("error_type", err))
+			}
+		}
+		asked = false
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		case <-c.nudge:
+			asked = true
+		}
+	}
+}
+
+// nudgeChecks asks RunChecks to run now. One pending ask is all it keeps.
+func (c *Catalog) nudgeChecks() {
+	select {
+	case c.nudge <- struct{}{}:
+	default:
+	}
+}
 
 // checkDomains is the daily check of 8.5, under the lease `catalog_checks`: it asks about a seventh of the service domains, the ones not asked for 7
 // days, oldest first, 20 a second and for at most an hour; what is left comes first the next day. Any answer is `alive` (a filtered name exists too).

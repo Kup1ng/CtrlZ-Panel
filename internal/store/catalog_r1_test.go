@@ -221,6 +221,10 @@ func TestCatalogRunningRequestOfADeadWorker(t *testing.T) {
 		if err != nil || !ok || r.ID != first {
 			t.Fatalf("take: %+v %v %v", r, ok, err)
 		}
+		// The admin who asked comes back with the row: a revision they accept keeps them as decided_by (S2-r1-11).
+		if r.RequestedBy != op {
+			t.Errorf("the request was taken without its requester: %v, want %v", r.RequestedBy, op)
+		}
 		return nil
 	})
 	// The worker dies here. The same ask is answered with the dead row.

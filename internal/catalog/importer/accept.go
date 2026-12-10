@@ -68,6 +68,12 @@ type counts struct {
 	Bad     int64            `json:"bad"`
 	Modes   map[string]int64 `json:"modes,omitempty"`
 	Lists   int64            `json:"lists,omitempty"`
+	// Added is, for the three sources only a person puts back (6.5), how many names the revision has that the accepted one it replaced lacked: the
+	// never-proxied names that leave if that one comes back. It is written when the revision is judged, and Leaves, on the revision that becomes
+	// `previous`, when the newer one is accepted (6.3: "with the number of never-proxied names that leave if it comes back"). Nil is unknown (the older
+	// revision had no files to compare with), which a page shows as unknown and not as none.
+	Added  *int64 `json:"added,omitempty"`
+	Leaves *int64 `json:"leaves,omitempty"`
 }
 
 func countsOf(sc *scanned) counts {
@@ -95,6 +101,8 @@ type outcome struct {
 	// reason is the first reason a revision is held for, and code the first code a source failed with: the words of the answer of Import.
 	reason string
 	code   updates.Code
+	// pendingEtag is the validator a decision held back for its caller to write (decideIn.holdEtag): nil when there is none.
+	pendingEtag *string
 }
 
 func (o *outcome) merge(p outcome) {
@@ -107,6 +115,9 @@ func (o *outcome) merge(p outcome) {
 	if o.code == "" {
 		o.code = p.code
 	}
+	if p.pendingEtag != nil {
+		o.pendingEtag = p.pendingEtag
+	}
 }
 
 // acceptDir takes each source of a fetched directory through 6.2 and 6.3, each in transactions of its own, so a source fails alone. contentAt is
@@ -118,18 +129,27 @@ func (c *Catalog) acceptDir(ctx context.Context, fsys fs.FS, m *fetcher.Manifest
 		if !ok {
 			continue
 		}
-		o, err := c.acceptEntry(ctx, fsys, src, e, origin, contentAt)
+		// An export's validator is written after its cuts are decided (6.2). If it were written with the parent's row and the worker died before a cut,
+		// the next fetch would be answered 304 and the cut would never see the new body.
+		cuts := c.cutsOf(src.ID)
+		o, err := c.acceptEntry(ctx, fsys, src, e, origin, contentAt, len(cuts) > 0)
 		if err != nil {
 			return out, err
 		}
 		out.merge(o)
+		pending := o.pendingEtag
 		// The cuts of an export follow their parent in the same pass: they have their own revision, checks and hold (6.3).
-		for _, cut := range c.cutsOf(src.ID) {
-			o, err := c.acceptEntry(ctx, fsys, cut, e, origin, contentAt)
+		for _, cut := range cuts {
+			o, err := c.acceptEntry(ctx, fsys, cut, e, origin, contentAt, true)
 			if err != nil {
 				return out, err
 			}
 			out.merge(o)
+		}
+		if pending != nil {
+			if err := c.do(ctx, func(tx Tx) error { return tx.CatalogSourceEtagSet(src.ID, *pending) }); err != nil {
+				return out, err
+			}
 		}
 	}
 	return out, nil
@@ -147,7 +167,8 @@ func (c *Catalog) cutsOf(parent string) []source.Source {
 }
 
 // acceptEntry handles one source's entry. The entry of a cut is the parent's: it has the same files and result.
-func (c *Catalog) acceptEntry(ctx context.Context, fsys fs.FS, src source.Source, e fetcher.Entry, origin string, contentAt *time.Time) (outcome, error) {
+// holdEtag keeps the validator out of the rows it writes and hands it back in the outcome: the entry belongs to an export and its cuts.
+func (c *Catalog) acceptEntry(ctx context.Context, fsys fs.FS, src source.Source, e fetcher.Entry, origin string, contentAt *time.Time, holdEtag bool) (outcome, error) {
 	var out outcome
 	var row store.CatalogSource
 	var found bool
@@ -210,7 +231,7 @@ func (c *Catalog) acceptEntry(ctx context.Context, fsys fs.FS, src source.Source
 	}
 	etag := etagOf(e)
 	res, err := c.decide(ctx, decideIn{
-		src: src, sc: sc, licence: licence, origin: origin, contentAt: contentAt, etag: etag,
+		src: src, sc: sc, licence: licence, origin: origin, contentAt: contentAt, etag: etag, holdEtag: holdEtag,
 		put: func() error { return c.putRaw(src, sc.sha, fsys, e) }, key: key[:],
 		names: func(ctx context.Context, want map[uint64]struct{}) []string {
 			return c.newNames(ctx, fsys, src, e, key[:], want)
@@ -345,6 +366,8 @@ type decideIn struct {
 	licence []byte
 	origin  string
 	etag    *string
+	// holdEtag says the caller writes the validator (an export, after its cuts): decide leaves it out of its rows and returns it in the outcome.
+	holdEtag bool
 	// contentAt is the time of the content (a bundle's created_at), nil for a fetch of now.
 	contentAt *time.Time
 	// put stores the raw files before the rows; nil for a source with none on disk.
@@ -401,8 +424,12 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 					return out, err
 				}
 			}
+			etag := in.etag
+			if in.holdEtag {
+				out.pendingEtag, etag = in.etag, nil
+			}
 			return out, c.do(ctx, func(tx Tx) error {
-				return tx.CatalogSourceChecked(src.ID, stateOK, 0, nil, in.etag, true, in.contentAt)
+				return tx.CatalogSourceChecked(src.ID, stateOK, 0, nil, etag, true, in.contentAt)
 			})
 		case revHeld, revRejected:
 			// Held: waits for a person. Rejected: its digest is not offered again until the admin reopens it (6.3).
@@ -454,7 +481,13 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 		SourceID: src.ID, SHA256: in.sc.sha, Bytes: in.sc.bytes, Origin: in.origin, State: revAccepted, Body: in.body,
 		FetchedAt: in.contentAt,
 	}
-	cj, _ := json.Marshal(countsOf(in.sc))
+	cn := countsOf(in.sc)
+	if cmp != nil && personOnly(src.ID) {
+		added, _ := diffCounts(cmp.keys, next.keys)
+		n := int64(added)
+		cn.Added = &n
+	}
+	cj, _ := json.Marshal(cn)
 	nr.Counts = cj
 	lic := string(in.licence)
 	nr.LicenceText = &lic
@@ -471,7 +504,14 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 		nr.Reasons = reasons
 		nr.Sample = c.sampleOf(ctx, src, in, next, cmp)
 	}
-	return c.install(ctx, src, nr, same, in.etag, in.contentAt)
+	etag := in.etag
+	var pending *string
+	if in.holdEtag {
+		pending, etag = in.etag, nil
+	}
+	out, err := c.install(ctx, src, nr, same, etag, in.contentAt)
+	out.pendingEtag = pending
+	return out, err
 }
 
 // install writes the rows of a decided revision in one transaction: the held row a newer revision replaces goes, the accepted row it replaces becomes
@@ -480,6 +520,7 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 func (c *Catalog) install(ctx context.Context, src source.Source, nr store.CatalogRevisionNew, same *store.CatalogRevision, etag *string, contentAt *time.Time) (outcome, error) {
 	var out outcome
 	var replacedHeld []store.CatalogRevision
+	leaves := parseCounts(nr.Counts).Added
 	err := c.do(ctx, func(tx Tx) error {
 		cur, err := tx.CatalogRevisionsOf(src.ID, 50)
 		if err != nil {
@@ -498,7 +539,7 @@ func (c *Catalog) install(ctx context.Context, src source.Source, nr store.Catal
 		if nr.State == revAccepted {
 			for _, r := range cur {
 				if r.State == revAccepted && !(same != nil && r.ID == same.ID) {
-					if _, err := tx.CatalogRevisionSetState(r.ID, revPrevious, nil, uuid.Nil); err != nil {
+					if err := demote(tx, r, leaves); err != nil {
 						return err
 					}
 				}
@@ -517,14 +558,22 @@ func (c *Catalog) install(ctx context.Context, src source.Source, nr store.Catal
 			r := nr.Reasons[0]
 			lastErr = &r
 		}
-		return tx.CatalogSourceChecked(src.ID, st, 0, lastErr, etag, true, contentAt)
+		if err := tx.CatalogSourceChecked(src.ID, st, 0, lastErr, etag, true, contentAt); err != nil {
+			return err
+		}
+		// A bundle that brings the source other content ends the validator of the last online body (6.2): it would otherwise answer 304 to a fetch of
+		// the body the bundle replaced.
+		if nr.Origin == originBundle {
+			return tx.CatalogSourceEtagClear(etagOwner(src))
+		}
+		return nil
 	})
 	if err != nil {
 		return out, err
 	}
 	for _, r := range replacedHeld {
-		if c.ownsFiles(src) && !bytes.Equal(r.SHA256, nr.SHA256) {
-			_ = c.cfg.Disk.RemoveRaw(c.filesDir(src), r.SHA256)
+		if !bytes.Equal(r.SHA256, nr.SHA256) {
+			c.dropRaw(ctx, src, r.SHA256)
 		}
 	}
 	if nr.State == revHeld {
@@ -534,6 +583,32 @@ func (c *Catalog) install(ctx context.Context, src source.Source, nr store.Catal
 		out.accepted = append(out.accepted, src.ID)
 	}
 	return out, nil
+}
+
+// etagOwner is the source whose row keeps the validator of a source's body: the export's for one of its cuts, since the cut has no body of its own.
+func etagOwner(src source.Source) string {
+	if src.Cut != nil && src.Cut.From != "" && src.Cut.File == "" {
+		return src.Cut.From
+	}
+	return src.ID
+}
+
+// demote makes an accepted revision `previous`. For the three sources only a person puts back it also writes, in the old revision's counts, how many
+// never-proxied names leave if it comes back (6.3), which is what the page of the restore shows (6.5); leaves is nil when that is not known.
+func demote(tx Tx, old store.CatalogRevision, leaves *int64) error {
+	if _, err := tx.CatalogRevisionSetState(old.ID, revPrevious, nil, uuid.Nil); err != nil {
+		return err
+	}
+	if leaves == nil || !personOnly(old.SourceID) {
+		return nil
+	}
+	cn := parseCounts(old.Counts)
+	cn.Leaves = leaves
+	b, err := json.Marshal(cn)
+	if err != nil {
+		return err
+	}
+	return tx.CatalogRevisionCountsSet(old.ID, b)
 }
 
 // rescan reads the stored accepted revision under the key of this accept. It answers nil when the files cannot be read: the revision is then
@@ -577,6 +652,11 @@ func (c *Catalog) judge(in decideIn, next *scanned, acc loaded, cmp *scanned, no
 	}
 	nEntries := int64(len(next.keys))
 	if !acc.has {
+		// The date rule needs no accepted revision for its half about the clock: a first body dated a year ahead would otherwise be accepted and every real
+		// one after it would be "older than the accepted" (6.2).
+		if err := parse.CheckStamps(now, next.stamps, parse.Stamps{}); err != nil {
+			return nil, err
+		}
 		if !inRange(src, next, nEntries) {
 			add(reasonRange)
 		}
@@ -618,6 +698,11 @@ func (c *Catalog) judge(in decideIn, next *scanned, acc loaded, cmp *scanned, no
 	switch {
 	case cmp == nil && (src.ID == sourceBootmortis || src.ID == sourceCategoryIR):
 		add(reasonUncompared)
+	case cmp == nil && c.ownsFiles(src):
+		// Any other source whose accepted revision has no files is judged by size on the stored counts (above), and by range as a first one (6.3).
+		if !inRange(src, next, nEntries) {
+			add(reasonRange)
+		}
 	case cmp != nil && len(src.ExpectModes) == 0:
 		added, removed := diffCounts(cmp.keys, next.keys)
 		if lim := src.Limits; lim.RemovedPct > 0 || lim.AddedPct > 0 {

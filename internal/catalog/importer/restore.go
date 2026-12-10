@@ -116,6 +116,12 @@ func (c *Catalog) restorable(ctx context.Context, good, bad store.CatalogVersion
 			if personOnly(id) || gd.Sources[id] == bd.Sources[id] || gd.Sources[id] == "" {
 				continue
 			}
+			// A source that is off stays as it is (6.5).
+			if row, found, err := tx.CatalogSourceGet(id); err != nil {
+				return err
+			} else if !found || !row.Enabled {
+				continue
+			}
 			rs, err := tx.CatalogRevisionsOf(id, 50)
 			if err != nil {
 				return err
@@ -158,10 +164,12 @@ func (c *Catalog) restorable(ctx context.Context, good, bad store.CatalogVersion
 }
 
 // owed reports the restore that 6.5 says is owed, from rows alone: the released version with the greatest number is `failed`, its trigger is not
-// `restore`, no version of trigger `restore` has a greater number, and a source of the pair can go back. The good version is `current`.
-func (c *Catalog) owed(ctx context.Context) (revs []restoreRev, ok bool, err error) {
+// `restore`, and no version of trigger `restore` has a greater number (that is swapped: a compensation put the references back). The good version is
+// `current`. revs are the sources of the pair that can go back, and may be none: the swap is then still a fact that raises `catalog_restored` (6.6), and
+// nothing runs by itself.
+func (c *Catalog) owed(ctx context.Context) (revs []restoreRev, swapped bool, err error) {
 	var vs []store.CatalogVersion
-	if err := c.do(ctx, func(tx Tx) (err error) { vs, err = tx.CatalogVersionList(200); return err }); err != nil {
+	if err := c.do(ctx, func(tx Tx) (err error) { vs, err = versionWindow(tx, 200); return err }); err != nil {
 		return nil, false, err
 	}
 	var bad *store.CatalogVersion
@@ -184,55 +192,78 @@ func (c *Catalog) owed(ctx context.Context) (revs []restoreRev, ok bool, err err
 		return nil, false, nil
 	}
 	revs, err = c.restorable(ctx, *cur, *bad)
-	if err != nil || len(revs) == 0 {
-		return nil, false, err
-	}
-	return revs, true, nil
+	return revs, true, err
 }
 
 // runOwedRestore runs the restore that is owed, if one is: it raises `catalog_restored`, puts the sources back and builds with the trigger `restore`
-// before anything else (6.5). It answers whether it released.
+// before anything else (6.5), the rows and the staged version in one transaction. It answers whether it released.
 func (c *Catalog) runOwedRestore(ctx context.Context) (bool, error) {
-	revs, ok, err := c.owed(ctx)
-	if err != nil || !ok {
+	revs, swapped, err := c.owed(ctx)
+	if err != nil || !swapped {
 		return false, err
 	}
 	c.applyAlerts(ctx, []alertOp{scopeOp(AlertRestored, sevCritical, scopeRelease, true, 0)})
-	if err := c.putBack(ctx, revs); err != nil {
-		return false, err
+	if len(revs) == 0 {
+		return false, nil
 	}
-	res, _, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true})
+	res, _, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs})
 	return res == builtReleased, err
 }
 
-// putBack changes the revisions of a restore in one transaction: each returning one becomes `accepted` and the one it replaces `rejected`, with the
-// files of a rejected one removed after the commit (6.3).
-func (c *Catalog) putBack(ctx context.Context, revs []restoreRev) error {
-	err := c.do(ctx, func(tx Tx) error {
-		for _, r := range revs {
-			if r.bad != nil && r.bad.ID == r.good.ID {
-				continue // already back
+// putBackRows changes the revisions of a restore inside the caller's transaction: each returning one becomes `accepted` (decided by `by`, the nil UUID for
+// a restore the worker runs by itself) and the one it replaces `rejected`, except a base, which is `previous` because its body is the only copy of the
+// content and a person may want the newer one back (6.5, last row).
+func putBackRows(tx Tx, revs []restoreRev, by uuid.UUID) error {
+	for _, r := range revs {
+		if r.bad != nil && r.bad.ID == r.good.ID {
+			continue // already back
+		}
+		if r.bad != nil {
+			to := revRejected
+			if r.source == sourceBase {
+				to = revPrevious
 			}
-			if r.bad != nil {
-				if _, err := tx.CatalogRevisionSetState(r.bad.ID, revRejected, nil, uuid.Nil); err != nil {
-					return err
-				}
-			}
-			if _, err := tx.CatalogRevisionSetState(r.good.ID, revAccepted, nil, uuid.Nil); err != nil {
+			if _, err := tx.CatalogRevisionSetState(r.bad.ID, to, nil, uuid.Nil); err != nil {
 				return err
 			}
 		}
-		return nil
-	})
-	if err != nil {
-		return err
+		if _, err := tx.CatalogRevisionSetState(r.good.ID, revAccepted, nil, by); err != nil {
+			return err
+		}
 	}
+	return nil
+}
+
+// dropRejected removes, after the commit, the files of the revisions a restore rejected (6.3). A hash another source still names stays (dropRaw).
+func (c *Catalog) dropRejected(ctx context.Context, revs []restoreRev) {
 	for _, r := range revs {
-		if r.bad == nil || r.bad.ID == r.good.ID {
+		if r.bad == nil || r.bad.ID == r.good.ID || r.source == sourceBase {
 			continue
 		}
-		if src, ok := c.cfg.Reg.Get(r.source); ok && c.ownsFiles(src) {
-			_ = c.cfg.Disk.RemoveRaw(c.filesDir(src), r.bad.SHA256)
+		if src, ok := c.cfg.Reg.Get(r.source); ok {
+			c.dropRaw(ctx, src, r.bad.SHA256)
+		}
+	}
+}
+
+// viewSwap changes a snapshot into what it would be after the restore, without writing a row, so the checks that decide whether the build can run (the
+// base, the raw files) are made before anything changes (6.5: "checked before any row changes").
+func (c *Catalog) viewSwap(ctx context.Context, s *snapshot, revs []restoreRev, by uuid.UUID) error {
+	for _, r := range revs {
+		s.accepted[r.source] = r.good
+		s.decided[r.source] = r.good.DecidedBy != uuid.Nil || by != uuid.Nil
+		if r.source != sourceBase {
+			continue
+		}
+		s.baseBody = nil
+		if err := c.do(ctx, func(tx Tx) error {
+			body, found, err := tx.CatalogRevisionBody(r.good.ID)
+			if found {
+				s.baseBody = body
+			}
+			return err
+		}); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -247,11 +278,13 @@ type restoreParams struct {
 	Replaces string `json:"replaces"`
 }
 
-// restore runs a `restore` request and builds with the trigger `restore`. ErrNothingToRestore and ErrRevisionState are answers, not failures.
-func (c *Catalog) restore(ctx context.Context, p restoreParams) (buildResult, int64, error) {
+// restore runs a `restore` request and builds with the trigger `restore`; by is the admin who asked (the nil UUID for OPS's rollback). The rows and the
+// staged version are one transaction, made only after the checks that can refuse the build. ErrNothingToRestore and ErrRevisionState are answers, not
+// failures.
+func (c *Catalog) restore(ctx context.Context, p restoreParams, by uuid.UUID) (buildResult, int64, error) {
 	if p.Source == "" {
 		var vs []store.CatalogVersion
-		if err := c.do(ctx, func(tx Tx) (err error) { vs, err = tx.CatalogVersionList(200); return err }); err != nil {
+		if err := c.do(ctx, func(tx Tx) (err error) { vs, err = versionWindow(tx, 200); return err }); err != nil {
 			return builtNothing, 0, err
 		}
 		var cur, prev *store.CatalogVersion
@@ -273,19 +306,25 @@ func (c *Catalog) restore(ctx context.Context, p restoreParams) (buildResult, in
 		if len(revs) == 0 {
 			return builtNothing, 0, ErrNothingToRestore
 		}
-		if err := c.putBack(ctx, revs); err != nil {
-			return builtNothing, 0, err
-		}
-		res, v, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true})
-		return res, v, err
+		return c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: revs, by: by})
 	}
 	src, ok := c.cfg.Reg.Get(p.Source)
 	if !ok {
 		return builtNothing, 0, ErrNothingToRestore
 	}
 	var rs []store.CatalogRevision
-	if err := c.do(ctx, func(tx Tx) (err error) { rs, err = tx.CatalogRevisionsOf(src.ID, 50); return err }); err != nil {
+	var row store.CatalogSource
+	if err := c.do(ctx, func(tx Tx) (err error) {
+		if row, _, err = tx.CatalogSourceGet(src.ID); err != nil {
+			return err
+		}
+		rs, err = tx.CatalogRevisionsOf(src.ID, 50)
+		return err
+	}); err != nil {
 		return builtNothing, 0, err
+	}
+	if !row.Enabled {
+		return builtNothing, 0, ErrNothingToRestore // a source that is off stays as it is (6.5)
 	}
 	var acc *store.CatalogRevision
 	var prev *store.CatalogRevision
@@ -309,9 +348,5 @@ func (c *Catalog) restore(ctx context.Context, p restoreParams) (buildResult, in
 			return builtNothing, 0, ErrRevisionState
 		}
 	}
-	if err := c.putBack(ctx, []restoreRev{{source: src.ID, good: *prev, bad: acc}}); err != nil {
-		return builtNothing, 0, err
-	}
-	res, v, err := c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true})
-	return res, v, err
+	return c.maybeBuild(ctx, buildPlan{trigger: TriggerRestore, force: true, swap: []restoreRev{{source: src.ID, good: *prev, bad: acc}}, by: by})
 }

@@ -32,6 +32,8 @@ type Tx interface {
 	CatalogRevisionsByState(state string, limit int) ([]store.CatalogRevision, error)
 	CatalogRevisionBody(id uuid.UUID) ([]byte, bool, error)
 	CatalogRevisionSetState(id uuid.UUID, state string, reasons []string, by uuid.UUID) (bool, error)
+	CatalogRevisionCountsSet(id uuid.UUID, counts []byte) error
+	CatalogSourceEtagSet(id, etag string) error
 	CatalogRevisionDelete(id uuid.UUID) (bool, error)
 
 	// Requests, overrides, checks.
@@ -52,6 +54,7 @@ type Tx interface {
 	CatalogVersionMove(version int64, from, to string) (bool, error)
 	CatalogVersionGet(version int64) (store.CatalogVersion, bool, error)
 	CatalogVersionList(limit int) ([]store.CatalogVersion, error)
+	CatalogVersionsLive() ([]store.CatalogVersion, error)
 	CatalogVersionStampFailed(version int64) error
 	CatalogVersionsDue(limit int) ([]store.CatalogDue, error)
 	CatalogVersionPurge(version int64) error

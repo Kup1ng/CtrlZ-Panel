@@ -1,6 +1,8 @@
 package importer
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
@@ -97,4 +99,46 @@ func (c *Catalog) entryDir(e fetcher.Entry) string {
 		return s.Dir()
 	}
 	return ""
+}
+
+// revisionWindow is how many of a source's newest revisions a check of "who still names this hash" reads. A source keeps five sets of raw files and the
+// newest ten rejected rows (6.3), so this is above anything that names files.
+const revisionWindow = 200
+
+// dropRaw removes the raw directory of a revision whose row has just gone or been rejected, unless another row still names it. The export and its cuts
+// keep their files in one directory under one hash (a cut's SHA-256 is the export's, 6.3), so the revision of one is not the only reader of the directory:
+// category-ir may be accepted on a hash that the export has just rejected, and a held cut may have the hash the export now keeps as `previous`. The rows of
+// every source that shares the directory are read, after the transaction that changed the row has committed, and only a hash that no accepted, previous or
+// held row names is removed. A rejected row names no files (6.3). A read that fails leaves the files to the sweep of 3.3, which works from all rows.
+func (c *Catalog) dropRaw(ctx context.Context, src source.Source, sha []byte) {
+	if !c.ownsFiles(src) {
+		return
+	}
+	dir := c.filesDir(src)
+	var sharing []string
+	for _, s := range c.cfg.Reg.Sources() {
+		if c.ownsFiles(s) && c.filesDir(s) == dir {
+			sharing = append(sharing, s.ID)
+		}
+	}
+	used := false
+	if err := c.do(ctx, func(tx Tx) error {
+		used = false
+		for _, id := range sharing {
+			rs, err := tx.CatalogRevisionsOf(id, revisionWindow)
+			if err != nil {
+				return err
+			}
+			for _, r := range rs {
+				if r.State != revRejected && bytes.Equal(r.SHA256, sha) {
+					used = true
+					return nil
+				}
+			}
+		}
+		return nil
+	}); err != nil || used {
+		return
+	}
+	_ = c.cfg.Disk.RemoveRaw(dir, sha)
 }

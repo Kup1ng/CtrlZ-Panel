@@ -71,9 +71,12 @@ type rig struct {
 }
 
 // newRig is a Catalog over the in-memory database and a temp directory, with the filters and modes the migration seeds.
-func newRig(t *testing.T, baseFS fstest.MapFS) *rig {
+func newRig(t *testing.T, baseFS fstest.MapFS) *rig { return newRigWith(t, baseFS, "nocoin") }
+
+// newRigWith announces the named filter sources in the registry (testRegistryFor).
+func newRigWith(t *testing.T, baseFS fstest.MapFS, ids ...string) *rig {
 	t.Helper()
-	reg := testRegistry(t)
+	reg := testRegistryFor(t, ids...)
 	disk, err := OpenDisk(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -122,18 +125,24 @@ const testLicence = "MIT licence"
 
 // testRegistry is the embedded registry with `nocoin` announced, because no source of the real one is yet (the fetch function skips an unannounced one,
 // and so does the manifest reader). The licence hash is that of testLicence, so a first revision with that text passes the licence rule.
-func testRegistry(t *testing.T) *source.Registry {
+func testRegistry(t *testing.T) *source.Registry { return testRegistryFor(t, "nocoin") }
+
+// testRegistryFor announces each of the named sources, all of the filters class, with the licence hash of testLicence.
+func testRegistryFor(t *testing.T, ids ...string) *source.Registry {
 	t.Helper()
 	b, err := os.ReadFile("../source/sources.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256([]byte(testLicence))
-	old := "  - id: nocoin\n    class: filters\n"
-	if !bytes.Contains(b, []byte(old)) {
-		t.Fatal("the registry has no nocoin entry in the expected shape")
+	patched := b
+	for _, id := range ids {
+		old := "  - id: " + id + "\n    class: filters\n"
+		if !bytes.Contains(patched, []byte(old)) {
+			t.Fatalf("the registry has no %s entry in the expected shape", id)
+		}
+		patched = bytes.Replace(patched, []byte(old), []byte(old+"    announced: \"2026-11-01\"\n    licence_sha256: "+hex.EncodeToString(sum[:])+"\n"), 1)
 	}
-	patched := bytes.Replace(b, []byte(old), []byte(old+"    announced: \"2026-11-01\"\n    licence_sha256: "+hex.EncodeToString(sum[:])+"\n"), 1)
 	reg, err := source.Parse(patched)
 	if err != nil {
 		t.Fatal(err)

@@ -146,7 +146,7 @@ func (c *Catalog) syncAlerts(ctx context.Context) {
 		if filters, err = tx.CatalogFiltersAll(); err != nil {
 			return err
 		}
-		versions, err = tx.CatalogVersionList(5)
+		versions, err = versionWindow(tx, 5)
 		return err
 	}); err != nil {
 		return

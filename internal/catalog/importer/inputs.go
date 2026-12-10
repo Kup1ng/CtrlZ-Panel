@@ -111,7 +111,7 @@ func (c *Catalog) snapshot(ctx context.Context) (*snapshot, error) {
 				s.baseBody = body
 			}
 		}
-		if s.versions, err = tx.CatalogVersionList(200); err != nil {
+		if s.versions, err = versionWindow(tx, 200); err != nil {
 			return err
 		}
 		ov, err := tx.CatalogOverrides()
@@ -283,6 +283,27 @@ func (c *Catalog) waived(s *snapshot) bool {
 		}
 	}
 	return false
+}
+
+// versionWindow is the newest `limit` versions with the live pair (`current` and `previous`) added when they are older. Every failed build puts a row above
+// them, so a window of the newest ones alone loses the pair after a run of failures, and what is judged against it (the retention of revisions, the table
+// check, the alerts, a restore) would then act as if there were none. Newest first.
+func versionWindow(tx Tx, limit int) ([]store.CatalogVersion, error) {
+	vs, err := tx.CatalogVersionList(limit)
+	if err != nil {
+		return nil, err
+	}
+	live, err := tx.CatalogVersionsLive()
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range live {
+		if !slices.ContainsFunc(vs, func(v store.CatalogVersion) bool { return v.Version == l.Version }) {
+			vs = append(vs, l)
+		}
+	}
+	sort.SliceStable(vs, func(i, j int) bool { return vs[i].Version > vs[j].Version })
+	return vs, nil
 }
 
 func currentVersion(vs []store.CatalogVersion) *store.CatalogVersion {

@@ -31,5 +31,6 @@ func HubCHPasswordForTest(h HubConfig) string { return h.chPassword.Reveal() }
 
 // NewUpdatesForTest exposes newUpdates, so a test can hold the configuration rules of the update engine without a database.
 var NewUpdatesForTest = func(cfg Config, st *store.Store, log *slog.Logger) (*updates.Engine, error) {
-	return newUpdates(cfg, st, log, nil)
+	e, _, err := newUpdates(cfg, st, log, nil)
+	return e, err
 }

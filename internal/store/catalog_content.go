@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // The by-difference writes of a release and the reads they are computed from (docs/specs/p6-catalog.md 3.2, 6.5, 8.6): services, their domains and
@@ -256,18 +257,21 @@ const qCatalogProtectedAll = `SELECT pattern, origin FROM ctrlz.catalog_protecte
 
 // CatalogProtectedAll lists the protected names (worker, admin). At most 20,000 rows (14).
 func (g GlobalTx) CatalogProtectedAll() ([]CatalogListRow, error) {
-	return g.listRows(qCatalogProtectedAll)
+	rows, err := g.tx.Query(g.ctx, qCatalogProtectedAll)
+	return collectListRows(rows, err)
 }
 
 const qCatalogDenylistAll = `SELECT pattern, origin FROM ctrlz.catalog_infra_denylist ORDER BY pattern`
 
 // CatalogDenylistAll lists the infrastructure denylist (worker, admin). At most 5,000 rows (14).
 func (g GlobalTx) CatalogDenylistAll() ([]CatalogListRow, error) {
-	return g.listRows(qCatalogDenylistAll)
+	rows, err := g.tx.Query(g.ctx, qCatalogDenylistAll)
+	return collectListRows(rows, err)
 }
 
-func (g GlobalTx) listRows(q string) ([]CatalogListRow, error) {
-	rows, err := g.tx.Query(g.ctx, q)
+// collectListRows reads the rows of a list query. The statement is sent at the call site as a constant, because the SQL lints read the text of every
+// call, and a statement passed in as a parameter is not one they can judge.
+func collectListRows(rows pgx.Rows, err error) ([]CatalogListRow, error) {
 	if err != nil {
 		return nil, sanitize(err)
 	}
@@ -289,7 +293,12 @@ ON CONFLICT (pattern) DO UPDATE SET origin = EXCLUDED.origin`
 
 // CatalogProtectedUpsert writes the protected names that are new or changed origin (worker), at most MaxCatalogBatch.
 func (g GlobalTx) CatalogProtectedUpsert(rows []CatalogListRow) error {
-	return g.listUpsert(qCatalogProtectedUpsert, rows)
+	p, o, err := listColumns(rows)
+	if err != nil || p == nil {
+		return err
+	}
+	_, err = g.tx.Exec(g.ctx, qCatalogProtectedUpsert, p, o)
+	return sanitize(err)
 }
 
 const qCatalogDenylistUpsert = `INSERT INTO ctrlz.catalog_infra_denylist (pattern, origin)
@@ -298,22 +307,27 @@ ON CONFLICT (pattern) DO UPDATE SET origin = EXCLUDED.origin`
 
 // CatalogDenylistUpsert writes the denylist names that are new or changed origin (worker), at most MaxCatalogBatch.
 func (g GlobalTx) CatalogDenylistUpsert(rows []CatalogListRow) error {
-	return g.listUpsert(qCatalogDenylistUpsert, rows)
+	p, o, err := listColumns(rows)
+	if err != nil || p == nil {
+		return err
+	}
+	_, err = g.tx.Exec(g.ctx, qCatalogDenylistUpsert, p, o)
+	return sanitize(err)
 }
 
-func (g GlobalTx) listUpsert(q string, rows []CatalogListRow) error {
+// listColumns turns the rows of a list into the two arrays of its statement; both are nil when there is nothing to write.
+func listColumns(rows []CatalogListRow) (patterns, origins []string, err error) {
 	if len(rows) == 0 {
-		return nil
+		return nil, nil, nil
 	}
 	if len(rows) > MaxCatalogBatch {
-		return errCatalogBatch
+		return nil, nil, errCatalogBatch
 	}
 	p, o := make([]string, len(rows)), make([]string, len(rows))
 	for i, r := range rows {
 		p[i], o[i] = r.Pattern, r.Origin
 	}
-	_, err := g.tx.Exec(g.ctx, q, p, o)
-	return sanitize(err)
+	return p, o, nil
 }
 
 const qCatalogProtectedRemove = `DELETE FROM ctrlz.catalog_protected_domains WHERE pattern = ANY ($1::text[])`
@@ -554,6 +568,15 @@ const qCatalogSourceEtagClear = `UPDATE ctrlz.catalog_sources SET etag = NULL WH
 // whose accepted revision lost a raw file loses it (6.2, 3.3).
 func (g GlobalTx) CatalogSourceEtagClear(id string) error {
 	_, err := g.tx.Exec(g.ctx, qCatalogSourceEtagClear, id)
+	return sanitize(err)
+}
+
+const qCatalogSourceEtagSet = `UPDATE ctrlz.catalog_sources SET etag = $2 WHERE id = $1`
+
+// CatalogSourceEtagSet stores the validator of a source's last body and nothing else (worker). The export's is written this way, after the decisions of
+// its cuts, so a worker that stops between them leaves the old validator and the next fetch brings the body again (6.2).
+func (g GlobalTx) CatalogSourceEtagSet(id, etag string) error {
+	_, err := g.tx.Exec(g.ctx, qCatalogSourceEtagSet, id, etag)
 	return sanitize(err)
 }
 

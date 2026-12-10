@@ -119,12 +119,15 @@ func startWorker(ctx context.Context, cfg Config, resolvConf string, rt *Runtime
 	}
 
 	// The update engine of P6 (6.1 to 6.6), under its own lease so a second worker does nothing. No bundles directory, no engine.
-	updateEngine, err := newUpdates(cfg, st, log, resolver)
+	updateEngine, catalogChecks, err := newUpdates(cfg, st, log, resolver)
 	if err != nil {
 		return nil, err
 	}
 	if updateEngine != nil {
 		loops[loopUpdates] = updateEngine.Run
+	}
+	if catalogChecks != nil {
+		loops[loopCatalogChecks] = catalogChecks
 	}
 	if compilerStore != nil || cfg.ArtifactsDir != "" {
 		if compilerStore == nil || cfg.ArtifactsDir == "" {
@@ -180,12 +183,14 @@ const (
 	loopPeriodic  workerLoop = "periodic"
 	loopAnalytics workerLoop = "analytics"
 	loopUpdates   workerLoop = "updates"
-	loopStop      workerLoop = "stop" // the goroutine that waits for the loops at shutdown
+	// loopCatalogChecks is the daily domain checks of the catalogue (p6-catalog 8.5): up to an hour long, so not a step of the update engine.
+	loopCatalogChecks workerLoop = "catalog_checks"
+	loopStop          workerLoop = "stop" // the goroutine that waits for the loops at shutdown
 )
 
 // Valid reports membership.
 func (l workerLoop) Valid() bool {
-	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopUpdates || l == loopStop
+	return l == loopSMS || l == loopSweep || l == loopAdminJobs || l == loopBatchJobs || l == loopCompiler || l == loopPeriodic || l == loopAnalytics || l == loopUpdates || l == loopCatalogChecks || l == loopStop
 }
 
 // resolvConfPath is the file Docker writes the worker's forwarding targets into (see resolvguard). startWorker takes the path as an

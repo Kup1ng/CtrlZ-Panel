@@ -15,8 +15,8 @@ func TestCatalogContentWritesByDifference(t *testing.T) {
 	worker := db.Store(ctx, t, store.RoleWorker)
 	global(t, ctx, worker, func(g store.GlobalTx) error {
 		svcs := []store.CatalogSvc{
-			{Slug: "b-svc", WireID: 60002, Category: "tools", NameEN: "B", NameFA: "ب", Origin: "own", AllowedRegions: []string{"US"}},
-			{Slug: "a-svc", WireID: 60001, Category: "tools", NameEN: "A", NameFA: "آ", Origin: "own"},
+			{Slug: "b-svc", WireID: 60002, Category: "tools", NameEN: "B", NameFA: "ب", Origin: "admin", AllowedRegions: []string{"US"}},
+			{Slug: "a-svc", WireID: 60001, Category: "tools", NameEN: "A", NameFA: "آ", Origin: "base"},
 		}
 		if err := g.CatalogServicesUpsert(7, svcs); err != nil {
 			t.Fatal(err)

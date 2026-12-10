@@ -10,6 +10,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/base"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/build"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
@@ -52,6 +54,11 @@ type buildPlan struct {
 	// force builds even when the inputs are the same as the current version's (a `rebuild` request, 6.1).
 	force bool
 	take  map[string]string
+	// swap is a restore (6.5): the sources it puts back. maybeBuild checks the build against the state they would give, and changes their rows in the
+	// transaction that stages the version, so a restore that cannot build changes nothing and one that can has its rows and its version together. by is the
+	// admin who asked for it, the nil UUID when the worker runs it by itself.
+	swap []restoreRev
+	by   uuid.UUID
 }
 
 // maybeBuild computes the inputs of the build, compares them with the current version's and the newest failed one's (6.1), and builds and releases a
@@ -60,6 +67,11 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 	s, err := c.snapshot(ctx)
 	if err != nil {
 		return builtNothing, 0, err
+	}
+	if len(p.swap) > 0 {
+		if err := c.viewSwap(ctx, s, p.swap, p.by); err != nil {
+			return builtNothing, 0, err
+		}
 	}
 	if len(s.baseBody) == 0 {
 		return builtBaseMissing, 0, nil
@@ -92,11 +104,15 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 	}
 	var version int64
 	if err := c.do(ctx, func(tx Tx) (err error) {
+		if err := putBackRows(tx, p.swap, p.by); err != nil {
+			return err
+		}
 		version, err = tx.CatalogVersionStage(key, nil, p.trigger, doc.json())
 		return err
 	}); err != nil {
 		return builtNothing, 0, err
 	}
+	c.dropRejected(ctx, p.swap)
 	in := c.buildInput(s, version, key, b, p.take)
 	bctx, cancel := context.WithTimeout(ctx, buildLimit)
 	defer cancel()
@@ -371,6 +387,12 @@ func (c *Catalog) release(tx Tx, s *snapshot, b *base.Base, out *build.Output, v
 			return err
 		}
 		ids = append(ids, id)
+	}
+	// The row of a source of the geoip class (DB-IP) is the geoip importer's, not this release's: the prune keeps it (3.2 item 10).
+	for _, src := range c.cfg.Reg.Sources() {
+		if src.Class == source.ClassGeoIP {
+			ids = append(ids, src.ID)
+		}
 	}
 	return tx.CatalogPublicSourcesKeep(ids)
 }

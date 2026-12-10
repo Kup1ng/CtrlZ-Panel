@@ -102,7 +102,7 @@ func (c *Catalog) handle(ctx context.Context, req store.CatalogRequest) (string,
 		if json.Unmarshal(req.Params, &p) != nil {
 			return errBadRequest, nil
 		}
-		res, _, err := c.restore(ctx, p)
+		res, _, err := c.restore(ctx, p, req.RequestedBy)
 		switch {
 		case errors.Is(err, ErrNothingToRestore):
 			return errNothingToRestore, nil
@@ -121,7 +121,9 @@ func (c *Catalog) handle(ctx context.Context, req store.CatalogRequest) (string,
 		}
 		return c.decideRevision(ctx, req.Kind, id, req.RequestedBy)
 	case ReqCheckDomains:
-		return "", c.checkDomains(ctx)
+		// The checks last up to an hour and run on the loop of RunChecks, outside the update engine's lease. The request only asks it to run now.
+		c.nudgeChecks()
+		return "", nil
 	}
 	return errBadRequest, nil
 }
@@ -164,9 +166,7 @@ func (c *Catalog) decideRevision(ctx context.Context, kind string, id, by uuid.U
 		}); err != nil {
 			return "", err
 		}
-		if c.ownsFiles(src) {
-			_ = c.cfg.Disk.RemoveRaw(c.filesDir(src), rev.SHA256)
-		}
+		c.dropRaw(ctx, src, rev.SHA256)
 		c.syncAlerts(ctx)
 		return "", nil
 	case ReqReopen:
@@ -174,15 +174,11 @@ func (c *Catalog) decideRevision(ctx context.Context, kind string, id, by uuid.U
 			return errRevisionState, nil
 		}
 		// The row goes and the validator is cleared (for a cut, the export's), so the next run or bundle brings the content through every check (6.3).
-		etagOf := src.ID
-		if src.Cut != nil && src.Cut.From != "" && src.Cut.File == "" {
-			etagOf = src.Cut.From
-		}
 		return "", c.do(ctx, func(tx Tx) error {
 			if _, err := tx.CatalogRevisionDelete(rev.ID); err != nil {
 				return err
 			}
-			return tx.CatalogSourceEtagClear(etagOf)
+			return tx.CatalogSourceEtagClear(etagOwner(src))
 		})
 	}
 	// accept
@@ -232,9 +228,10 @@ func (c *Catalog) acceptHeld(ctx context.Context, rev store.CatalogRevision, by 
 			if err != nil {
 				return err
 			}
+			leaves := parseCounts(t.r.Counts).Added
 			for _, o := range cur {
 				if o.State == revAccepted {
-					if _, err := tx.CatalogRevisionSetState(o.ID, revPrevious, nil, uuid.Nil); err != nil {
+					if err := demote(tx, o, leaves); err != nil {
 						return err
 					}
 				}

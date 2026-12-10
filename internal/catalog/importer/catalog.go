@@ -15,7 +15,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"sync"
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -42,23 +42,33 @@ type Config struct {
 	Resolver Resolver
 	// Holder names this process in the lease `catalog_checks`.
 	Holder string
+	// Log gets one line when the domain checks fail, with the class of the error and nothing else. Nil logs nothing.
+	Log *slog.Logger
 	// Now is the panel clock, for the pacing of the hourly step only; every age a decision uses is the database clock.
 	Now func() time.Time
 }
 
 // Catalog is the importer of the three data classes of the catalogue's worker: one per process, used under the lease `updates` and, for its own
 // requests and hourly step, under the same lease (see Step).
+//
+// There is no mutex. Import, Rollback and Step are called by the update engine's one pass (Engine.Tick, on one goroutine, under the lease), one after
+// the other, and they hold the lease across the work, so nothing runs two of them at once. A mutex held across them would hold it across I/O, which the
+// cache-loader rule (internal/lint lockio) forbids, and would only repeat what the engine already guarantees. The one other goroutine, RunChecks, touches
+// nothing of the importer's state but atomic fields.
 type Catalog struct {
 	cfg Config
-	mu  sync.Mutex
 	// lastHourly and lastChecks are Unix nanoseconds, zero for never: not a time.Time beside the mutex, which is the shape of a hand-written cache.
 	// lastHourly is when the hourly step last began (panel clock): a process restart runs it at once, which is what 3.3 wants of "at start".
 	lastHourly atomic.Int64
 	// lastChecks is when the daily domain checks last began (panel clock); ensured and baseTried are set once the registry rows and the base directory have
 	// been looked at in this process.
 	lastChecks atomic.Int64
-	ensured    bool
-	baseTried  bool
+	ensured    atomic.Bool
+	baseTried  atomic.Bool
+	// baseRetryAt is when ensureBase may look at the base directory again after a failed try (Unix nanoseconds, zero for at once).
+	baseRetryAt atomic.Int64
+	// nudge asks RunChecks for a run now (a check_domains request); one pending ask is enough.
+	nudge chan struct{}
 }
 
 // New checks the configuration. Without a database, registry or disk the importer would fail on its first use, so it fails here.
@@ -69,7 +79,7 @@ func New(cfg Config) (*Catalog, error) {
 	if cfg.Now == nil {
 		cfg.Now = appclock.Now
 	}
-	return &Catalog{cfg: cfg}, nil
+	return &Catalog{cfg: cfg, nudge: make(chan struct{}, 1)}, nil
 }
 
 // do is DB.Do with the context kept first.

@@ -18,6 +18,8 @@ const (
 	rejectedMin  = 10
 	requestsKeep = 90 * 24 * time.Hour
 	versionsDue  = 200
+	// baseRetryEvery is how long ensureBase waits after a failed try of the base directory.
+	baseRetryEvery = time.Minute
 )
 
 // stepper adapts the Catalog to updates.Stepper.
@@ -26,8 +28,6 @@ type stepper struct{ c *Catalog }
 // Step is one beat: the requests of the admin, and once an hour the housekeeping (6.1, 6.5, 3.3).
 func (s stepper) Step(ctx context.Context) error {
 	c := s.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	first := c.lastHourly.Load() == 0
 	if err := c.prepare(ctx); err != nil {
 		return err
@@ -53,7 +53,8 @@ func (s stepper) Step(ctx context.Context) error {
 }
 
 // hourly is the step of 3.3, 6.3, 6.5 and 6.6: the build whose inputs changed without a run (a source that crossed its age), the retention of versions,
-// revisions and files, the sweep of old requests, the alerts, and the daily domain checks.
+// revisions and files, the sweep of old requests and the alerts. The daily domain checks are not part of it: they last up to an hour, and a step that long
+// would hold the update engine's lease and every other class behind it, so RunChecks runs them on a loop of their own (8.5).
 func (c *Catalog) hourly(ctx context.Context, first bool) error {
 	if !first {
 		if err := c.do(ctx, func(tx Tx) error { _, err := tx.CatalogRequestsInterrupted(interruptedAge); return err }); err != nil {
@@ -87,22 +88,12 @@ func (c *Catalog) hourly(ctx context.Context, first bool) error {
 		return err
 	}
 	c.syncAlerts(ctx)
-	return c.checkDomainsDaily(ctx)
-}
-
-// checkDomainsDaily runs the checks of 8.5 once a day from the panel clock; a restart runs them again, which only asks the domains not asked in 7 days.
-func (c *Catalog) checkDomainsDaily(ctx context.Context) error {
-	now := c.cfg.Now()
-	if last := c.lastChecks.Load(); last != 0 && now.Sub(time.Unix(0, last)) < 24*time.Hour {
-		return nil
-	}
-	c.lastChecks.Store(now.UnixNano())
-	return c.checkDomains(ctx)
+	return nil
 }
 
 // ensureSources makes the row of every source of the registry and turns off the rows of sources the registry no longer has (3.2 item 1).
 func (c *Catalog) ensureSources(ctx context.Context) error {
-	if c.ensured {
+	if c.ensured.Load() {
 		return nil
 	}
 	var ids []string
@@ -119,15 +110,22 @@ func (c *Catalog) ensureSources(ctx context.Context) error {
 		return err
 	})
 	if err == nil {
-		c.ensured = true
+		c.ensured.Store(true)
 	}
 	return err
 }
 
 // ensureBase is D100: when the base was never offered (no revision of the source `base` at all), the files of the configured directory are taken through
 // 8.1 like a bundle's, so the first release is made from the base alone, with every remote source off or not fetched yet.
+//
+// The directory counts as looked at only once its files were taken or a revision of the base exists. A try that fails (the database was busy, the mount
+// was not ready at the first beat) is made again, at most once a minute, because a flag set before the try would leave the first release undone until the
+// process restarted.
 func (c *Catalog) ensureBase(ctx context.Context) error {
-	if c.cfg.BaseDir == nil || c.baseTried {
+	if c.cfg.BaseDir == nil || c.baseTried.Load() {
+		return nil
+	}
+	if at := c.baseRetryAt.Load(); at != 0 && c.cfg.Now().UnixNano() < at {
 		return nil
 	}
 	var any bool
@@ -136,14 +134,20 @@ func (c *Catalog) ensureBase(ctx context.Context) error {
 		any = len(rs) > 0
 		return err
 	}); err != nil {
+		c.baseRetryAt.Store(c.cfg.Now().Add(baseRetryEvery).UnixNano())
 		return err
 	}
-	c.baseTried = true
 	if any {
+		c.baseTried.Store(true)
 		return nil
 	}
-	_, err := c.acceptBaseFS(ctx, c.cfg.BaseDir, originBundle, nil)
-	return err
+	out, err := c.acceptBaseFS(ctx, c.cfg.BaseDir, originBundle, nil)
+	if err != nil || out.failed > 0 {
+		c.baseRetryAt.Store(c.cfg.Now().Add(baseRetryEvery).UnixNano())
+		return err
+	}
+	c.baseTried.Store(true)
+	return nil
 }
 
 func (c *Catalog) forgetEtagsOfMissingFiles(ctx context.Context) error {
@@ -169,7 +173,7 @@ func (c *Catalog) rebuildMissingTables(ctx context.Context) error {
 	var tables []store.CatalogFilterTable
 	var files []store.CatalogFile
 	if err := c.do(ctx, func(tx Tx) (err error) {
-		if vs, err = tx.CatalogVersionList(5); err != nil {
+		if vs, err = versionWindow(tx, 5); err != nil {
 			return err
 		}
 		cur := currentVersion(vs)
@@ -245,7 +249,7 @@ func (c *Catalog) pruneRevisions(ctx context.Context) error {
 		if now, err = tx.CatalogNow(); err != nil {
 			return err
 		}
-		if vs, err = tx.CatalogVersionList(5); err != nil {
+		if vs, err = versionWindow(tx, 5); err != nil {
 			return err
 		}
 		srcs, err = tx.CatalogSources()
@@ -309,10 +313,8 @@ func (c *Catalog) pruneRevisions(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
-		if c.ownsFiles(src) {
-			for _, r := range del {
-				_ = c.cfg.Disk.RemoveRaw(c.filesDir(src), r.SHA256)
-			}
+		for _, r := range del {
+			c.dropRaw(ctx, src, r.SHA256)
 		}
 	}
 	return nil

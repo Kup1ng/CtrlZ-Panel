@@ -237,6 +237,18 @@ func (t *fakeTx) CatalogRevisionSetState(id uuid.UUID, state string, reasons []s
 	return true, nil
 }
 
+func (t *fakeTx) CatalogSourceEtagSet(id, etag string) error {
+	t.d.sources[id].ETag = &etag
+	return nil
+}
+
+func (t *fakeTx) CatalogRevisionCountsSet(id uuid.UUID, counts []byte) error {
+	if r := t.find(id); r != nil {
+		r.Counts = counts
+	}
+	return nil
+}
+
 func (t *fakeTx) CatalogRevisionDelete(id uuid.UUID) (bool, error) {
 	for i, r := range t.d.revs {
 		if r.ID == id {
@@ -341,6 +353,17 @@ func (t *fakeTx) CatalogVersionList(limit int) ([]store.CatalogVersion, error) {
 	if len(out) > limit {
 		out = out[:limit]
 	}
+	return out, nil
+}
+
+func (t *fakeTx) CatalogVersionsLive() ([]store.CatalogVersion, error) {
+	var out []store.CatalogVersion
+	for _, v := range t.d.versions {
+		if v.State == "current" || v.State == "previous" {
+			out = append(out, *v)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Version > out[j].Version })
 	return out, nil
 }
 

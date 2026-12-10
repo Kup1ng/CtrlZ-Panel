@@ -59,6 +59,7 @@ func (c *Catalog) acceptBase(ctx context.Context, files base.Files, origin strin
 	}
 
 	var revs []store.CatalogRevision
+	var oldBody []byte
 	var hist []check.HistoryEntry
 	var extra int
 	var filters []string
@@ -73,6 +74,14 @@ func (c *Catalog) acceptBase(ctx context.Context, files base.Files, origin strin
 		}
 		if revs, err = tx.CatalogRevisionsOf(sourceBase, 50); err != nil {
 			return err
+		}
+		// The accepted base is read for the comparison a later base is held with (8.1).
+		for _, r := range revs {
+			if r.State == revAccepted && !bytes.Equal(r.SHA256, sha) {
+				if oldBody, _, err = tx.CatalogRevisionBody(r.ID); err != nil {
+					return err
+				}
+			}
 		}
 		svcs, err := tx.CatalogServicesAll()
 		if err != nil {
@@ -133,19 +142,40 @@ func (c *Catalog) acceptBase(ctx context.Context, files base.Files, origin strin
 	nr := store.CatalogRevisionNew{
 		SourceID: sourceBase, SHA256: sha, Bytes: int64(len(tar)), Origin: origin, State: revAccepted, Body: tar, FetchedAt: contentAt,
 	}
-	cj, _ := json.Marshal(counts{Entries: int64(len(b.Services)), Lines: int64(len(b.NoRedirect))})
+	cn := counts{Entries: int64(len(b.Services)), Lines: int64(len(b.NoRedirect))}
+	var old *base.Base
+	if len(oldBody) > 0 {
+		old, _ = parseBase(oldBody)
+	}
+	if old != nil {
+		// The never-proxied rows this base has that the accepted one lacks: what leaves if the accepted one comes back (6.3).
+		n := int64(len(addedNoRedirect(old, b)))
+		cn.Added = &n
+	}
+	cj, _ := json.Marshal(cn)
 	nr.Counts = cj
-	if j.Refused() {
+	// The first base that passes is accepted. Every later one, a different one than the accepted, waits for a person (8.1), whatever the judge said: the
+	// S11 floor is waived for a base because a person sees what leaves, so the person has to see it.
+	later := slices.ContainsFunc(revs, func(r store.CatalogRevision) bool { return r.State == revAccepted && !bytes.Equal(r.SHA256, sha) })
+	if j.Refused() || later {
 		nr.State = revHeld
 		nr.Reasons = []string{reasonBase}
-		// The sample of a held base is the failed lines of the gate: ids and counts, never a domain.
+		// The sample of a held base is the failed lines of the gate and the services and never-proxied rows that differ from the accepted base: ids,
+		// slugs and counts, at most 100 of each, never a domain.
 		var lines []string
 		for _, l := range j.Lines {
 			if l.Failed() && (l.Required || l.ID == "limits") {
 				lines = append(lines, l.ID)
 			}
 		}
-		sj, _ := json.Marshal(map[string]any{"failed_lines": lines})
+		smp := map[string]any{"failed_lines": lines}
+		if old != nil {
+			added, removed := baseServiceDiff(old, b)
+			smp["added_services"], smp["removed_services"] = cutList(added, sampleMax), cutList(removed, sampleMax)
+			smp["added_no_redirect"] = len(addedNoRedirect(old, b))
+			smp["removed_no_redirect"] = len(addedNoRedirect(b, old))
+		}
+		sj, _ := json.Marshal(smp)
 		nr.Sample = sj
 	}
 	o, err := c.install(ctx, src, nr, same, nil, contentAt)
@@ -161,6 +191,53 @@ func (c *Catalog) acceptBase(ctx context.Context, files base.Files, origin strin
 		out.merge(o)
 	}
 	return out, nil
+}
+
+// addedNoRedirect lists the never-proxied patterns that b has and a lacks.
+func addedNoRedirect(a, b *base.Base) []string {
+	have := make(map[string]struct{}, len(a.NoRedirect))
+	for _, r := range a.NoRedirect {
+		have[r.Row.Pattern] = struct{}{}
+	}
+	var out []string
+	for _, r := range b.NoRedirect {
+		if _, ok := have[r.Row.Pattern]; !ok {
+			out = append(out, r.Row.Pattern)
+		}
+	}
+	return out
+}
+
+// baseServiceDiff lists the slugs the new base has and the old one lacks, and the other way, sorted.
+func baseServiceDiff(old, next *base.Base) (added, removed []string) {
+	set := func(b *base.Base) map[string]struct{} {
+		m := make(map[string]struct{}, len(b.Services))
+		for _, s := range b.Services {
+			m[s.Slug] = struct{}{}
+		}
+		return m
+	}
+	o, n := set(old), set(next)
+	for s := range n {
+		if _, ok := o[s]; !ok {
+			added = append(added, s)
+		}
+	}
+	for s := range o {
+		if _, ok := n[s]; !ok {
+			removed = append(removed, s)
+		}
+	}
+	slices.Sort(added)
+	slices.Sort(removed)
+	return added, removed
+}
+
+func cutList(l []string, n int) []string {
+	if len(l) > n {
+		return l[:n]
+	}
+	return l
 }
 
 // acceptOwnCuts makes the revisions of the sources `own/<x>`, the cuts of the base (5.2): each reads one file of it. They have their own checks and

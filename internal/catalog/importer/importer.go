@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/google/uuid"
+
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
@@ -43,8 +45,6 @@ func (i *classImporter) Kind() updates.Kind { return i.kind }
 // the inputs differ from the current version's. The directory is what the class's fetch function wrote, or the files of a bundle.
 func (i *classImporter) Import(ctx context.Context, files fs.FS, m *updates.Manifest, origin updates.Origin) (updates.Result, error) {
 	c := i.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := c.prepare(ctx); err != nil {
 		return updates.Result{}, err
 	}
@@ -118,12 +118,10 @@ func (i *classImporter) Rollback(ctx context.Context) (updates.Result, error) {
 		return updates.Held("restore_by_person"), nil
 	}
 	c := i.c
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if err := c.prepare(ctx); err != nil {
 		return updates.Result{}, err
 	}
-	res, version, err := c.restore(ctx, restoreParams{})
+	res, version, err := c.restore(ctx, restoreParams{}, uuid.Nil)
 	switch {
 	case err == ErrNothingToRestore:
 		return updates.Held("nothing_to_restore"), nil

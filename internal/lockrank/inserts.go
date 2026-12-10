@@ -329,6 +329,8 @@ func InsertOrder() map[string]InsertKey {
 		"catalog_service":            {Cols: []string{"slug"}, Why: "the primary key, which the base chooses and a second writer of the same base collides on; the only writer is the worker's release transaction under the release lock (P6 S2)"},
 		"catalog_service_domain":     {Cols: []string{"slug", "pattern"}, Why: "the primary key (slug, pattern), chosen by the base and the imports; a second writer collides on exactly this pair (P6 S2)"},
 		"catalog_service_alias":      {Cols: []string{"alias"}, Why: "the primary key, which the base chooses; a second writer of an alias collides on it (P6 S2)"},
+		"catalog_protected_domains":  {Cols: []string{"pattern"}, Why: "the primary key, which the base and the admin choose; a second writer collides on it (P6 S2)"},
+		"catalog_infra_denylist":     {Cols: []string{"pattern"}, Why: "the primary key, which the base and the admin choose; a second writer collides on it (P6 S2)"},
 		"catalog_no_redirect_domain": {Cols: []string{"pattern"}, Why: "the primary key, which the lists choose; a second writer collides on it (P6 S2)"},
 	}
 }

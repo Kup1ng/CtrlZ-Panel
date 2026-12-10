@@ -436,6 +436,11 @@ func Bounds() []Bound {
 		{"maxInboxEntries", "names one pass reads of the inbox directory (internal/updates, p6-ops 6.2): one worker holds the lease and reads one directory; nothing shared that racing actors could spend"},
 		{"maxPublishFiles", "files Publish reads from the directory of one version (internal/updates, p6-ops 6.4): a size of the one directory in hand under the lease; nothing shared that racing actors could spend"},
 		{"maxRequestsPerTick", "operator requests one pass answers (internal/updates, p6-ops 6.2 item 5): one worker holds the lease and takes the rows one at a time, so this is a pace and not a share"},
+		// p6-catalog S2b: the catalogue importer runs in one worker under the updates lease, and its limits are sizes of what it holds in hand.
+		{"MaxCatalogBatch", "rows one statement of the catalogue release carries (internal/store catalog_content.go, p6-catalog 6.5): a size of the batch in hand, split by the caller; nothing is spent and nothing is shared that racing actors could spend"},
+		{"maxParseTries", "starts the importer makes on one body before it refuses it (internal/catalog/importer, p6-catalog 6.2): the count is written by the one statement that takes the try, by the one worker that holds the updates lease, and the limit decides only whether that worker parses again"},
+		{"sampleMax", "names of the sample kept with a revision (internal/catalog/importer, p6-catalog 6.3): cut on the list in hand before it is stored; nothing shared that racing actors could spend"},
+		{"maxRequestsPerStep", "admin requests one pass of the catalogue stepper answers (internal/catalog/importer, p6-catalog 6.1): one worker holds the lease and takes the rows one at a time, so this is a pace and not a share"},
 		{"maxPairFile", "size above which a file in the place of a certificate or key of the Caddy directory is not one of ours (internal/domainapply), judged on the file in hand; nothing shared that racing actors could spend"},
 		// O10: the host tool (p6-ops 9.3 to 9.5). Each is checked on the one file, listing or output in hand, in the one root process that
 		// holds /run/ctrlz-firewall.lock or /run/ctrlz-host.lock; nothing is stored or shared that racing actors could spend.

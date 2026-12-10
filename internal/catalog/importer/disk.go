@@ -34,6 +34,11 @@ const (
 
 // OpenDisk opens the tree at dir and makes its two directories.
 func OpenDisk(dir string) (*Disk, error) {
+	// A fresh host starts with no directory of its own (the compose file bind-mounts /srv/ctrlz/catalog, which README makes with the right owner; a dev
+	// run points at a new path): the tree is made here instead of failing the first beat.
+	if err := os.MkdirAll(dir, dirPerm); err != nil {
+		return nil, fmt.Errorf("catalog disk: %w", err)
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("catalog disk: %w", err)
