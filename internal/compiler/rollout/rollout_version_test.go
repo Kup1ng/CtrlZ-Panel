@@ -53,21 +53,36 @@ func TestACanaryThatNeverNamesTheVersionIsReleasedAtTheCap(t *testing.T) {
 	}
 }
 
-// A canary that already holds the version when it acks (a restore of the version it has) is named at once, and a newer version than the entry's names it too.
+// A canary that already holds the version when it acks (a restore of the version it has) is named at once.
 func TestAVersionAlreadyHeldNamesItAtTheAck(t *testing.T) {
-	for _, held := range []uint64{77, 78} {
-		c := &clock{t: time.Unix(1000, 0)}
-		q := newQ(c, "canary", "other")
-		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: held})
-		q.WrittenVersion(1, Catalog, 77)
-		q.Ack("canary", 1, true)
-		c.add(5 * time.Second)
-		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: held})
-		c.add(56 * time.Second)
-		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: held})
-		if q.Cursor("other") != 1 {
-			t.Fatalf("held %d: not released 61 s after the ack", held)
-		}
+	c := &clock{t: time.Unix(1000, 0)}
+	q := newQ(c, "canary", "other")
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 77})
+	q.WrittenVersion(1, Catalog, 77)
+	q.Ack("canary", 1, true)
+	c.add(5 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 77})
+	c.add(56 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 77})
+	if q.Cursor("other") != 1 {
+		t.Fatal("not released 61 s after the ack")
+	}
+}
+
+// A canary that holds a newer version than the entry carries is not named by it: the entry restores an older set (N2-r2-2), so only the exact version
+// counts. This was once a second case of the test above (named by "at or above"); the rollback rule made it the opposite.
+func TestANewerVersionHeldDoesNotNameTheEntryAtTheAck(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	q := newQ(c, "canary", "other")
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 78})
+	q.WrittenVersion(1, Catalog, 77)
+	q.Ack("canary", 1, true)
+	c.add(5 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 78})
+	c.add(56 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 78})
+	if q.Cursor("other") != 0 {
+		t.Fatal("released 61 s after the ack although the canary still reports the newer version")
 	}
 }
 
@@ -158,5 +173,30 @@ func TestARollbackAfterARestartIsNamedOnlyByItsExactVersion(t *testing.T) {
 	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 11})
 	if q.Cursor("other") != 1 {
 		t.Fatalf("the entry was not released 60 s after the canary reported its version: cursor %d", q.Cursor("other"))
+	}
+}
+
+// The rollback flag is also decided by a Heartbeat: after a restart or a failover the canary's stream is up before its first Heartbeat, so an entry
+// written in that window finds a health of zero. The Heartbeat that reports a version above the entry's must make it a rollback (N2-r3-1).
+func TestARollbackWrittenBeforeTheFirstHeartbeatIsNamedOnlyByItsExactVersion(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	q := New(Config{Now: c.now, Cap: 10 * time.Minute})
+	q.SetOrder([]string{"canary", "other"})
+	q.Stream("canary", true)
+	q.Stream("other", true)
+	q.WrittenVersion(1, Catalog, 11)
+	q.Ack("canary", 1, true)
+	for i := 0; i < 90; i += 5 {
+		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 12})
+		c.add(5 * time.Second)
+	}
+	if q.Cursor("other") != 0 {
+		t.Fatal("the restoring entry was released on heartbeats that still report the newer version")
+	}
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 11})
+	c.add(61 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 11})
+	if q.Cursor("other") != 1 {
+		t.Fatalf("not released 60 s after the canary reported its version: cursor %d", q.Cursor("other"))
 	}
 }

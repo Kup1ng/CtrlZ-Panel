@@ -231,7 +231,16 @@ func (q *Queue) Heartbeat(id string, hl Health) {
 	}
 	n.health = hl
 	for _, h := range q.holds {
-		if h.canary != id || h.applied.IsZero() {
+		if h.canary != id {
+			continue
+		}
+		// A canary cannot hold a version above a forward entry it has not named yet: the entry then restores an older set. The flag is also decided
+		// when the entry is written, but a hub that restarted or took over knows the canary's version only from its first Heartbeat, and an entry
+		// written before it would be named by "at or above" (N2-r3-1). This runs before the applied check so a heartbeat ahead of the ack counts.
+		if h.version != 0 && h.named.IsZero() && !h.rollback && hl.CatalogVersion > h.version {
+			h.rollback = true
+		}
+		if h.applied.IsZero() {
 			continue
 		}
 		if h.version != 0 && h.named.IsZero() && h.names(hl.CatalogVersion) {
