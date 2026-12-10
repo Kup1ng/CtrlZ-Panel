@@ -1,0 +1,12 @@
+# Every minute: the run repairs a table something else changed, puts back the files of 9.5 and records its failures (p6-ops 9.5).
+[Unit]
+Description=Ctrl Z panel host firewall, every minute
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+AccuracySec=1s
+Unit=ctrlz-firewall.service
+
+[Install]
+WantedBy=timers.target

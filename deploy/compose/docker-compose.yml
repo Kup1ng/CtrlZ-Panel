@@ -1,0 +1,1179 @@
+# The Panel on one server (stage 1 of the growth path, R37).
+#
+#   docker build -f deploy/docker/Dockerfile -t ctrlz/panel:dev .   the image first (spec 8.3)
+#   scripts/gen-secrets.sh            create secrets/ (once), kek_root and the kek_<domain> files
+#   scripts/select-profile.sh         write deploy/compose/.env from the detected RAM
+#   docker compose -f deploy/compose/docker-compose.yml up -d
+#
+# Rules this file keeps:
+#   - Only caddy (80, 443) and the hub (9443, the node port) publish ports. The hub's health endpoints stay on
+#     loopback inside its container and are not what 9443 serves. No database, ClickHouse or Valkey port is
+#     ever published, and their networks are internal: they have no route to the outside.
+#     A Valkey server is on the internal network of its own zone and no other (vk_api, vk_admin),
+#     shared with that zone's one service only.
+#   - Every password is a Docker secret, a file under /run/secrets. No password
+#     is an environment variable of a long-running process, a command-line
+#     argument or an image layer. One place holds a derived form: ClickHouse keeps
+#     a SHA-256 hash of its password in users.d. Each Valkey zone (valkey-api, valkey-admin) is a server of
+#     its own with one service ACL user and one secret, and no secret is mounted into two services. One password is made by a
+#     container and not held in a secret: the maintenance user of Valkey, whose value is made by
+#     valkey/start.sh, is in the tmpfs ACL file and in one file there that maintain.sh deletes after
+#     reading it. maintain.sh gives it to each valkey-cli in REDISCLI_AUTH on that command alone, so
+#     the only process that has it in its environment lives for one command, never a long-running
+#     one. The one other environment assignment of a container, start.sh's MAINT_USER=maint (a user
+#     name, no credential), is named for the same reason. The host script
+#     deploy/host/ctrlz-acme-renew (a systemd job on the server, not a container) exports PATH and LC_ALL and holds no credential. Its tests
+#     (deploy/host/test/acme-test-lib.sh) give it a test environment on a scratch volume. The lint
+#     TestNoPasswordIsAnEnvironmentOfALongRunningProcess refuses ANY other assignment before a
+#     command, `export` or `env` in a file of deploy/ or scripts/, whatever the variable is called, and
+#     lists the lines it allows with the reason (round 16, admin-r16-5).
+#   - Every container has no-new-privileges, a memory limit and rotated logs, drops every capability and runs under
+#     deploy/compose/seccomp.json (p6-ops 9.5: moby's default with x86_64 alone, setsockopt refusing IP_OPTIONS and no io_uring;
+#     tools/genseccomp writes it; caddy-init too, since network_mode none still gives it a loopback of its own). Every
+#     container with a network of its own also turns MPTCP off in it (sysctls net.mptcp.enabled 0; a new network
+#     namespace starts with it on, whatever the host says). All but postgres and clickhouse have a read-only root, and
+#     add back only what the file names: caddy NET_BIND_SERVICE (its binary carries that file capability) and caddy-init
+#     CHOWN. The two database images keep a writable root and add back CHOWN, FOWNER, DAC_OVERRIDE, SETUID and SETGID:
+#     they start as root to fix the ownership of their data directory and then drop to their own user (postgres does
+#     it in its own entrypoint, before it starts the watchdog, so no shell of the container stays root), which needs
+#     those five and a root they can write. The only other root container is caddy-init, a one-shot that does one chown
+#     and has no network. internal/lint TestComposeContainersAreLimitedAndRotated and
+#     TestComposeContainersRunAsNonRoot hold this list; a third exception fails them.
+#   - Nothing pulls from the internet at run time. Every image is pinned by tag AND digest
+#     (tag@sha256:<index digest>, the tag kept readable), and this file is the one place that
+#     names an image, as a literal reference with no ${VAR:-default} around it: a variable of an old .env
+#     would override it (admin-r17-6). The container tests and the smoke scripts read them from here
+#     (deploy/images.go). internal/lint TestEveryImageIsPinnedByDigest
+#     fails for an image or a FROM line without a digest (round 16, admin-r16-1, -9, -15). The
+#     offline package (P6, P7) needs exactly these images. Read a digest with
+#     `docker buildx imagetools inspect <image>`, which does not move a local tag.
+#   - An install of the earlier layout (one `valkey` service) is upgraded with `up -d --remove-orphans`:
+#     a plain `up -d` leaves the old `valkey` container running on `backend` with its password-less user and
+#     one maxmemory for both services, which is the hole the two zones close (README.md, Upgrading).
+#   - The two web containers run the images of deploy/docker/web.Dockerfile (spec 3.2). They are built on the
+#     machine and never pulled. The busybox placeholder of web-placeholder/ is gone from this file; the Go CI
+#     (scripts/compose-smoke.sh) starts the stack with ci-placeholder.yml, which puts it back (no token, no CDN).
+
+name: ctrlz
+
+# An .env written for an earlier layout is refused, by every compose command, until it is written again
+# (scripts/select-profile.sh --force). A variable of an old .env keeps overriding what this file now says: a
+# memory size sized for one Valkey that now applies to each of two, a name this file stopped reading. Compose
+# interpolates the whole document, so this line fails the load when .env.example's marker is missing (round 17,
+# admin-r17-6). The marker's name is the layout it stands for; a later change of what .env means takes a new name.
+x-env-format: "${CTRLZ_ENV_FORMAT_3:?.env is from an earlier layout: run scripts/select-profile.sh --force (it keeps the old file as .env.bak, copy your host names, ports and secret directory back from it)}"
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-hardened: &hardened
+  restart: unless-stopped
+  logging: *logging
+  # The profile of p6-ops 9.5 (tools/genseccomp, go generate ./deploy): moby's default with x86_64 alone, setsockopt only by per-bit rules
+  # that refuse IP_OPTIONS (level 0, optname 4) and no io_uring, so a container past its code cannot send IPv4 with options. Compose reads
+  # the file itself and hands its text to Docker; the path is relative to this directory. caddy-init has it too: its network_mode none still gives it a loopback of its own.
+  security_opt: ["no-new-privileges:true", "seccomp=./seccomp.json"]
+  cap_drop: ["ALL"]
+  read_only: true
+  pids_limit: 512
+  # MPTCP off in this container's own network namespace (p6-ops 9.5). net.mptcp.enabled is a setting of each namespace and a
+  # new one starts at 1, so the host's sysctl does not reach a container. Docker applies a net.* sysctl to a container with a
+  # namespace of its own. A service on network_mode none opens no socket and has none (internal/lint composekeys).
+  sysctls: {net.mptcp.enabled: "0"}
+
+x-go-env: &go-env
+  CTRLZ_DB_HOST: postgres
+  CTRLZ_DB_PORT: "5432"
+  CTRLZ_DB_NAME: ctrlz
+  CTRLZ_DB_SSLMODE: disable
+  # production refuses to start without every key file of the role's domains
+  # (spec 17.2). Only CTRLZ_ENV=test may run on throw-away keys, and nothing
+  # here sets it.
+  CTRLZ_ENV: ${CTRLZ_ENV:-production}
+  # A directory, read for the kek_<domain> files. The name has no "KEY" in it on
+  # purpose: the compose lint treats any variable with KEY as a secret file.
+  CTRLZ_KEK_DIR: /run/secrets
+  # Go 1.24 and later listen with MPTCP by default (GODEBUG multipathtcp=2; Go 1.27's doc/godebug.md: "0" turns MPTCP off for
+  # dialers and listeners both). The sysctl of x-hardened turns it off for the namespace; this is the second line, said by the
+  # process itself, which still holds if a runtime ignores the sysctl. Caddy is a Go binary and carries the same value in its own block.
+  GODEBUG: multipathtcp=0
+
+# The resolver address of a service that resolves no name outside the stack (p6-ops 9.5). Docker's embedded resolver
+# (127.0.0.11) answers the names of the Compose services itself and sends every other name to the servers the container
+# is given. With none given, a host resolver on a loopback address (ctrld on 127.0.0.1 in D80) is reached by dockerd from the
+# host's namespace, outside every row of the firewall table, so a container that ran foreign code could carry a secret out in
+# the labels of a name; any other host resolver (systemd-resolved's upstream list on a stock Ubuntu) is reached from the
+# container's namespace. With this address the forward always starts in the container's namespace, where the bridge rows
+# drop it: 192.0.2.53 is TEST-NET-1, a member of special4. It serves the services whose networks are all internal, which
+# have no route out at all. caddy and hub are on a plain bridge with a way out and take an address of their own (see them): a
+# name Docker does not hold (a service being recreated) is forwarded, and a drop that waits for a table of P6 is no guard.
+# Every service names one of these addresses, or the worker the pinned resolvers of the host (see it), and none keeps the embedded
+# resolver's own way out (internal/lint composekeys).
+x-no-external-dns: &no-external-dns ["192.0.2.53"]
+
+x-go-service: &go-service
+  <<: *hardened
+  # One image for all five Go roles. Only "migrate" builds it, and every other
+  # role waits for migrate, so the image exists before they start.
+  image: ${CTRLZ_IMAGE:-ctrlz/panel:dev}
+  # The name is a public-registry name (docker.io/ctrlz/panel), so nothing may ever pull it: `docker compose
+  # pull` and `up` pull a service with no build section and no policy, and whoever owns that namespace on a
+  # registry or a mirror would run a binary that holds every password and key file of the stack (round 17,
+  # admin-r17-4). `pull` skips a service whose policy is `never`, and `up` never fetches it: `migrate` builds the
+  # image when it is missing (it has a build section) and every other role waits for migrate (README, Running the stack). internal/lint TestEveryImageIsPinnedByDigest and TestComposeKeysAreAnAllowList hold this.
+  pull_policy: never
+  # Longer than a shutdown takes in the worst case (admin-r15-2). app.Run gives the server
+  # ShutdownTimeout (15 s) to finish its requests and then, in the api, the queue of work owed after an
+  # answer another ShutdownTimeout to drain before the pool closes, and Docker's default of 10 s sent
+  # SIGKILL in the middle of that, so the failed-login rows the drain exists for vanished with no
+  # line. internal/lint TestComposeGraceCoversTheShutdownBudget holds this to twice the budget.
+  stop_grace_period: 45s
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+# What the two Valkey servers share; each service adds its zone, its secret, its volumes and its network.
+x-valkey: &valkey
+  <<: *hardened
+  image: valkey/valkey:8.1.12@sha256:5032c4dd7abe08d6fd9382054608183e2bf1f7e3895ef619b8784698454325f7
+  # Not root (review round 1). The image drops to this user only when it starts valkey-server itself, and
+  # the command is a shell, so without this line the server would run as root. 999 owns /data in the
+  # image, so a fresh volume is writable. A volume made by an earlier version of this file is owned by
+  # root and has to be removed once (docker volume rm).
+  user: "999:999"
+  command: ["sh", "/etc/valkey/start.sh"]
+  # The /tmp tmpfs holds the ACL file and the maintenance password for the length of one read.
+  tmpfs: ["/tmp:size=1m,mode=0700,uid=999,gid=999"]
+  # Half of what the one shared instance had, for each zone: the key budget of a zone (sweep.lua) fits
+  # in the smallest maxmemory with room to spare, and the two together cost what the one did.
+  mem_limit: ${MEM_VALKEY:-128m}
+  healthcheck:
+    # The container's own loop is the judge: maintain.sh signs in as the maintenance user and touches
+    # /tmp/valkey-alive after each PONG and after each sweep batch it got a reply to (a paced pass on a slow
+    # host lasts minutes), so a server that is stuck (BUSY), down or without its scripts is unhealthy within
+    # a minute, and no client has to sign in with a password-less user (admin-r16-12).
+    # It also waits for the marker maintain.sh writes once every limiter script has loaded (admin-r13-5).
+    # No service depends on a healthy valkey (compose_p1_test.go, spec 17.2: a Valkey outage must not
+    # stop a service): a service that starts first meets NOSCRIPT and its limiter treats that as the
+    # outage it is until the load.
+    test: ["CMD-SHELL", "test -f /tmp/limiter-scripts-loaded && find /tmp/valkey-alive -mmin -1 | grep -q valkey-alive"]
+    interval: 10s
+    timeout: 4s
+    retries: 5
+
+services:
+  # One-shot: caddy runs as 65532, and a fresh named volume is owned by root,
+  # which caddy could not write its certificates to. This container holds the
+  # one capability it needs, does one chown and exits; it has no network and no
+  # port. It also hands the hub's spool volume (P5 5.3) to the same user, because the hub's image is
+  # scratch and its volume would stay root's. It is the only container of the stack that runs as root, and
+  # only for the length of that command.
+  caddy-init:
+    restart: "no"
+    logging: *logging
+    security_opt: ["no-new-privileges:true", "seccomp=./seccomp.json"]
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN"]
+    read_only: true
+    pids_limit: 16
+    image: busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+    user: "0:0"
+    command: ["chown", "65532:65532", "/data", "/config", "/spool"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+      - hub_spool:/spool
+    mem_limit: 16m
+    network_mode: none
+
+  caddy:
+    # Not the shared address: caddy is on `ingress`, a bridge with a route out, so a forward to 192.0.2.53 would leave through the
+    # uplink in plaintext (and a forger on the path could answer it) until the P6 table drops it, and Caddy resolves api and web-panel
+    # by name for each new connection. 10.213.78.253 is an unassigned address of `app` above its ip_range and apart from caddy's
+    # own: on-link on an internal bridge, so the forward goes nowhere and nothing answers, whatever the host table holds. If the
+    # subnet of `app` changes, this address moves with it.
+    dns: ["10.213.78.253"]
+    <<: *hardened
+    image: caddy:2.11.9@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    # Not root (review round 1). The image runs as root unless told otherwise, and
+    # this is the process that faces the internet. The caddy binary carries the
+    # file capability cap_net_bind_service, so a container with every capability
+    # dropped cannot even start it (exec fails with EPERM, with or without
+    # no-new-privileges). That one capability stays in the bounding set, the file
+    # capability hands it to the non-root process, and it is all the process has.
+    # Checked on caddy:2.10: CapEff is 0x400 as uid 65532.
+    user: "65532:65532"
+    cap_add: ["NET_BIND_SERVICE"]
+    ports:
+      - "${CTRLZ_HTTP_PORT:-80}:80"
+      - "${CTRLZ_HTTPS_PORT:-443}:443"
+    environment:
+      CTRLZ_PANEL_HOST: ${CTRLZ_PANEL_HOST:-panel.localhost}
+      CTRLZ_ADMIN_HOST: ${CTRLZ_ADMIN_HOST:-admin.localhost}
+      # The claim link host (D82, P3 7.5): the site block of the Caddyfile and the api's CTRLZ_CLAIM_HOST are the same name.
+      CTRLZ_CLAIM_HOST: ${CLAIM_HOST:-verify.localhost}
+      # Caddy is a Go binary: MPTCP is off for it as for the Go services (x-go-env).
+      GODEBUG: multipathtcp=0
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # The claim link page: the one file Caddy serves on the claim host (P3 7.5). Its hashes are in the Caddyfile's CSP.
+      - ./caddy/claim:/etc/caddy/claim:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    mem_limit: ${MEM_CADDY:-256m}
+    # A fixed address on app: api and admin accept X-Forwarded-For from this one
+    # peer only (CTRLZ_TRUSTED_PROXY), so a container that reaches them over app or
+    # backend cannot write the header itself (review round 3, admin-r3-13).
+    networks:
+      ingress:
+      web:
+      app:
+        ipv4_address: 10.213.78.200
+    depends_on:
+      caddy-init: {condition: service_completed_successfully}
+      api: {condition: service_started}
+      admin: {condition: service_started}
+      web-panel: {condition: service_started}
+      web-admin: {condition: service_started}
+
+  api:
+    dns: *no-external-dns
+    <<: *go-service
+    command: ["api"]
+    environment:
+      <<: *go-env
+      CTRLZ_LISTEN: ":8080"
+      CTRLZ_TRUSTED_PROXY: 10.213.78.200
+      CTRLZ_DB_PASSWORD_FILE: /run/secrets/pg_tenant_password
+      CTRLZ_DB_MAX_CONNS: ${CTRLZ_API_DB_MAX_CONNS:-16}
+      CTRLZ_PANEL_HOST: ${CTRLZ_PANEL_HOST:-panel.localhost}
+      # The claim link name (D82, P3 7.5): an A record to the panel with no AAAA.
+      CTRLZ_CLAIM_HOST: ${CLAIM_HOST:-verify.localhost}
+      # Its own Valkey: a server, an ACL user, a password and a network of the api's own (round 16, admin-r16-6).
+      CTRLZ_VALKEY_ADDR: valkey-api:6379
+      CTRLZ_VALKEY_USER: api
+      CTRLZ_VALKEY_PASSWORD_FILE: /run/secrets/valkey_password_api
+      CTRLZ_ARGON2_CONCURRENCY: ${CTRLZ_API_ARGON2_CONCURRENCY:-2}
+      # The api share of the container for Argon2 (spec 4.1): slots times memory per slot.
+      CTRLZ_ARGON2_BUDGET_MIB: ${CTRLZ_API_ARGON2_BUDGET_MIB:-128}
+      GOMEMLIMIT: ${GOMEMLIMIT_API:-200MiB}
+      # The spool of the heavy operations (spec 6.5): a disk volume, never a tmpfs, whose pages count as the container's
+      # memory. The api empties it at start and refuses to start when it cannot write there.
+      CTRLZ_SPOOL_DIR: /spool
+      # The statistics reader (P5 6.1): ClickHouse user ctrlz_api and its secret. The profile picks the small numbers of the analytics
+      # admission point (6.2).
+      CTRLZ_CH_ADDR: clickhouse:9000
+      CTRLZ_CH_USER: ctrlz_api
+      CTRLZ_CH_PASSWORD_FILE: /run/secrets/clickhouse_api_password
+      CTRLZ_PROFILE: ${CTRLZ_PROFILE:-standard}
+    # 128 files of at most 16 MiB and 128 shares of 4 MiB of spilled answers are 2.5 GiB of disk at the most; the volume is
+    # empty at start (the image owns /spool).
+    volumes:
+      - api_spool:/spool
+      # The GeoIP files the worker writes (p6-catalog 3.3): read-only here, through one os.Root on the mount point (p6-ops 6.2 item 8).
+      - /srv/ctrlz/geoip:/srv/ctrlz/geoip:ro
+    # pub_invite_sign is the public half of the key that signs invite links (D67): the api can open a link and cannot make one.
+    # clickhouse_api_password is the reader's (P5 6.1): ClickHouse user ctrlz_api at clickhouse:9000.
+    secrets: [pg_tenant_password, clickhouse_api_password, valkey_password_api, kek_user_totp, kek_otp_delivery, kek_auth_mac, kek_doh_token, pub_invite_sign]
+    healthcheck: &go-health-8080
+      test: ["CMD", "/usr/local/bin/ctrlz", "healthcheck", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+      start_period: 5s
+    mem_limit: ${MEM_API:-256m}
+    networks: [app, backend, vk_api]
+
+  admin:
+    dns: *no-external-dns
+    <<: *go-service
+    command: ["admin"]
+    environment:
+      <<: *go-env
+      CTRLZ_LISTEN: ":8081"
+      CTRLZ_TRUSTED_PROXY: 10.213.78.200
+      CTRLZ_DB_PASSWORD_FILE: /run/secrets/pg_admin_password
+      CTRLZ_DB_MAX_CONNS: ${CTRLZ_ADMIN_DB_MAX_CONNS:-5}
+      CTRLZ_ADMIN_HOST: ${CTRLZ_ADMIN_HOST:-admin.localhost}
+      # Invite links and the Passkey origin check read the panel host (spec 7.2).
+      CTRLZ_PANEL_HOST: ${CTRLZ_PANEL_HOST:-panel.localhost}
+      # The install command of a node enrolment (P4 4.2 step 1): the host the nodes call and the two read-only
+      # volumes below, which hold the pin the hub writes and the signed bundles.
+      CTRLZ_HUB_HOST: ${CTRLZ_HUB_HOST:-localhost}
+      CTRLZ_HUB_PUBLIC_DIR: /var/lib/ctrlz/hub_public
+      CTRLZ_BUNDLES_DIR: /srv/ctrlz/bundles
+      # The GeoIP files the worker writes, mounted read-only below: the lookup box and the file sizes of the GeoIP tab (p6-catalog 10.3.1).
+      CTRLZ_GEOIP_DIR: /srv/ctrlz/geoip
+      # root.json comes from the trust directory (root-owned, read-only) and never from the bundles directory the worker writes (p6-ops 3.3, O2b-r1-3).
+      CTRLZ_TRUST_DIR: /etc/ctrlz/trust
+      # The upload inbox (the one read-write bind of the admin) and the public half of acme_key, which an EAB value is sealed to (p6-ops 3.3, 10.1).
+      CTRLZ_INBOX_DIR: /srv/ctrlz/inbox
+      CTRLZ_ACME_KEY_PUB_FILE: /run/secrets/acme_key_pub
+      # The public halves of the intake keys: an uploaded certificate's private key is sealed to them (spec P4 3.3, 4.3).
+      CTRLZ_WILDCARD_INTAKE_PUB_FILE: /run/secrets/wildcard_intake_pub
+      CTRLZ_WEB_INTAKE_PUB_FILE: /run/secrets/web_intake_pub
+      CTRLZ_VALKEY_ADDR: valkey-admin:6379
+      CTRLZ_VALKEY_USER: admin
+      CTRLZ_VALKEY_PASSWORD_FILE: /run/secrets/valkey_password_admin
+      CTRLZ_ARGON2_CONCURRENCY: "1"
+      # The admin container has 128 MiB: one 46 MiB hash, and no stored hash larger than the budget.
+      CTRLZ_ARGON2_BUDGET_MIB: ${CTRLZ_ADMIN_ARGON2_BUDGET_MIB:-64}
+      GOMEMLIMIT: ${GOMEMLIMIT_ADMIN:-96MiB}
+    # acme_key_pub: the public half of the ACME key, which the admin seals an EAB value to (p6-ops 3.3, 5.2). It holds no private half.
+    secrets: [pg_admin_password, valkey_password_admin, kek_admin_totp, kek_sms_cred, kek_admin_mac, kek_invite_sign, wildcard_intake_pub, web_intake_pub, acme_key_pub]
+    # hub_public: hub_tls.spki for the install command, read-only. The host directories are p6-ops 3.3's, at the same path inside: the signed
+    # bundles and root.json the install command checks (read-only), the GeoIP files the worker writes (read-only), the inbox an uploaded file
+    # waits in until the worker takes it (the one read-write bind of the admin) and the trust files (read-only).
+    volumes:
+      - hub_public:/var/lib/ctrlz/hub_public:ro
+      - /srv/ctrlz/bundles:/srv/ctrlz/bundles:ro
+      - /srv/ctrlz/geoip:/srv/ctrlz/geoip:ro
+      - /srv/ctrlz/inbox:/srv/ctrlz/inbox
+      - /etc/ctrlz/trust:/etc/ctrlz/trust:ro
+    healthcheck:
+      <<: *go-health-8080
+      test: ["CMD", "/usr/local/bin/ctrlz", "healthcheck", "http://127.0.0.1:8081/healthz"]
+    mem_limit: ${MEM_ADMIN:-128m}
+    networks: [app, backend, vk_admin]
+
+  # Tenant jobs, sweeps, River, and the policy compiler on its own pool with its
+  # own credentials (spec section 13, item 1). It is the one Go service with a
+  # route out, on the egress network: the SMS drivers dial their two fixed
+  # hosts (D23). ACME and update fetches arrive with the phases that need them.
+  worker:
+    <<: *go-service
+    command: ["worker"]
+    environment:
+      <<: *go-env
+      # Health only: loopback, for the healthcheck inside the container (the app refuses a
+      # health-only role on any other address, admin-r10-4).
+      CTRLZ_LISTEN: "127.0.0.1:8083"
+      CTRLZ_DB_PASSWORD_FILE: /run/secrets/pg_worker_password
+      CTRLZ_DB_COMPILER_PASSWORD_FILE: /run/secrets/pg_compiler_password
+      CTRLZ_DB_MAX_CONNS: ${CTRLZ_WORKER_DB_MAX_CONNS:-4}
+      # The compiler (P4 6): the blobs and snapshots it writes, read-only in the hub.
+      CTRLZ_ARTIFACTS_DIR: /var/lib/ctrlz/artifacts
+      # ClickHouse for the worker (P5 3.4): the preview job reads the raw log as ctrlz_preview (P5 9) and the nightly removal of analytics
+      # data runs as ctrlz_janitor (P5 7.3), one address and one secret each. ClickHouse is not a dependency: with it down a preview ends
+      # analytics_unavailable, the night fails and tries again, and nothing else of the worker stops.
+      CTRLZ_CH_ADDR: clickhouse:9000
+      CTRLZ_CH_PREVIEW_PASSWORD_FILE: /run/secrets/clickhouse_preview_password
+      # Two jobs of 10,000 items each hold a document, its planned rows and the statement body at once (spec 6.5 (c)), and the
+      # compiler compiles a tenant at a time in the same process that sends the SMS codes; the ceiling sits under the
+      # container limit so the collector works before the cgroup kill, which would also stop the SMS sender and the sweeps
+      # of every tenant.
+      GOMEMLIMIT: ${GOMEMLIMIT_WORKER:-560MiB}
+      # The resolver of the DDNS job (P4 8): empty is the pinned resolvers of the worker's dns, or tls://host or https://host/path (a DoT or DoH server).
+      CTRLZ_DDNS_RESOLVER: ${CTRLZ_DDNS_RESOLVER:-}
+      CTRLZ_CH_USER: ctrlz_janitor
+      CTRLZ_CH_PASSWORD_FILE: /run/secrets/clickhouse_janitor_password
+      # The optional release mirror of the update classes (p6-ops 6.1): an HTTPS base with index.json and the .ctrlz files. Empty, the default, means
+      # offline only. It can withhold a release, never forge one, since every file is verified against the root.
+      CTRLZ_RELEASE_MIRROR: ${CTRLZ_RELEASE_MIRROR:-}
+      # The update engine of p6-ops 6 (internal/updates): the three directories come together or not at all (a worker with none of them has no
+      # engine, so no inbox import, scheduler, alerts or retention), and the two secrets are the files mounted below.
+      CTRLZ_BUNDLES_DIR: /srv/ctrlz/bundles
+      CTRLZ_INBOX_DIR: /srv/ctrlz/inbox
+      CTRLZ_TRUST_DIR: /etc/ctrlz/trust
+      CTRLZ_CATALOG_KEY_FILE: /run/secrets/catalog_key
+      CTRLZ_EGRESS_PROXY_FILE: /run/secrets/egress_proxy
+    # The preview job and the janitor are two ClickHouse users, one secret each (P5 3.4). The rest is P6's (p6-ops 3.3): acme_key (X25519, seals the
+    # ACME account keys and EAB values) with its public half, catalog_key (Ed25519, signs the geoip and dnsroot manifests), egress_proxy (one line or
+    # empty: the proxy of internal/fetch) and the public halves of the two intake keys, to which an issued key is sealed. The worker is the one
+    # service that mounts each of the three private files and mounts no *_intake_key (internal/lint TestComposeHostMountsAreThoseOfTheSpec).
+    secrets: [pg_worker_password, pg_compiler_password, clickhouse_preview_password, clickhouse_janitor_password, kek_sms_cred, kek_otp_delivery, acme_key, acme_key_pub, catalog_key, egress_proxy, wildcard_intake_pub, web_intake_pub]
+    # The host directories of p6-ops 3.3, at the same path inside. The worker parses hostile data and writes five of them: the bundles, the
+    # catalogue files and the GeoIP files (the other services read them through one os.Root), the inbox it takes uploads from, and hostfw, where
+    # it writes nodes.json for the host firewall (p6-ops 9.5: the hub must not, since probes sets its own egress; internal/lint holds it to the worker
+    # alone). It reads the trust files and what firewall apply last saw, and writes neither.
+    volumes:
+      - artifacts:/var/lib/ctrlz/artifacts
+      - /srv/ctrlz/bundles:/srv/ctrlz/bundles
+      - /srv/ctrlz/catalog:/srv/ctrlz/catalog
+      - /srv/ctrlz/geoip:/srv/ctrlz/geoip
+      - /srv/ctrlz/inbox:/srv/ctrlz/inbox
+      - /srv/ctrlz/hostfw:/srv/ctrlz/hostfw
+      - /etc/ctrlz/trust:/etc/ctrlz/trust:ro
+      - /var/lib/ctrlz-host:/var/lib/ctrlz-host:ro
+    healthcheck:
+      <<: *go-health-8080
+      test: ["CMD", "/usr/local/bin/ctrlz", "healthcheck", "http://127.0.0.1:8083/healthz"]
+    mem_limit: ${MEM_WORKER:-640m}
+    # The pinned resolvers of the host (p6-ops 9.5), and no other. The worker is the one service that resolves names outside the
+    # stack: the DDNS job looks up the host names tenants enter, and the SMS drivers dial their gateway by name. With no `dns` key
+    # Docker's embedded resolver forwards from the host namespace to whatever the host resolves with (ctrld on 127.0.0.1 in D80),
+    # outside every row of the firewall table: tenant names would land in the owner's private resolver, and a worker that ran foreign
+    # code could carry the secrets it mounts out in the labels of a name with nothing to count it. With these addresses the forward
+    # starts in the container's namespace and the `egress` row sees it. A host sets them in .env (the installer writes them from
+    # firewall.conf in P6); an address that is a loopback or the host itself defeats this, so it is a resolver the host reaches over
+    # the network, and the worker refuses to start when Docker would forward from the host (internal/resolvguard). The second and third
+    # default to the first, so one is enough. internal/lint composekeys requires this exact form.
+    dns:
+      - "${CTRLZ_WORKER_DNS1:?set CTRLZ_WORKER_DNS1 in .env to the address of a domestic resolver (p6-ops 9.5), not a loopback address}"
+      - "${CTRLZ_WORKER_DNS2:-${CTRLZ_WORKER_DNS1}}"
+      - "${CTRLZ_WORKER_DNS3:-${CTRLZ_WORKER_DNS1}}"
+    networks: [backend, egress]
+
+  # Node-facing from P4: the node port (9443) carries enrolment (no client certificate), the install files and the
+  # mTLS NodeHub, all behind the limits of internal/hub/hubnet. The health mux stays on loopback inside the
+  # container and publishes nothing: a published /readyz would hand the internet an unauthenticated call that
+  # takes a pooled database connection (admin-r10-4).
+  hub:
+    # As caddy: the hub is on `hub_ingress` (a route out) and dials postgres by name over a connection without TLS, so a forged
+    # answer would hand its password away. 10.213.77.253 is an unassigned address of `backend` above its ip_range, apart from the
+    # fixed .200 to .202; nothing answers it. If the subnet of `backend` changes, this address moves with it.
+    dns: ["10.213.77.253"]
+    <<: *go-service
+    command: ["hub"]
+    environment:
+      <<: *go-env
+      CTRLZ_LISTEN: "127.0.0.1:7443"
+      CTRLZ_DB_PASSWORD_FILE: /run/secrets/pg_hub_password
+      # The sum of the hub's ten pools (p4-nodes 5.7 and P5 5.5, internal/hub/pools.go); a different number stops the start.
+      CTRLZ_DB_MAX_CONNS: ${CTRLZ_HUB_DB_MAX_CONNS:-16}
+      # The names and addresses of the hub's leaf, which the install command and every node pin by key (3.3).
+      CTRLZ_HUB_HOST: ${CTRLZ_HUB_HOST:-localhost}
+      CTRLZ_HUB_LISTEN: ":9443"
+      CTRLZ_NODE_CA_KEY_FILE: /run/secrets/node_ca_key
+      CTRLZ_NODE_CA_PEM_FILE: /run/secrets/node_ca_pem
+      CTRLZ_HUB_TLS_KEY_FILE: /run/secrets/hub_tls_key
+      CTRLZ_ZONE_CA_KEY_FILE: /run/secrets/zone_ca_key
+      CTRLZ_HUB_PUBLIC_DIR: /var/lib/ctrlz/hub_public
+      CTRLZ_BUNDLES_DIR: /srv/ctrlz/bundles
+      # root.json comes from the trust directory (root-owned, read-only) and never from the bundles directory the worker writes (p6-ops 3.3, O2b-r1-3).
+      CTRLZ_TRUST_DIR: /etc/ctrlz/trust
+      # The key that signs the heads GetHead returns (3.3), and the blobs and snapshots the compiler wrote, read-only: the hub
+      # has its own variable for the volume, since the worker's is the one that writes it.
+      CTRLZ_POLICY_KEY_FILE: /run/secrets/policy_key
+      # The private half of the wildcard intake key: the one key that opens an uploaded wildcard's private key, so the hub can
+      # seal it again for each node (4.3). The admin holds the public half and cannot open what it stores (N8).
+      CTRLZ_WILDCARD_INTAKE_KEY_FILE: /run/secrets/wildcard_intake_key
+      # The 32 random bytes every account's block page root is derived from (p4b-proxy 10.3). Hub only: no other service can make a
+      # root, and a new file is a rotation.
+      CTRLZ_BLOCK_ROOT_KEY_FILE: /run/secrets/block_root_key
+      CTRLZ_HUB_ARTIFACTS_DIR: /var/lib/ctrlz/artifacts
+      # The NTS leaf of the host's chrony (7.10): the hub writes it when it is missing or a third of its life is left, and raises
+      # an alert to restart chrony. Chrony is a host service and Compose publishes nothing for it.
+      CTRLZ_HUB_NTS_DIR: /var/lib/ctrlz/nts
+      # The analytics ingest of P5 (5): the write-ahead log volume, the key the nodes seal to and the one before a rotation (empty when none is
+      # going on), and ClickHouse as ctrlz_ingest. ClickHouse is not a dependency: with it down the batches wait in the WAL and nothing else stops.
+      CTRLZ_HUB_SPOOL_DIR: /var/lib/ctrlz/hub-spool
+      CTRLZ_SPOOL_KEY_FILE: /run/secrets/spool_key
+      CTRLZ_SPOOL_KEY_PREV_FILE: /run/secrets/spool_key_prev
+      CTRLZ_CH_ADDR: clickhouse:9000
+      CTRLZ_CH_USER: ctrlz_ingest
+      CTRLZ_CH_PASSWORD_FILE: /run/secrets/clickhouse_ingest_password
+      # Below mem_limit, so the collector works harder before the kernel kills the hub: the node port is open
+      # to the internet and a flood of half-finished requests must cost time, not the container (5.1).
+      GOMEMLIMIT: ${GOMEMLIMIT_HUB:-540MiB}
+    # The panel-node trust (spec P4 3.3): only the hub holds these. The two public halves of the intake keys are
+    # in admin, the private ones here (wildcard) and in domain-apply (web), so admin can seal a key it uploads and
+    # cannot open one. node_ca_pem is node_ca.pem of the spec, a public file: a secret's file name has to be the
+    # secret's own name here.
+    # clickhouse_ingest_password is the writer's (ClickHouse user ctrlz_ingest). spool_key_prev is the previous
+    # log-sealing key of a rotation and empty when none is going on (P5 3.4, scripts/rotate-spool-key.sh).
+    secrets: [pg_hub_password, policy_key, node_ca_key, node_ca_pem, hub_tls_key, zone_ca_key, wildcard_intake_key, block_root_key, spool_key, clickhouse_ingest_password, spool_key_prev]
+    # The node port, on IPv4 and IPv6 from the hub_ingress network, whose IPv6 range keeps each client's own
+    # address (the per-source limits of 5.1 count on it).
+    ports:
+      - "9443:9443"
+    # hub_public: the hub writes the SHA-256 of its TLS key's SPKI there (hub_tls.spki) at each start and admin
+    # reads it to print the install command. bundles: the signed bundles and root.json, read-only.
+    volumes:
+      - hub_public:/var/lib/ctrlz/hub_public
+      # The host directories of p6-ops 3.3, at the same path inside, all read-only but the NTS one: the signed bundles, the catalogue tables the
+      # compiler reads (p6-catalog 3.3) and the trust files. The worker writes the first two and parses hostile data, so every read goes
+      # through one os.Root on the mount point (p6-ops 6.2 item 8).
+      - /srv/ctrlz/bundles:/srv/ctrlz/bundles:ro
+      - /srv/ctrlz/catalog:/srv/ctrlz/catalog:ro
+      - /etc/ctrlz/trust:/etc/ctrlz/trust:ro
+      - artifacts:/var/lib/ctrlz/artifacts:ro
+      # The NTS leaf of the host's chrony: a directory of the host that no release replaces (p6-ops 3.3, 9.5), owned by 65532 with the group
+      # chrony reads by, and the one directory the hub may write. It was deploy/chrony/nts of the release tree.
+      - /etc/chrony/ctrlz-nts:/var/lib/ctrlz/nts
+      # The host's chrony start mark, read-only: root's command writes it, and a directory the hub can write must never be one root opens (7.10, HA-r1-3).
+      - ../../deploy/chrony/nts-mark:/var/lib/ctrlz/nts-mark:ro
+      # The write-ahead log of P5 5.3. A named volume of a scratch image is owned by root, so caddy-init
+      # hands it to 65532 first, like the volumes of Caddy.
+      - hub_spool:/var/lib/ctrlz/hub-spool
+    # A key of the service replaces the anchor's whole depends_on, so migrate is named again.
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      caddy-init: {condition: service_completed_successfully}
+    healthcheck:
+      <<: *go-health-8080
+      test: ["CMD", "/usr/local/bin/ctrlz", "healthcheck", "http://127.0.0.1:7443/healthz"]
+    mem_limit: ${MEM_HUB:-640m}
+    networks: [hub_ingress, backend]
+
+  # One-shot: applies the migrations as ctrlz_migrator and exits. Every Go role
+  # waits for it to finish.
+  migrate:
+    dns: *no-external-dns
+    <<: *go-service
+    restart: "no"
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+    command: ["migrate"]
+    environment:
+      <<: *go-env
+      CTRLZ_DB_PASSWORD_FILE: /run/secrets/pg_migrator_password
+      # D82 (P3 4.6 Migration item 8): the tenants whose Plain DNS migration 0107 may end. Empty by default; the migration stops and names
+      # each tenant it would cut off, and the owner lists them here after telling them.
+      CTRLZ_D82_ACK_TENANTS: ${D82_ACK_TENANTS:-}
+    secrets: [pg_migrator_password]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 128m
+    # The only address pg_hba.conf lets ctrlz_migrator log in from. The role
+    # owns every table and can undo FORCE ROW LEVEL SECURITY, so its password is
+    # worth as much as the data; no other container can use it even if it
+    # learns it. Keep this address and the one in postgres/pg_hba.conf in step.
+    networks:
+      backend:
+        ipv4_address: 10.213.77.200
+
+  # One-shot key rotation for the TOTP seeds (spec 8.4):
+  #   docker compose --profile tools run --rm rekey rekey user_totp
+  # The second "rekey" is the subcommand, because run replaces the command. It
+  # runs as ctrlz_keytool, a login of its own, and is the only place that meets
+  # kek_user_totp. It was ctrlz_worker until review round 4 (db-r4-3, db-r4-6): the
+  # long-running worker reads the login codes it sends, so whatever could switch
+  # off or rewrite a second factor must not be reachable with its password.
+  # The same container clears the seeds of a lost key, after `ctrlz-admin keys
+  # declare-lost user_totp` has recorded it (review round 3, db-r3-1):
+  #   docker compose --profile tools run --rm rekey declare-lost user_totp --key-number N --yes
+  # It is here and not in the admin service because the admin role must not be able
+  # to switch off a tenant's second factor.
+  rekey:
+    dns: *no-external-dns
+    <<: *go-service
+    profiles: [tools]
+    restart: "no"
+    command: ["rekey"]
+    environment:
+      <<: *go-env
+      CTRLZ_DB_PASSWORD_FILE: /run/secrets/pg_keytool_password
+    secrets: [pg_keytool_password, kek_user_totp]
+    mem_limit: 128m
+    # The only address pg_hba.conf lets ctrlz_keytool log in from, like the
+    # migrator's: a copy of the password is of no use from another container.
+    # Keep this address and the one in postgres/pg_hba.conf in step.
+    networks:
+      backend:
+        ipv4_address: 10.213.77.201
+
+  # One-shot: applies a domain change on the server (spec P4 10.4), run through the host script
+  #   scripts/domain-apply.sh
+  # which runs this service, puts the .env it prints in place and recreates caddy, web-panel, api and admin. It runs
+  # as ctrlz_domain_apply, a login of its own that reads domain_settings and the panel and admin certificates and
+  # writes the applied_* columns, with the one secret web_intake_key that opens the sealed keys of those two
+  # certificates and that no other container holds. It reads the current .env (mounted read-only: a container that
+  # runs as the Caddy user must not hold write access to the compose directory, so it prints the new .env on stdout
+  # and the script renames it into place) and fills ctrlz-tls in the Caddy data volume with each host's certificate
+  # pair and the snippet the Caddyfile imports. The volume is /caddy-data here and /data in caddy; the snippet names
+  # the path caddy sees.
+  domain-apply:
+    dns: *no-external-dns
+    <<: *go-service
+    profiles: [tools]
+    restart: "no"
+    command: ["domain-apply"]
+    environment:
+      <<: *go-env
+      CTRLZ_DB_PASSWORD_FILE: /run/secrets/pg_domain_apply_password
+      CTRLZ_WEB_INTAKE_KEY_FILE: /run/secrets/web_intake_key
+      CTRLZ_DOMAIN_ENV_FILE: /compose/.env
+      CTRLZ_CADDY_TLS_DIR: /caddy-data/ctrlz-tls
+    secrets: [pg_domain_apply_password, web_intake_key]
+    volumes:
+      # The current .env, read-only. On a release the environment file lives outside the release (/etc/ctrlz/compose.env, p6-ops 3.3, 9.2), so its
+      # path is a variable that file sets; with none, the .env of this directory as before.
+      - ${CTRLZ_ENV_FILE:-./.env}:/compose/.env:ro
+      - caddy_data:/caddy-data
+    mem_limit: 128m
+    # The only address pg_hba.conf lets ctrlz_domain_apply log in from. Keep this address and the one in
+    # postgres/pg_hba.conf in step.
+    networks:
+      backend:
+        ipv4_address: 10.213.77.202
+
+  web-panel:
+    dns: *no-external-dns
+    <<: *hardened
+    # The image of deploy/docker/web.Dockerfile, built on the machine that runs the stack (spec 3.2):
+    #   docker build -f deploy/docker/web.Dockerfile --build-arg APP=panel --build-arg CTRLZ_VERSION="$(node scripts/ctrlz-version.mjs)" -t ctrlz/web-panel:dev .
+    # Never pulled: the name is a public-registry name, and whoever owned it there would serve the dashboard
+    # (the same reason as the Panel image above). The tag exists only on this machine, so a variable is the
+    # way to name another build, as for CTRLZ_IMAGE.
+    image: ${CTRLZ_WEB_PANEL_IMAGE:-ctrlz/web-panel:dev}
+    pull_policy: never
+    # The origins of the verify probe the page may connect to (10.3): written to the .env by domain-apply, read when
+    # this service is recreated, and used by the Next.js app for connect-src.
+    environment:
+      CTRLZ_VERIFY_ORIGIN: ${CTRLZ_VERIFY_ORIGIN:-}
+      # The heap bound of both web services (the lint needs it on each, at most 65% of the limit below). Measured on
+      # the test panel (D80, 2026-11-29), Node 26.13.1 next-server: V8 sizes its heap from the machine's RAM and
+      # ignores the cgroup (heap_size_limit 262 MiB under a 128 MiB limit), so it never collected before the kernel
+      # killed the process: at 128m the kernel log shows memcg OOM kills of next-server, web-panel restarted 8 times
+      # and web-admin once, and a burst of 300 page loads at 128m killed web-panel again. Without any limit, at rest the
+      # process holds about 50 MiB of cgroup memory (rss 95 MiB, heap 25 MiB); after 640 page loads, 20 at a time,
+      # the cgroup peaked at 131 MiB (panel) and 117 MiB (admin), with the heap at 72 and 65 MiB used (rss 184
+      # and 163 MiB: it counts the mapped binary, which the cgroup does not charge). So 128m was under the
+      # measured peak and 256m is twice it. The bound counts only V8 old space, and the cgroup also holds the young
+      # generation (up to about 30 MiB), about 30 MiB of native memory and the healthcheck below, a second node that
+      # docker exec starts every 10 s with this NODE_OPTIONS (about 40 MiB while it runs). So the bound is 150 MiB,
+      # about 58% of 256m: bound plus those three stays under the limit, and the heap is twice the 72 MiB measured.
+      # The first run at 256m was a probe container without the healthcheck and with a bound of 180 MiB, where that
+      # sum could reach the limit. Pages that render large API data after login are not measured: after a rollout
+      # check RestartCount and the "max" counter of memory.events of both containers.
+      # A host whose .env sets MEM_WEB must set NODE_HEAP_WEB beside it (about 60% of it): the default is for 256m.
+      NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_WEB:-150}
+    user: "65532:65532"
+    # Next's standalone server writes nothing under its own folder at run time (images are unoptimised and
+    # no page is cached on disk), so a read-only root holds with the one scratch directory below.
+    tmpfs: ["/tmp"]
+    # A page, never /logo.png or /icon.png. The files of public/ are served with 200 even when the proxy is
+    # broken: a wrong CTRLZ_VERIFY_ORIGIN makes every proxied request a 500 while the process stays up
+    # (spec 15.3, 15.5), and only a request that goes through the proxy sees it. /fa/login is public in
+    # both apps. The image has no curl or wget, and node is there anyway.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/fa/login',{redirect:'manual'}).then((r)=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: ${MEM_WEB:-256m}
+    networks: [web]
+
+  web-admin:
+    dns: *no-external-dns
+    <<: *hardened
+    # Built the same way, with --build-arg APP=admin.
+    image: ${CTRLZ_WEB_ADMIN_IMAGE:-ctrlz/web-admin:dev}
+    pull_policy: never
+    # The heap bound of web-panel above, for the same reason (its comment explains the margin).
+    environment:
+      NODE_OPTIONS: --max-old-space-size=${NODE_HEAP_WEB:-150}
+    user: "65532:65532"
+    # Next's standalone server writes nothing under its own folder at run time (images are unoptimised and
+    # no page is cached on disk), so a read-only root holds with the one scratch directory below.
+    tmpfs: ["/tmp"]
+    # A page, never /logo.png or /icon.png. The files of public/ are served with 200 even when the proxy is
+    # broken: a wrong CTRLZ_VERIFY_ORIGIN makes every proxied request a 500 while the process stays up
+    # (spec 15.3, 15.5), and only a request that goes through the proxy sees it. /fa/login is public in
+    # both apps. The image has no curl or wget, and node is there anyway.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/fa/login',{redirect:'manual'}).then((r)=>process.exit(r.status===200?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: ${MEM_WEB:-256m}
+    networks: [web]
+
+  postgres:
+    dns: *no-external-dns
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true", "seccomp=./seccomp.json"]
+    # Not the x-hardened block: the root file system stays writable and the user is the image's own. The entry still starts as root
+    # for one purpose and keeps these five capabilities for it alone: the entrypoint owns the data directory (CHOWN, FOWNER,
+    # DAC_OVERRIDE: the directory belongs to the server user and is mode 0700) and then drops to the server user for the life
+    # of the container (SETUID, SETGID). A server user holds no capability after that, so nothing in the container can open a raw
+    # socket (NET_RAW is in Docker's default set, not here) or spoof an address on its network.
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "SETUID", "SETGID", "FOWNER", "DAC_OVERRIDE"]
+    sysctls: {net.mptcp.enabled: "0"}
+    image: postgres:18.7@sha256:e754b839f447639b7004895f4d8a4bfcb4e9dbe3a1bc035f27f646562a16fd61
+    # The official entrypoint with the watchdog beside it (postgres/entrypoint.sh): the one party a
+    # compromised service role does not control. It ends a role's transaction older than
+    # CTRLZ_PG_WATCHDOG_MAX_TX seconds and a role's backend that holds, with no progress, a lock that a
+    # session has waited more than CTRLZ_PG_WATCHDOG_MAX_BLOCK seconds for, whatever timeouts the role set for itself
+    # (db-r15-7, db-r16-3). The entrypoint script is PID 1 and Postgres its child, so the watchdog is not
+    # an untracked child of the postmaster (its death would crash-restart the cluster, db-r16-10), and
+    # the healthcheck below needs a recent sweep, so a watchdog that does not run is visible (db-r16-4).
+    # internal/lint TestComposeWiresTheWatchdog holds this block to the scripts.
+    entrypoint: ["sh", "/ctrlz-postgres/entrypoint.sh"]
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-384MB}
+      - -c
+      - effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-1GB}
+      - -c
+      - work_mem=${PG_WORK_MEM:-4MB}
+      - -c
+      - maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-96MB}
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-67}
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_superuser_password
+      # Read by initdb/10-bootstrap.sh on the first start only.
+      CTRLZ_DB_NAME: ctrlz
+      CTRLZ_PG_CONN_MIGRATOR: ${CTRLZ_PG_CONN_MIGRATOR:-3}
+      CTRLZ_PG_CONN_TENANT: ${CTRLZ_PG_CONN_TENANT:-20}
+      CTRLZ_PG_CONN_HUB: ${CTRLZ_PG_CONN_HUB:-17}
+      CTRLZ_PG_CONN_COMPILER: ${CTRLZ_PG_CONN_COMPILER:-4}
+      CTRLZ_PG_CONN_WORKER: ${CTRLZ_PG_CONN_WORKER:-10}
+      CTRLZ_PG_CONN_ADMIN: ${CTRLZ_PG_CONN_ADMIN:-8}
+      CTRLZ_PG_CONN_TOOLS: ${CTRLZ_PG_CONN_TOOLS:-4}
+      CTRLZ_PG_STATEMENT_TIMEOUT: ${CTRLZ_PG_STATEMENT_TIMEOUT:-30s}
+      CTRLZ_PG_LOCK_TIMEOUT: ${CTRLZ_PG_LOCK_TIMEOUT:-5s}
+      CTRLZ_PG_IDLE_TX_TIMEOUT: ${CTRLZ_PG_IDLE_TX_TIMEOUT:-60s}
+      CTRLZ_PG_TX_TIMEOUT: ${CTRLZ_PG_TX_TIMEOUT:-120s}
+      # The watchdog (postgres/watchdog.sh) ends a service role's backend whose transaction is older than
+      # this many seconds, whatever settings the role gave itself (db-r15-7). Keep it above CTRLZ_PG_TX_TIMEOUT.
+      CTRLZ_PG_WATCHDOG_MAX_TX: ${CTRLZ_PG_WATCHDOG_MAX_TX:-300}
+      # ... and a service backend that holds a lock that a session has waited for more than this many
+      # seconds and has made no progress with it (idle in its transaction for that long), with the members
+      # of its role queued ahead of that waiter (db-r16-3). Keep it below CTRLZ_PG_LOCK_TIMEOUT, or an
+      # honest waiter gives up before it counts, and keep the interval a little below the gap between the
+      # two so a sweep falls inside the waiter's window.
+      CTRLZ_PG_WATCHDOG_MAX_BLOCK: ${CTRLZ_PG_WATCHDOG_MAX_BLOCK:-2}
+      # A holder that never goes idle (a chain of statements) is ended when its transaction is older than
+      # this many seconds and it blocks such a waiter (db-r16-23). Keep it above CTRLZ_PG_TX_TIMEOUT
+      # (db-r17-16): the one age an honest transaction cannot pass is the transaction_timeout that Postgres
+      # itself enforces, NOT lock_timeout (that bounds one wait, and an honest transaction takes several
+      # waits and runs statements of up to statement_timeout between them). Below it, an honest holder that
+      # makes progress would be ended; above it, only a role that removed its own timeout is.
+      CTRLZ_PG_WATCHDOG_MAX_HOLD: ${CTRLZ_PG_WATCHDOG_MAX_HOLD:-150}
+      CTRLZ_PG_WATCHDOG_INTERVAL: ${CTRLZ_PG_WATCHDOG_INTERVAL:-2}
+    secrets:
+      - pg_superuser_password
+      - pg_migrator_password
+      - pg_tenant_password
+      - pg_hub_password
+      - pg_compiler_password
+      - pg_worker_password
+      - pg_keytool_password
+      - pg_domain_apply_password
+      - pg_admin_password
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+      - ../../migrations/postgres/bootstrap:/ctrlz-bootstrap:ro
+      - ./postgres/entrypoint.sh:/ctrlz-postgres/entrypoint.sh:ro
+      - ./postgres/watchdog.sh:/ctrlz-postgres/watchdog.sh:ro
+    shm_size: ${PG_SHM_SIZE:-512m}
+    mem_limit: ${MEM_POSTGRES:-1536m}
+    healthcheck:
+      # Over the unix socket (psql's default directory is the server's, /var/run/postgresql; the path is not
+      # spelled out because the secret lint of the compose file reads any "/run" word as a secret path, and
+      # the watchdog test of the container pins the directory), as the postgres OS user, because pg_hba.conf lets that user in by peer
+      # authentication and rejects every other login that a probe could use. The earlier pg_isready over TCP
+      # opened a real connection as ctrlz_migrator, which pg_hba.conf rejects for every address but the
+      # migrate container's, and the server logged "FATAL: pg_hba.conf rejects connection" every 5 seconds.
+      # Now a rejection in the log is a fault again. A socket alone is not enough: the first-start init
+      # server listens on the socket only (listen_addresses is empty), and the Go roles cannot connect to
+      # it. So the check also asks the server for listen_addresses, which is empty there and '*' on the real
+      # server (postgresql.conf), and the container is healthy only when the real one listens.
+      # The second half asks the watchdog's own heartbeat (a sweep ran recently), so a watchdog that is not
+      # running, or cannot get in, makes the container unhealthy and the services that wait for it do not
+      # start (db-r16-4).
+      test: ["CMD-SHELL", "[ -n \"$$(gosu postgres psql -U postgres -d postgres --no-psqlrc -X -At -c 'SHOW listen_addresses')\" ] && sh /ctrlz-postgres/watchdog.sh --healthy"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 10s
+    networks: [backend]
+
+  # ClickHouse, the 26.8 LTS line (P5 3.4), pinned by digest. Five users, one secret each, and nothing
+  # depends on it: a ClickHouse that is down, full or whose migration fails stops no login, failover or
+  # revocation (the lint TestNoServiceDependsOnClickHouse holds this).
+  clickhouse:
+    dns: *no-external-dns
+    restart: unless-stopped
+    logging: *logging
+    security_opt: ["no-new-privileges:true", "seccomp=./seccomp.json"]
+    # Not the x-hardened block: the root file system stays writable and the user is the image's own. The entry still starts as root
+    # for one purpose and keeps these five capabilities for it alone: the entrypoint owns the data directory (CHOWN, FOWNER,
+    # DAC_OVERRIDE: the directory belongs to the server user and is mode 0700) and then drops to the server user for the life
+    # of the container (SETUID, SETGID). A server user holds no capability after that, so nothing in the container can open a raw
+    # socket (NET_RAW is in Docker's default set, not here) or spoof an address on its network.
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "SETUID", "SETGID", "FOWNER", "DAC_OVERRIDE"]
+    sysctls: {net.mptcp.enabled: "0"}
+    image: clickhouse/clickhouse-server:26.8@sha256:e49863ded96abdc0545bcd0320c1b99c979c18f27915eb6519a5546760d24cb9
+    # The official entrypoint would take the password from CLICKHOUSE_PASSWORD,
+    # which then stays in the server's environment for its whole life, writes it
+    # in clear into users.d, and puts it in the arguments of clickhouse-client
+    # when it creates CLICKHOUSE_DB. This wrapper does the user setup itself
+    # instead: it writes the SHA-256 of each of the five secrets into users.d, removes the
+    # built-in "default" user, and tells the entrypoint to leave users alone. The
+    # passwords are then in no environment and no argument. The grants, profiles and
+    # constraints of the five users are clickhouse/users.xml (mounted beside the file the
+    # wrapper writes, the two merge). The database "ctrlz" is created by the ClickHouse
+    # migrations (migrate-analytics), not by the entrypoint, which would need a password
+    # on its command line to do it.
+    #
+    # With the official user setup off, this script is the only thing standing
+    # between the server and a user without a password. So it stops, with a
+    # non-zero exit, on an empty secret and on a failed write (set -e): the
+    # entrypoint would otherwise start with the built-in "default" user and none
+    # of its own localhost-only fallback. All five files are checked before anything is written.
+    # CR and LF are removed from a secret before it is hashed because the Go services
+    # read the same file and drop a trailing CR LF (secret.FromFile), while the shell
+    # would keep the CR; a file of only CR LF is empty to both.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        if [ -z "$$(tr -d '\r\n' < /run/secrets/clickhouse_migrator_password)" ]; then
+          echo "clickhouse: the password file of ctrlz_migrator is empty or unreadable; not starting" >&2
+          exit 1
+        fi
+        if [ -z "$$(tr -d '\r\n' < /run/secrets/clickhouse_ingest_password)" ]; then
+          echo "clickhouse: the password file of ctrlz_ingest is empty or unreadable; not starting" >&2
+          exit 1
+        fi
+        if [ -z "$$(tr -d '\r\n' < /run/secrets/clickhouse_api_password)" ]; then
+          echo "clickhouse: the password file of ctrlz_api is empty or unreadable; not starting" >&2
+          exit 1
+        fi
+        if [ -z "$$(tr -d '\r\n' < /run/secrets/clickhouse_preview_password)" ]; then
+          echo "clickhouse: the password file of ctrlz_preview is empty or unreadable; not starting" >&2
+          exit 1
+        fi
+        if [ -z "$$(tr -d '\r\n' < /run/secrets/clickhouse_janitor_password)" ]; then
+          echo "clickhouse: the password file of ctrlz_janitor is empty or unreadable; not starting" >&2
+          exit 1
+        fi
+        # The two files that hold the grants, profiles, constraints and the server's access settings. A config
+        # user with no <grants> gets ALL, and a server with no ctrlz.xml reads tables that carry no row policy
+        # without a filter, so a missing file must stop the container and not leave five users with every
+        # right. Docker makes a missing bind source a directory (not a regular file) and an upgrade that
+        # copies the new Compose file but not the new clickhouse/ directory is how that happens.
+        for f in /etc/clickhouse-server/users.d/ctrlz-users.xml /etc/clickhouse-server/config.d/ctrlz.xml; do
+          if [ ! -f "$$f" ] || [ ! -s "$$f" ]; then
+            echo "clickhouse: $$f is missing, empty or not a regular file; not starting" >&2
+            exit 1
+          fi
+        done
+        hash_migrator=$$(tr -d '\r\n' < /run/secrets/clickhouse_migrator_password | sha256sum | cut -d' ' -f1)
+        hash_ingest=$$(tr -d '\r\n' < /run/secrets/clickhouse_ingest_password | sha256sum | cut -d' ' -f1)
+        hash_api=$$(tr -d '\r\n' < /run/secrets/clickhouse_api_password | sha256sum | cut -d' ' -f1)
+        hash_preview=$$(tr -d '\r\n' < /run/secrets/clickhouse_preview_password | sha256sum | cut -d' ' -f1)
+        hash_janitor=$$(tr -d '\r\n' < /run/secrets/clickhouse_janitor_password | sha256sum | cut -d' ' -f1)
+        cat > /etc/clickhouse-server/users.d/ctrlz-passwords.xml <<EOT
+        <clickhouse>
+          <users>
+            <default remove="remove"/>
+            <ctrlz_migrator><password_sha256_hex>$$hash_migrator</password_sha256_hex><profile>default</profile></ctrlz_migrator>
+            <ctrlz_ingest><password_sha256_hex>$$hash_ingest</password_sha256_hex><profile>ctrlz_ingest</profile></ctrlz_ingest>
+            <ctrlz_api><password_sha256_hex>$$hash_api</password_sha256_hex><profile>ctrlz_api</profile></ctrlz_api>
+            <ctrlz_preview><password_sha256_hex>$$hash_preview</password_sha256_hex><profile>ctrlz_preview</profile></ctrlz_preview>
+            <ctrlz_janitor><password_sha256_hex>$$hash_janitor</password_sha256_hex><profile>ctrlz_janitor</profile></ctrlz_janitor>
+          </users>
+        </clickhouse>
+        EOT
+        chown clickhouse:clickhouse /etc/clickhouse-server/users.d/ctrlz-passwords.xml
+        unset hash_migrator hash_ingest hash_api hash_preview hash_janitor
+        # One line that names no value: the server logs at warning level and a healthy start prints
+        # nothing, so without it the secret canary of the Compose smoke could not tell a wrapper that ran
+        # from a container that never started (round 9, admin-r9-4).
+        echo "clickhouse: the user file is written, starting the server"
+        exec /entrypoint.sh
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      # Sizes of P5 6.3 and 3.4. Each is a number of bytes from the profile; the sizes test adds them up
+      # and holds the sum under CH_MAX_SERVER_MEMORY_USAGE. The defaults are the small profile's.
+      CH_MAX_SERVER_MEMORY_USAGE: ${CH_MAX_SERVER_MEMORY_USAGE:-2000000000}
+      CH_QUERY_MAX_MEMORY: ${CH_QUERY_MAX_MEMORY:-83886080}
+      CH_QUERY_SPILL_BYTES: ${CH_QUERY_SPILL_BYTES:-41943040}
+      CH_QUERY_TMP_DISK: ${CH_QUERY_TMP_DISK:-536870912}
+      CH_USER_TMP_DISK: ${CH_USER_TMP_DISK:-2147483648}
+      CH_API_USER_MAX_MEMORY: ${CH_API_USER_MAX_MEMORY:-754974720}
+      CH_API_MAX_THREADS: ${CH_API_MAX_THREADS:-2}
+      CH_INGEST_MAX_MEMORY: ${CH_INGEST_MAX_MEMORY:-209715200}
+      CH_INGEST_USER_MAX_MEMORY: ${CH_INGEST_USER_MAX_MEMORY:-314572800}
+      CH_MARK_CACHE_SIZE: ${CH_MARK_CACHE_SIZE:-100663296}
+      CH_INDEX_MARK_CACHE_SIZE: ${CH_INDEX_MARK_CACHE_SIZE:-67108864}
+      CH_PRIMARY_INDEX_CACHE_SIZE: ${CH_PRIMARY_INDEX_CACHE_SIZE:-33554432}
+      CH_MERGES_SOFT_LIMIT: ${CH_MERGES_SOFT_LIMIT:-419430400}
+    secrets: [clickhouse_migrator_password, clickhouse_ingest_password, clickhouse_api_password, clickhouse_preview_password, clickhouse_janitor_password]
+    volumes:
+      - chdata:/var/lib/clickhouse
+      - ./clickhouse/ctrlz.xml:/etc/clickhouse-server/config.d/ctrlz.xml:ro
+      - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/ctrlz-users.xml:ro
+    ulimits:
+      nofile: {soft: 262144, hard: 262144}
+    mem_limit: ${MEM_CLICKHOUSE:-2304m}
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8123/ping || exit 1"]
+      interval: 10s
+      timeout: 4s
+      retries: 10
+      start_period: 20s
+    networks: [backend]
+
+  # One-shot: applies the ClickHouse migrations as ctrlz_migrator and exits (P5 3.4). It waits for `migrate`
+  # alone, for the image, and retries until ClickHouse answers; a failure restarts it. No service waits for it
+  # or for clickhouse: to the hub a missing table is the server's error and is retried, to api and worker it
+  # is analytics_unavailable.
+  migrate-analytics:
+    dns: *no-external-dns
+    <<: *go-service
+    restart: on-failure
+    command: ["migrate-analytics"]
+    environment:
+      <<: *go-env
+      CTRLZ_CH_ADDR: clickhouse:9000
+      CTRLZ_CH_USER: ctrlz_migrator
+      CTRLZ_CH_PASSWORD_FILE: /run/secrets/clickhouse_migrator_password
+    secrets: [clickhouse_migrator_password]
+    mem_limit: 128m
+    networks: [backend]
+
+  # The auth role of R44, once per trust zone (round 16, admin-r16-6, -7, -13): no eviction, append-only
+  # file every second, a fixed memory ceiling, and a server of its own for the api and for the admin. One
+  # shared instance had one maxmemory and one set of client slots, so whoever could reach it (a holder of
+  # either service credential, or any container on the backend network) could keep both limiters failing
+  # and, with them, every tenant's SMS code and the owner's console login. Valkey has no per-user quota,
+  # so the boundary is the process: each zone's server has its own maxmemory, its own ACL with one
+  # service user and its own volume, and sits on an internal network that only its own service shares
+  # (vk_api, vk_admin). The worker, the hub, Postgres and ClickHouse reach neither. The start line,
+  # with the ACL and the reasons, is deploy/compose/valkey/start.sh; the no-persistence "tail" instance
+  # arrives with its first user.
+  valkey-api:
+    dns: *no-external-dns
+    <<: *valkey
+    environment:
+      VK_ZONE: api
+      VK_MAXMEMORY: ${VALKEY_MAXMEMORY:-64mb}
+    secrets: [valkey_password_api]
+    volumes:
+      - valkey_api_data:/data
+      - ./valkey/valkey.conf:/etc/valkey/valkey.conf:ro
+      - ./valkey/start.sh:/etc/valkey/start.sh:ro
+      - ./valkey/maintain.sh:/etc/valkey/maintain.sh:ro
+      - ./valkey/sweep.lua:/etc/valkey/sweep.lua:ro
+      - ../../internal/ratelimit/lua:/etc/valkey/lua:ro
+    networks: [vk_api]
+
+  valkey-admin:
+    dns: *no-external-dns
+    <<: *valkey
+    environment:
+      VK_ZONE: admin
+      VK_MAXMEMORY: ${VALKEY_MAXMEMORY:-64mb}
+    secrets: [valkey_password_admin]
+    volumes:
+      - valkey_admin_data:/data
+      - ./valkey/valkey.conf:/etc/valkey/valkey.conf:ro
+      - ./valkey/start.sh:/etc/valkey/start.sh:ro
+      - ./valkey/maintain.sh:/etc/valkey/maintain.sh:ro
+      - ./valkey/sweep.lua:/etc/valkey/sweep.lua:ro
+      - ../../internal/ratelimit/lua:/etc/valkey/lua:ro
+    networks: [vk_admin]
+
+networks:
+  # Every bridge has a fixed name (p6-ops 9.5): the host firewall table (P6) and the operator name an interface, and
+  # Docker's own br-<hash> changes with every re-create. Linux allows 15 characters. The e2e files run their own
+  # projects, and a bridge name can exist once on a host, so e2e.yml drops these options (`!reset`).
+  # Four plain or internal bridges instead of one shared one (spec 17.2, finding
+  # 10). A port cannot be published from an internal network, so caddy and the
+  # hub have a plain bridge: caddy for its published ports, the hub for the route out
+  # and for the node port it publishes from P4; a container on one plain and several
+  # internal networks takes its route from the plain one.
+  # Afterwards only caddy shares a network with api or admin, and only caddy
+  # joins the web containers to them, so a compromised web container
+  # cannot reach api:8080 or admin:8081 with a forged X-Forwarded-For. api and
+  # admin have no route out either. Only caddy, hub and worker can reach out.
+  # The two web containers still share the one `web` network, so a compromised
+  # panel can open web-admin:3000 without Caddy's per-site rules (merge-r1-5,
+  # recorded for the P8 review: one internal network per web container).
+  # Dual stack, with a ULA range, on purpose. Docker publishes 80 and 443 on [::]
+  # as well. On an IPv4-only network it serves an IPv6 client through the
+  # userland proxy, which connects to caddy from the bridge gateway, so every IPv6
+  # visitor would reach caddy, and then api and admin, as one address and share every
+  # per-address limit (admin_login_net, the OTP caps): one abuser would lock the
+  # owner out over IPv6 (review round 3, admin-r3-10). With IPv6 enabled Docker
+  # forwards with ip6tables NAT, which keeps the client's source address. This
+  # needs the daemon's ip6tables, which is on by default since Docker 27. If the
+  # range clashes with a network of the host, change it here.
+  ingress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-cz-ingress
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd00:213:77:1::/64
+  # The node port's network is dual stack with a ULA range for the reason ingress is: a node on IPv6 must reach the
+  # hub under its own address, not as the userland proxy's gateway, or every IPv6 source would share one limit.
+  hub_ingress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-cz-hubin
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd00:213:77:2::/64
+  web:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-cz-web
+    internal: true
+  app:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-cz-app
+    internal: true
+    # A fixed subnet so caddy has a fixed address (see caddy). Containers get
+    # addresses from the lower half; caddy's is in the upper half. If the range
+    # clashes with a network of the host, change it here and in caddy's address and
+    # CTRLZ_TRUSTED_PROXY.
+    ipam:
+      config:
+        - subnet: 10.213.78.0/24
+          ip_range: 10.213.78.0/25  # caddy's dns, 10.213.78.253, is unassigned in the upper half: keep it so
+  # The worker alone: SMS gateways. Compose cannot name destinations; the
+  # drivers dial fixed hosts and a host firewall rule closes the rest (P6).
+  egress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-cz-egress
+  # One internal network for each Valkey zone, shared by that zone's server and its one service and by
+  # nobody else (round 16, admin-r16-6): a peer on backend, the worker or the hub for one, cannot reach either
+  # server, so it cannot hold its client slots or fill it.
+  vk_api:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-cz-vkapi
+    internal: true
+  vk_admin:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-cz-vkadm
+    internal: true
+  # No route out: database and ClickHouse cannot reach the internet,
+  # and nothing outside the stack can reach them.
+  backend:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-cz-backend
+    internal: true
+    # A fixed subnet so the migrator can be allowed by address (see migrate).
+    # Containers are given addresses from the lower half only; the migrator's
+    # is in the upper half. If this range clashes with a network of the host,
+    # change it here and in postgres/pg_hba.conf.
+    ipam:
+      config:
+        - subnet: 10.213.77.0/24
+          ip_range: 10.213.77.0/25  # the hub's dns, 10.213.77.253, is unassigned in the upper half: keep it so
+
+volumes:
+  pgdata:
+  chdata:
+  valkey_api_data:
+  valkey_admin_data:
+  caddy_data:
+  caddy_config:
+  hub_public:
+  api_spool:
+  artifacts:
+  hub_spool:
+
+secrets:
+  pg_superuser_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pg_superuser_password
+  pg_migrator_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pg_migrator_password
+  pg_tenant_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pg_tenant_password
+  pg_hub_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pg_hub_password
+  pg_compiler_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pg_compiler_password
+  pg_worker_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pg_worker_password
+  pg_keytool_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pg_keytool_password
+  pg_admin_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pg_admin_password
+  pg_domain_apply_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pg_domain_apply_password
+  clickhouse_migrator_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/clickhouse_migrator_password
+  clickhouse_ingest_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/clickhouse_ingest_password
+  clickhouse_api_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/clickhouse_api_password
+  clickhouse_preview_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/clickhouse_preview_password
+  clickhouse_janitor_password:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/clickhouse_janitor_password
+  valkey_password_api:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/valkey_password_api
+  valkey_password_admin:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/valkey_password_admin
+  # The panel-node trust (spec P4 3.3), made by scripts/gen-secrets.sh.
+  policy_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/policy_key
+  node_ca_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/node_ca_key
+  node_ca_pem:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/node_ca_pem
+  hub_tls_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/hub_tls_key
+  zone_ca_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/zone_ca_key
+  wildcard_intake_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/wildcard_intake_key
+  block_root_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/block_root_key
+  wildcard_intake_pub:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/wildcard_intake_pub
+  web_intake_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/web_intake_key
+  web_intake_pub:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/web_intake_pub
+  spool_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/spool_key
+  spool_key_prev:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/spool_key_prev
+  # P6 (p6-ops 3.3), made by scripts/gen-secrets.sh and mounted by the worker alone; acme_key_pub is the admin's too. egress_proxy is one line
+  # (http:// or socks5:// and an address and port, credentials allowed) or an empty file, the default: it is never in a database, a page or a log.
+  acme_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/acme_key
+  acme_key_pub:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/acme_key_pub
+  catalog_key:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/catalog_key
+  egress_proxy:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/egress_proxy
+  # One key file per domain (spec 8.1), derived from kek_root by
+  # scripts/gen-secrets.sh. kek_root itself is never mounted into a container.
+  kek_user_totp:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/kek_user_totp
+  kek_otp_delivery:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/kek_otp_delivery
+  kek_auth_mac:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/kek_auth_mac
+  kek_admin_totp:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/kek_admin_totp
+  kek_sms_cred:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/kek_sms_cred
+  kek_doh_token:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/kek_doh_token
+  kek_admin_mac:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/kek_admin_mac
+  # The signing key of invite links is admin's alone (D67); its public half, which is no secret, is the api's alone.
+  kek_invite_sign:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/kek_invite_sign
+  pub_invite_sign:
+    file: ${CTRLZ_SECRETS_DIR:-../../secrets}/pub_invite_sign

@@ -1,0 +1,955 @@
+package adminapi
+
+import (
+	"context"
+	"fmt"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"gopkg.in/yaml.v3"
+
+	"github.com/Kup1ng/CtrlZ-Panel/api"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/geoip"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+)
+
+// catRig is opsRig over the fake catalogue store: the generated strict handler behind the real router, with the admin principal planted.
+type catRig struct {
+	*opsRig
+	c *fakeCatalog
+}
+
+func newCatRig(t *testing.T) *catRig {
+	t.Helper()
+	c := newFakeCatalog()
+	r := &opsRig{t: t, admin: uuid.New(), now: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}
+	r.s = &Server{d: Deps{catalogStore: c, clock: func() time.Time { return r.now }, PanelHost: "panel.example.test", AdminHost: "admin.example.test"}}
+	r.h = r.router(r.admin)
+	return &catRig{opsRig: r, c: c}
+}
+
+func (r *catRig) patch(path string, body any) *opsResp { return r.do("PATCH", path, body) }
+
+// seedSources puts two registry sources in the fake: one the base (which cannot be switched off) and one filter list.
+func (r *catRig) seedSources() {
+	now := r.now
+	r.c.sources = []store.CatalogSource{
+		{ID: "base", Class: "services", Enabled: true, State: "ok", LastCheckedAt: &now, LastSuccessAt: &now},
+		{ID: "hagezi/light", Class: "filters", Enabled: true, State: "ok"},
+	}
+}
+
+func (r *catRig) revision(source, state string, counts, sample string, reasons ...string) store.CatalogRevision {
+	lic := "licence text\nline two"
+	rev := store.CatalogRevision{ID: uuid.New(), SourceID: source, State: state, Counts: []byte(counts), Origin: "online", Reasons: reasons, FetchedAt: r.now.Add(-time.Duration(len(r.c.revisions)) * time.Hour), Bytes: 1000, LicenceText: &lic}
+	if sample != "" {
+		rev.Sample = []byte(sample)
+	}
+	r.c.revisions[rev.ID.String()] = rev
+	return rev
+}
+
+func TestCatalogSourcesListAndSwitch(t *testing.T) {
+	r := newCatRig(t)
+	r.seedSources()
+	held := r.revision("hagezi/light", "held", `{"entries": 900}`, "")
+	r.revision("hagezi/light", "rejected", `{"entries": 10}`, "")
+	acc := r.revision("hagezi/light", "accepted", `{"entries": 1000}`, "")
+	_ = acc
+	r.c.stats = []store.CatalogSourceStat{{SourceID: "hagezi/light", AcceptedCounts: []byte(`{"entries": 1000}`), HeldRevision: held.ID, Rejected: 1}}
+
+	var list gen.CatalogSourceList
+	r.get("/catalog/sources").want(200, "").into(&list)
+	if len(list.Items) != 2 {
+		t.Fatalf("%d sources, want the two the registry knows", len(list.Items))
+	}
+	var light gen.CatalogSourceRow
+	for _, s := range list.Items {
+		if s.Id == "hagezi/light" {
+			light = s
+		}
+	}
+	if light.HeldRevisionId == nil || *light.HeldRevisionId != held.ID || light.RejectedCount != 1 || light.AcceptedEntries == nil || *light.AcceptedEntries != 1000 {
+		t.Fatalf("the row of the list does not carry its revisions: %+v", light)
+	}
+	if len(light.Feeds) == 0 {
+		t.Fatal("a source that feeds a mode lists the mode")
+	}
+
+	// The id of a source holds a slash, which the client sends as %2F; the route reads it back as one id.
+	var row gen.CatalogSourceRow
+	r.patch("/catalog/sources/hagezi%2Flight", map[string]any{"enabled": false}).want(200, "").into(&row)
+	if row.Enabled || string(row.State) != "off" || r.c.sources[1].Enabled {
+		t.Fatalf("the switch did not move: %+v", row)
+	}
+	if got := r.c.auditActions(); len(got) != 1 || got[0] != "catalog.source" {
+		t.Fatalf("audit = %v, want one catalog.source", got)
+	}
+	// The same switch again writes nothing.
+	r.patch("/catalog/sources/hagezi%2Flight", map[string]any{"enabled": false}).want(200, "")
+	if len(r.c.audits) != 1 {
+		t.Fatalf("a repeated switch wrote an audit row: %v", r.c.auditActions())
+	}
+	// The base stays on, and the refusal changes nothing.
+	r.patch("/catalog/sources/base", map[string]any{"enabled": false}).want(409, "source_required")
+	if !r.c.sources[0].Enabled || len(r.c.audits) != 1 {
+		t.Fatal("a refused switch of the base moved state")
+	}
+	r.patch("/catalog/sources/no-such-source", map[string]any{"enabled": false}).want(404, "not_found")
+}
+
+func TestCatalogRevisionReads(t *testing.T) {
+	r := newCatRig(t)
+	r.seedSources()
+	acc := r.revision("hagezi/light", "accepted", `{"entries": 1000}`, "")
+	held := r.revision("hagezi/light", "held", `{"entries": 1500, "added": 700, "removed": 200, "never_proxied_leaving": 3}`,
+		`{"added": ["new.example.test"], "removed": ["old.example.test", "gone.example.test"]}`, "churn", "licence")
+
+	var list gen.CatalogRevisionList
+	r.get("/catalog/sources/hagezi%2Flight/revisions").want(200, "").into(&list)
+	if len(list.Items) != 2 {
+		t.Fatalf("%d revisions, want 2", len(list.Items))
+	}
+	r.get("/catalog/sources/not-a-source/revisions").want(404, "not_found")
+
+	var d gen.CatalogRevisionDetail
+	r.get("/catalog/revisions/"+held.ID.String()).want(200, "").into(&d)
+	if d.AddedCount != 700 || d.RemovedCount != 200 || d.NeverProxiedLeaving == nil || *d.NeverProxiedLeaving != 3 {
+		t.Fatalf("counts: %+v", d)
+	}
+	if len(d.Sample.Added) != 1 || len(d.Sample.Removed) != 2 || d.LicenceText == nil || d.AcceptedLicenceText == nil || d.AcceptedCounts == nil || d.AcceptedCounts.Entries != 1000 {
+		t.Fatalf("sample or licence texts missing: %+v", d)
+	}
+	// An accepted revision has no accepted one to stand beside.
+	var a gen.CatalogRevisionDetail
+	r.get("/catalog/revisions/"+acc.ID.String()).want(200, "").into(&a)
+	if a.AcceptedLicenceText != nil || a.AcceptedCounts != nil {
+		t.Fatal("the accepted revision is shown beside itself")
+	}
+	r.get("/catalog/revisions/"+uuid.NewString()).want(404, "not_found")
+}
+
+func TestCatalogDecisions(t *testing.T) {
+	r := newCatRig(t)
+	r.seedSources()
+	held := r.revision("hagezi/light", "held", `{"entries": 1500}`, "")
+	rejected := r.revision("hagezi/multi", "rejected", `{"entries": 5}`, "")
+	accepted := r.revision("hagezi/pro", "accepted", `{"entries": 5}`, "")
+
+	var acc gen.CatalogAccepted
+	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", held.ID), map[string]any{"note": "looked at it"}).want(202, "").into(&acc)
+	req := r.c.requests[acc.RequestId]
+	if req.Kind != "accept" || !strings.Contains(string(req.Params), held.ID.String()) || req.RequestedBy != r.admin {
+		t.Fatalf("the request the worker will read is wrong: %+v", req)
+	}
+	// The same decision again while the first waits is one request: request_running, and nothing new. The 409 carries the open request's id, so the
+	// page follows it as it would its own.
+	var busy opsEnvelope
+	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", held.ID), map[string]any{"note": "looked at it"}).want(409, "request_running").into(&busy)
+	if len(busy.Fields) != 1 || busy.Fields[0].Name != "request_id" || busy.Fields[0].Code != acc.RequestId.String() {
+		t.Fatalf("request_running names %+v, want the open request %s", busy.Fields, acc.RequestId)
+	}
+	// The id is a uuid, which starts with a digit as often as not: the document's Error schema has to let a field code say it (A1-r2-4).
+	var doc struct {
+		Components struct {
+			Schemas struct {
+				Error struct {
+					Properties struct {
+						Fields struct {
+							Items struct {
+								Properties struct {
+									Code struct {
+										MaxLength int    `yaml:"maxLength"`
+										Pattern   string `yaml:"pattern"`
+									} `yaml:"code"`
+								} `yaml:"properties"`
+							} `yaml:"items"`
+						} `yaml:"fields"`
+					} `yaml:"properties"`
+				} `yaml:"Error"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(api.Admin(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	code := doc.Components.Schemas.Error.Properties.Fields.Items.Properties.Code
+	// The uuids of the test are random; ten of them include several that start with a digit.
+	for range 10 {
+		id := uuid.Must(uuid.NewV7()).String()
+		if !regexp.MustCompile(code.Pattern).MatchString(id) || len(id) > code.MaxLength {
+			t.Fatalf("the Error schema refuses %s as a field code (pattern %q, max %d)", id, code.Pattern, code.MaxLength)
+		}
+	}
+	// Another note is not another ask (the note is not part of what the ask is), and a reject of the same held revision is not allowed beside the accept.
+	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", held.ID), map[string]any{"note": "a different note"}).want(409, "request_running")
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reject", held.ID), nil).want(409, "request_running")
+	if len(r.c.requests) != 1 || len(r.c.audits) != 1 {
+		t.Fatalf("a refused decision wrote: %d requests, %d audit rows", len(r.c.requests), len(r.c.audits))
+	}
+	// When the worker is done with it the revision can be decided again (here it is still held, as a failed request would leave it).
+	r.finish(acc.RequestId)
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reject", held.ID), nil).want(202, "")
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reject", held.ID), nil).want(409, "request_running")
+	// A revision that is not held cannot be accepted or rejected; one that is not rejected cannot be reopened.
+	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", accepted.ID), nil).want(409, "revision_state")
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reject", rejected.ID), nil).want(409, "revision_state")
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reopen", held.ID), nil).want(409, "revision_state")
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reopen", rejected.ID), nil).want(202, "")
+	// A reopen while one waits is request_running too, and a missing revision is not_found for all three.
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reopen", rejected.ID), nil).want(409, "request_running")
+	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", uuid.New()), nil).want(404, "not_found")
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reject", uuid.New()), nil).want(404, "not_found")
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reopen", uuid.New()), nil).want(404, "not_found")
+	for _, a := range r.c.audits {
+		if a.Action != "catalog.request" {
+			t.Fatalf("a decision wrote %s", a.Action)
+		}
+	}
+}
+
+// finish is what the worker does to a request it has answered: it is no longer open.
+func (r *catRig) finish(id uuid.UUID) {
+	q := r.c.requests[id]
+	q.State = "done"
+	r.c.requests[id] = q
+	for k, v := range r.c.open {
+		if v == id {
+			delete(r.c.open, k)
+		}
+	}
+}
+
+func TestCatalogRebuildAndRestore(t *testing.T) {
+	r := newCatRig(t)
+	r.seedSources()
+	r.c.versions = []store.CatalogVersion{
+		{Version: 12, State: "current", Trigger: "schedule", Report: []byte(`{"services": {"held": [
+			{"slug": "netflix", "reason": "growth", "old": 10, "new": 40, "rows_sha256": "` + strings.Repeat("a", 64) + `"},
+			{"slug": "big", "reason": "limit", "old": 10, "new": 3000, "rows_sha256": "` + strings.Repeat("b", 64) + `"}]}}`)},
+		{Version: 11, State: "previous", Trigger: "schedule"},
+	}
+	var acc gen.CatalogAccepted
+	r.post("/catalog/versions:rebuild", map[string]any{}).want(202, "").into(&acc)
+	r.post("/catalog/versions:rebuild", map[string]any{}).want(409, "request_running")
+
+	take := func(slug, sum string) any {
+		return map[string]any{"accept_imports": []map[string]string{{"slug": slug, "rows_sha256": sum}}}
+	}
+	// A pair the report does not list, a digest that is not the one it shows, and a row set over the limit are all revision_state.
+	before := len(r.c.requests)
+	r.post("/catalog/versions:rebuild", take("unlisted", strings.Repeat("a", 64))).want(409, "revision_state")
+	r.post("/catalog/versions:rebuild", take("netflix", strings.Repeat("c", 64))).want(409, "revision_state")
+	r.post("/catalog/versions:rebuild", take("big", strings.Repeat("b", 64))).want(409, "revision_state")
+	if len(r.c.requests) != before {
+		t.Fatal("a refused rebuild queued a request")
+	}
+	// While a rebuild is open another one, with a subset of its own, is the open one: it would only hold the worker twice.
+	r.post("/catalog/versions:rebuild", take("netflix", strings.Repeat("a", 64))).want(409, "request_running")
+	r.finish(acc.RequestId)
+	r.post("/catalog/versions:rebuild", take("netflix", strings.Repeat("a", 64))).want(202, "")
+
+	// Restore: the previous version exists, so a plain restore is queued.
+	r.post("/catalog/versions:restore", map[string]any{}).want(202, "")
+	r.post("/catalog/versions:restore", map[string]any{}).want(409, "request_running")
+
+	// One source: nothing to restore without a previous revision, then the person-only rule of 6.5.
+	r.post("/catalog/versions:restore", map[string]any{"source": "hagezi/light"}).want(409, "nothing_to_restore")
+	r.post("/catalog/versions:restore", map[string]any{"source": "nope"}).want(404, "not_found")
+	r.revision("base", "previous", `{"entries": 1, "never_proxied_leaving": 40}`, "")
+	cur := r.revision("base", "accepted", `{"entries": 2}`, "")
+	r.post("/catalog/versions:restore", map[string]any{"source": "base"}).want(409, "revision_state")
+	r.post("/catalog/versions:restore", map[string]any{"source": "base", "replaces": uuid.NewString()}).want(409, "revision_state")
+	r.post("/catalog/versions:restore", map[string]any{"source": "base", "replaces": cur.ID.String()}).want(202, "")
+	// `replaces` is meant only for the three sources a person decides: elsewhere it would make every body a new digest (A1-r3-3).
+	r.post("/catalog/versions:restore", map[string]any{"replaces": cur.ID.String()}).want(422, "validation_failed")
+	r.post("/catalog/versions:restore", map[string]any{"source": "hagezi/light", "replaces": cur.ID.String()}).want(422, "validation_failed")
+	// Another source needs no revision named.
+	r.revision("hagezi/light", "previous", `{"entries": 1}`, "")
+	r.post("/catalog/versions:restore", map[string]any{"source": "hagezi/light"}).want(202, "")
+
+	// With no previous version nothing can go back.
+	r.c.versions = r.c.versions[:1]
+	r.post("/catalog/versions:restore", map[string]any{}).want(409, "nothing_to_restore")
+}
+
+func TestCatalogStatusAndVersions(t *testing.T) {
+	r := newCatRig(t)
+	built := r.now.Add(-time.Hour)
+	rep := func(entries, services int) []byte {
+		return []byte(fmt.Sprintf(`{"modes": {"ads/strict": {"before": 1, "after": %d}}, "categories": {"video": %d},
+			"no_redirect": {"added": {"Count": 4}, "removed": {"Count": 1}},
+			"lines": [{"ID": "S1", "Required": true, "Total": 0}, {"ID": "S7", "Required": false, "Total": 2, "Samples": ["foo: one domain, not reviewed"]}],
+			"services": {"drops": {"denylist": {"Count": 9}}}}`, entries, services))
+	}
+	r.c.versions = []store.CatalogVersion{
+		{Version: 3, State: "current", Trigger: "admin", BuiltAt: &built, ReleasedAt: &built, Report: rep(150, 12), Inputs: []byte(`{"sources": {"base": "r2", "hagezi/light": "r9"}}`)},
+		{Version: 2, State: "previous", Trigger: "schedule", Report: rep(100, 10), Inputs: []byte(`{"sources": {"base": "r2", "hagezi/light": "r8"}}`)},
+		{Version: 1, State: "retired", Trigger: "fixture", Report: rep(90, 9)},
+		{Version: 4, State: "failed", Trigger: "schedule", CreatedAt: built},
+	}
+	held := r.revision("hagezi/light", "held", `{"entries": 1}`, "")
+	r.c.stats = []store.CatalogSourceStat{{SourceID: "hagezi/light", HeldRevision: held.ID}}
+	id := uuid.New()
+	n := int64(2)
+	r.c.nodes = []store.CatalogNodeVersion{{ID: id, Name: "node-a", CatalogVersion: &n}, {ID: uuid.New(), Name: "node-b"}}
+	r.revision("base", "accepted", `{"entries": 3}`, "")
+	prev := r.revision("base", "previous", `{"entries": 2, "never_proxied_leaving": 12}`, "")
+	_ = prev
+
+	var st gen.CatalogStatus
+	r.get("/catalog/status").want(200, "").into(&st)
+	if st.Current == nil || st.Current.Version != 3 || st.Previous == nil || st.Previous.Version != 2 || st.HeldCount != 1 || st.Failed == nil || st.Failed.Version != 4 {
+		t.Fatalf("status: %+v", st)
+	}
+	if st.Current.Changes.FilterEntriesDelta != 50 || st.Current.Changes.ServicesDelta != 2 || st.Current.Changes.NeverProxiedAdded != 4 ||
+		len(st.Current.Changes.SourcesChanged) != 1 || st.Current.Changes.SourcesChanged[0] != "hagezi/light" {
+		t.Fatalf("changes: %+v", st.Current.Changes)
+	}
+	if len(st.Nodes) != 2 || st.Nodes[1].CatalogVersion != nil {
+		t.Fatalf("nodes: %+v", st.Nodes)
+	}
+	if len(st.RestoreSources) != 1 || st.RestoreSources[0].Leaves == nil || *st.RestoreSources[0].Leaves != 12 {
+		t.Fatalf("restore sources: %+v", st.RestoreSources)
+	}
+
+	var page gen.CatalogVersionPage
+	r.get("/catalog/versions?limit=2").want(200, "").into(&page)
+	if len(page.Items) != 2 || page.NextCursor == nil || page.Items[0].Version != 4 {
+		t.Fatalf("first page: %+v", page)
+	}
+	var next gen.CatalogVersionPage
+	r.get("/catalog/versions?limit=2&cursor="+*page.NextCursor).want(200, "").into(&next)
+	if len(next.Items) != 2 || next.Items[0].Version != 2 || next.NextCursor != nil {
+		t.Fatalf("second page: %+v", next)
+	}
+	r.get("/catalog/versions?cursor=!!").want(422, "validation_failed")
+
+	var d gen.CatalogVersionDetail
+	r.get("/catalog/versions/3").want(200, "").into(&d)
+	if len(d.Report.Gate) != 2 || !d.Report.Gate[0].Passed || d.Report.Gate[1].Passed || d.Report.Gate[1].Count == nil || *d.Report.Gate[1].Count != 2 {
+		t.Fatalf("gate: %+v", d.Report.Gate)
+	}
+	if d.Report.Drops["denylist"] == nil {
+		t.Fatalf("drops: %+v", d.Report.Drops)
+	}
+	r.get("/catalog/versions/99").want(404, "not_found")
+
+	// Coverage reads the same report, and a one-domain service named by S7 is not reviewed while one it does not name is not known to be.
+	r.c.services["foo"] = store.CatalogAdminService{Slug: "foo", Category: "video", NameEN: "Foo", NameFA: "فو", State: "available", Domains: 1}
+	r.c.services["irani"] = store.CatalogAdminService{Slug: "irani", Category: "social", NameEN: "Irani", NameFA: "ایرانی", State: "available", Iranian: true, Domains: 3}
+	var cov gen.CatalogCoverage
+	r.get("/catalog/coverage").want(200, "").into(&cov)
+	if cov.Version == nil || *cov.Version != 3 || len(cov.Iranian) != 1 || len(cov.OneDomain) != 1 || cov.OneDomain[0].SingleReviewed {
+		t.Fatalf("coverage: %+v", cov)
+	}
+	var video gen.CatalogCategoryCoverage
+	for _, c := range cov.Categories {
+		if c.Id == "video" {
+			video = c
+		}
+	}
+	if video.Services != 1 || video.OneDomain != 1 {
+		t.Fatalf("category counts: %+v", video)
+	}
+
+	// A request that the page follows.
+	req := uuid.New()
+	msg := "bad_input"
+	r.c.requests[req] = store.CatalogRequest{ID: req, Kind: "rebuild", State: "failed", Error: &msg}
+	var row gen.CatalogRequestRow
+	r.get("/catalog/requests/"+req.String()).want(200, "").into(&row)
+	if string(row.State) != "failed" || row.Error == nil || *row.Error != msg {
+		t.Fatalf("request: %+v", row)
+	}
+	r.get("/catalog/requests/"+uuid.NewString()).want(404, "not_found")
+}
+
+func TestCatalogFilterRows(t *testing.T) {
+	r := newCatRig(t)
+	r.c.filters = []store.CatalogAdminFilter{
+		{ID: "ads-trackers", NameEN: "Ads", NameFA: "تبلیغات", Category: "privacy", State: "available", Modes: []store.CatalogAdminMode{{ID: "strict", Entries: 100}}},
+		{ID: "porn", NameEN: "Adult", NameFA: "بزرگسال", State: "unavailable", Modes: []store.CatalogAdminMode{{ID: "strict", Entries: 0}}},
+	}
+	r.c.sources = []store.CatalogSource{{ID: "hagezi/pro", Class: "filters", Enabled: true, State: "stale"}}
+	var list gen.CatalogFilterRowList
+	r.get("/catalog/filters").want(200, "").into(&list)
+	if len(list.Items) != 2 || list.Items[0].Name.Fa != "تبلیغات" || list.Items[0].Modes[0].Entries != 100 {
+		t.Fatalf("filters: %+v", list)
+	}
+	if string(list.Items[1].Modes[0].State) != "unavailable" {
+		t.Fatalf("an unavailable filter's mode is %q", list.Items[1].Modes[0].State)
+	}
+}
+
+// ---- services ---------------------------------------------------------------------------------------------------------------------------
+
+func (r *catRig) seedServices() {
+	r.c.services["netflix"] = store.CatalogAdminService{Slug: "netflix", Category: "video", NameEN: "Netflix", NameFA: "نتفلیکس", State: "available", Origin: "base", Domains: 2, NameFAReviewed: true, WireID: 5, Logo: "netflix"}
+	r.c.domains["netflix"] = []store.CatalogAdminDomain{{Pattern: "netflix.com", Kind: "domain", Origin: "base", Check: "alive"}, {Pattern: "nflxvideo.net", Kind: "domain", Origin: "base", Check: "dead"}}
+	r.c.services["digikala"] = store.CatalogAdminService{Slug: "digikala", Category: "social", NameEN: "Digikala", NameFA: "دیجی‌کالا", State: "available", Origin: "base", Iranian: true, Domains: 1}
+	r.c.domains["digikala"] = []store.CatalogAdminDomain{{Pattern: "digikala.com", Kind: "domain", Origin: "base", Check: "alive"}}
+	r.c.denylist = []string{"cdn.example.test"}
+	r.c.noRedir = []string{"digikala.com"}
+}
+
+func TestCatalogServiceReads(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	var page gen.CatalogServicePage
+	r.get("/catalog/services").want(200, "").into(&page)
+	if len(page.Items) != 2 || len(page.Categories) != 2 || page.Items[0].Slug != "digikala" {
+		t.Fatalf("page: %+v", page)
+	}
+	r.get("/catalog/services?limit=1").want(200, "").into(&page)
+	if len(page.Items) != 1 || page.NextCursor == nil {
+		t.Fatalf("limit: %+v", page)
+	}
+	var second gen.CatalogServicePage
+	r.get("/catalog/services?limit=1&cursor="+*page.NextCursor).want(200, "").into(&second)
+	if len(second.Items) != 1 || second.Items[0].Slug != "netflix" || second.NextCursor != nil {
+		t.Fatalf("second page: %+v", second)
+	}
+	var one gen.CatalogServicePage
+	r.get("/catalog/services?flag=one_domain").want(200, "").into(&one)
+	if len(one.Items) != 1 || one.Items[0].Slug != "digikala" || !slices.Contains(one.Items[0].Flags, "one_domain") {
+		t.Fatalf("flag filter: %+v", one.Items)
+	}
+
+	var d gen.CatalogServiceDetail
+	r.get("/catalog/services/netflix").want(200, "").into(&d)
+	if len(d.Domains) != 2 || d.Domains[1].Check != "dead" || len(d.Flags) != 1 || d.Flags[0] != "dead" {
+		t.Fatalf("detail: %+v", d)
+	}
+	r.get("/catalog/services/nothing").want(404, "not_found")
+}
+
+func (r *catRig) serviceBody(slug string, domains ...string) map[string]any {
+	var ds []map[string]string
+	for _, d := range domains {
+		ds = append(ds, map[string]string{"pattern": d, "kind": "domain"})
+	}
+	return map[string]any{"slug": slug, "category": "video", "name_en": "Example", "name_fa": "نمونه", "domains": ds, "iranian": false, "risk": false}
+}
+
+func TestCatalogServiceCreateRefusals(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.s.d.IsParentDomain = func(n string) bool { return n == "parent.example.test" }
+	r.s.d.LogoKnown = func(s string) bool { return s == "netflix" }
+	r.c.sizes = store.CatalogSizes{Services: 10, ServiceDomains: 10}
+	reason := func(body map[string]any, status int, code, field string) {
+		t.Helper()
+		a := r.post("/catalog/services", body).want(status, code)
+		if field != "" {
+			var e opsEnvelope
+			a.into(&e)
+			if len(e.Fields) == 0 || e.Fields[0].Code != field && e.Fields[0].Name != field {
+				t.Fatalf("the first field names %+v, want the reason %q", e.Fields, field)
+			}
+		}
+		if len(r.c.overrides) != 0 || len(r.c.audits) != 0 {
+			t.Fatalf("a refused create wrote %d overrides and %d audit rows", len(r.c.overrides), len(r.c.audits))
+		}
+	}
+	reason(r.serviceBody("netflix", "other.example.test"), 409, "slug_taken", "")
+	pending := r.serviceBody("fresh", "fresh.example.test")
+	pending["logo"] = "no-such-logo"
+	reason(pending, 422, "logo_unknown", "")
+	reason(r.serviceBody("fresh", "com"), 422, "domain_refused", "invalid")
+	reason(r.serviceBody("fresh", "co.uk"), 422, "domain_refused", "public_suffix")
+	reason(r.serviceBody("fresh", "x.cdn.example.test"), 422, "domain_refused", "denylist")
+	reason(r.serviceBody("fresh", "netflix.com"), 422, "domain_refused", "other_service")
+	reason(r.serviceBody("fresh", "parent.example.test"), 422, "domain_refused", "parent")
+	reason(r.serviceBody("fresh", "shop.digikala.com"), 422, "iranian_name", "")
+	reason(r.serviceBody("fresh", "fresh.ir"), 422, "iranian_name", "")
+	bad := r.serviceBody("fresh", "fresh.example.test")
+	bad["category"] = "nothing"
+	reason(bad, 422, "validation_failed", "category")
+	r.c.sizes.ServiceDomains = 100_000
+	reason(r.serviceBody("fresh", "fresh.example.test"), 422, "domain_refused", "limit")
+}
+
+func TestCatalogServiceCreatePatchAndDomains(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.s.d.LogoKnown = func(s string) bool { return s == "netflix" }
+	body := r.serviceBody("fresh", "fresh.example.test", "FRESH.example.test", "cdn.fresh.example.test")
+	body["logo"] = "netflix"
+	var d gen.CatalogServiceDetail
+	r.post("/catalog/services", body).want(201, "").into(&d)
+	if d.Origin != "admin" || len(d.Domains) != 2 || d.Domains[0].Origin != "admin" || d.NameFaReviewed != true {
+		t.Fatalf("created: %+v", d)
+	}
+	// One override for the service and one per domain, each audited once, and no audit row names a slug or a pattern.
+	if len(r.c.overrides) != 3 || len(r.c.audits) != 3 {
+		t.Fatalf("%d overrides and %d audit rows, want 3 and 3", len(r.c.overrides), len(r.c.audits))
+	}
+	for _, a := range r.c.audits {
+		if a.Action != "catalog.override_add" || strings.Contains(string(a.Params), "fresh") || strings.Contains(a.Target, "fresh") {
+			t.Fatalf("audit row %s %s %s", a.Action, a.Target, a.Params)
+		}
+	}
+	// The service is not in the table until the next build, but the effective view shows it.
+	r.get("/catalog/services/fresh").want(200, "")
+	r.post("/catalog/services", body).want(409, "slug_taken")
+
+	// A patch merges into the one row: the old row goes, a new one is written, and the answer shows both edits.
+	r.patch("/catalog/services/fresh", map[string]any{"name_en": "Renamed"}).want(200, "")
+	r.patch("/catalog/services/fresh", map[string]any{"risk": true}).want(200, "").into(&d)
+	if d.NameEn != "Renamed" || !d.Risk || len(r.c.overrides) != 3 {
+		t.Fatalf("merged edit: %+v, %d overrides", d, len(r.c.overrides))
+	}
+	if got := strings.Join(r.c.auditActions()[3:], ","); got != "catalog.override_delete,catalog.override_add,catalog.override_delete,catalog.override_add" {
+		t.Fatalf("audit of two patches: %s", got)
+	}
+	// A patch of a service of the base is a `set`.
+	r.patch("/catalog/services/netflix", map[string]any{"state": "deprecated"}).want(200, "").into(&d)
+	ov, _, _ := r.c.CatalogOverrideGet("service", "netflix")
+	if string(d.State) != "deprecated" || ov.Op != "set" {
+		t.Fatalf("base patch: state %s op %s", d.State, ov.Op)
+	}
+	n := len(r.c.overrides)
+	r.patch("/catalog/services/netflix", map[string]any{"logo": "no-such-logo"}).want(422, "logo_unknown")
+	r.patch("/catalog/services/netflix", map[string]any{"category": "nothing"}).want(422, "validation_failed")
+	r.patch("/catalog/services/digikala", map[string]any{"iranian": false}).want(422, "iranian_name")
+	r.patch("/catalog/services/nothing", map[string]any{"risk": true}).want(404, "not_found")
+	if len(r.c.overrides) != n {
+		t.Fatal("a refused patch wrote")
+	}
+
+	// Domains: add one, remove a base one, and undo each with the opposite request.
+	r.post("/catalog/services/netflix/domains", map[string]any{"add": []map[string]string{{"pattern": "nflx.example.test", "kind": "full"}}, "remove": []string{"nflxvideo.net"}}).want(200, "").into(&d)
+	var patterns []string
+	for _, x := range d.Domains {
+		patterns = append(patterns, string(x.Pattern))
+	}
+	if strings.Join(patterns, ",") != "netflix.com,nflx.example.test" {
+		t.Fatalf("domains after edit: %v", patterns)
+	}
+	count := len(r.c.overrides)
+	r.post("/catalog/services/netflix/domains", map[string]any{"remove": []string{"nflx.example.test"}}).want(200, "")
+	if len(r.c.overrides) != count-1 {
+		t.Fatal("removing a pending add must delete its override")
+	}
+	r.post("/catalog/services/netflix/domains", map[string]any{"add": []map[string]string{{"pattern": "nflxvideo.net", "kind": "domain"}}}).want(200, "").into(&d)
+	if len(d.Domains) != 2 || len(r.c.overrides) != count-2 {
+		t.Fatalf("adding back a removed domain must delete the remove override: %d overrides", len(r.c.overrides))
+	}
+	n = len(r.c.overrides)
+	r.post("/catalog/services/netflix/domains", map[string]any{"add": []map[string]string{{"pattern": "shop.digikala.com", "kind": "domain"}}}).want(422, "iranian_name")
+	r.post("/catalog/services/netflix/domains", map[string]any{"add": []map[string]string{{"pattern": "net", "kind": "domain"}}}).want(422, "domain_refused")
+	r.post("/catalog/services/netflix/domains", map[string]any{"add": []map[string]string{{"pattern": "digikala.com", "kind": "domain"}}}).want(422, "domain_refused")
+	r.post("/catalog/services/nothing/domains", map[string]any{"add": []map[string]string{{"pattern": "a.example.test", "kind": "domain"}}}).want(404, "not_found")
+	if len(r.c.overrides) != n {
+		t.Fatal("a refused domain edit wrote")
+	}
+	// The body of a patch with a region the registry does not know is a field error.
+	r.patch("/catalog/services/netflix", map[string]any{"allowed_regions": []string{"ZZ"}}).want(422, "validation_failed")
+	r.patch("/catalog/services/netflix", map[string]any{"allowed_regions": []string{"DE"}}).want(200, "")
+}
+
+// TestCatalogServiceWriteRefusalCodes drives each refusal of the service writes with the path and the code written out, which is what
+// internal/lint/errorcodes_test.go reads to hold that every documented code is asserted.
+func TestCatalogServiceWriteRefusalCodes(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.s.d.LogoKnown = func(s string) bool { return s == "netflix" }
+	logo := r.serviceBody("fresh", "fresh.example.test")
+	logo["logo"] = "no-such-logo"
+	r.post("/catalog/services", logo).want(422, "logo_unknown")
+	r.post("/catalog/services", r.serviceBody("fresh", "com")).want(422, "domain_refused")
+	r.post("/catalog/services", r.serviceBody("fresh", "shop.digikala.com")).want(422, "iranian_name")
+	cat := r.serviceBody("fresh", "fresh.example.test")
+	cat["category"] = "nothing"
+	r.post("/catalog/services", cat).want(422, "validation_failed")
+	r.post("/catalog/services/netflix/domains", map[string]any{}).want(422, "validation_failed")
+	if len(r.c.overrides) != 0 || len(r.c.audits) != 0 {
+		t.Fatal("a refusal wrote")
+	}
+}
+
+// TestCatalogListRefusalCodes is the same for the list edits.
+func TestCatalogListRefusalCodes(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	add := func(p string) map[string]any {
+		return map[string]any{"add": []map[string]string{{"pattern": p, "note": "x"}}}
+	}
+	r.post("/catalog/lists/no-redirect", add("com")).want(422, "pattern_invalid")
+	r.post("/catalog/lists/no-redirect", add("shop.example.ir")).want(422, "tld_rule")
+	r.post("/catalog/lists/no-redirect", add("netflix.com")).want(422, "covers_service")
+	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": "digikala.com", "note": "x"}}}).want(422, "iranian_name")
+	r.post("/catalog/lists/protected", map[string]any{"add": []map[string]any{{"pattern": "x.example.test", "scope": "host", "note": "x"}}}).want(422, "validation_failed")
+	if len(r.c.overrides) != 0 || len(r.c.audits) != 0 {
+		t.Fatal("a refusal wrote")
+	}
+}
+
+func TestCatalogServiceCheck(t *testing.T) {
+	r := newCatRig(t)
+	var acc gen.CatalogAccepted
+	r.post("/catalog/services:check", nil).want(202, "").into(&acc)
+	if r.c.requests[acc.RequestId].Kind != "check_domains" {
+		t.Fatal("the request is not a domain check")
+	}
+	r.post("/catalog/services:check", nil).want(409, "request_running")
+}
+
+// ---- lists and overrides ----------------------------------------------------------------------------------------------------------------
+
+func TestCatalogListReadsAndEdits(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: "a.example.test", Origin: "base", Scope: "domain"}, {Pattern: "b.example.test", Origin: "admin", Scope: "host", Flags: []string{"import"}}}
+	r.c.lists["protected"] = []store.CatalogAdminListRow{{Pattern: "gov.ir", Origin: "base"}}
+	var page gen.CatalogListPage
+	r.get("/catalog/lists/no-redirect?limit=1").want(200, "").into(&page)
+	if len(page.Items) != 1 || page.NextCursor == nil || page.Items[0].Scope == nil {
+		t.Fatalf("page: %+v", page)
+	}
+	r.get("/catalog/lists/no-redirect?origin=admin").want(200, "").into(&page)
+	if len(page.Items) != 1 || page.Items[0].Pattern != "b.example.test" {
+		t.Fatalf("origin filter: %+v", page)
+	}
+	r.get("/catalog/lists/protected").want(200, "").into(&page)
+	if page.Items[0].Scope != nil {
+		t.Fatal("a list with no scope shows none")
+	}
+	r.get("/catalog/lists/nothing").want(404, "not_found")
+
+	edit := func(list string, body any) *opsResp { return r.post("/catalog/lists/"+list, body) }
+	adds := func(p, note string) map[string]any {
+		return map[string]any{"add": []map[string]string{{"pattern": p, "note": note}}}
+	}
+	// The refusals, each one with nothing written.
+	edit("no-redirect", adds("com", "x")).want(422, "pattern_invalid")
+	edit("no-redirect", adds("Not A Name", "x")).want(422, "pattern_invalid")
+	edit("no-redirect", adds("shop.example.ir", "x")).want(422, "tld_rule")
+	edit("no-redirect", adds("netflix.com", "x")).want(422, "covers_service")
+	edit("protected", map[string]any{"add": []map[string]any{{"pattern": "x.example.test", "scope": "host", "note": "x"}}}).want(422, "validation_failed")
+	edit("no-redirect", map[string]any{"remove": []map[string]string{{"pattern": "digikala.com", "note": "x"}}}).want(422, "iranian_name")
+	if len(r.c.overrides) != 0 || len(r.c.audits) != 0 {
+		t.Fatalf("a refused edit wrote %d overrides and %d audit rows", len(r.c.overrides), len(r.c.audits))
+	}
+	// The protected list takes .ir names that the never-proxied list refuses; both a suffix rule and the label rule are the list's own.
+	edit("protected", adds("gov.example.ir", "x")).want(200, "")
+	var ovs gen.CatalogOverrideList
+	edit("no-redirect", adds("new.example.test", "added by hand")).want(200, "").into(&ovs)
+	if len(ovs.Items) != 2 {
+		t.Fatalf("overrides: %+v", ovs)
+	}
+	ov, _, _ := r.c.CatalogOverrideGet("no_redirect", "new.example.test")
+	if ov.Op != "add" || !strings.Contains(string(ov.Value), `"domain"`) || ov.Note == nil || *ov.Note != "added by hand" {
+		t.Fatalf("override: %+v", ov)
+	}
+	// A removal of the row the admin just added deletes that override; a removal of another row is a remove override.
+	edit("no-redirect", map[string]any{"remove": []map[string]string{{"pattern": "new.example.test", "note": "undo"}}}).want(200, "")
+	edit("no-redirect", map[string]any{"remove": []map[string]string{{"pattern": "a.example.test", "note": "gone"}}}).want(200, "")
+	ov, found, _ := r.c.CatalogOverrideGet("no_redirect", "a.example.test")
+	if !found || ov.Op != "remove" {
+		t.Fatalf("remove override: %+v", ov)
+	}
+	if _, still, _ := r.c.CatalogOverrideGet("no_redirect", "new.example.test"); still {
+		t.Fatal("the undone add is still there")
+	}
+}
+
+func TestCatalogOverridesListAndDelete(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	note := "a note"
+	id1, _, _ := r.c.CatalogOverrideAdd("protected", "x.example.test", "add", nil, &note, r.admin)
+	idBuilt, _, _ := r.c.CatalogOverrideAdd("service", "netflix", "add", []byte(`{}`), nil, r.admin)
+	idPending, _, _ := r.c.CatalogOverrideAdd("service", "not-built-yet", "add", []byte(`{}`), nil, r.admin)
+	var list gen.CatalogOverrideList
+	r.get("/catalog/overrides").want(200, "").into(&list)
+	if len(list.Items) != 3 {
+		t.Fatalf("overrides: %+v", list)
+	}
+	r.delete("/catalog/overrides/"+id1.String()).want(204, "")
+	r.delete("/catalog/overrides/"+id1.String()).want(404, "not_found")
+	// A service the build has already made stays: deprecate it instead. One it has not made yet can be taken back.
+	r.delete("/catalog/overrides/"+idBuilt.String()).want(409, "service_permanent")
+	r.delete("/catalog/overrides/"+idPending.String()).want(204, "")
+	if got := strings.Join(r.c.auditActions(), ","); got != "catalog.override_delete,catalog.override_delete" {
+		t.Fatalf("audit: %s", got)
+	}
+}
+
+// ---- GeoIP ------------------------------------------------------------------------------------------------------------------------------
+
+type fakeGeo struct{ seen []netip.Prefix }
+
+func (g *fakeGeo) Lookup(p netip.Prefix) geoip.Info {
+	g.seen = append(g.seen, p)
+	return geoip.Info{Country: "DE", City: "Berlin", ASN: 64500}
+}
+func (g *fakeGeo) NetworkName(asn uint32) string { return fmt.Sprintf("AS%d Example", asn) }
+func (g *fakeGeo) Size(k geoip.Kind) int64 {
+	if k == geoip.KindCity {
+		return 4096
+	}
+	return 0
+}
+
+func TestCatalogGeoip(t *testing.T) {
+	r := newCatRig(t)
+	next := r.now.Add(6 * time.Hour)
+	r.c.classes = []store.UpdateClass{{Class: "geoip", NextTryAt: &next}}
+	r.c.geoip = []store.CatalogGeoipFile{{Kind: "city", Version: "2026-12", BuiltAt: r.now.Add(-48 * time.Hour), Active: true}}
+	var g gen.CatalogGeoip
+	r.get("/catalog/geoip").want(200, "").into(&g)
+	if len(g.Files) != 1 || g.NextTryAt == nil || !g.NextTryAt.Equal(next) || g.Files[0].SizeBytes != nil {
+		t.Fatalf("geoip: %+v", g)
+	}
+	// With the reader the file in use shows its size; a file the reader has not open shows none.
+	r.s.d.GeoIP = &fakeGeo{}
+	r.c.geoip = append(r.c.geoip, store.CatalogGeoipFile{Kind: "asn", Version: "2026-12", BuiltAt: r.now, Active: true})
+	r.get("/catalog/geoip").want(200, "").into(&g)
+	if len(g.Files) != 2 || g.Files[0].SizeBytes == nil || *g.Files[0].SizeBytes != 4096 || g.Files[1].SizeBytes != nil {
+		t.Fatalf("geoip sizes: %+v", g)
+	}
+	r.s.d.GeoIP = nil
+
+	// Without a service the lookup is unavailable; with one it answers and never stores the address.
+	r.get("/catalog/geoip/lookup?addr=203.0.113.7").want(503, "service_unavailable")
+	geo := &fakeGeo{}
+	r.s.d.GeoIP = geo
+	var l gen.CatalogGeoipLookup
+	r.get("/catalog/geoip/lookup?addr=203.0.113.7").want(200, "").into(&l)
+	if l.Country == nil || *l.Country != "DE" || l.Asn == nil || *l.Asn != 64500 || l.Network == nil || len(geo.seen) != 1 || geo.seen[0].Bits() != 32 {
+		t.Fatalf("lookup: %+v seen %v", l, geo.seen)
+	}
+	r.get("/catalog/geoip/lookup?addr=::ffff:203.0.113.7").want(200, "")
+	if geo.seen[1].Addr().Is4In6() {
+		t.Fatal("a mapped address is looked up as the IPv4 one")
+	}
+	r.get("/catalog/geoip/lookup?addr=not-an-address").want(422, "validation_failed")
+	r.get("/catalog/geoip/lookup?addr=fe80::1%25eth0").want(422, "validation_failed")
+	if len(r.c.audits) != 0 {
+		t.Fatal("a lookup wrote an audit row")
+	}
+}
+
+// ---- the effective state ----------------------------------------------------------------------------------------------------------------
+
+// The build applies an override and does not judge it, so a route that judged only the tables of the last build would accept two edits that are each
+// fine against the tables and make a set the next build refuses (S3, the limits), and a refused build stops every release. These tests make the edits
+// before any build has run.
+func TestCatalogEditsAreJudgedAgainstPendingOverrides(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.post("/catalog/services", r.serviceBody("svc-a", "shared.example.test")).want(201, "")
+	// A second service may not take what the first has pending, in a create or in a domain edit of a built service.
+	r.post("/catalog/services", r.serviceBody("svc-b", "shared.example.test")).want(422, "domain_refused")
+	add := func(p string) map[string]any {
+		return map[string]any{"add": []map[string]string{{"pattern": p, "kind": "domain"}}}
+	}
+	r.post("/catalog/services/netflix/domains", add("shared.example.test")).want(422, "domain_refused")
+	if len(r.c.overrides) != 2 {
+		t.Fatalf("a refusal wrote: %d overrides", len(r.c.overrides))
+	}
+	// A domain a service has pending removal of is free for another, and taking the removal back is refused while the other holds it.
+	r.post("/catalog/services/netflix/domains", map[string]any{"remove": []string{"nflxvideo.net"}}).want(200, "")
+	r.post("/catalog/services", r.serviceBody("svc-c", "nflxvideo.net")).want(201, "")
+	rm, _, _ := r.c.CatalogOverrideGet("service_domain", "netflix/nflxvideo.net")
+	before := len(r.c.overrides)
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "domain_refused")
+	if len(r.c.overrides) != before {
+		t.Fatalf("a refused delete moved: %d overrides, want %d", len(r.c.overrides), before)
+	}
+}
+
+func TestCatalogLimitsCountPendingOverrides(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.sizes = store.CatalogSizes{ServiceDomains: source.MaxServiceDomainsTotal - 2}
+	r.post("/catalog/services", r.serviceBody("svc-a", "a.example.test")).want(201, "")
+	r.post("/catalog/services", r.serviceBody("svc-b", "b.example.test")).want(201, "")
+	// The table is two under the limit, and the two services are not in it yet.
+	r.post("/catalog/services", r.serviceBody("svc-c", "c.example.test")).want(422, "domain_refused")
+
+	r.c.sizes = store.CatalogSizes{Protected: source.MaxProtected}
+	add := func(p string) map[string]any {
+		return map[string]any{"add": []map[string]string{{"pattern": p, "note": "x"}}}
+	}
+	r.post("/catalog/lists/protected", add("a.example.test")).want(422, "pattern_invalid")
+}
+
+func TestCatalogRefusalAfterAWriteRollsBack(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	// The first domain is fine and is written; the second is another service's. The whole request leaves nothing.
+	body := map[string]any{"add": []map[string]string{{"pattern": "good.example.test", "kind": "domain"}, {"pattern": "digikala.com", "kind": "domain"}}}
+	r.post("/catalog/services/netflix/domains", body).want(422, "domain_refused")
+	if len(r.c.overrides) != 0 || len(r.c.audits) != 0 {
+		t.Fatalf("a refused request left %d overrides and %d audit rows", len(r.c.overrides), len(r.c.audits))
+	}
+	// A create whose second domain is refused leaves not even the service.
+	r.post("/catalog/services", r.serviceBody("fresh", "fresh.example.test", "digikala.com")).want(422, "domain_refused")
+	if len(r.c.overrides) != 0 || len(r.c.audits) != 0 {
+		t.Fatalf("a refused create left %d overrides and %d audit rows", len(r.c.overrides), len(r.c.audits))
+	}
+}
+
+func TestCatalogDeletingAPendingServiceTakesItsDomains(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.post("/catalog/services", r.serviceBody("fresh", "fresh.example.test", "two.example.test")).want(201, "")
+	svc, _, _ := r.c.CatalogOverrideGet("service", "fresh")
+	r.delete("/catalog/overrides/"+svc.ID.String()).want(204, "")
+	if len(r.c.overrides) != 0 {
+		t.Fatalf("the domains of the deleted service stayed: %d overrides", len(r.c.overrides))
+	}
+	if got := len(r.c.audits); got != 6 {
+		t.Fatalf("%d audit rows, want the 3 adds and the 3 deletes", got)
+	}
+	// The same slug and domain can be made again: nothing stale is in the way.
+	r.post("/catalog/services", r.serviceBody("fresh", "fresh.example.test")).want(201, "")
+	// The override of one key written twice is a conflict that says what it is, not a running request.
+	if _, created, _ := r.c.CatalogOverrideAdd("service", "x", "add", nil, nil, r.admin); !created {
+		t.Fatal("the fake refused a new key")
+	}
+	err := r.c.WithCatalog(context.Background(), false, func(g catalogTx) error {
+		if err := r.s.insertOverride(g, r.admin, "service", "x", "add", nil, nil); err == nil || !strings.Contains(err.Error(), "slug_taken") {
+			t.Errorf("a service key written twice: %v", err)
+		}
+		if err := r.s.insertOverride(g, r.admin, "protected", "x.example.test", "add", nil, nil); err != nil {
+			return err
+		}
+		if err := r.s.insertOverride(g, r.admin, "protected", "x.example.test", "add", nil, nil); err == nil || !strings.Contains(err.Error(), "conflict") {
+			t.Errorf("a list key written twice: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCatalogDeletingAnIranianSetIsJudged(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.patch("/catalog/services/netflix", map[string]any{"iranian": true}).want(200, "")
+	r.post("/catalog/services/netflix/domains", map[string]any{"add": []map[string]string{{"pattern": "shop.digikala.com", "kind": "domain"}}}).want(200, "")
+	set, _, _ := r.c.CatalogOverrideGet("service", "netflix")
+	before := len(r.c.overrides)
+	// Undone, the service is not Iranian again and holds an Iranian name.
+	r.delete("/catalog/overrides/"+set.ID.String()).want(422, "iranian_name")
+	if len(r.c.overrides) != before {
+		t.Fatal("a refused delete moved")
+	}
+}
+
+// Deleting a pending add of a never-proxied name takes the name off the list as far as the next build goes, so it is judged as the list's
+// remove path is: an Iranian service's name stays (A1-r3-4).
+func TestCatalogDeletingANeverProxiedAddKeepsAnIranianName(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	// The name is on the list through the pending add alone: the table does not hold it.
+	r.c.noRedir = nil
+	ir, _, _ := r.c.CatalogOverrideAdd("no_redirect", "digikala.com", "add", nil, nil, r.admin)
+	plain, _, _ := r.c.CatalogOverrideAdd("no_redirect", "plain.example.test", "add", nil, nil, r.admin)
+	before := len(r.c.overrides)
+	r.delete("/catalog/overrides/"+ir.String()).want(422, "iranian_name")
+	if len(r.c.overrides) != before {
+		t.Fatal("a refused delete moved")
+	}
+	r.delete("/catalog/overrides/"+plain.String()).want(204, "")
+}
+
+// An add of a name the table already holds is redundant: deleting it changes nothing the build sees, so an Iranian service's name does not
+// refuse it, and neither does a table row of scope domain above the name (A1-r4-1).
+func TestCatalogDeletingARedundantNeverProxiedAddIsAllowed(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices() // the table holds digikala.com
+	same, _, _ := r.c.CatalogOverrideAdd("no_redirect", "digikala.com", "add", nil, nil, r.admin)
+	r.delete("/catalog/overrides/"+same.String()).want(204, "")
+	r.c.noRedir = []string{"com"}
+	above, _, _ := r.c.CatalogOverrideAdd("no_redirect", "digikala.com", "add", nil, nil, r.admin)
+	r.delete("/catalog/overrides/"+above.String()).want(204, "")
+}
+
+func TestCatalogNeverProxiedScopeDecidesWhatItCovers(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.services["api-only"] = store.CatalogAdminService{Slug: "api-only", Category: "video", NameEN: "A", NameFA: "ا", State: "available", Origin: "base", Domains: 1, NameFAReviewed: true}
+	r.c.domains["api-only"] = []store.CatalogAdminDomain{{Pattern: "api.foo.example.test", Kind: "domain", Origin: "base"}}
+	add := func(scope string) map[string]any {
+		return map[string]any{"add": []map[string]string{{"pattern": "foo.example.test", "scope": scope, "note": "x"}}}
+	}
+	// A row of scope domain would reach the service's name; a row of scope host does not.
+	r.post("/catalog/lists/no-redirect", add("domain")).want(422, "covers_service")
+	r.post("/catalog/lists/no-redirect", add("host")).want(200, "")
+}
+
+// A removal taken back restores a row, and a list that is at its limit with an add pending in the removed row's place cannot take it.
+func TestCatalogDeletingARemoveIsJudgedAgainstTheLimit(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.sizes = store.CatalogSizes{Protected: source.MaxProtected}
+	rm, _, _ := r.c.CatalogOverrideAdd("protected", "old.example.test", "remove", nil, nil, r.admin)
+	_, _, _ = r.c.CatalogOverrideAdd("protected", "new.example.test", "add", nil, nil, r.admin)
+	// The table holds the limit, the pending remove frees one place and the pending add takes it: undone, the list is one over.
+	before := len(r.c.overrides)
+	r.delete("/catalog/overrides/"+rm.String()).want(422, "pattern_invalid")
+	if len(r.c.overrides) != before {
+		t.Fatalf("a refused delete moved: %d overrides, want %d", len(r.c.overrides), before)
+	}
+}
+
+// A build that keeps failing makes a new, higher version each time. The current and the previous versions are found by state, so 150 failed ones
+// above them leave the page its current version, its previous one and the one-click way back (A1-r2-3, A1-r2-6).
+func TestCatalogStatusAndRestoreFindVersionsByStateNotByWindow(t *testing.T) {
+	r := newCatRig(t)
+	built := r.now.Add(-time.Hour)
+	r.c.versions = []store.CatalogVersion{
+		{Version: 1, State: "previous", Trigger: "schedule", Report: []byte(`{}`)},
+		{Version: 2, State: "current", Trigger: "schedule", BuiltAt: &built, ReleasedAt: &built, Report: []byte(`{}`)},
+	}
+	for v := int64(3); v < 153; v++ {
+		r.c.versions = append(r.c.versions, store.CatalogVersion{Version: v, State: "failed", Trigger: "schedule", CreatedAt: built})
+	}
+	var st gen.CatalogStatus
+	r.get("/catalog/status").want(200, "").into(&st)
+	if st.Current == nil || st.Current.Version != 2 || st.Previous == nil || st.Previous.Version != 1 || st.Failed == nil || st.Failed.Version != 152 {
+		t.Fatalf("status: current %+v previous %+v failed %+v", st.Current, st.Previous, st.Failed)
+	}
+	r.post("/catalog/versions:restore", map[string]any{}).want(202, "")
+	// The pair restore names no source and no revision, so its params hold neither member and not the nil uuid.
+	for _, q := range r.c.requests {
+		if q.Kind == "restore" && string(q.Params) != "{}" {
+			t.Fatalf("restore params %s, want {}", q.Params)
+		}
+	}
+}
+
+// An admin takes a never-proxied row off the list, gives a service a name under it (which the edit route allows while the row is hidden), and then
+// takes the removal back. Undone, the row would cover the domain, which the edit route refuses to add, so the delete is refused too (A1-r2-7).
+func TestCatalogDeletingANeverProxiedRemoveIsJudgedAgainstCoveredServices(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.noRedir = []string{"foo.example.test"}
+	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": "foo.example.test", "note": "x"}}}).want(200, "")
+	rm, found, _ := r.c.CatalogOverrideGet("no_redirect", "foo.example.test")
+	if !found {
+		t.Fatal("the removal was not written")
+	}
+	r.c.domains["netflix"] = append(r.c.domains["netflix"], store.CatalogAdminDomain{Pattern: "cdn.foo.example.test", Kind: "domain", Origin: "admin"})
+	before := len(r.c.overrides)
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "covers_service")
+	if len(r.c.overrides) != before {
+		t.Fatalf("a refused delete moved: %d overrides, want %d", len(r.c.overrides), before)
+	}
+	// With no such name the same delete goes through.
+	r.c.domains["netflix"] = r.c.domains["netflix"][:len(r.c.domains["netflix"])-1]
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(204, "")
+}
