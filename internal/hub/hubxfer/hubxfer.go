@@ -518,8 +518,8 @@ func (s *Service) FetchBlob(req *hubv1.FetchBlobRequest, srv grpc.ServerStreamin
 		if errors.Is(err, os.ErrNotExist) {
 			return status.Error(codes.NotFound, "no such blob")
 		}
-		// The Catalog logs a broken file itself, once per refresh: a line per call here would let a node set the log volume.
-		return status.Error(codes.Unavailable, "try again")
+		// Logged on every call, unlike a catalogue table: this is the operator's only sign of an artifacts volume that is damaged or was written to.
+		return s.readErr(err)
 	}
 	defer f.Close()
 	return s.sendFile(ctx, node, f, size, req.GetOffset(), srv)
@@ -533,7 +533,8 @@ func (s *Service) fetchTable(ctx context.Context, node uuid.UUID, req *hubv1.Fet
 		if errors.Is(err, os.ErrNotExist) {
 			return status.Error(codes.NotFound, "no such blob")
 		}
-		return s.readErr(err)
+		// The Catalog logs a broken file itself, once per refresh: a line per call here would let a node set the log volume.
+		return status.Error(codes.Unavailable, "try again")
 	}
 	defer f.Close()
 	return s.sendFile(ctx, node, f, size, req.GetOffset(), srv)

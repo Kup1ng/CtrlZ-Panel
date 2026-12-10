@@ -134,3 +134,29 @@ func TestARollbackEntryIsNamedOnlyByItsExactVersion(t *testing.T) {
 		t.Fatalf("the rollback was not released 60 s after the canary reported the restored version: cursor %d", q.Cursor("other"))
 	}
 }
+
+// A hub restart or a failover empties the queue's memory of the highest version it wrote, so the first entry after it that restores a lower version is
+// not known as a rollback from history. The canary's own report says it: it holds 12 and the entry carries 11 (N2-r2-2).
+func TestARollbackAfterARestartIsNamedOnlyByItsExactVersion(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	q := New(Config{Now: c.now, Cap: 10 * time.Minute})
+	q.SetOrder([]string{"canary", "other"})
+	q.Stream("canary", true)
+	q.Stream("other", true)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 12})
+	q.WrittenVersion(1, Catalog, 11)
+	q.Ack("canary", 1, true)
+	for i := 0; i < 90; i += 5 {
+		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 12})
+		c.add(5 * time.Second)
+	}
+	if q.Cursor("other") != 0 {
+		t.Fatal("the restoring entry was released on heartbeats that still report the newer version")
+	}
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 11})
+	c.add(61 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 11})
+	if q.Cursor("other") != 1 {
+		t.Fatalf("the entry was not released 60 s after the canary reported its version: cursor %d", q.Cursor("other"))
+	}
+}

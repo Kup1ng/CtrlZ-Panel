@@ -139,25 +139,26 @@ func (x *Index) Open(hash []byte) (*os.File, int64, error) {
 	}
 	f, st, err := x.tree.OpenFile(TablesDir + "/" + hex.EncodeToString(hash))
 	if err != nil {
-		s.warnOnce(x.log, hash, "a served catalogue table cannot be opened")
+		if s.first(hash) && x.log != nil {
+			x.log.Warn("a served catalogue table cannot be opened")
+		}
 		return nil, 0, ErrFile
 	}
 	if st.Size() != want {
 		f.Close()
-		s.warnOnce(x.log, hash, "a served catalogue table has another size than its row")
+		if s.first(hash) && x.log != nil {
+			x.log.Warn("a served catalogue table has another size than its row")
+		}
 		return nil, 0, ErrFile
 	}
 	return f, want, nil
 }
 
-// warnOnce logs msg for a hash once per snapshot, so the line is a sign for the operator and not a counter of a node's requests.
-func (s *snapshot) warnOnce(log *slog.Logger, hash []byte, msg string) {
-	if log == nil {
-		return
-	}
-	if _, seen := s.warned.LoadOrStore([32]byte(hash), struct{}{}); !seen {
-		log.Warn(msg)
-	}
+// first says whether this is the first fault of the hash in this snapshot, so the caller logs once per snapshot: the line is a sign for the operator
+// and not a counter of a node's requests. The message stays at the call, a constant, as the closed-values lint wants.
+func (s *snapshot) first(hash []byte) bool {
+	_, seen := s.warned.LoadOrStore([32]byte(hash), struct{}{})
+	return !seen
 }
 
 type unit string

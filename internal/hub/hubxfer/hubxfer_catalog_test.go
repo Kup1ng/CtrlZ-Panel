@@ -2,12 +2,15 @@ package hubxfer_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/grpc/codes"
@@ -186,5 +189,43 @@ func TestFetchBlobOfATableNeedsANodeIdentity(t *testing.T) {
 	st := &stream[hubv1.BlobChunk]{ctx: t.Context()}
 	if err := w.svc.FetchBlob(&hubv1.FetchBlobRequest{Hash: h}, st); status.Code(err) != codes.Unauthenticated || len(st.sent) != 0 {
 		t.Fatalf("no identity: %v", err)
+	}
+}
+
+// lineCounter is a slog handler that only counts the records it gets.
+type lineCounter struct{ n *atomic.Int64 }
+
+func (h lineCounter) Enabled(context.Context, slog.Level) bool  { return true }
+func (h lineCounter) Handle(context.Context, slog.Record) error { h.n.Add(1); return nil }
+func (h lineCounter) WithAttrs([]slog.Attr) slog.Handler        { return h }
+func (h lineCounter) WithGroup(string) slog.Handler             { return h }
+
+// A node sets the rate of its own FetchBlob calls, so a broken served table must not write a line per call: the Catalog logs it once per refresh (N2-r1-5).
+// A profile blob that fails its hash is the opposite: this door is the operator's only sign of a damaged artifacts volume, so every call logs (N2-r2-1, r2-3).
+func TestFetchBlobLogsABrokenBlobButNotABrokenTable(t *testing.T) {
+	w := newWorld(t)
+	c := newTables(t)
+	var n atomic.Int64
+	w.svc = hubxfer.New(hubxfer.Service{Log: w.log, Bounds: w.bounds, Files: w.files, Catalog: c, Logger: slog.New(lineCounter{&n})})
+	broken := c.put(t, "broken", []byte("x"))
+	c.err[string(broken)] = errors.New("the file is not what its row says")
+	const calls = 5
+	for range calls {
+		if _, err := fetch(t, w, broken, 0); status.Code(err) != codes.Unavailable {
+			t.Fatalf("a broken served table: %v", err)
+		}
+	}
+	if got := n.Load(); got != 0 {
+		t.Fatalf("a broken served table wrote %d lines for %d calls; the Catalog logs it once per refresh", got, calls)
+	}
+	sum := sha256.Sum256([]byte("what the name says"))
+	w.files.put(t, hex.EncodeToString(sum[:]), []byte("what the volume holds"))
+	for range calls {
+		if _, err := fetch(t, w, sum[:], 0); status.Code(err) != codes.Unavailable {
+			t.Fatalf("a profile blob that fails its hash: %v", err)
+		}
+	}
+	if got := n.Load(); got != calls {
+		t.Fatalf("a damaged profile blob wrote %d lines for %d calls; each must be logged", got, calls)
 	}
 }

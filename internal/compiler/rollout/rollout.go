@@ -176,6 +176,11 @@ func (q *Queue) WrittenVersion(seq uint64, class Class, version uint64) {
 		for _, id := range q.order {
 			if n := q.nodes[id]; n != nil && n.stream {
 				h.canary = id
+				// topVersion is memory and a hub restart or a failover empties it, so the canary says too: a node that reports a version above the
+				// one the entry carries holds a newer set, and this entry restores an older one (N2-r2-2).
+				if version != 0 && n.health.CatalogVersion > version {
+					h.rollback = true
+				}
 				break
 			}
 		}
