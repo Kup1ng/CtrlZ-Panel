@@ -1,0 +1,561 @@
+// Package dbtest runs the compiler over a real, migrated database as the role it logs in as. It is a package of its own
+// because its TestMain starts a container, which the unit tests of internal/compiler must not need.
+package dbtest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"sync"
+	"testing"
+	"time"
+	_ "time/tzdata" // the zone of a seeded Endpoint, in a runner with no zoneinfo
+
+	"github.com/google/uuid"
+
+	policyv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/policy/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/quarantine"
+	"github.com/Kup1ng/CtrlZ-Shared/sysnames"
+	"github.com/Kup1ng/CtrlZ-Shared/wire"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalogfx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store/catalogtest"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
+)
+
+var cluster *testpg.Cluster
+
+func TestMain(m *testing.M) {
+	os.Exit(testpg.RunMain(m, func(c *testpg.Cluster) { cluster = c }))
+}
+
+type fetcher struct{ a compiler.Artifacts }
+
+func (f fetcher) Fetch(hash [32]byte, _ policyv1.BlobKind, _ uint64) ([]byte, bool) {
+	b, err := f.a.Get(hash[:])
+	return b, err == nil
+}
+
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time { return c.t }
+
+type world struct {
+	ctx  context.Context
+	db   *testpg.DB
+	A, B catalogtest.SeedIDs
+	st   *store.Store
+	arts *compiler.DirArtifacts
+	clk  *clock
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	c := testpg.Need(t, cluster)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	t.Cleanup(cancel)
+	db := c.NewDB(ctx, t)
+	super, err := db.Super(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = super.Close(context.Background()) }()
+	w := &world{ctx: ctx, db: db, A: catalogtest.NewSeedIDs(1), B: catalogtest.NewSeedIDs(2), clk: &clock{t: time.Unix(1_800_000_000, 0)}}
+	if err := catalogtest.SeedGlobal(ctx, super); err != nil {
+		t.Fatal(err)
+	}
+	for _, ids := range []catalogtest.SeedIDs{w.A, w.B} {
+		if err := catalogtest.SeedTenant(ctx, super, ids); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.st = db.Store(ctx, t, store.RoleCompiler)
+	if w.arts, err = compiler.NewDirArtifacts(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func (w *world) compiler(t *testing.T, holder string) *compiler.Compiler {
+	t.Helper()
+	c, err := compiler.New(compiler.Config{Backend: compiler.NewDB(w.st), Artifacts: w.arts, Clock: w.clk.now, Holder: holder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (w *world) count(t *testing.T, sql string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := w.db.Scan(w.ctx, sql, args, &n); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+	return n
+}
+
+// run ticks across the merge window.
+func (w *world) run(t *testing.T, c *compiler.Compiler) {
+	t.Helper()
+	for i := 0; i < 30; i++ {
+		w.clk.t = w.clk.t.Add(500 * time.Millisecond)
+		if err := c.Tick(w.ctx); err != nil {
+			t.Fatalf("tick: %v", err)
+		}
+	}
+}
+
+// node applies the whole log the way a node does and fails on anything it would set aside.
+func (w *world) node(t *testing.T) *quarantine.State {
+	t.Helper()
+	st := quarantine.NewState()
+	var seq uint64
+	for {
+		var rows []store.LogRow
+		if err := w.st.WithGlobal(w.ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+			rows, err = g.CompilerLogAfter(seq, 100)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			rep := quarantine.Apply(st, r.Payload, fetcher{w.arts})
+			if rep.Entry != nil || !rep.Advanced || len(rep.Quarantined) != 0 || len(rep.Failed) != 0 || len(rep.Missing) != 0 {
+				t.Fatalf("the node refused entry %d: %+v", r.Seq, rep)
+			}
+			seq = r.Seq
+		}
+		if len(rows) < 100 {
+			return st
+		}
+	}
+}
+
+func TestTheCompilerWritesWhatTheRealTablesHold(t *testing.T) {
+	w := newWorld(t)
+	c := w.compiler(t, "w1")
+	w.run(t, c)
+
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n == 0 {
+		t.Fatal("nothing was written")
+	}
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`); n != 0 {
+		t.Fatalf("%d outbox rows are left", n)
+	}
+	st := w.node(t)
+	if len(st.Endpoints) != 2 {
+		t.Fatalf("the node holds %d endpoints, want the 2 seeded", len(st.Endpoints))
+	}
+	if len(st.Claims) != 0 {
+		t.Fatalf("the seeded Endpoints have no legacy_dns, yet the node holds %d claims", len(st.Claims))
+	}
+	for id, ep := range st.Endpoints {
+		if len(ep.Authorized) != 1 || ep.Schedule == nil || len(ep.Clients) != 1 || ep.Base.Profile2Hash == nil {
+			t.Fatalf("endpoint %x: authorized %d, schedule %v, clients %d", id, len(ep.Authorized), ep.Schedule != nil, len(ep.Clients))
+		}
+	}
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.policy_artifacts WHERE gc_after_seq IS NULL`); n < 2 {
+		t.Fatalf("%d bound artifacts", n)
+	}
+	before := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`)
+
+	// A second process sees the same log and adds nothing, and a change of tenant A reaches the log without touching B.
+	if err := w.db.Exec(w.ctx, `DELETE FROM ctrlz.leases WHERE name = 'compiler'`); err != nil {
+		t.Fatal(err)
+	}
+	c2 := w.compiler(t, "w2")
+	w.run(t, c2)
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != before {
+		t.Fatalf("a restart wrote %d entries", n-before)
+	}
+	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.rules (tenant_id, profile_id, rule_key, match_kind, action) VALUES ($1, $2, 'new.example.test', 'domain', 'block')`, w.A.Tenant, w.A.Profile); err != nil {
+		t.Fatal(err)
+	}
+	// One statement each: a prepared statement holds one command.
+	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.policy_outbox (tenant_id, aggregate_type, aggregate_id, batch_id) VALUES ($1, 'profile', $2, gen_random_uuid())`, w.A.Tenant, w.A.Profile); err != nil {
+		t.Fatal(err)
+	}
+	w.run(t, c2)
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != before+1 {
+		t.Fatalf("a change of one profile wrote %d entries, want 1", n-before)
+	}
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.policy_outbox`); n != 0 {
+		t.Fatal("the mark was not deleted")
+	}
+	st2 := w.node(t)
+	if string(st2.Endpoints[w.B.Endpoint].Base.Profile1Hash) != string(st.Endpoints[w.B.Endpoint].Base.Profile1Hash) {
+		t.Fatal("tenant B's Endpoint changed with a change of tenant A")
+	}
+	if string(st2.Endpoints[w.A.Endpoint].Base.Profile1Hash) == string(st.Endpoints[w.A.Endpoint].Base.Profile1Hash) {
+		t.Fatal("tenant A's Endpoint did not move to the new blob")
+	}
+
+	// The old blob of A is unbound now (only A's seeded profile used it), named once and marked for its collection.
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.policy_artifacts WHERE gc_after_seq IS NOT NULL`); n != 1 {
+		t.Fatalf("%d artifacts marked for collection, want 1", n)
+	}
+}
+
+func TestAnEntryThatMeetsAMovedHeadIsRefused(t *testing.T) {
+	w := newWorld(t)
+	db := compiler.NewDB(w.st)
+	if ok, err := db.Lease(w.ctx, "a", 30); err != nil || !ok {
+		t.Fatalf("lease: %v %v", ok, err)
+	}
+	first := &compiler.Commit{Seq: 1, Class: "policy", PrevHash: make([]byte, 32), EntryHash: make([]byte, 32), Payload: []byte{1}, Holder: "a"}
+	if err := db.Commit(w.ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	// A second writer that thinks the log is empty is refused, and so is a gap.
+	if err := db.Commit(w.ctx, first); !errors.Is(err, compiler.ErrHeadMoved) {
+		t.Fatalf("a repeat of seq 1: %v", err)
+	}
+	gap := &compiler.Commit{Seq: 3, Class: "policy", PrevHash: make([]byte, 32), EntryHash: make([]byte, 32), Payload: []byte{1}, Holder: "a"}
+	if err := db.Commit(w.ctx, gap); !errors.Is(err, compiler.ErrHeadMoved) {
+		t.Fatalf("a gap: %v", err)
+	}
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != 1 {
+		t.Fatalf("%d rows in the log", n)
+	}
+}
+
+// A pass longer than the lease can leave a second worker holding it: every write is fenced by the lease and the head
+// (W4-r1-8, W4-r1-14), the marks and the snapshot row included, and the files of an entry are written only after the fence.
+func TestAWriteWithoutTheLeaseOrTheHeadIsRefused(t *testing.T) {
+	w := newWorld(t)
+	db := compiler.NewDB(w.st)
+	if ok, err := db.Lease(w.ctx, "a", 30); err != nil || !ok {
+		t.Fatalf("lease: %v %v", ok, err)
+	}
+	wrote := false
+	c := &compiler.Commit{Seq: 1, Class: "policy", PrevHash: make([]byte, 32), EntryHash: make([]byte, 32), Payload: []byte{1}, Holder: "b",
+		Files: func() error { wrote = true; return nil }}
+	if err := db.Commit(w.ctx, c); !errors.Is(err, compiler.ErrLeaseLost) || wrote {
+		t.Fatalf("a commit of a holder that has no lease: %v (files written %v)", err, wrote)
+	}
+	if err := db.DeleteMarks(w.ctx, []uuid.UUID{uuid.New()}, compiler.Fence{Holder: "b", Head: make([]byte, 32)}); !errors.Is(err, compiler.ErrLeaseLost) {
+		t.Fatalf("marks of a holder that has no lease: %v", err)
+	}
+	if err := db.DeleteMarks(w.ctx, nil, compiler.Fence{Holder: "a", Seq: 5, Head: make([]byte, 32)}); !errors.Is(err, compiler.ErrHeadMoved) {
+		t.Fatalf("marks of a view that is behind: %v", err)
+	}
+	if err := db.PutSnapshot(w.ctx, store.SnapshotRow{Seq: 9, EntryHash: make([]byte, 32), StoreRef: "x"}, nil, "a"); !errors.Is(err, compiler.ErrHeadMoved) {
+		t.Fatalf("a snapshot of a view that is not the head: %v", err)
+	}
+	c.Holder = "a"
+	if err := db.Commit(w.ctx, c); err != nil || !wrote {
+		t.Fatalf("the holder's commit: %v (files written %v)", err, wrote)
+	}
+}
+
+func TestTheLeaseIsHeldByOneCompilerAtATime(t *testing.T) {
+	w := newWorld(t)
+	db := compiler.NewDB(w.st)
+	if ok, err := db.Lease(w.ctx, "a", 30); err != nil || !ok {
+		t.Fatalf("first: %v %v", ok, err)
+	}
+	if ok, err := db.Lease(w.ctx, "b", 30); err != nil || ok {
+		t.Fatalf("second: %v %v", ok, err)
+	}
+	if ok, err := db.Lease(w.ctx, "a", 30); err != nil || !ok {
+		t.Fatalf("the holder renews: %v %v", ok, err)
+	}
+}
+
+func TestACatalogAndAFreeDNSValueAreCarried(t *testing.T) {
+	w := newWorld(t)
+	// The compiler reads no file (p6-catalog 11.1): the reference carries the size the row holds, and the file is the worker's and the hub's.
+	sum := sha256.Sum256([]byte("a filter table"))
+	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.catalog_versions (version, key, state) VALUES (5, decode(repeat('ab', 16), 'hex'), 'current');
+INSERT INTO ctrlz.catalog_filter_table (filter_id, mode, version, hash, size, entries) VALUES ('ads-trackers', 'strict', 5, decode('`+hex.EncodeToString(sum[:])+`', 'hex'), 1, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	c := w.compiler(t, "w1")
+	w.run(t, c)
+	v := c.View()
+	if v.Catalog == nil || v.Catalog.CatalogVersion != 5 || len(v.Catalog.Tables) != 1 {
+		t.Fatalf("catalog in the log: %+v", v.Catalog)
+	}
+	if v.Free == nil || v.Free.Version == 0 {
+		t.Fatalf("free DNS in the log: %+v", v.Free)
+	}
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != 1 {
+		t.Fatalf("%d catalog entries", n)
+	}
+}
+
+func TestLoadFixtureMakesACatalogTheCompilerCarries(t *testing.T) {
+	w := newWorld(t)
+	worker := w.db.Store(w.ctx, t, store.RoleWorker)
+	data, err := os.ReadFile("../../../shared/vectors/fixtures/base.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := catalogfx.Load(w.ctx, worker, w.arts, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Of the fixture's four filter tables the seed has two: (filter 1, mode 1) and (filter 1, mode 2). The fixture also has services and
+	// categories (two files) and one Safe Search and one YouTube rewrite, and no never-proxied list, so no kind 4 table.
+	if res.Version < 1 || res.Tables != 2 || res.Skipped != 2 || res.Files != 2 || res.Rewrites != 2 {
+		t.Fatalf("result %+v", res)
+	}
+	again, err := catalogfx.Load(w.ctx, worker, w.arts, data)
+	if err != nil || again.Version <= res.Version {
+		t.Fatalf("second load: %+v %v", again, err)
+	}
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.catalog_versions WHERE state = 'current'`); n != 1 {
+		t.Fatalf("%d current versions after a second load", n)
+	}
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.catalog_versions WHERE state = 'previous' AND version = $1`, res.Version); n != 1 {
+		t.Fatal("the first load is not the previous version after the second")
+	}
+	c := w.compiler(t, "w1")
+	w.run(t, c)
+	cat := c.View().Catalog
+	if cat == nil || int64(cat.CatalogVersion) != again.Version || len(cat.Tables) != 4 || len(cat.Rewrites) != 2 || cat.SysnamesVersion != sysnames.Version {
+		t.Fatalf("the catalog in the log: %+v", cat)
+	}
+	// Kind 1 by wire id, then the files in kind order, each with the size of its file.
+	kinds := []policyv1.TableKind{policyv1.TableKind_TABLE_KIND_FILTER, policyv1.TableKind_TABLE_KIND_FILTER, policyv1.TableKind_TABLE_KIND_SERVICE, policyv1.TableKind_TABLE_KIND_CATEGORY}
+	for i, tb := range cat.Tables {
+		if tb.Kind != kinds[i] || tb.Size == 0 {
+			t.Fatalf("table %d: %+v", i, tb)
+		}
+		if got, err := w.arts.Get(tb.Hash); err != nil || uint64(len(got)) != tb.Size {
+			t.Fatalf("table %d: the file is not the size the reference says (%v)", i, err)
+		}
+	}
+	if err := wire.ValidateCatalog(cat); err != nil {
+		t.Fatalf("the validator refuses what the compiler carried: %v", err)
+	}
+	w.node(t)
+}
+
+// The load of a fixture and the compiler's swap take the same release lock, so a fixture loaded while two nodes are failing the current
+// version leaves one current. This is the two-node case end to end: the reports are rows of node_quarantine, as the hub writes them.
+func TestTwoNodesFailingTheCurrentCatalogSwapItBack(t *testing.T) {
+	w := newWorld(t)
+	worker := w.db.Store(w.ctx, t, store.RoleWorker)
+	data, err := os.ReadFile("../../../shared/vectors/fixtures/base.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err := catalogfx.Load(w.ctx, worker, w.arts, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := catalogfx.Load(w.ctx, worker, w.arts, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := w.compiler(t, "w1")
+	w.run(t, c)
+	var seq int64
+	if err := w.db.Scan(w.ctx, `SELECT max(seq) FROM ctrlz.config_log WHERE class = 'catalog'`, nil, &seq); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.View().Catalog.CatalogVersion; int64(got) != v2.Version {
+		t.Fatalf("version %d in force, want %d", got, v2.Version)
+	}
+	state := func(v int64) string {
+		var st string
+		if err := w.db.Scan(w.ctx, `SELECT state FROM ctrlz.catalog_versions WHERE version = $1`, []any{v}, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	node := func(name string) string {
+		var id string
+		if err := w.db.Scan(w.ctx, `INSERT INTO ctrlz.nodes (slot, name, status) SELECT COALESCE(max(slot), 0) + 1, $1::text, 'pending' FROM ctrlz.nodes RETURNING id::text`, []any{name}, &id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	report := func(nodeID string, seq int64, item, reason string) {
+		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason) VALUES ($1::uuid, $2, $3, $4)`, nodeID, seq, item, reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n1, n2 := node("q1"), node("q2")
+	// One node's report acts locally and changes nothing here; two reports of different items or reasons are two failures, not one.
+	report(n1, seq, "aa", "bad_table")
+	report(n2, seq, "bb", "bad_table")
+	w.clk.t = w.clk.t.Add(time.Minute)
+	w.run(t, c)
+	if state(v2.Version) != "current" || state(v1.Version) != "previous" {
+		t.Fatalf("the states moved on reports that are not the same failure: %s %s", state(v2.Version), state(v1.Version))
+	}
+	before := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`)
+	report(n2, seq, "aa", "bad_table")
+	w.clk.t = w.clk.t.Add(time.Minute)
+	w.run(t, c)
+	if state(v2.Version) != "failed" || state(v1.Version) != "current" {
+		t.Fatalf("after two reports: %s %s", state(v2.Version), state(v1.Version))
+	}
+	if got := c.View().Catalog.CatalogVersion; int64(got) != v1.Version {
+		t.Fatalf("the reference in force is %d, want the restored %d", got, v1.Version)
+	}
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != before+1 {
+		t.Fatalf("%d catalog entries written for the swap, want one", n-before)
+	}
+	// Nothing more happens while the reports stay.
+	w.clk.t = w.clk.t.Add(time.Minute)
+	w.run(t, c)
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != before+1 || state(v1.Version) != "current" {
+		t.Fatal("the same reports acted twice")
+	}
+	// A cleared report no longer counts.
+	if err := w.db.Exec(w.ctx, `UPDATE ctrlz.node_quarantine SET cleared_at = now()`); err != nil {
+		t.Fatal(err)
+	}
+	var seqs []uint64
+	if err := w.st.WithGlobal(w.ctx, store.TxOpts{ReadOnly: true}, func(g store.GlobalTx) (err error) {
+		seqs, err = g.CompilerQuarantinedSeqs(10)
+		return err
+	}); err != nil || len(seqs) != 0 {
+		t.Fatalf("cleared reports counted: %v %v", seqs, err)
+	}
+}
+
+// 17.4: a release and the compiler's compensation at once, in either order, leave one current version. The worker's release and the compiler's
+// swap both take catalog_release_lock first, so they run one after the other whoever starts first; the cases below end in the two states the
+// order allows, and the last runs them together many times.
+func TestAReleaseAndACompensationLeaveOneCurrent(t *testing.T) {
+	w := newWorld(t)
+	worker := w.db.Store(w.ctx, t, store.RoleWorker)
+	db := compiler.NewDB(w.st)
+	key := make([]byte, 16)
+	key[0] = 1
+	stage := func() int64 {
+		var v int64
+		if err := worker.WithGlobal(w.ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+			v, err = g.CatalogVersionStage(key, nil, "schedule", []byte(`{}`))
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	release := func(v int64) error {
+		return worker.WithGlobal(w.ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+			_, err := g.CatalogRelease(v, false)
+			return err
+		})
+	}
+	state := func(v int64) string {
+		var st string
+		if err := w.db.Scan(w.ctx, `SELECT state FROM ctrlz.catalog_versions WHERE version = $1`, []any{v}, &st); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	// setup leaves a previous, a current and a staged version.
+	setup := func() (prev, cur, staged int64) {
+		prev = stage()
+		if err := release(prev); err != nil {
+			t.Fatal(err)
+		}
+		cur = stage()
+		if err := release(cur); err != nil {
+			t.Fatal(err)
+		}
+		return prev, cur, stage()
+	}
+	one := func(what string) {
+		t.Helper()
+		if n := w.count(t, `SELECT count(*) FROM ctrlz.catalog_versions WHERE state = 'current'`); n != 1 {
+			t.Fatalf("%s: %d current versions", what, n)
+		}
+		if n := w.count(t, `SELECT count(*) FROM ctrlz.catalog_versions WHERE state = 'previous'`); n > 1 {
+			t.Fatalf("%s: %d previous versions", what, n)
+		}
+	}
+	// The compensation first: the bad current is failed and the previous is current; the release then puts the staged one in front.
+	prev, cur, staged := setup()
+	if res, err := db.CatalogCompensate(w.ctx, cur); err != nil || res != store.CompensationSwapped {
+		t.Fatalf("compensate: %v %v", res, err)
+	}
+	if err := release(staged); err != nil {
+		t.Fatal(err)
+	}
+	if state(staged) != "current" || state(prev) != "previous" || state(cur) != "failed" {
+		t.Fatalf("compensation then release: %s %s %s", state(staged), state(prev), state(cur))
+	}
+	one("compensation then release")
+	// The release first: the bad version is the previous one now, and it is only marked failed.
+	prev, cur, staged = setup()
+	if err := release(staged); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := db.CatalogCompensate(w.ctx, cur); err != nil || res != store.CompensationMarked {
+		t.Fatalf("compensate after the release: %v %v", res, err)
+	}
+	if state(staged) != "current" || state(cur) != "failed" || state(prev) != "retired" {
+		t.Fatalf("release then compensation: %s %s %s", state(staged), state(cur), state(prev))
+	}
+	one("release then compensation")
+	// Together, many times. Whatever the order, the staged version is current at the end and the bad one failed, and no call fails.
+	for i := 0; i < 15; i++ {
+		_, cur, staged = setup()
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		wg.Add(2)
+		go func() { defer wg.Done(); <-start; errs[0] = release(staged) }()
+		go func() { defer wg.Done(); <-start; _, errs[1] = db.CatalogCompensate(w.ctx, cur) }()
+		close(start)
+		wg.Wait()
+		if errs[0] != nil || errs[1] != nil {
+			t.Fatalf("round %d: release %v, compensation %v", i, errs[0], errs[1])
+		}
+		if state(staged) != "current" || state(cur) != "failed" {
+			t.Fatalf("round %d: %s %s", i, state(staged), state(cur))
+		}
+		one("round")
+	}
+}
+
+// J12-r2-1: the backend looks at the files while it holds the log lock, after the fence, and an entry whose files are not
+// there is not written (the compiler's Files hook, W4-r3-1).
+func TestACommitChecksItsFilesUnderTheLogLock(t *testing.T) {
+	w := newWorld(t)
+	db := compiler.NewDB(w.st)
+	if ok, err := db.Lease(w.ctx, "a", 30); err != nil || !ok {
+		t.Fatalf("lease: %v %v", ok, err)
+	}
+	lockedWhileEnsuring := false
+	first := &compiler.Commit{Seq: 1, Class: "policy", PrevHash: make([]byte, 32), EntryHash: make([]byte, 32), Payload: []byte{1}, Holder: "a",
+		Files: func() error {
+			conn, err := w.db.Super(w.ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = conn.Close(w.ctx) }()
+			var free bool
+			if err := conn.QueryRow(w.ctx, `SELECT pg_try_advisory_lock(hashtextextended('ctrlz.config_log', 0))`).Scan(&free); err != nil {
+				return err
+			}
+			lockedWhileEnsuring = !free
+			return nil
+		}}
+	if err := db.Commit(w.ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if !lockedWhileEnsuring {
+		t.Error("the files were ensured without the log lock")
+	}
+	boom := errors.New("the volume refused")
+	second := &compiler.Commit{Seq: 2, Class: "policy", PrevHash: make([]byte, 32), EntryHash: make([]byte, 32), Payload: []byte{1}, Holder: "a",
+		Files: func() error { return boom }}
+	if err := db.Commit(w.ctx, second); !errors.Is(err, boom) {
+		t.Fatalf("a failed file write: %v", err)
+	}
+	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log WHERE class = 'catalog'`); n != 1 {
+		t.Fatalf("%d rows in the log, an entry without its files was written", n)
+	}
+}
