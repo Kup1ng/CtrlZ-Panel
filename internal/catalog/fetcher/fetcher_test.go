@@ -556,3 +556,53 @@ func TestHostsAreTheUnionOfTheThreeClasses(t *testing.T) {
 		}
 	}
 }
+
+// 5.7 item 8: a panic inside a fetch ends the run and no manifest is written, even when a second source waits on the licence text the
+// panicking fetch was getting.
+func TestAPanicInAFetchEndsTheRun(t *testing.T) {
+	reg := twoSources(t)
+	g := served()
+	g.hook = func(u string) {
+		if u == licenceURL {
+			panic("a getter that breaks")
+		}
+	}
+	dir, err := runClass(t, newFetcher(t, reg, &memState{}), source.ClassFilters, g)
+	if err == nil {
+		t.Fatal("a source panicked and the run reported success")
+	}
+	if exists(dir, ManifestName) {
+		t.Error("a manifest was written for a run that ended in a panic")
+	}
+}
+
+// The waiters of a licence text must not read a panicked fetch as an empty text that was fetched: they get an error, which no source
+// turns into a licence file.
+func TestAPanickedLicenceFetchLeavesAnErrorForTheWaiters(t *testing.T) {
+	reg := twoSources(t)
+	g := served()
+	g.hook = func(u string) {
+		if u == licenceURL {
+			panic("a getter that breaks")
+		}
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	r := &run{f: newFetcher(t, reg, &memState{}), root: root, g: &hostGetter{g: g, slots: map[string]chan struct{}{}}, licences: map[string]*licence{}, cancel: func() {}}
+
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the panic did not reach the caller")
+			}
+		}()
+		_, _ = r.licenceOf(context.Background(), licenceURL)
+	}()
+	text, err := r.licenceOf(context.Background(), licenceURL)
+	if !errors.Is(err, errLicenceUnfinished) || len(text) != 0 {
+		t.Fatalf("a waiter got %q, %v", text, err)
+	}
+}

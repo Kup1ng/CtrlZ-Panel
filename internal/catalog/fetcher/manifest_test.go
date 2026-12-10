@@ -222,3 +222,20 @@ func TestReadManifestHoldsTheSumOfAFilesSizes(t *testing.T) {
 		}
 	}
 }
+
+// 5.7 item 3: the reader refuses an id the registry does not fetch. A source with URLs but no announcement is not fetched (fixed rule 4),
+// so a hand-built bundle that carries it is refused, though the same bundle is read against the registry that announces it.
+func TestReadManifestRefusesAnUnannouncedSource(t *testing.T) {
+	dir, announced := goodDir(t)
+	if _, err := ReadManifest(os.DirFS(dir), announced, source.ClassFilters); err != nil {
+		t.Fatalf("the announced registry refuses its own bundle: %v", err)
+	}
+	unannounced := registry(t,
+		listSource("one/a", source.ClassFilters, "", aURL),
+		listSource("two/b", source.ClassFilters, "unannounced", bURL),
+		listSource("svc", source.ClassServices, "", "https://c.example.org/c.txt"),
+	)
+	if _, err := ReadManifest(os.DirFS(dir), unannounced, source.ClassFilters); err == nil {
+		t.Fatal("a source the registry does not announce was read")
+	}
+}

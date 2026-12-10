@@ -589,6 +589,10 @@ type licence struct {
 	err  error
 }
 
+// errLicenceUnfinished is what a waiter of a licence text gets when the fetch of it ended in a panic. It is no failure of a source: the
+// run ends.
+var errLicenceUnfinished = errors.New("fetcher: the licence fetch did not finish")
+
 // licenceOf returns the text at a licence URL: UTF-8, no NUL, within the size of the column, not empty. The failure of a text is the
 // failure of every source that names it.
 func (r *run) licenceOf(ctx context.Context, rawURL string) ([]byte, error) {
@@ -607,7 +611,15 @@ func (r *run) licenceOf(ctx context.Context, rawURL string) ([]byte, error) {
 			return nil, ctx.Err()
 		}
 	}
-	defer close(l.done)
+	// A fetch that panics leaves no answer. Without this the waiters would read a nil text and a nil error as an empty licence that was
+	// fetched; the run ends on the panic (run), and the error keeps every waiter from writing a licence file on the way.
+	finished := false
+	defer func() {
+		if !finished {
+			l.err = errLicenceUnfinished
+		}
+		close(l.done)
+	}()
 	var buf bytes.Buffer
 	_, err := r.g.Get(ctx, fetch.Request{URL: rawURL, MaxBytes: parse.MaxLicenceText}, &buf)
 	switch {
@@ -618,6 +630,7 @@ func (r *run) licenceOf(ctx context.Context, rawURL string) ([]byte, error) {
 	default:
 		l.text = buf.Bytes()
 	}
+	finished = true
 	return l.text, l.err
 }
 

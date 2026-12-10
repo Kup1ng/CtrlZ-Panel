@@ -180,7 +180,7 @@ func ReadManifest(fsys fs.FS, reg *source.Registry, class source.Class) (*Manife
 	for i := range m.Sources {
 		e := &m.Sources[i]
 		s, ok := reg.Get(e.ID)
-		if !ok || s.Class != class || !s.Online() {
+		if !ok || s.Class != class || !s.Fetchable() {
 			return nil, refuse("a source the registry does not fetch")
 		}
 		if seen[e.ID] {
