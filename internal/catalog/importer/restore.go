@@ -41,13 +41,13 @@ func (c *Catalog) recoverStaged(ctx context.Context) error {
 					continue
 				}
 				var r crashReport
-				if bytes.Equal(canonical(o.Inputs), canonical(v.Inputs)) && json.Unmarshal(o.Report, &r) == nil && r.Crashed {
+				if sameInputs(o.Inputs, v.Inputs) && json.Unmarshal(o.Report, &r) == nil && r.Crashed {
 					n = r.Crashes + 1
 				}
 				break
 			}
 			if v.Trigger == TriggerRestore {
-				if err := undoCrashedRestore(tx, vs, v); err != nil {
+				if err := undoCrashedRestore(tx, v); err != nil {
 					return err
 				}
 			}
@@ -73,51 +73,58 @@ func (c *Catalog) recoverStaged(ctx context.Context) error {
 	return nil
 }
 
-// undoCrashedRestore puts the rows of a restore that died back to what the current version names (6.5: a restore that cannot build changes no row). The
-// swap is not kept anywhere, so it is read from the rows: a source whose revision in the staged inputs is not the one the current version used was
-// flipped by the restore. A restore the worker owed after a compensation flipped nothing the current version lacks (its inputs are the current version's),
-// so it is left alone and its retry carries on (S2-r3-4).
-func undoCrashedRestore(tx Tx, vs []store.CatalogVersion, staged store.CatalogVersion) error {
-	cur := currentVersion(vs)
-	if cur == nil {
-		return nil
+// swapRecs is what a restore changes in the rows, kept on the staged version (see inputsDoc.Swap).
+func swapRecs(revs []restoreRev) []swapRec {
+	var out []swapRec
+	for _, r := range revs {
+		if r.bad != nil && r.bad.ID == r.good.ID {
+			continue // already back: nothing changed
+		}
+		rec := swapRec{Source: r.source, Good: r.good.ID.String(), GoodState: r.good.State}
+		if r.bad != nil {
+			rec.Bad = r.bad.ID.String()
+		}
+		out = append(out, rec)
 	}
-	cd, sd := docOf(*cur), docOf(staged)
-	ids := make([]string, 0, len(sd.Sources))
-	for id := range sd.Sources {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		if sd.Sources[id] == cd.Sources[id] || cd.Sources[id] == "" {
+	return out
+}
+
+// undoCrashedRestore puts the rows of a restore by request that died back to what they were (6.5: a restore that cannot build changes no row). It undoes
+// exactly the swap written on the staged version when the rows were changed, never what the rows differ in from the current version: a base or an import
+// source that only a person puts back, a source the restore skipped, or a revision accepted after the current version is not the restore's to undo
+// (S2-r4-1, S2-r4-2). An owed restore writes no swap, so it keeps its rows and its retry carries on (S2-r3-4). The current version is not needed, so a
+// long run of failed builds above it cannot hide the swap (S2-r4-3).
+func undoCrashedRestore(tx Tx, staged store.CatalogVersion) error {
+	for _, rec := range docOf(staged).Swap {
+		good, err1 := uuid.Parse(rec.Good)
+		bad, err2 := uuid.Parse(rec.Bad)
+		if err1 != nil || (rec.Bad != "" && err2 != nil) {
 			continue
 		}
-		goodSHA, err1 := hex.DecodeString(sd.Sources[id])
-		badSHA, err2 := hex.DecodeString(cd.Sources[id])
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		rs, err := tx.CatalogRevisionsOf(id, 50)
+		rs, err := tx.CatalogRevisionsOf(rec.Source, 50)
 		if err != nil {
 			return err
 		}
-		var good, bad *store.CatalogRevision
+		// Only rows still as the restore left them: the returning one accepted and the replaced one previous.
+		var goodNow, badNow *store.CatalogRevision
 		for i := range rs {
-			switch {
-			case bytes.Equal(rs[i].SHA256, goodSHA):
-				good = &rs[i]
-			case bytes.Equal(rs[i].SHA256, badSHA):
-				bad = &rs[i]
+			switch rs[i].ID {
+			case good:
+				goodNow = &rs[i]
+			case bad:
+				badNow = &rs[i]
 			}
 		}
-		if good == nil || bad == nil || good.State != revAccepted || bad.State != revPrevious {
+		if goodNow == nil || goodNow.State != revAccepted || (rec.Bad != "" && (badNow == nil || badNow.State != revPrevious)) {
 			continue
 		}
-		if _, err := tx.CatalogRevisionSetState(good.ID, revPrevious, nil, uuid.Nil); err != nil {
+		if _, err := tx.CatalogRevisionSetState(good, rec.GoodState, nil, uuid.Nil); err != nil {
 			return err
 		}
-		if _, err := tx.CatalogRevisionSetState(bad.ID, revAccepted, nil, uuid.Nil); err != nil {
-			return err
+		if rec.Bad != "" {
+			if _, err := tx.CatalogRevisionSetState(bad, revAccepted, nil, uuid.Nil); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

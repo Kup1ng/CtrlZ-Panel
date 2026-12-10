@@ -53,6 +53,12 @@ func TestRefusedOwedRestoreDoesNotLetTheHourlyBuildReleaseTheBadInputs(t *testin
 // of trigger restore with the inputs they give.
 func stageRestoreByHand(t *testing.T, r *rig, revs []restoreRev) int64 {
 	t.Helper()
+	return stageRestore(t, r, revs, false)
+}
+
+// stageRestore is stageRestoreByHand with the swap written on the version only for a restore by request, as maybeBuild does (an owed one keeps its rows).
+func stageRestore(t *testing.T, r *rig, revs []restoreRev, owed bool) int64 {
+	t.Helper()
 	ctx := context.Background()
 	if err := r.cat.do(ctx, func(tx Tx) error { return putBackRows(tx, revs, uuid.New()) }); err != nil {
 		t.Fatal(err)
@@ -63,7 +69,11 @@ func stageRestoreByHand(t *testing.T, r *rig, revs []restoreRev) int64 {
 	}
 	var v int64
 	if err := r.cat.do(ctx, func(tx Tx) (err error) {
-		v, err = tx.CatalogVersionStage(make([]byte, 16), nil, TriggerRestore, r.cat.inputs(s, nil).json())
+		doc := r.cat.inputs(s, nil)
+		if !owed {
+			doc.Swap = swapRecs(revs)
+		}
+		v, err = tx.CatalogVersionStage(make([]byte, 16), nil, TriggerRestore, doc.json())
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -118,7 +128,7 @@ func TestCrashedOwedRestoreRetryRejectsTheReplacedRevision(t *testing.T) {
 	if err != nil || !swapped || len(revs) == 0 {
 		t.Fatalf("owed: %v %v %v", revs, swapped, err)
 	}
-	staged := stageRestoreByHand(t, r, revs)
+	staged := stageRestore(t, r, revs, true)
 	r.db.now = t0.Add(3 * time.Hour)
 	r.step()
 	if v := r.db.versions[staged]; v.State != stateFailed || !strings.Contains(string(v.Report), `"crashed":true`) {

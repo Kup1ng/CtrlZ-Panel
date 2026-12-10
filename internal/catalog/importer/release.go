@@ -115,7 +115,11 @@ func (c *Catalog) maybeBuild(ctx context.Context, p buildPlan) (buildResult, int
 		if err := putBackRows(tx, p.swap, p.by); err != nil {
 			return err
 		}
-		version, err = tx.CatalogVersionStage(key, nil, p.trigger, doc.json())
+		staged := doc
+		if !p.owed {
+			staged.Swap = swapRecs(p.swap)
+		}
+		version, err = tx.CatalogVersionStage(key, nil, p.trigger, staged.json())
 		return err
 	}); err != nil {
 		return builtNothing, 0, err

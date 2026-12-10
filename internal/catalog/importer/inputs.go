@@ -32,6 +32,24 @@ type inputsDoc struct {
 	Expired []string `json:"expired,omitempty"`
 	// Take are the import-row digests an admin took (8.2 item 5).
 	Take map[string]string `json:"take,omitempty"`
+	// Swap is what a restore by request changed in the rows when it was staged (6.5), so a worker that dies before the release puts back exactly those
+	// rows and nothing else (S2-r4-1, S2-r4-2). It is not an input of the build: equal and sameInputs ignore it. An owed restore leaves it empty, because
+	// it keeps its rows when it fails.
+	Swap []swapRec `json:"swap,omitempty"`
+}
+
+// swapRec is one row change of a restore: the returning revision with the state it had, and the accepted one it replaced.
+type swapRec struct {
+	Source    string `json:"source"`
+	Good      string `json:"good"`
+	GoodState string `json:"good_state"`
+	Bad       string `json:"bad,omitempty"`
+}
+
+// withoutSwap is the document as the build inputs alone.
+func (d inputsDoc) withoutSwap() inputsDoc {
+	d.Swap = nil
+	return d
 }
 
 func (d inputsDoc) json() []byte {
@@ -44,7 +62,16 @@ func (d inputsDoc) equal(raw []byte) bool {
 	if json.Unmarshal(raw, &o) != nil {
 		return false
 	}
-	return bytes.Equal(d.json(), o.json())
+	return bytes.Equal(d.withoutSwap().json(), o.withoutSwap().json())
+}
+
+// sameInputs says two stored documents hold the same build inputs, whatever rows a restore changed to stage them.
+func sameInputs(a, b []byte) bool {
+	var x, y inputsDoc
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return bytes.Equal(canonical(a), canonical(b))
+	}
+	return bytes.Equal(x.withoutSwap().json(), y.withoutSwap().json())
 }
 
 func (c *Catalog) registryDigest() string {
