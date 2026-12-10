@@ -124,6 +124,9 @@ export const parseRegions = (text: string): string[] => [...new Set(text.split(/
  * letter, 8.3), a category, one domain at least and 14 at most, and country codes of two capital letters. The routes decide everything else (a taken
  * slug, a refused domain, an Iranian name), so the page shows their answer and never guesses it.
  */
+/** A name that is nothing once the invisible characters are gone: the form and the request must agree on it, so the field is marked before the round trip. */
+export const isBlankName = (value: string) => cleanProse(value) === "";
+
 export function buildServiceCreate(d: ServiceDraft): DraftResult {
   const errors: Partial<Record<keyof ServiceDraft, DraftError>> = {};
   const slug = stripInvisible(d.slug).trim();

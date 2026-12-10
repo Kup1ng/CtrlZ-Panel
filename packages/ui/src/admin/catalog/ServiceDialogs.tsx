@@ -15,7 +15,7 @@ import {cleanProse, stripInvisible} from "../../forms/invisible.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
-import {buildServiceCreate, cleanPattern, emptyDraft, parseRegions, serviceOfDialog, type DraftError, type ServiceDraft} from "./catalogParts.ts";
+import {buildServiceCreate, cleanPattern, emptyDraft, isBlankName, parseRegions, serviceOfDialog, type DraftError, type ServiceDraft} from "./catalogParts.ts";
 import {categoryName, Fact, StateChip, useGuardedWrite} from "./CatalogChrome.tsx";
 
 // p6-catalog 15.1 and 16.1, tab "Services": the panel of one service (`?dialog=service.<slug>`) and the form that adds one (`?dialog=addService`).
@@ -291,6 +291,8 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
     const body: ServicePatch = {};
     const nameEn = cleanProse(form.name_en);
     const nameFa = cleanProse(form.name_fa);
+    // The button is disabled for this, but Enter in a field submits the form too.
+    if (nameEn === "") return;
     const logo = stripInvisible(form.logo).trim();
     if (nameEn !== s.name_en) body.name_en = nameEn;
     if (nameFa !== s.name_fa) body.name_fa = nameFa;
@@ -318,7 +320,7 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
       data-testid="service-edit-form"
     >
       <div className="grid gap-4 sm:grid-cols-2">
-        <TextField name="name_en" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} isInvalid={form.name_en.trim() === ""} value={form.name_en} onChange={(v) => set("name_en", v)}>
+        <TextField name="name_en" variant="secondary" fullWidth autoComplete="off" isDisabled={write.pending} isInvalid={isBlankName(form.name_en)} value={form.name_en} onChange={(v) => set("name_en", v)}>
           <Label>{t("services.fields.nameEn")}</Label>
           <Input dir="ltr" maxLength={80} />
         </TextField>
@@ -367,7 +369,7 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
         <Button variant="tertiary" isDisabled={write.pending} onPress={onDone}>
           {c("cancel")}
         </Button>
-        <PrimaryButton type="submit" isPending={write.pending} isDisabled={regionsBad || !hasPersian || form.name_en.trim() === ""} data-testid="service-edit-submit">
+        <PrimaryButton type="submit" isPending={write.pending} isDisabled={regionsBad || !hasPersian || isBlankName(form.name_en)} data-testid="service-edit-submit">
           {c("save")}
         </PrimaryButton>
       </div>
