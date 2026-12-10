@@ -495,7 +495,11 @@ for (const {lang, dir} of LANGS) {
       await (await openProfileMenu(page, lang, "rename", "Gaming")).click();
       await field.fill("Game night");
       await dialog.getByRole("button", {name: text(lang, "profiles", "dialogs.rename.submit")}).click();
-      await expect(dialog).toBeHidden();
+      // The name is shown at once (optimistic), so the dialog's own title turns to "Game night" and `dialog`, found by "Gaming", is gone before
+      // the PATCH has answered. What a person waits for is the dialog closing: the answer, then the Back that drops the entry (useUrlDialog.close).
+      // A goto sent before that Back is aborted by it in Chrome (net::ERR_ABORTED), so wait for the address and for any dialog to leave.
+      await expect(page).not.toHaveURL(/profileDialog=/);
+      await expect(page.getByRole("dialog")).toBeHidden();
       await expect(page.getByRole("heading", {level: 1, name: "Game night"})).toBeVisible();
       const patches = mock.calls.filter((c) => c.method === "PATCH" && c.path === `/profiles/${PROFILE.gaming}`);
       expect(patches).toHaveLength(1);
