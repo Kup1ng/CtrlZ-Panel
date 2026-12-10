@@ -1,0 +1,102 @@
+package rollout
+
+import (
+	"testing"
+	"time"
+)
+
+// p6-catalog 11.3: the ack of a catalog entry does not wait for the table files, so the canary's soak of an entry that carries a version counts from
+// the Heartbeat that names the version. The soak the old way, from the ack, would release the fleet 60 s after a canary that has fetched nothing.
+func TestTheSoakOfACatalogVersionCountsFromTheHeartbeatThatNamesIt(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	q := newQ(c, "canary", "other")
+	q.WrittenVersion(1, Catalog, 77)
+	q.Ack("canary", 1, true)
+	// 30 s of healthy heartbeats that still name the old version: nothing has proved the files are there.
+	for i := 0; i < 30; i += 5 {
+		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 70})
+		c.add(5 * time.Second)
+	}
+	if q.Cursor("other") != 0 {
+		t.Fatal("released on heartbeats that do not name the version")
+	}
+	// The canary names it. The soak starts there.
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 77})
+	c.add(59 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 77})
+	if q.Cursor("other") != 0 {
+		t.Fatal("released before 60 s after the version was named")
+	}
+	c.add(2 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 77})
+	if q.Cursor("other") != 1 {
+		t.Fatalf("not released 60 s after the version was named: cursor %d", q.Cursor("other"))
+	}
+}
+
+// A canary that never names the version holds the fleet no longer than the cap: a canary failure only alerts (R18).
+func TestACanaryThatNeverNamesTheVersionIsReleasedAtTheCap(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	q := newQ(c, "canary", "other")
+	q.WrittenVersion(1, Catalog, 77)
+	q.Ack("canary", 1, true)
+	for elapsed := 0; elapsed < 110; elapsed += 5 {
+		q.Heartbeat("canary", Health{ResolveHealthy: true})
+		c.add(5 * time.Second)
+	}
+	if q.Cursor("other") != 0 {
+		t.Fatal("released before the cap")
+	}
+	c.add(11 * time.Second)
+	if q.Cursor("other") != 1 {
+		t.Fatalf("not released at the cap: cursor %d", q.Cursor("other"))
+	}
+}
+
+// A canary that already holds the version when it acks (a restore of the version it has) is named at once, and a newer version than the entry's names it too.
+func TestAVersionAlreadyHeldNamesItAtTheAck(t *testing.T) {
+	for _, held := range []uint64{77, 78} {
+		c := &clock{t: time.Unix(1000, 0)}
+		q := newQ(c, "canary", "other")
+		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: held})
+		q.WrittenVersion(1, Catalog, 77)
+		q.Ack("canary", 1, true)
+		c.add(5 * time.Second)
+		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: held})
+		c.add(56 * time.Second)
+		q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: held})
+		if q.Cursor("other") != 1 {
+			t.Fatalf("held %d: not released 61 s after the ack", held)
+		}
+	}
+}
+
+// A new quarantine after the canary applied the entry still ends the chance of an early release, named or not: the cap releases it.
+func TestANewQuarantineAfterNamingStopsTheEarlyRelease(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	q := newQ(c, "canary", "other")
+	q.WrittenVersion(1, Catalog, 77)
+	q.Ack("canary", 1, true)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 77})
+	c.add(10 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 77, Quarantined: 1})
+	c.add(61 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true, CatalogVersion: 77, Quarantined: 1})
+	if q.Cursor("other") != 0 {
+		t.Fatal("released early after a new quarantine")
+	}
+}
+
+// An entry that names no version soaks from the ack, as before P6.
+func TestAnEntryWithNoVersionSoaksFromTheAck(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	q := newQ(c, "canary", "other")
+	q.WrittenVersion(1, Catalog, 0)
+	q.Ack("canary", 1, true)
+	q.Heartbeat("canary", Health{ResolveHealthy: true})
+	c.add(61 * time.Second)
+	q.Heartbeat("canary", Health{ResolveHealthy: true})
+	if q.Cursor("other") != 1 {
+		t.Fatal("an entry with no version did not soak from the ack")
+	}
+}
