@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -710,4 +712,22 @@ func TestARefusalWhoseDigestAlreadyHasARevisionIsStillRecorded(t *testing.T) {
 	if len(h.revs()) != 1 {
 		t.Errorf("%d revisions", len(h.revs()))
 	}
+}
+
+// The names file is written after the big files, so a volume that fills there is the same no_space as one that fills while staging, not
+// an error that leaves the run with no code and no alert.
+func TestAFullVolumeAtTheNamesFileIsNoSpace(t *testing.T) {
+	h := newHarness(t)
+	h.imp.names = func(io.Writer, []geoip.NameRow) error { return fmt.Errorf("write names: %w", syscall.ENOSPC) }
+	r, err := h.imp.Import(context.Background(), os.DirFS(h.write(offerOf(t, month1, "2026-11"))), nil, updates.OriginOnline)
+	must(t, err)
+	wantFailed(t, r, updates.CodeNoSpace)
+	if src := h.state().sources["dbip"]; src.State != "failing" || src.Failures != 1 {
+		t.Errorf("source = %+v", src)
+	}
+	if len(h.revs()) != 0 {
+		t.Errorf("a full volume recorded %d revisions", len(h.revs()))
+	}
+	h.imp.names = geoip.WriteNames
+	wantActivated(t, h.online(offerOf(t, month1, "2026-11")))
 }

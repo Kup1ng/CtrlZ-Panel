@@ -302,3 +302,19 @@ func TestRollbackSkipsAPreviousRevisionWithNoRows(t *testing.T) {
 		t.Errorf("the rollback went to the month whose rows were gone: %v", got)
 	}
 }
+
+// The same order as above, with the hourly step run first: sweepRows must keep the rows of the previous revision a rollback would go to,
+// not those of the first previous one it meets in the listing (which holds none).
+func TestMaintainKeepsTheRowsOfThePreviousRevisionThatHasThem(t *testing.T) {
+	h, first := twoMonths(t)
+	third := spec{epoch: testNow.Add(-12 * time.Hour)}
+	wantActivated(t, h.online(offerOf(t, third, "2027-01")))
+	h.state().revs[0], h.state().revs[1] = h.state().revs[1], h.state().revs[0]
+	must(t, h.imp.Maintain(context.Background()))
+	r, err := h.imp.Rollback(context.Background())
+	must(t, err)
+	wantActivated(t, r)
+	if got := activeHashes(h); got["city"] == first["city"] {
+		t.Errorf("the rollback went to the month whose rows were gone: %v", got)
+	}
+}

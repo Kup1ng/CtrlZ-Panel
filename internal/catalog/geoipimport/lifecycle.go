@@ -233,13 +233,21 @@ func (im *Importer) Maintain(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// sweepRows keeps the rows of the accepted, the held and the newest previous revision and every active row, and deletes the others: a
-// row of a rejected revision, of an older previous one, or of none.
+// sweepRows keeps the rows of the accepted, the held and the newest previous revision that still holds its rows, and every active row, and
+// deletes the others: a row of a rejected revision, of an older previous one, or of none.
 func (im *Importer) sweepRows(ctx context.Context) error {
 	return im.db.Do(ctx, func(tx Tx) error {
 		revs, err := tx.CatalogRevisionsOf(SourceID, revisionsKept)
 		if err != nil {
 			return err
+		}
+		all, err := tx.GeoipVersionList()
+		if err != nil {
+			return err
+		}
+		byRev := map[uuid.UUID][]store.GeoipVersion{}
+		for _, v := range all {
+			byRev[v.RevisionID] = append(byRev[v.RevisionID], v)
 		}
 		keep := map[uuid.UUID]bool{}
 		previous := false
@@ -248,14 +256,13 @@ func (im *Importer) sweepRows(ctx context.Context) error {
 			case "accepted", "held":
 				keep[r.ID] = true
 			case "previous":
-				if !previous {
+				// The same rule as Rollback: the first previous revision that holds a full set, not the first one met. rotate leaves the
+				// state of older previous revisions with no rows, and the listing is by a bundle's own date, so a rowless one can list
+				// ahead of the one a rollback would go back to.
+				if !previous && setOf(toRows(byRev[r.ID])) != nil {
 					keep[r.ID], previous = true, true
 				}
 			}
-		}
-		all, err := tx.GeoipVersionList()
-		if err != nil {
-			return err
 		}
 		for _, v := range all {
 			if v.Active || keep[v.RevisionID] {

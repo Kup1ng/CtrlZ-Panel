@@ -95,11 +95,11 @@ func stageGzip(root *os.Root, files fs.FS, rel, wantRaw, suffix string, limit in
 	st.tmp = tmpPrefix + name + suffix
 	out, err := root.OpenFile(st.tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, fileMode)
 	if err != nil {
-		return staged{}, err
+		return staged{}, diskOr(err) // a full inode table is ENOSPC here too
 	}
 	defer func() {
 		if cerr := out.Close(); err == nil {
-			err = cerr
+			err = diskOr(cerr) // delayed write errors surface at close
 		}
 		if err != nil {
 			_ = root.Remove(st.tmp)

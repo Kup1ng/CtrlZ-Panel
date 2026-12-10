@@ -411,6 +411,12 @@ func (im *Importer) fresh(ctx context.Context, files fs.FS, m *updates.Manifest,
 	}
 	v, err := im.judge(root, tmps, staged, snap, text)
 	if err != nil {
+		// The names file is written after the big files, so a volume that filled meanwhile meets it here: the same condition staging
+		// reports as no_space, and it must raise the same alert rather than fail the run with no code.
+		if errors.Is(err, errDiskFull) {
+			code, _ := stageCode(err)
+			return im.sourceFailed(ctx, snap, code)
+		}
 		return updates.Result{}, err
 	}
 	if v.refused != nil {
