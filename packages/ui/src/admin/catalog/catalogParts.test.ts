@@ -109,6 +109,17 @@ describe("patterns", () => {
     expect(cleanPattern("*.example.com")).toBe("example.com");
     expect(cleanPattern(".example.com")).toBe("example.com");
   });
+  // A mark or half-space pasted into a name would pass the trim and fail the route, so the pattern is cleaned of them first.
+  it("drops invisible characters from a pattern, an unseen one inside a name included", () => {
+    expect(cleanPattern("‏example‌.com‎ ")).toBe("example.com");
+    expect(parseLines("a.example.com​
+‮b.example.com")).toEqual(["a.example.com", "b.example.com"]);
+  });
+  it("sends a service name without invisible characters and keeps the half-space of a Persian word", () => {
+    const r = buildServiceCreate({...emptyDraft(), slug: "s​one", category: "tools", name_en: "‏New‎ One
+", name_fa: "‏می‌خواهید ", domains: "one.example.com", logo: " ​logo "});
+    expect(r.ok ? [r.body.slug, r.body.name_en, r.body.name_fa, r.body.logo] : r).toEqual(["sone", "New One", "می‌خواهید", "logo"]);
+  });
   it("splits lines and commas, drops blanks and repeats, and keeps the first order", () => {
     expect(parseLines("a.example.com\n\n B.example.com ,a.example.com,*.c.example.com")).toEqual(["a.example.com", "b.example.com", "c.example.com"]);
     expect(parseLines("   ")).toEqual([]);

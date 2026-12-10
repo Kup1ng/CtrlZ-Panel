@@ -8,6 +8,7 @@ import {useTranslations} from "next-intl";
 import {useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
+import {cleanProse} from "../../forms/invisible.ts";
 import {useDebouncedValue} from "../../hooks/useDebouncedValue.ts";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
@@ -47,7 +48,8 @@ export function ListsTab({q}: {q: string}) {
   const rows = query.data?.pages.flatMap((p) => p.items) ?? [];
   const key = LIST_KEY[list];
   const cleaned = cleanPattern(pattern);
-  const blocked = note.trim() === "" || (pending?.kind === "add" && cleaned === "");
+  const cleanNote = cleanProse(note);
+  const blocked = cleanNote === "" || (pending?.kind === "add" && cleaned === "");
 
   function open(next: Edit) {
     setPattern("");
@@ -140,8 +142,8 @@ export function ListsTab({q}: {q: string}) {
         blocked={blocked}
         run={async () => {
           if (!pending) return;
-          if (pending.kind === "add") await edit.mutateAsync({name: list, body: {add: [{pattern: cleaned, ...(list === "infra-denylist" ? {} : {scope}), note: note.trim()}]}});
-          else await edit.mutateAsync({name: list, body: {remove: [{pattern: pending.row.pattern, note: note.trim()}]}});
+          if (pending.kind === "add") await edit.mutateAsync({name: list, body: {add: [{pattern: cleaned, ...(list === "infra-denylist" ? {} : {scope}), note: cleanNote}]}});
+          else await edit.mutateAsync({name: list, body: {remove: [{pattern: pending.row.pattern, note: cleanNote}]}});
         }}
         onDone={() => toast.success(t(pending?.kind === "remove" ? "lists.remove.done" : "lists.add.done"))}
       >

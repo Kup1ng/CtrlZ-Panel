@@ -11,6 +11,7 @@ import {useState} from "react";
 import {Tech} from "../../data/Tech.tsx";
 import {UrlModal} from "../../dialog/UrlModal.tsx";
 import type {UrlDialog} from "../../dialog/useUrlDialog.ts";
+import {cleanProse, stripInvisible} from "../../forms/invisible.ts";
 import {PrimaryButton} from "../../forms/PrimaryButton.tsx";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
@@ -288,10 +289,13 @@ function EditForm({service: s, categories, onDone}: {service: ServiceDetail; cat
   async function submit() {
     // Only what changed is sent, so a field another admin moved is not written back from this form's old copy.
     const body: ServicePatch = {};
-    if (form.name_en.trim() !== s.name_en) body.name_en = form.name_en.trim();
-    if (form.name_fa.trim() !== s.name_fa) body.name_fa = form.name_fa.trim();
+    const nameEn = cleanProse(form.name_en);
+    const nameFa = cleanProse(form.name_fa);
+    const logo = stripInvisible(form.logo).trim();
+    if (nameEn !== s.name_en) body.name_en = nameEn;
+    if (nameFa !== s.name_fa) body.name_fa = nameFa;
     if (form.category !== s.category_id) body.category = form.category;
-    if (form.logo.trim() !== (s.logo ?? "")) body.logo = form.logo.trim() === "" ? null : form.logo.trim();
+    if (logo !== (s.logo ?? "")) body.logo = logo === "" ? null : logo;
     if (JSON.stringify(regions) !== JSON.stringify(s.allowed_regions ?? [])) body.allowed_regions = regions.length > 0 ? regions : null;
     if (form.iranian !== s.iranian) body.iranian = form.iranian;
     if (form.risk !== s.risk) body.risk = form.risk;

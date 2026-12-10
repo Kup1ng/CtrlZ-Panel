@@ -20,6 +20,7 @@ import {useTranslations} from "next-intl";
 import {useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
+import {cleanProse} from "../../forms/invisible.ts";
 import {ActionDialog} from "../nodes/ActionDialog.tsx";
 import {sortReasons} from "./catalogParts.ts";
 import {Block, EmptyBox, Fact, Loading, QueryErrors, QueryStates, StateChip, Surface, useTrackedRequest} from "./CatalogChrome.tsx";
@@ -128,7 +129,7 @@ export function ChangesTab() {
         testId="changes-confirm"
         run={async () => {
           if (!pending) return;
-          tracked.track(await decide.mutateAsync({id: pending.revision.id, verb: pending.verb, note: note.trim() || undefined}));
+          tracked.track(await decide.mutateAsync({id: pending.revision.id, verb: pending.verb, note: cleanProse(note) || undefined}));
         }}
         onDone={() => toast.success(t("changes.decision.asked"))}
       >

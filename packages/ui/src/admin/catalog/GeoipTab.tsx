@@ -8,6 +8,7 @@ import {useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {useErrorText} from "../../feedback/errorText.ts";
+import {stripInvisible} from "../../forms/invisible.ts";
 import {sizeParts} from "../updates/opsParts.ts";
 import {Block, EmptyBox, Fact, QueryStates, StateChip, Surface} from "./CatalogChrome.tsx";
 
@@ -91,7 +92,7 @@ function Lookup() {
   const lookup = useGeoipLookup();
   const [addr, setAddr] = useState("");
   const [result, setResult] = useState<GeoipLookup | null>(null);
-  const clean = addr.trim();
+  const clean = stripInvisible(addr).trim();
 
   async function run() {
     if (clean === "") return;

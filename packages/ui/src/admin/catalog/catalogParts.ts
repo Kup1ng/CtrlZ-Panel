@@ -1,6 +1,8 @@
 import {DOMAIN_REFUSED_REASONS, PERSON_ONLY_SOURCES, type CatalogStatus, type DomainRefusedReason, type GateLine, type HoldReason, type LocalName, type NodeCatalog, type ServiceCreate, type SourceRow, type SourceState} from "@ctrlz/api-client/admin/hooks/catalogTypes.ts";
 import {isApiError} from "@ctrlz/api-client/errors.ts";
 
+import {cleanProse, stripInvisible} from "../../forms/invisible.ts";
+
 // Pure rules of the catalogue pages (p6-catalog 16.1), kept apart from the components so that each can be tested. Nothing here reads a clock or a
 // translation: a component passes in what it knows.
 
@@ -68,9 +70,9 @@ export function domainRefusedReason(error: unknown): DomainRefusedReason | null 
   return (DOMAIN_REFUSED_REASONS as readonly string[]).includes(code ?? "") ? (code as DomainRefusedReason) : null;
 }
 
-/** A pattern as the routes take it: trimmed, lower case, with no leading `*.` or `.` and no trailing dot. The server checks it again. */
+/** A pattern as the routes take it: without invisible characters (one pasted in would pass the trim and fail the route), trimmed, lower case, with no leading `*.` or `.` and no trailing dot. The server checks it again. */
 export function cleanPattern(raw: string): string {
-  return raw.trim().toLowerCase().replace(/^\*?\./, "").replace(/\.$/, "");
+  return stripInvisible(raw).trim().toLowerCase().replace(/^\*?\./, "").replace(/\.$/, "");
 }
 
 /** `.ir` and the Iranian top-level domain `.ایران` (in its punycode form too): the names the never-proxied list covers by suffix (9.1). */
@@ -124,12 +126,13 @@ export const parseRegions = (text: string): string[] => [...new Set(text.split(/
  */
 export function buildServiceCreate(d: ServiceDraft): DraftResult {
   const errors: Partial<Record<keyof ServiceDraft, DraftError>> = {};
-  const slug = d.slug.trim();
+  const slug = stripInvisible(d.slug).trim();
   if (!SLUG_RE.test(slug)) errors.slug = "slug";
   else if (slug.length > SLUG_MAX) errors.slug = "slug_long";
   if (d.category === "") errors.category = "category";
-  const en = d.name_en.trim();
-  const fa = d.name_fa.trim();
+  // cleanProse keeps the half-space a Persian name needs and drops every other invisible character and line break.
+  const en = cleanProse(d.name_en);
+  const fa = cleanProse(d.name_fa);
   if (en === "" || en.length > NAME_MAX) errors.name_en = "name_en";
   if (fa === "" || fa.length > NAME_MAX || !PERSIAN_LETTER.test(fa)) errors.name_fa = "name_fa";
   const domains = parseLines(d.domains);
@@ -137,6 +140,7 @@ export function buildServiceCreate(d: ServiceDraft): DraftResult {
   else if (domains.length > DOMAINS_MAX) errors.domains = "domains_many";
   else if (domains.some((p) => !HOST_RE.test(p))) errors.domains = "domain_invalid";
   const regions = parseRegions(d.regions);
+  const logo = stripInvisible(d.logo).trim();
   if (regions.some((c) => !/^[A-Z]{2}$/.test(c))) errors.regions = "regions";
   if (Object.keys(errors).length > 0) return {ok: false, errors};
   return {
@@ -150,7 +154,7 @@ export function buildServiceCreate(d: ServiceDraft): DraftResult {
       iranian: d.iranian,
       risk: d.risk,
       allowed_regions: regions.length > 0 ? regions : null,
-      ...(d.logo ? {logo: d.logo} : {}),
+      ...(logo ? {logo} : {}),
     },
   };
 }
