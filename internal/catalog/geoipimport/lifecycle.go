@@ -142,7 +142,7 @@ func (im *Importer) Rollback(ctx context.Context) (updates.Result, error) {
 	// so the newest one by date may be a revision with no rows left. The one to go back to is the newest that still holds its three rows.
 	var prev *store.CatalogRevision
 	var prevRows map[geoip.Kind]row
-	err = im.db.Do(ctx, func(tx Tx) error {
+	err = im.db.Snapshot(ctx, func(tx Tx) error {
 		prev, prevRows = nil, nil
 		for i := range snap.revs {
 			if snap.revs[i].State != "previous" {
@@ -236,7 +236,9 @@ func (im *Importer) Maintain(ctx context.Context) error {
 // sweepRows keeps the rows of the accepted, the held and the newest previous revision that still holds its rows, and every active row, and
 // deletes the others: a row of a rejected revision, of an older previous one, or of none.
 func (im *Importer) sweepRows(ctx context.Context) error {
-	return im.db.Do(ctx, func(tx Tx) error {
+	// A snapshot, because the revisions and the rows are two reads: under read committed an import that committed between them leaves a
+	// revision with rows in `all` and no entry in `revs`, and the loop below would delete the rows of a revision it never saw.
+	return im.db.Snapshot(ctx, func(tx Tx) error {
 		revs, err := tx.CatalogRevisionsOf(SourceID, revisionsKept)
 		if err != nil {
 			return err

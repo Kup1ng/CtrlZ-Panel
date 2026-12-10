@@ -278,23 +278,48 @@ type memDB struct {
 	mu   sync.Mutex
 	st   *memState
 	fail func(op string) error // injected fault, by method name
+	// readCommitted makes Do read the live committed state at every statement of the two reads sweepRows makes, as PostgreSQL's default
+	// level does, and afterRead runs after CatalogRevisionsOf with the live state to change (a concurrent commit). Snapshot ignores
+	// readCommitted: its reads stay on the state the transaction began with. With afterRead set a commit applies only the transaction's
+	// row deletes to the live state, as a database would keep the concurrent commit.
+	readCommitted bool
+	afterRead     func()
 }
 
 func newMemDB() *memDB {
 	return &memDB{st: &memState{sources: map[string]store.CatalogSource{}, public: map[string]string{}}}
 }
 
-func (d *memDB) Do(_ context.Context, fn func(Tx) error) error {
+func (d *memDB) Do(_ context.Context, fn func(Tx) error) error { return d.run(fn, d.readCommitted) }
+
+// Snapshot is a transaction at one snapshot.
+func (d *memDB) Snapshot(_ context.Context, fn func(Tx) error) error { return d.run(fn, false) }
+
+func (d *memDB) run(fn func(Tx) error, rc bool) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	work := d.st.clone()
-	tx := &memTx{d: d, s: work}
+	tx := &memTx{d: d, s: work, rc: rc}
 	if err := fn(tx); err != nil {
 		return err
 	}
 	// PostgreSQL aborts a transaction at a unique violation, and a caller that swallowed the error cannot commit (SQLSTATE 25P02).
 	if tx.aborted {
 		return errors.New("current transaction is aborted, commands ignored until end of transaction block")
+	}
+	if d.afterRead != nil {
+		gone := map[uuid.UUID]bool{}
+		for _, id := range tx.deleted {
+			gone[id] = true
+		}
+		rows := d.st.rows[:0:0]
+		for _, r := range d.st.rows {
+			if !gone[r.ID] {
+				rows = append(rows, r)
+			}
+		}
+		d.st.rows = rows
+		return nil
 	}
 	d.st = work
 	return nil
@@ -304,6 +329,8 @@ type memTx struct {
 	d       *memDB
 	s       *memState
 	aborted bool
+	rc      bool        // read committed: reads see the live state
+	deleted []uuid.UUID // the rows this transaction deleted
 }
 
 func (x *memTx) inject(op string) error {
@@ -377,6 +404,14 @@ func (x *memTx) CatalogRevisionGet(id uuid.UUID) (store.CatalogRevision, bool, e
 	return store.CatalogRevision{}, false, nil
 }
 func (x *memTx) CatalogRevisionsOf(source string, limit int) ([]store.CatalogRevision, error) {
+	if x.rc {
+		x.s.revs = append([]store.CatalogRevision(nil), x.d.st.revs...)
+	}
+	defer func() {
+		if x.d.afterRead != nil {
+			x.d.afterRead()
+		}
+	}()
 	var out []store.CatalogRevision
 	for i := len(x.s.revs) - 1; i >= 0 && len(out) < limit; i-- {
 		if x.s.revs[i].SourceID == source {
@@ -452,6 +487,9 @@ func (x *memTx) GeoipVersionsOfRevision(rev uuid.UUID) ([]store.GeoipVersion, er
 	return out, nil
 }
 func (x *memTx) GeoipVersionList() ([]store.GeoipVersion, error) {
+	if x.rc {
+		x.s.rows = append([]store.GeoipVersion(nil), x.d.st.rows...)
+	}
 	return append([]store.GeoipVersion(nil), x.s.rows...), nil
 }
 func (x *memTx) GeoipVersionDelete(id uuid.UUID) (bool, error) {
@@ -461,6 +499,7 @@ func (x *memTx) GeoipVersionDelete(id uuid.UUID) (bool, error) {
 				return false, nil
 			}
 			x.s.rows = append(x.s.rows[:i], x.s.rows[i+1:]...)
+			x.deleted = append(x.deleted, id)
 			return true, nil
 		}
 	}

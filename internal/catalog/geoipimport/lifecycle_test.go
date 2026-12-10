@@ -318,3 +318,35 @@ func TestMaintainKeepsTheRowsOfThePreviousRevisionThatHasThem(t *testing.T) {
 		t.Errorf("the rollback went to the month whose rows were gone: %v", got)
 	}
 }
+
+// P1 round 4: sweepRows reads the revisions and then the rows. An import that commits between the two reads must not lose its rows:
+// the sweep reads at one snapshot, so the held revision it never saw is not a stray.
+func TestSweepRowsKeepsTheRowsOfARevisionCommittedBetweenItsReads(t *testing.T) {
+	h := newHarness(t)
+	held := uuid.New()
+	h.db.readCommitted = true
+	fired := false
+	h.db.afterRead = func() {
+		if fired {
+			return
+		}
+		fired = true
+		h.db.st.revs = append(h.db.st.revs, store.CatalogRevision{ID: held, SourceID: SourceID, SHA256: sum([]byte("held")), State: "held"})
+		for _, k := range []string{"city", "asn", "country"} {
+			h.db.st.rows = append(h.db.st.rows, store.GeoipVersion{ID: uuid.New(), Kind: k, Version: "x", SHA256: sum([]byte(k + "held")), RevisionID: held})
+		}
+	}
+	must(t, h.imp.sweepRows(context.Background()))
+	if !fired {
+		t.Fatal("the concurrent commit never ran: the test does not exercise the read")
+	}
+	n := 0
+	for _, r := range h.db.st.rows {
+		if r.RevisionID == held {
+			n++
+		}
+	}
+	if n != 3 {
+		t.Fatalf("the held revision has %d of its 3 rows after the sweep", n)
+	}
+}

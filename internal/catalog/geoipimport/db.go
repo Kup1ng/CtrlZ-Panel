@@ -2,6 +2,7 @@ package geoipimport
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -35,6 +36,10 @@ type Tx interface {
 // leave state of its own behind: every closure below assigns its results afresh.
 type DB interface {
 	Do(ctx context.Context, fn func(Tx) error) error
+	// Snapshot is Do at one snapshot of the database: every read in fn sees the same committed state. A step that reads two tables and
+	// decides by their join (sweepRows, the rollback's row reads) needs it, because under read committed an import that commits between
+	// two of its statements shows the rows of a revision the first read never named.
+	Snapshot(ctx context.Context, fn func(Tx) error) error
 }
 
 // PG is the DB over the worker's store.
@@ -45,6 +50,22 @@ var _ DB = PG{}
 // Do runs fn in one global transaction.
 func (p PG) Do(ctx context.Context, fn func(Tx) error) error {
 	return p.S.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return fn(g) })
+}
+
+// snapshotTries bounds the runs of a Snapshot function: a repeatable-read transaction that meets a concurrent update of a row it also
+// writes fails with a serialization failure (ErrRetry), and the function is run again on a fresh snapshot.
+const snapshotTries = 3
+
+// Snapshot runs fn in one repeatable-read global transaction, again on a serialization failure up to snapshotTries times.
+func (p PG) Snapshot(ctx context.Context, fn func(Tx) error) error {
+	var err error
+	for range snapshotTries {
+		err = p.S.WithGlobal(ctx, store.TxOpts{Isolation: store.RepeatableRead}, func(g store.GlobalTx) error { return fn(g) })
+		if !errors.Is(err, store.ErrRetry) {
+			return err
+		}
+	}
+	return err
 }
 
 // row is a geoip_versions row in the importer's terms: the kind as the geoip package names it and the hash as bytes.
