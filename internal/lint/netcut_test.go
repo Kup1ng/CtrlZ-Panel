@@ -477,6 +477,7 @@ var netCutAllowed = map[string]string{
 	"internal/endpoints/access.go#ParseAuthorized":     "reads an authorized prefix the owner typed and checks its host bits and width; it keys no bucket and keeps nothing",
 	"internal/endpoints/access.go#(Env).AddAuthorized": "reads each typed prefix through ParseAuthorized and hands the list to the statement that adds them; it keys no bucket and keeps nothing",
 	"internal/api/routes_access.go#authorizedOut":      "shows an authorized prefix to the owner who made it (an answer, not a key)",
+	"internal/api/place.go#(Server).placeClient":       "turns the stored address of one of the caller's own clients into the single-address prefix the GeoIP files are asked about, to show a city and a network name on the Clients list; it keys no bucket and keeps nothing",
 	// D82 (the claim link and the role check). Each is listed with what it does; none keys a bucket.
 	"internal/api/routes_access.go#(Server).PressClaimLink": "shows the address the press linked and the Endpoint's two Plain DNS server addresses to the owner who pressed (an answer, not a key)",
 	"internal/claimlink/claimlink.go#srcBytes":              "the four bytes of the press's source address that the two-press ticket is MACed over (a MAC input, never the key of a bucket or a stored value)",

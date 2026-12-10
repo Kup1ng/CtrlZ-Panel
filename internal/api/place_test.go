@@ -117,8 +117,22 @@ func TestCityAndISPOfAccessRowsAreLookedUpForTheCallersOwnRowsOnly(t *testing.T)
 		Items []pPlaced `json:"items"`
 	}
 	b.get("/endpoints/"+epB+"/authorized-ips").want(200, "").json(&lb)
-	if len(lb.Items) != 1 || lb.Items[0].City == nil || *lb.Items[0].City != "Shiraz" || lb.Items[0].Isp == nil || *lb.Items[0].Isp != "Beta Net" {
-		t.Fatalf("B's list: %+v", lb.Items)
+	// B's Endpoint is the seeded one and holds a row of the fixture besides the one made here; the files know only B's own prefix.
+	foundB := false
+	for _, it := range lb.Items {
+		if it.Cidr != pb.String() {
+			if it.City != nil || it.Isp != nil {
+				t.Errorf("a row the files do not know took a place: %s", it.Cidr)
+			}
+			continue
+		}
+		foundB = true
+		if it.City == nil || *it.City != "Shiraz" || it.Isp == nil || *it.Isp != "Beta Net" {
+			t.Errorf("B's own row: %+v", it)
+		}
+	}
+	if !foundB {
+		t.Fatalf("B's list holds %d rows and not B's own", len(lb.Items))
 	}
 	// A's calls asked about A's prefixes, and B's about B's.
 	geo.reset()
@@ -128,8 +142,13 @@ func TestCityAndISPOfAccessRowsAreLookedUpForTheCallersOwnRowsOnly(t *testing.T)
 	}
 	geo.reset()
 	b.get("/endpoints/"+epB+"/authorized-ips").want(200, "")
-	if !geo.askedOnly(pb) || len(geo.asked) != 1 {
-		t.Errorf("B's list asked the files %d times, some for a prefix that is not B's", len(geo.asked))
+	// One lookup per row of B's list, and none for a prefix that is not on it.
+	asked := map[netip.Prefix]bool{}
+	for _, p := range geo.asked {
+		asked[p] = true
+	}
+	if len(geo.asked) != len(lb.Items) || len(asked) != len(lb.Items) || !asked[pb] || asked[pa] {
+		t.Errorf("B's list of %d rows asked the files %d times", len(lb.Items), len(geo.asked))
 	}
 	// A's session on B's Endpoint is a 404 and asks the files nothing.
 	geo.reset()
@@ -152,8 +171,11 @@ func TestCityAndISPOfAccessRowsAreLookedUpForTheCallersOwnRowsOnly(t *testing.T)
 		Claims []pPlaced `json:"claims"`
 	}
 	b.get("/endpoints/"+epB+"/ip-claims").want(200, "").json(&cb)
-	if len(cb.Claims) != 1 || cb.Claims[0].City != nil || cb.Claims[0].Isp != nil {
-		t.Fatalf("B's claim took a place that is not its own: %+v", cb.Claims)
+	// B's Endpoint may hold rows of the fixture too; none of them is in the table, and none may carry A's place.
+	for _, c := range cb.Claims {
+		if c.City != nil || c.Isp != nil {
+			t.Errorf("B's claim %s took a place that is not its own", c.Cidr)
+		}
 	}
 
 	// A new file acts at once: nothing was stored, so the next answer follows the table.
@@ -218,8 +240,23 @@ func TestCityAndISPOfClientsAreLookedUpForTheCallersOwnClientsOnly(t *testing.T)
 	}
 	geo.reset()
 	b.get("/endpoints/"+epB+"/clients").want(200, "").json(&lb)
-	if len(lb.Items) != 1 || lb.Items[0].City == nil || *lb.Items[0].City != "Shiraz" || lb.Items[0].Isp == nil || *lb.Items[0].Isp != "Beta Net" {
-		t.Fatalf("B's clients: %+v", lb.Items)
+	// B's Endpoint is the seeded one: its fixture holds a client with no address besides the one made here.
+	foundBC := false
+	for _, c := range lb.Items {
+		if c.IP == nil {
+			if c.City != nil || c.Isp != nil {
+				t.Errorf("a client with no address took a place: %+v", c)
+			}
+			continue
+		}
+		if *c.IP != "203.0.114.9" || c.City == nil || *c.City != "Shiraz" || c.Isp == nil || *c.Isp != "Beta Net" {
+			t.Errorf("B's client: %+v", c)
+			continue
+		}
+		foundBC = true
+	}
+	if !foundBC {
+		t.Fatalf("B's clients hold %d rows and not B's own", len(lb.Items))
 	}
 	if !geo.askedOnly(ipB) {
 		t.Error("B's clients list asked the files about an address that is not B's")
@@ -247,7 +284,9 @@ func TestPlaceIsSetOnTheAddPatchAndAutoDeleteAnswers(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A := f.env.A
 	wide := netip.MustParsePrefix("198.18.0.0/16")
-	geo := &recGeo{table: map[netip.Prefix]geoip.Info{wide: {City: "Tehran", Org: "Alpha Net"}}}
+	// A live claim is a /32 (ip_claims_active_proven); the files know it as a record of its own.
+	host := netip.MustParsePrefix("198.18.0.5/32")
+	geo := &recGeo{table: map[netip.Prefix]geoip.Info{wide: {City: "Tehran", Org: "Alpha Net"}, host: {City: "Tehran", Org: "Alpha Net"}}}
 	f.deps.Geo = geo
 	f.setLimiter(f.deps.Limiter)
 	a := f.makeSession(A.Tenant, A.User)
@@ -255,8 +294,8 @@ func TestPlaceIsSetOnTheAddPatchAndAutoDeleteAnswers(t *testing.T) {
 	f.env.Exec(t, `UPDATE ctrlz.endpoints SET legacy_dns = true WHERE id = $1`, uuid.MustParse(ep))
 	f.env.Exec(t, `UPDATE ctrlz.plans SET max_ip_claims = 100`)
 	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 100`)
-	// The column of the added row will hold another place; the patch answer must not show it.
-	f.env.Exec(t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source, proof_method, proven_at) VALUES ($1, $2, '198.18.0.0/16'::cidr, 'active', 'link', 'link', now())`, A.Tenant, uuid.MustParse(ep))
+	// The claim the auto-delete toggle is pressed on.
+	f.env.Exec(t, `INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, source, proof_method, proven_at) VALUES ($1, $2, '198.18.0.5/32'::cidr, 'active', 'link', 'link', now())`, A.Tenant, uuid.MustParse(ep))
 
 	base := "/endpoints/" + ep + "/authorized-ips"
 	var added struct {
@@ -266,6 +305,7 @@ func TestPlaceIsSetOnTheAddPatchAndAutoDeleteAnswers(t *testing.T) {
 	if len(added.Items) != 1 || added.Items[0].City == nil || *added.Items[0].City != "Tehran" || added.Items[0].Isp == nil || *added.Items[0].Isp != "Alpha Net" {
 		t.Fatalf("the add answer: %+v", added.Items)
 	}
+	// The column of the added row holds another place; the patch answer must not show it.
 	f.env.Exec(t, `UPDATE ctrlz.authorized_ips SET city = 'column-city', isp = 'column-isp'`)
 	var patched pPlaced
 	a.do("PATCH", base+"/"+added.Items[0].ID.String(), map[string]any{"cleanup_opt_in": true}).want(200, "").json(&patched)

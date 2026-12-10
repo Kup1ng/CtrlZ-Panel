@@ -4614,6 +4614,12 @@
      "limits": "0 to 8 characters"
     },
     {
+     "name": "city",
+     "type": "string",
+     "required": false,
+     "limits": "0 to 128 characters"
+    },
+    {
      "name": "first_seen_at",
      "type": "date-time",
      "required": true,
@@ -4647,6 +4653,12 @@
      "name": "is_custom",
      "type": "boolean",
      "required": true
+    },
+    {
+     "name": "isp",
+     "type": "string",
+     "required": false,
+     "limits": "0 to 128 characters"
     },
     {
      "name": "label",
