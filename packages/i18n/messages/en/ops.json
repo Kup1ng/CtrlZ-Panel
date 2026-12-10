@@ -1,0 +1,654 @@
+{
+  "nav": {
+    "updates": "Updates",
+    "certificates": "Certificates"
+  },
+  "pages": {
+    "updates": {
+      "title": "Updates",
+      "subtitle": "Where each class of data and software stands, and how a new version arrives"
+    },
+    "bundles": {
+      "title": "Bundles",
+      "subtitle": "Every bundle the panel holds, by kind"
+    },
+    "trust": {
+      "title": "Trust",
+      "subtitle": "The root of trust, its keys and what each node has applied"
+    },
+    "certificates": {
+      "title": "Certificates",
+      "subtitle": "The certificate of the zone and of the two hosts: issue, renew, revoke"
+    }
+  },
+  "tabs": {
+    "label": "Sections of updates",
+    "updates": "Updates",
+    "bundles": "Bundles",
+    "trust": "Trust"
+  },
+  "classes": {
+    "filters": {
+      "name": "Filters"
+    },
+    "services": {
+      "name": "Services"
+    },
+    "geoip": {
+      "name": "Address geography"
+    },
+    "dnsroot": {
+      "name": "DNS root zone"
+    },
+    "xray": {
+      "name": "Xray"
+    },
+    "unbound": {
+      "name": "Unbound"
+    },
+    "node": {
+      "name": "Node software"
+    },
+    "panel": {
+      "name": "Panel software"
+    },
+    "os": {
+      "name": "System packages"
+    },
+    "certificate": {
+      "name": "Certificates"
+    }
+  },
+  "kinds": {
+    "filters": "Filters",
+    "services": "Services",
+    "geoip": "Address geography",
+    "dnsroot": "DNS root zone",
+    "xray": "Xray",
+    "unbound": "Unbound",
+    "node": "Node software",
+    "os_debs": "System packages"
+  },
+  "states": {
+    "ok": "Healthy",
+    "failing": "Failing",
+    "stale": "Out of date",
+    "off": "Off",
+    "never": "Not yet"
+  },
+  "updates": {
+    "loading": "Loading the classes",
+    "listLabel": "Update classes",
+    "uploadBundle": "Upload bundle",
+    "empty": {
+      "title": "No classes yet",
+      "text": "The panel has not reported its classes. Refresh in a moment."
+    },
+    "binaryNote": "Never installed without your command",
+    "row": {
+      "active": "In use",
+      "activeNone": "Nothing yet",
+      "since": "since {when}",
+      "available": "Available",
+      "availableNone": "Nothing newer is known",
+      "lastOk": "Last success",
+      "lastOkNone": "Never",
+      "next": "Next try",
+      "nextNone": "Not scheduled",
+      "lastError": "Last error: {error}",
+      "failures": "{count, plural, one {# failure in a row} other {# failures in a row}}"
+    },
+    "fetchNow": "Fetch now",
+    "fetchAsked": "The panel was asked to fetch {name}",
+    "upload": "Upload",
+    "toCertificates": "Certificates",
+    "switchLabel": "Automatic fetching of {name}",
+    "on": "On",
+    "off": "Off",
+    "switchedOn": "{name} turned on",
+    "switchedOff": "{name} turned off",
+    "offline": {
+      "title": "Offline only: bring a bundle in by hand",
+      "serverTitle": "Installed on the server itself",
+      "hostOnly": "The page does not take a panel bundle. The host tool installs it.",
+      "copy": "Copy the import command of {name}"
+    },
+    "path": {
+      "source_files": "Build a bundle outside the panel with the source files and sign it. Upload it here, or copy it to the server and import it.",
+      "root_zone": "Build a bundle that holds the root zone file and sign it. Upload it here or import it on the server. Every node checks the zone itself before it uses it.",
+      "bundle": "Bring the signed bundle by upload or with the host tool. Nodes fetch it from the panel; installing it stays a command on each node.",
+      "server_bundle": "The signed file is copied to the server and installed with the host tool.",
+      "certificate_upload": "Certificates come by automatic issuing, or by upload on the Certificates page."
+    }
+  },
+  "lastError": {
+    "unreachable": "the source could not be reached",
+    "refused": "the source refused the request",
+    "too_large": "the file is larger than allowed",
+    "signature": "the signature is not valid",
+    "not_fresh": "the bundle is too old or has expired",
+    "bad_file": "the file is damaged or is not what it says",
+    "import_failed": "the import failed",
+    "held": "held for approval",
+    "no_space": "not enough free space",
+    "version_conflict": "the same version exists with other content",
+    "kind_refused": "this kind is not accepted here",
+    "files_missing": "files of the bundle are missing on the server",
+    "root_expired": "the root of trust has expired",
+    "grant_expired": "the key grant has expired",
+    "zone_invalid": "the root zone did not pass its checks",
+    "clock_wrong": "the clock of the panel or of the source is off",
+    "node_refused": "a node refused the bundle",
+    "tree_missing": "the bundles directory is not the one the panel expects; check the mount, or create its .tree file by hand if the data was lost",
+    "unknown": "something went wrong"
+  },
+  "acmeError": {
+    "acme_unreachable": "the certificate authority could not be reached",
+    "acme_rate_limited": "the authority's rate limit was hit",
+    "acme_validation_failed": "the authority could not validate the names",
+    "acme_terms_needed": "the authority wants its terms accepted",
+    "acme_eab_needed": "the authority wants external account binding keys",
+    "acme_refused": "the authority refused the order",
+    "acme_result_invalid": "the certificate that came back did not pass the panel's checks",
+    "names_unwanted": "these names are not wanted any more",
+    "cert_slots_full": "there is no free slot for a new certificate of this kind",
+    "caa_missing": "the CAA records of the host are gone",
+    "nodes_not_ready": "a name-server node has not answered the challenge",
+    "acme_not_ready": "the account at the authority is not ready",
+    "acme_account_lost": "the account at the authority was lost"
+  },
+  "alerts": {
+    "region": "Open alerts",
+    "ack": "Acknowledge",
+    "noKey": "this item",
+    "unknownTitle": "An alert this page has no words for",
+    "kinds": {
+      "update_failed": {
+        "title": "Updating {name} keeps failing",
+        "text": "Three tries in a row, or a day of failures. The version in use is kept. The last error is on the Updates page."
+      },
+      "update_stale": {
+        "title": "{name} is out of date",
+        "text": "No good update arrived inside its allowed age. Fetch it now, or bring a bundle by hand."
+      },
+      "update_available": {
+        "title": "A newer {name} is available",
+        "text": "Nothing is installed without your command. Fetch it, then install it on each node."
+      },
+      "trust_expiring": {
+        "title": "Trust ends within 90 days ({name})",
+        "text": "Make a new root offline and install it, as the steps on the Trust page say."
+      },
+      "trust_critical": {
+        "title": "Trust ends within 30 days, or has ended ({name})",
+        "text": "An ended grant stops new installs of its kinds. Rotate now."
+      },
+      "root_refused": {
+        "title": "A node refused a root",
+        "text": "The node kept its old root. Check the root version of the nodes on the Trust page."
+      },
+      "root_zone_refused": {
+        "title": "A node refused the root zone",
+        "text": "It keeps the last zone it had. Look at the Versions tab of the node."
+      },
+      "root_stale_isolated": {
+        "title": "A node runs on a stale root zone with no live roots",
+        "text": "Names still resolve, but signature dates are ignored. Bring a new root zone, or restore the route out of the node."
+      },
+      "host_filter": {
+        "title": "A packet filter on a node may block DNS",
+        "text": "List the rules of the host and remove the one that touches the DNS address; the runbook has the steps."
+      },
+      "cert_renew_failed": {
+        "title": "Renewing the {name} certificate keeps failing",
+        "text": "A day of failures. The certificate in use serves until it ends. The order is on the Certificates page."
+      },
+      "cert_expiring": {
+        "title": "The {name} certificate ends soon",
+        "text": "A third of its life is left. Renew it, or upload a new one."
+      },
+      "cert_critical": {
+        "title": "The {name} certificate is about to end",
+        "text": "A sixth of its life is left. After it ends the zone falls back to its private CA."
+      },
+      "cert_revoke_pending": {
+        "title": "The revocation of {name} is not finished",
+        "text": "The authority has not answered yet. It is asked again every six hours."
+      },
+      "cert_row_refused": {
+        "title": "The hub refused a certificate row",
+        "text": "A row failed the hub's check and is not served. Only your acknowledgement closes this alert."
+      },
+      "cert_apply_late": {
+        "title": "The {name} certificate is not applied on the host",
+        "text": "The daily apply has not installed the chosen row for 26 hours. Check the timer on the host."
+      },
+      "caa_missing": {
+        "title": "The CAA records of {name} are gone",
+        "text": "Automatic orders for this host stopped. Put the records back."
+      },
+      "acme_waiting_node": {
+        "title": "An order for {name} waits for a node",
+        "text": "A name-server node has not answered the challenge. Bring it back, or take it out of the table."
+      },
+      "acme_terms_changed": {
+        "title": "The certificate authority changed its terms",
+        "text": "Nothing stops. Open the automatic issuing settings, read the new terms and accept them."
+      }
+    }
+  },
+  "bundles": {
+    "filter": "Kind",
+    "allKinds": "All kinds",
+    "loading": "Loading the bundles",
+    "empty": {
+      "title": "No bundles yet",
+      "text": "Upload a signed bundle, or import one on the server with the host tool."
+    },
+    "more": "Load more",
+    "rowLabel": "{name}, version {version}",
+    "expired": "Expired",
+    "noExpiry": "No expiry",
+    "error": "Error: {error}",
+    "columns": {
+      "origin": "Origin",
+      "signer": "Signed by",
+      "size": "Size",
+      "built": "Built",
+      "expires": "Expires",
+      "activated": "Put in use",
+      "minVersion": "Lowest version"
+    },
+    "state": {
+      "active": "In use",
+      "previous": "Previous",
+      "staged": "Staged",
+      "failed": "Failed"
+    },
+    "origin": {
+      "upload": "Upload",
+      "cli": "Host tool",
+      "mirror": "Mirror",
+      "built": "Built here"
+    },
+    "signer": {
+      "panel": "The panel",
+      "offline": "The offline key"
+    },
+    "activate": {
+      "open": "Activate",
+      "title": "Activate {name} version {version}",
+      "confirm": "Activate",
+      "asked": "Activation of {name} was asked"
+    },
+    "rollback": {
+      "open": "Roll back",
+      "title": "Roll {name} back from version {version}",
+      "confirm": "Roll back",
+      "asked": "Rollback of {name} was asked"
+    },
+    "effect": {
+      "names_only": "This only changes the version that the node pages offer first. Nothing is installed anywhere: installing stays a command that you run on each node.",
+      "rollback": "The importer of {name} is asked to bring the previous version back. Nodes then fetch it, and version {version} stays on the panel as a staged one."
+    }
+  },
+  "upload": {
+    "title": "Upload a bundle",
+    "help": "Choose a signed .ctrlz file. The browser computes its fingerprint and then sends it in pieces of 1 MiB. If the connection drops or the fresh code runs out, continue from where the server is.",
+    "pick": "Choose file",
+    "change": "Choose another file",
+    "none": "No file chosen",
+    "empty": "The file is empty.",
+    "hashing": "Computing the fingerprint",
+    "sending": "Sending",
+    "chunkOf": "Piece {done} of {total}",
+    "paused": "The upload stopped. Continue to go on from where the server is.",
+    "continue": "Continue",
+    "cancelOpen": "Cancel the upload",
+    "mismatch": "You already have an open upload of another file. Cancel it first, then choose this file again.",
+    "openRow": "An upload of {size} is open on the server, with {chunks} pieces received.",
+    "openRowHint": "Choose the same file to continue it, or cancel it.",
+    "checking": "Received, being checked. This takes a few seconds.",
+    "taken": "The bundle was accepted and is now in the list.",
+    "toBundles": "Open the bundles",
+    "failed": "The bundle was refused: {reason}.",
+    "another": "Choose another file",
+    "tooLarge": {
+      "title": "This file is over {max} MiB",
+      "text": "The page does not take it. Copy it to the server and import it with the host tool.",
+      "copy": "Copy the import command"
+    }
+  },
+  "trust": {
+    "loading": "Loading the root",
+    "roles": {
+      "root": "Root",
+      "bundle": "Code and bundles",
+      "policy": "Policy",
+      "catalog": "Catalog data"
+    },
+    "level": {
+      "ok": "Valid",
+      "expiring": "Ends within 90 days",
+      "critical": "Ends within 30 days",
+      "expired": "Expired"
+    },
+    "root": {
+      "title": "Root",
+      "text": "The root that this panel trusts and hands to every node.",
+      "version": "Version",
+      "expires": "Ends"
+    },
+    "grants": {
+      "title": "Grants",
+      "text": "Who may sign what. A grant lists key ids, never keys.",
+      "empty": "No grants",
+      "threshold": "{need} of {of} keys must sign",
+      "keys": "Key ids of {role}",
+      "expires": "Ends {when}"
+    },
+    "nodes": {
+      "title": "Nodes",
+      "text": "The root version each node reports. A node that is behind catches up from the chain on its next report.",
+      "empty": "No nodes",
+      "unknown": "Not reported",
+      "current": "Current",
+      "behind": "Behind"
+    },
+    "steps": {
+      "title": "Rotating the root",
+      "text": "The steps of a rotation. The keys of the root never touch the panel.",
+      "rotate": {
+        "title": "Make the new root offline",
+        "text": "On the offline machine, with two of the three root keys. The capital words in the command stand for your own values.",
+        "copy": "Copy the rotate command"
+      },
+      "install": {
+        "title": "Install it on the panel host",
+        "text": "Copy the file to the server and run the command. It lists the key ids that come and go and asks before it writes.",
+        "copy": "Copy the install command"
+      },
+      "nodes": {
+        "title": "The nodes follow",
+        "text": "Each node applies the chain of roots on its next report, and keeps its old root if one is refused (an alert names it). The nodes that are behind are listed above."
+      },
+      "catalog": {
+        "title": "A new catalog key",
+        "text": "Only when the catalog key itself must change: make the key first, then install a root that names it. Until then, publishing the data kinds fails.",
+        "copy": "Copy the key command"
+      }
+    }
+  },
+  "versions": {
+    "loading": "Loading the versions",
+    "notReported": "Not reported yet",
+    "none": "None",
+    "listLabel": "Bundle kinds of this node",
+    "selfInstalled": "The node installs this kind by itself",
+    "status": {
+      "title": "Root and system",
+      "text": "As old as the last report of the node. The node only downloads bundles; nothing here installs anything.",
+      "root": "Root version",
+      "os": "System",
+      "rootZone": "Local root zone"
+    },
+    "rootZone": {
+      "none": "None yet",
+      "fresh": "Fresh",
+      "stale_online": "Stale, live roots answer",
+      "stale_isolated": "Stale, no live roots",
+      "expires": "signatures end {when}"
+    },
+    "reboot": {
+      "title": "A restart is needed",
+      "text": "A package update asked for a restart. Restart the node when it is its turn, the fallback first."
+    },
+    "columns": {
+      "wanted": "Wanted",
+      "fetched": "Downloaded",
+      "installed": "Running"
+    },
+    "state": {
+      "installed": "Running",
+      "ready": "Downloaded, not installed",
+      "fetching": "Downloading",
+      "failed": "Failed",
+      "wanted": "Asked for",
+      "none": "Nothing"
+    },
+    "fetchFailed": "The download failed: {error}.",
+    "commandTitle": "Run on the node",
+    "commandText": "Run it as root on the node, one node at a time and the fallback first. It checks the signature again before it installs.",
+    "copyCommand": "Copy the command for {kind}",
+    "fetchVersion": "Version",
+    "fetch": "Ask {name} to fetch",
+    "fetchAsked": "{name} was asked to fetch {kind}",
+    "needsActive": "Only an active node takes the request.",
+    "noneStaged": "No staged or active bundle of this kind is on the panel. Upload one first."
+  },
+  "certs": {
+    "loading": "Loading the certificates",
+    "cards": {
+      "wildcard": {
+        "title": "Zone certificate",
+        "text": "One certificate for the zone, its wildcard and the verify wildcard. The nodes serve it."
+      },
+      "wildcard_prev": {
+        "title": "Previous zone",
+        "text": "The zone that is ending. Its certificate serves until the transition is over."
+      },
+      "panel": {
+        "title": "Panel host",
+        "text": "The certificate of the address of the panel."
+      },
+      "admin": {
+        "title": "Admin host",
+        "text": "The certificate of the address of the admin."
+      }
+    },
+    "keys": {
+      "wildcard": "zone",
+      "wildcard_prev": "previous zone",
+      "panel": "panel host",
+      "admin": "admin host"
+    },
+    "state": {
+      "valid": "Valid",
+      "renewing": "Renewing",
+      "waiting_node": "Waiting for a node",
+      "failing": "Failing",
+      "revoking": "Being revoked",
+      "revoked": "Revoked",
+      "expired": "Expired",
+      "private_ca": "Private CA"
+    },
+    "stateNote": {
+      "valid": "A valid certificate is served.",
+      "renewing": "An order is in progress. The certificate in use serves meanwhile.",
+      "waiting_node": "A name-server node has not answered the challenge, so the authority was not asked. It is tried again in an hour.",
+      "failing": "The last order failed. A new try starts on its own after six hours; Issue does not wait.",
+      "revoking": "The authority has not answered the revocation yet. It is asked again every six hours.",
+      "revoked": "Every certificate here was revoked. It works with its private CA until a new one is issued.",
+      "expired": "The certificate has ended. It works with its private CA; devices that installed the zone CA keep working.",
+      "private_ca": "No public certificate covers it. It works with its private CA."
+    },
+    "serving": "Serves until {when}, {days, plural, one {# day} other {# days}} left",
+    "missingNodes": "Not answering: {nodes}",
+    "lastFailure": "Last order: {error}.",
+    "hostNote": "This host is outside the zone the nodes serve. Automatic issuing needs the steps in the automatic issuing settings; until then, upload a certificate.",
+    "rowsLabel": "Certificates of {name}",
+    "source": {
+      "issued": "Issued here",
+      "uploaded": "Uploaded"
+    },
+    "servedMark": "Served",
+    "revocationOpen": "Revocation asked",
+    "validUntil": "Valid until",
+    "renewAt": "Renews",
+    "noRenewal": "Not renewed by the panel",
+    "issue": "Issue",
+    "test": "Test with staging",
+    "upload": "Upload",
+    "issueAsked": "An order for {name} was queued",
+    "testAsked": "A staging test for {name} was queued",
+    "block": {
+      "acme_off": "Automatic issuing is off.",
+      "account_not_ready": "The account at the authority is not ready: accept its terms.",
+      "order_open": "An order for these names is already open.",
+      "auto_off": "Automatic issuing of this host is off.",
+      "caa_not_seen": "The CAA records of this host were not seen in the last day.",
+      "caa_ca": "Hosts work with Let's Encrypt only.",
+      "staging_not_ready": "The staging account is not ready: accept its terms.",
+      "openSettings": "Open the settings"
+    },
+    "revoke": {
+      "open": "Revoke",
+      "title": "Revoke a certificate",
+      "confirm": "Revoke",
+      "asked": "The revocation was asked",
+      "text": "The authority is asked to revoke it. This cannot be undone.",
+      "uploadedNote": "No authority is asked for an uploaded certificate. Revoke it at the authority that issued it; the row is finished when you retire it.",
+      "reason": {
+        "label": "Reason",
+        "superseded": {
+          "title": "Replaced",
+          "text": "A newer certificate covers the same names."
+        },
+        "cessation": {
+          "title": "No longer needed",
+          "text": "The names are not used any more."
+        },
+        "key_compromise": {
+          "title": "The key was stolen",
+          "text": "Takes every certificate whose key the same holder had."
+        }
+      },
+      "takes": "{count, plural, one {This revokes # certificate} other {This revokes # certificates}}",
+      "stolenNode": "If a node was stolen, revoke that node first: the new key is sealed to every node that is active then.",
+      "runbook": "Open the runbook"
+    },
+    "retire": {
+      "open": "Retire",
+      "title": "Retire a certificate",
+      "confirm": "Retire",
+      "done": "The certificate was retired",
+      "text": "The row is no longer served. This does not revoke it at the authority.",
+      "leaves": {
+        "other_row": "Another valid certificate covers the same names and takes over.",
+        "private_ca": "No other certificate covers the zone: it goes back to its private CA.",
+        "host_without": "No other certificate covers this host: it is left without a public certificate."
+      }
+    },
+    "fromDomain": "Issue, renew and revoke on the Certificates page",
+    "noDomain": {
+      "title": "The domain is not set",
+      "text": "The certificates belong to a zone and to the hosts of the domain. Set them first.",
+      "action": "Open the domain"
+    }
+  },
+  "orders": {
+    "title": "Last orders",
+    "text": "What the panel asked the authority for, and for each node whether it acked the challenge and whether the hub then saw the answer.",
+    "loading": "Loading the orders",
+    "empty": {
+      "title": "No orders yet",
+      "text": "An order appears when you press Issue or Test, or when a renewal is due."
+    },
+    "more": "Load more",
+    "rowLabel": "Order for {kind}, {when}",
+    "state": {
+      "queued": "Queued",
+      "presenting": "Presenting",
+      "validating": "Validating",
+      "waiting_node": "Waiting for a node",
+      "done": "Done",
+      "failed": "Failed"
+    },
+    "purpose": {
+      "issue": "First issue",
+      "renew": "Renewal",
+      "test": "Staging test"
+    },
+    "nextTry": "next try {when}",
+    "counts": "{acked} of {total} nodes acked, the hub saw {seen}",
+    "acked": "acked {when}",
+    "notAcked": "not acked",
+    "seen": "seen {when}",
+    "notSeen": "not seen",
+    "noNodesYet": "No node has been asked yet."
+  },
+  "acme": {
+    "open": "Automatic issuing settings",
+    "title": "Automatic issuing of certificates",
+    "loading": "Loading the settings",
+    "controls": {
+      "title": "Switch and authority"
+    },
+    "enabled": "Automatic issuing and renewal",
+    "enabledHint": "Off by default. Nothing is ordered until the account at the authority is ready.",
+    "ca": "Certificate authority",
+    "caHint": "Let's Encrypt needs nothing else. ZeroSSL needs external account binding keys.",
+    "cas": {
+      "letsencrypt": "Let's Encrypt",
+      "letsencrypt_staging": "Let's Encrypt (staging)",
+      "zerossl": "ZeroSSL"
+    },
+    "eab": {
+      "title": "External account binding keys",
+      "text": "ZeroSSL gives a key id and a key when you make a free account. They are written once and never shown again.",
+      "stored": "The keys are stored.",
+      "kid": "Key id",
+      "hmac": "Key",
+      "hmacHint": "Never shown again after it is saved.",
+      "save": "Save the keys",
+      "saved": "The keys were saved"
+    },
+    "accounts": {
+      "title": "Accounts",
+      "text": "The system accepts no terms by itself: you do, here. A test always uses the staging account.",
+      "state": {
+        "new": "Not made yet",
+        "terms": "Waiting for the terms",
+        "ready": "Ready",
+        "failed": "Failed",
+        "lost": "Lost"
+      },
+      "termsText": "Read the terms of the authority at this link, then accept them. The panel opens no connection to it.",
+      "accept": "Accept the terms",
+      "accepted": "The terms of {name} were accepted",
+      "lostText": "The account was lost: the authority says the key is not the account's. Someone may have changed it.",
+      "lostSteps": "Write to the authority with this account address. Only accepting the terms again makes a new account.",
+      "deactivate": "Deactivate the account",
+      "deactivateTitle": "Deactivate this account",
+      "deactivateConfirm": "Deactivate",
+      "keep": "Keep it",
+      "deactivateAsked": "Deactivation of {name} was asked",
+      "deactivating": "Deactivation was asked. The account takes no new order, and the panel asks the authority every 15 minutes until it answers.",
+      "steps": {
+        "clean": "Clean the host.",
+        "wait": "Deactivate every ready account and wait until each one is not made or is lost.",
+        "newKey": "Make a new account key with the host tool, and restart the worker and the admin.",
+        "accept": "Accept the terms again.",
+        "caa": "Put the CAA records of the hosts again: the new key is a new account address.",
+        "revoke": "Revoke a zone certificate and a host certificate with the reason key compromise."
+      },
+      "stagingNote": "Used by Test, whatever authority is chosen."
+    },
+    "hosts": {
+      "title": "Panel and admin hosts",
+      "text": "These hosts are outside the zone the nodes serve. Their certificate is ordered automatically only after you add the records below at your DNS provider, in this order.",
+      "onlyLetsEncrypt": "Only Let's Encrypt works for these hosts, so their switches stay off.",
+      "panel": "Panel host",
+      "admin": "Admin host",
+      "auto": "Automatic certificate of the {host}",
+      "needsAccount": "The records appear once the Let's Encrypt account is ready.",
+      "caaTitle": "Step 1: the CAA records",
+      "caaText": "Add exactly these two records for the host in the parent zone, which no node serves, and no other CAA record. They bind the host to the account of this panel.",
+      "caaSeen": "Seen {when}",
+      "caaNotSeen": "Not seen yet. The panel looks every five minutes.",
+      "cnameTitle": "Step 2: the CNAME record",
+      "cnameText": "Only now: point the challenge name at the zone, so the nodes can answer it.",
+      "copyRecord": "Copy the record"
+    }
+  }
+}

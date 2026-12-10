@@ -1,0 +1,21 @@
+# The renewal run of the public certificate (stopgap until P6, T-346). The script's safety rests on four settings here, so they
+# live in the repository and not in a note: ExecStopPost (a stop or a kill of a run starts caddy again), RuntimeDirectory (the
+# work directory of a killed run is removed with the unit; mode 0700, root only), KillMode (the docker and lego children die
+# with the run) and the two timeouts (a stop has time to start caddy). See deploy/host/README.md.
+[Unit]
+Description=Ctrl Z public certificate renewal
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ctrlz-acme-renew
+ExecStopPost=/usr/local/sbin/ctrlz-acme-renew --recover
+TimeoutStartSec=900
+TimeoutStopSec=360
+RuntimeDirectory=ctrlz-acme
+# The work directory holds the copy of the served certificate and the lego log of a run, and only root reads them (the script's
+# mktemp directories are 0700 already): the parent is closed too, instead of the 0755 default.
+RuntimeDirectoryMode=0700
+# The default, written down: with KillMode=process a stop would leave the docker client and the lego container running.
+KillMode=control-group
