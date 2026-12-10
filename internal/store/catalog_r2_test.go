@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testwait"
 )
 
 // Review round 2 of M1 (p6-m1): the age of a running request counts from its take, a missing JSON document is the empty object, the newest retired
@@ -183,8 +184,16 @@ func TestCatalogStagedDropLosesToARelease(t *testing.T) {
 	go func() {
 		dropDone <- worker.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.CatalogStagedDrop(v) })
 	}()
-	// The drop reaches its DELETE and waits on the row lock of the release; if it has not yet, it runs after the commit and the outcome is the same.
-	time.Sleep(500 * time.Millisecond)
+	// The race is the one the test is named for only when the drop is parked on the row lock of the release, so wait for a lock wait on its DELETE
+	// (a condition, not a clock) before the release commits.
+	testwait.UntilEvery(t, 20*time.Second, 25*time.Millisecond, "the drop to wait for the row lock of the release", func() bool {
+		var n int
+		if err := db.Scan(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`,
+			[]any{"DELETE FROM ctrlz.catalog_versions WHERE version = $1 AND state = 'staged'%"}, &n); err != nil {
+			t.Fatal(err)
+		}
+		return n > 0
+	})
 	close(commit)
 	if err := <-releaseDone; err != nil {
 		t.Fatalf("the release: %v", err)
