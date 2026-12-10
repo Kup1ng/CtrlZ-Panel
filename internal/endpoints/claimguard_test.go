@@ -11,6 +11,10 @@ import (
 // address is refused, an admin range that contains one is refused, and a node that takes an address a claim holds is refused by the
 // database, in either order. These tests need Postgres and run on GitHub.
 
+// The fixture seeds nodes at slots 1 and 2, and ctrlz.nodes allows slots 1 to 4 (nodes_slot_range), so these tests use slots 3 and 4 and free a
+// slot with dropNodeAt before they reuse it. A slot outside the range makes the insert fail on the range and not on the guard, and a test that
+// expects a refusal would then pass for the wrong reason.
+
 // addNodeAt inserts a node with the given advertised dns address and, when free is not empty, a free pair, as the test owner. The error
 // is returned so that a test can tell the trigger's refusal.
 func (f *fx) addNodeAt(slot int, dns, free string) error {
@@ -20,6 +24,12 @@ func (f *fx) addNodeAt(slot int, dns, free string) error {
 	}
 	return f.db.Exec(f.ctx, `INSERT INTO ctrlz.nodes (slot, name, status, dns_advertised_ip, free_bind_ip, free_advertised_ip)
 VALUES ($1, $2, 'active', $3::inet, '10.0.0.77', $4::inet)`, slot, "guard-"+dns, dns, free)
+}
+
+// dropNodeAt removes the node of a slot, which the guard tests made and nothing refers to.
+func (f *fx) dropNodeAt(t *testing.T, slot int) {
+	t.Helper()
+	f.exec(t, `DELETE FROM ctrlz.nodes WHERE slot = $1`, slot)
 }
 
 // adminRange calls the admin range function as the owner and returns its outcome.
@@ -36,10 +46,10 @@ func TestPressFromANodeAddressIsRefused(t *testing.T) {
 	a, aLink := f.plain(t, f.A.Tenant, f.A.Profile, "home")
 	b, bLink := f.plain(t, f.B.Tenant, f.B.Profile, "office")
 	f.exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 20 WHERE tenant_id IN ($1, $2)`, f.A.Tenant, f.B.Tenant)
-	if err := f.addNodeAt(5, "93.184.240.1", "93.184.240.2"); err != nil {
+	if err := f.addNodeAt(3, "93.184.240.1", "93.184.240.2"); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.addNodeAt(6, "2001:db8:240::53", ""); err != nil {
+	if err := f.addNodeAt(4, "2001:db8:240::53", ""); err != nil {
 		t.Fatal(err)
 	}
 	base := f.count(t, `SELECT count(*) FROM ctrlz.ip_claims`)
@@ -68,13 +78,16 @@ func TestPressFromANodeAddressIsRefused(t *testing.T) {
 		t.Fatalf("a press from a neighbour of a node address: %+v, %v", out, err)
 	}
 
+	// Slot 4 is free again for the inserts below.
+	f.dropNodeAt(t, 4)
+
 	// The reverse order: the claim is there, a node may not take its address, the dns role and the free role alike, by insert and by
 	// update, and the refusal is the database's. An address next to it, and a node that keeps the address it has, are fine.
 	for _, addr := range []string{"93.184.240.3"} {
-		if err := f.addNodeAt(7, addr, ""); err == nil || !strings.Contains(err.Error(), "never inside a claim") {
+		if err := f.addNodeAt(4, addr, ""); err == nil || !strings.Contains(err.Error(), "never inside a claim") {
 			t.Errorf("a node inserted on a claimed dns address %s: %v", addr, err)
 		}
-		if err := f.addNodeAt(7, "93.184.240.50", addr); err == nil || !strings.Contains(err.Error(), "never inside a claim") {
+		if err := f.addNodeAt(4, "93.184.240.50", addr); err == nil || !strings.Contains(err.Error(), "never inside a claim") {
 			t.Errorf("a node inserted on a claimed free address %s: %v", addr, err)
 		}
 		if err := f.db.Exec(f.ctx, `UPDATE ctrlz.nodes SET dns_advertised_ip = $1::inet WHERE name = 'guard-93.184.240.1'`, addr); err == nil || !strings.Contains(err.Error(), "never inside a claim") {
@@ -90,13 +103,14 @@ func TestPressFromANodeAddressIsRefused(t *testing.T) {
 	if err := f.db.Exec(f.ctx, `UPDATE ctrlz.nodes SET name = 'guard-renamed' WHERE name = 'guard-93.184.240.1'`); err != nil {
 		t.Errorf("an update that moves no address: %v", err)
 	}
-	if err := f.addNodeAt(7, "93.184.240.4", ""); err != nil {
+	if err := f.addNodeAt(4, "93.184.240.4", ""); err != nil {
 		t.Errorf("a node next to a claim: %v", err)
 	}
+	f.dropNodeAt(t, 4)
 
 	// A released claim holds nothing, so the address may be a node's: the guard asks the live state and not the history.
 	f.exec(t, `UPDATE ctrlz.ip_claims SET state = 'released' WHERE endpoint_id = $1 AND cidr = '93.184.240.3/32'::cidr`, a.ID)
-	if err := f.addNodeAt(8, "93.184.240.3", ""); err != nil {
+	if err := f.addNodeAt(4, "93.184.240.3", ""); err != nil {
 		t.Errorf("a node on the address of a released claim: %v", err)
 	}
 	// ... and from then on a press from it is the node address again, by either tenant.
@@ -114,7 +128,7 @@ func TestAdminRangeNeverHoldsANodeAddress(t *testing.T) {
 	a, aLink := f.plain(t, f.A.Tenant, f.A.Profile, "home")
 	b, bLink := f.plain(t, f.B.Tenant, f.B.Profile, "office")
 	f.exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 20 WHERE tenant_id IN ($1, $2)`, f.A.Tenant, f.B.Tenant)
-	if err := f.addNodeAt(5, "93.184.241.77", "93.184.242.5"); err != nil {
+	if err := f.addNodeAt(3, "93.184.241.77", "93.184.242.5"); err != nil {
 		t.Fatal(err)
 	}
 	// Both tenants press from inside the ranges first, so the proof of the range is not what refuses it.
@@ -154,7 +168,7 @@ func TestAdminRangeNeverHoldsANodeAddress(t *testing.T) {
 		t.Errorf("a range with no node address: %q, want active", got)
 	}
 	// A node that takes an address inside a range is refused as well: the range is a claim.
-	if err := f.addNodeAt(6, "93.184.243.200", ""); err == nil || !strings.Contains(err.Error(), "never inside a claim") {
+	if err := f.addNodeAt(4, "93.184.243.200", ""); err == nil || !strings.Contains(err.Error(), "never inside a claim") {
 		t.Errorf("a node inside a range: %v", err)
 	}
 }

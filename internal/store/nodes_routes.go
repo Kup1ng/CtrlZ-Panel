@@ -84,7 +84,7 @@ const qNodeSetAddresses = `UPDATE ctrlz.nodes SET dns_advertised_ip = $2, proxy_
 // node in this transaction when any of the four address columns changes (SC 5.2b, Hold): this statement writes no hold column.
 func (g GlobalTx) NodeSetAddresses(id uuid.UUID, dns, proxy, freeBind, freeAdv netip.Addr) error {
 	_, err := g.tx.Exec(g.ctx, qNodeSetAddresses, id, addrArg(dns), addrArg(proxy), addrArg(freeBind), addrArg(freeAdv))
-	return sanitize(err)
+	return sanitizeNodeWrite(err)
 }
 
 const qNodeAddressRoleTaken = `SELECT EXISTS (SELECT 1 FROM ctrlz.nodes n WHERE n.id <> $1

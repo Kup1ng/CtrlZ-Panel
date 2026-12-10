@@ -121,6 +121,12 @@ export async function expectAccessible(
   // two palettes. And a fade begun by that very swap is created "pending" until the next frame: the two frames waited here let it start, and the
   // filter below then sees it (the Web Animations spec reports a pending play as "running"; "pending" is no playState value, so asking for it
   // does not even compile). Both are settled before axe looks, inside the same bounded wait.
+  //
+  // The same screen failed again in run 48640471011 (admin not-found-in-shell, w375-en-dark, "color-contrast: .text-sm", the brand text of the
+  // mobile bar), once in 1891 tests, after that wait was in place: whatever else moves a colour or a box after the two frames (a late style
+  // from the hydration of the shell, a layout shift that puts the bar over other content), no list of causes is complete. So the last step does
+  // not name a cause: it waits until the computed colours and the boxes of every element are the same in three frames in a row. A page that
+  // fails contrast and stays still fails as before; only a read taken while something still moves is no longer a result.
   await page.evaluate(() => {
     const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
     const settle = async () => {
@@ -133,6 +139,22 @@ export async function expectAccessible(
           .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations !== Infinity)
           .map((a) => a.finished),
       );
+      const look = () => {
+        const out: string[] = [];
+        for (const el of document.querySelectorAll("*")) {
+          const cs = getComputedStyle(el);
+          const r = el.getBoundingClientRect();
+          out.push(`${cs.color}|${cs.backgroundColor}|${cs.opacity}|${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`);
+        }
+        return out.join(";");
+      };
+      let last = look();
+      for (let same = 0, i = 0; same < 3 && i < 60; i++) {
+        await frame();
+        const now = look();
+        same = now === last ? same + 1 : 0;
+        last = now;
+      }
     };
     return Promise.race([settle(), new Promise((done) => setTimeout(done, 1_500))]);
   });

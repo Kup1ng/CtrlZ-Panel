@@ -174,12 +174,12 @@ const qNodeInsert = `INSERT INTO ctrlz.nodes (slot, name, dns_bind_ip, dns_adver
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`
 
 // NodeInsert inserts the pending row of a confirmed enrolment. A slot or a key taken by a racing
-// transaction is a unique violation, which is ErrConflict.
+// transaction is a unique violation, which is ErrConflict. An address that a claim took after the route asked is ErrAddressClaimed.
 func (g GlobalTx) NodeInsert(n NewNode) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := g.tx.QueryRow(g.ctx, qNodeInsert, int16(n.Slot), n.Name, addrArg(n.DNSBind), addrArg(n.DNSAdv), addrArg(n.ProxyBind),
 		addrArg(n.ProxyAdv), n.SPKI, addrArg(n.FreeBind), addrArg(n.FreeAdv)).Scan(&id)
-	return id, sanitize(err)
+	return id, sanitizeNodeWrite(err)
 }
 
 // NodeMembership reads the rows a PairTable is built from: every node, every pair and the global pair (the nil

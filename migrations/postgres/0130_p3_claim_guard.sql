@@ -9,7 +9,8 @@
 --  2. ctrlz_fn.node_address_lock(inet) and the trigger ctrlz.nodes_address_claimed refuse a node row that takes an advertised dns or free
 --     address inside a claim that is not released. The function is the one place where the admin role takes the two advisory keys (only
 --     ctrlz_auth may call pg_advisory_xact_lock), the guard key that a range add also takes and the address key of the press (0107), so a
---     press, a range and an address edit never all pass in one interleaving.
+--     press, a range and an address edit never all pass in one interleaving; it also answers whether a claim holds the address, as ctrlz_auth,
+--     so the trigger refuses whatever role writes the node.
 --
 -- What is not here. A claim that already holds a node address before this migration stays (the migrator sees no tenant row under FORCE row
 -- level security, and a release is the tenant's or the sweep's); the press and the range add refuse a new one, and the node's side already
@@ -24,11 +25,24 @@ SET LOCAL search_path = pg_catalog;
 
 SET ROLE ctrlz_auth;
 
+-- Takes the two advisory keys and then says whether a claim that is not released holds the address. The read is here and not in the trigger
+-- because the trigger runs as the role that writes the node: under row level security that role sees only the claims its policy shows, and a
+-- role that sees none would let every edit through. This function is owned by ctrlz_auth, whose auth_claims policy sees every tenant, so the
+-- answer is the same whoever writes the row. The read is its own statement after the locks (plpgsql): a read in the statement that takes the
+-- locks would use the snapshot of before the wait, and would not see the claim that a press committed while this call waited.
 -- +goose StatementBegin
-CREATE FUNCTION ctrlz_fn.node_address_lock(p_addr inet) RETURNS void
-LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
-AS $$ SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ctrlz.claim_node_guard', 0)),
-             pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ctrlz.ip_claim_addr:' || pg_catalog.host(p_addr), 0)) $$;
+CREATE FUNCTION ctrlz_fn.node_address_lock(p_addr inet) RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  v_held boolean;
+BEGIN
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ctrlz.claim_node_guard', 0));
+  PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('ctrlz.ip_claim_addr:' || pg_catalog.host(p_addr), 0));
+  SELECT EXISTS (SELECT 1 FROM ctrlz.ip_claims c WHERE c.state <> 'released' AND c.cidr >>= p_addr) INTO v_held;
+  RETURN v_held;
+END
+$$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION ctrlz_fn.node_address_lock(inet) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION ctrlz_fn.node_address_lock(inet) TO ctrlz_admin;
@@ -255,7 +269,8 @@ RESET ROLE;
 
 -- 2. The node side ------------------------------------------------------------
 
--- The trigger (invoker: the admin role, which reads every claim under its admin_read policy). A BEFORE trigger, so the locks are held before
+-- The trigger (invoker: the admin role). It reads no claim itself, node_address_lock does as ctrlz_auth, so the guard holds for any role that
+-- writes a node. A BEFORE trigger, so the locks are held before
 -- the row is written and until the commit. Only a changed address is judged: a node whose address was already inside a claim can still be
 -- edited elsewhere, and a claim that holds a node address is a state the press and the range add no longer make. A family mismatch is not
 -- an overlap, so an IPv6 address never meets a claim (ip_claims.cidr is IPv4, ip_claims_ipv4).
@@ -277,8 +292,7 @@ BEGIN
     WHERE t.a IS NOT NULL AND t.a IS DISTINCT FROM t.o
     ORDER BY t.a
   LOOP
-    PERFORM ctrlz_fn.node_address_lock(v_addr);
-    IF EXISTS (SELECT 1 FROM ctrlz.ip_claims c WHERE c.state <> 'released' AND c.cidr >>= v_addr) THEN
+    IF ctrlz_fn.node_address_lock(v_addr) THEN
       RAISE EXCEPTION 'a node address is never inside a claim'
         USING ERRCODE = 'check_violation', CONSTRAINT = 'nodes_address_claimed';
     END IF;

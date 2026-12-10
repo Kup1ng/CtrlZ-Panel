@@ -510,7 +510,7 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 			return err
 		}
 		if err := g.NodeSetAddresses(req.Id, dns, proxy, freeBind, freeAdv); err != nil {
-			return err
+			return claimRace(err)
 		}
 		m, err := membership(g)
 		if err != nil {

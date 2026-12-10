@@ -229,6 +229,15 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			},
 			call: `SELECT outcome FROM ctrlz_fn.ip_claim_admin_add($1, ('198.51.' || $2::text || '.0/24')::cidr, gen_random_uuid())`,
 			args: func(caller, s catalogtest.SeedIDs) []any { return []any{s.Endpoint, fmt.Sprint(caller.Index)} }, own: "(active)", noCross: true, effect: fxChanges},
+		// P3 claim guard (0130): does a claim that is not released hold this address. Each tenant holds a /32 of its own, so B's call finds
+		// B's claim, and the answer comes from the definer's read: the function takes no tenant and names none.
+		"node_address_lock": {
+			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				f.exec(`INSERT INTO ctrlz.ip_claims (tenant_id, endpoint_id, cidr, state, proof_method, proven_at, source)
+					VALUES ($1, $2, ('198.51.' || $3::text || '.9/32')::cidr, 'active', 'link', now(), 'link')`, s.Tenant, s.Endpoint, fmt.Sprint(s.Index))
+			},
+			call: `SELECT ctrlz_fn.node_address_lock(('198.51.' || $1::text || '.9')::inet)`,
+			args: func(caller, _ catalogtest.SeedIDs) []any { return []any{fmt.Sprint(caller.Index)} }, own: "(true)", noCross: true, effect: fxReads},
 		// D82: the lookup of a claim link by its hash. Nothing is stored for the seeded Endpoints, so both calls find no row; the
 		// function reads no column of users, which classifyIsolation checks from its body.
 		"auth_claim_link_by_hash": {call: `SELECT tenant_id FROM ctrlz_fn.auth_claim_link_by_hash(sha256(convert_to($1, 'UTF8')))`,

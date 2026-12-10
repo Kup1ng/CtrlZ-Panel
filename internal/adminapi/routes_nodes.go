@@ -59,6 +59,15 @@ func addressesClaimed(g store.GlobalTx, changed ...netip.Addr) error {
 	return nil
 }
 
+// claimRace turns the trigger's refusal of a write the route had just judged free of claims into the route's own answer: a press or an
+// admin range that commits between the question and the write must not turn a documented 409 into a generic failure.
+func claimRace(err error) error {
+	if errors.Is(err, store.ErrAddressClaimed) {
+		return httpx.New(http.StatusConflict, httpx.CodeAddressClaimed)
+	}
+	return err
+}
+
 func errEnrollmentState() *httpx.Error {
 	return httpx.New(http.StatusConflict, httpx.CodeEnrollmentState)
 }
@@ -385,7 +394,7 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 			nn.ProxyAdv = *rec.ProxyAdv
 		}
 		if nodeID, err = g.NodeInsert(nn); err != nil {
-			return err
+			return claimRace(err)
 		}
 		// The table the log would carry once this node is approved must be one every node accepts (SC 8a.4,
 		// Valid table): a node that repeats an address in use, or has no proxy address, is refused here and

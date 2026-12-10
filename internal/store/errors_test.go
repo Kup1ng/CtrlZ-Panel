@@ -181,3 +181,23 @@ func TestSQLStateClassesAreDecidedByClass(t *testing.T) {
 		t.Error("an integrity or access code lost its own class")
 	}
 }
+
+// A node write that the claim guard trigger refuses is ErrAddressClaimed, for the constraint's name alone, so a route can answer address_claimed
+// when a press wins the race between its question and its write. Another check of the same table, with the same SQLSTATE, stays a constraint
+// error: the slot range raises 23514 as well.
+func TestSanitizeNodeWriteNamesTheClaimGuard(t *testing.T) {
+	guard := &pgconn.PgError{Code: "23514", ConstraintName: "nodes_address_claimed", Message: "a node address is never inside a claim"}
+	if got := sanitizeNodeWrite(fmt.Errorf("insert: %w", guard)); got != ErrAddressClaimed {
+		t.Errorf("the guard's refusal is %v, want ErrAddressClaimed", got)
+	}
+	slot := &pgconn.PgError{Code: "23514", ConstraintName: "nodes_slot_range"}
+	if got := sanitizeNodeWrite(slot); !errors.Is(got, ErrConstraint) || errors.Is(got, ErrAddressClaimed) {
+		t.Errorf("another check of the table is %v, want a constraint error", got)
+	}
+	if sanitizeNodeWrite(nil) != nil {
+		t.Error("nil became an error")
+	}
+	if got := sanitizeNodeWrite(errors.New("x")); !errors.Is(got, ErrDriver) {
+		t.Errorf("a driver error is %v", got)
+	}
+}

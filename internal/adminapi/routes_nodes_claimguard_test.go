@@ -1,10 +1,15 @@
 package adminapi
 
 import (
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
 // A node never takes an address that a tenant's claim holds (P3 4.6 "Node and panel addresses", PERF-r1-10): the route refuses the edit and
@@ -109,4 +114,17 @@ func TestConfirmRefusesAnAddressInsideAClaim(t *testing.T) {
 	// An address outside every claim is confirmed as before.
 	id, fp = r.record(t, "clear", "10.0.0.5", "93.184.219.3", "10.0.0.6", "93.184.219.103")
 	b.post("/node-enrollments/"+id+":confirm", map[string]any{"fingerprint": fp, "name": "frankfurt"}).want(201, "")
+}
+
+// A press that commits between the route's question and its write makes the trigger refuse the row: the route answers the same 409 it
+// gives when it sees the claim first, and any other error passes through untouched.
+func TestClaimRaceIsAddressClaimed(t *testing.T) {
+	var he *httpx.Error
+	if err := claimRace(store.ErrAddressClaimed); !errors.As(err, &he) || he.Status != http.StatusConflict || he.Code != httpx.CodeAddressClaimed {
+		t.Fatalf("the trigger's refusal is %v, want 409 address_claimed", err)
+	}
+	other := errors.New("other")
+	if claimRace(other) != other || claimRace(nil) != nil {
+		t.Error("an error that is not the guard's was changed")
+	}
 }

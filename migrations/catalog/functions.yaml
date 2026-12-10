@@ -573,12 +573,11 @@ security_definer:
     ranks: [node_upstreams]
   # P3 claim guard (migration 0130).
   - name: node_address_lock
-    isolation: none
-    isolation_reason: "takes two advisory keys, the claim guard of node address edits and the address key of a press, and reads and writes no table"
+    isolation: key
     args: "p_addr inet"
-    returns: "void"
+    returns: "boolean"
     owner: auth
-    auth_owner_reason: "takes the advisory keys that serialise a node taking an address with a claim press and an admin range on it, and reads no table; pg_advisory_xact_lock is executable by ctrlz_auth alone, so the trigger nodes_address_claimed that serialises calls this"
+    auth_owner_reason: "takes the advisory keys that serialise a node taking an address with a claim press and an admin range on it, then says whether any tenant's claim that is not released holds the address (ip_claims policy auth_claims), so the trigger nodes_address_claimed refuses whatever role writes the node; pg_advisory_xact_lock is executable by ctrlz_auth alone"
     execute: [admin]
     ranks: [ip_claims]
   - name: config_log_lock
