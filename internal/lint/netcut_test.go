@@ -346,6 +346,10 @@ var netCutAllowed = map[string]string{
 	"internal/geoip/lookup.go#covering":                          "looks one stored prefix of a row up in the DB-IP files and reads the network of the record that answers, to see whether it covers the whole prefix; the prefix is a row's (an authorized IP the tenant wrote), the answer is a country, a city and a network name for a page, and no bucket is keyed on it", "internal/geoip/lookup.go#normalize": "masks a stored prefix to the form the files are searched in (an IPv4-mapped prefix becomes its IPv4 prefix); the prefix is a row's and not a request's client address, and the result keys no bucket and is kept nowhere",
 	"internal/geoip/lookup.go#lookup": "hands the stored prefix of a row to normalize and covering, which read the record that covers it in the DB-IP files; the prefix is a row's and not a request's client address, and the answer (a country, a city, a network name) keys no bucket and is kept nowhere",
 
+	// The admin's GeoIP test box (p6-catalog 15.1): an admin types one address and reads what the DB-IP files say about it. The address is the
+	// admin's own input and not a client's, it is parsed to ask the files and echoed as the typed text, and it is not logged, kept, audited or keyed.
+	"internal/adminapi/routes_catalog_content.go#(Server).LookupCatalogGeoip": "parses the address an admin typed into the GeoIP test box and hands it to the DB-IP lookup, then echoes it; it is not a client address, keys no bucket and keeps nothing",
+
 	// The block page authority (P4b B7): the name constraint of an intermediate excludes every address, which is a mask of zero bits.
 	"internal/hub/hubblock/authority.go#(Authority).IssueIntermediate": "writes the X.509 name constraint of an intermediate that excludes every IPv4 and IPv6 address (a mask of zero bits, so the certificate can sign no address); it names no client address, keys no bucket and keeps nothing",
 

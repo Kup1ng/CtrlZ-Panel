@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // The reads of the admin's catalogue routes (p6-catalog 15.1) that M1's methods do not cover. Everything here is a SELECT over tables the admin
@@ -208,7 +209,7 @@ type CatalogAdminListRow struct {
 	Flags                  []string
 }
 
-// One statement per list, because a table name is never put into a statement by a program (the lint reads each as a constant).
+// One statement per list, because a table name is never put into a statement by a program (the SQL lint needs each to be a go/types constant at the call that sends it).
 const (
 	qCatalogListProtected = `SELECT pattern, origin, '', '{}'::text[] FROM ctrlz.catalog_protected_domains
 WHERE pattern > $1 AND ($2 = '' OR strpos(pattern, lower($2)) > 0) AND ($3 = '' OR origin = $3) ORDER BY pattern LIMIT $4`
@@ -219,20 +220,21 @@ WHERE pattern > $1 AND ($2 = '' OR strpos(pattern, lower($2)) > 0) AND ($3 = '' 
 )
 
 // CatalogAdminList lists one list by pattern, after the given pattern, at most limit. list is `protected`, `no-redirect` or `infra-denylist`
-// and anything else reads no row.
+// and anything else reads no row. Each case sends its own constant at the call, because the SQL lint reads the argument of Query as a go/types
+// constant and a variable that holds one is not.
 func (g GlobalTx) CatalogAdminList(list, q, origin, after string, limit int) ([]CatalogAdminListRow, error) {
-	var stmt string
+	var rows pgx.Rows
+	var err error
 	switch list {
 	case "protected":
-		stmt = qCatalogListProtected
+		rows, err = g.tx.Query(g.ctx, qCatalogListProtected, after, q, origin, int32(limit))
 	case "no-redirect":
-		stmt = qCatalogListNoRedirect
+		rows, err = g.tx.Query(g.ctx, qCatalogListNoRedirect, after, q, origin, int32(limit))
 	case "infra-denylist":
-		stmt = qCatalogListInfra
+		rows, err = g.tx.Query(g.ctx, qCatalogListInfra, after, q, origin, int32(limit))
 	default:
 		return nil, nil
 	}
-	rows, err := g.tx.Query(g.ctx, stmt, after, q, origin, int32(limit))
 	if err != nil {
 		return nil, sanitize(err)
 	}
@@ -248,36 +250,69 @@ func (g GlobalTx) CatalogAdminList(list, q, origin, after string, limit int) ([]
 	return out, sanitize(rows.Err())
 }
 
-// The membership reads a route runs before it writes an override (15.1: iranian_name, covers_service, domain_refused). Each matches a name equal
-// to a row or under one, by the end of the string and not by a pattern, so no character of a name is ever a wildcard.
+// The membership reads a route runs before it writes an override (15.1: iranian_name, covers_service, domain_refused, the limits). The build applies
+// an override and does not judge it (build.Overrides), so a route that judged only the tables of the last build would let two requests that are each
+// fine against the tables make a set the next build refuses (S3, the limits), and a refused build stops every release. So each read is of the
+// effective state: the table with the pending overrides applied, (table minus the removes) plus the adds. An override the last build already
+// applied changes nothing here, because the table holds its result and a set does not count a row twice.
+//
+// A name matches a row when it equals it or is under it, by the end of the string and not by a pattern, so no character of a name is a wildcard.
 const (
-	qCatalogNoRedirectCovers = `SELECT EXISTS (SELECT 1 FROM ctrlz.catalog_no_redirect_domain
-  WHERE pattern = $1 OR (scope = 'domain' AND right($1, length(pattern) + 1) = '.' || pattern))`
-	qCatalogDenylistCovers = `SELECT EXISTS (SELECT 1 FROM ctrlz.catalog_infra_denylist WHERE pattern = $1 OR right($1, length(pattern) + 1) = '.' || pattern)`
-	qCatalogCoveredService = `SELECT d.slug FROM ctrlz.catalog_service_domain d JOIN ctrlz.catalog_service s ON s.slug = d.slug
-  WHERE s.redirect_allowed AND d.origin IN ('base', 'admin') AND (d.pattern = $1 OR right(d.pattern, length($1) + 1) = '.' || $1) ORDER BY d.slug LIMIT 1`
-	qCatalogIranianDomain = `SELECT EXISTS (SELECT 1 FROM ctrlz.catalog_service_domain d JOIN ctrlz.catalog_service s ON s.slug = d.slug
-  WHERE NOT s.redirect_allowed AND d.pattern = $1)`
-	qCatalogDomainOwners = `SELECT slug FROM ctrlz.catalog_service_domain WHERE pattern = $1 ORDER BY slug LIMIT 5`
+	// effServiceBody is the services with their effective redirect_allowed: the `iranian` an override sets, else the table's, and a service the admin
+	// added that the build has not made yet.
+	effServiceBody = `SELECT s.slug, COALESCE(NOT (o.value->>'iranian')::boolean, s.redirect_allowed) AS redirect_allowed
+    FROM ctrlz.catalog_service s LEFT JOIN ctrlz.catalog_overrides o ON o.target = 'service' AND o.key = s.slug
+  UNION ALL
+  SELECT o.key, NOT COALESCE((o.value->>'iranian')::boolean, false) FROM ctrlz.catalog_overrides o
+    WHERE o.target = 'service' AND o.op = 'add' AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_service s WHERE s.slug = o.key)`
+	// effDomainBody is the domains of the services: the table's less the pending removes, and the pending adds (key `<slug>/<pattern>`).
+	effDomainBody = `SELECT d.slug, d.pattern, d.origin FROM ctrlz.catalog_service_domain d
+    WHERE NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'service_domain' AND o.op = 'remove' AND o.key = d.slug || '/' || d.pattern)
+  UNION ALL
+  SELECT left(o.key, strpos(o.key, '/') - 1), substr(o.key, strpos(o.key, '/') + 1), 'admin' FROM ctrlz.catalog_overrides o
+    WHERE o.target = 'service_domain' AND o.op = 'add' AND strpos(o.key, '/') > 1`
+
+	qCatalogNoRedirectCovers = `WITH eff AS (
+  SELECT n.pattern, n.scope FROM ctrlz.catalog_no_redirect_domain n
+    WHERE NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'remove' AND o.key = n.pattern)
+  UNION ALL
+  SELECT o.key, COALESCE(o.value->>'scope', 'domain') FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'add')
+SELECT EXISTS (SELECT 1 FROM eff WHERE pattern = $1 OR (scope = 'domain' AND right($1, length(pattern) + 1) = '.' || pattern))`
+	qCatalogDenylistCovers = `WITH eff AS (
+  SELECT t.pattern FROM ctrlz.catalog_infra_denylist t
+    WHERE NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'remove' AND o.key = t.pattern)
+  UNION ALL
+  SELECT o.key FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'add')
+SELECT EXISTS (SELECT 1 FROM eff WHERE pattern = $1 OR right($1, length(pattern) + 1) = '.' || pattern)`
+	// $2 is the scope of the pattern the caller means to add: a row of scope host covers the one name, so only a row of scope domain reaches the
+	// names under it.
+	qCatalogCoveredService = `WITH eff_service AS (` + effServiceBody + `), eff_domain AS (` + effDomainBody + `)
+SELECT d.slug FROM eff_domain d JOIN eff_service s ON s.slug = d.slug
+  WHERE s.redirect_allowed AND d.origin IN ('base', 'admin') AND (d.pattern = $1 OR ($2 = 'domain' AND right(d.pattern, length($1) + 1) = '.' || $1))
+  ORDER BY d.slug LIMIT 1`
+	qCatalogIranianDomain = `WITH eff_service AS (` + effServiceBody + `), eff_domain AS (` + effDomainBody + `)
+SELECT EXISTS (SELECT 1 FROM eff_domain d JOIN eff_service s ON s.slug = d.slug WHERE NOT s.redirect_allowed AND d.pattern = $1)`
+	qCatalogDomainOwners = `WITH eff_domain AS (` + effDomainBody + `) SELECT DISTINCT slug FROM eff_domain WHERE pattern = $1 ORDER BY slug LIMIT 5`
 )
 
-// CatalogNoRedirectCovers reports whether a name is on the never-proxied list, or under a row of scope domain.
+// CatalogNoRedirectCovers reports whether a name is on the never-proxied list, or under a row of scope domain, counting the pending overrides.
 func (g GlobalTx) CatalogNoRedirectCovers(name string) (bool, error) {
 	var ok bool
 	err := g.tx.QueryRow(g.ctx, qCatalogNoRedirectCovers, name).Scan(&ok)
 	return ok, sanitize(err)
 }
 
-// CatalogDenylistCovers reports whether a name is on the infrastructure denylist or under a row of it.
+// CatalogDenylistCovers reports whether a name is on the infrastructure denylist or under a row of it, counting the pending overrides.
 func (g GlobalTx) CatalogDenylistCovers(name string) (bool, error) {
 	var ok bool
 	err := g.tx.QueryRow(g.ctx, qCatalogDenylistCovers, name).Scan(&ok)
 	return ok, sanitize(err)
 }
 
-// CatalogCoveredService returns a service that is not Iranian and holds a base or admin domain equal to or under the pattern.
-func (g GlobalTx) CatalogCoveredService(pattern string) (slug string, found bool, err error) {
-	found, err = notFound(g.tx.QueryRow(g.ctx, qCatalogCoveredService, pattern).Scan(&slug))
+// CatalogCoveredService returns a service that is not Iranian and holds a base or admin domain equal to the pattern, or, when scope is `domain`,
+// under it.
+func (g GlobalTx) CatalogCoveredService(pattern, scope string) (slug string, found bool, err error) {
+	found, err = notFound(g.tx.QueryRow(g.ctx, qCatalogCoveredService, pattern, scope).Scan(&slug))
 	return slug, found, err
 }
 
@@ -306,18 +341,33 @@ func (g GlobalTx) CatalogDomainOwners(pattern string) ([]string, error) {
 	return out, sanitize(rows.Err())
 }
 
-// CatalogSizes are the row counts that the limits of 14 are judged against before an override is written.
+// CatalogSizes are the row counts that the limits of 14 are judged against before an override is written: the rows the next build would hold.
 type CatalogSizes struct {
 	Services, ServiceDomains, NoRedirect, Protected, Denylist int64
 }
 
-const qCatalogSizes = `SELECT (SELECT count(*) FROM ctrlz.catalog_service), (SELECT count(*) FROM ctrlz.catalog_service_domain),
-  (SELECT count(*) FROM ctrlz.catalog_no_redirect_domain), (SELECT count(*) FROM ctrlz.catalog_protected_domains), (SELECT count(*) FROM ctrlz.catalog_infra_denylist)`
+// qCatalogSizes counts, for each set, the table minus the pending removes plus the pending adds (a set, so a row both in the table and in an
+// override counts once). The never-proxied list has a statement of its own because the S8 lint names the statements that may read that table.
+const (
+	qCatalogSizes = `SELECT
+  (SELECT count(*) FROM (SELECT slug FROM ctrlz.catalog_service UNION SELECT key FROM ctrlz.catalog_overrides WHERE target = 'service' AND op = 'add') x),
+  (SELECT count(*) FROM ((SELECT slug || '/' || pattern FROM ctrlz.catalog_service_domain EXCEPT SELECT key FROM ctrlz.catalog_overrides WHERE target = 'service_domain' AND op = 'remove')
+     UNION SELECT key FROM ctrlz.catalog_overrides WHERE target = 'service_domain' AND op = 'add') x),
+  (SELECT count(*) FROM ((SELECT pattern FROM ctrlz.catalog_protected_domains EXCEPT SELECT key FROM ctrlz.catalog_overrides WHERE target = 'protected' AND op = 'remove')
+     UNION SELECT key FROM ctrlz.catalog_overrides WHERE target = 'protected' AND op = 'add') x),
+  (SELECT count(*) FROM ((SELECT pattern FROM ctrlz.catalog_infra_denylist EXCEPT SELECT key FROM ctrlz.catalog_overrides WHERE target = 'infra_denylist' AND op = 'remove')
+     UNION SELECT key FROM ctrlz.catalog_overrides WHERE target = 'infra_denylist' AND op = 'add') x)`
+	qCatalogNoRedirectSize = `SELECT count(*) FROM ((SELECT pattern FROM ctrlz.catalog_no_redirect_domain EXCEPT SELECT key FROM ctrlz.catalog_overrides WHERE target = 'no_redirect' AND op = 'remove')
+  UNION SELECT key FROM ctrlz.catalog_overrides WHERE target = 'no_redirect' AND op = 'add') x`
+)
 
-// CatalogSizes counts the rows of the content tables.
+// CatalogSizes counts the rows the content tables would hold once the pending overrides are applied.
 func (g GlobalTx) CatalogSizes() (CatalogSizes, error) {
 	var s CatalogSizes
-	err := g.tx.QueryRow(g.ctx, qCatalogSizes).Scan(&s.Services, &s.ServiceDomains, &s.NoRedirect, &s.Protected, &s.Denylist)
+	if err := g.tx.QueryRow(g.ctx, qCatalogSizes).Scan(&s.Services, &s.ServiceDomains, &s.Protected, &s.Denylist); err != nil {
+		return s, sanitize(err)
+	}
+	err := g.tx.QueryRow(g.ctx, qCatalogNoRedirectSize).Scan(&s.NoRedirect)
 	return s, sanitize(err)
 }
 

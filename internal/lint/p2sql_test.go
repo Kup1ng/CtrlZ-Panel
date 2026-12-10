@@ -21,8 +21,9 @@ import (
 //	    store.ProfileWrite of that profile, and names the profile it is bounded by; the only others are the system
 //	    writers of the named list, each with its reason and the shape of its statement, and an entry that matches no
 //	    statement fails.
-//	S8  no statement names catalog_no_redirect_domain except the predicate's one lookup, which returns booleans, so no
-//	    route can return the list.
+//	S8  no statement names catalog_no_redirect_domain except the predicate's one lookup, which returns booleans, and the three
+//	    statements of the admin's routes (p6-catalog K3: the search, the covers check and the count), each pinned by function
+//	    and digest, so no tenant route can return the list.
 //	S9  no statement writes lock_state, lock_password_hash, lock_message, locked_by or locked_at outside the Lock and
 //	    Unlock methods, none reads lock_password_hash outside them, and none reads a whole row of ctrlz.profiles (a star,
 //	    an alias star, RETURNING *, a row reference, to_jsonb or row_to_json of the row), because that row holds the hash.
@@ -87,6 +88,22 @@ func p2SystemWriters() map[string]p2SystemWriter {
 // decision, not a drift.
 func p2NoRedirectLookup() (fn, norm string) {
 	return "NoRedirectLookup", p2Norm("SELECT pattern, scope = 'host' FROM ctrlz.catalog_no_redirect_domain WHERE pattern = ANY ($1::text[])")
+}
+
+// p2NoRedirectAdmin are the statements of the admin's catalogue routes that may name catalog_no_redirect_domain besides the
+// lookup (p6-catalog K3): the page that lists the never-proxied names to an admin, the check a route makes before it writes
+// an override (a boolean), and the count the size limit is judged against. Each is pinned by the function that sends it and by
+// the digest of its text (stmtDigest), so a change to one is a decision, not a drift. The admin lists the table and a tenant
+// never does: no tenant route reaches these functions, which only a global transaction of the admin role runs.
+func p2NoRedirectAdmin() map[string]struct{ digest, reason string } {
+	return map[string]struct{ digest, reason string }{
+		"CatalogAdminList": {digest: "fcef649b2e41eb2e246bda5f3d39cbc2cde57286d08fd1902554374044dc3330",
+			reason: "the admin's list page: pattern, origin, scope and flags of a page of rows, by pattern order"},
+		"CatalogNoRedirectCovers": {digest: "68af00f3808649c46034ab08905a91aa34013b2d6586a73ca3fd5779c55d9514",
+			reason: "the check before an override is written: one boolean, whether a name is on the list or under a row of scope domain"},
+		"CatalogSizes": {digest: "8a5ad0ef449565d580e33623817479955527f7112fd956ae7d817cc54e3371a5",
+			reason: "the limit check before an override is written: one count of the rows the next build would hold"},
+	}
 }
 
 // p2Site is one database call whose statement is a constant, with the function that makes the call.
@@ -321,8 +338,10 @@ func p2Problems(fset *token.FileSet, files []file, writers map[string]p2SystemWr
 		}
 		// S8: the list of names that are never proxied is read by one lookup.
 		if strings.Contains(s.norm, "catalog_no_redirect_domain") {
-			if !(s.fn == lookupFn && s.norm == lookupNorm) {
-				add(s, "statement %q names catalog_no_redirect_domain: only the lookup of %s, which returns booleans, may (spec 3.6, 10.2 S8)", s.name, lookupFn)
+			admin, isAdmin := p2NoRedirectAdmin()[s.fn]
+			isAdmin = isAdmin && admin.digest == stmtDigest(s.norm)
+			if !(s.fn == lookupFn && s.norm == lookupNorm) && !isAdmin {
+				add(s, "statement %q names catalog_no_redirect_domain: only the lookup of %s, which returns booleans, and the admin's statements of p2NoRedirectAdmin (digest %s) may (spec 3.6, 10.2 S8)", s.name, lookupFn, stmtDigest(s.norm))
 			}
 		}
 		// S9: the lock columns, the hash and the whole row.
@@ -469,6 +488,8 @@ func TestP2SQLLintsCanFail(t *testing.T) {
 		{"the list read by a route", `func List() { db.Query(ctx, "SELECT pattern FROM ctrlz.catalog_no_redirect_domain") }`, 1},
 		{"the list joined into a read", `func Names() { db.Query(ctx, "SELECT d.domain FROM ctrlz.catalog_service_domain d WHERE NOT EXISTS (SELECT 1 FROM ctrlz.catalog_no_redirect_domain n WHERE n.pattern = d.domain)") }`, 1},
 		{"the lookup", `func NoRedirectLookup() { db.Query(ctx, "SELECT pattern, scope = 'host' FROM ctrlz.catalog_no_redirect_domain WHERE pattern = ANY ($1::text[])") }`, 0},
+		{"a statement of the admin's list under another function", `func Leak() { db.Query(ctx, "SELECT pattern FROM ctrlz.catalog_no_redirect_domain WHERE pattern > $1 LIMIT 10") }`, 1},
+		{"the admin's covers check with a changed text", `func CatalogNoRedirectCovers() { db.Query(ctx, "SELECT pattern FROM ctrlz.catalog_no_redirect_domain") }`, 1},
 		{"the lookup grown to return the scope as text", `func NoRedirectLookup() { db.Query(ctx, "SELECT pattern, scope FROM ctrlz.catalog_no_redirect_domain WHERE pattern = ANY ($1::text[])") }`, 1},
 	}
 	for _, c := range cases {

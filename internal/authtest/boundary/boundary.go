@@ -30,6 +30,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -518,7 +519,13 @@ func paramMutations(p param) []paramMut {
 		return out
 	}
 	if !p.schema.Type.Is("array") {
-		return wrap(scalarMutations(p.schema, p.value))
+		out := wrap(scalarMutations(p.schema, p.value))
+		if p.in == "path" {
+			// An empty path value is no value: the segment is gone and the request is for another URL, which the router answers 404 before any
+			// schema is read. The pattern of a path parameter is still tried with every other mutation.
+			out = slices.DeleteFunc(out, func(m paramMut) bool { return m.name == "empty" })
+		}
+		return out
 	}
 	items, ok := p.value.([]any)
 	if p.schema.Items == nil || p.schema.Items.Value == nil || !ok || len(items) == 0 {

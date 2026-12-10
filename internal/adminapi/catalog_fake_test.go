@@ -1,7 +1,9 @@
 package adminapi
 
 import (
+	"bytes"
 	"context"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -15,7 +17,8 @@ import (
 
 // fakeCatalog is an in-memory catalogStore for the handler tests of the catalogue routes (p6-catalog 15.1): no database, so the tests run under
 // -short. It implements the methods the routes call and embeds the interface for the rest, so a route that starts to use another method fails a
-// test with a nil dereference and not with a silent zero. It does not roll back: a test that expects a refusal asserts that the state did not move.
+// test with a nil dereference and not with a silent zero. It rolls back as a transaction does: a route that returns an error leaves overrides, requests,
+// switches and audit rows as they were before it ran, so a test of a refusal that comes after a first write proves what the real rollback must do.
 // What the real tables enforce (the unique key of an override, the grants that keep the admin from writing content) is the real store's and is
 // tested by the store's own tests; the fake mirrors the unique key because the routes depend on it.
 type fakeCatalog struct {
@@ -60,7 +63,14 @@ func (f *fakeCatalog) WithCatalog(ctx context.Context, _ bool, fn func(catalogTx
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ctx = ctx
-	return fn(f)
+	// The snapshot of everything a route may write: the three writes of the admin's grants, and the audit log.
+	audits, overrides, sources := slices.Clone(f.audits), slices.Clone(f.overrides), slices.Clone(f.sources)
+	requests, open := maps.Clone(f.requests), maps.Clone(f.open)
+	if err := fn(f); err != nil {
+		f.audits, f.overrides, f.sources, f.requests, f.open = audits, overrides, sources, requests, open
+		return err
+	}
+	return nil
 }
 
 func (f *fakeCatalog) Context() context.Context { return f.ctx }
@@ -141,13 +151,66 @@ func (f *fakeCatalog) CatalogVersionGet(v int64) (store.CatalogVersion, bool, er
 	return store.CatalogVersion{}, false, nil
 }
 
-func (f *fakeCatalog) CatalogVersionList(limit int) ([]store.CatalogVersion, error) {
+func (f *fakeCatalog) sortedVersions() []store.CatalogVersion {
 	out := slices.Clone(f.versions)
 	sort.Slice(out, func(i, j int) bool { return out[i].Version > out[j].Version })
+	return out
+}
+
+// CatalogVersionHeads has no report and no inputs, as the real read has none.
+func (f *fakeCatalog) CatalogVersionHeads(limit int) ([]store.CatalogVersion, error) {
+	out := f.sortedVersions()
 	if len(out) > limit {
 		out = out[:limit]
 	}
+	for i := range out {
+		out[i].Inputs, out[i].Report = nil, nil
+	}
 	return out, nil
+}
+
+func (f *fakeCatalog) CatalogVersionsBefore(before int64, limit int) ([]store.CatalogVersion, error) {
+	var out []store.CatalogVersion
+	for _, v := range f.sortedVersions() {
+		if v.Version < before && len(out) < limit {
+			out = append(out, v)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeCatalog) CatalogVersionInState(state string) (store.CatalogVersion, bool, error) {
+	for _, v := range f.sortedVersions() {
+		if v.State == state {
+			return v, true, nil
+		}
+	}
+	return store.CatalogVersion{}, false, nil
+}
+
+func (f *fakeCatalog) CatalogRevisionInState(source, state string) (store.CatalogRevision, bool, error) {
+	var best store.CatalogRevision
+	found := false
+	for _, r := range f.revisions {
+		if r.SourceID == source && r.State == state && (!found || r.FetchedAt.After(best.FetchedAt)) {
+			best, found = r, true
+		}
+	}
+	return best, found, nil
+}
+
+// CatalogRequestOpenOf looks at the open requests the fake holds, as the real one does at the table.
+func (f *fakeCatalog) CatalogRequestOpenOf(kinds []string, revision string) (uuid.UUID, bool, error) {
+	for id, r := range f.requests {
+		if r.State != "queued" && r.State != "running" || !slices.Contains(kinds, r.Kind) {
+			continue
+		}
+		if revision != "" && !strings.Contains(string(r.Params), revision) {
+			continue
+		}
+		return id, true, nil
+	}
+	return uuid.Nil, false, nil
 }
 
 func (f *fakeCatalog) CatalogNodeVersions() ([]store.CatalogNodeVersion, error) { return f.nodes, nil }
@@ -211,9 +274,39 @@ func (f *fakeCatalog) CatalogAdminList(list, q, origin, after string, limit int)
 
 func under(name, row string) bool { return name == row || strings.HasSuffix(name, "."+row) }
 
+// pendingOf is the keys of the pending overrides of a target by op.
+func (f *fakeCatalog) pendingOf(target, op string) []store.CatalogOverride {
+	var out []store.CatalogOverride
+	for _, o := range f.overrides {
+		if o.Target == target && o.Op == op {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// effective is the rows of a list as the build would make them: the table less the pending removes, plus the pending adds, with the scope an add holds.
+func (f *fakeCatalog) effective(target string, rows []string) map[string]string {
+	out := map[string]string{}
+	for _, r := range rows {
+		out[r] = "domain"
+	}
+	for _, o := range f.pendingOf(target, "remove") {
+		delete(out, o.Key)
+	}
+	for _, o := range f.pendingOf(target, "add") {
+		scope := "domain"
+		if bytes.Contains(o.Value, []byte(`"host"`)) {
+			scope = "host"
+		}
+		out[o.Key] = scope
+	}
+	return out
+}
+
 func (f *fakeCatalog) CatalogNoRedirectCovers(name string) (bool, error) {
-	for _, r := range f.noRedir {
-		if under(name, r) {
+	for row, scope := range f.effective("no_redirect", f.noRedir) {
+		if name == row || scope == "domain" && under(name, row) {
 			return true, nil
 		}
 	}
@@ -221,21 +314,21 @@ func (f *fakeCatalog) CatalogNoRedirectCovers(name string) (bool, error) {
 }
 
 func (f *fakeCatalog) CatalogDenylistCovers(name string) (bool, error) {
-	for _, r := range f.denylist {
-		if under(name, r) {
+	for row := range f.effective("infra_denylist", f.denylist) {
+		if under(name, row) {
 			return true, nil
 		}
 	}
 	return false, nil
 }
 
-func (f *fakeCatalog) CatalogCoveredService(pattern string) (string, bool, error) {
+func (f *fakeCatalog) CatalogCoveredService(pattern, scope string) (string, bool, error) {
 	for slug, ds := range f.domains {
 		if f.services[slug].Iranian {
 			continue
 		}
 		for _, d := range ds {
-			if under(d.Pattern, pattern) && (d.Origin == "base" || d.Origin == "admin") {
+			if (d.Pattern == pattern || scope == "domain" && under(d.Pattern, pattern)) && (d.Origin == "base" || d.Origin == "admin") {
 				return slug, true, nil
 			}
 		}
@@ -257,20 +350,66 @@ func (f *fakeCatalog) CatalogIranianDomain(pattern string) (bool, error) {
 	return false, nil
 }
 
+// CatalogDomainOwners is the effective state, as the real read is: the table's owners less the pending removes, and the pending adds.
 func (f *fakeCatalog) CatalogDomainOwners(pattern string) ([]string, error) {
-	var out []string
-	for slug, ds := range f.domains {
-		for _, d := range ds {
-			if d.Pattern == pattern {
-				out = append(out, slug)
+	removed, added := map[string]bool{}, map[string]bool{}
+	for _, o := range f.overrides {
+		if o.Target == "service_domain" {
+			if slug, p, ok := strings.Cut(o.Key, "/"); ok && p == pattern {
+				removed[slug] = removed[slug] || o.Op == "remove"
+				added[slug] = added[slug] || o.Op == "add"
 			}
 		}
+	}
+	set := map[string]bool{}
+	for slug, ds := range f.domains {
+		for _, d := range ds {
+			if d.Pattern == pattern && !removed[slug] {
+				set[slug] = true
+			}
+		}
+	}
+	for slug, yes := range added {
+		if yes {
+			set[slug] = true
+		}
+	}
+	var out []string
+	for slug := range set {
+		out = append(out, slug)
 	}
 	sort.Strings(out)
 	return out, nil
 }
 
-func (f *fakeCatalog) CatalogSizes() (store.CatalogSizes, error) { return f.sizes, nil }
+// CatalogSizes is f.sizes (the tables) plus the rows the pending adds would make and less the rows the pending removes take.
+func (f *fakeCatalog) CatalogSizes() (store.CatalogSizes, error) {
+	sz := f.sizes
+	for _, o := range f.overrides {
+		d := int64(0)
+		switch o.Op {
+		case "add":
+			d = 1
+		case "remove":
+			d = -1
+		}
+		switch o.Target {
+		case "service":
+			if _, built := f.services[o.Key]; !built {
+				sz.Services += d
+			}
+		case "service_domain":
+			sz.ServiceDomains += d
+		case "no_redirect":
+			sz.NoRedirect += d
+		case "protected":
+			sz.Protected += d
+		case "infra_denylist":
+			sz.Denylist += d
+		}
+	}
+	return sz, nil
+}
 
 func (f *fakeCatalog) CatalogOverrides() ([]store.CatalogOverride, error) {
 	out := slices.Clone(f.overrides)

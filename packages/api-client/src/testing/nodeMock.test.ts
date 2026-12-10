@@ -5,6 +5,7 @@ import path from "node:path";
 import {describe, expect, it} from "vitest";
 
 import {freeCounterFixture, hexFingerprint, nodeFixture, pairFixture} from "./adminFixtures.ts";
+import {createCatalogMock} from "./catalogMock.ts";
 import type {MockCall} from "./mock.ts";
 import {createNodeMock} from "./nodeMock.ts";
 import {createOpsMock} from "./opsMock.ts";
@@ -38,9 +39,10 @@ const call = (method: string, pathname: string, body?: unknown, query = ""): Moc
 });
 
 describe("the P4 admin mock", () => {
-  // The P6 operations routes (p6-ops 10.1) carry the same tag as the P4 ones, and their mock is opsMock.ts: the two mocks together have to cover the tag.
-  it("has a handler for every operation tagged nodes in api/admin-openapi.yaml, in this mock or in the operations mock", () => {
-    const handlers = {...createNodeMock().handlers, ...createOpsMock().handlers};
+  // The P6 operations routes (p6-ops 10.1) and the catalogue routes (p6-catalog 15.1) carry the same tag as the P4 ones, and their mocks are opsMock.ts and
+  // catalogMock.ts: the three mocks together have to cover the tag.
+  it("has a handler for every operation tagged nodes in api/admin-openapi.yaml, in this mock, the operations mock or the catalogue mock", () => {
+    const handlers = {...createNodeMock().handlers, ...createOpsMock().handlers, ...createCatalogMock().handlers};
     const operations = operationsOfTag("nodes");
     expect(operations.length).toBeGreaterThanOrEqual(29);
     expect(operations.filter((o) => !(o in handlers))).toEqual([]);

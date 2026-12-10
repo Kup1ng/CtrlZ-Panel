@@ -1244,7 +1244,7 @@ paths:
         address is text, never a link. The answer is the same for every tenant and names no tenant, no profile and no domain of a list.
       x-ctrlz-auth: session
       x-ctrlz-rate: user-read
-      x-ctrlz-token: none
+      x-ctrlz-token: read
       x-ctrlz-lock: none
       x-ctrlz-outbox: none
       responses:

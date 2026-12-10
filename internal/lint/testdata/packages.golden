@@ -54,6 +54,7 @@ internal/catalog/build
 internal/catalog/check
 internal/catalog/fetcher
 internal/catalog/gate
+internal/catalog/logos
 internal/catalog/parse
 internal/catalog/source
 internal/catalogfx

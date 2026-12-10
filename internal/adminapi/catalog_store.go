@@ -25,12 +25,16 @@ type catalogTx interface {
 	CatalogSourceStats() ([]store.CatalogSourceStat, error)
 	CatalogRevisionGet(id uuid.UUID) (store.CatalogRevision, bool, error)
 	CatalogRevisionsOf(source string, limit int) ([]store.CatalogRevision, error)
+	CatalogRevisionInState(source, state string) (store.CatalogRevision, bool, error)
 
 	CatalogRequestQueue(kind string, params, paramsSHA256 []byte, by uuid.UUID) (uuid.UUID, bool, error)
 	CatalogRequestGet(id uuid.UUID) (store.CatalogRequest, bool, error)
+	CatalogRequestOpenOf(kinds []string, revision string) (uuid.UUID, bool, error)
 
 	CatalogVersionGet(version int64) (store.CatalogVersion, bool, error)
-	CatalogVersionList(limit int) ([]store.CatalogVersion, error)
+	CatalogVersionHeads(limit int) ([]store.CatalogVersion, error)
+	CatalogVersionsBefore(before int64, limit int) ([]store.CatalogVersion, error)
+	CatalogVersionInState(state string) (store.CatalogVersion, bool, error)
 	CatalogNodeVersions() ([]store.CatalogNodeVersion, error)
 
 	CatalogAdminFilters() ([]store.CatalogAdminFilter, error)
@@ -42,7 +46,7 @@ type catalogTx interface {
 
 	CatalogNoRedirectCovers(name string) (bool, error)
 	CatalogDenylistCovers(name string) (bool, error)
-	CatalogCoveredService(pattern string) (string, bool, error)
+	CatalogCoveredService(pattern, scope string) (string, bool, error)
 	CatalogIranianDomain(pattern string) (bool, error)
 	CatalogDomainOwners(pattern string) ([]string, error)
 	CatalogSizes() (store.CatalogSizes, error)

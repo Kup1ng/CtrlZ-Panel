@@ -1,6 +1,7 @@
 package adminapi
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/geoip"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -144,11 +146,21 @@ func TestCatalogDecisions(t *testing.T) {
 	if req.Kind != "accept" || !strings.Contains(string(req.Params), held.ID.String()) || req.RequestedBy != r.admin {
 		t.Fatalf("the request the worker will read is wrong: %+v", req)
 	}
-	// The same decision again while the first waits is one request: request_running, and nothing new.
-	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", held.ID), map[string]any{"note": "looked at it"}).want(409, "request_running")
+	// The same decision again while the first waits is one request: request_running, and nothing new. The 409 carries the open request's id, so the
+	// page follows it as it would its own.
+	var busy opsEnvelope
+	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", held.ID), map[string]any{"note": "looked at it"}).want(409, "request_running").into(&busy)
+	if len(busy.Fields) != 1 || busy.Fields[0].Name != "request_id" || busy.Fields[0].Code != acc.RequestId.String() {
+		t.Fatalf("request_running names %+v, want the open request %s", busy.Fields, acc.RequestId)
+	}
+	// Another note is not another ask (the note is not part of what the ask is), and a reject of the same held revision is not allowed beside the accept.
+	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", held.ID), map[string]any{"note": "a different note"}).want(409, "request_running")
+	r.post(fmt.Sprintf("/catalog/revisions/%s:reject", held.ID), nil).want(409, "request_running")
 	if len(r.c.requests) != 1 || len(r.c.audits) != 1 {
 		t.Fatalf("a refused decision wrote: %d requests, %d audit rows", len(r.c.requests), len(r.c.audits))
 	}
+	// When the worker is done with it the revision can be decided again (here it is still held, as a failed request would leave it).
+	r.finish(acc.RequestId)
 	r.post(fmt.Sprintf("/catalog/revisions/%s:reject", held.ID), nil).want(202, "")
 	r.post(fmt.Sprintf("/catalog/revisions/%s:reject", held.ID), nil).want(409, "request_running")
 	// A revision that is not held cannot be accepted or rejected; one that is not rejected cannot be reopened.
@@ -164,6 +176,18 @@ func TestCatalogDecisions(t *testing.T) {
 	for _, a := range r.c.audits {
 		if a.Action != "catalog.request" {
 			t.Fatalf("a decision wrote %s", a.Action)
+		}
+	}
+}
+
+// finish is what the worker does to a request it has answered: it is no longer open.
+func (r *catRig) finish(id uuid.UUID) {
+	q := r.c.requests[id]
+	q.State = "done"
+	r.c.requests[id] = q
+	for k, v := range r.c.open {
+		if v == id {
+			delete(r.c.open, k)
 		}
 	}
 }
@@ -192,6 +216,9 @@ func TestCatalogRebuildAndRestore(t *testing.T) {
 	if len(r.c.requests) != before {
 		t.Fatal("a refused rebuild queued a request")
 	}
+	// While a rebuild is open another one, with a subset of its own, is the open one: it would only hold the worker twice.
+	r.post("/catalog/versions:rebuild", take("netflix", strings.Repeat("a", 64))).want(409, "request_running")
+	r.finish(acc.RequestId)
 	r.post("/catalog/versions:rebuild", take("netflix", strings.Repeat("a", 64))).want(202, "")
 
 	// Restore: the previous version exists, so a plain restore is queued.
@@ -657,5 +684,143 @@ func TestCatalogGeoip(t *testing.T) {
 	r.get("/catalog/geoip/lookup?addr=fe80::1%25eth0").want(422, "validation_failed")
 	if len(r.c.audits) != 0 {
 		t.Fatal("a lookup wrote an audit row")
+	}
+}
+
+// ---- the effective state ----------------------------------------------------------------------------------------------------------------
+
+// The build applies an override and does not judge it, so a route that judged only the tables of the last build would accept two edits that are each
+// fine against the tables and make a set the next build refuses (S3, the limits), and a refused build stops every release. These tests make the edits
+// before any build has run.
+func TestCatalogEditsAreJudgedAgainstPendingOverrides(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.post("/catalog/services", r.serviceBody("svc-a", "shared.example.test")).want(201, "")
+	// A second service may not take what the first has pending, in a create or in a domain edit of a built service.
+	r.post("/catalog/services", r.serviceBody("svc-b", "shared.example.test")).want(422, "domain_refused")
+	add := func(p string) map[string]any {
+		return map[string]any{"add": []map[string]string{{"pattern": p, "kind": "domain"}}}
+	}
+	r.post("/catalog/services/netflix/domains", add("shared.example.test")).want(422, "domain_refused")
+	if len(r.c.overrides) != 2 {
+		t.Fatalf("a refusal wrote: %d overrides", len(r.c.overrides))
+	}
+	// A domain a service has pending removal of is free for another, and taking the removal back is refused while the other holds it.
+	r.post("/catalog/services/netflix/domains", map[string]any{"remove": []string{"nflxvideo.net"}}).want(200, "")
+	r.post("/catalog/services", r.serviceBody("svc-c", "nflxvideo.net")).want(201, "")
+	rm, _, _ := r.c.CatalogOverrideGet("service_domain", "netflix/nflxvideo.net")
+	before := len(r.c.overrides)
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "domain_refused")
+	if len(r.c.overrides) != before {
+		t.Fatalf("a refused delete moved: %d overrides, want %d", len(r.c.overrides), before)
+	}
+}
+
+func TestCatalogLimitsCountPendingOverrides(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.sizes = store.CatalogSizes{ServiceDomains: source.MaxServiceDomainsTotal - 2}
+	r.post("/catalog/services", r.serviceBody("svc-a", "a.example.test")).want(201, "")
+	r.post("/catalog/services", r.serviceBody("svc-b", "b.example.test")).want(201, "")
+	// The table is two under the limit, and the two services are not in it yet.
+	r.post("/catalog/services", r.serviceBody("svc-c", "c.example.test")).want(422, "domain_refused")
+
+	r.c.sizes = store.CatalogSizes{Protected: source.MaxProtected}
+	add := func(p string) map[string]any {
+		return map[string]any{"add": []map[string]string{{"pattern": p, "note": "x"}}}
+	}
+	r.post("/catalog/lists/protected", add("a.example.test")).want(422, "pattern_invalid")
+}
+
+func TestCatalogRefusalAfterAWriteRollsBack(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	// The first domain is fine and is written; the second is another service's. The whole request leaves nothing.
+	body := map[string]any{"add": []map[string]string{{"pattern": "good.example.test", "kind": "domain"}, {"pattern": "digikala.com", "kind": "domain"}}}
+	r.post("/catalog/services/netflix/domains", body).want(422, "domain_refused")
+	if len(r.c.overrides) != 0 || len(r.c.audits) != 0 {
+		t.Fatalf("a refused request left %d overrides and %d audit rows", len(r.c.overrides), len(r.c.audits))
+	}
+	// A create whose second domain is refused leaves not even the service.
+	r.post("/catalog/services", r.serviceBody("fresh", "fresh.example.test", "digikala.com")).want(422, "domain_refused")
+	if len(r.c.overrides) != 0 || len(r.c.audits) != 0 {
+		t.Fatalf("a refused create left %d overrides and %d audit rows", len(r.c.overrides), len(r.c.audits))
+	}
+}
+
+func TestCatalogDeletingAPendingServiceTakesItsDomains(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.post("/catalog/services", r.serviceBody("fresh", "fresh.example.test", "two.example.test")).want(201, "")
+	svc, _, _ := r.c.CatalogOverrideGet("service", "fresh")
+	r.delete("/catalog/overrides/"+svc.ID.String()).want(204, "")
+	if len(r.c.overrides) != 0 {
+		t.Fatalf("the domains of the deleted service stayed: %d overrides", len(r.c.overrides))
+	}
+	if got := len(r.c.audits); got != 6 {
+		t.Fatalf("%d audit rows, want the 3 adds and the 3 deletes", got)
+	}
+	// The same slug and domain can be made again: nothing stale is in the way.
+	r.post("/catalog/services", r.serviceBody("fresh", "fresh.example.test")).want(201, "")
+	// The override of one key written twice is a conflict that says what it is, not a running request.
+	if _, created, _ := r.c.CatalogOverrideAdd("service", "x", "add", nil, nil, r.admin); !created {
+		t.Fatal("the fake refused a new key")
+	}
+	err := r.c.WithCatalog(context.Background(), false, func(g catalogTx) error {
+		if err := r.s.insertOverride(g, r.admin, "service", "x", "add", nil, nil); err == nil || !strings.Contains(err.Error(), "slug_taken") {
+			t.Errorf("a service key written twice: %v", err)
+		}
+		if err := r.s.insertOverride(g, r.admin, "protected", "x.example.test", "add", nil, nil); err != nil {
+			return err
+		}
+		if err := r.s.insertOverride(g, r.admin, "protected", "x.example.test", "add", nil, nil); err == nil || !strings.Contains(err.Error(), "conflict") {
+			t.Errorf("a list key written twice: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCatalogDeletingAnIranianSetIsJudged(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.patch("/catalog/services/netflix", map[string]any{"iranian": true}).want(200, "")
+	r.post("/catalog/services/netflix/domains", map[string]any{"add": []map[string]string{{"pattern": "shop.digikala.com", "kind": "domain"}}}).want(200, "")
+	set, _, _ := r.c.CatalogOverrideGet("service", "netflix")
+	before := len(r.c.overrides)
+	// Undone, the service is not Iranian again and holds an Iranian name.
+	r.delete("/catalog/overrides/"+set.ID.String()).want(422, "iranian_name")
+	if len(r.c.overrides) != before {
+		t.Fatal("a refused delete moved")
+	}
+}
+
+func TestCatalogNeverProxiedScopeDecidesWhatItCovers(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.services["api-only"] = store.CatalogAdminService{Slug: "api-only", Category: "video", NameEN: "A", NameFA: "ا", State: "available", Origin: "base", Domains: 1, NameFAReviewed: true}
+	r.c.domains["api-only"] = []store.CatalogAdminDomain{{Pattern: "api.foo.example.test", Kind: "domain", Origin: "base"}}
+	add := func(scope string) map[string]any {
+		return map[string]any{"add": []map[string]string{{"pattern": "foo.example.test", "scope": scope, "note": "x"}}}
+	}
+	// A row of scope domain would reach the service's name; a row of scope host does not.
+	r.post("/catalog/lists/no-redirect", add("domain")).want(422, "covers_service")
+	r.post("/catalog/lists/no-redirect", add("host")).want(200, "")
+}
+
+// A removal taken back restores a row, and a list that is at its limit with an add pending in the removed row's place cannot take it.
+func TestCatalogDeletingARemoveIsJudgedAgainstTheLimit(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.sizes = store.CatalogSizes{Protected: source.MaxProtected}
+	rm, _, _ := r.c.CatalogOverrideAdd("protected", "old.example.test", "remove", nil, nil, r.admin)
+	_, _, _ = r.c.CatalogOverrideAdd("protected", "new.example.test", "add", nil, nil, r.admin)
+	// The table holds the limit, the pending remove frees one place and the pending add takes it: undone, the list is one over.
+	before := len(r.c.overrides)
+	r.delete("/catalog/overrides/"+rm.String()).want(422, "pattern_invalid")
+	if len(r.c.overrides) != before {
+		t.Fatalf("a refused delete moved: %d overrides, want %d", len(r.c.overrides), before)
 	}
 }

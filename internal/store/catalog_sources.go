@@ -228,6 +228,16 @@ func (g GlobalTx) CatalogRevisionsOf(source string, limit int) ([]CatalogRevisio
 	return out, sanitize(rows.Err())
 }
 
+const qCatalogRevisionInState = `SELECT ` + catalogRevisionCols + ` FROM ctrlz.catalog_revisions WHERE source_id = $1 AND state = $2 ORDER BY fetched_at DESC, id DESC LIMIT 1`
+
+// CatalogRevisionInState reads the newest revision of a source in one state, without its body. It exists so that a route that wants the accepted or the
+// previous revision does not look for it in a window of the newest revisions, where a source that keeps changing upstream pushes it out.
+func (g GlobalTx) CatalogRevisionInState(source, state string) (CatalogRevision, bool, error) {
+	r, err := scanCatalogRevision(g.tx.QueryRow(g.ctx, qCatalogRevisionInState, source, state))
+	ok, err := notFound(err)
+	return r, ok, err
+}
+
 const qCatalogRevisionBody = `SELECT body FROM ctrlz.catalog_revisions WHERE id = $1`
 
 // CatalogRevisionBody reads the stored body of a revision: the worker alone may (K1). found is false for no row or no body.
@@ -304,6 +314,18 @@ func (g GlobalTx) CatalogRequestQueue(kind string, params, paramsSHA256 []byte, 
 		}
 	}
 	return id, false, ErrCatalogRequestBusy
+}
+
+const qCatalogRequestOpenOf = `SELECT id FROM ctrlz.catalog_requests WHERE kind = ANY ($1::text[]) AND state IN ('queued', 'running') AND ($2 = '' OR params->>'revision' = $2)
+ORDER BY created_at, id LIMIT 1`
+
+// CatalogRequestOpenOf finds a queued or running request of one of the kinds, of the revision when one is given (admin). A route uses it to keep one open
+// decision for a revision and one open rebuild, which the digest of the parameters alone cannot do: two asks that differ in a note or in a subset are two
+// digests.
+func (g GlobalTx) CatalogRequestOpenOf(kinds []string, revision string) (uuid.UUID, bool, error) {
+	var id uuid.UUID
+	ok, err := notFound(g.tx.QueryRow(g.ctx, qCatalogRequestOpenOf, kinds, revision).Scan(&id))
+	return id, ok, err
 }
 
 // One request at a time, the oldest first, and one a second worker holds is skipped (the shape of every take).

@@ -3,6 +3,8 @@ package store
 import (
 	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // The versions of the catalogue and the files of each (migration 0121, docs/specs/p6-catalog.md 3.2, 6.5). Roles: the worker stages, builds, releases,
@@ -207,6 +209,51 @@ func (g GlobalTx) CatalogVersionList(limit int) ([]CatalogVersion, error) {
 		out = append(out, v)
 	}
 	return out, sanitize(rows.Err())
+}
+
+const (
+	// catalogVersionHeadCols is catalogVersionCols with no inputs and no report, which are the large columns: a page that lists versions and
+	// reads the report of two of them does not carry the reports of a hundred.
+	catalogVersionHeadCols = `version, key, sysnames_version, state, trigger, NULL::jsonb, NULL::jsonb, built_at, released_at, retired_at, build_ms, created_at`
+	qCatalogVersionHeads   = `SELECT ` + catalogVersionHeadCols + ` FROM ctrlz.catalog_versions ORDER BY version DESC LIMIT $1`
+	qCatalogVersionBefore  = `SELECT ` + catalogVersionCols + ` FROM ctrlz.catalog_versions WHERE version < $1 ORDER BY version DESC LIMIT $2`
+	qCatalogVersionInState = `SELECT ` + catalogVersionCols + ` FROM ctrlz.catalog_versions WHERE state = $1 ORDER BY version DESC LIMIT 1`
+)
+
+func collectCatalogVersions(rows pgx.Rows, err error) ([]CatalogVersion, error) {
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []CatalogVersion
+	for rows.Next() {
+		v, err := scanCatalogVersion(rows)
+		if err != nil {
+			return nil, sanitize(err)
+		}
+		out = append(out, v)
+	}
+	return out, sanitize(rows.Err())
+}
+
+// CatalogVersionHeads lists the newest versions first, at most limit, with no Inputs and no Report (both nil): the states and times only.
+func (g GlobalTx) CatalogVersionHeads(limit int) ([]CatalogVersion, error) {
+	rows, err := g.tx.Query(g.ctx, qCatalogVersionHeads, int32(limit))
+	return collectCatalogVersions(rows, err)
+}
+
+// CatalogVersionsBefore lists, newest first and at most limit, the versions with a number below before, with their report: a page of the version list
+// reads one more row than it shows, because each summary is a delta against the version under it.
+func (g GlobalTx) CatalogVersionsBefore(before int64, limit int) ([]CatalogVersion, error) {
+	rows, err := g.tx.Query(g.ctx, qCatalogVersionBefore, before, int32(limit))
+	return collectCatalogVersions(rows, err)
+}
+
+// CatalogVersionInState reads the newest version in one state; found is false when there is none.
+func (g GlobalTx) CatalogVersionInState(state string) (CatalogVersion, bool, error) {
+	v, err := scanCatalogVersion(g.tx.QueryRow(g.ctx, qCatalogVersionInState, state))
+	ok, err := notFound(err)
+	return v, ok, err
 }
 
 // CatalogDue is a version the hourly step may have work on (6.5).

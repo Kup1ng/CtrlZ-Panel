@@ -224,16 +224,11 @@ func s7Samples(raw []byte) map[string]bool {
 
 // currentReport reads the report of the current version (an empty one when nothing is released).
 func currentReport(g catalogTx) (store.CatalogVersion, reportDoc, bool, error) {
-	vs, err := g.CatalogVersionList(versionWindow)
-	if err != nil {
+	v, ok, err := g.CatalogVersionInState("current")
+	if err != nil || !ok {
 		return store.CatalogVersion{}, reportDoc{}, false, err
 	}
-	for _, v := range vs {
-		if v.State == "current" {
-			return v, decodeReport(v.Report), true, nil
-		}
-	}
-	return store.CatalogVersion{}, reportDoc{}, false, nil
+	return v, decodeReport(v.Report), true, nil
 }
 
 func overrideRowOf(o store.CatalogOverride) gen.CatalogOverrideRow {
@@ -407,8 +402,12 @@ func (s *Server) insertOverride(g catalogTx, admin uuid.UUID, target audit.Catal
 		return err
 	}
 	if !created {
-		// Another admin wrote the same target and key between the read and the insert.
-		return errConflict(httpx.CodeRequestRunning)
+		// Another admin wrote the same target and key between the read and the insert. No request is open here, so the answer says what
+		// happened: the slug is taken, or the row changed under the edit.
+		if target == audit.CatalogTargetService {
+			return errConflict(httpx.CodeSlugTaken)
+		}
+		return errConflict(httpx.CodeConflict)
 	}
 	_, err = audit.Admin(g, s.now(), admin, httpx.ClientIPFrom(g.Context()), audit.CatalogOverrideAdd{Override: id, Kind: target, Op: op})
 	return err
@@ -897,7 +896,7 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 					scope = "domain"
 				}
 				if kind == check.ListNoRedirect {
-					if slug, found, err := g.CatalogCoveredService(pat); err != nil || found {
+					if slug, found, err := g.CatalogCoveredService(pat, scope); err != nil || found {
 						if err != nil {
 							return err
 						}
@@ -998,13 +997,106 @@ func (s *Server) DeleteCatalogOverride(ctx context.Context, req gen.DeleteCatalo
 				}
 				return errConflict(httpx.CodeServicePermanent)
 			}
+			// The domains the admin gave the pending service go with it. Left behind they would attach to the next service of the slug with no check,
+			// and make a later create of the same slug and domain collide with a row nobody can see.
+			ovs, err := g.CatalogOverrides()
+			if err != nil {
+				return err
+			}
+			for _, d := range ovs {
+				if d.Target == "service_domain" && strings.HasPrefix(d.Key, o.Key+"/") {
+					if err := s.dropOverride(g, p.AdminID, d); err != nil {
+						return err
+					}
+				}
+			}
 		}
-		return s.dropOverride(g, p.AdminID, o)
+		if err := s.dropOverride(g, p.AdminID, o); err != nil {
+			return err
+		}
+		// A delete can restore a state an edit would have refused (a domain another service took, a service that is no longer Iranian with an Iranian
+		// domain, a list over its limit). The state is judged as it is after the delete, and a refusal rolls the whole transaction back.
+		return s.judgeAfterDelete(g, o)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return gen.DeleteCatalogOverride204Response{}, nil
+}
+
+// judgeAfterDelete refuses a delete of an override whose effect, once undone, breaks a rule that the edit routes enforce. It reads the effective state,
+// which already lacks the deleted row.
+func (s *Server) judgeAfterDelete(g catalogTx, o store.CatalogOverride) error {
+	switch {
+	case o.Target == "service_domain" && o.Op == "remove":
+		// The domain is the service's again: it must be one an add would have been allowed.
+		slug, pat, _ := strings.Cut(o.Key, "/")
+		if _, refusal, err := s.domainRefusal(g, slug, pat); err != nil || refusal != nil {
+			if err != nil {
+				return err
+			}
+			return refusal
+		}
+		cur, ok, err := serviceDetail(g, slug)
+		if err != nil || !ok {
+			return err
+		}
+		if !cur.Iranian {
+			if ir, err := iranianName(g, pat); err != nil || ir {
+				if err != nil {
+					return err
+				}
+				return errUnprocessable(httpx.CodeIranianName, httpx.FieldError{Name: "domains", Code: "iranian"})
+			}
+		}
+		sz, err := g.CatalogSizes()
+		if err != nil {
+			return err
+		}
+		if len(cur.Domains) > source.MaxServiceDomains || sz.ServiceDomains > source.MaxServiceDomainsTotal {
+			return errUnprocessable(httpx.CodeDomainRefused, httpx.FieldError{Name: "domains", Code: "limit"})
+		}
+	case o.Target == "service":
+		// Undoing a change of `iranian` can leave a service that is not Iranian with a domain that is. An override that does not set it cannot.
+		var undone svcValue
+		if len(o.Value) > 0 {
+			_ = json.Unmarshal(o.Value, &undone)
+		}
+		if undone.Iranian == nil {
+			return nil
+		}
+		cur, ok, err := serviceDetail(g, o.Key)
+		if err != nil || !ok || cur.Iranian {
+			return err
+		}
+		for _, d := range cur.Domains {
+			if ir, err := iranianName(g, string(d.Pattern)); err != nil || ir {
+				if err != nil {
+					return err
+				}
+				return errUnprocessable(httpx.CodeIranianName, httpx.FieldError{Name: "iranian", Code: "iranian"})
+			}
+		}
+	case o.Op == "remove":
+		// A removed row is back: the list must still fit its limit.
+		sz, err := g.CatalogSizes()
+		if err != nil {
+			return err
+		}
+		over := false
+		switch o.Target {
+		case "no_redirect":
+			over = sz.NoRedirect > source.MaxNoRedirect
+		case "protected":
+			over = sz.Protected > int64(source.MaxProtected)
+		case "infra_denylist":
+			over = sz.Denylist > int64(source.MaxDenylist)
+		}
+		if over {
+			return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "limit"})
+		}
+	}
+	return nil
 }
 
 // ---- coverage and GeoIP -----------------------------------------------------------------------------------------------------------------

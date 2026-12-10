@@ -155,32 +155,46 @@ func versionSummary(v store.CatalogVersion, prev *store.CatalogVersion) gen.Cata
 // versionWindow is how many versions a read looks at: the current, the previous, the retired ones that are not purged yet, and failed ones.
 const versionWindow = 100
 
-// previousOf finds the version before v in a newest-first list.
-func previousOf(list []store.CatalogVersion, v int64) *store.CatalogVersion {
-	for i := range list {
-		if list[i].Version < v {
-			return &list[i]
-		}
+// summaryOf reads one version with its report and the version under it, and summarises it against that one. Only the versions a page shows are read
+// with their reports (a report is large, and a list of a hundred versions would carry a hundred of them).
+func summaryOf(g catalogTx, version int64) (gen.CatalogVersionSummary, error) {
+	vs, err := g.CatalogVersionsBefore(version+1, 2)
+	if err != nil {
+		return gen.CatalogVersionSummary{}, err
 	}
-	return nil
+	if len(vs) == 0 || vs[0].Version != version {
+		return gen.CatalogVersionSummary{}, errNotFound()
+	}
+	var prev *store.CatalogVersion
+	if len(vs) > 1 {
+		prev = &vs[1]
+	}
+	return versionSummary(vs[0], prev), nil
 }
 
 // GetCatalogStatus is GET /catalog/status.
 func (s *Server) GetCatalogStatus(ctx context.Context, _ gen.GetCatalogStatusRequestObject) (gen.GetCatalogStatusResponseObject, error) {
 	out := gen.CatalogStatus{Nodes: []gen.CatalogNodeVersion{}, RestoreSources: []gen.CatalogRestoreSource{}}
 	err := s.catalogRead(ctx, func(g catalogTx) error {
-		vs, err := g.CatalogVersionList(versionWindow)
+		vs, err := g.CatalogVersionHeads(versionWindow)
 		if err != nil {
 			return err
 		}
 		var newestReleased int64
 		for _, v := range vs {
-			sum := versionSummary(v, previousOf(vs, v.Version))
 			switch v.State {
 			case "current":
+				sum, err := summaryOf(g, v.Version)
+				if err != nil {
+					return err
+				}
 				out.Current = &sum
 				newestReleased = max(newestReleased, v.Version)
 			case "previous":
+				sum, err := summaryOf(g, v.Version)
+				if err != nil {
+					return err
+				}
 				out.Previous = &sum
 			case "staged":
 				out.Building = true
@@ -217,24 +231,16 @@ func (s *Server) GetCatalogStatus(ctx context.Context, _ gen.GetCatalogStatusReq
 			out.Nodes = append(out.Nodes, gen.CatalogNodeVersion{Id: n.ID, Name: n.Name, CatalogVersion: n.CatalogVersion})
 		}
 		for _, id := range []string{"base", "bootmortis", "geosite/category-ir"} {
-			revs, err := g.CatalogRevisionsOf(id, 50)
+			// By state, not from the newest few: a source that keeps changing upstream holds many newer held or rejected revisions.
+			accepted, haveAccepted, err := g.CatalogRevisionInState(id, "accepted")
 			if err != nil {
 				return err
 			}
-			var accepted, prev *store.CatalogRevision
-			for i := range revs {
-				switch revs[i].State {
-				case "accepted":
-					if accepted == nil {
-						accepted = &revs[i]
-					}
-				case "previous":
-					if prev == nil {
-						prev = &revs[i]
-					}
-				}
+			prev, havePrev, err := g.CatalogRevisionInState(id, "previous")
+			if err != nil {
+				return err
 			}
-			if accepted != nil && prev != nil {
+			if haveAccepted && havePrev {
 				row := gen.CatalogRestoreSource{Source: gen.CatalogSourceId(id), Replaces: accepted.ID, PersonOnly: true}
 				row.Leaves = decodeCounts(prev.Counts).NeverProxiedLeaving
 				out.RestoreSources = append(out.RestoreSources, row)
@@ -489,20 +495,17 @@ func (s *Server) GetCatalogRevision(ctx context.Context, req gen.GetCatalogRevis
 		}
 		// Beside the licence text of a held revision stands the accepted one's, which is what the person compares it with.
 		if r.State != "accepted" {
-			revs, err := g.CatalogRevisionsOf(r.SourceID, 50)
+			o, found, err := g.CatalogRevisionInState(r.SourceID, "accepted")
 			if err != nil {
 				return err
 			}
-			for _, o := range revs {
-				if o.State == "accepted" {
-					if o.LicenceText != nil && *o.LicenceText != "" {
-						out.AcceptedLicenceText = o.LicenceText
-					}
-					out.AcceptedCounts = &struct {
-						Entries gen.CatalogCount `json:"entries"`
-					}{Entries: gen.CatalogCount(decodeCounts(o.Counts).Entries)}
-					break
+			if found {
+				if o.LicenceText != nil && *o.LicenceText != "" {
+					out.AcceptedLicenceText = o.LicenceText
 				}
+				out.AcceptedCounts = &struct {
+					Entries gen.CatalogCount `json:"entries"`
+				}{Entries: gen.CatalogCount(decodeCounts(o.Counts).Entries)}
 			}
 		}
 		return nil
@@ -518,20 +521,40 @@ func (s *Server) GetCatalogRevision(ctx context.Context, req gen.GetCatalogRevis
 // queueRequest writes the row of a request to the worker and the audit row of it, in the caller's transaction. A request that is already queued
 // or running with the same parameters is request_running: the page then follows the one in flight instead of making a second.
 func (s *Server) queueRequest(g catalogTx, adminID uuid.UUID, kind audit.CatalogRequestKind, params any, revision uuid.UUID) (uuid.UUID, error) {
+	return s.queueRequestAs(g, adminID, kind, params, params, revision)
+}
+
+// requestRunning is the 409 of a request that is already open. It carries the id of the open one, so that the page follows it through
+// GET /catalog/requests/{id} as it would its own (15.1).
+func requestRunning(open uuid.UUID) *httpx.Error {
+	e := errConflict(httpx.CodeRequestRunning)
+	if open != uuid.Nil {
+		e = e.WithFields(httpx.FieldError{Name: "request_id", Code: open.String()})
+	}
+	return e
+}
+
+// queueRequestAs is queueRequest with the identity that makes two asks one separate from the params the worker reads: a note a person types is a
+// param and is not part of what the ask is, so the same ask with another note is still the open one.
+func (s *Server) queueRequestAs(g catalogTx, adminID uuid.UUID, kind audit.CatalogRequestKind, params, identity any, revision uuid.UUID) (uuid.UUID, error) {
 	b, err := json.Marshal(params)
 	if err != nil {
 		return uuid.Nil, httpx.Internal()
 	}
-	sum := sha256.Sum256(append([]byte(string(kind)+"\x00"), b...))
+	ib, err := json.Marshal(identity)
+	if err != nil {
+		return uuid.Nil, httpx.Internal()
+	}
+	sum := sha256.Sum256(append([]byte(string(kind)+"\x00"), ib...))
 	id, created, err := g.CatalogRequestQueue(string(kind), b, sum[:], adminID)
 	if errors.Is(err, store.ErrCatalogRequestBusy) {
-		return uuid.Nil, errConflict(httpx.CodeRequestRunning)
+		return uuid.Nil, requestRunning(uuid.Nil)
 	}
 	if err != nil {
 		return uuid.Nil, err
 	}
 	if !created {
-		return uuid.Nil, errConflict(httpx.CodeRequestRunning)
+		return uuid.Nil, requestRunning(id)
 	}
 	if _, err := audit.Admin(g, s.now(), adminID, httpx.ClientIPFrom(g.Context()), audit.CatalogRequestQueue{Request: id, Kind: kind, Revision: revision}); err != nil {
 		return uuid.Nil, err
@@ -553,6 +576,14 @@ func (s *Server) decide(ctx context.Context, id uuid.UUID, kind audit.CatalogReq
 		if r.State != want {
 			return errConflict(httpx.CodeRevisionState)
 		}
+		// One open decision for a revision, of whatever kind: an accept and a reject of the same held revision would otherwise both be queued and the
+		// worker would run the second against a state the first had changed.
+		if open, found, err := g.CatalogRequestOpenOf([]string{string(audit.CatalogAccept), string(audit.CatalogReject), string(audit.CatalogReopen)}, id.String()); err != nil || found {
+			if err != nil {
+				return err
+			}
+			return requestRunning(open)
+		}
 		params := struct {
 			Revision uuid.UUID `json:"revision"`
 			Note     string    `json:"note,omitempty"`
@@ -560,7 +591,9 @@ func (s *Server) decide(ctx context.Context, id uuid.UUID, kind audit.CatalogReq
 		if note != nil {
 			params.Note = string(*note)
 		}
-		rid, err := s.queueRequest(g, p.AdminID, kind, params, id)
+		rid, err := s.queueRequestAs(g, p.AdminID, kind, params, struct {
+			Revision uuid.UUID `json:"revision"`
+		}{id}, id)
 		out.RequestId = rid
 		return err
 	})
@@ -651,6 +684,14 @@ func (s *Server) RebuildCatalog(ctx context.Context, req gen.RebuildCatalogReque
 				}
 			}
 		}
+		// A rebuild reads everything when it runs and holds the worker for up to 15 minutes: while one is open another, with whatever subset of the
+		// held services, is the open one.
+		if open, found, err := g.CatalogRequestOpenOf([]string{string(audit.CatalogRebuild)}, ""); err != nil || found {
+			if err != nil {
+				return err
+			}
+			return requestRunning(open)
+		}
 		out.RequestId, err = s.queueRequest(g, p.AdminID, audit.CatalogRebuild, params, uuid.Nil)
 		return err
 	})
@@ -684,12 +725,12 @@ func (s *Server) RestoreCatalog(ctx context.Context, req gen.RestoreCatalogReque
 	var out gen.CatalogAccepted
 	err = s.catalogWrite(ctx, func(g catalogTx) error {
 		if src == "" {
-			vs, err := g.CatalogVersionList(versionWindow)
+			heads, err := g.CatalogVersionHeads(versionWindow)
 			if err != nil {
 				return err
 			}
 			has := false
-			for _, v := range vs {
+			for _, v := range heads {
 				has = has || v.State == "previous"
 			}
 			if !has {
@@ -703,26 +744,20 @@ func (s *Server) RestoreCatalog(ctx context.Context, req gen.RestoreCatalogReque
 			if _, ok := reg.Get(src); !ok {
 				return errNotFound()
 			}
-			revs, err := g.CatalogRevisionsOf(src, 50)
+			acc, _, err := g.CatalogRevisionInState(src, "accepted")
 			if err != nil {
 				return err
 			}
-			var accepted uuid.UUID
-			hasPrev := false
-			for _, r := range revs {
-				switch r.State {
-				case "accepted":
-					accepted = r.ID
-				case "previous":
-					hasPrev = true
-				}
+			_, hasPrev, err := g.CatalogRevisionInState(src, "previous")
+			if err != nil {
+				return err
 			}
 			if !hasPrev {
 				return errConflict(httpx.CodeNothingToRestore)
 			}
 			// A person decides these three: the request names the revision it replaces, so a second admin's stale page cannot restore over a
 			// revision that was accepted in the meantime.
-			if personOnly(src) && (replaces == uuid.Nil || replaces != accepted) {
+			if personOnly(src) && (replaces == uuid.Nil || replaces != acc.ID) {
 				return errConflict(httpx.CodeRevisionState)
 			}
 		}
@@ -784,20 +819,22 @@ func (s *Server) ListCatalogVersions(ctx context.Context, req gen.ListCatalogVer
 	}
 	out := gen.CatalogVersionPage{Items: []gen.CatalogVersionSummary{}}
 	err := s.catalogRead(ctx, func(g catalogTx) error {
-		vs, err := g.CatalogVersionList(versionWindow)
+		// One row more than the page: the version under the last row is what its summary is a delta against, and its existence is the next page.
+		vs, err := g.CatalogVersionsBefore(before, limit+1)
 		if err != nil {
 			return err
 		}
-		for _, v := range vs {
-			if v.Version >= before {
-				continue
-			}
-			if len(out.Items) == limit {
+		for i, v := range vs {
+			if i == limit {
 				c := cursorOf(out.Items[len(out.Items)-1].Version)
 				out.NextCursor = &c
 				break
 			}
-			out.Items = append(out.Items, versionSummary(v, previousOf(vs, v.Version)))
+			var prev *store.CatalogVersion
+			if i+1 < len(vs) {
+				prev = &vs[i+1]
+			}
+			out.Items = append(out.Items, versionSummary(v, prev))
 		}
 		return nil
 	})
@@ -828,11 +865,15 @@ func (s *Server) GetCatalogVersion(ctx context.Context, req gen.GetCatalogVersio
 		if err != nil || !ok {
 			return orNotFound(err, ok)
 		}
-		vs, err := g.CatalogVersionList(versionWindow)
+		under, err := g.CatalogVersionsBefore(v.Version, 1)
 		if err != nil {
 			return err
 		}
-		sum := versionSummary(v, previousOf(vs, v.Version))
+		var prev *store.CatalogVersion
+		if len(under) > 0 {
+			prev = &under[0]
+		}
+		sum := versionSummary(v, prev)
 		rep := decodeReport(v.Report)
 		out = gen.CatalogVersionDetail{
 			Version: sum.Version, Trigger: gen.CatalogVersionDetailTrigger(sum.Trigger), State: gen.CatalogVersionDetailState(sum.State),
