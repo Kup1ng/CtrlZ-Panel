@@ -352,7 +352,7 @@ func TestEndpointColumnConstraints(t *testing.T) {
 // tenantExec runs a statement as the tenant role for a tenant and returns its error. A statement that matches no
 // row is not an error.
 func (h *harness) tenantExec(tenant uuid.UUID, sql string, args ...any) error {
-	s := h.db.Store(h.ctx, h.t, store.RoleTenant)
+	s := h.tenantStore()
 	return s.WithTenant(h.ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
 		_, err := tx.DB().Exec(tx.Context(), sql, args...)
 		return err
@@ -412,7 +412,7 @@ func TestEndpointViews(t *testing.T) {
 	}
 
 	read := func(who uuid.UUID, sql string, args ...any) (out []string) {
-		s := h.db.Store(h.ctx, t, store.RoleTenant)
+		s := h.tenantStore()
 		if err := s.WithTenant(h.ctx, who, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
 			rows, err := tx.DB().Query(tx.Context(), sql, args...)
 			if err != nil {
@@ -530,7 +530,7 @@ func TestProfileCountsCost(t *testing.T) {
 	exec(`ANALYZE ctrlz.endpoints`)
 	exec(`ANALYZE ctrlz.profiles`)
 
-	s := h.db.Store(h.ctx, t, store.RoleTenant)
+	s := h.tenantStore()
 	var plan string
 	counts := map[uuid.UUID]int{}
 	if err := s.WithTenant(h.ctx, A.Tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
@@ -657,7 +657,7 @@ func at(base string, off int) string {
 func (h *harness) appleStale(tenant, endpoint uuid.UUID) bool {
 	h.t.Helper()
 	var stale bool
-	s := h.db.Store(h.ctx, h.t, store.RoleTenant)
+	s := h.tenantStore()
 	if err := s.WithTenant(h.ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
 		row, ok, err := tx.EndpointGet(endpoint)
 		if err != nil {

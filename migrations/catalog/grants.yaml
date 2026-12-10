@@ -351,7 +351,8 @@ tables:
     compiler: "S"
     admin: "S U"
   certificates:
-    tenant: "S(kind,state,not_before,chain_pem,names)"
+    # T-248 (0129): created_at is the moment the row exists, which the Apple profile staleness compares against.
+    tenant: "S(kind,state,not_before,chain_pem,names,created_at)"
     hub: "S(id,kind,chain_pem,wrapped_key_ct,not_before,not_after,state,names,source) I(kind,chain_pem,not_before,not_after,state,names,source) U(state)"
     # P6 (0117): the worker no longer updates the whole row; the slot is its own, the admin reads the two new columns and not the slot.
     worker: "S(-wrapped_key_ct) I U(state,ari_start)"
