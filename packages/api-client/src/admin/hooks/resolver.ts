@@ -65,6 +65,10 @@ export function usePutNodeBindAddresses() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({id, ...body}: NodeBindRequest & {id: string}) => required(await adminApi.PUT("/nodes/{id}/bind-addresses", {params: {path: {id}}, body})),
+    // The answer is the node as it is now. It goes into the node query before the form takes the saved value as its base: until the refetch
+    // below lands the query would still hold the old addresses, the form would read that as another admin's change, and an address typed in
+    // that moment would raise a conflict that never clears.
+    onSuccess: (node, {id}) => queryClient.setQueryData(nodeKeys.one(id), node),
     onSettled: () => {
       void queryClient.invalidateQueries({queryKey: nodeKeys.all});
       void queryClient.invalidateQueries({queryKey: nodeKeys.overview});
