@@ -341,6 +341,24 @@ func TestP5PurgeTenantTraces(t *testing.T) {
 	}
 }
 
+// TestP5PurgeTracesReadsOnlyEndingTenants: ctrlz_auth reads the ids of notifications only to find the notice SMS rows of a tenant that is
+// ending, so the policy auth_purge_notices shows it no row of a live tenant (T314-r3-1). A policy of USING (true) would be ORed with
+// tenant_isolation and show every tenant's notification ids to every function ctrlz_auth owns, the tenant-callable definers included.
+func TestP5PurgeTracesReadsOnlyEndingTenants(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	a, b := h.A.Tenant.String(), h.B.Tenant.String()
+	deleting := fmt.Sprintf(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '%s'`, b)
+	// What ctrlz_auth sees with no tenant setting (a function it owns acts for no one tenant): whether it reads a row of A, then of B.
+	seen := fmt.Sprintf(`SELECT (count(*) FILTER (WHERE tenant_id = '%s') > 0)::text || '/' || (count(*) FILTER (WHERE tenant_id = '%s') > 0)::text FROM ctrlz.notifications`, a, b)
+	// The superuser must see both, or the cases below would pass on an empty table (the trace purge test relies on the same seed rows).
+	got, code := h.p5Run("", nil, nil, seen)
+	wantVal(t, "the seed holds notifications of both tenants", got, code, "true/true", "")
+	got, code = h.p5Run("auth", nil, nil, seen)
+	wantVal(t, "while both tenants are live ctrlz_auth reads no notification of either", got, code, "false/false", "")
+	got, code = h.p5Run("auth", nil, []string{deleting}, seen)
+	wantVal(t, "a tenant that is deleting shows its notification ids and the live tenant stays hidden", got, code, "false/true", "")
+}
+
 // TestP5DeletingStampsTheClock: every way a tenant becomes 'deleting' starts a new deletion. A tenant that was put back to active keeps the
 // deleted_at and the purge_seq of its first deletion, and an admin that sets the status again (ctrlz_admin holds UPDATE (status)) must not
 // find the purge ready at once: the trigger tenants_deleting_stamp sets the clock to now() and clears the sequence (review P5C-r2-2).
