@@ -19,11 +19,11 @@
 --     (the shape of worker_sweep_sms_deliveries, 0053): ctrlz_auth holds no UPDATE on sms_outbox, so a locking subselect (FOR UPDATE)
 --     is not open to it, and one keyed shape serves the four tables.
 --
--- Reading the notifications needs a SELECT policy for ctrlz_auth, because tenant_isolation shows it none. 0128 made it USING (true), and
--- permissive policies are ORed, so every function owned by ctrlz_auth (the login and registration definers a tenant session calls
--- included) would have read the notification ids and tenant ids of every tenant. The policy is narrowed to the tenants that are
--- deleting, the one pattern tenants.auth_purge already uses; ctrlz_auth reads the tenants row through auth_lookup. The grant stays two
--- columns, never a tenant's text or params.
+-- Reading the notifications needs a column grant and a SELECT policy for ctrlz_auth, because tenant_isolation shows it none. 0128 (as
+-- published) created neither, so both are made here. Permissive policies are ORed, so a policy of USING (true) would let every function
+-- owned by ctrlz_auth (the login and registration definers a tenant session calls included) read the notification ids and tenant ids of
+-- every tenant. The policy is therefore limited to the tenants that are deleting, the one pattern tenants.auth_purge already uses;
+-- ctrlz_auth reads the tenants row through auth_lookup. The grant is two columns, never a tenant's text or params.
 --
 -- CREATE OR REPLACE keeps the owner (ctrlz_auth) and the EXECUTE grant of the worker that 0128 set.
 
@@ -34,7 +34,8 @@ SET LOCAL search_path = pg_catalog;
 REVOKE SELECT (kind) ON ctrlz.sms_outbox FROM ctrlz_auth;
 GRANT SELECT (id) ON ctrlz.sms_outbox TO ctrlz_auth;
 
-ALTER POLICY auth_purge_notices ON ctrlz.notifications
+GRANT SELECT (tenant_id, id) ON ctrlz.notifications TO ctrlz_auth;
+CREATE POLICY auth_purge_notices ON ctrlz.notifications AS PERMISSIVE FOR SELECT TO ctrlz_auth
   USING (EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.id = notifications.tenant_id AND t.status = 'deleting'));
 
 SET ROLE ctrlz_auth;
