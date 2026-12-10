@@ -41,6 +41,14 @@ paths:
                 name: {type: string, maxLength: 8, pattern: '^[^\p{C}]*$'}
                 n: {type: integer, minimum: 0, maximum: 10}
       responses: {"200": {description: ok}}
+  /item/{id}:
+    post:
+      operationId: item
+      x-ctrlz-auth: none
+      x-ctrlz-rate: auth
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: string, maxLength: 12, pattern: '^[a-z]+(/[a-z]+)?$'}}
+      responses: {"200": {description: ok}}
   /secret/{id}:
     post:
       operationId: secret
@@ -95,6 +103,7 @@ func validateRig(t *testing.T, doc string) (http.Handler, *int) {
 	g := built.Router.With(built.PerOp)
 	g.Post("/v1/open", h)
 	g.Post("/v1/secret/{id}", h)
+	g.Post("/v1/item/{id}", h)
 	root := chi.NewRouter()
 	root.Mount("/api", built.Router)
 	return root, reached
@@ -159,6 +168,27 @@ func TestRequestsAreCheckedBeforeAnyHandlerOrSession(t *testing.T) {
 	// A wrong content type is refused as well.
 	if w := do(h, "POST", "/api/v1/open", map[string]string{"Content-Type": "text/plain", "X-Forwarded-For": "198.51.100.8"}, strings.NewReader(`{"name":"a"}`)); w.Code != 400 {
 		t.Errorf("text/plain: %d, want 400", w.Code)
+	}
+}
+
+// A path value that holds a slash is sent as %2F. chi then routes on RawPath and hands the value out escaped, and the schema is written for
+// the decoded value, so the check decodes it the way the generated binder does. The catalogue source ids (`hagezi/light`) depend on it.
+func TestAnEscapedSlashInAPathValueIsCheckedDecoded(t *testing.T) {
+	h, _ := validateRig(t, validateDoc)
+	for name, c := range map[string]struct {
+		path   string
+		status int
+	}{
+		"an escaped slash":          {"/api/v1/item/ab%2Fcd", 204},
+		"no slash at all":           {"/api/v1/item/abcd", 204},
+		"two escaped slashes":       {"/api/v1/item/ab%2F%2Fcd", 400},
+		"an escaped percent sign":   {"/api/v1/item/ab%25", 400},
+		"an escaped upper case one": {"/api/v1/item/ab%2FCD", 400},
+	} {
+		w := do(h, "POST", c.path, map[string]string{"X-Forwarded-For": "198.51.100.9"}, nil)
+		if w.Code != c.status {
+			t.Errorf("%s: status %d, want %d", name, w.Code, c.status)
+		}
 	}
 }
 

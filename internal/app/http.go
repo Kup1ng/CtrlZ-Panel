@@ -124,6 +124,14 @@ func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, 
 			closeFn()
 			return nil, func() {}, oerr
 		}
+		// The admin reads the GeoIP files for the lookup box and the file sizes of the GeoIP tab. The field is set only when there is a
+		// service, so a nil *geoip.Service is never inside a non-nil interface (the lookup route answers 503 on nil).
+		svc, closeGeo := newGeoIP(cfg, log)
+		if svc != nil {
+			deps.GeoIP = svc
+		}
+		prevGeo := closeFn
+		closeFn = func() { closeGeo(); prevGeo() }
 		h, err = adminapi.New(deps, health)
 	}
 	if err != nil {

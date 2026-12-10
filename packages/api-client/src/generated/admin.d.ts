@@ -2214,7 +2214,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an override (p6-catalog 15.1)
-         * @description The `add` of a service stays, because a profile may hold the service (8.6): deprecate it instead. Errors `not_found`, `service_permanent`.
+         * @description The `add` of a service the build has made stays, because a profile may hold the service (8.6): deprecate it instead. The `add` of a service the build has not made yet goes with the domains the admin gave it. Taking an override back can restore a state an edit refuses (a domain another service now holds, a service that is no longer Iranian with an Iranian domain, a list over its limit): the state is judged after the delete and the delete is refused. Errors `not_found`, `service_permanent`, `domain_refused`, `iranian_name`, `pattern_invalid`.
          */
         delete: operations["deleteCatalogOverride"];
         options?: never;

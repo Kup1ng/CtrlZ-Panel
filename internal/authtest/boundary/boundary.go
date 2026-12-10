@@ -30,7 +30,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -64,6 +63,9 @@ type Case struct {
 	// because the schema accepts it. It must not be a server fault either: a value the
 	// document lets through is a value a handler must answer (round 5, admin-r5-1).
 	Edge bool
+	// EmptyPath marks the case that sends an empty value for a path parameter. The router may refuse it with 404 where a schema check
+	// would refuse it with 400; both are a refusal, and only a 2xx or a 5xx is a finding.
+	EmptyPath bool
 }
 
 // Request-body mutations that are raw bytes, not JSON built by the encoder. The
@@ -186,6 +188,9 @@ func forOperation(path, method string, item *openapi3.PathItem, op *openapi3.Ope
 			if err != nil {
 				return nil, err
 			}
+			// An empty path value takes the segment away, so the request is for another URL (the one without it, or none) and the router may answer
+			// 404 before any schema is read. The case stays, because a route that let it through to a handler and answered 2xx is the defect it finds.
+			c.EmptyPath = p.in == "path" && m.name == "empty"
 			out = append(out, c)
 		}
 		for _, e := range emptyValues() {
@@ -519,13 +524,7 @@ func paramMutations(p param) []paramMut {
 		return out
 	}
 	if !p.schema.Type.Is("array") {
-		out := wrap(scalarMutations(p.schema, p.value))
-		if p.in == "path" {
-			// An empty path value is no value: the segment is gone and the request is for another URL, which the router answers 404 before any
-			// schema is read. The pattern of a path parameter is still tried with every other mutation.
-			out = slices.DeleteFunc(out, func(m paramMut) bool { return m.name == "empty" })
-		}
-		return out
+		return wrap(scalarMutations(p.schema, p.value))
 	}
 	items, ok := p.value.([]any)
 	if p.schema.Items == nil || p.schema.Items.Value == nil || !ok || len(items) == 0 {
@@ -920,6 +919,8 @@ func Verdict(c Case, r Result) string {
 		return fmt.Sprintf("the baseline was refused by the schema check (%d): the generator and the document disagree", r.Status)
 	case c.Baseline && r.Status >= 500 && r.Status != 503:
 		return fmt.Sprintf("the baseline got %d", r.Status)
+	case !c.Baseline && c.EmptyPath && r.Status == 404:
+		return ""
 	case !c.Baseline && r.Status != 400 && r.Status != 413:
 		return fmt.Sprintf("status %d, want 400 or 413 before any handler ran", r.Status)
 	}

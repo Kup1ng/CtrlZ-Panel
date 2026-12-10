@@ -305,6 +305,8 @@ services:
       CTRLZ_HUB_HOST: ${CTRLZ_HUB_HOST:-localhost}
       CTRLZ_HUB_PUBLIC_DIR: /var/lib/ctrlz/hub_public
       CTRLZ_BUNDLES_DIR: /srv/ctrlz/bundles
+      # The GeoIP files the worker writes, mounted read-only below: the lookup box and the file sizes of the GeoIP tab (p6-catalog 10.3.1).
+      CTRLZ_GEOIP_DIR: /srv/ctrlz/geoip
       # root.json comes from the trust directory (root-owned, read-only) and never from the bundles directory the worker writes (p6-ops 3.3, O2b-r1-3).
       CTRLZ_TRUST_DIR: /etc/ctrlz/trust
       # The upload inbox (the one read-write bind of the admin) and the public half of acme_key, which an EAB value is sealed to (p6-ops 3.3, 10.1).

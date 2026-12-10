@@ -76,6 +76,8 @@ x-ctrlz-patterns:
   b64url: &b64url '^[A-Za-z0-9_-]*$'
   b64urlsome: &b64urlsome '^[A-Za-z0-9_-]+$'
   word: &word '^[a-z][a-z0-9_.-]*$'
+  # The code of a field of an error is a word, or the id of the request that is already running (request_running names it, and a uuid may start with a digit).
+  fieldcode: &fieldcode '^[a-z0-9][a-z0-9_.-]*$'
   key: &key '^[A-Za-z][A-Za-z0-9_.-]*$'
   host: &host '^[A-Za-z0-9.-]*$'
   alpha2: &alpha2 '^[A-Za-z]{2}$'
@@ -2945,7 +2947,7 @@ components:
             required: [name, code]
             properties:
               name: {type: string, maxLength: 64, pattern: *word}
-              code: {type: string, maxLength: 64, pattern: *word}
+              code: {type: string, maxLength: 64, pattern: *fieldcode}
     Empty:
       type: object
       additionalProperties: false

@@ -313,6 +313,14 @@ func (f *fakeCatalog) CatalogNoRedirectCovers(name string) (bool, error) {
 	return false, nil
 }
 
+// CatalogNoRedirectScope reads the table rows of the fake, which are all of scope domain.
+func (f *fakeCatalog) CatalogNoRedirectScope(pattern string) (string, bool, error) {
+	if slices.Contains(f.noRedir, pattern) {
+		return "domain", true, nil
+	}
+	return "", false, nil
+}
+
 func (f *fakeCatalog) CatalogDenylistCovers(name string) (bool, error) {
 	for row := range f.effective("infra_denylist", f.denylist) {
 		if under(name, row) {

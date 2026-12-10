@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"gopkg.in/yaml.v3"
 
+	"github.com/Kup1ng/CtrlZ-Panel/api"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/geoip"
@@ -152,6 +155,38 @@ func TestCatalogDecisions(t *testing.T) {
 	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", held.ID), map[string]any{"note": "looked at it"}).want(409, "request_running").into(&busy)
 	if len(busy.Fields) != 1 || busy.Fields[0].Name != "request_id" || busy.Fields[0].Code != acc.RequestId.String() {
 		t.Fatalf("request_running names %+v, want the open request %s", busy.Fields, acc.RequestId)
+	}
+	// The id is a uuid, which starts with a digit as often as not: the document's Error schema has to let a field code say it (A1-r2-4).
+	var doc struct {
+		Components struct {
+			Schemas struct {
+				Error struct {
+					Properties struct {
+						Fields struct {
+							Items struct {
+								Properties struct {
+									Code struct {
+										MaxLength int    `yaml:"maxLength"`
+										Pattern   string `yaml:"pattern"`
+									} `yaml:"code"`
+								} `yaml:"properties"`
+							} `yaml:"items"`
+						} `yaml:"fields"`
+					} `yaml:"properties"`
+				} `yaml:"Error"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(api.Admin(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	code := doc.Components.Schemas.Error.Properties.Fields.Items.Properties.Code
+	// The uuids of the test are random; ten of them include several that start with a digit.
+	for range 10 {
+		id := uuid.Must(uuid.NewV7()).String()
+		if !regexp.MustCompile(code.Pattern).MatchString(id) || len(id) > code.MaxLength {
+			t.Fatalf("the Error schema refuses %s as a field code (pattern %q, max %d)", id, code.Pattern, code.MaxLength)
+		}
 	}
 	// Another note is not another ask (the note is not part of what the ask is), and a reject of the same held revision is not allowed beside the accept.
 	r.post(fmt.Sprintf("/catalog/revisions/%s:accept", held.ID), map[string]any{"note": "a different note"}).want(409, "request_running")
@@ -655,6 +690,12 @@ func (g *fakeGeo) Lookup(p netip.Prefix) geoip.Info {
 	return geoip.Info{Country: "DE", City: "Berlin", ASN: 64500}
 }
 func (g *fakeGeo) NetworkName(asn uint32) string { return fmt.Sprintf("AS%d Example", asn) }
+func (g *fakeGeo) Size(k geoip.Kind) int64 {
+	if k == geoip.KindCity {
+		return 4096
+	}
+	return 0
+}
 
 func TestCatalogGeoip(t *testing.T) {
 	r := newCatRig(t)
@@ -663,9 +704,17 @@ func TestCatalogGeoip(t *testing.T) {
 	r.c.geoip = []store.CatalogGeoipFile{{Kind: "city", Version: "2026-12", BuiltAt: r.now.Add(-48 * time.Hour), Active: true}}
 	var g gen.CatalogGeoip
 	r.get("/catalog/geoip").want(200, "").into(&g)
-	if len(g.Files) != 1 || g.NextTryAt == nil || !g.NextTryAt.Equal(next) {
+	if len(g.Files) != 1 || g.NextTryAt == nil || !g.NextTryAt.Equal(next) || g.Files[0].SizeBytes != nil {
 		t.Fatalf("geoip: %+v", g)
 	}
+	// With the reader the file in use shows its size; a file the reader has not open shows none.
+	r.s.d.GeoIP = &fakeGeo{}
+	r.c.geoip = append(r.c.geoip, store.CatalogGeoipFile{Kind: "asn", Version: "2026-12", BuiltAt: r.now, Active: true})
+	r.get("/catalog/geoip").want(200, "").into(&g)
+	if len(g.Files) != 2 || g.Files[0].SizeBytes == nil || *g.Files[0].SizeBytes != 4096 || g.Files[1].SizeBytes != nil {
+		t.Fatalf("geoip sizes: %+v", g)
+	}
+	r.s.d.GeoIP = nil
 
 	// Without a service the lookup is unavailable; with one it answers and never stores the address.
 	r.get("/catalog/geoip/lookup?addr=203.0.113.7").want(503, "service_unavailable")
@@ -823,4 +872,52 @@ func TestCatalogDeletingARemoveIsJudgedAgainstTheLimit(t *testing.T) {
 	if len(r.c.overrides) != before {
 		t.Fatalf("a refused delete moved: %d overrides, want %d", len(r.c.overrides), before)
 	}
+}
+
+// A build that keeps failing makes a new, higher version each time. The current and the previous versions are found by state, so 150 failed ones
+// above them leave the page its current version, its previous one and the one-click way back (A1-r2-3, A1-r2-6).
+func TestCatalogStatusAndRestoreFindVersionsByStateNotByWindow(t *testing.T) {
+	r := newCatRig(t)
+	built := r.now.Add(-time.Hour)
+	r.c.versions = []store.CatalogVersion{
+		{Version: 1, State: "previous", Trigger: "schedule", Report: []byte(`{}`)},
+		{Version: 2, State: "current", Trigger: "schedule", BuiltAt: &built, ReleasedAt: &built, Report: []byte(`{}`)},
+	}
+	for v := int64(3); v < 153; v++ {
+		r.c.versions = append(r.c.versions, store.CatalogVersion{Version: v, State: "failed", Trigger: "schedule", CreatedAt: built})
+	}
+	var st gen.CatalogStatus
+	r.get("/catalog/status").want(200, "").into(&st)
+	if st.Current == nil || st.Current.Version != 2 || st.Previous == nil || st.Previous.Version != 1 || st.Failed == nil || st.Failed.Version != 152 {
+		t.Fatalf("status: current %+v previous %+v failed %+v", st.Current, st.Previous, st.Failed)
+	}
+	r.post("/catalog/versions:restore", map[string]any{}).want(202, "")
+	// The pair restore names no source and no revision, so its params hold neither member and not the nil uuid.
+	for _, q := range r.c.requests {
+		if q.Kind == "restore" && string(q.Params) != "{}" {
+			t.Fatalf("restore params %s, want {}", q.Params)
+		}
+	}
+}
+
+// An admin takes a never-proxied row off the list, gives a service a name under it (which the edit route allows while the row is hidden), and then
+// takes the removal back. Undone, the row would cover the domain, which the edit route refuses to add, so the delete is refused too (A1-r2-7).
+func TestCatalogDeletingANeverProxiedRemoveIsJudgedAgainstCoveredServices(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.noRedir = []string{"foo.example.test"}
+	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": "foo.example.test", "note": "x"}}}).want(200, "")
+	rm, found, _ := r.c.CatalogOverrideGet("no_redirect", "foo.example.test")
+	if !found {
+		t.Fatal("the removal was not written")
+	}
+	r.c.domains["netflix"] = append(r.c.domains["netflix"], store.CatalogAdminDomain{Pattern: "cdn.foo.example.test", Kind: "domain", Origin: "admin"})
+	before := len(r.c.overrides)
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "covers_service")
+	if len(r.c.overrides) != before {
+		t.Fatalf("a refused delete moved: %d overrides, want %d", len(r.c.overrides), before)
+	}
+	// With no such name the same delete goes through.
+	r.c.domains["netflix"] = r.c.domains["netflix"][:len(r.c.domains["netflix"])-1]
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(204, "")
 }

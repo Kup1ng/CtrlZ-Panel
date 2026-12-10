@@ -47,6 +47,7 @@ type catalogTx interface {
 	CatalogNoRedirectCovers(name string) (bool, error)
 	CatalogDenylistCovers(name string) (bool, error)
 	CatalogCoveredService(pattern, scope string) (string, bool, error)
+	CatalogNoRedirectScope(pattern string) (string, bool, error)
 	CatalogIranianDomain(pattern string) (bool, error)
 	CatalogDomainOwners(pattern string) ([]string, error)
 	CatalogSizes() (store.CatalogSizes, error)
@@ -92,8 +93,9 @@ func (s *Server) catalogRead(ctx context.Context, fn func(catalogTx) error) erro
 }
 
 // GeoIPReader is the part of the GeoIP service the lookup route uses. *geoip.Service is the real one; the admin app is given it when the files
-// are mounted (p6-catalog 10.3), and until then the lookup answers service_unavailable.
+// are mounted (p6-catalog 10.3.1 item 4), and a process with no directory answers the lookup with service_unavailable.
 type GeoIPReader interface {
 	Lookup(p netip.Prefix) geoip.Info
 	NetworkName(asn uint32) string
+	Size(k geoip.Kind) int64
 }

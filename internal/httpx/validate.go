@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -396,10 +397,21 @@ func (v *Validator) prepare(r *http.Request, key string) (*routers.Route, map[st
 	if rc := chi.RouteContext(r.Context()); rc != nil {
 		for i, name := range rc.URLParams.Keys {
 			if i < len(rc.URLParams.Values) {
-				if !utf8.ValidString(rc.URLParams.Values[i]) {
+				val := rc.URLParams.Values[i]
+				// chi routes on RawPath when the request has one, and then hands out the values still escaped. The schema is written for the
+				// decoded value, as the generated binder reads it (ValueIsUnescaped is RawPath == ""), so a source id sent as
+				// `hagezi%2Flight` is checked as `hagezi/light` and not refused for its percent sign.
+				if r.URL.RawPath != "" {
+					dec, err := url.PathUnescape(val)
+					if err != nil {
+						return nil, nil, BadRequest()
+					}
+					val = dec
+				}
+				if !utf8.ValidString(val) {
 					return nil, nil, BadRequest()
 				}
-				params[name] = rc.URLParams.Values[i]
+				params[name] = val
 			}
 		}
 	}

@@ -176,26 +176,37 @@ func summaryOf(g catalogTx, version int64) (gen.CatalogVersionSummary, error) {
 func (s *Server) GetCatalogStatus(ctx context.Context, _ gen.GetCatalogStatusRequestObject) (gen.GetCatalogStatusResponseObject, error) {
 	out := gen.CatalogStatus{Nodes: []gen.CatalogNodeVersion{}, RestoreSources: []gen.CatalogRestoreSource{}}
 	err := s.catalogRead(ctx, func(g catalogTx) error {
+		// The current and previous versions are read by state, not from the newest rows: every failed build is a new, higher version number, so a long
+		// outage with inputs that keep changing would push both out of a window and take the one-click way back from the page.
+		cur, haveCur, err := g.CatalogVersionInState("current")
+		if err != nil {
+			return err
+		}
+		if haveCur {
+			sum, err := summaryOf(g, cur.Version)
+			if err != nil {
+				return err
+			}
+			out.Current = &sum
+		}
+		prev, havePrev, err := g.CatalogVersionInState("previous")
+		if err != nil {
+			return err
+		}
+		if havePrev {
+			sum, err := summaryOf(g, prev.Version)
+			if err != nil {
+				return err
+			}
+			out.Previous = &sum
+		}
+		// The window serves the two flags that are about the newest rows: a build is running, and the newest failed one is newer than the current.
 		vs, err := g.CatalogVersionHeads(versionWindow)
 		if err != nil {
 			return err
 		}
-		var newestReleased int64
 		for _, v := range vs {
 			switch v.State {
-			case "current":
-				sum, err := summaryOf(g, v.Version)
-				if err != nil {
-					return err
-				}
-				out.Current = &sum
-				newestReleased = max(newestReleased, v.Version)
-			case "previous":
-				sum, err := summaryOf(g, v.Version)
-				if err != nil {
-					return err
-				}
-				out.Previous = &sum
 			case "staged":
 				out.Building = true
 			case "failed":
@@ -718,20 +729,22 @@ func (s *Server) RestoreCatalog(ctx context.Context, req gen.RestoreCatalogReque
 			replaces = *req.Body.Replaces
 		}
 	}
+	// A pointer, because omitempty never omits an array type: the pair restore must store {} and not the nil uuid, so that the worker can tell
+	// "no revision named" from a name by the presence of the member (6.7 item 3).
 	params := struct {
-		Source   string    `json:"source,omitempty"`
-		Replaces uuid.UUID `json:"replaces,omitempty"`
-	}{Source: src, Replaces: replaces}
+		Source   string     `json:"source,omitempty"`
+		Replaces *uuid.UUID `json:"replaces,omitempty"`
+	}{Source: src}
+	if replaces != uuid.Nil {
+		params.Replaces = &replaces
+	}
 	var out gen.CatalogAccepted
 	err = s.catalogWrite(ctx, func(g catalogTx) error {
 		if src == "" {
-			heads, err := g.CatalogVersionHeads(versionWindow)
+			// By state: a window of the newest rows loses the previous version after enough failed builds, which is when the way back is needed.
+			_, has, err := g.CatalogVersionInState("previous")
 			if err != nil {
 				return err
-			}
-			has := false
-			for _, v := range heads {
-				has = has || v.State == "previous"
 			}
 			if !has {
 				return errConflict(httpx.CodeNothingToRestore)

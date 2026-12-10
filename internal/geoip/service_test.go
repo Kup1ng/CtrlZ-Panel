@@ -408,3 +408,26 @@ func TestParseActiveRefusesAnythingButThreeHashes(t *testing.T) {
 		t.Fatal("a name was built from something that is not a hash")
 	}
 }
+
+// Size is the length of the file the reader has open, for the file table of the admin page, and 0 for a kind that is not open.
+func TestSizeIsTheLengthOfTheOpenFile(t *testing.T) {
+	dir := t.TempDir()
+	a := goodSet(t, dir)
+	s, _ := newSvc(t, dir)
+	for _, k := range []Kind{KindCity, KindCountry, KindASN} {
+		st, err := os.Stat(filepath.Join(dir, FileName(k, a.Hash(k))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Size(k); got != st.Size() || got == 0 {
+			t.Errorf("%s: size %d, file %d", k, got, st.Size())
+		}
+	}
+	if got := s.Size(Kind("Other")); got != 0 {
+		t.Errorf("an unknown kind has size %d", got)
+	}
+	empty, _ := newSvc(t, filepath.Join(t.TempDir(), "absent"))
+	if got := empty.Size(KindCity); got != 0 {
+		t.Errorf("a service with no files has size %d", got)
+	}
+}

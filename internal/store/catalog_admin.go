@@ -316,6 +316,13 @@ func (g GlobalTx) CatalogCoveredService(pattern, scope string) (slug string, fou
 	return slug, found, err
 }
 
+// CatalogNoRedirectScope is the scope of a row of the never-proxied table (not of the pending overrides), and whether the table has the row. A delete
+// of a removal puts that row back, and the check for a service that the row would cover needs the scope the row has.
+func (g GlobalTx) CatalogNoRedirectScope(pattern string) (scope string, found bool, err error) {
+	found, err = notFound(g.tx.QueryRow(g.ctx, `SELECT scope FROM ctrlz.catalog_no_redirect_domain WHERE pattern = $1`, pattern).Scan(&scope))
+	return scope, found, err
+}
+
 // CatalogIranianDomain reports whether an Iranian service gives the pattern as one of its domains.
 func (g GlobalTx) CatalogIranianDomain(pattern string) (bool, error) {
 	var ok bool
