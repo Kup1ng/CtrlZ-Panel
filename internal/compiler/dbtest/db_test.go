@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -667,5 +668,73 @@ func TestACommitChecksItsFilesUnderTheLogLock(t *testing.T) {
 	}
 	if n := w.count(t, `SELECT count(*) FROM ctrlz.config_log`); n != 1 {
 		t.Fatalf("%d rows in the log, an entry without its files was written", n)
+	}
+}
+
+// The read of the failed versions must not cost what the report table holds (C1 round 3): nothing prunes node_quarantine, and a node picks the
+// seq of its rows, so one node can fill it. A big table of reports about other items is added; the two reports that matter are still found, and the
+// plan of the restriction the read makes (open rows by item) goes through the partial index, not a scan of the table.
+func TestFailedVersionsReadIgnoresAHugeReportTable(t *testing.T) {
+	w := newWorld(t)
+	worker := w.db.Store(w.ctx, t, store.RoleWorker)
+	data, err := os.ReadFile("../../../shared/vectors/fixtures/base.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v1, err := catalogfx.Load(w.ctx, worker, w.arts, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := catalogfx.Load(w.ctx, worker, w.arts, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bad string
+	if err := w.db.Scan(w.ctx, `SELECT encode(hash, 'hex') FROM ctrlz.catalog_filter_table WHERE version = $1 ORDER BY filter_id, mode LIMIT 1`, []any{v2.Version}, &bad); err != nil {
+		t.Fatal(err)
+	}
+	n1, n2 := seededNodes[0], seededNodes[1]
+	// 60 000 reports of items that no version holds, from both nodes, about a year of a chatty fleet.
+	if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason)
+		SELECT n.id, g, 'noise' || g, 'bad_table' FROM generate_series(1, 30000) g CROSS JOIN ctrlz.nodes n WHERE n.id IN ($1::uuid, $2::uuid)`, n1, n2); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.db.Exec(w.ctx, `ANALYZE ctrlz.node_quarantine`); err != nil {
+		t.Fatal(err)
+	}
+	super, err := w.db.Super(w.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = super.Close(context.Background()) }()
+	rows, err := super.Query(w.ctx, `EXPLAIN SELECT q.item FROM ctrlz.node_quarantine q WHERE q.cleared_at IS NULL AND q.item IN ($1, $2)`, bad, "aa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan += line + "\n"
+	}
+	rows.Close()
+	if !strings.Contains(plan, "node_quarantine_item_open_idx") {
+		t.Fatalf("the open reports of an item are not read through the partial index:\n%s", plan)
+	}
+	for _, n := range []string{n1, n2} {
+		if err := w.db.Exec(w.ctx, `INSERT INTO ctrlz.node_quarantine (node_id, seq, item, reason) VALUES ($1::uuid, 1000000, $2, 'bad_table')`, n, bad); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := w.compiler(t, "w1")
+	w.run(t, c)
+	var cur string
+	if err := w.db.Scan(w.ctx, `SELECT state FROM ctrlz.catalog_versions WHERE version = $1`, []any{v1.Version}, &cur); err != nil {
+		t.Fatal(err)
+	}
+	if cur != "current" {
+		t.Fatalf("the two reports among the noise did not swap the failed version back: %d is %s", v1.Version, cur)
 	}
 }

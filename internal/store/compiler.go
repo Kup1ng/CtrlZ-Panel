@@ -455,7 +455,11 @@ func (g GlobalTx) CompilerCatalogCurrent() (CatalogVersionRow, bool, error) {
 // No age limit on a report. A node reports a refused table once per reference (the sealed bad.ref keeps a restart from reporting it again), and
 // the gtable header carries the version and the key, so a hash names the one version that holds it: an old report cannot name a newer
 // version. A window would let a bad first version that stays current for weeks age out unmarked, and a later release would then swap back to it.
-// The read is driven from the few hashes of the (at most two) live versions, so it does not grow with the report table.
+// The read is set-based and driven from the held hashes: node_quarantine is restricted once to the open rows that name a held item (the partial
+// index node_quarantine_item_open_idx of migration 0123 serves exactly that), grouped by item and reason, and the versions are then joined to
+// the items that came out. It is not a correlated EXISTS with a GROUP BY inside: PostgreSQL does not turn that into a semi-join, so it would
+// scan the report table once for every held row of every pass. The report table is never pruned (a revoked node's rows stay), so the cost of
+// the read must not follow its size.
 //
 // A current version is listed only while a previous one exists. Without one the answer of CompilerCatalogCompensate is None, and listing it
 // would make the compiler take the release lock every read for nothing; a release that creates a previous makes it listed again.
@@ -465,13 +469,13 @@ const qCompilerFailedCatalogVersions = `WITH live AS (
   SELECT t.version, encode(t.hash, 'hex') AS item FROM ctrlz.catalog_filter_table t JOIN live l ON l.version = t.version
   UNION
   SELECT f.version, encode(f.hash, 'hex') FROM ctrlz.catalog_file f JOIN live l ON l.version = f.version
+), failed AS (
+  SELECT q.item FROM ctrlz.node_quarantine q JOIN ctrlz.nodes n ON n.id = q.node_id AND n.status = 'active'
+  WHERE q.cleared_at IS NULL AND q.item IN (SELECT item FROM held)
+  GROUP BY q.item, q.reason HAVING count(DISTINCT q.node_id) >= 2
 )
-SELECT l.version FROM live l JOIN held h ON h.version = l.version
-WHERE (l.state = 'previous' OR EXISTS (SELECT 1 FROM live p WHERE p.state = 'previous'))
-  AND EXISTS (
-    SELECT 1 FROM ctrlz.node_quarantine q JOIN ctrlz.nodes n ON n.id = q.node_id AND n.status = 'active'
-    WHERE q.item = h.item AND q.cleared_at IS NULL
-    GROUP BY q.reason HAVING count(DISTINCT q.node_id) >= 2)
+SELECT l.version FROM live l JOIN held h ON h.version = l.version JOIN failed f ON f.item = h.item
+WHERE l.state = 'previous' OR EXISTS (SELECT 1 FROM live p WHERE p.state = 'previous')
 GROUP BY l.version, l.state ORDER BY (l.state = 'previous') DESC, l.version DESC LIMIT $1`
 
 // CompilerFailedCatalogVersions lists up to limit catalog versions, current or previous, that hold a table two active nodes reported as
