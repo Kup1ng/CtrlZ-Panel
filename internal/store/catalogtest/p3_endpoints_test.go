@@ -675,7 +675,7 @@ func (h *harness) appleStale(tenant, endpoint uuid.UUID) bool {
 }
 
 // TestAppleProfileStaleRoot is the second half of T-248 (P4 3.2 item 6): a profile is also stale when it is older than
-// domain_settings.changed_at or older than the not_before of the active zone_ca row, and one tenant's own change never marks
+// domain_settings.changed_at or older than the insert time (created_at) of the active zone_ca row, and one tenant's own change never marks
 // the other tenant's profile. The test sets the rows; no CA is rotated.
 func TestAppleProfileStaleRoot(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
@@ -695,9 +695,11 @@ func TestAppleProfileStaleRoot(t *testing.T) {
 	}
 	setChanged := func(at *time.Time) { exec(`UPDATE ctrlz.domain_settings SET changed_at = $1`, at) }
 	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
-	zone := func(state string, notBefore time.Time) {
-		exec(`INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source)
-  VALUES ('zone_ca', 'x', $1, $1 + interval '3650 days', $2, 'issued')`, notBefore, state)
+	// zone inserts a zone CA row that came to exist at created. The hub backdates NotBefore by five minutes (hubpki), so the
+	// row carries that skew: a comparison against not_before would miss a profile downloaded inside the window.
+	zone := func(state string, created time.Time) {
+		exec(`INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source, created_at)
+  VALUES ('zone_ca', 'x', $1::timestamptz - interval '5 minutes', $1::timestamptz + interval '3650 days', $2, 'issued', $1::timestamptz)`, created, state)
 	}
 	at := func(d time.Duration) *time.Time { v := gen.Add(d); return &v }
 	want := func(why string, a, b bool) {
@@ -744,14 +746,20 @@ func TestAppleProfileStaleRoot(t *testing.T) {
 	want("a retired or pending zone CA newer than the download is no root change", false, false)
 	zone("active", gen.Add(time.Hour))
 	want("active zone CA issued after the download", true, true)
-	exec(`UPDATE ctrlz.certificates SET state = 'retired' WHERE kind = 'zone_ca' AND not_before = $1`, gen.Add(time.Hour))
+	exec(`UPDATE ctrlz.certificates SET state = 'retired' WHERE kind = 'zone_ca' AND created_at = $1`, gen.Add(time.Hour))
 	want("the newer zone CA retired again", false, false)
 	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
 	zone("active", gen)
-	want("active zone CA issued at the instant of the download", false, false)
+	want("active zone CA inserted at the instant of the download", false, false)
+	// The skew window: inserted after the download, but its not_before (created minus five minutes) is before it.
+	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
+	zone("active", gen.Add(10*time.Second))
+	want("active zone CA inserted ten seconds after the download, its not_before backdated before it", true, true)
+	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
+	zone("active", gen)
 	// A row of another kind with a later not_before is no root.
-	exec(`INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source)
-  VALUES ('node_ca', 'x', $1, $1 + interval '3650 days', 'active', 'issued')`, gen.Add(time.Hour))
+	exec(`INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source, created_at)
+  VALUES ('node_ca', 'x', $1::timestamptz, $1::timestamptz + interval '3650 days', 'active', 'issued', $1::timestamptz)`, gen.Add(time.Hour))
 	want("a node CA issued after the download", false, false)
 
 	// Two tenants: one tenant's own edits mark its own profile alone. The global times are quiet here.

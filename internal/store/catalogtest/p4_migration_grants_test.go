@@ -226,7 +226,7 @@ func TestP4CertificatePolicies(t *testing.T) {
 	}
 	// 0117: the tenant reads the chain and the names of the rows its policy shows, the zone CA rows, whose chain is public (the Linux script, 9.9).
 	want(t, "the tenant reads the chain", h.seq("tenant", nil, `SELECT chain_pem, names FROM ctrlz.certificates`), "")
-	want(t, "the tenant reads the root time", h.seq("tenant", nil, `SELECT kind, state, not_before FROM ctrlz.certificates`), "")
+	want(t, "the tenant reads the root times", h.seq("tenant", nil, `SELECT kind, state, not_before, created_at FROM ctrlz.certificates`), "")
 
 	// ins builds an insert; extraCols and extraVals add one more column.
 	ins := func(kind, source, state, extraCols, extraVals string) string {

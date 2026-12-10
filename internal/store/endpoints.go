@@ -115,7 +115,9 @@ type EndpointRow struct {
 // times are uncorrelated scalar subqueries, so Postgres reads each once per statement and not once per row. Both read only what
 // ctrlz_tenant may: domain_settings is one global row, and the tenant policy of certificates shows zone_ca rows alone. A NULL
 // changed_at (no domain change yet) or no active zone_ca row makes a NULL comparison, which is not stale; the COALESCE keeps the
-// flag a plain bool, since false OR NULL is NULL and the scan target cannot take it. Both times are
+// flag a plain bool, since false OR NULL is NULL and the scan target cannot take it. The root time is the row's created_at and not its
+// not_before, which the hub backdates by five minutes: a profile downloaded inside that window carries the old root and would
+// otherwise compare as newer than the new row. Both times are
 // global on purpose: a domain change or a root reissue moves every tenant's profile, and no tenant's own edit moves another's.
 const endpointColumns = `e.id, e.name, e.type, e.group_id, e.comment, e.resolver_id, e.profile_id, e.profile2_id, e.analytics_level,
   e.admin_state, e.admin_hold, e.legacy_dns, e.authorize_secure_dns, e.authorize_ddns, e.expose_ip, e.prevent_deactivation,
@@ -123,7 +125,7 @@ const endpointColumns = `e.id, e.name, e.type, e.group_id, e.comment, e.resolver
   COALESCE(e.apple_profile_generated_at IS NOT NULL AND (e.apple_profile_pair_version IS DISTINCT FROM e.pair_version
      OR e.apple_profile_resolver_id IS DISTINCT FROM e.resolver_id
      OR e.apple_profile_generated_at < (SELECT d.changed_at FROM ctrlz.domain_settings d)
-     OR e.apple_profile_generated_at < (SELECT max(z.not_before) FROM ctrlz.certificates z WHERE z.kind = 'zone_ca' AND z.state = 'active')), false),
+     OR e.apple_profile_generated_at < (SELECT max(z.created_at) FROM ctrlz.certificates z WHERE z.kind = 'zone_ca' AND z.state = 'active')), false),
   EXISTS (SELECT 1 FROM ctrlz.schedule_windows w WHERE w.tenant_id = e.tenant_id AND w.endpoint_id = e.id),
   (SELECT count(*) FROM ctrlz.clients c WHERE c.tenant_id = e.tenant_id AND c.endpoint_id = e.id),
   (SELECT count(*) FROM ctrlz.authorized_ips a WHERE a.tenant_id = e.tenant_id AND a.endpoint_id = e.id),
