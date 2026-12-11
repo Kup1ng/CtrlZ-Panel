@@ -96,10 +96,16 @@ func newTrustRig(t *testing.T) *trustRig {
 // zoneCA retires the active zone CA row and inserts a new one created at created, as the hub does when it reissues.
 func (r *trustRig) zoneCA(t *testing.T, ca trustCA, created time.Time) {
 	t.Helper()
+	r.zoneCANames(t, ca, created, linkZone)
+}
+
+// zoneCANames is zoneCA for a row that names the zones given, as the hub writes the live zones the CA is constrained to.
+func (r *trustRig) zoneCANames(t *testing.T, ca trustCA, created time.Time, names ...string) {
+	t.Helper()
 	r.f.env.Exec(t, `UPDATE ctrlz.certificates SET state = 'retired' WHERE kind = 'zone_ca'`)
 	r.f.env.Exec(t, `INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, names, source, created_at)
-		VALUES ('zone_ca', $1, $2, $3, 'active', ARRAY[$4]::text[], 'issued', $5)`,
-		ca.pem(), ca.cert.NotBefore, ca.cert.NotAfter, linkZone, created)
+		VALUES ('zone_ca', $1, $2, $3, 'active', $4::text[], 'issued', $5)`,
+		ca.pem(), ca.cert.NotBefore, ca.cert.NotAfter, names, created)
 }
 
 // wildcard inserts an uploaded wildcard row with the chain given and returns nothing; retireWildcards ends them all.
@@ -317,6 +323,47 @@ func TestAppleProfileZoneCARowThatIsNoRootRefuses(t *testing.T) {
 	// With a good row again the same Endpoint downloads, so none of the refusals spent or locked anything for good.
 	r.zoneCA(t, good, now)
 	r.fetch(t).want(200, "")
+}
+
+// The newest active zone CA is the root of the zone only while its names list the zone (PT-r2-1, PT-r2-3). After a domain change the hub reissues
+// on its next pass, and for a zone it refuses (domain_invalid) never; until then the row is the CA of another zone, and a profile that embedded it
+// would install and fail every lookup. The download is refused with the 409 the owner can act on, and a profile that holds an older root is
+// marked stale, as for a row that is no certificate.
+func TestAppleProfileZoneCAOfAnotherZoneIsNoRoot(t *testing.T) {
+	r := newTrustRig(t)
+	f := r.f
+	now := f.ck.now()
+	old := newTrustCA(t, "zone CA of the old zone", now.Add(-time.Hour), now.Add(3650*24*time.Hour))
+	both := newTrustCA(t, "zone CA of both zones", now.Add(-time.Hour), now.Add(3650*24*time.Hour))
+
+	// The domain changed to linkZone and the hub has not reissued: the active row names the old zone alone.
+	r.zoneCANames(t, old, now.Add(-30*time.Minute), "dns.old.example.test")
+	r.fetch(t).want(409, "setup_unavailable")
+
+	// The hub reissues for both zones (the live one and the previous one): the same Endpoint downloads, nothing was spent by the refusal.
+	r.zoneCANames(t, both, now.Add(-20*time.Minute), "dns.old.example.test", linkZone)
+	body := r.fetch(t).want(200, "").Body
+	if !strings.Contains(squash(body), base64.StdEncoding.EncodeToString(both.der)) {
+		t.Error("the profile does not carry the CA that names the zone")
+	}
+	stale := func() bool {
+		t.Helper()
+		var e struct {
+			Stale bool `json:"apple_profile_stale"`
+		}
+		r.a.get("/endpoints/"+r.ep.ID.String()).want(200, "").json(&e)
+		return e.Stale
+	}
+	if stale() {
+		t.Fatal("a profile is stale at the moment it is made")
+	}
+
+	// A later row that no longer lists the zone (the hub left it out): the root of the profile is replaced by none that works, so it is stale.
+	r.zoneCANames(t, old, f.ck.now().Add(time.Hour), "dns.old.example.test")
+	if !stale() {
+		t.Error("a profile is not stale when the newest root names another zone")
+	}
+	r.fetch(t).want(409, "setup_unavailable")
 }
 
 // Two tenants download in a private zone: both get the one root of the zone, each file names its own Endpoint, and the other tenant's Endpoint is no one's.

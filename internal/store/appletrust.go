@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -26,15 +27,16 @@ type AppleTrust struct {
 	RootDER []byte
 }
 
-// ErrAppleTrustRow is a certificate row the tenant cannot use as read: a zone CA whose text is not a chain of certificates. It carries no row content.
-var ErrAppleTrustRow = errors.New("store: the zone CA row is not a chain of certificates")
+// ErrAppleTrustRow is a zone CA row the tenant cannot use as read: its text is not a chain of certificates, or its names do not list the zone, so
+// the root is the CA of another zone (PT-r2-1, PT-r2-3). It carries no row content.
+var ErrAppleTrustRow = errors.New("store: the zone CA row is not a usable root for the zone")
 
 // qAppleWildcards is the hub's own filter (qHubWildcards) minus the two columns the tenant may not read: the sealed key and the revocations. The
 // first would only drop a row the hub cannot serve, and a row is revoked or not does not change whether a wildcard covers the zone (Choose picks a
 // revoked row when it is the only one), so neither changes the mode. LIMIT is the hub's.
 const qAppleWildcards = `SELECT chain_pem FROM ctrlz.certificates WHERE kind = 'wildcard' AND state = 'active' ORDER BY not_before DESC LIMIT 400`
 
-const qAppleZoneCA = `SELECT chain_pem FROM ctrlz.certificates WHERE kind = 'zone_ca' AND state = 'active' ORDER BY created_at DESC, not_before DESC LIMIT 1`
+const qAppleZoneCA = `SELECT chain_pem, names FROM ctrlz.certificates WHERE kind = 'zone_ca' AND state = 'active' ORDER BY created_at DESC, not_before DESC LIMIT 1`
 
 // AppleTrust reads the zone, the active wildcard rows and the active zone CA, and says which mode the zone is in at now. Both tables are global
 // and read as ctrlz_tenant, whose policies show the zone CA rows and the active wildcard rows only (migration 0131).
@@ -60,13 +62,21 @@ func (t Tx) AppleTrust(now time.Time) (AppleTrust, error) {
 		}
 	}
 	var chain string
-	ok, err := notFound(t.tx.QueryRow(t.ctx, qAppleZoneCA).Scan(&chain))
+	var names []string
+	ok, err := notFound(t.tx.QueryRow(t.ctx, qAppleZoneCA).Scan(&chain, &names))
 	if err != nil || !ok {
 		return out, err
 	}
 	// ParseChain refuses any block that is not a certificate, so a key that landed in the row is an error here and never reaches a profile.
 	certs, err := certcheck.ParseChain([]byte(chain))
 	if err != nil {
+		return out, ErrAppleTrustRow
+	}
+	// The hub signs the zone CA name-constrained to the live zones and writes the same zones into names, but it reissues only on its next pass
+	// after a domain change, and never for a zone it refuses (domain_invalid). Until then the newest active row is the CA of another zone, which
+	// no leaf of this zone chains to: a profile that embeds it installs and then fails every lookup, so it is no root at all (a 409 for the
+	// download, a stale mark for the profiles that hold an older root). With no zone set there is nothing to compare.
+	if zone != "" && !slices.Contains(names, zone) {
 		return out, ErrAppleTrustRow
 	}
 	out.RootDER = certs[0].Raw
