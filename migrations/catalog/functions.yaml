@@ -571,7 +571,7 @@ security_definer:
     auth_owner_reason: "takes the advisory lock of the upstream loop rule and reads no table; pg_advisory_xact_lock is executable by ctrlz_auth alone, so the constraint trigger that serialises calls this"
     execute: [admin]
     ranks: [node_upstreams]
-  # P3 claim guard (migration 0130).
+  # P3 claim guard (migration 0130, and 0132 for the return type).
   - name: node_address_lock
     isolation: key
     args: "p_addr inet"
