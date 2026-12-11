@@ -82,10 +82,50 @@ func TestNamesLimits(t *testing.T) {
 	for i := range rows {
 		rows[i] = NameRow{ASN: uint32(i), Name: "N"}
 	}
-	if err := WriteNames(&bytes.Buffer{}, rows); err == nil {
-		t.Fatal("the writer wrote more than 200,000 lines")
+	if err := WriteNames(&bytes.Buffer{}, rows); !errors.Is(err, ErrNamesRefused) {
+		t.Fatalf("the writer did not refuse more than 200,000 lines with ErrNamesRefused: %v", err)
 	}
-	if err := WriteNames(&bytes.Buffer{}, []NameRow{{1, "A"}, {1, "B"}}); err == nil {
-		t.Fatal("the writer wrote a number twice")
+	if err := WriteNames(&bytes.Buffer{}, []NameRow{{1, "A"}, {1, "B"}}); !errors.Is(err, ErrNamesRefused) {
+		t.Fatalf("the writer did not refuse a number twice with ErrNamesRefused: %v", err)
+	}
+}
+
+func TestNamesLookupSaysWhetherTheFileNamedTheNumber(t *testing.T) {
+	n, err := LoadNames(strings.NewReader("15169\tGoogle LLC\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, ok := n.Lookup(15169); !ok || s != "Google LLC" {
+		t.Errorf("named: %q %v", s, ok)
+	}
+	// Name answers the number for an unknown AS; Lookup must not, or a list would show digits as if they were an organisation.
+	if s, ok := n.Lookup(7); ok || s != "" || n.Name(7) != "7" {
+		t.Errorf("unnamed: %q %v, Name %q", s, ok, n.Name(7))
+	}
+	var none *Names
+	if s, ok := none.Lookup(15169); ok || s != "" {
+		t.Errorf("a nil Names named a number: %q %v", s, ok)
+	}
+}
+
+// A name is shown only if the API schema's own pattern accepts it: every character of class C but the half-space is refused, so a
+// response never holds a value its document forbids (G1-r1-3).
+func TestCleanNameRefusesEveryFormatCharacterButTheHalfSpace(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		in   string
+		want string
+	}{
+		{"zero width space", "a\u200bb", ""},
+		{"zero width joiner", "a\u200db", ""},
+		{"soft hyphen", "a\u00adb", ""},
+		{"byte order mark", "\ufeffab", ""},
+		{"word joiner", "a\u2060b", ""},
+		{"private use", "a\ue000b", ""},
+		{"half-space", "a\u200cb", "a\u200cb"},
+	} {
+		if got := CleanName(c.in); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
 	}
 }

@@ -457,6 +457,10 @@ const (
 	HubAlertRootZoneRefused   HubAlertKind = "root_zone_refused"
 	HubAlertRootStaleIsolated HubAlertKind = "root_stale_isolated"
 	HubAlertHostFilter        HubAlertKind = "host_filter"
+
+	// HubAlertCatalogNodeLag says an active node's Heartbeat.catalog_version has differed from the released catalogue version for 30 minutes (p6-catalog 11.2, 6.6).
+	// Keyed by the node's id and closed by the same ctrlz_fn.node_alert_close (migration 0121 gives it thirteen kinds).
+	HubAlertCatalogNodeLag HubAlertKind = "catalog_node_lag"
 )
 
 // HubAlertIsNodeKind says whether a kind is one of P4b's, which ctrlz_fn.node_alert_close ends (it closes these kinds and no other,
@@ -465,7 +469,7 @@ func HubAlertIsNodeKind(kind HubAlertKind) bool {
 	switch kind {
 	case HubAlertNFTFailed, HubAlertXrayDown, HubAlertBlockKeyMissing, HubAlertGrantsFull, HubAlertXrayStuck, HubAlertLocationDown,
 		HubAlertXrayUpgradeBlocked, HubAlertProxyUnreachable,
-		HubAlertRootRefused, HubAlertRootZoneRefused, HubAlertRootStaleIsolated, HubAlertHostFilter:
+		HubAlertRootRefused, HubAlertRootZoneRefused, HubAlertRootStaleIsolated, HubAlertHostFilter, HubAlertCatalogNodeLag:
 		return true
 	}
 	return false

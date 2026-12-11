@@ -307,24 +307,22 @@ func TestASkippedTenantIsNotSweptAsAnOrphan(t *testing.T) {
 	}
 }
 
-// W4-r1-5: a catalog table with no file in the store is not carried.
-func TestACatalogWhoseTableFileIsMissingIsRefused(t *testing.T) {
+// p6-catalog 11.1: the compiler reads no file. A table whose row holds a size is carried with that size whether or not the artifact store
+// has the file (the catalogue tree is the worker's and the hub's, not the compiler's), and a row with no size is the validator's refusal:
+// the reference in force stands and catalog_failed is raised. This replaces W4-r1-5, which refused a table with no file in the artifact store.
+func TestACatalogIsCarriedFromItsRowsAndNotFromFiles(t *testing.T) {
 	e := newEnv(t, nil)
 	e.tick(0)
 	n := e.m.seqs()
 	e.m.catalog = &store.CatalogVersionRow{Version: 7, Key: bytes.Repeat([]byte{4}, 16), Tables: []store.CatalogTableRow{{FilterWire: 1, ModeWire: 2, Hash: bytes.Repeat([]byte{5}, 32)}}}
 	e.settle()
 	if e.m.seqs() != n || !e.m.hasAlert(ReasonCatalog) {
-		t.Fatalf("a table with no file: %d entries, alert %v", e.m.seqs()-n, e.m.hasAlert(ReasonCatalog))
+		t.Fatalf("a table row with size 0: %d entries, alert %v", e.m.seqs()-n, e.m.hasAlert(ReasonCatalog))
 	}
-	table := []byte("a filter table")
-	if err := e.a.Put(sha256Sum(table), table); err != nil {
-		t.Fatal(err)
-	}
-	e.m.catalog.Tables[0].Hash = sha256Sum(table)
+	e.m.catalog.Tables[0].Size = 14
 	e.settle()
-	if e.m.seqs() != n+1 || e.entry(n + 1).Catalog.Tables[0].Size != uint64(len(table)) {
-		t.Fatal("the catalog was not carried once its file was there")
+	if e.m.seqs() != n+1 || e.entry(n + 1).Catalog.Tables[0].Size != 14 {
+		t.Fatal("the catalog was not carried with the size its row holds")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/closed"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/locations"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
@@ -201,6 +202,30 @@ func (d *DB) Catalog(ctx context.Context) (cur store.CatalogVersionRow, found bo
 	return cur, found, err
 }
 
+// FailedCatalogVersions lists the versions whose table two active nodes reported as unusable.
+func (d *DB) FailedCatalogVersions(ctx context.Context, limit int) (out []uint64, err error) {
+	err = d.st.WithGlobal(ctx, readOnly(), func(g store.GlobalTx) (err error) {
+		out, err = g.CompilerFailedCatalogVersions(limit)
+		return err
+	})
+	return out, err
+}
+
+// CatalogCompensate is the swap of p6-catalog 6.5 for a version two nodes failed. The release lock comes first, as the worker's release and
+// restore take it, so the two never write the references together; the lock of the log is not taken here, and a transaction that needed both
+// would take this one first (the lock ranks of lockrank). The state is read again inside CompilerCatalogCompensate, after the lock.
+func (d *DB) CatalogCompensate(ctx context.Context, bad int64) (res store.CatalogCompensation, err error) {
+	err = d.st.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		if err := g.CatalogReleaseLock(); err != nil {
+			return err
+		}
+		var err error
+		res, err = g.CompilerCatalogCompensate(bad)
+		return err
+	})
+	return res, err
+}
+
 // Snapshots lists the newest snapshots.
 func (d *DB) Snapshots(ctx context.Context, limit int) (out []store.SnapshotRow, err error) {
 	err = d.st.WithGlobal(ctx, readOnly(), func(g store.GlobalTx) (err error) {
@@ -282,13 +307,17 @@ func (d *DB) PutSnapshot(ctx context.Context, s store.SnapshotRow, drop []uint64
 
 // Alert raises an alert of the compiler. A reason about the log itself is critical: nodes may stop getting changes.
 func (d *DB) Alert(ctx context.Context, a Alert) error {
-	sev := "warning"
+	sev, kind, key := "warning", AlertKind, a.key()
 	switch a.Reason {
 	case ReasonChain, ReasonCommit, ReasonLoad:
 		sev = "critical"
+	case ReasonCatalog:
+		// A reference the validator refuses is the alert kind of p6-catalog 6.6, critical and keyed by the release, which the worker closes at its
+		// next release (worker_alert_close takes the kind). The reason stays in the params.
+		sev, kind, key = "critical", KindCatalogFailed, closed.NewKey(keyRelease)
 	}
 	return d.st.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
-		_, err := g.AlertOnce(sev, AlertKind, a.key(), a.params())
+		_, err := g.AlertOnce(sev, kind, key, a.params())
 		return err
 	})
 }

@@ -37,6 +37,9 @@ const (
 	// check of 7.7 step 5 and the rebuild's own tries fit in this time. An alert this process already raised holds without this wait
 	// while the node still reports the version with no success (GP-r1-5), so a restarted wait never closes and re-raises it.
 	UpgradeBlockedAfter = 5 * time.Minute
+	// CatalogLagAfter is how long a node's catalogue version may differ from the released one before catalog_node_lag (p6-catalog 11.2). A release
+	// reaches the nodes after the canary's hold (at most 120 s) and a fetch of about 400 MB at 8 MiB/s, so half an hour is far past an honest rollout.
+	CatalogLagAfter = 30 * time.Minute
 	// maxLocationsJudged bounds the Heartbeat.locations the hub walks: the same number the wire validator allows
 	// (MaxHeartbeatLocations, the locations of the configs a node runs and of those it is told to run), so a location the node
 	// reports down while it reconciles is never left out. The cost of one Heartbeat under the telemetry lock must not be the
@@ -61,6 +64,9 @@ func nodeKinds() []nodeKind {
 		// P6 (p6-ops 6.6): the four faults of the root chain, the local root zone and the host filter, each with the severity of its row.
 		{store.HubAlertRootRefused, "warning"}, {store.HubAlertRootZoneRefused, "warning"},
 		{store.HubAlertRootStaleIsolated, "critical"}, {store.HubAlertHostFilter, "warning"},
+		// P6 (p6-catalog 11.2, 6.6): the node's catalogue version has not followed the released one for CatalogLagAfter. The hub decides it from the
+		// Heartbeat and the released version it reads, not from a fault the node names.
+		{store.HubAlertCatalogNodeLag, "warning"},
 	}
 }
 
@@ -107,6 +113,7 @@ type p4bState struct {
 	pending map[uuid.UUID]*pendingStates
 	written map[uuid.UUID]stateWritten
 	calm    map[calmKey]time.Time     // when a raised condition was first seen gone; see nodeCond
+	lag     map[uuid.UUID]lagSeen     // since when a node's catalogue version has differed from the released one
 	upgrade map[uuid.UUID]upgradeSeen // since when a node's upgrade has had a version and no success
 	// unknown holds the fault values of each node that this shared does not define and the hub has already logged, so each is written
 	// once for a node (G-XG-32). It holds at most wire.MaxHeartbeatFaults values for a node: a node that cycles through values past that
@@ -119,6 +126,13 @@ type calmKey struct {
 	kind store.HubAlertKind
 }
 
+// lagSeen is the released version a node has been behind (or ahead of) and since when. A new release starts the 30 minutes again: the node has not
+// yet been given the time the new version takes to reach it.
+type lagSeen struct {
+	released uint64
+	since    time.Time
+}
+
 type upgradeSeen struct {
 	version string
 	since   time.Time
@@ -127,7 +141,7 @@ type upgradeSeen struct {
 func newP4bState(t *Telemetry) *p4bState {
 	s := &p4bState{open: map[store.HubAlertKind]*hubalert.Open{}, down: map[uuid.UUID]map[uint32]time.Time{},
 		pending: map[uuid.UUID]*pendingStates{}, written: map[uuid.UUID]stateWritten{},
-		calm: map[calmKey]time.Time{}, upgrade: map[uuid.UUID]upgradeSeen{},
+		calm: map[calmKey]time.Time{}, upgrade: map[uuid.UUID]upgradeSeen{}, lag: map[uuid.UUID]lagSeen{},
 		unknown: map[uuid.UUID]map[hubv1.NodeFault]struct{}{}}
 	for _, k := range nodeKinds() {
 		s.open[k.kind] = hubalert.NewOpen(k.kind, t.Resolve, t.cfg.Now)
@@ -143,6 +157,7 @@ func (t *Telemetry) forgetP4b(node uuid.UUID) {
 	delete(t.p4b.written, node)
 	delete(t.p4b.upgrade, node)
 	delete(t.p4b.unknown, node)
+	delete(t.p4b.lag, node)
 	for _, k := range nodeKinds() {
 		delete(t.p4b.calm, calmKey{node, k.kind})
 	}
@@ -222,6 +237,9 @@ func (t *Telemetry) p4bBeat(node uuid.UUID, h *hubv1.Heartbeat) {
 			holds[store.HubAlertLocationDown] = true
 		}
 	}
+	if t.catalogLags(node, h, now) {
+		holds[store.HubAlertCatalogNodeLag] = true
+	}
 	t.mu.Unlock()
 	if t.cfg.Log != nil {
 		for _, f := range fresh {
@@ -233,6 +251,29 @@ func (t *Telemetry) p4bBeat(node uuid.UUID, h *hubv1.Heartbeat) {
 		t.nodeCond(node, k.kind, k.sev, holds[k.kind], live)
 	}
 	t.queueStates(node, h)
+}
+
+// catalogLags says whether the node's Heartbeat.catalog_version has differed from the released version for CatalogLagAfter (p6-catalog 11.2). The caller
+// holds t.mu. With no released version known (no read yet, or no version current) nothing lags: a node cannot be behind a version that does not exist, and
+// the pair routes' own rule (node_catalog_missing) is about the node, not this alert. "Differs" and not "is below": after a compensation the released
+// version is an older one, and a node still on the failed newer one is as wrong as a node behind.
+func (t *Telemetry) catalogLags(node uuid.UUID, h *hubv1.Heartbeat, now time.Time) bool {
+	var released uint64
+	if t.cfg.CatalogReleased != nil {
+		if v, known := t.cfg.CatalogReleased(); known {
+			released = v
+		}
+	}
+	if released == 0 || h.CatalogVersion == released {
+		delete(t.p4b.lag, node)
+		return false
+	}
+	seen, ok := t.p4b.lag[node]
+	if !ok || seen.released != released {
+		seen = lagSeen{released: released, since: now}
+		t.p4b.lag[node] = seen
+	}
+	return now.Sub(seen.since) >= CatalogLagAfter
 }
 
 // nodeLive says whether the hub still counts node among its members. A node that is not has been revoked or removed: the route that

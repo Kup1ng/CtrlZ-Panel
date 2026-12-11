@@ -263,6 +263,8 @@ services:
       # The spool of the heavy operations (spec 6.5): a disk volume, never a tmpfs, whose pages count as the container's
       # memory. The api empties it at start and refuses to start when it cannot write there.
       CTRLZ_SPOOL_DIR: /spool
+      # The GeoIP files the worker writes, mounted read-only below: the city and ISP of an address and the names of networks (p6-catalog 10.3).
+      CTRLZ_GEOIP_DIR: /srv/ctrlz/geoip
       # The statistics reader (P5 6.1): ClickHouse user ctrlz_api and its secret. The profile picks the small numbers of the analytics
       # admission point (6.2).
       CTRLZ_CH_ADDR: clickhouse:9000

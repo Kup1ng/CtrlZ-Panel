@@ -172,6 +172,10 @@ type Config struct {
 	// that is not in it are not raised and are ended (p4b.go nodeLive). Nil means every node is live.
 	Live func() (nodes []uuid.UUID, known bool)
 
+	// CatalogReleased is the number of the current catalogue version, and known is false until the hub has read it (hubcatalog.Index.Released). Nil means
+	// none is known: no node lags (catalog_node_lag).
+	CatalogReleased func() (version uint64, known bool)
+
 	// FreeOn says free DNS is switched on, for the alert of the version re-check (SC 5.2b). Nil means never: no alert is raised.
 	FreeOn func() bool
 

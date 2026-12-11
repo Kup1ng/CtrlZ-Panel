@@ -54,6 +54,7 @@ internal/catalog/build
 internal/catalog/check
 internal/catalog/fetcher
 internal/catalog/gate
+internal/catalog/geoipimport
 internal/catalog/parse
 internal/catalog/source
 internal/catalogfx
@@ -79,6 +80,7 @@ internal/hub
 internal/hub/hubacme
 internal/hub/hubalert
 internal/hub/hubblock
+internal/hub/hubcatalog
 internal/hub/hubctl
 internal/hub/hubdomtest
 internal/hub/hubenroll

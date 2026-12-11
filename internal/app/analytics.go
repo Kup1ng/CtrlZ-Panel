@@ -40,7 +40,7 @@ func MigrateAnalytics(ctx context.Context, opts Options) error {
 // on. With no CTRLZ_CH_ADDR it returns no port, and the api builds one with no ClickHouse behind it. Nothing is dialled here: a
 // ClickHouse that is down at start stops no login, and the first statement is analytics_unavailable (3.4). The returned function closes
 // the pool after the server has stopped.
-func newAnalyticsPort(cfg Config, st *store.Store, log *slog.Logger) (api.AnalyticsPort, func(), error) {
+func newAnalyticsPort(cfg Config, st *store.Store, log *slog.Logger, nets analytics.Networks) (api.AnalyticsPort, func(), error) {
 	if cfg.CHAddr == "" {
 		if cfg.Env == EnvProduction {
 			log.Warn("CTRLZ_CH_ADDR is not set: statistics and the activity log are unavailable")
@@ -58,7 +58,7 @@ func newAnalyticsPort(cfg Config, st *store.Store, log *slog.Logger) (api.Analyt
 	adm := admission.NewAnalytics(ac)
 	// The names of filters and services come from a snapshot of the catalog that the port renews (analytics_catalog.go).
 	cat := newCatalogNames(st, appclock.Now, log)
-	r, err := analytics.New(analytics.Config{Conn: conn, Dir: analytics.StoreDirectory{Store: st}, Adm: adm, Catalog: cat})
+	r, err := analytics.New(analytics.Config{Conn: conn, Dir: analytics.StoreDirectory{Store: st}, Adm: adm, Catalog: cat, Networks: nets}) // nil nets leaves the network lists with the number only
 	if err != nil {
 		_ = conn.Close()
 		return nil, nil, err

@@ -11,6 +11,7 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/afterwork"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/analytics"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/api"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/auth/session"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
@@ -96,14 +97,24 @@ func serviceHandler(cfg Config, rt *Runtime, st *store.Store, log *slog.Logger, 
 			}
 			prev()
 		}
-		port, closePort, perr := newAnalyticsPort(cfg, st, log)
+		// The GeoIP files give the city and ISP of the access routes and the names of the network lists. The two interfaces are set only
+		// when there is a service, so a nil *geoip.Service is never inside a non-nil interface.
+		var geo api.Geo
+		var nets analytics.Networks
+		svc, closeGeo := newGeoIP(cfg, log)
+		if svc != nil {
+			geo, nets = svc, svc
+		}
+		prevGeo := closeFn
+		closeFn = func() { closeGeo(); prevGeo() }
+		port, closePort, perr := newAnalyticsPort(cfg, st, log, nets)
 		if perr != nil {
 			closeFn()
 			return nil, func() {}, perr
 		}
 		prevPort := closeFn
 		closeFn = func() { prevPort(); closePort() }
-		h, err = api.New(api.Deps{Analytics: port, Draining: draining, Log: log, Store: st, Sessions: sessions, Limiter: limiter, Keys: rt.Keys, Invites: rt.Public, Hasher: rt.Hasher, PanelHost: cfg.PanelHost, ClaimHost: cfg.ClaimHost, Strict: strict, PlainHTTPOrigin: plainHTTPOrigin(cfg.Env), TrustedProxies: cfg.TrustedProxies, After: after, SpoolDir: cfg.SpoolDir}, health)
+		h, err = api.New(api.Deps{Analytics: port, Geo: geo, Draining: draining, Log: log, Store: st, Sessions: sessions, Limiter: limiter, Keys: rt.Keys, Invites: rt.Public, Hasher: rt.Hasher, PanelHost: cfg.PanelHost, ClaimHost: cfg.ClaimHost, Strict: strict, PlainHTTPOrigin: plainHTTPOrigin(cfg.Env), TrustedProxies: cfg.TrustedProxies, After: after, SpoolDir: cfg.SpoolDir}, health)
 	} else {
 		install, ierr := newInstaller(cfg)
 		if ierr != nil {

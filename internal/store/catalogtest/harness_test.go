@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store/catalogtest"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
 )
@@ -36,7 +37,9 @@ type harness struct {
 	super *pgx.Conn
 	A, B  catalogtest.SeedIDs
 
-	columns map[string][]string
+	// tenantPool is the one ctrlz_tenant store of the test, opened on first use (tenantStore).
+	tenantPool *store.Store
+	columns    map[string][]string
 	// privs[table][role] is the parsed privilege list.
 	privs map[string]map[string][]catalogtest.Priv
 }
@@ -252,4 +255,15 @@ func (h *harness) narrowedRows(table, role, kind string, tenant string) (int, bo
 		h.t.Fatalf("count the rows of %s that the restrictive policies of %s reach: %v", table, role, err)
 	}
 	return n, true
+}
+
+// tenantStore returns one ctrlz_tenant store for the whole test. A helper that opened its own store on every call kept
+// a pool, and so a backend, alive until the test ended: a test that asks forty times held forty of the role's sixty
+// connections (the limit is per role across the cluster) and the next open failed with SQLSTATE 53300.
+func (h *harness) tenantStore() *store.Store {
+	h.t.Helper()
+	if h.tenantPool == nil {
+		h.tenantPool = h.db.Store(h.ctx, h.t, store.RoleTenant)
+	}
+	return h.tenantPool
 }

@@ -57,6 +57,9 @@ type Health struct {
 	ResolveHealthy bool
 	// Quarantined is the node's count of quarantined items; a rise since the node applied the entry is a new quarantine.
 	Quarantined int
+	// CatalogVersion is Heartbeat.catalog_version: the last catalogue version the node acknowledged without an error (p6-catalog 11.3). A catalog
+	// entry's ApplyResult does not wait for the table files, so this is what says the canary holds them.
+	CatalogVersion uint64
 }
 
 type node struct {
@@ -82,6 +85,15 @@ type held struct {
 	// canary is the node chosen when the entry was written, "" for none (the entry was then released at once).
 	canary  string
 	applied time.Time // when the canary acked it ok, zero before
+	// version is the catalogue version the entry carries, 0 for an entry that names none (a blob major bump, or a hub that does not read the
+	// entries). With one, the soak counts from named, the first moment the canary's Heartbeat named that version (p6-catalog 11.3), and not from
+	// applied: the ack comes before the files do, and 60 s of heartbeats of a node that has no table yet prove nothing about the tables.
+	version uint64
+	// rollback is set for an entry whose version is below one the queue already wrote (a compensation, 6.5, restores a lower version). A canary
+	// that took the failed version reports a higher number than the entry carries, so "at or above" would name it at once and the soak would
+	// prove nothing about the restored set: for a rollback only the exact version names it.
+	rollback bool
+	named    time.Time
 	// beat is set by the first Heartbeat of the canary after it applied the entry: a soak is of heartbeats, and a canary that
 	// went quiet after its ack has shown nothing.
 	beat bool
@@ -100,6 +112,16 @@ type Queue struct {
 	latest  uint64
 	holds   []*held
 	release uint64
+	// topVersion is the highest catalogue version of any entry written, to tell a rollback entry from a forward one.
+	topVersion uint64
+}
+
+// names says whether a node reporting catalogue version v holds what the entry delivers.
+func (h *held) names(v uint64) bool {
+	if h.rollback {
+		return v == h.version
+	}
+	return v >= h.version
 }
 
 // New makes a Queue. The first nodes and entries come from SetOrder and Written.
@@ -137,16 +159,28 @@ func (q *Queue) Stream(id string, open bool) {
 
 // Written tells the queue about a new entry. A catalog entry is held behind its canary: the first node of the order that
 // has a stream now. With none, it is released at once (6.4).
-func (q *Queue) Written(seq uint64, class Class) {
+func (q *Queue) Written(seq uint64, class Class) { q.WrittenVersion(seq, class, 0) }
+
+// WrittenVersion is Written for an entry that carries a catalogue version (0: none). The canary of such an entry soaks from the heartbeat that names
+// the version, not from its ack.
+func (q *Queue) WrittenVersion(seq uint64, class Class, version uint64) {
 	if seq <= q.latest {
 		return
 	}
 	q.latest = seq
 	if class == Catalog {
-		h := &held{seq: seq, written: q.cfg.Now()}
+		h := &held{seq: seq, written: q.cfg.Now(), version: version, rollback: version != 0 && version < q.topVersion}
+		if version > q.topVersion {
+			q.topVersion = version
+		}
 		for _, id := range q.order {
 			if n := q.nodes[id]; n != nil && n.stream {
 				h.canary = id
+				// topVersion is memory and a hub restart or a failover empties it, so the canary says too: a node that reports a version above the
+				// one the entry carries holds a newer set, and this entry restores an older one (N2-r2-2).
+				if version != 0 && n.health.CatalogVersion > version {
+					h.rollback = true
+				}
 				break
 			}
 		}
@@ -176,6 +210,9 @@ func (q *Queue) Ack(id string, seq uint64, ok bool) bool {
 		if h.canary == id && h.applied.IsZero() && seq >= h.seq {
 			if ok {
 				h.applied, h.base = q.cfg.Now(), n.health.Quarantined
+				if h.version != 0 && h.names(n.health.CatalogVersion) {
+					h.named = h.applied
+				}
 			} else {
 				h.bad = true
 			}
@@ -194,10 +231,24 @@ func (q *Queue) Heartbeat(id string, hl Health) {
 	}
 	n.health = hl
 	for _, h := range q.holds {
-		if h.canary != id || h.applied.IsZero() {
+		if h.canary != id {
 			continue
 		}
-		h.beat = true
+		// A canary cannot hold a version above a forward entry it has not named yet: the entry then restores an older set. The flag is also decided
+		// when the entry is written, but a hub that restarted or took over knows the canary's version only from its first Heartbeat, and an entry
+		// written before it would be named by "at or above" (N2-r3-1). This runs before the applied check so a heartbeat ahead of the ack counts.
+		if h.version != 0 && h.named.IsZero() && !h.rollback && hl.CatalogVersion > h.version {
+			h.rollback = true
+		}
+		if h.applied.IsZero() {
+			continue
+		}
+		if h.version != 0 && h.named.IsZero() && h.names(hl.CatalogVersion) {
+			h.named = q.cfg.Now()
+		}
+		if h.version == 0 || !h.named.IsZero() {
+			h.beat = true
+		}
 		if !hl.ResolveHealthy || hl.Quarantined > h.base {
 			h.bad = true
 		}
@@ -247,7 +298,11 @@ func (q *Queue) recompute() {
 		// The soak ends early only for a canary that heartbeat after it applied and still has its stream: one that applied the
 		// entry and stopped (a crash on the first lookup, a closed stream) is released by the cap like any silent canary.
 		c := q.nodes[h.canary]
-		soaked := !h.applied.IsZero() && !h.bad && h.beat && c != nil && c.stream && now.Sub(h.applied) >= q.cfg.Soak
+		from := h.applied
+		if h.version != 0 {
+			from = h.named
+		}
+		soaked := !h.applied.IsZero() && !from.IsZero() && !h.bad && h.beat && c != nil && c.stream && now.Sub(from) >= q.cfg.Soak
 		if soaked || now.Sub(h.written) >= q.cfg.Cap {
 			continue
 		}

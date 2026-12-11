@@ -75,7 +75,7 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_DB_MAX_CONNS": "${CTRLZ_API_DB_MAX_CONNS:-16}", "CTRLZ_DB_PASSWORD_FILE": composeEnvFile,
 		"CTRLZ_LISTEN": ":8080", "CTRLZ_PANEL_HOST": "${CTRLZ_PANEL_HOST:-panel.localhost}", "CTRLZ_CLAIM_HOST": "${CLAIM_HOST:-verify.localhost}", "CTRLZ_TRUSTED_PROXY": "10.213.78.200",
 		"CTRLZ_VALKEY_ADDR": "valkey-api:6379", "CTRLZ_VALKEY_PASSWORD_FILE": composeEnvFile, "CTRLZ_VALKEY_USER": "api",
-		"CTRLZ_SPOOL_DIR": "/spool", "GOMEMLIMIT": "${GOMEMLIMIT_API:-200MiB}",
+		"CTRLZ_SPOOL_DIR": "/spool", "GOMEMLIMIT": "${GOMEMLIMIT_API:-200MiB}", "CTRLZ_GEOIP_DIR": "/srv/ctrlz/geoip",
 		"CTRLZ_CH_ADDR": "clickhouse:9000", "CTRLZ_CH_USER": "ctrlz_api", "CTRLZ_CH_PASSWORD_FILE": composeEnvFile, "CTRLZ_PROFILE": "${CTRLZ_PROFILE:-standard}",
 	},
 	"admin": {

@@ -522,7 +522,7 @@ func (ss *session) beat(h *hubv1.Heartbeat) {
 	ss.s.cfg.Trackers.Take(ss.node, h)
 	ss.s.noteFaults(ss, h.Faults)
 	ss.recheckFree(h)
-	ss.s.cfg.Roll.Heartbeat(ss.node, rollout.Health{ResolveHealthy: resolveHealthy(h), Quarantined: int(h.Quarantined)})
+	ss.s.cfg.Roll.Heartbeat(ss.node, rollout.Health{ResolveHealthy: resolveHealthy(h), Quarantined: int(h.Quarantined), CatalogVersion: h.CatalogVersion})
 	ss.reported.Store(h.NodeConfigVersion)
 	if b, ok := ss.s.cfg.Role.(RoleBeater); ok {
 		// The role check says its verdict again for a config the node newly runs, and for the first Heartbeat of a stream (p4-nodes 7.9a).

@@ -12,6 +12,7 @@ import (
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	hubv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/hub/v1"
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/route"
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubtrust"
@@ -85,6 +86,21 @@ func modeOf(s string) commonv1.ResolveMode {
 	return commonv1.ResolveMode_RESOLVE_MODE_UNSPECIFIED
 }
 
+// geositeTag is the tag of a geosite rule as a node reads it (p6-catalog 11.4). An admin types geosite:<slug>, and the hub writes geosite:svc-<wire> of
+// the service the slug names, so a node never needs the slug table and a renamed slug cannot change what a rule matches. geosite:ir stays. A slug
+// the catalogue does not hold (the check at save refuses one, so this is a row older than a catalogue that lost the slug) must match nothing: the tag is
+// sent as it is, which a node answers no for, except where the text happens to be a service tag, whose number would then name another service; that one is
+// made a tag no node can resolve.
+func geositeTag(x store.HubRule) string {
+	if x.ServiceWire != 0 {
+		return route.ServiceTag(x.ServiceWire)
+	}
+	if _, isService := route.ParseServiceTag(x.Value); isService {
+		return route.ServicePrefix + "unresolved"
+	}
+	return x.Value
+}
+
 // Zones are the live zones of a read (4.3).
 func (b *ConfigBuilder) Zones(r store.HubConfigRead) []string {
 	return hubtrust.LiveZones(store.HubZones{DNSZone: r.DNSZone, PrevDNSZone: r.PrevZone, TransitionUntil: r.PrevUntil}, b.Now())
@@ -140,6 +156,9 @@ func (b *ConfigBuilder) Build(r store.HubConfigRead) (*hubv1.NodeConfig, error) 
 			// condition, and a final default catches everything whatever its row says. Sent as stored, a catch-all row with
 			// match_type 'domain' and no value would fail the validator and keep the node on its last config for good.
 			rule.MatchType, rule.MatchValue = "", ""
+		}
+		if x.MatchType == "geosite" && !x.Final {
+			rule.MatchValue = geositeTag(x)
 		}
 		c.Rules = append(c.Rules, rule)
 	}

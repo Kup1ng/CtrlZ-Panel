@@ -95,13 +95,15 @@ const (
 	CodeNodeOutdated  = "node_outdated"
 	CodeTableInvalid  = "table_invalid"
 	// The state and pair codes of the node routes (p4-nodes 9.4).
-	CodeNodeState        = "node_state"
-	CodeNodePaired       = "node_paired"
-	CodeNodeInTable      = "node_in_table"
-	CodeSecondPeer       = "second_peer"
-	CodeGlobalPairNeeded = "global_pair_required"
-	CodePairInUse        = "pair_in_use"
-	CodeUpstreamLoop     = "upstream_loop"
+	CodeNodeState   = "node_state"
+	CodeNodePaired  = "node_paired"
+	CodeNodeInTable = "node_in_table"
+	// CodeNodeCatalogMissing is a pair route that names a node whose dns holds no catalogue set while a version is current (p6-catalog 11.3, 15.3).
+	CodeNodeCatalogMissing = "node_catalog_missing"
+	CodeSecondPeer         = "second_peer"
+	CodeGlobalPairNeeded   = "global_pair_required"
+	CodePairInUse          = "pair_in_use"
+	CodeUpstreamLoop       = "upstream_loop"
 
 	// The settings and certificate codes (p4-nodes 9.4).
 	CodeQPSOutOfRange    = "qps_out_of_range"

@@ -40,7 +40,8 @@ export function useRowsOf() {
           break;
         case "source_network":
         case "destination_network":
-          name = t("stats.chips.network", {number: format.number(Number(item.key))});
+          // The organisation from the ASN names file when the api has one (p6-catalog 10.2); else the number, in the user's language.
+          name = item.label || t("stats.chips.network", {number: format.number(Number(item.key))});
           label = name;
           break;
         case "source_country":

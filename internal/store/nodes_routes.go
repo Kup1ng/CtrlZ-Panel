@@ -319,3 +319,34 @@ func (g GlobalTx) AdminJobsSupersedeParams(kind string) ([][]byte, error) {
 	}
 	return out, sanitize(rows.Err())
 }
+
+const qCatalogCurrentExists = `SELECT EXISTS (SELECT 1 FROM ctrlz.catalog_versions WHERE state = 'current')`
+
+// A node that has never reported a version, or reports 0 while its dns has no set, has catalog_version 0 (p6-catalog 11.3). numeric, not bigint: the
+// key is the node's own number, and a value above bigint must read as a number and not fail the statement.
+const qNodeCatalogZero = `SELECT COALESCE((version_info ->> 'catalog_version')::numeric, 0) = 0 FROM ctrlz.nodes WHERE id = $1`
+
+// NodesWithoutCatalog says which of the nodes report catalog_version 0 while a catalogue version is current: such a node holds no filter or service
+// table, so a pair that served from it would answer every filter with no match and every Redirect as Bypass (p6-catalog 11.3). With no version current
+// no node is missing anything. An id with no row is not listed: the caller judged the members before.
+func (g GlobalTx) NodesWithoutCatalog(ids ...uuid.UUID) ([]uuid.UUID, error) {
+	var current bool
+	if err := g.tx.QueryRow(g.ctx, qCatalogCurrentExists).Scan(&current); err != nil {
+		return nil, sanitize(err)
+	}
+	if !current {
+		return nil, nil
+	}
+	var out []uuid.UUID
+	for _, id := range ids {
+		var zero bool
+		ok, err := notFound(g.tx.QueryRow(g.ctx, qNodeCatalogZero, id).Scan(&zero))
+		if err != nil {
+			return nil, err
+		}
+		if ok && zero {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}

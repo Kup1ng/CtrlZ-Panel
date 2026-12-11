@@ -200,6 +200,8 @@ type Applied struct {
 	// Emptied are the nodes whose SPKI this entry's table empties and the previous table had not: their streams end at once
 	// (G2 of 8a.9, Hub.Streams.Kill).
 	Emptied []uuid.UUID
+	// Catalog is the catalogue version the entry carries, 0 when it carries no reference. The rollout's canary names it (hubroll.Roll.CatalogVersion).
+	Catalog uint64
 }
 
 // Load reads the older kept snapshot and every entry after it. An empty log gives an empty view. A snapshot that cannot be read
@@ -340,6 +342,9 @@ func (v *View) Apply(e *policyv1.ConfigEntry) Applied {
 	}
 	if len(e.DelClaims) > 0 {
 		a.Revs = append(a.Revs, Rev{Kind: policyv1.RevocationKind_REVOCATION_KIND_CLAIM, IDs: e.DelClaims})
+	}
+	if e.Catalog != nil {
+		a.Catalog = e.Catalog.CatalogVersion
 	}
 	if e.PairTable != nil {
 		a.Emptied = v.carry(e.Seq, e.CreatedAt, e.PairTable)

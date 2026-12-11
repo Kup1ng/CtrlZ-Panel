@@ -132,6 +132,9 @@ type Config struct {
 	Adm  *admission.Analytics
 	// Catalog names filters and services for the lists; nil leaves the labels empty.
 	Catalog Catalog
+	// Networks names the AS numbers of the two network lists (p6-catalog 10.2); nil, or a number it does not know, leaves the label empty
+	// and the page words the number itself.
+	Networks Networks
 	// Now is the application clock; nil is the real one.
 	Now appclock.Func
 	// Deadline is the longest a statement may run: 10 s for the api's reader (6.3), 60 s for the preview's.
@@ -145,12 +148,19 @@ type Catalog interface {
 	ServiceName(id uint32) (string, bool)
 }
 
+// Networks is the names file of the ASN database in memory (internal/geoip.Service), never a query. A number the file does not name is
+// not found, so the label stays empty.
+type Networks interface {
+	NetworkLookup(asn uint32) (string, bool)
+}
+
 // Reader is the reader of one ClickHouse user. A process makes one for `ctrlz_api` and the worker one for `ctrlz_preview`.
 type Reader struct {
 	conn     Conn
 	dir      Directory
 	adm      *admission.Analytics
 	cat      Catalog
+	nets     Networks
 	now      appclock.Func
 	deadline time.Duration
 }
@@ -164,7 +174,7 @@ func New(c Config) (*Reader, error) {
 	if d <= 0 {
 		d = 10 * time.Second
 	}
-	return &Reader{conn: c.Conn, dir: c.Dir, adm: c.Adm, cat: c.Catalog, now: appclock.Or(c.Now), deadline: d}, nil
+	return &Reader{conn: c.Conn, dir: c.Dir, adm: c.Adm, cat: c.Catalog, nets: c.Networks, now: appclock.Or(c.Now), deadline: d}, nil
 }
 
 // Now is the reader's clock.

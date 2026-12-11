@@ -3350,7 +3350,7 @@ components:
                 type: string
               label:
                 maxLength: 512
-                pattern: ^[^\p{C}]*$
+                pattern: ^(?:[^\p{C}]|\x{200C})*$
                 type: string
               other:
                 type: boolean
@@ -3472,7 +3472,7 @@ components:
           type: string
         city:
           maxLength: 128
-          pattern: ^[^\p{C}]*$
+          pattern: ^(?:[^\p{C}]|\x{200C})*$
           type: string
         cleanup_opt_in:
           type: boolean
@@ -3490,7 +3490,7 @@ components:
           type: boolean
         isp:
           maxLength: 128
-          pattern: ^[^\p{C}]*$
+          pattern: ^(?:[^\p{C}]|\x{200C})*$
           type: string
         last_seen_at:
           format: date-time
@@ -3862,6 +3862,10 @@ components:
             - full
           maxLength: 8
           type: string
+        city:
+          maxLength: 128
+          pattern: ^(?:[^\p{C}]|\x{200C})*$
+          type: string
         first_seen_at:
           format: date-time
           maxLength: 40
@@ -3886,6 +3890,10 @@ components:
           type: string
         is_custom:
           type: boolean
+        isp:
+          maxLength: 128
+          pattern: ^(?:[^\p{C}]|\x{200C})*$
+          type: string
         label:
           maxLength: 36
           pattern: ^[a-z0-9]([a-z0-9-]{0,34}[a-z0-9])?$

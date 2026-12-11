@@ -974,7 +974,8 @@ export interface paths {
         /**
          * Make a pair (p4-nodes 9.2)
          * @description Both nodes must be active. The first pair is also the global pair, so it is made with `make_global`. A
-         *     `pair_change` job is queued in the same transaction. Errors: `node_state`, `second_peer`,
+         *     `pair_change` job is queued in the same transaction. A node that holds no catalogue set while a version is current is refused with
+         *     `node_catalog_missing` (p6-catalog 11.3). Errors: `node_state`, `node_catalog_missing`, `second_peer`,
          *     `global_pair_required`, `table_invalid`, `validation_failed`, `totp_fresh_required`.
          */
         post: operations["createPair"];
@@ -994,8 +995,8 @@ export interface paths {
         get?: never;
         /**
          * Change the members of a pair (p4-nodes 9.2)
-         * @description The same rules as the creation. Errors: `not_found`, `node_state`, `second_peer`, `table_invalid`,
-         *     `validation_failed`, `totp_fresh_required`.
+         * @description The same rules as the creation, and a node that joins the pair is judged for the catalogue as it is there. Errors: `not_found`, `node_state`,
+         *     `node_catalog_missing`, `second_peer`, `table_invalid`, `validation_failed`, `totp_fresh_required`.
          */
         put: operations["updatePair"];
         post?: never;

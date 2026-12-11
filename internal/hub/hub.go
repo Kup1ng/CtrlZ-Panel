@@ -38,6 +38,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubacme"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubblock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubcatalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubdomtest"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubenroll"
@@ -97,6 +98,8 @@ type Stores struct {
 	// server; then no telemetry is taken and the uploads answer Unimplemented.
 	Tel     hubtel.TelemetryStore
 	Outside hubtel.OutsideStore
+	// Catalog is the read of the served catalogue versions and their files, on the control pool (p6-catalog 11.2). Nil serves no table and judges no lag.
+	Catalog hubcatalog.Store
 	// Wanted is the gate of FetchBundle (p6-ops 7.1), read at each call on the outside pool: a node asking for a bundle is a message an outside
 	// party can cause. Nil serves no bundle file.
 	Wanted hubxfer.Wanted
@@ -158,6 +161,9 @@ type Deps struct {
 	Next hubv1.NodeHubServer
 
 	// PolicyKeyPEM signs heads (3.3); ArtifactsDir is the read-only volume of blobs and snapshots.
+	// CatalogDir is the mount point of /srv/ctrlz/catalog, read through one os.Root; empty serves no catalogue table (tests).
+	CatalogDir string
+
 	PolicyKeyPEM []byte
 	ArtifactsDir string
 	// Release is the release point of L12; nil is the head of the log, which holds until the evaluator of 5.6 provides one.
@@ -206,14 +212,16 @@ type Hub struct {
 	proxies  *hubproxy.Monitor // the prober's proxy part; its timer ends the alerts of nodes that left the membership
 	trackers *hubctl.Trackers
 	arts     *compiler.DirArtifacts
-	ctl      *hubctl.Server
-	feed     *hubctl.Feed
-	tel      *hubtel.Telemetry
-	ingest   *hubingest.Ingest
-	role     *hubrole.Check
-	roots    *hubblock.Roots
-	lease    *hubctl.Lease
-	zones    zoneCache
+	// catalog is the index of the served catalogue tables, nil where there is no directory or store.
+	catalog *hubcatalog.Index
+	ctl     *hubctl.Server
+	feed    *hubctl.Feed
+	tel     *hubtel.Telemetry
+	ingest  *hubingest.Ingest
+	role    *hubrole.Check
+	roots   *hubblock.Roots
+	lease   *hubctl.Lease
+	zones   zoneCache
 	// dt is the Domain Test of P5 10.2, nil where the domain-test pool or the log view is not given; domtestTable is the zone table it routes by.
 	dt *hubdomtest.Service
 	// acme is the ACME dns-01 relay of p6-ops 5.3, nil where Stores.Acme or the log view is not given.
@@ -355,6 +363,12 @@ func (h *Hub) Serve(ctx context.Context, ln net.Listener) error {
 			u  unit
 			fn func(context.Context)
 		}{unitCtl, h.feed.Run})
+	}
+	if h.catalog != nil {
+		loops = append(loops, struct {
+			u  unit
+			fn func(context.Context)
+		}{unitCtl, h.catalog.Run})
 	}
 	if h.tel != nil {
 		loops = append(loops, struct {
@@ -528,4 +542,20 @@ func ntsMarkDir(ntsDir string) string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(clean), "nts-mark")
+}
+
+// catalogFiles is the catalogue seam of the transfer service, as an interface that is nil (and not a typed nil) where the hub serves no table.
+func (h *Hub) catalogFiles() hubxfer.Catalog {
+	if h.catalog == nil {
+		return nil
+	}
+	return h.catalog
+}
+
+// catalogReleased is the released catalogue version for the lag alert: unknown where the hub reads none.
+func (h *Hub) catalogReleased() (uint64, bool) {
+	if h.catalog == nil {
+		return 0, false
+	}
+	return h.catalog.Released()
 }

@@ -118,6 +118,7 @@
   "pattern_invalid": "The pattern is not valid. It needs at least two labels, and a public suffix is refused except under the Iranian domain.",
   "covers_service": "This pattern would also cover a base or admin domain of a service that is not Iranian.",
   "tld_rule": "Names under the Iranian top-level domain are already covered by the suffix rule and are not added one by one.",
+  "node_catalog_missing": "A node named here has no catalogue yet, so it cannot join a pair. Wait until it has fetched the current catalogue, then try again.",
   "unknown": "Something went wrong. Try again.",
   "logout_all_incomplete": "Other sessions were not ended. Sign in again and repeat Log out all.",
   "fields": {

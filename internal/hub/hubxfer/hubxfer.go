@@ -59,8 +59,8 @@ const (
 	// One call reserves the most it can read, MaxFetchBytes plus the one entry that crosses the cap, so four run together and a
 	// fifth waits; a node that fetches over eight streams, or several nodes at once, cannot take the hub's memory.
 	FetchBudget = 128 << 20
-	// MaxBlobBytes is the largest file FetchBlob serves: the cap of a profile blob. The catalog's filter tables share the
-	// artifacts volume and are far larger; they are not served through this door.
+	// MaxBlobBytes is the largest file FetchBlob serves from the artifacts volume: the cap of a profile blob. The catalogue's tables are far larger and
+	// are on their own volume; they come through Service.Catalog, under wire.MaxTableBlob.
 	MaxBlobBytes = wire.MaxProfileBlob
 	// MaxSnapshotBytes is the largest snapshot served: under four times the entry cap (the compiler's own bound).
 	MaxSnapshotBytes = 4 * wire.MaxEntrySize
@@ -101,6 +101,14 @@ type Files interface {
 	Open(hash []byte) (*os.File, int64, error)
 }
 
+// Catalog is the catalogue's tables by hash (p6-catalog 11.2), from a volume the worker writes. Has says whether the hash is a table of a served
+// version; Open opens it and returns the size its row holds, and answers an error that wraps fs.ErrNotExist for a hash that stopped being served, and
+// any other error for a file that cannot be sent now, which the implementation logs itself (once per refresh) and the service answers without a line of its own. The file is not hashed here: a table can be 512 MiB, and the node checks the bytes it receives.
+type Catalog interface {
+	Has(hash []byte) bool
+	Open(hash []byte) (*os.File, int64, error)
+}
+
 // Bundles is the one lookup of FetchBundle (5.1): the file of a verified bundle of a kind, by exact name.
 type Bundles interface {
 	OpenBundleFile(kind signv1.Kind, version uint64, path string) (*os.File, int64, error)
@@ -119,9 +127,11 @@ type Signer interface {
 
 // Service is the transfer half of the NodeHub server.
 type Service struct {
-	Log     Log
-	Bounds  Bounds
-	Files   Files
+	Log    Log
+	Bounds Bounds
+	Files  Files
+	// Catalog serves the tables of the catalogue on FetchBlob. Nil serves none: a hash is then looked up in Files alone, as before P6.
+	Catalog Catalog
 	Bundles Bundles
 	// Wanted gates FetchBundle. Nil wants nothing for anyone: a hub built without it serves no bundle file, the safe side of a missing wire.
 	Wanted Wanted
@@ -498,12 +508,33 @@ func (s *Service) FetchBlob(req *hubv1.FetchBlobRequest, srv grpc.ServerStreamin
 	if len(req.GetHash()) != 32 {
 		return status.Error(codes.InvalidArgument, "hash")
 	}
+	// A catalogue table is looked up first: it is above the profile blob cap, and the volume it is on is not the artifacts one. A hash is a SHA-256, so
+	// one name is never both a table and a profile blob.
+	if s.Catalog != nil && s.Catalog.Has(req.GetHash()) {
+		return s.fetchTable(ctx, node, req, srv)
+	}
 	f, size, err := s.openChecked(ctx, node, req.GetHash(), MaxBlobBytes, req.GetOffset())
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return status.Error(codes.NotFound, "no such blob")
 		}
+		// Logged on every call, unlike a catalogue table: this is the operator's only sign of an artifacts volume that is damaged or was written to.
 		return s.readErr(err)
+	}
+	defer f.Close()
+	return s.sendFile(ctx, node, f, size, req.GetOffset(), srv)
+}
+
+// fetchTable streams a catalogue table from the offset, paced like every other transfer of the node (one bucket for all its streams, 8 MiB/s). It does
+// not hash the file first (see Catalog): a node that holds the wrong bytes sets them aside and asks again.
+func (s *Service) fetchTable(ctx context.Context, node uuid.UUID, req *hubv1.FetchBlobRequest, srv grpc.ServerStreamingServer[hubv1.BlobChunk]) error {
+	f, size, err := s.Catalog.Open(req.GetHash())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return status.Error(codes.NotFound, "no such blob")
+		}
+		// The Catalog logs a broken file itself, once per refresh: a line per call here would let a node set the log volume.
+		return status.Error(codes.Unavailable, "try again")
 	}
 	defer f.Close()
 	return s.sendFile(ctx, node, f, size, req.GetOffset(), srv)

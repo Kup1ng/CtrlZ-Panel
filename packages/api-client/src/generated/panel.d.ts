@@ -4422,6 +4422,8 @@ export interface components {
             hostname?: string;
             mac?: string;
             ip?: string;
+            city?: string;
+            isp?: string;
             /** Format: date-time */
             first_seen_at: string;
             /** Format: date-time */

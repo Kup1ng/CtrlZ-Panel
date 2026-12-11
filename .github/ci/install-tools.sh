@@ -14,18 +14,30 @@ GITLEAKS_VERSION=v8.30.1
 GOVULNCHECK_VERSION=v1.9.0
 
 cd "${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+# A network error between the runner and proxy.golang.org or sum.golang.org is tried again: an
+# HTTP/2 stream reset while reading the checksum database reddened static once (Panel run
+# 48790934366). Every try verifies the checksums in full, so a real mismatch still fails.
+goinst() {
+  n=1
+  until go install "$1"; do
+    [ "$n" -lt 3 ] || return 1
+    echo "install-tools: go install $1 failed (try $n of 3), trying again" >&2
+    n=$((n + 1))
+    sleep $((n * 10))
+  done
+}
 for tool in "$@"; do
   case "$tool" in
-    buf) go install "github.com/bufbuild/buf/cmd/buf@$BUF_VERSION" ;;
+    buf) goinst "github.com/bufbuild/buf/cmd/buf@$BUF_VERSION" ;;
     proto)
       gen=$(sed -n 's/^want_protoc_gen_go="\(.*\)"$/\1/p' "$here/scripts/ci.sh")
       grpc=$(sed -n 's/^want_protoc_gen_go_grpc="\(.*\)"$/\1/p' "$here/scripts/ci.sh")
       [ -n "$gen" ] && [ -n "$grpc" ] || { echo "install-tools: cannot read the generator versions from scripts/ci.sh" >&2; exit 1; }
-      go install "google.golang.org/protobuf/cmd/protoc-gen-go@$gen"
-      go install "google.golang.org/grpc/cmd/protoc-gen-go-grpc@v$grpc"
+      goinst "google.golang.org/protobuf/cmd/protoc-gen-go@$gen"
+      goinst "google.golang.org/grpc/cmd/protoc-gen-go-grpc@v$grpc"
       ;;
-    gitleaks) go install "github.com/zricethezav/gitleaks/v8@$GITLEAKS_VERSION" ;;
-    govulncheck) go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ;;
+    gitleaks) goinst "github.com/zricethezav/gitleaks/v8@$GITLEAKS_VERSION" ;;
+    govulncheck) goinst "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION" ;;
     *) echo "install-tools: unknown tool $tool" >&2; exit 1 ;;
   esac
 done

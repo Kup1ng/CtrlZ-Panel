@@ -45,9 +45,9 @@ func ddnsOut(h store.DDNSHostRow) gen.DdnsHost {
 	return gen.DdnsHost{Id: openapi_types.UUID(h.ID), Hostname: h.Hostname, LastResolvedAt: h.LastResolvedAt, LastIps: ips, LastError: h.LastError}
 }
 
-func claimOut(c store.ClaimRow) gen.IPClaim {
+func claimOut(c store.ClaimRow, city, isp *string) gen.IPClaim {
 	out := gen.IPClaim{Id: openapi_types.UUID(c.ID), Cidr: c.CIDR.String(), State: gen.IPClaimState(c.State), Source: gen.IPClaimSource(c.Source),
-		CreatedAt: c.CreatedAt, ProvenAt: c.ProvenAt, LastSeenAt: c.LastSeenAt, AutoDelete: c.AutoDelete}
+		CreatedAt: c.CreatedAt, ProvenAt: c.ProvenAt, LastSeenAt: c.LastSeenAt, AutoDelete: c.AutoDelete, City: city, Isp: isp}
 	return out
 }
 
@@ -142,7 +142,7 @@ func (s *Server) ListAuthorizedIps(ctx context.Context, req gen.ListAuthorizedIp
 			c := encodeCursor(pr.TenantID, rows[len(rows)-1].CreatedAt, rows[len(rows)-1].ID)
 			out.NextCursor = &c
 		}
-		out.Items = authorizedListOut(rows)
+		out.Items = authorizedListOut(s.placeAuthorized(rows))
 		return nil
 	})
 	return out, err
@@ -161,7 +161,7 @@ func (s *Server) AddAuthorizedIps(ctx context.Context, req gen.AddAuthorizedIpsR
 	if err != nil {
 		return nil, profileError(err)
 	}
-	return gen.AddAuthorizedIps201JSONResponse{Items: authorizedListOut(rows)}, nil
+	return gen.AddAuthorizedIps201JSONResponse{Items: authorizedListOut(s.placeAuthorized(rows))}, nil
 }
 
 // PatchAuthorizedIp is PATCH /endpoints/{id}/authorized-ips/{aid}.
@@ -181,7 +181,7 @@ func (s *Server) PatchAuthorizedIp(ctx context.Context, req gen.PatchAuthorizedI
 	if err != nil {
 		return nil, profileError(err)
 	}
-	return gen.PatchAuthorizedIp200JSONResponse(authorizedOut(row)), nil
+	return gen.PatchAuthorizedIp200JSONResponse(authorizedOut(s.placeAuthorized([]store.AuthorizedRow{row})[0])), nil
 }
 
 // DeleteAuthorizedIps is POST /endpoints/{id}/authorized-ips:delete.
@@ -222,7 +222,8 @@ func (s *Server) ListIpClaims(ctx context.Context, req gen.ListIpClaimsRequestOb
 		}
 		rows, err := tx.ClaimList(uuid.UUID(req.Id))
 		for _, c := range rows {
-			out.Claims = append(out.Claims, claimOut(c))
+			city, isp := s.placeOf(c.CIDR)
+			out.Claims = append(out.Claims, claimOut(c, city, isp))
 		}
 		return err
 	})
@@ -242,7 +243,8 @@ func (s *Server) SetIpClaimAutoDelete(ctx context.Context, req gen.SetIpClaimAut
 	if err != nil {
 		return nil, profileError(err)
 	}
-	return gen.SetIpClaimAutoDelete200JSONResponse(claimOut(c)), nil
+	city, isp := s.placeOf(c.CIDR)
+	return gen.SetIpClaimAutoDelete200JSONResponse(claimOut(c, city, isp)), nil
 }
 
 // claimLinkURL is the address of a link: https://<claim host>/c/<value> (P3 7.5). The host is the claim host and never the panel

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -351,7 +352,7 @@ func TestEndpointColumnConstraints(t *testing.T) {
 // tenantExec runs a statement as the tenant role for a tenant and returns its error. A statement that matches no
 // row is not an error.
 func (h *harness) tenantExec(tenant uuid.UUID, sql string, args ...any) error {
-	s := h.db.Store(h.ctx, h.t, store.RoleTenant)
+	s := h.tenantStore()
 	return s.WithTenant(h.ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
 		_, err := tx.DB().Exec(tx.Context(), sql, args...)
 		return err
@@ -411,7 +412,7 @@ func TestEndpointViews(t *testing.T) {
 	}
 
 	read := func(who uuid.UUID, sql string, args ...any) (out []string) {
-		s := h.db.Store(h.ctx, t, store.RoleTenant)
+		s := h.tenantStore()
 		if err := s.WithTenant(h.ctx, who, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
 			rows, err := tx.DB().Query(tx.Context(), sql, args...)
 			if err != nil {
@@ -529,7 +530,7 @@ func TestProfileCountsCost(t *testing.T) {
 	exec(`ANALYZE ctrlz.endpoints`)
 	exec(`ANALYZE ctrlz.profiles`)
 
-	s := h.db.Store(h.ctx, t, store.RoleTenant)
+	s := h.tenantStore()
 	var plan string
 	counts := map[uuid.UUID]int{}
 	if err := s.WithTenant(h.ctx, A.Tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
@@ -649,4 +650,133 @@ func at(base string, off int) string {
 	a := netip.MustParseAddr(base).As4()
 	a[3] += byte(off)
 	return netip.AddrFrom4(a).String()
+}
+
+// appleStale reads apple_profile_stale of one Endpoint through the real store read (the Endpoint columns of the API), as the
+// tenant role under that tenant's setting, so the grants and the zone_ca policy of ctrlz_tenant are part of what is tested.
+func (h *harness) appleStale(tenant, endpoint uuid.UUID) bool {
+	h.t.Helper()
+	var stale bool
+	s := h.tenantStore()
+	if err := s.WithTenant(h.ctx, tenant, store.TxOpts{ReadOnly: true}, func(tx store.Tx) error {
+		row, ok, err := tx.EndpointGet(endpoint)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			h.t.Fatalf("endpoint %s is not visible to its own tenant", endpoint)
+		}
+		stale = row.AppleStale
+		return nil
+	}); err != nil {
+		h.t.Fatalf("read endpoint: %v", err)
+	}
+	return stale
+}
+
+// TestAppleProfileStaleRoot is the second half of T-248 (P4 3.2 item 6): a profile is also stale when it is older than
+// domain_settings.changed_at or older than the insert time (created_at) of the active zone_ca row, and one tenant's own change never marks
+// the other tenant's profile. The test sets the rows; no CA is rotated.
+func TestAppleProfileStaleRoot(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	A, B := h.A, h.B
+	gen := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := h.super.Exec(h.ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	// Both tenants downloaded a profile at gen, from the values their Endpoint holds now.
+	download := func(ep uuid.UUID, at time.Time) {
+		exec(`UPDATE ctrlz.endpoints SET apple_profile_generated_at = $2, apple_profile_pair_version = pair_version,
+  apple_profile_resolver_id = resolver_id WHERE id = $1`, ep, at)
+	}
+	setChanged := func(at *time.Time) { exec(`UPDATE ctrlz.domain_settings SET changed_at = $1`, at) }
+	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
+	// zone inserts a zone CA row that came to exist at created. The hub backdates NotBefore by five minutes (hubpki), so the
+	// row carries that skew: a comparison against not_before would miss a profile downloaded inside the window.
+	zone := func(state string, created time.Time) {
+		exec(`INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source, created_at)
+  VALUES ('zone_ca', 'x', $1::timestamptz - interval '5 minutes', $1::timestamptz + interval '3650 days', $2, 'issued', $1::timestamptz)`, created, state)
+	}
+	at := func(d time.Duration) *time.Time { v := gen.Add(d); return &v }
+	want := func(why string, a, b bool) {
+		t.Helper()
+		if got := h.appleStale(A.Tenant, A.Endpoint); got != a {
+			t.Errorf("%s: tenant A stale = %v, want %v", why, got, a)
+		}
+		if got := h.appleStale(B.Tenant, B.Endpoint); got != b {
+			t.Errorf("%s: tenant B stale = %v, want %v", why, got, b)
+		}
+	}
+
+	// No profile yet: never stale, whatever the domain and the root did.
+	setChanged(at(time.Hour))
+	zone("active", gen.Add(time.Hour))
+	want("no profile downloaded", false, false)
+	setChanged(nil)
+	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
+
+	download(A.Endpoint, gen)
+	download(B.Endpoint, gen)
+	want("fresh profile, no domain change, no zone CA row", false, false)
+
+	// The domain. A change before the download and one at the same instant leave it alone (the rule is "older than").
+	setChanged(at(-time.Minute))
+	want("domain changed before the download", false, false)
+	setChanged(at(0))
+	want("domain changed at the instant of the download", false, false)
+	setChanged(at(time.Second))
+	want("domain changed after the download", true, true)
+
+	// A new download after the change makes A current again, and B, which did not download, stays stale: the flag is per profile.
+	download(A.Endpoint, gen.Add(time.Minute))
+	want("A downloaded again after the domain change", false, true)
+	setChanged(nil)
+	want("domain change cleared (NULL)", false, false)
+	download(A.Endpoint, gen)
+
+	// The private root: only the active row counts, the largest not_before of the active ones.
+	zone("active", gen.Add(-24*time.Hour))
+	want("active zone CA older than the download", false, false)
+	zone("retired", gen.Add(48*time.Hour))
+	zone("pending", gen.Add(48*time.Hour))
+	want("a retired or pending zone CA newer than the download is no root change", false, false)
+	zone("active", gen.Add(time.Hour))
+	want("active zone CA issued after the download", true, true)
+	exec(`UPDATE ctrlz.certificates SET state = 'retired' WHERE kind = 'zone_ca' AND created_at = $1`, gen.Add(time.Hour))
+	want("the newer zone CA retired again", false, false)
+	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
+	zone("active", gen)
+	want("active zone CA inserted at the instant of the download", false, false)
+	// The skew window: inserted after the download, but its not_before (created minus five minutes) is before it.
+	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
+	zone("active", gen.Add(10*time.Second))
+	want("active zone CA inserted ten seconds after the download, its not_before backdated before it", true, true)
+	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
+	zone("active", gen)
+	// A row of another kind with a later not_before is no root.
+	exec(`INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source, created_at)
+  VALUES ('node_ca', 'x', $1::timestamptz, $1::timestamptz + interval '3650 days', 'active', 'issued', $1::timestamptz)`, gen.Add(time.Hour))
+	want("a node CA issued after the download", false, false)
+
+	// Two tenants: one tenant's own edits mark its own profile alone. The global times are quiet here.
+	exec(`UPDATE ctrlz.endpoints SET pair_version = pair_version + 1 WHERE id = $1`, A.Endpoint)
+	want("A's pair changed", true, false)
+	download(A.Endpoint, gen)
+	want("A downloaded after its pair change", false, false)
+	if err := h.tenantExec(A.Tenant, `UPDATE ctrlz.endpoints SET resolver_id = $2 WHERE id = $1`, A.Endpoint, strings.Repeat("c", 26)); err != nil {
+		t.Fatal(err)
+	}
+	want("A's resolver id changed", true, false)
+	download(A.Endpoint, gen)
+	// A tenant that writes to the other's Endpoint changes nothing, so B's profile stays as it was.
+	if err := h.tenantExec(B.Tenant, `UPDATE ctrlz.endpoints SET resolver_id = $2 WHERE id = $1`, A.Endpoint, strings.Repeat("d", 26)); err != nil {
+		t.Fatal(err)
+	}
+	want("B's statement against A's Endpoint", false, false)
+	exec(`UPDATE ctrlz.endpoints SET pair_version = pair_version + 1 WHERE id = $1`, B.Endpoint)
+	want("B's pair changed", false, true)
 }

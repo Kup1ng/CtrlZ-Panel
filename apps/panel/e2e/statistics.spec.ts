@@ -1,8 +1,9 @@
+import type {Locator} from "@playwright/test";
 import {errorBody} from "@ctrlz/api-client/testing/fixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {ENDPOINT} from "./endpoints-support.ts";
-import {LANGS, PROFILE} from "./profiles-support.ts";
+import {LANGS, PROFILE, type Lang} from "./profiles-support.ts";
 import {
   analyticsCalls,
   analyticsText,
@@ -25,6 +26,79 @@ import {
 // some cases are on purpose.
 
 test.use({viewport: {width: 1280, height: 800}, allowConsole: [/status of 5\d\d/]});
+
+// The chart's zoom (T-277). The series is 48 half-hour steps. What follows a zoom is the table under the chart and the "Showing ... to ..." line:
+// the page asks the server for no finer step and the KPIs stay on the whole range (spec p5-analytics 8.5, D65).
+const STEPS = seriesFixture().points;
+
+type ChartMode = "line" | "bars";
+
+/** One reading of where each step is drawn, in viewport pixels, from the chart's own SVG. Empty while the chart has not drawn all of its marks. */
+async function readStepCentres(chart: Locator, mode: ChartMode): Promise<number[]> {
+  if (mode === "line") {
+    const curve = chart.locator("path.recharts-line-curve");
+    if ((await curve.count()) === 0) return [];
+    // "M x,y L x,y ..." of a linear line: every other number is an x, in the SVG's own pixels.
+    return curve.first().evaluate((path) => {
+      const svg = (path as unknown as SVGPathElement).ownerSVGElement!;
+      const left = svg.getBoundingClientRect().left;
+      const numbers = (path.getAttribute("d") ?? "").match(/-?\d+(?:\.\d+)?/g) ?? [];
+      return numbers.map(Number).filter((_, i) => i % 2 === 0).map((x) => left + x);
+    });
+  }
+  // Three bars share a band and are laid out in the order of the series, so the middle series' bars (one per step) are centred on their band.
+  const centres = await chart.locator(".recharts-bar-rectangle").evaluateAll((bars) =>
+    bars.map((bar) => {
+      const r = bar.getBoundingClientRect();
+      return r.left + r.width / 2;
+    }),
+  );
+  return centres.length === 3 * STEPS.length ? centres.slice(STEPS.length, 2 * STEPS.length) : [];
+}
+
+/**
+ * Where each step is drawn: the oracle that a drag is measured against. ResponsiveContainer measures after mount and after a mode switch, and a
+ * scrollbar can change the plot's width when the other cards finish loading, so the marks are read until a full set has stood still between two
+ * readings, and only then used for pointer positions.
+ */
+async function drawnStepCentres(chart: Locator, mode: ChartMode): Promise<number[]> {
+  let previous: number[] = [];
+  await expect
+    .poll(
+      async () => {
+        const current = await readStepCentres(chart, mode);
+        const still = current.length === STEPS.length && current.length === previous.length && current.every((x, i) => Math.abs(x - previous[i]!) < 0.5);
+        previous = current;
+        return still;
+      },
+      {message: `the ${mode} chart's ${STEPS.length} steps are drawn and settled`},
+    )
+    .toBe(true);
+  return previous;
+}
+
+const tableRows = (chart: Locator, lang: Lang) => chart.getByRole("region", {name: analyticsText(lang, "chart.table.caption")}).locator("tbody tr");
+
+/** One table row holds the three counts and the total of step `i`, written as the page writes numbers. */
+async function expectStepRow(row: Locator, lang: Lang, i: number) {
+  const p = STEPS[i]!;
+  await expect(row.locator("td")).toHaveText([nf(lang, p.block), nf(lang, p.bypass), nf(lang, p.redirect), nf(lang, p.block + p.bypass + p.redirect)]);
+}
+
+/** The table shows exactly steps `lo` to `hi`, and the "Showing" line starts at the time of the first of them. */
+async function expectZoomedTo(chart: Locator, lang: Lang, lo: number, hi: number) {
+  const rows = tableRows(chart, lang);
+  await expect(rows).toHaveCount(hi - lo + 1);
+  await expectStepRow(rows.first(), lang, lo);
+  await expectStepRow(rows.last(), lang, hi);
+  const firstTime = (await rows.first().locator("th").textContent())!.trim();
+  await expect(chart.getByTestId("stats-range")).toContainText(firstTime);
+}
+
+async function openTable(chart: Locator, lang: Lang) {
+  await chart.getByText(analyticsText(lang, "chart.table.show")).click();
+  await expect(tableRows(chart, lang)).toHaveCount(STEPS.length);
+}
 
 for (const {lang, dir} of LANGS) {
   const text = (path: string, values: Record<string, string | number> = {}) => analyticsText(lang, path, values);
@@ -62,6 +136,135 @@ for (const {lang, dir} of LANGS) {
       expect(await page.evaluate(() => localStorage.getItem("ctrlz.analytics.chart"))).toBe("bars");
       await page.reload();
       await expect(page.getByTestId("stats-chart")).toHaveAttribute("data-mode", "bars");
+    });
+
+    test("T-277: the plot is drawn where the zoom thinks it is: the first and last step sit at the plot's two edges", async ({page, context, baseURL}) => {
+      await openStatistics(context, baseURL);
+      await page.goto(statisticsPath(lang));
+      const chart = page.getByTestId("stats-chart");
+      const plot = chart.getByTestId("stats-plot");
+      await plot.scrollIntoViewIfNeeded();
+      await drawnStepCentres(chart, "line");
+      // A drag turns a pointer position into a step with a 44px axis on the start side and an 8px margin on the end side (StatsChart). The line must start
+      // and end there, or a drag would pick another step than the one under the pointer. The box and the line are read together and again until they
+      // agree, so a width that changes between two readings is not taken for a wrong offset.
+      await expect
+        .poll(async () => {
+          const box = (await plot.boundingBox())!;
+          const xs = await readStepCentres(chart, "line");
+          if (xs.length !== STEPS.length) return Number.POSITIVE_INFINITY;
+          return Math.max(Math.abs(xs[0]! - (box.x + 44)), Math.abs(xs.at(-1)! - (box.x + box.width - 8)));
+        })
+        .toBeLessThan(1.5);
+    });
+
+    for (const drag of [
+      {mode: "line" as const, from: 10, to: 30},
+      // The other way round, over bars, which own bands instead of sitting on points.
+      {mode: "bars" as const, from: 36, to: 12},
+    ]) {
+      test(`T-277: a mouse drag over the ${drag.mode} picks a span, shades it, and zooms the numbers to it (step ${drag.from} to ${drag.to})`, async ({page, context, baseURL}) => {
+        await openStatistics(context, baseURL);
+        await page.goto(statisticsPath(lang));
+        const chart = page.getByTestId("stats-chart");
+        if (drag.mode === "bars") await chart.getByRole("radio", {name: text("chart.type.bars")}).click();
+        await expect(chart).toHaveAttribute("data-mode", drag.mode);
+        await openTable(chart, lang);
+        const plot = chart.getByTestId("stats-plot");
+        await plot.scrollIntoViewIfNeeded();
+        const xs = await drawnStepCentres(chart, drag.mode);
+        const box = (await plot.boundingBox())!;
+        const y = box.y + 100;
+        const lo = Math.min(drag.from, drag.to);
+        const hi = Math.max(drag.from, drag.to);
+        const start = chart.getByRole("slider", {name: text("chart.zoom.start")});
+        const end = chart.getByRole("slider", {name: text("chart.zoom.end")});
+        await expect(chart.getByTestId("stats-shade")).toHaveCount(0);
+
+        await page.mouse.move(xs[drag.from]!, y);
+        await page.mouse.down();
+        await page.mouse.move(xs[drag.to]!, y, {steps: 8});
+        // Before the pointer is released the span is only pending: shaded, the handles on its two steps, the table still whole.
+        await expect(chart.getByTestId("stats-shade")).toBeVisible();
+        await expect(start).toHaveAttribute("aria-valuenow", String(lo));
+        await expect(end).toHaveAttribute("aria-valuenow", String(hi));
+        await expect(tableRows(chart, lang)).toHaveCount(STEPS.length);
+        await page.mouse.up();
+
+        await expectZoomedTo(chart, lang, lo, hi);
+        // The view is now the span: the handles stand at its two ends, and nothing is pending.
+        await expect(start).toHaveAttribute("aria-valuenow", "0");
+        await expect(end).toHaveAttribute("aria-valuenow", String(hi - lo));
+        await expect(chart.getByTestId("stats-shade")).toHaveCount(0);
+        await expect(chart.getByRole("button", {name: text("chart.zoom.reset")})).toBeVisible();
+      });
+    }
+
+    test("T-277: a press without a drag does not zoom", async ({page, context, baseURL}) => {
+      await openStatistics(context, baseURL);
+      await page.goto(statisticsPath(lang));
+      const chart = page.getByTestId("stats-chart");
+      await openTable(chart, lang);
+      const plot = chart.getByTestId("stats-plot");
+      await plot.scrollIntoViewIfNeeded();
+      const xs = await drawnStepCentres(chart, "line");
+      const box = (await plot.boundingBox())!;
+      await page.mouse.click(xs[20]!, box.y + 100);
+      await expect(chart.getByTestId("stats-shade")).toHaveCount(0);
+      await expect(chart.getByRole("button", {name: text("chart.zoom.reset")})).toHaveCount(0);
+      await expect(tableRows(chart, lang)).toHaveCount(STEPS.length);
+    });
+
+    test("T-277: the two handles move by keyboard, the physical right key is later in both languages, Enter zooms and Reset zoom returns", async ({page, context, baseURL}) => {
+      await openStatistics(context, baseURL);
+      await page.goto(statisticsPath(lang));
+      const chart = page.getByTestId("stats-chart");
+      await openTable(chart, lang);
+      const start = chart.getByRole("slider", {name: text("chart.zoom.start")});
+      const end = chart.getByRole("slider", {name: text("chart.zoom.end")});
+      const last = STEPS.length - 1;
+      await start.scrollIntoViewIfNeeded();
+      await expect(start).toHaveAttribute("aria-valuenow", "0");
+      await expect(end).toHaveAttribute("aria-valuenow", String(last));
+      // The span is the whole range, so there is nothing to zoom to yet.
+      await expect(chart.getByRole("button", {name: text("chart.zoom.apply")})).toBeDisabled();
+
+      // The plot and its rail run left to right in Persian too, so the key that points right moves a handle to a later step in both.
+      for (let i = 0; i < 3; i++) await start.press("ArrowRight");
+      for (let i = 0; i < 2; i++) await end.press("ArrowLeft");
+      await expect(start).toHaveAttribute("aria-valuenow", "3");
+      await expect(end).toHaveAttribute("aria-valuenow", String(last - 2));
+      await expect(chart.getByTestId("stats-shade")).toBeVisible();
+      await expect(chart.getByRole("button", {name: text("chart.zoom.apply")})).toBeEnabled();
+      // A handle is spoken as the date and time of its step, the same text as that step's row in the table.
+      await expect(start).toHaveAttribute("aria-valuetext", (await tableRows(chart, lang).nth(3).locator("th").textContent())!.trim());
+      // Nothing moved the table yet.
+      await expect(tableRows(chart, lang)).toHaveCount(STEPS.length);
+
+      await start.press("Enter");
+      await expectZoomedTo(chart, lang, 3, last - 2);
+      await expect(start).toHaveAttribute("aria-valuenow", "0");
+      await expect(end).toHaveAttribute("aria-valuenow", String(last - 5));
+      await expect(chart.getByTestId("stats-shade")).toHaveCount(0);
+
+      // Inside the zoom: Home puts the end handle one step past the start (it stops one step short of the other), and Escape drops a pending span.
+      await end.press("Home");
+      await expect(end).toHaveAttribute("aria-valuenow", "1");
+      await expect(chart.getByTestId("stats-shade")).toBeVisible();
+      await end.press("Escape");
+      await expect(end).toHaveAttribute("aria-valuenow", String(last - 5));
+      await expect(start).toHaveAttribute("aria-valuenow", "0");
+      await expect(chart.getByTestId("stats-shade")).toHaveCount(0);
+      await expectZoomedTo(chart, lang, 3, last - 2);
+
+      await chart.getByRole("button", {name: text("chart.zoom.reset")}).click();
+      await expect(tableRows(chart, lang)).toHaveCount(STEPS.length);
+      await expectStepRow(tableRows(chart, lang).first(), lang, 0);
+      await expectStepRow(tableRows(chart, lang).last(), lang, last);
+      await expect(start).toHaveAttribute("aria-valuenow", "0");
+      await expect(end).toHaveAttribute("aria-valuenow", String(last));
+      await expect(chart.getByRole("button", {name: text("chart.zoom.reset")})).toHaveCount(0);
+      await expect(chart.getByTestId("stats-range")).toHaveCount(0);
     });
 
     test("T-278: the range menu asks for the range, the URL keeps it, and a range past the retention is disabled with its reason", async ({page, context, baseURL}) => {

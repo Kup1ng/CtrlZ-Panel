@@ -342,6 +342,13 @@ func TestNetworkNamesFollowTheASNFile(t *testing.T) {
 	if s.NetworkName(15169) != "Google LLC" || s.NetworkName(13335) != "Cloudflare, Inc." || s.NetworkName(1) != "1" {
 		t.Fatal("names wrong")
 	}
+	// NetworkLookup tells a name from the number that stands in for one: the statistics list leaves the label empty for the second.
+	if n, ok := s.NetworkLookup(15169); !ok || n != "Google LLC" {
+		t.Fatalf("a named number: %q %v", n, ok)
+	}
+	if n, ok := s.NetworkLookup(1); ok || n != "" {
+		t.Fatalf("an unnamed number came back as %q %v", n, ok)
+	}
 	// A damaged names file is refused and the pages show numbers.
 	dir2 := t.TempDir()
 	a2 := goodSet(t, dir2)

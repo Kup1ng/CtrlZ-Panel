@@ -17,6 +17,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubacme"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubblock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubcatalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubctl"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubdomtest"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hub/hubinstall"
@@ -99,6 +100,11 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	if err != nil {
 		return nil, err
 	}
+	// The catalogue's tables (p6-catalog 11.2): served on FetchBlob from their own volume, which the worker writes and the hub reads through one os.Root.
+	// Without a directory or a store the hub serves none, and a node that is told of a catalogue asks for its files in vain (hubxfer: NotFound).
+	if d.CatalogDir != "" && d.Stores.Catalog != nil {
+		h.catalog = hubcatalog.New(hubcatalog.Config{Store: d.Stores.Catalog, Dir: d.CatalogDir, Log: d.Log})
+	}
 	h.lease = hubctl.NewLease(d.Stores.Lease, uuid.NewString(), d.Now, d.Log)
 	tr := hubctl.NewTrackers(d.Now)
 	h.trackers, h.arts = tr, arts
@@ -161,8 +167,9 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	if d.Stores.Tel != nil {
 		cfg := hubtel.Config{
 			Trackers: tr, Store: d.Stores.Tel, Outside: d.Stores.Outside, Directory: dir, Ingest: ingest, Now: d.Now, Log: d.Log,
-			FreeOn: func() bool { return h.feed != nil && h.feed.FreeOn() },
-			Live:   keeperNodes{h}.Members,
+			FreeOn:          func() bool { return h.feed != nil && h.feed.FreeOn() },
+			CatalogReleased: h.catalogReleased,
+			Live:            keeperNodes{h}.Members,
 		}
 		if blockKeys != nil {
 			cfg.BlockKeys = blockKeys
@@ -216,7 +223,7 @@ func (h *Hub) nodeHub(install *hubinstall.Handler) (hubv1.NodeHubServer, error) 
 	}
 	h.wireFailover(d)
 	h.feed.OnFreeOff = h.ctl.FreeOff
-	xfer := hubxfer.New(hubxfer.Service{Log: d.Stores.Transfer, Bounds: h.Roll, Files: arts, Bundles: install, Wanted: d.Stores.Wanted, Signer: signer, Deciding: h.lease.Held, Now: d.Now, Logger: d.Log})
+	xfer := hubxfer.New(hubxfer.Service{Log: d.Stores.Transfer, Bounds: h.Roll, Files: arts, Catalog: h.catalogFiles(), Bundles: install, Wanted: d.Stores.Wanted, Signer: signer, Deciding: h.lease.Held, Now: d.Now, Logger: d.Log})
 	return &nodeHub{ctl: h.ctl, xfer: xfer, tel: h.tel}, nil
 }
 

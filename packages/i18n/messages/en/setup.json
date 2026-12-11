@@ -251,7 +251,7 @@
     "linkLabel": "Download link",
     "expires": "Valid until {when}",
     "staleTitle": "Download it again",
-    "staleText": "The endpoint ID or the DNS addresses changed after you downloaded the profile. Build a new profile and install it again."
+    "staleText": "The endpoint ID, the DNS addresses, the service domain or the private root certificate changed after you downloaded the profile. Build a new profile and install it again."
   },
   "link": {
     "another": "Make another link",

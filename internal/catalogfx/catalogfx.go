@@ -1,12 +1,12 @@
 // Package catalogfx writes a catalog version from a fixture file in the format of shared/vectors/fixtures (P4 6.3), so that
-// the compiler has a catalog to carry and the nodes something to apply until P6 brings the real importer.
+// the compiler has a catalog to carry and the nodes something to apply when no importer has run (a lab, a development panel).
 //
 // It is for the lab and development. The command that calls it (`ctrlz catalog load-fixture FILE`) refuses a production
-// build. What it writes is what the compiler reads (6.2, CatalogRef): a catalog_versions row that is current, with the key of
-// the fixture, and a catalog_filter_table row for each filter table of the fixture whose filter and mode the seed knows by
-// wire id. The tables are CZGT files in the artifact store, named by hash, and carry the number of the new version. A fixture
-// filter the seed does not have is counted and left out, because catalog_filter_table has a foreign key to the seed's modes;
-// the service and category tables have no table of their own before P6 (catalog_file), so they are not written.
+// build. The fixture is made a version the way the importer makes one (p6-catalog 6.4, 6.5): a staged row, its filter tables, the
+// service, category and never-proxied files (catalog_file) and the rewrites, then the release, which takes the release lock and moves the
+// states. What the compiler reads from it is what it reads from a real version (11.1). A fixture filter the seed does not have is counted
+// and left out, because catalog_filter_table has a foreign key to the seed's modes; a fixture with no services, categories or never-proxied
+// names has no such file (a node refuses an empty never-proxied table).
 //
 // The file is read, not imported: shared/vectors is a test package (it holds a *testing.T runner), and no production code may
 // import it.
@@ -24,8 +24,8 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Shared/gtable"
 	"github.com/Kup1ng/CtrlZ-Shared/names"
+	"github.com/Kup1ng/CtrlZ-Shared/sysnames"
 
-	"github.com/Kup1ng/CtrlZ-Panel/internal/compiler"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
 )
 
@@ -34,9 +34,17 @@ const MaxFixture = 16 << 20
 
 // Result says what was written.
 type Result struct {
-	Version int64
-	Tables  int
-	Skipped int
+	Version  int64
+	Tables   int // filter tables
+	Skipped  int // filter tables left out because the seed does not have the filter or mode
+	Files    int // service, category and never-proxied tables
+	Rewrites int
+}
+
+// Files is where the table files go, named by their SHA-256. compiler.Artifacts satisfies it, and so does a list of stores (the command writes
+// the catalogue tree of p6-catalog 3.3 and, until the hub serves from that tree, the artifacts volume it still reads).
+type Files interface {
+	Put(hash []byte, data []byte) error
 }
 
 // fixture is the part of a vectors fixture this loader reads. Other members (profiles, endpoints, geo) are ignored.
@@ -48,6 +56,18 @@ type fixture struct {
 			Mode    uint16   `json:"mode"`
 			Domains []string `json:"domains"`
 		} `json:"filters"`
+		Services []struct {
+			Wire    uint32   `json:"wire"`
+			Domains []string `json:"domains"`
+		} `json:"services"`
+		Categories []struct {
+			Domain string `json:"domain"`
+			Mask   uint32 `json:"mask"`
+			SvcCat uint8  `json:"svc_cat"`
+		} `json:"categories"`
+		NoRedirect []string          `json:"no_redirect"`
+		SafeSearch map[string]string `json:"safe_search"`
+		YouTube    map[string]string `json:"youtube"`
 	} `json:"catalog"`
 }
 
@@ -56,20 +76,47 @@ type table struct {
 	entries      []gtable.Entry
 }
 
-// parse reads the fixture file into one table per (filter, mode) wire pair, in wire order.
-func parse(data []byte) (key []byte, tables []table, err error) {
+// entryOf reads one fixture domain: "full:" is an exact name, "suffix:" or no prefix a suffix name.
+func entryOf(d string) (gtable.Entry, error) {
+	e := gtable.Entry{}
+	if v, ok := strings.CutPrefix(d, "full:"); ok {
+		e.Exact, d = true, v
+	} else if v, ok := strings.CutPrefix(d, "suffix:"); ok {
+		d = v
+	}
+	n, err := names.FromString(d)
+	if err != nil {
+		return e, fmt.Errorf("fixture domain %q: %w", d, err)
+	}
+	e.Name = append([]byte(nil), n.Wire()...)
+	return e, nil
+}
+
+// parsed is the fixture as it becomes a version.
+type parsed struct {
+	key     []byte
+	filters []table
+	service []gtable.Entry
+	cats    []gtable.Entry
+	noRedir []gtable.Entry
+	safe    [][2]string // name, target
+	youtube [][2]string
+}
+
+// parse reads the fixture file into one table per (filter, mode) wire pair, in wire order, and the entries of the other tables.
+func parse(data []byte) (p parsed, err error) {
 	if len(data) > MaxFixture {
-		return key, nil, errors.New("the fixture file is too large")
+		return p, errors.New("the fixture file is too large")
 	}
 	var f fixture
 	if err := json.Unmarshal(data, &f); err != nil {
-		return key, nil, errors.New("the fixture file is not JSON of the vectors format")
+		return p, errors.New("the fixture file is not JSON of the vectors format")
 	}
 	raw, err := hex.DecodeString(f.Catalog.KeyHex)
 	if err != nil || len(raw) != 16 {
-		return key, nil, errors.New("the fixture's catalog key is not 16 bytes")
+		return p, errors.New("the fixture's catalog key is not 16 bytes")
 	}
-	key = raw
+	p.key = raw
 	by := map[uint32]*table{}
 	for _, fl := range f.Catalog.Filters {
 		w := uint32(fl.ID)<<16 | uint32(fl.Mode)
@@ -79,68 +126,84 @@ func parse(data []byte) (key []byte, tables []table, err error) {
 			by[w] = t
 		}
 		for _, d := range fl.Domains {
-			e := gtable.Entry{}
-			if v, ok := strings.CutPrefix(d, "full:"); ok {
-				e.Exact, d = true, v
-			} else if v, ok := strings.CutPrefix(d, "suffix:"); ok {
-				d = v
-			}
-			n, err := names.FromString(d)
+			e, err := entryOf(d)
 			if err != nil {
-				return key, nil, fmt.Errorf("fixture domain %q: %w", d, err)
+				return p, err
 			}
-			e.Name = append([]byte(nil), n.Wire()...)
 			t.entries = append(t.entries, e)
 		}
 	}
 	for _, t := range by {
-		tables = append(tables, *t)
+		p.filters = append(p.filters, *t)
 	}
-	sort.Slice(tables, func(i, j int) bool {
-		if tables[i].filter != tables[j].filter {
-			return tables[i].filter < tables[j].filter
+	sort.Slice(p.filters, func(i, j int) bool {
+		if p.filters[i].filter != p.filters[j].filter {
+			return p.filters[i].filter < p.filters[j].filter
 		}
-		return tables[i].mode < tables[j].mode
+		return p.filters[i].mode < p.filters[j].mode
 	})
-	return key, tables, nil
+	for _, s := range f.Catalog.Services {
+		for _, d := range s.Domains {
+			e, err := entryOf(d)
+			if err != nil {
+				return p, err
+			}
+			e.Wire = s.Wire
+			p.service = append(p.service, e)
+		}
+	}
+	for _, c := range f.Catalog.Categories {
+		e, err := entryOf(c.Domain)
+		if err != nil {
+			return p, err
+		}
+		e.Mask, e.SvcCat = c.Mask, c.SvcCat
+		p.cats = append(p.cats, e)
+	}
+	for _, row := range f.Catalog.NoRedirect {
+		text, host := strings.CutPrefix(row, "host:")
+		n, err := names.FromString(text)
+		if err != nil {
+			return p, fmt.Errorf("fixture never-proxied name %q: %w", text, err)
+		}
+		p.noRedir = append(p.noRedir, gtable.Entry{Name: append([]byte(nil), n.Wire()...), Exact: host})
+	}
+	pairs := func(m map[string]string) (out [][2]string) {
+		for k, v := range m {
+			out = append(out, [2]string{k, v})
+		}
+		sort.Slice(out, func(i, j int) bool { return out[i][0] < out[j][0] })
+		return out
+	}
+	p.safe, p.youtube = pairs(f.Catalog.SafeSearch), pairs(f.Catalog.YouTube)
+	return p, nil
 }
 
-// Load makes the fixture in data the current catalog version. st is opened as ctrlz_worker (S, I and U on the catalog tables).
-func Load(ctx context.Context, st *store.Store, arts compiler.Artifacts, data []byte) (Result, error) {
-	key, tables, err := parse(data)
+// Load makes the fixture in data the current catalog version. st is opened as ctrlz_worker (S, I and U on the catalog tables, and the release
+// lock), and everything is one transaction: a failure leaves the old version current and no staged row. Files are written before the row that
+// names them, so a row with no file never exists; a file with no row is only space, and the worker's hourly step deletes it.
+func Load(ctx context.Context, st *store.Store, files Files, data []byte) (Result, error) {
+	p, err := parse(data)
 	if err != nil {
 		return Result{}, err
 	}
 	var res Result
 	err = st.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
-		cur, err := g.FixtureCurrent()
-		if err != nil {
+		res = Result{}
+		sys := int64(sysnames.Version)
+		if res.Version, err = g.CatalogVersionStage(p.key, &sys, "fixture", []byte(`{}`)); err != nil {
 			return err
 		}
-		if res.Version, err = g.FixtureNextVersion(); err != nil {
-			return err
-		}
-		// One previous and one current at most (migration 0121): the old previous is retired first, then the current becomes previous, and
-		// only then the new version is written, because its tables have a foreign key to its row.
-		prev, err := g.FixturePrevious()
-		if err != nil {
-			return err
-		}
-		for _, v := range prev {
-			if err := g.FixtureRetire(v); err != nil {
-				return err
+		version := uint64(res.Version)
+		build := func(kind gtable.Kind, entries []gtable.Entry) (b, sum []byte, err error) {
+			b, err = (&gtable.Builder{Kind: kind, CatalogVersion: version, Key: [16]byte(p.key), Entries: entries}).Build()
+			if err != nil {
+				return nil, nil, err
 			}
+			h := sha256.Sum256(b)
+			return b, h[:], files.Put(h[:], b)
 		}
-		for _, v := range cur {
-			if err := g.FixtureDemote(v); err != nil {
-				return err
-			}
-		}
-		if err := g.FixtureVersionInsert(res.Version, key, 0); err != nil {
-			return err
-		}
-		res.Tables, res.Skipped = 0, 0
-		for _, t := range tables {
+		for _, t := range p.filters {
 			filter, mode, found, err := g.FixtureFilterMode(int(t.filter), int(t.mode))
 			if err != nil {
 				return err
@@ -149,21 +212,48 @@ func Load(ctx context.Context, st *store.Store, arts compiler.Artifacts, data []
 				res.Skipped++
 				continue
 			}
-			b, err := (&gtable.Builder{Kind: gtable.KindFilter, CatalogVersion: uint64(res.Version), Key: [16]byte(key), Entries: t.entries}).Build()
+			b, sum, err := build(gtable.KindFilter, t.entries)
 			if err != nil {
 				return err
 			}
-			sum := sha256.Sum256(b)
-			// The file first: a row that names a hash with no file is the worse failure, and a file with no row is only space.
-			if err := arts.Put(sum[:], b); err != nil {
-				return err
-			}
-			if err := g.FixtureTableInsert(filter, mode, res.Version, sum[:], int64(len(b)), int64(len(t.entries))); err != nil {
+			if err := g.CatalogFilterTableAdd(res.Version, filter, mode, sum, int64(len(b)), int64(len(t.entries))); err != nil {
 				return err
 			}
 			res.Tables++
 		}
-		return nil
+		for _, f := range []struct {
+			kind    gtable.Kind
+			name    string
+			entries []gtable.Entry
+		}{{gtable.KindService, "service", p.service}, {gtable.KindCategory, "category", p.cats}, {gtable.KindNoRedirect, "no_redirect", p.noRedir}} {
+			if len(f.entries) == 0 {
+				continue
+			}
+			b, sum, err := build(f.kind, f.entries)
+			if err != nil {
+				return err
+			}
+			if err := g.CatalogFileAdd(res.Version, f.name, sum, int64(len(b)), int64(len(f.entries))); err != nil {
+				return err
+			}
+			res.Files++
+		}
+		for _, r := range []struct {
+			kind string
+			rows [][2]string
+		}{{"safe_search", p.safe}, {"youtube", p.youtube}} {
+			for _, row := range r.rows {
+				if err := g.CatalogRewriteAdd(res.Version, r.kind, row[0], row[1]); err != nil {
+					return err
+				}
+				res.Rewrites++
+			}
+		}
+		if err := g.CatalogVersionBuilt(res.Version, []byte(`{}`), 0); err != nil {
+			return err
+		}
+		_, err := g.CatalogRelease(res.Version, false)
+		return err
 	})
 	return res, err
 }

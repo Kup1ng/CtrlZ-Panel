@@ -362,29 +362,44 @@ func (g GlobalTx) CompilerFreeDNS() (enabled bool, qps int, version uint64, err 
 	return enabled, int(q), uint64(v), nil
 }
 
-// CatalogVersionRow is the current row of catalog_versions and the filter tables of that version.
+// CatalogVersionRow is the current row of catalog_versions with what the compiler builds a CatalogRef from (p6-catalog 11.1): the filter
+// tables, the three single-file tables and the rewrites of that version. Sizes come from the rows, because the compiler reads no file.
 type CatalogVersionRow struct {
 	Version         uint64
 	Key             []byte
 	SysnamesVersion uint32
 	Tables          []CatalogTableRow
+	Files           []CatalogFile
+	Rewrites        []CatalogRewriteRow
 }
 
-// CatalogTableRow is one filter table of a catalog version: the wire id of the filter and of its mode, and the hash
-// the table file is named by.
+// CatalogTableRow is one filter table of a catalog version: the wire id of the filter and of its mode, the hash
+// the table file is named by and the size the row holds for it.
 type CatalogTableRow struct {
 	FilterWire uint16
 	ModeWire   uint16
 	Hash       []byte
+	Size       int64
+}
+
+// CatalogRewriteRow is one row of catalog_rewrites as stored: dotted host names and the kind (`safe_search` or `youtube`).
+type CatalogRewriteRow struct {
+	Kind   string
+	Name   string
+	Target string
 }
 
 const qCompilerCatalogCurrent = `SELECT version, key, COALESCE(sysnames_version, 0) FROM ctrlz.catalog_versions WHERE state = 'current' ORDER BY version DESC LIMIT 1`
 
-const qCompilerCatalogTables = `SELECT f.wire_id, m.wire_id, t.hash FROM ctrlz.catalog_filter_table t
+const qCompilerCatalogTables = `SELECT f.wire_id, m.wire_id, t.hash, t.size FROM ctrlz.catalog_filter_table t
 JOIN ctrlz.catalog_filter f ON f.id = t.filter_id JOIN ctrlz.catalog_filter_mode m ON m.filter_id = t.filter_id AND m.mode = t.mode
 WHERE t.version = $1 ORDER BY f.wire_id, m.wire_id`
 
-// CompilerCatalogCurrent reads the current catalog version, found false when there is none.
+const qCompilerCatalogRewrites = `SELECT kind, name, target FROM ctrlz.catalog_rewrites WHERE version = $1 ORDER BY kind, name`
+
+// CompilerCatalogCurrent reads the current catalog version with its tables, files and rewrites, found false when there is none. One
+// transaction, so the three lists are those of the version the first row names: a release moves the states and the rows of a version
+// are written before it is released, so a version that is current has them all.
 func (g GlobalTx) CompilerCatalogCurrent() (CatalogVersionRow, bool, error) {
 	var c CatalogVersionRow
 	var v, sys int64
@@ -401,13 +416,90 @@ func (g GlobalTx) CompilerCatalogCurrent() (CatalogVersionRow, bool, error) {
 	for rows.Next() {
 		var t CatalogTableRow
 		var f, m int32
-		if err := rows.Scan(&f, &m, &t.Hash); err != nil {
+		if err := rows.Scan(&f, &m, &t.Hash, &t.Size); err != nil {
 			return CatalogVersionRow{}, false, sanitize(err)
 		}
 		t.FilterWire, t.ModeWire = uint16(f), uint16(m)
 		c.Tables = append(c.Tables, t)
 	}
-	return c, true, sanitize(rows.Err())
+	if err := rows.Err(); err != nil {
+		return CatalogVersionRow{}, false, sanitize(err)
+	}
+	rows.Close()
+	if c.Files, err = g.CatalogFilesOf(v); err != nil {
+		return CatalogVersionRow{}, false, err
+	}
+	rw, err := g.tx.Query(g.ctx, qCompilerCatalogRewrites, v)
+	if err != nil {
+		return CatalogVersionRow{}, false, sanitize(err)
+	}
+	defer rw.Close()
+	for rw.Next() {
+		var r CatalogRewriteRow
+		if err := rw.Scan(&r.Kind, &r.Name, &r.Target); err != nil {
+			return CatalogVersionRow{}, false, sanitize(err)
+		}
+		c.Rewrites = append(c.Rewrites, r)
+	}
+	return c, true, sanitize(rw.Err())
+}
+
+// The catalog versions that two nodes failed (p4-nodes 6.4, p6-catalog 6.5). The node reports a table that matches its hash and does not open as a
+// QuarantineReport whose item is the table's hash, at its own applied seq (Node reportCatalogBlob), and the hub stores the item as hex. The seq is
+// the node's head when it judged the set, not the seq of the entry that carried the reference, and two nodes judge at different heads, so the
+// version is found by the hash: the current and previous versions that hold a table or file of that hash. Only an active node counts (a revoked
+// node's rows stay but no longer speak for the fleet). The same item and reason from two distinct nodes is the rule the hub's alert uses
+// (HubQuarantineAdd). A previous version is listed before the current one: when both hold the table, the previous is failed first and the
+// current then has nothing to return to.
+//
+// No age limit on a report. A node reports a refused table once per reference (the sealed bad.ref keeps a restart from reporting it again), and
+// the gtable header carries the version and the key, so a hash names the one version that holds it: an old report cannot name a newer
+// version. A window would let a bad first version that stays current for weeks age out unmarked, and a later release would then swap back to it.
+// The read is set-based and driven from the held hashes: node_quarantine is restricted once to the open rows that name a held item (the partial
+// index node_quarantine_item_open_idx of migration 0123 serves exactly that), grouped by item and reason, and the versions are then joined to
+// the items that came out. It is not a correlated EXISTS with a GROUP BY inside: PostgreSQL does not turn that into a semi-join, so it would
+// scan the report table once for every held row of every pass. The report table is never pruned (a revoked node's rows stay), so the cost of
+// the read must not follow its size.
+//
+// A current version is listed only while a previous one exists. Without one the answer of CompilerCatalogCompensate is None, and listing it
+// would make the compiler take the release lock every read for nothing; a release that creates a previous makes it listed again.
+const qCompilerFailedCatalogVersions = `WITH live AS (
+  SELECT version, state FROM ctrlz.catalog_versions WHERE state IN ('current', 'previous')
+), held AS (
+  SELECT t.version, encode(t.hash, 'hex') AS item FROM ctrlz.catalog_filter_table t JOIN live l ON l.version = t.version
+  UNION
+  SELECT f.version, encode(f.hash, 'hex') FROM ctrlz.catalog_file f JOIN live l ON l.version = f.version
+), failed AS (
+  SELECT q.item FROM ctrlz.node_quarantine q JOIN ctrlz.nodes n ON n.id = q.node_id AND n.status = 'active'
+  WHERE q.cleared_at IS NULL AND q.item IN (SELECT item FROM held)
+  GROUP BY q.item, q.reason HAVING count(DISTINCT q.node_id) >= 2
+)
+SELECT l.version FROM live l JOIN held h ON h.version = l.version JOIN failed f ON f.item = h.item
+WHERE l.state = 'previous' OR EXISTS (SELECT 1 FROM live p WHERE p.state = 'previous')
+GROUP BY l.version, l.state ORDER BY (l.state = 'previous') DESC, l.version DESC LIMIT $1`
+
+// CompilerFailedCatalogVersionsSQL is the text of the read above, exported only so a database test can EXPLAIN exactly what the compiler runs
+// (a stand-in query would pass while the real one regressed to scanning the report table). It carries no data and opens no way around the
+// transaction helpers: running it still takes a GlobalTx.
+const CompilerFailedCatalogVersionsSQL = qCompilerFailedCatalogVersions
+
+// CompilerFailedCatalogVersions lists up to limit catalog versions, current or previous, that hold a table two active nodes reported as
+// quarantined for the same reason; a previous version first. The compiler compensates each (CompilerCatalogCompensate).
+func (g GlobalTx) CompilerFailedCatalogVersions(limit int) ([]uint64, error) {
+	rows, err := g.tx.Query(g.ctx, qCompilerFailedCatalogVersions, int32(limit))
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []uint64
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			return nil, sanitize(err)
+		}
+		out = append(out, uint64(v))
+	}
+	return out, sanitize(rows.Err())
 }
 
 // ---------------------------------------------------------------------------

@@ -51,6 +51,8 @@ type Roll struct {
 	ids    map[uuid.UUID]string
 	// classes remembers the class of the latest entries, so a HeadNotice can name the class of the seq it announces.
 	classes map[uint64]string
+	// versions are the catalogue versions that entries carry, told by the log view before the entry is written to the queue (CatalogVersion).
+	versions map[uint64]uint64
 }
 
 // New makes a Roll. A hub restart makes a new one, and every cursor then starts at the release point (6.4).
@@ -58,7 +60,7 @@ func New(cfg Config) *Roll {
 	if cfg.Release == nil {
 		cfg.Release = HeadRelease{}
 	}
-	return &Roll{q: rollout.New(cfg.Rollout), rel: cfg.Release, ids: make(map[uuid.UUID]string), classes: make(map[uint64]string)}
+	return &Roll{q: rollout.New(cfg.Rollout), rel: cfg.Release, ids: make(map[uuid.UUID]string), classes: make(map[uint64]string), versions: make(map[uint64]uint64)}
 }
 
 func (r *Roll) key(id uuid.UUID) string {
@@ -138,7 +140,25 @@ func (r *Roll) Written(seq uint64, class string) {
 	if class == "catalog" {
 		c = rollout.Catalog
 	}
-	r.q.Written(seq, c)
+	r.q.WrittenVersion(seq, c, r.versions[seq])
+	delete(r.versions, seq)
+}
+
+// CatalogVersion tells the roll that entry seq carries the catalogue version version, before Written hears of the entry (the feed calls the log
+// view first). The canary of that entry then soaks from the heartbeat that names the version and not from its ack (p6-catalog 11.3): the ack does not
+// wait for the table files. An entry the roll is never told about (a hub with no log view) keeps the soak from the ack.
+func (r *Roll) CatalogVersion(seq, version uint64) {
+	if version == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if seq > r.latest {
+		if len(r.versions) >= classKeep {
+			clear(r.versions) // never reached by a feed that calls Written for every entry it told of; a bound all the same
+		}
+		r.versions[seq] = version
+	}
 }
 
 // Ack records an ApplyResult and says whether the queue believed it (false is a protocol fault the caller counts).
@@ -204,7 +224,7 @@ func (r *Roll) ClassAt(seq uint64) string {
 type queue interface {
 	SetOrder(ids []string)
 	Stream(id string, open bool)
-	Written(seq uint64, class rollout.Class)
+	WrittenVersion(seq uint64, class rollout.Class, version uint64)
 	Ack(id string, seq uint64, ok bool) bool
 	Heartbeat(id string, h rollout.Health)
 	Cursor(id string) uint64

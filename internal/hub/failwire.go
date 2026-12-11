@@ -157,6 +157,8 @@ func (h *Hub) catch(ctx context.Context, head store.HubLogHead, live bool) error
 		return err
 	}
 	for _, a := range applied {
+		// Before the feed tells the roll that the entry was written, so the canary of a catalog entry knows which version to wait for.
+		h.Roll.CatalogVersion(a.Seq, a.Catalog)
 		if len(a.Revs) > 0 {
 			h.keeper.Add(a)
 		}

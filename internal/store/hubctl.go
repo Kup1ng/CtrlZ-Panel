@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"math"
 	"net/netip"
 	"time"
 
@@ -186,6 +187,9 @@ type HubRule struct {
 	Value     string
 	Group     string
 	Final     bool
+	// ServiceWire is the wire id of the service a geosite rule names by its slug (p6-catalog 11.4), 0 for any other rule and for a slug the
+	// catalogue does not hold. The builder writes geosite:svc-<wire> in its place, so a node never needs the slug table.
+	ServiceWire uint32
 }
 
 // HubConfigRead is everything one NodeConfig is built from, read in one snapshot together with the row's status and
@@ -287,7 +291,12 @@ const qHubConfigUpstreams = `SELECT u.id, u.group_name, u.position, u.kind, u.ad
 FROM ctrlz.node_upstreams u LEFT JOIN ctrlz.locations l ON l.id = u.via_location_id
 WHERE u.node_id = $1 ORDER BY u.group_name, u.position`
 
-const qHubConfigRules = `SELECT position, match_type, COALESCE(match_value, ''), target_group, final_default FROM ctrlz.node_resolver_rules WHERE node_id = $1 ORDER BY position`
+// The join resolves a geosite slug in the same snapshot as the rest of the config. catalog_service.slug is the primary key, so a rule gets at most
+// one wire id and the rows of a node are neither multiplied nor lost. geosite:ir is never a service tag, even if a row with that slug got in (11.6).
+const qHubConfigRules = `SELECT r.position, r.match_type, COALESCE(r.match_value, ''), r.target_group, r.final_default, COALESCE(s.wire_id, 0)
+FROM ctrlz.node_resolver_rules r
+LEFT JOIN ctrlz.catalog_service s ON r.match_type = 'geosite' AND r.match_value = 'geosite:' || s.slug AND s.slug <> 'ir'
+WHERE r.node_id = $1 ORDER BY r.position`
 
 const qHubConfigDomain = `SELECT COALESCE(panel_host, ''), COALESCE(admin_host, ''), COALESCE(dns_zone, ''), COALESCE(prev_dns_zone, ''), transition_until FROM ctrlz.domain_settings`
 
@@ -338,11 +347,15 @@ func (s *Store) HubConfigLoad(ctx context.Context, id uuid.UUID) (r HubConfigRea
 		for rr.Next() {
 			var x HubRule
 			var pos int32
-			if err := rr.Scan(&pos, &x.MatchType, &x.Value, &x.Group, &x.Final); err != nil {
+			var wireID int64
+			if err := rr.Scan(&pos, &x.MatchType, &x.Value, &x.Group, &x.Final, &wireID); err != nil {
 				rr.Close()
 				return sanitize(err)
 			}
 			x.Position = int(pos)
+			if wireID > 0 && wireID <= math.MaxUint32 {
+				x.ServiceWire = uint32(wireID)
+			}
 			r.Rules = append(r.Rules, x)
 		}
 		rr.Close()

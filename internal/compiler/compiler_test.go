@@ -602,7 +602,7 @@ func TestFreeDNSAndCatalogAreEntriesOfTheirOwn(t *testing.T) {
 	if err := e.a.Put(sha256Sum(table), table); err != nil {
 		t.Fatal(err)
 	}
-	e.m.catalog = &store.CatalogVersionRow{Version: 7, Key: bytes.Repeat([]byte{4}, 16), Tables: []store.CatalogTableRow{{FilterWire: 1, ModeWire: 2, Hash: sha256Sum(table)}}}
+	e.m.catalog = &store.CatalogVersionRow{Version: 7, Key: bytes.Repeat([]byte{4}, 16), Tables: []store.CatalogTableRow{{FilterWire: 1, ModeWire: 2, Hash: sha256Sum(table), Size: int64(len(table))}}}
 	e.settle()
 	if e.m.seqs() != 3 || e.entry(3).Class != commonv1.EntryClass_ENTRY_CLASS_CATALOG || e.entry(3).Catalog.CatalogVersion != 7 {
 		t.Fatal("the catalog reference did not make a catalog entry")

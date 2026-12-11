@@ -652,6 +652,23 @@ func checkPairMembers(m *nodeadmin.Membership, self, primary, fallback uuid.UUID
 	return nil
 }
 
+// checkNodesHoldCatalog refuses nodes whose dns holds no catalogue set while a version is current (p6-catalog 11.3, node_catalog_missing): a pair that
+// served from one would answer every filter with no match and every Redirect as Bypass. The error names the nodes by id, as nodes_outdated does.
+func checkNodesHoldCatalog(g store.GlobalTx, ids ...uuid.UUID) error {
+	missing, err := g.NodesWithoutCatalog(ids...)
+	if err != nil {
+		return err
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	fields := make([]httpx.FieldError, len(missing))
+	for i, id := range missing {
+		fields[i] = httpx.FieldError{Name: "nodes/" + id.String(), Code: "catalog_missing"}
+	}
+	return httpx.New(http.StatusConflict, httpx.CodeNodeCatalogMissing).WithFields(fields...)
+}
+
 // CreatePair is POST /pairs. The change that makes the first pair also makes it the global pair, because a table with a
 // pair and no global pair is not valid (SC 8a.4).
 func (s *Server) CreatePair(ctx context.Context, req gen.CreatePairRequestObject) (gen.CreatePairResponseObject, error) {
@@ -676,6 +693,9 @@ func (s *Server) CreatePair(ctx context.Context, req gen.CreatePairRequestObject
 			return err
 		}
 		if err := checkPairMembers(m, uuid.Nil, req.Body.PrimaryNodeId, req.Body.FallbackNodeId); err != nil {
+			return err
+		}
+		if err := checkNodesHoldCatalog(g, req.Body.PrimaryNodeId, req.Body.FallbackNodeId); err != nil {
 			return err
 		}
 		if m.Global == uuid.Nil && !makeGlobal {
@@ -743,6 +763,21 @@ func (s *Server) UpdatePair(ctx context.Context, req gen.UpdatePairRequestObject
 			return err
 		}
 		if err := checkPairMembers(m, req.Id, req.Body.PrimaryNodeId, req.Body.FallbackNodeId); err != nil {
+			return err
+		}
+		// Only a node that joins the pair is judged: one that is already in it, or swaps its place, was judged when it came, and a node whose dns is
+		// restarting at this moment must not block an edit that changes nothing about it.
+		cur, _, err := g.PairGet(req.Id)
+		if err != nil {
+			return err
+		}
+		var joining []uuid.UUID
+		for _, n := range []uuid.UUID{req.Body.PrimaryNodeId, req.Body.FallbackNodeId} {
+			if n != cur.Primary && n != cur.Fallback {
+				joining = append(joining, n)
+			}
+		}
+		if err := checkNodesHoldCatalog(g, joining...); err != nil {
 			return err
 		}
 		if err := g.PairUpdate(req.Id, req.Body.PrimaryNodeId, req.Body.FallbackNodeId); err != nil {

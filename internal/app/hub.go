@@ -38,6 +38,7 @@ import (
 //	                          key of an uploaded wildcard certificate, so the hub can seal it again for each node (4.3)
 //	CTRLZ_HUB_NTS_DIR         optional: where the NTS leaf of the panel host's chrony is written (/etc/chrony/ctrlz-nts on the panel host, p6-ops 3.3; 7.10); unset writes none
 //	CTRLZ_HUB_ARTIFACTS_DIR   the blobs and snapshots the compiler wrote, read-only (the worker has CTRLZ_ARTIFACTS_DIR)
+//	CTRLZ_HUB_CATALOG_DIR     optional, /srv/ctrlz/catalog: the catalogue tables the worker writes (p6-catalog 3.3), read-only, served to the nodes on FetchBlob through one os.Root
 //
 // The analytics ingest of P5 (5) is on when CTRLZ_HUB_SPOOL_DIR is set, and then these are required beside it:
 //
@@ -53,7 +54,10 @@ type HubConfig struct {
 	PublicDir, BundlesDir        string
 	TrustDir                     string
 	PolicyKeyFile, ArtifactsDir  string
-	WildcardKeyFile              string
+	// CatalogDir is the mount point of the catalogue tables the worker writes (p6-catalog 3.3), read-only here. Optional, /srv/ctrlz/catalog when unset: the
+	// Compose file mounts it at that path, so a deployment needs no new variable.
+	CatalogDir      string
+	WildcardKeyFile string
 	// BlockRootKeyFile is optional: the 32 bytes every account's block page root is derived from (p4b-proxy 10.3). A hub without it
 	// runs with no block page certificates, and every node is told an empty epoch.
 	BlockRootKeyFile             string
@@ -81,10 +85,13 @@ func (h HubConfig) Enabled() bool { return h.Host != "" }
 
 const defaultHubListen = "0.0.0.0:9443"
 
+// defaultHubCatalogDir is where Compose mounts the catalogue tables into the hub (p6-catalog 3.3).
+const defaultHubCatalogDir = "/srv/ctrlz/catalog"
+
 func loadHubConfig(role Role, getenv Getenv, c *Config) error {
 	names := []string{"CTRLZ_HUB_HOST", "CTRLZ_HUB_LISTEN", "CTRLZ_NODE_CA_KEY_FILE", "CTRLZ_NODE_CA_PEM_FILE", "CTRLZ_HUB_TLS_KEY_FILE",
 		"CTRLZ_ZONE_CA_KEY_FILE", "CTRLZ_HUB_PUBLIC_DIR", "CTRLZ_BUNDLES_DIR", "CTRLZ_TRUST_DIR", "CTRLZ_POLICY_KEY_FILE", "CTRLZ_HUB_ARTIFACTS_DIR",
-		"CTRLZ_WILDCARD_INTAKE_KEY_FILE", "CTRLZ_HUB_NTS_DIR", "CTRLZ_BLOCK_ROOT_KEY_FILE", "CTRLZ_HUB_SPOOL_DIR", "CTRLZ_SPOOL_KEY_FILE", "CTRLZ_SPOOL_KEY_PREV_FILE",
+		"CTRLZ_WILDCARD_INTAKE_KEY_FILE", "CTRLZ_HUB_NTS_DIR", "CTRLZ_HUB_CATALOG_DIR", "CTRLZ_BLOCK_ROOT_KEY_FILE", "CTRLZ_HUB_SPOOL_DIR", "CTRLZ_SPOOL_KEY_FILE", "CTRLZ_SPOOL_KEY_PREV_FILE",
 		"CTRLZ_HUB_WAL_LOGS_MAX", "CTRLZ_HUB_WAL_COUNTERS_MAX"}
 	// The admin has its own, smaller set (loadInstallConfig): the host and the two read-only volumes of the
 	// install command, and none of the hub's keys.
@@ -119,6 +126,7 @@ func loadHubConfig(role Role, getenv Getenv, c *Config) error {
 	h.PolicyKeyFile, h.ArtifactsDir = getenv("CTRLZ_POLICY_KEY_FILE"), getenv("CTRLZ_HUB_ARTIFACTS_DIR")
 	h.WildcardKeyFile = getenv("CTRLZ_WILDCARD_INTAKE_KEY_FILE")
 	h.NTSDir = getenv("CTRLZ_HUB_NTS_DIR")
+	h.CatalogDir = orDefault(getenv("CTRLZ_HUB_CATALOG_DIR"), defaultHubCatalogDir)
 	h.BlockRootKeyFile = getenv("CTRLZ_BLOCK_ROOT_KEY_FILE")
 	for n, v := range map[string]string{"CTRLZ_NODE_CA_KEY_FILE": h.NodeCAKeyFile, "CTRLZ_NODE_CA_PEM_FILE": h.NodeCAPEMFile, "CTRLZ_HUB_TLS_KEY_FILE": h.TLSKeyFile,
 		"CTRLZ_ZONE_CA_KEY_FILE": h.ZoneCAKeyFile, "CTRLZ_HUB_PUBLIC_DIR": h.PublicDir, "CTRLZ_BUNDLES_DIR": h.BundlesDir, "CTRLZ_TRUST_DIR": h.TrustDir,
@@ -226,7 +234,7 @@ func startHub(ctx context.Context, cfg Config, pools *hub.Pools, log *slog.Logge
 		Stores: pools.Stores(), Now: appclock.Now, Log: log,
 		NodeCAKeyPEM: cfg.Hub.nodeCAKey.Reveal(), NodeCAPEM: caPEM, HubKeyPEM: cfg.Hub.tlsKey.Reveal(), ZoneKeyPEM: cfg.Hub.zoneCAKey.Reveal(),
 		HubHost: cfg.Hub.Host, PublicDir: cfg.Hub.PublicDir, BundlesDir: cfg.Hub.BundlesDir, TrustDir: cfg.Hub.TrustDir, NTSDir: cfg.Hub.NTSDir,
-		PolicyKeyPEM: cfg.Hub.policyKey.Reveal(), WildcardKeyPEM: cfg.Hub.wildcardKey.Reveal(), BlockRootKey: cfg.Hub.blockRootKey.Reveal(), ArtifactsDir: cfg.Hub.ArtifactsDir,
+		PolicyKeyPEM: cfg.Hub.policyKey.Reveal(), WildcardKeyPEM: cfg.Hub.wildcardKey.Reveal(), BlockRootKey: cfg.Hub.blockRootKey.Reveal(), ArtifactsDir: cfg.Hub.ArtifactsDir, CatalogDir: cfg.Hub.CatalogDir,
 	}
 	if cfg.Env == EnvProduction {
 		deps.DenyRootKeys = hub.LabRootKeyIDs()

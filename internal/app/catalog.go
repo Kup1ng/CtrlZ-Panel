@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
 	"github.com/Kup1ng/CtrlZ-Shared/netclass"
 
@@ -66,11 +67,39 @@ func loadFixture(ctx context.Context, path string, getenv Getenv, out io.Writer)
 	if err != nil {
 		return err
 	}
-	res, err := catalogfx.Load(ctx, st, arts, data)
+	// The catalogue tree of p6-catalog 3.3: tables/<sha256>, where the hub serves a catalog table from. The directory is the
+	// worker's own mount; CTRLZ_CATALOG_DIR is for a lab that keeps it elsewhere.
+	dir := getenv("CTRLZ_CATALOG_DIR")
+	if dir == "" {
+		dir = defaultCatalogDir
+	}
+	tree, err := compiler.NewDirArtifacts(filepath.Join(dir, "tables"))
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "catalog version %d: %d filter tables written, %d left out (not in the seed)\n", res.Version, res.Tables, res.Skipped)
+	// Both stores on purpose: the hub serves catalog tables from the tree, but the filter mode preview (worker/preview.FileCatalog) still
+	// opens them from the artifacts volume, so a fixture version written to the tree alone would not preview in the lab. Drop arts only
+	// with the change that moves that reader onto the tree.
+	res, err := catalogfx.Load(ctx, st, both{tree, arts}, data)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "catalog version %d: %d filter tables, %d other tables and %d rewrites written; %d filter tables left out (not in the seed)\n",
+		res.Version, res.Tables, res.Files, res.Rewrites, res.Skipped)
+	return nil
+}
+
+const defaultCatalogDir = "/srv/ctrlz/catalog"
+
+// both puts a file into two stores, the first one first.
+type both []catalogfx.Files
+
+func (b both) Put(hash, data []byte) error {
+	for _, f := range b {
+		if err := f.Put(hash, data); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

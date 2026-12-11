@@ -26,12 +26,15 @@ const (
 	ReasonFuture    Reason = "future"     // BuildEpoch is after now
 	ReasonRecord    Reason = "record"     // a record is out of bounds or holds a bad name or code
 	ReasonSize      Reason = "size"       // node count more than 30% from the active file's
+	ReasonKnown     Reason = "known"      // one of the twenty known addresses gives another country (10.1)
+	ReasonCoverage  Reason = "coverage"   // the Iranian space moved more than 10% from the active file's (10.1)
+	ReasonRange     Reason = "range"      // the first file's Iranian totals are outside the registry's expect (10.1)
 )
 
 // Valid reports membership.
 func (r Reason) Valid() bool {
 	switch r {
-	case ReasonOpen, ReasonVerify, ReasonType, ReasonIPVersion, ReasonEpoch, ReasonFuture, ReasonRecord, ReasonSize:
+	case ReasonOpen, ReasonVerify, ReasonType, ReasonIPVersion, ReasonEpoch, ReasonFuture, ReasonRecord, ReasonSize, ReasonKnown, ReasonCoverage, ReasonRange:
 		return true
 	}
 	return false
@@ -262,4 +265,28 @@ func capitalCode(s string) bool {
 		}
 	}
 	return true
+}
+
+// OpenActive opens a file of dir that was judged when it was imported, and checks only what every reader checks on each open (typeOK:
+// the kind and IPv6): the importer opens the active files to compare a candidate with them, and walking and verifying a file that
+// has been in use for a month would cost seconds of work for no new fact. A file that does not open, or is of the wrong kind, is an
+// error; the caller closes the reader.
+func OpenActive(dir, name string, k Kind) (*Mapped, error) {
+	if !k.Valid() {
+		return nil, refuse(k, ReasonOpen)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, refuse(k, ReasonOpen)
+	}
+	defer root.Close()
+	rd, err := openMMDB(root, dir, name)
+	if err != nil {
+		return nil, refuse(k, ReasonOpen)
+	}
+	if err := typeOK(rd.Reader, k); err != nil {
+		_ = rd.Close()
+		return nil, err
+	}
+	return rd, nil
 }

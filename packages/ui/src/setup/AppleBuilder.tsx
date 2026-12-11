@@ -44,7 +44,7 @@ import {PrimaryButton} from "../forms/PrimaryButton.tsx";
 // nothing to do with D8's Prevent Deactivation (T-250).
 
 export type AppleBuilderProps =
-  /** `stale`: the Endpoint says a profile was downloaded and the resolver ID or the pair changed since (T-248): the person is told to build it again. */
+  /** `stale`: the Endpoint says a profile was downloaded and the resolver ID, the pair, the service domain or the private root changed since (T-248): the person is told to build it again. */
   | {mode: "owner"; endpointId: string; profileId: string; client?: string; stale?: boolean}
   /** The share page: no session, so no client list and no folder. The link's own client (if it has one) is the profile's. */
   | {mode: "share"; link: string; client?: string};

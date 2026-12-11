@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // The rows of geoip_versions (migration 0121 adds the revision a version came from and the build epoch of its file, p6-catalog 3.2 item 10, 10.1). The
@@ -71,6 +72,21 @@ func (g GlobalTx) GeoipVersionsActive() ([]GeoipVersion, error) {
 	if err != nil {
 		return nil, sanitize(err)
 	}
+	return scanGeoipVersions(rows)
+}
+
+// The rows the importer of the DB-IP files reads back (p6-catalog 10.1). A revision has three rows, one a kind, added inactive and kept until the
+// revision is rejected or falls out of the retention of 6.3; the importer deletes a revision's rows before its revision goes (revision_id is NO ACTION).
+
+const (
+	geoipVersionCols       = `id, kind, version, sha256, active, revision_id, build_epoch`
+	qGeoipVersionOfRev     = `SELECT ` + geoipVersionCols + ` FROM ctrlz.geoip_versions WHERE revision_id = $1 ORDER BY kind`
+	qGeoipVersionList      = `SELECT ` + geoipVersionCols + ` FROM ctrlz.geoip_versions ORDER BY created_at, id LIMIT $1`
+	qGeoipVersionDelete    = `DELETE FROM ctrlz.geoip_versions WHERE id = $1 AND NOT active`
+	maxGeoipVersionsListed = 1000
+)
+
+func scanGeoipVersions(rows pgx.Rows) ([]GeoipVersion, error) {
 	defer rows.Close()
 	var out []GeoipVersion
 	for rows.Next() {
@@ -85,4 +101,33 @@ func (g GlobalTx) GeoipVersionsActive() ([]GeoipVersion, error) {
 		out = append(out, v)
 	}
 	return out, sanitize(rows.Err())
+}
+
+// GeoipVersionsOfRevision lists the rows a revision made (worker).
+func (g GlobalTx) GeoipVersionsOfRevision(revision uuid.UUID) ([]GeoipVersion, error) {
+	rows, err := g.tx.Query(g.ctx, qGeoipVersionOfRev, revision)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	return scanGeoipVersions(rows)
+}
+
+// GeoipVersionList lists every row, oldest first, at most 1000 (worker): the files of the directory that a row names are kept, the others are
+// swept (3.3). A panel holds a few rows a revision and a few revisions, so the bound is never met in practice.
+func (g GlobalTx) GeoipVersionList() ([]GeoipVersion, error) {
+	rows, err := g.tx.Query(g.ctx, qGeoipVersionList, int32(maxGeoipVersionsListed))
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	return scanGeoipVersions(rows)
+}
+
+// GeoipVersionDelete deletes one row that is not active (worker) and reports whether it did. An active row is never deleted: the readers use its
+// file, and the way out of an active version is to activate another.
+func (g GlobalTx) GeoipVersionDelete(id uuid.UUID) (bool, error) {
+	tag, err := g.tx.Exec(g.ctx, qGeoipVersionDelete, id)
+	if err != nil {
+		return false, sanitize(err)
+	}
+	return tag.RowsAffected() == 1, nil
 }

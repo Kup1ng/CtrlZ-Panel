@@ -101,6 +101,9 @@ type Deps struct {
 	// Analytics is the reader of ClickHouse the routes of P5 8.2 use (NewAnalyticsPort). Nil builds one with no ClickHouse behind it: the
 	// status route and every Postgres read work, and each statement is analytics_unavailable.
 	Analytics AnalyticsPort
+	// Geo is the GeoIP reader behind the city and ISP of an Authorized IP and a Plain DNS claim (place.go; p6-catalog 10.3). Nil means the
+	// files are not mounted: the two fields are absent and the page hides the columns.
+	Geo Geo
 	// Draining is closed when the process starts to shut down. A Real-Time stream lives up to 30 minutes and the request context is not
 	// cancelled by http.Server.Shutdown, so without it an open stream would hold the shutdown until its own end (C12-r1-4). Nil is a
 	// channel that never closes.

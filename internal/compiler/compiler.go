@@ -24,6 +24,8 @@ import (
 	commonv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/common/v1"
 	policyv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/policy/v1"
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+	"github.com/Kup1ng/CtrlZ-Shared/names"
+	"github.com/Kup1ng/CtrlZ-Shared/sysnames"
 	"github.com/Kup1ng/CtrlZ-Shared/wire"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/appclock"
@@ -75,6 +77,9 @@ type Config struct {
 	// end, and the others go on (W4-r3-8, W4-r4-2, W4-r4-8).
 	TenantBlobBytes  uint64
 	TenantBlobWindow time.Duration
+	// CompensateEvery is how often the node reports are read for a catalog version that two nodes failed (5 s): the swap of 6.5 is not a
+	// per-pass query, and a node's report takes seconds to arrive anyway.
+	CompensateEvery time.Duration
 }
 
 func (c *Config) defaults() {
@@ -98,6 +103,7 @@ func (c *Config) defaults() {
 	setD(&c.Reconcile, time.Minute)
 	setD(&c.AlertEvery, 5*time.Minute)
 	setD(&c.Slice, 5*time.Second)
+	setD(&c.CompensateEvery, 5*time.Second)
 	setD(&c.TenantBlobWindow, 10*time.Minute)
 	if c.TenantBlobBytes == 0 {
 		c.TenantBlobBytes = 128 << 20
@@ -178,6 +184,9 @@ type Compiler struct {
 	cost map[uuid.UUID]uint64
 	// blobUse is the bytes of new blob files each tenant caused in its current window.
 	blobUse map[uuid.UUID]*blobUse
+	// compensateAt is when the node reports were last read (compensate). It is in memory only: a new lease reads them again at once. Nothing
+	// is remembered about what was answered, because the store call is idempotent and what it answered can change with a release.
+	compensateAt time.Time
 	// compile is CompileTenantWith; a test replaces it.
 	compile func(in *TenantInput, now time.Time, prev func(string) *policyv1.EndpointRecord) *Output
 }
@@ -340,6 +349,7 @@ func (c *Compiler) drop() {
 	// full pass after the next lease refills it. Kept, a stale entry would raise catalog_missing for a tenant that has switched off.
 	c.needCatalog = map[uuid.UUID]bool{}
 	c.first, c.last = time.Time{}, time.Time{}
+	c.compensateAt = time.Time{}
 }
 
 // load builds the view: the latest snapshot that reads, plus the entries after it, each checked against the chain.
@@ -485,6 +495,9 @@ func (c *Compiler) readSources(ctx context.Context, now time.Time) (*sources, er
 			c.alert(ctx, Alert{Reason: ReasonFreeDNS}, now)
 		}
 	}
+	// A version two nodes failed is swapped back before the reference is read, so the same pass writes the entry that restores the previous
+	// one (P4 6.4, p6-catalog 6.5).
+	c.compensate(ctx, now)
 	cur, found, err := be.Catalog(ctx)
 	if err != nil {
 		return nil, err
@@ -493,8 +506,8 @@ func (c *Compiler) readSources(ctx context.Context, now time.Time) (*sources, er
 	// compile, and a tenant that has just switched its last service off would still count here (CAT-r2-1).
 	s.catalogMissing = !found
 	if found {
-		ref, whole := c.catalogRef(&cur)
-		if !whole || wire.ValidateCatalog(ref) != nil {
+		ref, err := catalogRef(&cur)
+		if err != nil || wire.ValidateCatalog(ref) != nil {
 			c.alert(ctx, Alert{Reason: ReasonCatalog}, now)
 		} else if !proto.Equal(ref, v.Catalog) {
 			s.catalog = ref
@@ -533,23 +546,106 @@ func gate(m *Membership, latest uint32) uint32 {
 	return low
 }
 
-// catalogRef is the reference of a catalog version: its key, the filter tables ordered by wire id, and their sizes as the
-// store knows them. whole is false when a table the version names has no file in the store: a reference to it would send
-// every node to fetch what the hub cannot serve, so the one in force stands until the file is there.
-func (c *Compiler) catalogRef(cur *store.CatalogVersionRow) (ref *policyv1.CatalogRef, whole bool) {
-	ref = &policyv1.CatalogRef{CatalogVersion: cur.Version, Key: cur.Key, SysnamesVersion: cur.SysnamesVersion}
-	whole = true
+// catalogRef is the CatalogRef of the current catalog version (p6-catalog 11.1): the version and key, the filter tables ascending by wire id
+// and then the service, category and never-proxied tables, the rewrites by kind and name, and the system names version of this binary. The
+// locations stay empty (P4b 6.2). Everything is built from rows: the compiler reads no file, so the size of a table is the one its row
+// holds, and a table the worker has not written is the worker's alert (catalog_build_failed) and the hub's refusal, not a reason to hold the
+// reference back here. An error is a row that cannot be written to the wire (a rewrite host that is not a name); the caller treats it as
+// the validator's refusal, keeps the reference in force and raises catalog_failed.
+func catalogRef(cur *store.CatalogVersionRow) (*policyv1.CatalogRef, error) {
+	// sysnames_version is the binary's: the table is compiled in, and a column could say a version this build does not carry.
+	ref := &policyv1.CatalogRef{CatalogVersion: cur.Version, Key: cur.Key, SysnamesVersion: sysnames.Version}
 	for _, t := range cur.Tables {
-		size := c.cfg.Artifacts.Size(t.Hash)
-		if size < 0 {
-			whole, size = false, 0
-		}
 		ref.Tables = append(ref.Tables, &policyv1.TableRef{WireId: uint32(t.FilterWire)<<16 | uint32(t.ModeWire), Kind: policyv1.TableKind_TABLE_KIND_FILTER,
-			Hash: t.Hash, Size: uint64(size)})
+			Hash: t.Hash, Size: uint64(t.Size)})
 	}
 	sort.Slice(ref.Tables, func(i, j int) bool { return ref.Tables[i].WireId < ref.Tables[j].WireId })
-	return ref, whole
+	// Kinds 2, 3 and 4 follow in kind order, whatever order the rows came in; each is one table of the version with wire id 0.
+	files := append([]store.CatalogFile(nil), cur.Files...)
+	kindOf := func(k string) policyv1.TableKind {
+		switch k {
+		case "service":
+			return policyv1.TableKind_TABLE_KIND_SERVICE
+		case "category":
+			return policyv1.TableKind_TABLE_KIND_CATEGORY
+		case "no_redirect":
+			return policyv1.TableKind_TABLE_KIND_NO_REDIRECT
+		}
+		return policyv1.TableKind_TABLE_KIND_UNSPECIFIED
+	}
+	sort.Slice(files, func(i, j int) bool { return kindOf(files[i].Kind) < kindOf(files[j].Kind) })
+	for _, f := range files {
+		k := kindOf(f.Kind)
+		if k == policyv1.TableKind_TABLE_KIND_UNSPECIFIED {
+			return nil, errors.New("compiler: a catalog file of an unknown kind")
+		}
+		ref.Tables = append(ref.Tables, &policyv1.TableRef{Kind: k, Hash: f.Hash, Size: uint64(f.Size)})
+	}
+	for _, r := range cur.Rewrites {
+		kind := policyv1.RewriteKind_REWRITE_KIND_SAFE_SEARCH
+		switch r.Kind {
+		case "safe_search":
+		case "youtube":
+			kind = policyv1.RewriteKind_REWRITE_KIND_YOUTUBE
+		default:
+			return nil, errors.New("compiler: a rewrite of an unknown kind")
+		}
+		// The same conversion the builder checks (internal/catalog/build CatalogRef): dotted text to the canonical wire name.
+		n, err := names.ParseUser(r.Name)
+		if err != nil {
+			return nil, errors.New("compiler: a rewrite name is not a host name")
+		}
+		t, err := names.ParseUser(r.Target)
+		if err != nil {
+			return nil, errors.New("compiler: a rewrite target is not a host name")
+		}
+		ref.Rewrites = append(ref.Rewrites, &policyv1.RewriteRow{Name: n.Wire(), Target: t.Wire(), Kind: kind})
+	}
+	sort.Slice(ref.Rewrites, func(i, j int) bool {
+		a, b := ref.Rewrites[i], ref.Rewrites[j]
+		if a.Kind != b.Kind {
+			return a.Kind < b.Kind
+		}
+		return bytes.Compare(a.Name, b.Name) < 0
+	})
+	return ref, nil
 }
+
+// compensate is the compiler's part of the undo of 6.5: when two active nodes report the same quarantined table of a catalog version, that
+// version is failed and, when it is the current one with a previous behind it, the previous one is made current again (CatalogCompensate,
+// under the release lock, which it takes before the log's lock is ever asked for). The pass that follows reads the version now current and
+// writes the entry that restores the previous reference; a failed version is never current again, so none is emitted twice.
+//
+// The version comes from the table's hash and not from a log seq. A node judges a set after its fetch, so the seq it reports is its applied
+// head at that moment, never the seq of the entry that carried the reference, and two nodes report two different seqs for one failure. It
+// does not come from memory of what this process wrote either, so a lease taken after the failure, or a restart, finds the same reports.
+//
+// Nothing is remembered between reads. The answer can change without the reports changing: a failed first version answers None while it
+// is current with no previous, and must be marked once a release makes it the previous one. The store therefore names a current version only
+// while a previous one exists, so the release lock is not taken every read for an answer known to be None. The call is idempotent under the
+// lock, and an error is simply asked again at the next read.
+func (c *Compiler) compensate(ctx context.Context, now time.Time) {
+	if !c.compensateAt.IsZero() && now.Sub(c.compensateAt) < c.cfg.CompensateEvery {
+		return
+	}
+	c.compensateAt = now
+	be := c.cfg.Backend
+	versions, err := be.FailedCatalogVersions(ctx, compensateScan)
+	if err != nil {
+		c.cfg.Log.Warn("compiler: node reports not read")
+		return
+	}
+	// The store lists a previous version before the current one, so a table that both hold marks the previous failed first, and the current,
+	// which then has nothing to return to, stays as it is.
+	for _, v := range versions {
+		if _, err := be.CatalogCompensate(ctx, int64(v)); err != nil {
+			c.cfg.Log.Warn("compiler: a catalog version was not compensated")
+		}
+	}
+}
+
+// compensateScan bounds how many versions one read looks at: only the current and the previous one can be named.
+const compensateScan = 4
 
 // differs says whether the sources hold anything an entry would carry.
 func (s *sources) differs() bool {

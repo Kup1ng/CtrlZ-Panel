@@ -59,8 +59,23 @@ func (r Reason) Valid() bool {
 // String is the text of the reason.
 func (r Reason) String() string { return string(r) }
 
-// AlertKind is the kind of every alert of the compiler.
+// AlertKind is the kind of every alert of the compiler but one.
 const AlertKind = "compiler"
+
+// KindCatalogFailed is the kind of the alert for a catalog reference the validator refuses (p6-catalog 6.6). It is the worker's to close,
+// at the next release, with the key keyRelease.
+const KindCatalogFailed = "catalog_failed"
+
+// keyPart is a closed key part of one value.
+type keyPart string
+
+// keyRelease is the key of the alerts that belong to the release of a catalogue.
+const keyRelease keyPart = "release"
+
+func (k keyPart) String() string { return string(k) }
+
+// Valid says the part is the one value there is.
+func (k keyPart) Valid() bool { return k == keyRelease }
 
 // alertParams is the params of an alert: the reason only.
 type alertParams struct {

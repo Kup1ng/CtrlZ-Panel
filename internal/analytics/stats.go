@@ -547,6 +547,12 @@ func (s *Scope) Top(ctx context.Context, req TopRequest) (Top, error) {
 			if id, ok := ruleID(strings.TrimPrefix(x.k1, "rule:")); ok {
 				it.Label, it.Deleted = lookup(names.Rules, id)
 			}
+		case BySourceNetwork, ByDestNetwork:
+			// The key stays the number (it is what Refine sends back); the name is only the label. A number the names file lacks has no
+			// label and is not `deleted`: the network exists, we just do not know its organisation (p6-catalog 10.2).
+			if n, err := strconv.ParseUint(x.k1, 10, 32); err == nil && s.r.nets != nil {
+				it.Label, _ = s.r.nets.NetworkLookup(uint32(n))
+			}
 		case ByDomain:
 			if x.k1 == "" {
 				it.Other, it.Key = true, ""

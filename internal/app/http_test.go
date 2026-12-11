@@ -243,3 +243,23 @@ func TestTheApiNeedsASpoolDirectoryOutsideTest(t *testing.T) {
 		t.Fatalf("the admin has no spool: %v", err)
 	}
 }
+
+// CTRLZ_GEOIP_DIR is the api's directory of GeoIP files (p6-catalog 10.3): optional, and read by no other role.
+func TestTheGeoIPDirectoryIsTheApisAndOptional(t *testing.T) {
+	load := func(role app.Role, m map[string]string) app.Config {
+		cfg, err := app.LoadConfig(role, func(k string) string { return m[k] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	if got := load(app.RoleAPI, map[string]string{"CTRLZ_ENV": "test"}).GeoIPDir; got != "" {
+		t.Errorf("the api with no variable has %q", got)
+	}
+	if got := load(app.RoleAPI, map[string]string{"CTRLZ_ENV": "test", "CTRLZ_GEOIP_DIR": "/srv/ctrlz/geoip"}).GeoIPDir; got != "/srv/ctrlz/geoip" {
+		t.Errorf("the api read %q", got)
+	}
+	if got := load(app.RoleWorker, map[string]string{"CTRLZ_ENV": "test", "CTRLZ_GEOIP_DIR": "/srv/ctrlz/geoip"}).GeoIPDir; got != "" {
+		t.Errorf("the worker took the api's directory: %q", got)
+	}
+}

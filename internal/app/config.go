@@ -166,6 +166,11 @@ type Config struct {
 	// and must be writable.
 	SpoolDir string
 
+	// GeoIPDir is /srv/ctrlz/geoip (CTRLZ_GEOIP_DIR), the files the worker writes and the api reads for the city and ISP of an address and
+	// the names of networks (p6-catalog 10.3). Api only; empty means no GeoIP, and every place is unknown. A directory that is set but has no
+	// files yet is not an error: the reader keeps looking, because the first import comes after the first start.
+	GeoIPDir string
+
 	// CHAddr, CHUser and CHPassword say how the process reaches ClickHouse (CTRLZ_CH_ADDR, CTRLZ_CH_USER, CTRLZ_CH_PASSWORD_FILE). The api
 	// reads as the user ctrlz_api (p5-analytics 6.1): with no address it has no statistics, every analytics statement is analytics_unavailable
 	// and nothing else changes (3.4). The worker is the janitor, ctrlz_janitor (7.3): all three empty leaves the nightly removal off, which is
@@ -234,6 +239,7 @@ type Getenv func(string) string
 //	CTRLZ_VALKEY_ADDR, _PASSWORD_FILE      rate limit store (optional)
 //	CTRLZ_TRUSTED_PROXY            api and admin: addresses or prefixes allowed to set X-Forwarded-For (required in production)
 //	CTRLZ_SPOOL_DIR                api: the spool directory of the heavy operations (required outside test)
+//	CTRLZ_GEOIP_DIR                api: the directory of the GeoIP files the worker writes, read-only (optional)
 //	CTRLZ_NOOP_SMS_FILE                    dev and test only
 func LoadConfig(role Role, getenv Getenv) (Config, error) {
 	c := Config{
@@ -267,6 +273,7 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 	}
 	if role == RoleAPI {
 		c.SpoolDir = getenv("CTRLZ_SPOOL_DIR")
+		c.GeoIPDir = getenv("CTRLZ_GEOIP_DIR")
 		c.CHAddr = getenv("CTRLZ_CH_ADDR")
 		c.CHUser = orDefault(getenv("CTRLZ_CH_USER"), "ctrlz_api")
 		c.SmallProfile = getenv("CTRLZ_PROFILE") == "small"

@@ -154,6 +154,15 @@ func (s *Service) NetworkName(asn uint32) string {
 	return n.Name(asn)
 }
 
+// NetworkLookup is NetworkName that says whether the names file knew the number (10.2).
+func (s *Service) NetworkLookup(asn uint32) (string, bool) {
+	var n *Names
+	if cur := s.cur.Load(); cur != nil {
+		n = cur.names
+	}
+	return n.Lookup(asn)
+}
+
 // Reload reads active.json and opens what it names that is not open yet. The three files become
 // active together (10.1): a pass that cannot do a step changes nothing, so a file that does not
 // open, or an unreadable active.json, leaves all three readers in use. It reports whether the

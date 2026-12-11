@@ -102,6 +102,8 @@ third_party:
     why: the weekly grid (Cells) and the cell of an instant in a zone, which the lock-password check of internal/endpoints evaluates the stack that applies by
   - path: github.com/Kup1ng/CtrlZ-Shared/sharelink
     why: the reader of share links (vless, vmess, trojan, ss, socks) and of one Xray outbound into the normal form, which the admin's import route (p4b-proxy 7.3) runs on a paste; the node never parses a link
+  - path: github.com/Kup1ng/CtrlZ-Shared/sysnames
+    why: sysnames.Version, the number of the system-names table this binary carries; the compiler writes it into CatalogRef instead of trusting a column (internal/compiler, p6-catalog 11.1), and load-fixture stamps a version with it (internal/catalogfx)
   - path: github.com/Kup1ng/CtrlZ-Shared/wire
     why: the validators and the hash chain of the entries the compiler writes, the one judge the node uses too; ValidatePairTable and ZoneInput in internal/nodeadmin
   - path: github.com/Kup1ng/CtrlZ-Shared/xrayschema

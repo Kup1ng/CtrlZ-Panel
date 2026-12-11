@@ -84,6 +84,12 @@ type Backend interface {
 	FreeDNS(ctx context.Context) (enabled bool, qps int, version uint64, err error)
 	// Catalog reads the current catalog version, found false when there is none.
 	Catalog(ctx context.Context) (store.CatalogVersionRow, bool, error)
+	// FailedCatalogVersions lists up to limit versions, current or previous, one of whose tables two active nodes reported as quarantined
+	// for the same reason; a previous version comes before the current one.
+	FailedCatalogVersions(ctx context.Context, limit int) ([]uint64, error)
+	// CatalogCompensate fails the catalog version bad and returns to the previous one, under the release lock and by the states it reads
+	// after taking it (p6-catalog 6.5).
+	CatalogCompensate(ctx context.Context, bad int64) (store.CatalogCompensation, error)
 	// Snapshots lists the newest snapshots, newest first.
 	Snapshots(ctx context.Context, limit int) ([]store.SnapshotRow, error)
 	// LogAfter hands up to limit entries after seq, in order, to each one at a time: an entry may be 15 MiB, and a load

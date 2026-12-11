@@ -15,6 +15,9 @@ import (
 	"unicode/utf8"
 )
 
+// zwnj is the half-space of Persian words, the one format character a name may hold.
+const zwnj = rune(0x200c)
+
 const (
 	// maxDecodedName is the longest name the reader decodes (D31, 10.3): a longer value is not
 	// copied into memory at all, because the reader decodes under maxsize:256, and is unknown.
@@ -25,15 +28,18 @@ const (
 )
 
 // CleanName is the form of a name from a file that may be shown (10.3, 10.2). A name that is not
-// valid UTF-8, or that holds a control or a bidi character, is empty, never repaired: a
-// repaired name would look real, and one with a bidi override can reorder the text around it on a
-// page. A longer name is cut at 128 bytes on a character boundary.
+// valid UTF-8, or that holds a control, format, private-use or bidi character (the zero width
+// non-joiner excepted), is empty, never repaired: a repaired name would look real, and one with a
+// bidi override can reorder the text around it on a page. The set is the one the API schema's
+// `prose` pattern accepts (every character of Unicode class C but U+200C), so a name that passed here is never
+// a value the document's own pattern refuses (G1-r1-3). A longer name is cut at 128 bytes on a
+// character boundary.
 func CleanName(s string) string {
 	if !utf8.ValidString(s) {
 		return ""
 	}
 	for _, r := range s {
-		if unicode.IsControl(r) || isBidiOrSeparator(r) {
+		if (unicode.Is(unicode.C, r) && r != zwnj) || isBidiOrSeparator(r) {
 			return ""
 		}
 	}
@@ -50,8 +56,10 @@ func CleanName(s string) string {
 // isBidiOrSeparator lists the characters that change the direction of text (the Arabic letter
 // mark, the left and right marks, the embeddings and overrides, the isolates) and the two
 // line and paragraph separators, which are not control characters to Unicode but break a line
-// of a table or of the TSV of 10.2 just the same. Cf as a class is not refused: the zero width
-// non-joiner is part of a Persian word.
+// of a table or of the TSV of 10.2 just the same. The other format characters (zero width space,
+// joiner, soft hyphen, byte order mark) are refused by the class C test above, as an invisible
+// character in a name only serves to make two names look alike; the zero width non-joiner is part
+// of a Persian word and stays.
 func isBidiOrSeparator(r rune) bool {
 	switch {
 	case r == 0x061C, r == 0x200E, r == 0x200F, r == 0x2028, r == 0x2029:

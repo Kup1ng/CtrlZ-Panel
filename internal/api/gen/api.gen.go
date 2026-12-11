@@ -4063,12 +4063,14 @@ type ClearRequest struct {
 type Client struct {
 	Alias          *string               `json:"alias,omitempty"`
 	AnalyticsLevel *ClientAnalyticsLevel `json:"analytics_level,omitempty"`
+	City           *string               `json:"city,omitempty"`
 	FirstSeenAt    time.Time             `json:"first_seen_at"`
 	GroupName      *string               `json:"group_name,omitempty"`
 	Hostname       *string               `json:"hostname,omitempty"`
 	Id             openapi_types.UUID    `json:"id"`
 	Ip             *string               `json:"ip,omitempty"`
 	IsCustom       bool                  `json:"is_custom"`
+	Isp            *string               `json:"isp,omitempty"`
 	Label          string                `json:"label"`
 	LastSeenAt     time.Time             `json:"last_seen_at"`
 	Mac            *string               `json:"mac,omitempty"`

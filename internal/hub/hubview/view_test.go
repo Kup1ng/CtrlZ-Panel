@@ -520,3 +520,18 @@ func TestAllowedNowIsTheCurrentPairOnly(t *testing.T) {
 		t.Fatal("only the latest table is in force")
 	}
 }
+
+// p6-catalog 11.3: the view reports the catalogue version an entry carries, which the hub tells the rollout so that a canary soaks from the Heartbeat that
+// names it. An entry with no reference reports 0, and the version of one entry never leaks into the next.
+func TestAppliedNamesTheCatalogueVersionOfAnEntry(t *testing.T) {
+	v := hubview.New()
+	e := entry(1, 1000)
+	e.Class = commonv1.EntryClass_ENTRY_CLASS_CATALOG
+	e.Catalog = &policyv1.CatalogRef{CatalogVersion: 1700000042}
+	if got := v.Apply(e).Catalog; got != 1700000042 {
+		t.Fatalf("catalog version %d, want 1700000042", got)
+	}
+	if got := v.Apply(entry(2, 1001)).Catalog; got != 0 {
+		t.Fatalf("an entry with no reference reports %d", got)
+	}
+}

@@ -141,9 +141,7 @@ var sweepNotASweep = map[string]string{
 	"qShareLinksRevoke":                 sweepEndpointRows,
 	"qDownloadLinksDelete":              sweepEndpointRows,
 	"qHubEnroll":                        "keyed by token_hash, a unique column (ctrlz.node_enrollments, migration 0002): the one enrolment the token names, written once by the call that presents the token; nothing drives it by a timer",
-	"qFixtureDemote":                    "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table has no id column",
 	// P6 M1 (migration 0121, internal/store/catalog_release.go, catalog_sources.go, geoip_versions.go).
-	"qFixtureRetire":              "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table (catalog_versions) has no id column",
 	"qCatalogVersionBuilt":        "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table (catalog_versions) has no id column",
 	"qCatalogVersionMove":         "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table (catalog_versions) has no id column",
 	"qCatalogVersionStampFailed":  "keyed by its whole primary key (version): one row, named by the statement's own parameter; the table (catalog_versions) has no id column",
