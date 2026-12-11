@@ -902,14 +902,16 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 						return errUnprocessable(httpx.CodeCoversService, httpx.FieldError{Name: "add", Code: "covers_service"})
 					}
 					// The build merges two rows of one pattern into scope domain when either has it (9.1 item 2), and the override table holds one
-					// override per key, so a row of scope domain that the base or the import gives cannot be narrowed to a host row: the 200 would
-					// leave every name under it never-proxied (A1C-r2-1). An origin `admin` row is the output of an add override, which the edit replaces.
+					// override per key, so a row of scope domain that a source other than this add gives cannot be narrowed to a host row: the 200
+					// would leave every name under it never-proxied (A1C-r2-1). The table's origin names only the first of base, admin and import, so
+					// it cannot say whether the add override alone made the domain scope (A1C-r3-2, r3-3, r3-4): any held row of scope domain is
+					// refused, and the way to a narrower row is to remove it, wait for the build, and add it again.
 					if scope == "host" {
-						rs, origin, found, err := g.CatalogListRow(string(req.List), pat)
+						rs, _, found, err := g.CatalogListRow(string(req.List), pat)
 						if err != nil {
 							return err
 						}
-						if found && origin != "admin" && rs == "domain" {
+						if found && rs == "domain" {
 							return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "scope_narrower"})
 						}
 					}
@@ -983,9 +985,9 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 // editListRow brings one row of a catalogue list to the state an edit asks for: scope is the scope the caller means (empty for a remove, and for the
 // lists that have none). The override table holds at most one override per target and key, so an override that says something else is dropped first.
 // What is then written depends on the table's own row and not on the effective list, because the table is the output of the last build: a row of
-// origin `admin` there exists only because an add override made it, and reading it as held after that override is gone lost the row at the next
-// build after a remove and a re-add, with a 200 (A1C-r2-3). A row of origin `base` is what the build gets from the base with no override; a row of
-// origin `import` is not stable, since the next import may leave it out, so only a remove of it is an override and an add of it is written. A request
+// origin `admin` there may exist only because an add override made it, and reading it as held after that override is gone lost the row at the next
+// build after a remove and a re-add, with a 200 (A1C-r2-3). The origin is only the first source, though, so no origin proves that the add override is
+// the row's only source (A1C-r3-1): a remove is written whenever the table holds the row, and an add is skipped only for a row the base alone gives. A request
 // that adds a row and then removes it sees its own first write, as the read is of the override table and not of a snapshot.
 func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target audit.CatalogOverrideTarget, key string, op audit.CatalogOverrideOp, value any, scope string, note *string) error {
 	old, found, err := g.CatalogOverrideGet(string(target), key)
@@ -1005,12 +1007,18 @@ func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target a
 		return err
 	}
 	if op == audit.CatalogOpAdd {
-		// The base's own row already gives the name at this scope or wider (a wider row is refused before, for a narrower ask).
-		if held && origin == "base" && (scope == "" || rowScope == "domain" || rowScope == scope) {
+		// Nothing needs writing only when the base alone is known to give the row at the scope asked. The table's origin is the first of base, admin
+		// and import and its scope is the widest of all three, so origin `base` with scope `domain` may be a base host row that the import or an
+		// admin add widened: an add of domain over it must be written (A1C-r3-5). A list with no scope has nothing to widen, and a table row of
+		// scope `host` is host in every source, so the base's own row is host.
+		if held && origin == "base" && (scope == "" || (scope == "host" && rowScope == "host")) {
 			return nil
 		}
-	} else if !held || origin == "admin" {
-		return nil // nothing the build gets without the add override that is gone
+	} else if !held {
+		// A remove is written for every row the table holds, whatever its origin: the origin is the first of base, admin and import, so a row of
+		// origin `admin` may be given by the import or an Iranian service too, and the next build would bring it back after the add override is
+		// gone (A1C-r3-1, r3-4). A remove override of a row nothing else gives changes no build, and the next add drops it.
+		return nil
 	}
 	var raw []byte
 	if value != nil {

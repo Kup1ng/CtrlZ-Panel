@@ -667,7 +667,11 @@ func TestCatalogListEditSkipsRowsThatChangeNothing(t *testing.T) {
 		r := newCatRig(t)
 		r.seedServices()
 		body := func(op, pat string) map[string]any {
-			return map[string]any{op: []map[string]string{{"pattern": pat, "note": "x"}}}
+			row := map[string]string{"pattern": pat, "note": "x"}
+			if list == "no-redirect" && op == "add" {
+				row["scope"] = "host" // a base row of scope domain may be a host row that another source widened, so an add of it is written (A1C-r3-5)
+			}
+			return map[string]any{op: []map[string]string{row}}
 		}
 		edit := func(op, pat string) { r.post("/catalog/lists/"+list, body(op, pat)).want(200, "") }
 		held := func(pat string) bool {
@@ -681,7 +685,7 @@ func TestCatalogListEditSkipsRowsThatChangeNothing(t *testing.T) {
 		row := "row.example.test"
 		switch list {
 		case "no-redirect":
-			r.c.noRedir = append(r.c.noRedir, row)
+			r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: row, Origin: "base", Scope: "host"}}
 		case "infra-denylist":
 			r.c.denylist = append(r.c.denylist, row)
 		default:
@@ -1125,9 +1129,11 @@ func TestCatalogListEditAfterABuildKeepsAnAdminRow(t *testing.T) {
 		r.post("/catalog/lists/"+list, body("add")).want(200, "")
 		builds(r)
 		r.post("/catalog/lists/"+list, body("remove")).want(200, "")
-		// The add is gone and the base never had the name, so nothing needs to be written: the next build drops it, as asked.
-		if len(r.c.overrides) != 0 {
-			t.Fatalf("%s: a remove of an admin-only row left %d overrides", list, len(r.c.overrides))
+		// The origin is the first of base, admin and import, so the import (or a service) may give the row too: the remove is written, and it
+		// changes no build when nothing else gives the row (A1C-r3-1).
+		pending(r, "remove")
+		if len(r.c.overrides) != 1 {
+			t.Fatalf("%s: a remove of a built admin row left %d overrides", list, len(r.c.overrides))
 		}
 		r.post("/catalog/lists/"+list, body("add")).want(200, "")
 		pending(r, "add") // the undo has to be written, or the next build drops the row
@@ -1145,11 +1151,13 @@ func TestCatalogListEditAfterABuildKeepsAnAdminRow(t *testing.T) {
 }
 
 // A row of scope domain that the base gives cannot be narrowed to scope host: the build merges the rows into scope domain, so the 200 would leave
-// every name under it never-proxied (A1C-r2-1). A row the table has from an add override of the admin can be: the override is replaced.
+// every name under it never-proxied (A1C-r2-1). The table's origin is only the first source, so a row of origin admin is refused too: the import or an
+// Iranian service may give it as domain beside the admin's add (A1C-r3-2, r3-4), and a base host row that an admin add widened is refused with it
+// (A1C-r3-3). The way out is to delete or remove the row and add it again after the next build.
 func TestCatalogListEditRefusesToNarrowABaseDomainRow(t *testing.T) {
 	const name = "wide.example.test"
 	host := map[string]any{"add": []map[string]string{{"pattern": name, "scope": "host", "note": "x"}}}
-	for _, origin := range []string{"base", "import"} {
+	for _, origin := range []string{"base", "import", "admin"} {
 		r := newCatRig(t)
 		r.seedServices()
 		r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "domain", Origin: origin}}
@@ -1161,13 +1169,28 @@ func TestCatalogListEditRefusesToNarrowABaseDomainRow(t *testing.T) {
 			t.Fatalf("%s: a refused narrowing changed the overrides: %d", origin, len(r.c.overrides))
 		}
 	}
+	// A row the table holds as host takes the narrower add: nothing widens it.
 	r := newCatRig(t)
 	r.seedServices()
-	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "domain", Origin: "admin"}}
+	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "host", Origin: "admin"}}
 	r.c.overrides = append(r.c.overrides, store.CatalogOverride{ID: uuid.New(), Target: "no_redirect", Key: name, Op: "add", Value: []byte(`{"scope":"domain"}`)})
 	r.post("/catalog/lists/no-redirect", host).want(200, "")
 	if o, _, _ := r.c.CatalogOverrideGet("no_redirect", name); !strings.Contains(string(o.Value), `"host"`) {
-		t.Fatalf("the admin's own row was not narrowed: %s", o.Value)
+		t.Fatalf("the narrower add was not written: %s", o.Value)
+	}
+}
+
+// The table's scope is the widest of the sources and its origin the first, so a row of origin base and scope domain may be a base host row that the
+// import widened. An add of domain over it is written, or the import dropping the name would leave the base's host row and make names under it
+// proxyable against the admin's edit (A1C-r3-5). A row that is host in the table is host in every source, so its add of host writes nothing.
+func TestCatalogListEditWritesAnAddOfDomainOverABaseRow(t *testing.T) {
+	const name = "widened.example.test"
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "domain", Origin: "base"}}
+	r.post("/catalog/lists/no-redirect", map[string]any{"add": []map[string]string{{"pattern": name, "scope": "domain", "note": "x"}}}).want(200, "")
+	if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "add" || !strings.Contains(string(o.Value), `"domain"`) {
+		t.Fatalf("the add of domain was not written: %+v %v", o, found)
 	}
 }
 
