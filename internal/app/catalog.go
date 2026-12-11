@@ -67,7 +67,7 @@ func loadFixture(ctx context.Context, path string, getenv Getenv, out io.Writer)
 	if err != nil {
 		return err
 	}
-	// The catalogue tree of p6-catalog 3.3: tables/<sha256>, where the hub serves a catalog table from once N2 lands. The directory is the
+	// The catalogue tree of p6-catalog 3.3: tables/<sha256>, where the hub serves a catalog table from. The directory is the
 	// worker's own mount; CTRLZ_CATALOG_DIR is for a lab that keeps it elsewhere.
 	dir := getenv("CTRLZ_CATALOG_DIR")
 	if dir == "" {
@@ -77,8 +77,9 @@ func loadFixture(ctx context.Context, path string, getenv Getenv, out io.Writer)
 	if err != nil {
 		return err
 	}
-	// Both stores until the hub serves catalog tables from the tree: today it opens them in the artifacts volume (hubxfer). Dropping arts
-	// here is the one change N2 makes to this command.
+	// Both stores on purpose: the hub serves catalog tables from the tree, but the filter mode preview (worker/preview.FileCatalog) still
+	// opens them from the artifacts volume, so a fixture version written to the tree alone would not preview in the lab. Drop arts only
+	// with the change that moves that reader onto the tree.
 	res, err := catalogfx.Load(ctx, st, both{tree, arts}, data)
 	if err != nil {
 		return err
