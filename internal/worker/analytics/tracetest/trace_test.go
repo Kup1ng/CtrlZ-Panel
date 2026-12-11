@@ -716,6 +716,23 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	// (b) is a wait of a day and of every active node; both are moved by the database and not waited for.
 	env.Exec(t, `UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days' WHERE id = $1`, gone.Tenant)
 	env.Exec(t, `UPDATE ctrlz.nodes SET applied_seq = (SELECT max(seq) FROM ctrlz.config_log) WHERE status = 'active'`)
+	// The gap of T314C-r1-2, made real: pgStore.TenantPurge runs the trace purge, then the purge of the tenant, and a login code or a ticket
+	// that a request writes for the account in between is stamped with its id and no foreign key removes it. The seeds above all exist
+	// before the first run, which deletes them, so they cannot show whether the run after the purge is wired in. A trigger writes the two
+	// rows at the moment the tenant row is deleted, which is after the first run and in the purge's own transaction: only the third
+	// transaction of TenantPurge can remove them, and the walk and the scans below fail if it does not. The sequence counts that the
+	// trigger fired, so a trigger that never ran cannot make the test pass.
+	env.Exec(t, `CREATE SEQUENCE public.t314_gap_fired`)
+	env.Exec(t, fmt.Sprintf(`CREATE FUNCTION public.t314_gap_write() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
+		BEGIN
+		  INSERT INTO ctrlz.otp_challenges (phone_e164, purpose, code_hash, expires_at, ip, tenant_id)
+		    VALUES ('%[1]s', 'login', sha256('t314-gap-code'::bytea), now() + interval '5 minutes', '203.0.113.9', '%[2]s');
+		  INSERT INTO ctrlz.auth_tickets (token_hash, kind, subject_tenant, expires_at)
+		    VALUES (sha256('t314-gap-ticket'::bytea), 'mfa', '%[2]s', now() + interval '5 minutes');
+		  PERFORM nextval('public.t314_gap_fired');
+		  RETURN OLD;
+		END $$`, gone.Phone, gone.Tenant))
+	env.Exec(t, fmt.Sprintf(`CREATE TRIGGER t314_gap BEFORE DELETE ON ctrlz.tenants FOR EACH ROW WHEN (OLD.id = '%s') EXECUTE FUNCTION public.t314_gap_write()`, gone.Tenant))
 	// (c) the purge of the analytics, (d) the end of the account.
 	if err := jan.AccountStep(ctx); err != nil {
 		t.Fatalf("account step (c, d): %v", err)
@@ -724,6 +741,11 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	env.Scan(t, `SELECT count(*) FROM ctrlz.tenants WHERE id = $1`, []any{gone.Tenant}, &left)
 	if left != 0 {
 		t.Fatal("the tenant row is still there after the account job ran its steps")
+	}
+	var gapFired bool
+	env.Scan(t, `SELECT is_called FROM public.t314_gap_fired`, nil, &gapFired)
+	if !gapFired {
+		t.Fatal("the trigger that writes into the gap never ran: the check that the run after the purge removes those rows would pass for want of a row")
 	}
 	var accountPurges int
 	env.Scan(t, `SELECT count(*) FROM ctrlz.analytics_purges WHERE tenant_id = $1 AND reason = 'account'`, []any{gone.Tenant}, &accountPurges)
