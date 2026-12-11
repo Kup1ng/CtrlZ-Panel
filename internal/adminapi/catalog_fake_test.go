@@ -314,7 +314,7 @@ func (f *fakeCatalog) CatalogNoRedirectCovers(name string) (bool, error) {
 	return false, nil
 }
 
-// hasAdd: an add override of the key wins over the table row, as the SQL read has it (the override is the scope the next build uses).
+// hasAdd reports whether an add override of the key is pending.
 func (f *fakeCatalog) hasAdd(target, key string) bool {
 	for _, o := range f.pendingOf(target, "add") {
 		if o.Key == key {
@@ -324,10 +324,9 @@ func (f *fakeCatalog) hasAdd(target, key string) bool {
 	return false
 }
 
-// CatalogListHas is the exact membership of the effective list, as the real read is: the table rows the fake holds for the list (its plain slice and
-// the rows it shows on the page), less the pending removes, plus the pending adds, and the scope the caller means.
-func (f *fakeCatalog) CatalogListHas(list, pattern, scope string) (bool, error) {
-	target, plain := "", []string(nil)
+// listTable is the table rows the fake holds for a list: its plain slice (rows of origin base and scope domain) and the rows it shows on the page.
+func (f *fakeCatalog) listTable(list string) (target string, rows map[string]store.CatalogAdminListRow, ok bool) {
+	var plain []string
 	switch list {
 	case "protected":
 		target = "protected"
@@ -336,38 +335,45 @@ func (f *fakeCatalog) CatalogListHas(list, pattern, scope string) (bool, error) 
 	case "infra-denylist":
 		target, plain = "infra_denylist", f.denylist
 	default:
-		return false, nil
+		return "", nil, false
 	}
-	table := map[string]string{}
+	rows = map[string]store.CatalogAdminListRow{}
 	for _, p := range plain {
-		table[p] = "domain"
+		rows[p] = store.CatalogAdminListRow{Pattern: p, Origin: "base", Scope: "domain"}
 	}
 	for _, r := range f.lists[list] {
-		table[r.Pattern] = cmp.Or(r.Scope, "domain")
+		r.Scope = cmp.Or(r.Scope, "domain")
+		rows[r.Pattern] = r
 	}
-	means := func(have string) bool { return scope == "" || have == scope }
-	// As the SQL does: the table row, unless a remove hides it, OR an add override; each is judged by its own scope, so an add of another scope
-	// does not replace the scope of the table row for this read.
-	removed := false
+	return target, rows, true
+}
+
+// CatalogListHas is the membership of the effective list in any scope, as the real read is: the table row less a pending remove, or a pending add.
+func (f *fakeCatalog) CatalogListHas(list, pattern string) (bool, error) {
+	target, table, ok := f.listTable(list)
+	if !ok {
+		return false, nil
+	}
+	_, held := table[pattern]
 	for _, o := range f.pendingOf(target, "remove") {
-		removed = removed || o.Key == pattern
-	}
-	if have, ok := table[pattern]; ok && !removed && !f.hasAdd(target, pattern) && means(have) {
-		return true, nil
-	}
-	for _, o := range f.pendingOf(target, "add") {
-		if o.Key != pattern {
-			continue
-		}
-		have := "domain"
-		if bytes.Contains(o.Value, []byte(`"host"`)) {
-			have = "host"
-		}
-		if means(have) {
-			return true, nil
+		if o.Key == pattern {
+			held = false
 		}
 	}
-	return false, nil
+	return held || f.hasAdd(target, pattern), nil
+}
+
+// CatalogListRow is the table's own row with no override applied, as the real read is. Only the never-proxied list has a scope.
+func (f *fakeCatalog) CatalogListRow(list, pattern string) (string, string, bool, error) {
+	_, table, _ := f.listTable(list)
+	r, ok := table[pattern]
+	if !ok {
+		return "", "", false, nil
+	}
+	if list != "no-redirect" {
+		r.Scope = ""
+	}
+	return r.Scope, r.Origin, true, nil
 }
 
 // CatalogNoRedirectScope reads the table rows of the fake, which are all of scope domain.

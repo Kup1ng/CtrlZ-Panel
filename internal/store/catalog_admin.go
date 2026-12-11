@@ -302,31 +302,54 @@ func (g GlobalTx) CatalogNoRedirectCovers(name string) (bool, error) {
 	return ok, sanitize(err)
 }
 
-// One statement per list for the exact-membership read, for the same reason CatalogAdminList has one each. A row is effective when the table holds it
-// and no override of its own key hides it (a remove) or gives it another scope (an add), or an add override gives it. $2 is the scope the caller means (only the never-proxied list has one; the empty string accepts any).
+// One statement per list for the two reads of a list row, for the same reason CatalogAdminList has one each. A row is effective when the table holds
+// it and no remove override hides it, or an add override gives it, in any scope: this is the measure CatalogSizes counts by (a UNION on the pattern),
+// so the limit check and the sizes agree on what a new row is.
 const (
-	qCatalogHasProtected = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_protected_domains t WHERE t.pattern = $1)
+	// The table's own row, with no override applied: its origin says who the next build gets the row from.
+	qCatalogRowProtected  = `SELECT '', origin FROM ctrlz.catalog_protected_domains WHERE pattern = $1`
+	qCatalogRowNoRedirect = `SELECT scope, origin FROM ctrlz.catalog_no_redirect_domain WHERE pattern = $1`
+	qCatalogRowInfra      = `SELECT '', origin FROM ctrlz.catalog_infra_denylist WHERE pattern = $1`
+	qCatalogHasProtected  = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_protected_domains t WHERE t.pattern = $1)
     AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'protected' AND o.op = 'remove' AND o.key = $1))
   OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'protected' AND o.op = 'add' AND o.key = $1)`
 	qCatalogHasInfra = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_infra_denylist t WHERE t.pattern = $1)
     AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'remove' AND o.key = $1))
   OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'add' AND o.key = $1)`
-	qCatalogHasNoRedirect = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_no_redirect_domain n WHERE n.pattern = $1 AND ($2 = '' OR n.scope = $2))
-    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.key = $1))
-  OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'add' AND o.key = $1 AND ($2 = '' OR COALESCE(o.value->>'scope', 'domain') = $2))`
+	qCatalogHasNoRedirect = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_no_redirect_domain n WHERE n.pattern = $1)
+    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'remove' AND o.key = $1))
+  OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'add' AND o.key = $1)`
 )
 
-// CatalogListHas reports whether the effective list (the table with the pending overrides applied) holds exactly this pattern. The list edit route
-// reads it so that an add of a row the list holds, or a remove of one it does not, writes nothing: such an override would make the next opposite edit
-// delete it and write nothing, which leaves the list as it was (A1-full-r3-1). scope narrows a never-proxied row to the scope the caller means.
-func (g GlobalTx) CatalogListHas(list, pattern, scope string) (bool, error) {
+// CatalogListRow is the table's row of a list for a pattern, with its scope (only the never-proxied list has one) and its origin, whatever overrides
+// are pending. The table is the output of the last build, and the build replays every override on the base, so a row of origin `admin` is there only
+// because an add override produced it: it says nothing about what the next build holds once that override is gone. A row of origin `base` or `import`
+// is what the build gets from the base or the import with no override at all. The list edit route decides what an override must say from that, and
+// not from the table alone, which would drop an admin's row at the next build after a remove and a re-add (A1C-r2-3).
+func (g GlobalTx) CatalogListRow(list, pattern string) (scope, origin string, found bool, err error) {
+	// One call per statement, so the lint that pins the statements which name the never-proxied table reads each one.
+	switch list {
+	case "protected":
+		found, err = notFound(g.tx.QueryRow(g.ctx, qCatalogRowProtected, pattern).Scan(&scope, &origin))
+	case "no-redirect":
+		found, err = notFound(g.tx.QueryRow(g.ctx, qCatalogRowNoRedirect, pattern).Scan(&scope, &origin))
+	case "infra-denylist":
+		found, err = notFound(g.tx.QueryRow(g.ctx, qCatalogRowInfra, pattern).Scan(&scope, &origin))
+	}
+	return scope, origin, found, err
+}
+
+// CatalogListHas reports whether the effective list (the table with the pending overrides applied) holds this pattern, in any scope. The list edit
+// route reads it to count the rows an edit adds: a row the list already holds is no growth (A1C-r1-3), and a change of its scope is none either
+// (A1C-r2-2).
+func (g GlobalTx) CatalogListHas(list, pattern string) (bool, error) {
 	var ok bool
 	var err error
 	switch list {
 	case "protected":
 		err = g.tx.QueryRow(g.ctx, qCatalogHasProtected, pattern).Scan(&ok)
 	case "no-redirect":
-		err = g.tx.QueryRow(g.ctx, qCatalogHasNoRedirect, pattern, scope).Scan(&ok)
+		err = g.tx.QueryRow(g.ctx, qCatalogHasNoRedirect, pattern).Scan(&ok)
 	case "infra-denylist":
 		err = g.tx.QueryRow(g.ctx, qCatalogHasInfra, pattern).Scan(&ok)
 	default:

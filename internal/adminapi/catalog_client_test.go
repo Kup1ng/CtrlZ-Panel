@@ -671,7 +671,7 @@ func TestCatalogListEditSkipsRowsThatChangeNothing(t *testing.T) {
 		}
 		edit := func(op, pat string) { r.post("/catalog/lists/"+list, body(op, pat)).want(200, "") }
 		held := func(pat string) bool {
-			ok, err := r.c.CatalogListHas(list, pat, "")
+			ok, err := r.c.CatalogListHas(list, pat)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1035,8 +1035,8 @@ func TestCatalogListEditKeepsTableRowAcrossScopeChange(t *testing.T) {
 		}
 		return map[string]any{op: []map[string]string{row}}
 	}
-	held := func(r *catRig, scope string) bool {
-		ok, err := r.c.CatalogListHas("no-redirect", name, scope)
+	held := func(r *catRig) bool {
+		ok, err := r.c.CatalogListHas("no-redirect", name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1050,7 +1050,7 @@ func TestCatalogListEditKeepsTableRowAcrossScopeChange(t *testing.T) {
 		t.Fatalf("the scope change is not pending: %+v %v", o, found)
 	}
 	r.post("/catalog/lists/no-redirect", body("remove", "")).want(200, "")
-	if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "remove" || held(r, "") {
+	if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "remove" || held(r) {
 		t.Fatalf("the remove left the row on the list: %+v %v", o, found)
 	}
 	if len(r.c.overrides) != 1 {
@@ -1061,14 +1061,14 @@ func TestCatalogListEditKeepsTableRowAcrossScopeChange(t *testing.T) {
 	r = setup()
 	r.post("/catalog/lists/no-redirect", body("remove", "")).want(200, "")
 	r.post("/catalog/lists/no-redirect", body("add", "domain")).want(200, "")
-	if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "add" || !strings.Contains(string(o.Value), `"domain"`) || !held(r, "domain") {
+	if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "add" || !strings.Contains(string(o.Value), `"domain"`) {
 		t.Fatalf("the add lost its scope: %+v %v", o, found)
 	}
 	// The same scope as the table row has: the remove is only taken back, nothing is left pending.
 	r = setup()
 	r.post("/catalog/lists/no-redirect", body("remove", "")).want(200, "")
 	r.post("/catalog/lists/no-redirect", body("add", "host")).want(200, "")
-	if len(r.c.overrides) != 0 || !held(r, "host") {
+	if len(r.c.overrides) != 0 || !held(r) {
 		t.Fatalf("the add did not restore the row: %d overrides", len(r.c.overrides))
 	}
 	// One add of one scope, then another scope: the override is replaced, not kept.
@@ -1097,4 +1097,86 @@ func TestCatalogListEditLimitCountsOnlyNewRows(t *testing.T) {
 	add("new.example.test").want(422, "pattern_invalid")
 	r.c.sizes.Protected = source.MaxProtected - 1
 	add("new.example.test", "new.example.test").want(200, "")
+}
+
+// The table is the output of the last build. A row of origin `admin` there exists only because an add override made it, so a remove and a re-add after
+// a build must write the add override again: reading the built row as held wrote nothing, and the next build dropped the name from the list with a 200
+// on both calls (A1C-r2-3). The same after a delete of the add override by its id.
+func TestCatalogListEditAfterABuildKeepsAnAdminRow(t *testing.T) {
+	const name = "built.example.test"
+	for _, list := range []string{"no-redirect", "protected", "infra-denylist"} {
+		target := strings.ReplaceAll(list, "-", "_")
+		body := func(op string) map[string]any {
+			return map[string]any{op: []map[string]string{{"pattern": name, "note": "x"}}}
+		}
+		// builds is what a worker run does: it puts the row of the pending add in the table, with origin admin.
+		builds := func(r *catRig) {
+			r.c.lists[list] = []store.CatalogAdminListRow{{Pattern: name, Origin: "admin", Scope: "domain"}}
+		}
+		pending := func(r *catRig, op string) {
+			t.Helper()
+			if o, found, _ := r.c.CatalogOverrideGet(target, name); !found || o.Op != op {
+				t.Fatalf("%s: want a pending %s, have %+v %v", list, op, o, found)
+			}
+		}
+
+		r := newCatRig(t)
+		r.seedServices()
+		r.post("/catalog/lists/"+list, body("add")).want(200, "")
+		builds(r)
+		r.post("/catalog/lists/"+list, body("remove")).want(200, "")
+		// The add is gone and the base never had the name, so nothing needs to be written: the next build drops it, as asked.
+		if len(r.c.overrides) != 0 {
+			t.Fatalf("%s: a remove of an admin-only row left %d overrides", list, len(r.c.overrides))
+		}
+		r.post("/catalog/lists/"+list, body("add")).want(200, "")
+		pending(r, "add") // the undo has to be written, or the next build drops the row
+
+		// The override taken back by its id, then the name added again.
+		r = newCatRig(t)
+		r.seedServices()
+		r.post("/catalog/lists/"+list, body("add")).want(200, "")
+		builds(r)
+		o, _, _ := r.c.CatalogOverrideGet(target, name)
+		r.delete("/catalog/overrides/"+o.ID.String()).want(204, "")
+		r.post("/catalog/lists/"+list, body("add")).want(200, "")
+		pending(r, "add")
+	}
+}
+
+// A row of scope domain that the base gives cannot be narrowed to scope host: the build merges the rows into scope domain, so the 200 would leave
+// every name under it never-proxied (A1C-r2-1). A row the table has from an add override of the admin can be: the override is replaced.
+func TestCatalogListEditRefusesToNarrowABaseDomainRow(t *testing.T) {
+	const name = "wide.example.test"
+	host := map[string]any{"add": []map[string]string{{"pattern": name, "scope": "host", "note": "x"}}}
+	for _, origin := range []string{"base", "import"} {
+		r := newCatRig(t)
+		r.seedServices()
+		r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "domain", Origin: origin}}
+		r.post("/catalog/lists/no-redirect", host).want(422, "pattern_invalid")
+		// Taking the row off first does not make room: the override table holds one override per key, and the add drops the remove.
+		r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": name, "note": "x"}}}).want(200, "")
+		r.post("/catalog/lists/no-redirect", host).want(422, "pattern_invalid")
+		if len(r.c.overrides) != 1 {
+			t.Fatalf("%s: a refused narrowing changed the overrides: %d", origin, len(r.c.overrides))
+		}
+	}
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "domain", Origin: "admin"}}
+	r.c.overrides = append(r.c.overrides, store.CatalogOverride{ID: uuid.New(), Target: "no_redirect", Key: name, Op: "add", Value: []byte(`{"scope":"domain"}`)})
+	r.post("/catalog/lists/no-redirect", host).want(200, "")
+	if o, _, _ := r.c.CatalogOverrideGet("no_redirect", name); !strings.Contains(string(o.Value), `"host"`) {
+		t.Fatalf("the admin's own row was not narrowed: %s", o.Value)
+	}
+}
+
+// A change of the scope of a row the list holds adds no row, so a list at its limit takes it (A1C-r2-2).
+func TestCatalogListEditScopeChangeAtTheLimitIsNoGrowth(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: "row.example.test", Scope: "host", Origin: "base"}}
+	r.c.sizes.NoRedirect = source.MaxNoRedirect
+	r.post("/catalog/lists/no-redirect", map[string]any{"add": []map[string]string{{"pattern": "row.example.test", "scope": "domain", "note": "x"}}}).want(200, "")
+	r.post("/catalog/lists/no-redirect", map[string]any{"add": []map[string]string{{"pattern": "new.example.test", "note": "x"}}}).want(422, "pattern_invalid")
 }

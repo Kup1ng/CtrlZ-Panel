@@ -901,6 +901,18 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 						_ = slug // the slug is not in the answer: it names a row of another list, and the code is enough for the page
 						return errUnprocessable(httpx.CodeCoversService, httpx.FieldError{Name: "add", Code: "covers_service"})
 					}
+					// The build merges two rows of one pattern into scope domain when either has it (9.1 item 2), and the override table holds one
+					// override per key, so a row of scope domain that the base or the import gives cannot be narrowed to a host row: the 200 would
+					// leave every name under it never-proxied (A1C-r2-1). An origin `admin` row is the output of an add override, which the edit replaces.
+					if scope == "host" {
+						rs, origin, found, err := g.CatalogListRow(string(req.List), pat)
+						if err != nil {
+							return err
+						}
+						if found && origin != "admin" && rs == "domain" {
+							return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "scope_narrower"})
+						}
+					}
 				}
 				adds = append(adds, add{pat, scope, string(a.Note)})
 			}
@@ -923,14 +935,14 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 			}
 		}
 		// The limit counts the rows the edit would put on the list: an add of a row the list already holds, or the same name twice, writes nothing
-		// (editListRow) and is no growth (A1C-r1-3).
+		// (editListRow) and is no growth (A1C-r1-3). A row the list holds in another scope is held too: a change of scope adds none (A1C-r2-2).
 		fresh, seen := int64(0), map[string]bool{}
 		for _, a := range adds {
 			if seen[a.pattern] {
 				continue
 			}
 			seen[a.pattern] = true
-			has, err := g.CatalogListHas(string(req.List), a.pattern, a.scope)
+			has, err := g.CatalogListHas(string(req.List), a.pattern)
 			if err != nil {
 				return err
 			}
@@ -969,36 +981,36 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 }
 
 // editListRow brings one row of a catalogue list to the state an edit asks for: scope is the scope the caller means (empty for a remove, and for the
-// lists that have none). The override table holds at most one row for a target and key, so the opposite override, or one with another scope, is deleted
-// first and the effective list is read again: when it is still not as asked, because the table holds the row (at all, or with another scope), the
-// new override is written as well. Deciding from the first read alone left a row on the list, or lost a scope, with a 200 (A1-full-r3-1, A1C-r1-1,
-// A1C-r1-4). Read here and not with the judging, so a request that adds a row and then removes it sees its own first write.
+// lists that have none). The override table holds at most one override per target and key, so an override that says something else is dropped first.
+// What is then written depends on the table's own row and not on the effective list, because the table is the output of the last build: a row of
+// origin `admin` there exists only because an add override made it, and reading it as held after that override is gone lost the row at the next
+// build after a remove and a re-add, with a 200 (A1C-r2-3). A row of origin `base` is what the build gets from the base with no override; a row of
+// origin `import` is not stable, since the next import may leave it out, so only a remove of it is an override and an add of it is written. A request
+// that adds a row and then removes it sees its own first write, as the read is of the override table and not of a snapshot.
 func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target audit.CatalogOverrideTarget, key string, op audit.CatalogOverrideOp, value any, scope string, note *string) error {
-	wantHeld := op == audit.CatalogOpAdd
-	has, err := g.CatalogListHas(list, key, scope)
-	if err != nil {
-		return err
-	}
-	if has == wantHeld {
-		return nil
-	}
 	old, found, err := g.CatalogOverrideGet(string(target), key)
 	if err != nil {
 		return err
 	}
 	if found {
-		if old.Op == string(op) && op == audit.CatalogOpRemove {
-			return nil
+		if old.Op == string(op) && (op == audit.CatalogOpRemove || overrideScope(list, old.Value) == scope) {
+			return nil // the override that is asked for is already pending
 		}
 		if err := s.dropOverride(g, admin, old); err != nil {
 			return err
 		}
-		if has, err = g.CatalogListHas(list, key, scope); err != nil {
-			return err
-		}
-		if has == wantHeld {
+	}
+	rowScope, origin, held, err := g.CatalogListRow(list, key)
+	if err != nil {
+		return err
+	}
+	if op == audit.CatalogOpAdd {
+		// The base's own row already gives the name at this scope or wider (a wider row is refused before, for a narrower ask).
+		if held && origin == "base" && (scope == "" || rowScope == "domain" || rowScope == scope) {
 			return nil
 		}
+	} else if !held || origin == "admin" {
+		return nil // nothing the build gets without the add override that is gone
 	}
 	var raw []byte
 	if value != nil {
@@ -1007,6 +1019,20 @@ func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target a
 		}
 	}
 	return s.insertOverride(g, admin, target, key, op, raw, note)
+}
+
+// overrideScope is the scope an add override of a list holds: the never-proxied list has one, and the build reads a missing scope as domain.
+func overrideScope(list string, value []byte) string {
+	if list != "no-redirect" {
+		return ""
+	}
+	var v struct {
+		Scope string `json:"scope"`
+	}
+	if json.Unmarshal(value, &v) != nil || v.Scope == "" {
+		return "domain"
+	}
+	return v.Scope
 }
 
 // ---- overrides --------------------------------------------------------------------------------------------------------------------------
