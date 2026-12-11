@@ -314,6 +314,16 @@ func (f *fakeCatalog) CatalogNoRedirectCovers(name string) (bool, error) {
 	return false, nil
 }
 
+// hasAdd: an add override of the key wins over the table row, as the SQL read has it (the override is the scope the next build uses).
+func (f *fakeCatalog) hasAdd(target, key string) bool {
+	for _, o := range f.pendingOf(target, "add") {
+		if o.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
 // CatalogListHas is the exact membership of the effective list, as the real read is: the table rows the fake holds for the list (its plain slice and
 // the rows it shows on the page), less the pending removes, plus the pending adds, and the scope the caller means.
 func (f *fakeCatalog) CatalogListHas(list, pattern, scope string) (bool, error) {
@@ -328,24 +338,36 @@ func (f *fakeCatalog) CatalogListHas(list, pattern, scope string) (bool, error) 
 	default:
 		return false, nil
 	}
-	rows := map[string]string{}
+	table := map[string]string{}
 	for _, p := range plain {
-		rows[p] = "domain"
+		table[p] = "domain"
 	}
 	for _, r := range f.lists[list] {
-		rows[r.Pattern] = cmp.Or(r.Scope, "domain")
+		table[r.Pattern] = cmp.Or(r.Scope, "domain")
 	}
+	means := func(have string) bool { return scope == "" || have == scope }
+	// As the SQL does: the table row, unless a remove hides it, OR an add override; each is judged by its own scope, so an add of another scope
+	// does not replace the scope of the table row for this read.
+	removed := false
 	for _, o := range f.pendingOf(target, "remove") {
-		delete(rows, o.Key)
+		removed = removed || o.Key == pattern
+	}
+	if have, ok := table[pattern]; ok && !removed && !f.hasAdd(target, pattern) && means(have) {
+		return true, nil
 	}
 	for _, o := range f.pendingOf(target, "add") {
-		rows[o.Key] = "domain"
+		if o.Key != pattern {
+			continue
+		}
+		have := "domain"
 		if bytes.Contains(o.Value, []byte(`"host"`)) {
-			rows[o.Key] = "host"
+			have = "host"
+		}
+		if means(have) {
+			return true, nil
 		}
 	}
-	have, ok := rows[pattern]
-	return ok && (scope == "" || have == scope), nil
+	return false, nil
 }
 
 // CatalogNoRedirectScope reads the table rows of the fake, which are all of scope domain.

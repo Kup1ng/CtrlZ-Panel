@@ -303,7 +303,7 @@ func (g GlobalTx) CatalogNoRedirectCovers(name string) (bool, error) {
 }
 
 // One statement per list for the exact-membership read, for the same reason CatalogAdminList has one each. A row is effective when the table holds it
-// and no remove override hides it, or an add override gives it. $2 is the scope the caller means (only the never-proxied list has one; the empty string accepts any).
+// and no override of its own key hides it (a remove) or gives it another scope (an add), or an add override gives it. $2 is the scope the caller means (only the never-proxied list has one; the empty string accepts any).
 const (
 	qCatalogHasProtected = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_protected_domains t WHERE t.pattern = $1)
     AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'protected' AND o.op = 'remove' AND o.key = $1))
@@ -312,7 +312,7 @@ const (
     AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'remove' AND o.key = $1))
   OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'add' AND o.key = $1)`
 	qCatalogHasNoRedirect = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_no_redirect_domain n WHERE n.pattern = $1 AND ($2 = '' OR n.scope = $2))
-    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'remove' AND o.key = $1))
+    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.key = $1))
   OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'add' AND o.key = $1 AND ($2 = '' OR COALESCE(o.value->>'scope', 'domain') = $2))`
 )
 

@@ -1016,3 +1016,85 @@ func TestCatalogDeletingANeverProxiedRemoveIsJudgedAgainstCoveredServices(t *tes
 	r.c.domains["netflix"] = r.c.domains["netflix"][:len(r.c.domains["netflix"])-1]
 	r.delete("/catalog/overrides/"+rm.ID.String()).want(204, "")
 }
+
+// A table row of the never-proxied list that an admin gives another scope is written as an add override on top of a row the table still holds. The
+// opposite edit then deletes that override and, because the table still holds the row, writes its own override as well: a remove must take the row
+// off the list, and an add after a remove must leave the scope the admin asked for. Neither may answer 200 and change nothing (A1C-r1-1, A1C-r1-4).
+func TestCatalogListEditKeepsTableRowAcrossScopeChange(t *testing.T) {
+	const name = "scoped.example.test"
+	setup := func() *catRig {
+		r := newCatRig(t)
+		r.seedServices()
+		r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "host", Origin: "base"}}
+		return r
+	}
+	body := func(op, scope string) map[string]any {
+		row := map[string]string{"pattern": name, "note": "x"}
+		if scope != "" {
+			row["scope"] = scope
+		}
+		return map[string]any{op: []map[string]string{row}}
+	}
+	held := func(r *catRig, scope string) bool {
+		ok, err := r.c.CatalogListHas("no-redirect", name, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	// Widen the scope, then remove: the row is off the list and a remove override is pending.
+	r := setup()
+	r.post("/catalog/lists/no-redirect", body("add", "domain")).want(200, "")
+	if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "add" {
+		t.Fatalf("the scope change is not pending: %+v %v", o, found)
+	}
+	r.post("/catalog/lists/no-redirect", body("remove", "")).want(200, "")
+	if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "remove" || held(r, "") {
+		t.Fatalf("the remove left the row on the list: %+v %v", o, found)
+	}
+	if len(r.c.overrides) != 1 {
+		t.Fatalf("overrides: %d", len(r.c.overrides))
+	}
+
+	// The mirror: remove the table row, then add it with another scope. The remove goes and the requested scope is written.
+	r = setup()
+	r.post("/catalog/lists/no-redirect", body("remove", "")).want(200, "")
+	r.post("/catalog/lists/no-redirect", body("add", "domain")).want(200, "")
+	if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "add" || !strings.Contains(string(o.Value), `"domain"`) || !held(r, "domain") {
+		t.Fatalf("the add lost its scope: %+v %v", o, found)
+	}
+	// The same scope as the table row has: the remove is only taken back, nothing is left pending.
+	r = setup()
+	r.post("/catalog/lists/no-redirect", body("remove", "")).want(200, "")
+	r.post("/catalog/lists/no-redirect", body("add", "host")).want(200, "")
+	if len(r.c.overrides) != 0 || !held(r, "host") {
+		t.Fatalf("the add did not restore the row: %d overrides", len(r.c.overrides))
+	}
+	// One add of one scope, then another scope: the override is replaced, not kept.
+	r = setup()
+	r.post("/catalog/lists/no-redirect", body("add", "domain")).want(200, "")
+	r.post("/catalog/lists/no-redirect", body("add", "host")).want(200, "")
+	if len(r.c.overrides) != 0 {
+		t.Fatalf("a scope back to the table's left %d overrides", len(r.c.overrides))
+	}
+}
+
+// A list at its limit takes an edit that adds nothing new: the rows it holds, or one name twice, are no growth (A1C-r1-3).
+func TestCatalogListEditLimitCountsOnlyNewRows(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.lists["protected"] = []store.CatalogAdminListRow{{Pattern: "row.example.test", Origin: "base"}}
+	r.c.sizes.Protected = source.MaxProtected
+	add := func(pats ...string) *opsResp {
+		var rows []map[string]string
+		for _, p := range pats {
+			rows = append(rows, map[string]string{"pattern": p, "note": "x"})
+		}
+		return r.post("/catalog/lists/protected", map[string]any{"add": rows})
+	}
+	add("row.example.test", "row.example.test").want(200, "")
+	add("new.example.test").want(422, "pattern_invalid")
+	r.c.sizes.Protected = source.MaxProtected - 1
+	add("new.example.test", "new.example.test").want(200, "")
+}

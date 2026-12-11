@@ -101,7 +101,7 @@ func p2NoRedirectAdmin() map[string]struct{ digest, reason string } {
 			reason: "the admin's list page: pattern, origin, scope and flags of a page of rows, by pattern order"},
 		"CatalogNoRedirectCovers": {digest: "68af00f3808649c46034ab08905a91aa34013b2d6586a73ca3fd5779c55d9514",
 			reason: "the check before an override is written: one boolean, whether a name is on the list or under a row of scope domain"},
-		"CatalogListHas": {digest: "8b4f537c43fa3e8007ed694960a3b942c08c4ffd1a66d661e666efd12e5923e5",
+		"CatalogListHas": {digest: "188bf578cb191dc51c9105d550f6fa50ad866f0b82e9ab415697d9df530696de",
 			reason: "the check before a list edit writes an override: one boolean, whether the effective never-proxied list holds exactly this pattern in the scope the caller means"},
 		"CatalogSizes": {digest: "8a5ad0ef449565d580e33623817479955527f7112fd956ae7d817cc54e3371a5",
 			reason: "the limit check before an override is written: one count of the rows the next build would hold"},

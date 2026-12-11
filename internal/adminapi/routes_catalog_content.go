@@ -922,7 +922,23 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 				removes = append(removes, add{pattern: pat, note: string(r.Note)})
 			}
 		}
-		if have+int64(len(adds)) > limit {
+		// The limit counts the rows the edit would put on the list: an add of a row the list already holds, or the same name twice, writes nothing
+		// (editListRow) and is no growth (A1C-r1-3).
+		fresh, seen := int64(0), map[string]bool{}
+		for _, a := range adds {
+			if seen[a.pattern] {
+				continue
+			}
+			seen[a.pattern] = true
+			has, err := g.CatalogListHas(string(req.List), a.pattern, a.scope)
+			if err != nil {
+				return err
+			}
+			if !has {
+				fresh++
+			}
+		}
+		if have+fresh > limit {
 			return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "limit"})
 		}
 		for _, a := range adds {
@@ -932,30 +948,14 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 					Scope string `json:"scope"`
 				}{a.scope}
 			}
-			// A row the effective list already holds is not written again. A redundant add override would make the next remove of the row delete that
-			// override and write nothing, so the row would stay on the list while the route answered 200 (A1-full-r3-1). Read here and not with the
-			// judging, so a request that adds a row and then removes it sees its own first write.
-			if has, err := g.CatalogListHas(string(req.List), a.pattern, a.scope); err != nil || has {
-				if err != nil {
-					return err
-				}
-				continue
-			}
 			note := a.note
-			if err := s.putOverride(g, p.AdminID, target, a.pattern, audit.CatalogOpAdd, val, &note); err != nil {
+			if err := s.editListRow(g, p.AdminID, string(req.List), target, a.pattern, audit.CatalogOpAdd, val, a.scope, &note); err != nil {
 				return err
 			}
 		}
 		for _, r := range removes {
-			// The same for a removal of a row the effective list does not hold: the remove override would swallow the next add of the name.
-			if has, err := g.CatalogListHas(string(req.List), r.pattern, ""); err != nil || !has {
-				if err != nil {
-					return err
-				}
-				continue
-			}
 			note := r.note
-			if err := s.putOverride(g, p.AdminID, target, r.pattern, audit.CatalogOpRemove, nil, &note); err != nil {
+			if err := s.editListRow(g, p.AdminID, string(req.List), target, r.pattern, audit.CatalogOpRemove, nil, "", &note); err != nil {
 				return err
 			}
 		}
@@ -966,6 +966,47 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 		return nil, err
 	}
 	return gen.EditCatalogList200JSONResponse(out), nil
+}
+
+// editListRow brings one row of a catalogue list to the state an edit asks for: scope is the scope the caller means (empty for a remove, and for the
+// lists that have none). The override table holds at most one row for a target and key, so the opposite override, or one with another scope, is deleted
+// first and the effective list is read again: when it is still not as asked, because the table holds the row (at all, or with another scope), the
+// new override is written as well. Deciding from the first read alone left a row on the list, or lost a scope, with a 200 (A1-full-r3-1, A1C-r1-1,
+// A1C-r1-4). Read here and not with the judging, so a request that adds a row and then removes it sees its own first write.
+func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target audit.CatalogOverrideTarget, key string, op audit.CatalogOverrideOp, value any, scope string, note *string) error {
+	wantHeld := op == audit.CatalogOpAdd
+	has, err := g.CatalogListHas(list, key, scope)
+	if err != nil {
+		return err
+	}
+	if has == wantHeld {
+		return nil
+	}
+	old, found, err := g.CatalogOverrideGet(string(target), key)
+	if err != nil {
+		return err
+	}
+	if found {
+		if old.Op == string(op) && op == audit.CatalogOpRemove {
+			return nil
+		}
+		if err := s.dropOverride(g, admin, old); err != nil {
+			return err
+		}
+		if has, err = g.CatalogListHas(list, key, scope); err != nil {
+			return err
+		}
+		if has == wantHeld {
+			return nil
+		}
+	}
+	var raw []byte
+	if value != nil {
+		if raw, err = json.Marshal(value); err != nil {
+			return httpx.Internal()
+		}
+	}
+	return s.insertOverride(g, admin, target, key, op, raw, note)
 }
 
 // ---- overrides --------------------------------------------------------------------------------------------------------------------------
