@@ -3,6 +3,7 @@ package store
 import (
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"sync"
@@ -25,6 +26,14 @@ type AppleTrust struct {
 	// RootDER is the active zone CA certificate (the newest by its insert time, the one the staleness clause compares with) in private mode. It is
 	// nil in public mode, and nil in private mode while the hub has issued no zone CA, which is a zone no profile can serve yet.
 	RootDER []byte
+}
+
+// AppleRootFingerprint names a root for apple_profile_root: the lowercase hex SHA-256 of its DER. It is the one function the download (which writes
+// the record) and the staleness check (which compares with it) both use, so the two cannot name one root two ways. The empty string is not a
+// fingerprint: it is the record of a profile that embeds no root.
+func AppleRootFingerprint(der []byte) string {
+	sum := sha256.Sum256(der)
+	return hex.EncodeToString(sum[:])
 }
 
 // ErrAppleTrustRow is a zone CA row the tenant cannot use as read: its text is not a chain of certificates, or its names do not list the zone, so
@@ -167,16 +176,23 @@ func (a *appleState) public(zone string, chains []string, now time.Time) bool {
 	return pub
 }
 
-// settleRootStale finishes apple_profile_stale for rows read by the Endpoint selects. The statement says whether the active zone CA is newer than
-// the profile (appleRootNewer) and the other clauses of T-248 itself; whether that newer root matters for a profile depends on whether the zone
-// is served under that CA now, which only the Go side can say (it takes the chain checks of certcheck). A profile built while the zone was
-// public holds no root, and one built while it was private holds one; the rule used is the zone's mode now: a reissue marks the profiles of a
-// zone that is private now (a profile made in public mode and still older than the new root lacks the root the zone needs, so it is stale
-// too), and no profile of a public zone. The read happens only when some row needs it, so the common listing costs nothing extra.
+// settleRootStale finishes apple_profile_stale for rows read by the Endpoint selects. The statement gives it two facts of the profile: whether the
+// active zone CA row is newer than the profile (appleRootNewer, the clause of T-248) and the root the profile embeds (appleRoot, D106). What either
+// means depends on how the zone is served now, which only the Go side can say (it takes the chain checks of certcheck). Stale means the devices that
+// hold the profile fail, or may fail, against what the nodes serve now, so a zone that is public now marks no profile (the wildcard chains to
+// roots the device already has, and a root a profile holds beyond that does no harm), and a zone that is private now marks:
+//   - a profile older than the active zone CA row (the original clause, which also judges a record that is NULL, a profile of before migration 0135);
+//   - a profile whose record is the empty string or the fingerprint of another root: it was made while a wildcard covered the zone and embeds
+//     nothing, or it holds a root the zone has since replaced, and in both cases the private-CA leaf the nodes serve chains to no root the device
+//     trusts (PT-r1-7). This catches what the first clause cannot, because the zone CA row almost always predates a profile made under a wildcard.
+//
+// A NULL record adds no reason: nothing says what that profile embeds. A zone CA row that is no usable root (broken) names no root any record
+// could equal, so every profile with a record is stale. The read happens only when some row needs it, so a listing with no downloaded profile
+// costs nothing extra.
 func (t Tx) settleRootStale(rows []EndpointRow) error {
 	need := false
 	for i := range rows {
-		if rows[i].appleRootNewer && !rows[i].AppleStale {
+		if (rows[i].appleRootNewer || rows[i].appleRoot != nil) && !rows[i].AppleStale {
 			need = true
 		}
 	}
@@ -191,9 +207,17 @@ func (t Tx) settleRootStale(rows []EndpointRow) error {
 		return err
 	}
 	private := broken || (!tr.Public && tr.RootDER != nil)
+	if !private {
+		return nil
+	}
+	var current string
+	if !broken {
+		current = AppleRootFingerprint(tr.RootDER)
+	}
 	for i := range rows {
-		if rows[i].appleRootNewer && private {
-			rows[i].AppleStale = true
+		r := &rows[i]
+		if r.appleRootNewer || (r.appleRoot != nil && (broken || *r.appleRoot != current)) {
+			r.AppleStale = true
 		}
 	}
 	return nil

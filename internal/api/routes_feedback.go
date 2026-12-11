@@ -65,7 +65,7 @@ func (s *Server) CreateFeedback(ctx context.Context, req gen.CreateFeedbackReque
 		// that is not this tenant's is refused as an id that does not exist (404), and nothing of it is stored (review P5C-r1-7).
 		if c := req.Body.Context; c != nil {
 			if c.EndpointId != nil {
-				if _, found, err := tx.EndpointGet(uuid.UUID(*c.EndpointId)); err != nil {
+				if _, found, err := tx.EndpointGetPlain(uuid.UUID(*c.EndpointId)); err != nil {
 					return err
 				} else if !found {
 					return httpx.NotFound()

@@ -51,7 +51,7 @@ func (e *Env) ResolverFor(tx store.Tx, endpoint uuid.UUID, client string) (setup
 	if client != "" && !identity.ValidClient(client) {
 		return setup.ResolverView{}, store.EndpointRow{}, invalid(Field{"client", CodeInvalid})
 	}
-	row, ok, err := tx.EndpointGet(endpoint)
+	row, ok, err := tx.EndpointGetPlain(endpoint)
 	if err != nil {
 		return setup.ResolverView{}, row, err
 	}
@@ -522,7 +522,7 @@ type Profile struct {
 }
 
 // DownloadApple spends one use of a download link and builds the profile from its stored params and the Endpoint's current view
-// (GET /public/apple-profile/{token}, 7.3). It writes the three columns of the Endpoint that tell a profile is stale, a recorded
+// (GET /public/apple-profile/{token}, 7.3). It writes the four columns of the Endpoint (generated_at, pair_version, resolver_id and the root the profile embeds) that tell a profile is stale, a recorded
 // exception to AUTH 3.6 (Safari and a QR scanner can only GET). Nothing is stored of the profile.
 func (e *Env) DownloadApple(ctx context.Context, st *store.Store, opts store.TxOpts, id uuid.UUID, value string) (out Profile, dead bool, err error) {
 	now := e.now()
@@ -552,6 +552,9 @@ func (e *Env) DownloadApple(ctx context.Context, st *store.Store, opts store.TxO
 		if trust.Mode() == mobileconfig.TrustPrivateDisabled {
 			return &Error{Kind: KindSetupUnavailable}
 		}
+		// One snapshot of mode and root serves both the build and the record, so a Trust that changes between two calls cannot make the record
+		// name a root other than the one the file carries (D106).
+		trust = mobileconfig.StaticTrust{M: trust.Mode(), DER: trust.RootDER()}
 		found, err := tx.EndpointsLock([]uuid.UUID{info.EndpointID})
 		if err != nil {
 			return err
@@ -603,7 +606,7 @@ func (e *Env) DownloadApple(ctx context.Context, st *store.Store, opts store.TxO
 		if !won.Yes() {
 			return notFound()
 		}
-		if err := tx.AppleProfileDownloaded(info.EndpointID, now); err != nil {
+		if err := tx.AppleProfileDownloaded(info.EndpointID, now, embeddedRoot(trust)); err != nil {
 			return err
 		}
 		out = Profile{Data: res.Data, FileName: res.FileName}
@@ -639,6 +642,16 @@ func (e *Env) trustFor(tx store.Tx, now time.Time) (mobileconfig.Trust, error) {
 		return off, nil
 	}
 	return embed, nil
+}
+
+// embeddedRoot is what apple_profile_root records for a profile built with trust: the fingerprint of the root the profile embeds, or the empty
+// string when it embeds none (public mode, or no trust at all, which the builder reads as public). It is read from the same Trust value that was
+// handed to Build, so the record cannot disagree with the file the person received (D106, PT-r1-7).
+func embeddedRoot(t mobileconfig.Trust) string {
+	if t == nil || t.Mode() != mobileconfig.TrustPrivateEmbed {
+		return ""
+	}
+	return store.AppleRootFingerprint(t.RootDER())
 }
 
 func sameFamily(a, b netip.Addr) bool { return a.Is4() == b.Is4() }

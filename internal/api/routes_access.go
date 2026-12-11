@@ -62,7 +62,7 @@ func (s *Server) ListDdnsHosts(ctx context.Context, req gen.ListDdnsHostsRequest
 	}
 	out := gen.ListDdnsHosts200JSONResponse{Hosts: []gen.DdnsHost{}}
 	err = s.readTenant(ctx, pr.TenantID, func(tx store.Tx) error {
-		if _, ok, err := tx.EndpointGet(uuid.UUID(req.Id)); err != nil {
+		if _, ok, err := tx.EndpointGetPlain(uuid.UUID(req.Id)); err != nil {
 			return err
 		} else if !ok {
 			return httpx.NotFound()
@@ -128,7 +128,7 @@ func (s *Server) ListAuthorizedIps(ctx context.Context, req gen.ListAuthorizedIp
 		HasAfter: !cur.At.IsZero(), AfterAt: cur.At, AfterID: cur.ID}
 	out := gen.ListAuthorizedIps200JSONResponse{Items: []gen.AuthorizedIP{}}
 	err = s.snapshotTx(ctx, pr.TenantID, func(tx store.Tx) error {
-		if _, ok, err := tx.EndpointGet(f.Endpoint); err != nil {
+		if _, ok, err := tx.EndpointGetPlain(f.Endpoint); err != nil {
 			return err
 		} else if !ok {
 			return httpx.NotFound()
@@ -215,7 +215,7 @@ func (s *Server) ListIpClaims(ctx context.Context, req gen.ListIpClaimsRequestOb
 	out := gen.ListIpClaims200JSONResponse{Claims: []gen.IPClaim{}}
 	err = s.readTenant(ctx, pr.TenantID, func(tx store.Tx) error {
 		out.Claims = out.Claims[:0]
-		if _, ok, err := tx.EndpointGet(uuid.UUID(req.Id)); err != nil {
+		if _, ok, err := tx.EndpointGetPlain(uuid.UUID(req.Id)); err != nil {
 			return err
 		} else if !ok {
 			return httpx.NotFound()

@@ -126,7 +126,7 @@ func (g *Guard) Begin(tx store.Tx, endpoints []uuid.UUID, named ...uuid.UUID) er
 	// lists a profile column takes the key share of its parent in the statement's own text (lockrank reads it so), and that
 	// must not come after the Endpoint's lock. The read is unlocked; the rows are read again under the lock.
 	if len(endpoints) > 0 {
-		rows, err := tx.EndpointsGet(endpoints)
+		rows, err := tx.EndpointsGetPlain(endpoints)
 		if err != nil {
 			return err
 		}
@@ -193,7 +193,7 @@ func (g *Guard) Inputs(tx store.Tx, endpoints []uuid.UUID) (map[uuid.UUID]*Input
 // Input.Rest, because the request leaves them as they are (p3-D6-r1-8). A request that touches more clients than it names here
 // would hide a change from Needed, so the callers pass the labels of every row they write.
 func (g *Guard) InputsFor(tx store.Tx, endpoints []uuid.UUID, labels []string) (map[uuid.UUID]*Input, error) {
-	rows, err := tx.EndpointsGet(endpoints)
+	rows, err := tx.EndpointsGetPlain(endpoints)
 	if err != nil {
 		return nil, err
 	}

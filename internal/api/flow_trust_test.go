@@ -283,8 +283,8 @@ func TestAppleProfileStaleAfterReissueOnlyWhereTheZoneIsPrivate(t *testing.T) {
 	}
 
 	// The wildcard goes away and the zone is private again: the profile built public lacks the root the zone now needs, and is marked while the
-	// root is newer than the profile (the reissue above). A zone that turns private with no reissue after the download is not marked: the
-	// row that would say the profile holds no root does not exist (an open question of P3 7.3).
+	// root is newer than the profile (the reissue above). The case with no reissue after the download is marked by the record of what the
+	// profile embeds (D106), and has its own test: TestAppleProfileMadeUnderWildcardIsStaleWhenTheWildcardEnds.
 	r.retireWildcards(t)
 	if !stale(r.a, aID) {
 		t.Error("a profile without a root is not stale once its zone is private and the root is newer")
