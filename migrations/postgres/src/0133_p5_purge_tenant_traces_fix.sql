@@ -22,12 +22,6 @@
 -- every tenant. The policy is therefore limited to the tenants that are deleting, the one pattern tenants.auth_purge already uses;
 -- ctrlz_auth reads the tenants row through auth_lookup. The grant is two columns, never a tenant's text or params.
 --
--- The function also runs once more after the purge has deleted the tenant (T314C-r1-2). The first run and the purge are two
--- transactions, and a login code asked for the phone of the account in between is stamped with the tenant's id (no foreign key, so the
--- cascade leaves it) together with the phone and the caller's address, for a day. For a tenant that no longer exists the function
--- therefore deletes by id alone: the tickets, codes and invites that still name it. It still does nothing for a tenant that is
--- present and not ready.
---
 -- CREATE OR REPLACE keeps the owner (ctrlz_auth) and the EXECUTE grant of the worker that 0128 set.
 
 -- +goose Up
@@ -52,12 +46,7 @@ DECLARE
   v_total integer := 0;
   v_n integer;
 BEGIN
-  -- A tenant that is still there must be ready. A tenant that is gone (the worker runs this once more after the purge) has nothing
-  -- live to protect: the rows that still name its id were written in the moment between the first run and the purge's commit
-  -- (auth_otp_issue and the ticket writers read the users row, which is visible until then), and no phone is needed to find them.
-  -- ctrlz_auth sees every tenants row (auth_lookup), so "gone" is a fact and not the blind spot of a policy.
-  IF EXISTS (SELECT 1 FROM ctrlz.tenants g WHERE g.id = p_id)
-     AND NOT EXISTS (SELECT 1 FROM ctrlz.tenants t
+  IF NOT EXISTS (SELECT 1 FROM ctrlz.tenants t
                   WHERE t.id = p_id AND t.status = 'deleting' AND t.purge_seq IS NOT NULL
                     AND t.deleted_at < pg_catalog.now() - interval '24 hours'
                     AND NOT t.admin_hold
