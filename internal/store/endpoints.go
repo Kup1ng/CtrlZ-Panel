@@ -163,8 +163,7 @@ const qEndpointGet = `SELECT ` + endpointColumns + ` FROM ctrlz.endpoints e WHER
 
 // EndpointGet reads one Endpoint of the tenant; found is false for an id that is not the tenant's.
 func (t Tx) EndpointGet(id uuid.UUID) (EndpointRow, bool, error) {
-	e, err := scanEndpoint(t.tx.QueryRow(t.ctx, qEndpointGet, t.tenant, id))
-	ok, err := notFound(err)
+	e, ok, err := t.EndpointGetPlain(id)
 	if err != nil || !ok {
 		return e, ok, err
 	}
@@ -175,20 +174,34 @@ func (t Tx) EndpointGet(id uuid.UUID) (EndpointRow, bool, error) {
 	return rows[0], true, nil
 }
 
+// EndpointGetPlain is EndpointGet without the judgment of AppleStale (PT2-r1-4): the row's AppleStale is only what the statement says. It is for the
+// callers that never show or test the flag (existence checks, the guard's reads, ResolverFor, which runs inside the Endpoint lock of the download), so
+// none of them pays the zone trust read that settleRootStale makes.
+func (t Tx) EndpointGetPlain(id uuid.UUID) (EndpointRow, bool, error) {
+	e, err := scanEndpoint(t.tx.QueryRow(t.ctx, qEndpointGet, t.tenant, id))
+	ok, err := notFound(err)
+	return e, ok, err
+}
+
 const qEndpointsGet = `SELECT ` + endpointColumns + ` FROM ctrlz.endpoints e WHERE e.tenant_id = $1 AND e.id = ANY($2::uuid[]) ORDER BY e.id`
 
 // EndpointsGet reads the Endpoints of the tenant that have one of the ids, in id order. An id that is not the tenant's is
 // absent from the answer.
 func (t Tx) EndpointsGet(ids []uuid.UUID) ([]EndpointRow, error) {
-	rows, err := t.tx.Query(t.ctx, qEndpointsGet, t.tenant, ids)
-	if err != nil {
-		return nil, sanitize(err)
-	}
-	out, err := collectEndpoints(rows)
+	out, err := t.EndpointsGetPlain(ids)
 	if err != nil {
 		return nil, err
 	}
 	return out, t.settleRootStale(out)
+}
+
+// EndpointsGetPlain is EndpointsGet without the judgment of AppleStale, for the reasons of EndpointGetPlain.
+func (t Tx) EndpointsGetPlain(ids []uuid.UUID) ([]EndpointRow, error) {
+	rows, err := t.tx.Query(t.ctx, qEndpointsGet, t.tenant, ids)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	return collectEndpoints(rows)
 }
 
 func collectEndpoints(rows interface {

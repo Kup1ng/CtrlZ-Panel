@@ -51,7 +51,7 @@ func (e *Env) ResolverFor(tx store.Tx, endpoint uuid.UUID, client string) (setup
 	if client != "" && !identity.ValidClient(client) {
 		return setup.ResolverView{}, store.EndpointRow{}, invalid(Field{"client", CodeInvalid})
 	}
-	row, ok, err := tx.EndpointGet(endpoint)
+	row, ok, err := tx.EndpointGetPlain(endpoint)
 	if err != nil {
 		return setup.ResolverView{}, row, err
 	}
@@ -522,7 +522,7 @@ type Profile struct {
 }
 
 // DownloadApple spends one use of a download link and builds the profile from its stored params and the Endpoint's current view
-// (GET /public/apple-profile/{token}, 7.3). It writes the three columns of the Endpoint that tell a profile is stale, a recorded
+// (GET /public/apple-profile/{token}, 7.3). It writes the four columns of the Endpoint (generated_at, pair_version, resolver_id and the root the profile embeds) that tell a profile is stale, a recorded
 // exception to AUTH 3.6 (Safari and a QR scanner can only GET). Nothing is stored of the profile.
 func (e *Env) DownloadApple(ctx context.Context, st *store.Store, opts store.TxOpts, id uuid.UUID, value string) (out Profile, dead bool, err error) {
 	now := e.now()

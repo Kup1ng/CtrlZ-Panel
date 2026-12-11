@@ -828,7 +828,7 @@ open:
   endpoints:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "the tenant's own configuration, labels and statuses; no column is a phone, an address, a device or network name or a place, and a label is what the tenant typed for its own object"
-    columns: [admin_state, analytics_level, comment, name, schedule_timezone, type]
+    columns: [admin_state, analytics_level, apple_profile_root, comment, name, schedule_timezone, type]
   feedback_items:
     why: "names, settings, statuses, closed vocabularies and the caller's own data; no credential, seed, token or key (db-r6-3)"
     no_personal: "text the tenant wrote to the operator and the operator's reply; read by that tenant and the admin only, so it is open to them by design"

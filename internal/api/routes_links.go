@@ -136,7 +136,7 @@ func (s *Server) ListShareLinks(ctx context.Context, req gen.ListShareLinksReque
 	}
 	out := gen.ListShareLinks200JSONResponse{Links: []gen.ShareLink{}}
 	err = s.readTenant(ctx, pr.TenantID, func(tx store.Tx) error {
-		if _, ok, err := tx.EndpointGet(uuid.UUID(req.Id)); err != nil {
+		if _, ok, err := tx.EndpointGetPlain(uuid.UUID(req.Id)); err != nil {
 			return err
 		} else if !ok {
 			return httpx.NotFound()
