@@ -56,8 +56,13 @@ func allowedTraces() map[string]string {
 	return map[string]string{
 		"analytics_purges": "the record of a removal outlives the tenant on purpose (no foreign key, 0108): a random id and a time, kept until 30 days after the removal is done",
 		"announcements":    "an announcement an admin wrote to this tenant alone: the admin's own text and a random tenant id, no phone and no token; 7.4 allows the rows the admin side wrote that hold random ids only",
+		"sms_counters":     "the anti-abuse counter of the SMS caps, keyed by the phone itself (and phone|trusted): no tenant column, no link to the account, read by the issue function only, and swept two Tehran days after its day (a trigger refuses an earlier delete, 0034 and 0053). Deleting it with the account would let a delete and a new registration reset the per-phone cap (T314C-r1-1, 3)",
 	}
 }
+
+// phoneKeyed are the allowed traces that may hold the phone, and the phone only: the check of an allowed trace that finds a phone, a token,
+// a resolver id, a prefix or a label stays for every other table, and for these it leaves the phone out.
+func phoneKeyed() map[string]bool { return map[string]bool{"sms_counters": true} }
 
 type clock struct{ t time.Time }
 
@@ -156,6 +161,12 @@ func (r *rig) seedTraces() {
 			r.t.Fatal(err)
 		}
 		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.sms_outbox (kind, phone_e164, template_key, locale) VALUES ('notice', $1, 'notice_passkey', 'fa')`, ids.Phone); err != nil {
+			r.t.Fatal(err)
+		}
+		// What a login code asked for the phone leaves behind: its two per-phone counters of today (auth_otp_issue). Without a row the walk
+		// would pass sms_counters for want of one, which is how this trace stayed unseen (T314C-r1-1).
+		if _, err := conn.Exec(r.ctx, `INSERT INTO ctrlz.sms_counters (day, scope, key, count)
+			SELECT (now() AT TIME ZONE 'Asia/Tehran')::date, 'phone', k, 1 FROM unnest(ARRAY[$1::text, $1::text || '|trusted']) AS k`, ids.Phone); err != nil {
 			r.t.Fatal(err)
 		}
 		// The id of a notice is the id of the notification that raised it (tenant_notice_sms); this phone belongs to no user of the tenant.
@@ -303,6 +314,8 @@ type needles struct {
 	// personal is the part of text that is not a random id: the phone, the tokens, the resolver id, the prefix and the one-way labels. An
 	// allowed trace (allowedTraces) may hold the tenant's random ids and nothing of this.
 	personal []string
+	// phones is the part of personal that is the phone alone (and its hex), for the allowed traces that are keyed by a phone (phoneKeyed).
+	phones []string
 }
 
 func needlesOf(ids catalogtest.SeedIDs) needles {
@@ -325,6 +338,9 @@ func needlesOf(ids catalogtest.SeedIDs) needles {
 	} {
 		n.text = append(n.text, w, hex.EncodeToString([]byte(w)))
 		n.personal = append(n.personal, w, hex.EncodeToString([]byte(w)))
+		if w == ids.Phone {
+			n.phones = append(n.phones, w, hex.EncodeToString([]byte(w)))
+		}
 	}
 	return n
 }
@@ -577,7 +593,7 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	}
 	goneNeedles := needlesOf(gone)
 	before := r.scan(goneNeedles)
-	for _, tb := range []string{"ctrlz.users", "ctrlz.sessions", "ctrlz.endpoints", "ctrlz.ip_claims", "ctrlz.profiles", "ctrlz.tenants", "ctrlz.invites", "ctrlz.sms_outbox", "ctrlz.otp_challenges", "ctrlz.auth_tickets", "ctrlz.announcements"} {
+	for _, tb := range []string{"ctrlz.users", "ctrlz.sessions", "ctrlz.endpoints", "ctrlz.ip_claims", "ctrlz.profiles", "ctrlz.tenants", "ctrlz.invites", "ctrlz.sms_outbox", "ctrlz.otp_challenges", "ctrlz.auth_tickets", "ctrlz.announcements", "ctrlz.sms_counters"} {
 		if before[tb] == 0 {
 			t.Errorf("the text scan does not find the tenant in %s before the purge: it is blind", tb)
 		}
@@ -809,11 +825,23 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	// An allowed trace may hold the tenant's random ids and nothing personal: the same scan with only the phone, the tokens, the resolver
 	// id, the prefix and the labels has to find nothing in it (T314-r1-9).
 	personal := r.scan(needles{text: goneNeedles.personal})
+	// A trace keyed by a phone (phoneKeyed) is held to the same list without the phone.
+	var notPhone []string
+	for _, w := range goneNeedles.personal {
+		if !slices.Contains(goneNeedles.phones, w) {
+			notPhone = append(notPhone, w)
+		}
+	}
+	personalNoPhone := r.scan(needles{text: notPhone})
 	for tb, n := range r.scan(goneNeedles) {
 		short := strings.TrimPrefix(tb, "ctrlz.")
 		if _, ok := allowedTraces()[short]; ok && strings.HasPrefix(tb, "ctrlz.") {
-			if personal[tb] > 0 {
-				t.Errorf("%s, an allowed trace of ids only, holds %d rows that name the deleted tenant by a phone, a token, a resolver id, a prefix or a label", tb, personal[tb])
+			found := personal[tb]
+			if phoneKeyed()[short] {
+				found = personalNoPhone[tb]
+			}
+			if found > 0 {
+				t.Errorf("%s, an allowed trace of ids only, holds %d rows that name the deleted tenant by a phone, a token, a resolver id, a prefix or a label", tb, found)
 			}
 			continue
 		}
@@ -835,6 +863,14 @@ func runScenario(t *testing.T, lab *chLab, keep bool) {
 	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'notice' AND (phone_e164 = $1 OR phone_e164 = $2)`, []any{kept.Phone, fmt.Sprintf("+98914000000%d", kept.Index)}, &keptOutbox)
 	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'notice' AND phone_e164 = $1`, []any{gone.Phone}, &goneOutbox)
 	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_outbox WHERE phone_e164 = $1`, []any{fmt.Sprintf("+98914000000%d", gone.Index)}, &goneOldPhone)
+	// The per-phone SMS counters stay for the account that went and for the one that did not (allowedTraces): a delete and a new
+	// registration must not reset the cap of a phone.
+	var goneCounters, keptCounters int
+	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_counters WHERE scope = 'phone' AND (key = $1 OR key = $1 || '|trusted')`, []any{gone.Phone}, &goneCounters)
+	env.Scan(t, `SELECT count(*) FROM ctrlz.sms_counters WHERE scope = 'phone' AND (key = $1 OR key = $1 || '|trusted')`, []any{kept.Phone}, &keptCounters)
+	if goneCounters != 2 || keptCounters != 2 {
+		t.Errorf("per-phone SMS counters: the deleted tenant's phone has %d and the other's %d (want 2 and 2): the purge reached a table the allowance leaves alone", goneCounters, keptCounters)
+	}
 	if keptOutbox != 2 || goneOutbox != 0 || goneOldPhone != 0 {
 		t.Errorf("notices in the outbox: the other tenant has %d (want 2), the deleted tenant's phone has %d and its old phone %d (want 0 and 0)", keptOutbox, goneOutbox, goneOldPhone)
 	}

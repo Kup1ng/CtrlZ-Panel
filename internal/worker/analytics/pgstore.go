@@ -141,8 +141,18 @@ func (s pgStore) TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, he
 	}); err != nil {
 		return false, false, err
 	}
-	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+	if err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
 		deleted, held, err = g.TenantPurge(tenant)
+		return err
+	}); err != nil || !deleted {
+		return deleted, held, err
+	}
+	// The two transactions above leave a gap: a login code or ticket that a request wrote for the account between the first one and the
+	// commit of the purge is stamped with the tenant id, and no foreign key removes it (T314C-r1-2). Once the tenant is gone the same
+	// function deletes what still names its id. A failure here is returned, so the job logs it and the account is not reported done by
+	// mistake; the tenant row is already gone, so the next run does not ask again, and the rows that are left expire with their own sweep.
+	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := g.TenantTracesPurge(tenant)
 		return err
 	})
 	return deleted, held, err

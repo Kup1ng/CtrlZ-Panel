@@ -334,6 +334,28 @@ func TestP5PurgeTenantTraces(t *testing.T) {
 		got, code = h.p5Run("", nil, []string{ready, both, arrange, call}, count)
 		wantVal(t, name+": nothing is removed", got, code, "1/2/1/2", "")
 	}
+	// A tenant that is gone (the worker runs the function once more after the purge, T314C-r1-2): a login code that a request stamped with
+	// its id in the gap between the first run and the purge's commit, and a ticket, are removed by id alone. A tenant that is still there
+	// and not ready keeps its own, and so does another tenant's.
+	const gone = "00000000-0000-4000-8000-0000000000a1"
+	plant := func(tenant, tag string) string {
+		return fmt.Sprintf(`INSERT INTO ctrlz.otp_challenges (phone_e164, purpose, code_hash, expires_at, tenant_id)
+			VALUES ('+98915999000%[2]s', 'login', sha256('t314-code-%[2]s'::bytea), now() + interval '5 minutes', '%[1]s');
+			INSERT INTO ctrlz.auth_tickets (token_hash, kind, subject_tenant, expires_at)
+			VALUES (sha256('t314-gone-%[2]s'::bytea), 'mfa', '%[1]s', now() + interval '5 minutes')`, tenant, tag)
+	}
+	named := fmt.Sprintf(`SELECT (SELECT count(*) FROM ctrlz.otp_challenges WHERE tenant_id = '%[1]s')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.auth_tickets WHERE subject_tenant = '%[1]s')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.otp_challenges WHERE tenant_id = '%[2]s')::text`, gone, a)
+	goneCall := `SELECT ctrlz_fn.worker_purge_tenant_traces('` + gone + `')`
+	arrange := []string{plant(gone, "1"), plant(a, "2")}
+	got, code = h.p5Run("", nil, arrange, named)
+	wantVal(t, "the seed of a gone tenant: one code and one ticket, and one code of a live tenant", got, code, "1/1/1", "")
+	got, code = h.p5Run("", nil, append(append([]string{}, arrange...), goneCall), named)
+	wantVal(t, "a tenant that is gone loses the code and the ticket that name its id, and a live tenant's code stays", got, code, "0/0/1", "")
+	got, code = h.p5Run("", nil, append(append([]string{}, arrange...), `SELECT ctrlz_fn.worker_purge_tenant_traces('`+a+`')`), named)
+	wantVal(t, "a live tenant that is not ready loses nothing", got, code, "1/1/1", "")
+
 	// The function is the worker's alone.
 	for _, role := range []string{"tenant", "hub", "compiler", "admin", "keytool"} {
 		_, code := h.p5Run(role, &b, []string{ready}, `SELECT ctrlz_fn.worker_purge_tenant_traces($1::uuid)`, b)
