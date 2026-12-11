@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -311,6 +312,40 @@ func (f *fakeCatalog) CatalogNoRedirectCovers(name string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// CatalogListHas is the exact membership of the effective list, as the real read is: the table rows the fake holds for the list (its plain slice and
+// the rows it shows on the page), less the pending removes, plus the pending adds, and the scope the caller means.
+func (f *fakeCatalog) CatalogListHas(list, pattern, scope string) (bool, error) {
+	target, plain := "", []string(nil)
+	switch list {
+	case "protected":
+		target = "protected"
+	case "no-redirect":
+		target, plain = "no_redirect", f.noRedir
+	case "infra-denylist":
+		target, plain = "infra_denylist", f.denylist
+	default:
+		return false, nil
+	}
+	rows := map[string]string{}
+	for _, p := range plain {
+		rows[p] = "domain"
+	}
+	for _, r := range f.lists[list] {
+		rows[r.Pattern] = cmp.Or(r.Scope, "domain")
+	}
+	for _, o := range f.pendingOf(target, "remove") {
+		delete(rows, o.Key)
+	}
+	for _, o := range f.pendingOf(target, "add") {
+		rows[o.Key] = "domain"
+		if bytes.Contains(o.Value, []byte(`"host"`)) {
+			rows[o.Key] = "host"
+		}
+	}
+	have, ok := rows[pattern]
+	return ok && (scope == "" || have == scope), nil
 }
 
 // CatalogNoRedirectScope reads the table rows of the fake, which are all of scope domain.

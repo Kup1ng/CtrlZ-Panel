@@ -21,8 +21,8 @@ import (
 //	    store.ProfileWrite of that profile, and names the profile it is bounded by; the only others are the system
 //	    writers of the named list, each with its reason and the shape of its statement, and an entry that matches no
 //	    statement fails.
-//	S8  no statement names catalog_no_redirect_domain except the predicate's one lookup, which returns booleans, and the three
-//	    statements of the admin's routes (p6-catalog K3: the search, the covers check and the count), each pinned by function
+//	S8  no statement names catalog_no_redirect_domain except the predicate's one lookup, which returns booleans, and the
+//	    statements of the admin's routes (p6-catalog K3: the search, the covers check, the count, the scope and the exact membership), each pinned by function
 //	    and digest, so no tenant route can return the list.
 //	S9  no statement writes lock_state, lock_password_hash, lock_message, locked_by or locked_at outside the Lock and
 //	    Unlock methods, none reads lock_password_hash outside them, and none reads a whole row of ctrlz.profiles (a star,
@@ -101,6 +101,8 @@ func p2NoRedirectAdmin() map[string]struct{ digest, reason string } {
 			reason: "the admin's list page: pattern, origin, scope and flags of a page of rows, by pattern order"},
 		"CatalogNoRedirectCovers": {digest: "68af00f3808649c46034ab08905a91aa34013b2d6586a73ca3fd5779c55d9514",
 			reason: "the check before an override is written: one boolean, whether a name is on the list or under a row of scope domain"},
+		"CatalogListHas": {digest: "8b4f537c43fa3e8007ed694960a3b942c08c4ffd1a66d661e666efd12e5923e5",
+			reason: "the check before a list edit writes an override: one boolean, whether the effective never-proxied list holds exactly this pattern in the scope the caller means"},
 		"CatalogSizes": {digest: "8a5ad0ef449565d580e33623817479955527f7112fd956ae7d817cc54e3371a5",
 			reason: "the limit check before an override is written: one count of the rows the next build would hold"},
 		"CatalogNoRedirectScope": {digest: "e0b2b69d85e0bc6481466ae418d3f135bb2b62bdcde379ff271f6b1dbf66d790",

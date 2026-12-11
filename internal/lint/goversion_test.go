@@ -166,12 +166,12 @@ func TestGoVersionRuleCatchesDrift(t *testing.T) {
 	sha := "@sha256:" + strings.Repeat("a", 64)
 	good := func() goPins {
 		return goPins{
-			goMod:        "module x\n\ngo 1.27.4\n",
-			sharedMod:    "module y\n\ngo 1.27.4\n",
-			claudeMD:     "Go 1.27.4 (`go.mod`), pnpm 12\n",
-			sharedReadme: "Module: `y` (Go 1.27.4). Spec\n",
+			goMod:        "module x\n\ngo 1.27.5\n",
+			sharedMod:    "module y\n\ngo 1.27.5\n",
+			claudeMD:     "Go 1.27.5 (`go.mod`), pnpm 12\n",
+			sharedReadme: "Module: `y` (Go 1.27.5). Spec\n",
 			images: map[string]string{
-				"deploy/docker/Dockerfile": "# old: golang:1.20\nFROM golang:1.27.4 AS build\nFROM scratch\n",
+				"deploy/docker/Dockerfile": "# old: golang:1.20\nFROM golang:1.27.5 AS build\nFROM scratch\n",
 			},
 		}
 	}
@@ -184,7 +184,7 @@ func TestGoVersionRuleCatchesDrift(t *testing.T) {
 	}{
 		{"dockerfile tag old", func(p *goPins) { p.images["deploy/docker/Dockerfile"] = "FROM golang:1.27.3 AS build\n" }},
 		{"dockerfile floating tag", func(p *goPins) { p.images["deploy/docker/Dockerfile"] = "FROM golang:latest AS build\n" }},
-		{"dockerfile variant tag", func(p *goPins) { p.images["deploy/docker/Dockerfile"] = "FROM golang:1.27.4-alpine AS build\n" }},
+		{"dockerfile variant tag", func(p *goPins) { p.images["deploy/docker/Dockerfile"] = "FROM golang:1.27.5-alpine AS build\n" }},
 		{"dockerfile second stage old", func(p *goPins) {
 			p.images["deploy/docker/Dockerfile"] += "FROM golang:1.27.3 AS tools\n"
 		}},
@@ -214,8 +214,8 @@ func TestGoVersionRuleCatchesDrift(t *testing.T) {
 	}
 	// A matching toolchain line and a matching digest pin stay allowed.
 	p := good()
-	p.goMod += "toolchain go1.27.4\n"
-	p.images["deploy/docker/Dockerfile"] = "FROM golang:1.27.4" + sha + " AS build\n"
+	p.goMod += "toolchain go1.27.5\n"
+	p.images["deploy/docker/Dockerfile"] = "FROM golang:1.27.5" + sha + " AS build\n"
 	if bad := goVersionDrift(p); len(bad) != 0 {
 		t.Fatalf("matching toolchain line or digest pin rejected: %v", bad)
 	}

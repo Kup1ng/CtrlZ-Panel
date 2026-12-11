@@ -302,6 +302,39 @@ func (g GlobalTx) CatalogNoRedirectCovers(name string) (bool, error) {
 	return ok, sanitize(err)
 }
 
+// One statement per list for the exact-membership read, for the same reason CatalogAdminList has one each. A row is effective when the table holds it
+// and no remove override hides it, or an add override gives it. $2 is the scope the caller means (only the never-proxied list has one; the empty string accepts any).
+const (
+	qCatalogHasProtected = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_protected_domains t WHERE t.pattern = $1)
+    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'protected' AND o.op = 'remove' AND o.key = $1))
+  OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'protected' AND o.op = 'add' AND o.key = $1)`
+	qCatalogHasInfra = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_infra_denylist t WHERE t.pattern = $1)
+    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'remove' AND o.key = $1))
+  OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'add' AND o.key = $1)`
+	qCatalogHasNoRedirect = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_no_redirect_domain n WHERE n.pattern = $1 AND ($2 = '' OR n.scope = $2))
+    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'remove' AND o.key = $1))
+  OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'add' AND o.key = $1 AND ($2 = '' OR COALESCE(o.value->>'scope', 'domain') = $2))`
+)
+
+// CatalogListHas reports whether the effective list (the table with the pending overrides applied) holds exactly this pattern. The list edit route
+// reads it so that an add of a row the list holds, or a remove of one it does not, writes nothing: such an override would make the next opposite edit
+// delete it and write nothing, which leaves the list as it was (A1-full-r3-1). scope narrows a never-proxied row to the scope the caller means.
+func (g GlobalTx) CatalogListHas(list, pattern, scope string) (bool, error) {
+	var ok bool
+	var err error
+	switch list {
+	case "protected":
+		err = g.tx.QueryRow(g.ctx, qCatalogHasProtected, pattern).Scan(&ok)
+	case "no-redirect":
+		err = g.tx.QueryRow(g.ctx, qCatalogHasNoRedirect, pattern, scope).Scan(&ok)
+	case "infra-denylist":
+		err = g.tx.QueryRow(g.ctx, qCatalogHasInfra, pattern).Scan(&ok)
+	default:
+		return false, nil
+	}
+	return ok, sanitize(err)
+}
+
 // CatalogDenylistCovers reports whether a name is on the infrastructure denylist or under a row of it, counting the pending overrides.
 func (g GlobalTx) CatalogDenylistCovers(name string) (bool, error) {
 	var ok bool

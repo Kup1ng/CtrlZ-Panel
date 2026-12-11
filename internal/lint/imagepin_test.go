@@ -460,7 +460,7 @@ func TestImagePinLintCanFail(t *testing.T) {
 	good := func() imageSources {
 		return imageSources{
 			compose:     "services:\n  a:\n    image: " + pin("valkey/valkey", "8.1") + "\n  b:\n    image: ${CTRLZ_IMAGE:-ctrlz/panel:dev}\n    pull_policy: never\n  c:\n    image: " + pin("caddy", "2.10") + "\n  w:\n    image: ${CTRLZ_WEB_PANEL_IMAGE:-ctrlz/web-panel:dev}\n    pull_policy: never\n",
-			dockerfiles: map[string]string{"deploy/docker/Dockerfile": "FROM " + pin("golang", "1.27.4") + " AS build\nFROM scratch\nCOPY --from=build /a /b\n"},
+			dockerfiles: map[string]string{"deploy/docker/Dockerfile": "FROM " + pin("golang", "1.27.5") + " AS build\nFROM scratch\nCOPY --from=build /a /b\n"},
 			goFiles: map[string]string{
 				"x/x.go": "package x\nfunc F() string { return deployImage(\"A_IMAGE\") }\n",
 				// The names deploy.Image answers to: the variables a script or an env file may not set to a tag.
@@ -507,7 +507,7 @@ func TestImagePinLintCanFail(t *testing.T) {
 			s.compose += "x-extra:\n  deep:\n    - image: busybox" + ":1.37\n"
 		},
 		"a Dockerfile FROM with a tag": func(s *imageSources) {
-			s.dockerfiles["deploy/docker/Dockerfile"] = "FROM golang" + ":1.27.4 AS build\n"
+			s.dockerfiles["deploy/docker/Dockerfile"] = "FROM golang" + ":1.27.5 AS build\n"
 		},
 		"a Dockerfile FROM from a variable": func(s *imageSources) {
 			s.dockerfiles["deploy/docker/Dockerfile"] += "FROM $BASE AS tools\n"

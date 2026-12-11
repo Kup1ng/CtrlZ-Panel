@@ -99,6 +99,30 @@ func TestCatalogAdminReadsAreOfTheEffectiveState(t *testing.T) {
 				t.Errorf("never-proxied covers %s: %v %v, want %v", name, got, err, want)
 			}
 		}
+		// Exact membership of the effective list: the table's row less the pending remove, plus the pending add, and the scope the caller means.
+		for _, c := range []struct {
+			list, pattern, scope string
+			want                 bool
+		}{
+			{"no-redirect", "hostonly.adm.example.test", "", true},
+			{"no-redirect", "hostonly.adm.example.test", "host", true},
+			{"no-redirect", "hostonly.adm.example.test", "domain", false},
+			{"no-redirect", "nr.adm.example.test", "", false}, // the pending remove hides it
+			{"no-redirect", "pending.adm.example.test", "domain", true},
+			{"no-redirect", "pending.adm.example.test", "host", false},
+			{"no-redirect", "pendinghost.adm.example.test", "host", true},
+			{"no-redirect", "sub.hostonly.adm.example.test", "", false}, // exact, not covered
+			{"protected", "prot.adm.example.test", "", false},
+			{"protected", "pprot.adm.example.test", "", true},
+			{"infra-denylist", "deny.adm.example.test", "", true},
+			{"infra-denylist", "pdeny.adm.example.test", "", true},
+			{"infra-denylist", "none.adm.example.test", "", false},
+			{"nothing", "deny.adm.example.test", "", false},
+		} {
+			if got, err := g.CatalogListHas(c.list, c.pattern, c.scope); err != nil || got != c.want {
+				t.Errorf("list %s has %s (scope %q): %v %v, want %v", c.list, c.pattern, c.scope, got, err, c.want)
+			}
+		}
 		for name, want := range map[string]bool{"pdeny.adm.example.test": true, "a.pdeny.adm.example.test": true, "deny.adm.example.test": true, "other.adm.example.test": false} {
 			if got, err := g.CatalogDenylistCovers(name); err != nil || got != want {
 				t.Errorf("denylist covers %s: %v %v, want %v", name, got, err, want)

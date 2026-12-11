@@ -95,10 +95,6 @@ type Deps struct {
 	// LogoKnown says whether the icon set has a logo with this slug (p6-catalog 8.8); the catalogue routes answer logo_unknown for one it does
 	// not. Nil is internal/catalog/logos.Known.
 	LogoKnown func(slug string) bool
-	// IsParentDomain says whether a name is in parent-domains.txt of the base (p6-catalog 8.1), for the "a parent's" reason of domain_refused.
-	// The base is a revision body, which the admin cannot read (K1), so the wiring that mounts the worker's copy sets this; nil refuses no
-	// domain for a parent. The build drops a parent from an import in any case, so a nil here is an earlier answer and not a hole.
-	IsParentDomain func(name string) bool
 	// GeoIP answers GET /catalog/geoip/lookup from the files the geoip service holds (p6-catalog 10.3). Nil answers service_unavailable.
 	GeoIP GeoIPReader
 	// TrustedProxies are the peers that may set X-Forwarded-For (CTRLZ_TRUSTED_PROXY).

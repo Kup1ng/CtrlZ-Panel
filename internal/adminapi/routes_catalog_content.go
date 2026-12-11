@@ -453,9 +453,6 @@ func (s *Server) domainRefusal(g catalogTx, slug, raw string) (string, *httpx.Er
 			return "", refuse("other_service"), nil
 		}
 	}
-	if s.d.IsParentDomain != nil && s.d.IsParentDomain(p) {
-		return "", refuse("parent"), nil
-	}
 	return p, nil, nil
 }
 
@@ -935,12 +932,28 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 					Scope string `json:"scope"`
 				}{a.scope}
 			}
+			// A row the effective list already holds is not written again. A redundant add override would make the next remove of the row delete that
+			// override and write nothing, so the row would stay on the list while the route answered 200 (A1-full-r3-1). Read here and not with the
+			// judging, so a request that adds a row and then removes it sees its own first write.
+			if has, err := g.CatalogListHas(string(req.List), a.pattern, a.scope); err != nil || has {
+				if err != nil {
+					return err
+				}
+				continue
+			}
 			note := a.note
 			if err := s.putOverride(g, p.AdminID, target, a.pattern, audit.CatalogOpAdd, val, &note); err != nil {
 				return err
 			}
 		}
 		for _, r := range removes {
+			// The same for a removal of a row the effective list does not hold: the remove override would swallow the next add of the name.
+			if has, err := g.CatalogListHas(string(req.List), r.pattern, ""); err != nil || !has {
+				if err != nil {
+					return err
+				}
+				continue
+			}
 			note := r.note
 			if err := s.putOverride(g, p.AdminID, target, r.pattern, audit.CatalogOpRemove, nil, &note); err != nil {
 				return err

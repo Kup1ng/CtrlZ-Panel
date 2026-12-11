@@ -45,6 +45,7 @@ type catalogTx interface {
 	CatalogAdminList(list, q, origin, after string, limit int) ([]store.CatalogAdminListRow, error)
 
 	CatalogNoRedirectCovers(name string) (bool, error)
+	CatalogListHas(list, pattern, scope string) (bool, error)
 	CatalogDenylistCovers(name string) (bool, error)
 	CatalogCoveredService(pattern, scope string) (string, bool, error)
 	CatalogNoRedirectScope(pattern string) (string, bool, error)

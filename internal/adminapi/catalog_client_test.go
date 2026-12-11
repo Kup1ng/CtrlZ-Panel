@@ -442,7 +442,6 @@ func (r *catRig) serviceBody(slug string, domains ...string) map[string]any {
 func TestCatalogServiceCreateRefusals(t *testing.T) {
 	r := newCatRig(t)
 	r.seedServices()
-	r.s.d.IsParentDomain = func(n string) bool { return n == "parent.example.test" }
 	r.s.d.LogoKnown = func(s string) bool { return s == "netflix" }
 	r.c.sizes = store.CatalogSizes{Services: 10, ServiceDomains: 10}
 	reason := func(body map[string]any, status int, code, field string) {
@@ -467,7 +466,6 @@ func TestCatalogServiceCreateRefusals(t *testing.T) {
 	reason(r.serviceBody("fresh", "co.uk"), 422, "domain_refused", "public_suffix")
 	reason(r.serviceBody("fresh", "x.cdn.example.test"), 422, "domain_refused", "denylist")
 	reason(r.serviceBody("fresh", "netflix.com"), 422, "domain_refused", "other_service")
-	reason(r.serviceBody("fresh", "parent.example.test"), 422, "domain_refused", "parent")
 	reason(r.serviceBody("fresh", "shop.digikala.com"), 422, "iranian_name", "")
 	reason(r.serviceBody("fresh", "fresh.ir"), 422, "iranian_name", "")
 	bad := r.serviceBody("fresh", "fresh.example.test")
@@ -659,6 +657,71 @@ func TestCatalogListReadsAndEdits(t *testing.T) {
 	}
 	if _, still, _ := r.c.CatalogOverrideGet("no_redirect", "new.example.test"); still {
 		t.Fatal("the undone add is still there")
+	}
+}
+
+// An add of a row the effective list holds, or a remove of one it does not, writes no override. Written, it would make the next opposite edit delete
+// it and write nothing, so a later remove would leave the row on the list and a later add would never put the name on it, each with a 200 (A1-full-r3-1).
+func TestCatalogListEditSkipsRowsThatChangeNothing(t *testing.T) {
+	for _, list := range []string{"no-redirect", "protected", "infra-denylist"} {
+		r := newCatRig(t)
+		r.seedServices()
+		body := func(op, pat string) map[string]any {
+			return map[string]any{op: []map[string]string{{"pattern": pat, "note": "x"}}}
+		}
+		edit := func(op, pat string) { r.post("/catalog/lists/"+list, body(op, pat)).want(200, "") }
+		held := func(pat string) bool {
+			ok, err := r.c.CatalogListHas(list, pat, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ok
+		}
+		// A table row of the list: the fake's plain slices for the two lists that have them, the page rows for the protected list.
+		row := "row.example.test"
+		switch list {
+		case "no-redirect":
+			r.c.noRedir = append(r.c.noRedir, row)
+		case "infra-denylist":
+			r.c.denylist = append(r.c.denylist, row)
+		default:
+			r.c.lists["protected"] = []store.CatalogAdminListRow{{Pattern: row, Origin: "base"}}
+		}
+
+		// Order one: add what the list holds, then remove it. The add writes nothing, so the remove must take the row off.
+		edit("add", row)
+		if len(r.c.overrides) != 0 {
+			t.Fatalf("%s: an add of a row the list holds wrote %d overrides", list, len(r.c.overrides))
+		}
+		edit("remove", row)
+		if o, found, _ := r.c.CatalogOverrideGet(strings.ReplaceAll(list, "-", "_"), row); !found || o.Op != "remove" || held(row) {
+			t.Fatalf("%s: the remove did not take the row off: %+v %v", list, o, found)
+		}
+		// The remove is taken back by an add, and nothing is left pending.
+		edit("add", row)
+		if len(r.c.overrides) != 0 || !held(row) {
+			t.Fatalf("%s: the add did not restore the row: %d overrides", list, len(r.c.overrides))
+		}
+
+		// Order two: remove what no list holds, then add it. The remove writes nothing, so the add must put the name on the list.
+		const gone = "gone.example.test"
+		edit("remove", gone)
+		if len(r.c.overrides) != 0 {
+			t.Fatalf("%s: a remove of a row the list does not hold wrote %d overrides", list, len(r.c.overrides))
+		}
+		edit("add", gone)
+		if o, found, _ := r.c.CatalogOverrideGet(strings.ReplaceAll(list, "-", "_"), gone); !found || o.Op != "add" || !held(gone) {
+			t.Fatalf("%s: the add did not put the name on the list: %+v %v", list, o, found)
+		}
+		// Twice in one request is one write, and an add then a remove of the same new name in one request leaves nothing pending.
+		r.post("/catalog/lists/"+list, map[string]any{"add": []map[string]string{{"pattern": gone, "note": "x"}, {"pattern": gone, "note": "x"}}}).want(200, "")
+		if len(r.c.overrides) != 1 {
+			t.Fatalf("%s: a repeated add wrote %d overrides", list, len(r.c.overrides))
+		}
+		edit("remove", gone)
+		if len(r.c.overrides) != 0 {
+			t.Fatalf("%s: the undone add is still pending", list)
+		}
 	}
 }
 
