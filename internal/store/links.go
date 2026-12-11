@@ -250,12 +250,14 @@ func (t Tx) DownloadLinkRead(id, endpoint uuid.UUID, now time.Time) (DownloadCon
 }
 
 const qAppleProfileDownloaded = `UPDATE ctrlz.endpoints SET apple_profile_generated_at = $3::timestamptz, apple_profile_pair_version = pair_version,
-  apple_profile_resolver_id = resolver_id WHERE tenant_id = $1 AND id = $2`
+  apple_profile_resolver_id = resolver_id, apple_profile_root = $4 WHERE tenant_id = $1 AND id = $2`
 
 // AppleProfileDownloaded records that a profile was built from the Endpoint's current pair and resolver id, so a change of
-// either makes the profile stale (T-248). The caller holds the Endpoint's row. Nothing here is compiled, so no outbox row.
-func (t Tx) AppleProfileDownloaded(endpoint uuid.UUID, at time.Time) error {
-	_, err := t.tx.Exec(t.ctx, qAppleProfileDownloaded, t.tenant, endpoint, at)
+// either makes the profile stale (T-248). root is what the profile embeds: the empty string for a profile with no root (public mode), else
+// AppleRootFingerprint of the zone CA it carries (D106, PT-r1-7). It is written in this one statement with the other three columns and
+// nowhere else, so the four always describe the same download. The caller holds the Endpoint's row. Nothing here is compiled, so no outbox row.
+func (t Tx) AppleProfileDownloaded(endpoint uuid.UUID, at time.Time, root string) error {
+	_, err := t.tx.Exec(t.ctx, qAppleProfileDownloaded, t.tenant, endpoint, at, root)
 	return sanitize(err)
 }
 
