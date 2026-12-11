@@ -15,7 +15,7 @@
 # and the egress network is the only one with a route out (spec 17.2).
 
 # Tag and digest (round 16, admin-r16-1): the tag says what it is, the digest is what is built.
-FROM golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf AS build
+FROM golang:1.27.5@sha256:136941523eae697a27517a6ecc060bdb3638096779dc6159a0760eb4f784a0cd AS build
 WORKDIR /src
 # The module proxy is a build argument: from some networks (the owner's, for one) the
 # default proxy answers 403 and the image cannot be built. go.sum still pins every
