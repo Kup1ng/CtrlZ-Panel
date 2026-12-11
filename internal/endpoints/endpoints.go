@@ -384,7 +384,7 @@ func (e *Env) update(ctx context.Context, st *store.Store, tenant uuid.UUID, opt
 		if err != nil {
 			return err
 		}
-		rows, err := tx.EndpointsGet(ids)
+		rows, err := tx.EndpointsGetPlain(ids)
 		if err != nil {
 			return err
 		}
