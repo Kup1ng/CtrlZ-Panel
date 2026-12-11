@@ -1,6 +1,6 @@
 module github.com/Kup1ng/CtrlZ-Panel
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/ClickHouse/clickhouse-go/v2 v2.51.0
@@ -31,10 +31,10 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	github.com/ulikunitz/xz v0.5.18
 	github.com/valkey-io/valkey-go v1.0.79
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261020153306-9f2b28d4331a
 	golang.org/x/image v0.47.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/text v0.44.0
 	google.golang.org/grpc v1.85.0

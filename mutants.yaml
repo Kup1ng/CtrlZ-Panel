@@ -8979,13 +8979,13 @@ mutants:
   - id: images-are-pinned-dockerfile-from-has-no-digest
     rule: images-are-pinned
     finding: admin-r16-1
-    why: The Dockerfile's build stage is a tag again, so the image is built on whatever golang:1.27.4 is that day.
+    why: The Dockerfile's build stage is a tag again, so the image is built on whatever golang:1.27.5 is that day.
     edits:
       - file: deploy/docker/Dockerfile
         old: |-
-          FROM golang:1.27.4@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf AS build
+          FROM golang:1.27.5@sha256:136941523eae697a27517a6ecc060bdb3638096779dc6159a0760eb4f784a0cd AS build
         new: |-
-          FROM golang:1.27.4 AS build
+          FROM golang:1.27.5 AS build
     must_fail:
       - pkg: ./internal/lint
         tests: [TestEveryImageIsPinnedByDigest]
