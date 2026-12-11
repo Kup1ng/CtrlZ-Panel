@@ -477,7 +477,7 @@ describe("copyOneTimeSecret and wipeCopiedSecret", () => {
       await copyOneTimeSecret("x");
       e.posted.length = 0;
       e.sibling("query");
-      expect(e.posted).toEqual(["held"]);
+      expect(e.posted).toEqual(["have"]);
     });
 
     it("is wiped by a tab that copied nothing itself, so a logout or a sign-in there empties the clipboard, and the copying tab forgets", async () => {
@@ -589,6 +589,30 @@ describe("copyOneTimeSecret and wipeCopiedSecret", () => {
       e.sibling("clear");
       fail(new DOMException("no gesture", "NotAllowedError"));
       await wiping;
+      expect(pending(e)).toBeUndefined();
+    });
+
+    // red-1 (gate-r9-7 e2e): the answer of a background tab to the query of a page that has just loaded landed while the wipe was writing, and
+    // counted as a newer copy, so the accepted write left the memory, the flag and the sibling's memory behind.
+    it("does not take a sibling's answer to a query for a newer copy, so the accepted write still clears and leaves no flag", async () => {
+      let refuse = true;
+      let done: () => void = () => {};
+      const e = setupEnv({
+        write: () =>
+          refuse
+            ? Promise.reject(new DOMException("no gesture", "NotAllowedError"))
+            : new Promise<void>((resolve) => (done = resolve)),
+      });
+      const {wipeCopiedSecret} = await load();
+      e.sibling("have");
+      await wipeCopiedSecret();
+      expect(pending(e), "the first refusal is remembered for the next page").toBe("1");
+      refuse = false;
+      e.win.dispatch("pointerdown");
+      e.sibling("have");
+      done();
+      await flush();
+      expect(e.posted).toContain("clear");
       expect(pending(e)).toBeUndefined();
     });
 
