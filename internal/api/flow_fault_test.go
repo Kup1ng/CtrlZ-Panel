@@ -38,7 +38,9 @@ func TestFaultsDuringAuth(t *testing.T) {
 
 	clean := func(r *resp) {
 		t.Helper()
-		body := strings.ToLower(string(r.Body))
+		// The request id is random hex and "5432" is a substring of one in a few thousand of them
+		// (red-1 of run 48716819904): the id is cut before the body is searched for the port.
+		body := strings.ToLower(string(withoutRequestID(r.Body)))
 		for _, leak := range []string{"sqlstate", "pgx", "connect", "refused", "5432", strings.ToLower(pwA)} {
 			if strings.Contains(body, leak) {
 				t.Errorf("the 503 body leaks %q: %s", leak, r.Body)

@@ -330,8 +330,10 @@ func TestDatabaseDownIsA503WithNoDetail(t *testing.T) {
 	} {
 		w := r.do(t, r.h, c)
 		expect(t, w, 503, "service_unavailable")
+		// The random hex request id can hold "5432" by chance, so it is cut first.
+		body := strings.ToLower(string(withoutRequestID(w.Body.Bytes())))
 		for _, leak := range []string{"sqlstate", "pgx", "connect", "refused", "5432"} {
-			if strings.Contains(strings.ToLower(w.Body.String()), leak) {
+			if strings.Contains(body, leak) {
 				t.Errorf("the 503 body leaks %q: %s", leak, w.Body)
 			}
 		}

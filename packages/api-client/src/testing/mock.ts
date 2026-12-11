@@ -109,6 +109,11 @@ export function defaultHandlers(): Record<MockKey, MockHandler> {
     // that has made nothing has none, which is what this answers; a spec of the P2 and P3 screens installs `screenHandlers` over them.
     "GET /profiles": () => ({body: {items: []}}),
     "GET /endpoints": () => ({body: {items: [], by_type: {}, by_status: {pending: 0, active: 0}}}),
+    // The Endpoints page reads the types and the groups next to the list. A spec that signs in and lands on /endpoints (login `next`,
+    // wp8-r9-5) does not look at them, but an unanswered call is a 404 in the console, and the guard fails the test when the page asks
+    // before the test ends (red-2 of run 48716819904). A spec of the Endpoint screens installs `screenHandlers` over them.
+    "GET /endpoint-types": () => ({body: {types: []}}),
+    "GET /endpoint-groups": () => ({body: {groups: []}}),
     // The sidebar's Unblock Requests counter is a third read of the shell (P4b 14.2): a tenant with no block page has no requests.
     "GET /unblock-requests": () => ({body: {items: [], new_count: 0}}),
     // The server's split (Question 19): the unread security notices, the newest 50, are `security_items` and are not in `items` or
