@@ -270,17 +270,37 @@ func TestAFailedAlertIsLoggedByItsStage(t *testing.T) {
 }
 
 // O3b-r1-11: the signer is judged by the signatures that verify. A garbage signature under the offline key's id, put before the panel's own
-// good one, must not turn a panel-signed bundle into an offline one: CAT refuses a filters bundle by that column.
+// good one, must not turn a panel-signed bundle into an offline one. Since CB1 a filters bundle under the panel's key alone is refused outright
+// (p6-catalog 13), so the garbage would pass for an offline signature exactly when such a bundle is taken: the filters case proves it is not, the
+// geoip case (a kind the panel's key may sign) shows the column says panel.
 func TestAGarbageSignatureUnderAnOfflineKeyIdDoesNotMakeABundleOffline(t *testing.T) {
-	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Activated(7)}
-	k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
-	k.garbage = []int{4}
-	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
-	k.tick()
-	b, ok := k.db.bundle("filters", 202612041200)
-	if !ok || b.Signer != "panel" {
-		t.Fatalf("row %+v (%v): signed by the panel's key alone, so the signer is panel", b, ok)
-	}
+	t.Run("geoip is staged and the signer is panel", func(t *testing.T) {
+		imp := &recImporter{kind: signv1.Kind_KIND_GEOIP, result: updates.Activated(7)}
+		k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
+		k.garbage = []int{4}
+		k.put(k.archive(signv1.Kind_KIND_GEOIP, 202612041200, map[string]string{"country.mmdb": "c"}, 3))
+		k.tick()
+		b, ok := k.db.bundle("geoip", 202612041200)
+		if !ok || b.Signer != "panel" {
+			t.Fatalf("row %+v (%v): signed by the panel's key alone, so the signer is panel", b, ok)
+		}
+	})
+	t.Run("filters is refused, not taken as offline", func(t *testing.T) {
+		imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Activated(7)}
+		k := newKit(t, func(c *updates.Config) { c.Importers = []updates.Importer{imp} })
+		k.garbage = []int{4}
+		k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 3))
+		k.tick()
+		if len(imp.calls) != 0 {
+			t.Fatal("a garbage signature under the offline key's id let the panel's own filters bundle reach its importer")
+		}
+		if b, ok := k.db.bundle("filters", 202612041200); ok {
+			t.Fatalf("row %+v: the refused bundle must leave no row", b)
+		}
+		if st := k.db.class("filters"); st.LastError != "signature" {
+			t.Fatalf("class row %+v: want the code signature", st)
+		}
+	})
 }
 
 func TestABundleWithOnlyAGarbageOfflineSignatureIsRefused(t *testing.T) {
