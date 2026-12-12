@@ -23,7 +23,7 @@ tables:
     auth: "S(tenant_id,id,phone_e164,password_hash,totp_secret_ct,totp_enabled_at,enforce_passkey,must_reset,phone_verified_at,password_expires_at,enforce_lift_at,password_changed_at,totp_pending_at,credential_gen) U(password_hash,password_changed_at,must_reset,password_expires_at,totp_secret_ct,totp_enabled_at,totp_last_step,enforce_passkey,totp_pending_at) I"
   recovery_codes:
     tenant: "S I U D"
-    scoped: "S(tenant_id,id,user_id) D"
+    scoped: "S(tenant_id,id,user_id) U(created_at) D"
   sessions:
     scoped: "S(id,tenant_id,user_id,revoked_at) U(revoked_at)"
     tenant: "S I U D"
@@ -176,12 +176,12 @@ tables:
     tenant: "S I U(revoked_at,uses) D"
     worker: "S(tenant_id,id,expires_at,revoked_at) D"
     auth: "S(tenant_id,id,endpoint_id,token_hash,expires_at,max_uses,uses,client,revoked_at)"
-    scoped: "S(tenant_id,id) D"
+    scoped: "S(tenant_id,id) U(created_at) D"
   profile_download_tokens:
     tenant: "S I U(uses) D"
     worker: "S(tenant_id,id,expires_at) D"
     auth: "S(tenant_id,id,endpoint_id,token_hash,expires_at,max_uses,uses,params_hash)"
-    scoped: "S(tenant_id,id) D"
+    scoped: "S(tenant_id,id) U(created_at) D"
   policy_outbox:
     tenant: "I"
     hub: "I(tenant_id,aggregate_type,aggregate_id,batch_id)"
@@ -216,7 +216,7 @@ tables:
     auth: "S(applied_panel_host)"
     domain_apply: "S U(applied_panel_host,applied_admin_host,applied_panel_cert_id,applied_admin_cert_id,applied_at)"
   webauthn_config:
-    scoped: "S(rp_id)"
+    scoped: "S(rp_id,enabled)"
     tenant: "S"
     admin: "S U"
     auth: "S(rp_id,allowed_origins,enabled)"

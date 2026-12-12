@@ -105,10 +105,12 @@ table policy_outbox INSERT (aggregate_id, aggregate_type, batch_id, tenant_id)
 table policy_outbox SELECT (id, tenant_id)
 table profile_download_tokens DELETE
 table profile_download_tokens SELECT (id, tenant_id)
+table profile_download_tokens UPDATE (created_at)
 table profiles SELECT (id, tenant_id)
 table public_settings SELECT
 table recovery_codes DELETE
 table recovery_codes SELECT (id, tenant_id, user_id)
+table recovery_codes UPDATE (created_at)
 table refresh_tokens SELECT (id, revoked_at, tenant_id, user_id)
 table refresh_tokens UPDATE (revoked_at)
 table restore_phones SELECT
@@ -117,6 +119,7 @@ table sessions SELECT (id, revoked_at, tenant_id, user_id)
 table sessions UPDATE (revoked_at)
 table setup_share_tokens DELETE
 table setup_share_tokens SELECT (id, tenant_id)
+table setup_share_tokens UPDATE (created_at)
 table sms_outbox INSERT (id, kind, locale, phone_e164, template_key)
 table tenant_audit_log INSERT (action, params, target, tenant_id, user_id)
 table tenant_audit_log SELECT (action, at, tenant_id, user_id)
@@ -127,7 +130,7 @@ table user_resets INSERT
 table user_resets SELECT
 table users SELECT (enforce_lift_at, enforce_passkey, id, last_login_at, locale, must_reset, password_changed_at, password_expires_at, password_hash, phone_e164, phone_verified_at, tenant_id, totp_enabled_at, totp_pending_at, totp_secret_ct)
 table users UPDATE (enforce_lift_at, enforce_passkey, must_reset, password_changed_at, password_expires_at, password_hash, phone_e164, phone_verified_at, totp_enabled_at, totp_last_step, totp_pending_at, totp_secret_ct)
-table webauthn_config SELECT (rp_id)
+table webauthn_config SELECT (enabled, rp_id)
 table webauthn_credentials DELETE
 table webauthn_credentials SELECT (id, rp_id, stale_at, tenant_id, user_id)
 table webauthn_credentials UPDATE (stale_at)

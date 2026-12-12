@@ -310,7 +310,7 @@ var trailScenarios = map[string]struct {
 	// tenant are the ones that setting names; the answer is turned into 1 when the function did its work.
 	"admin_user_reset": {
 		setup: []string{`UPDATE ctrlz.users SET totp_secret_ct = '\x01'::bytea, totp_enabled_at = now() WHERE tenant_id = '{A}'`},
-		call:  `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_user_reset((SELECT id FROM ctrlz.users), 'totp', NULL)`,
+		call:  `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_user_reset((SELECT id FROM ctrlz.users WHERE tenant_id = ctrlz.current_tenant_id()), 'totp', NULL)`,
 	},
 	// The notice is written for a user who has signed in, and the password in the row is an admin-issued one that the user chose nothing after.
 	"admin_reissue_one_time_password": {
@@ -319,7 +319,7 @@ var trailScenarios = map[string]struct {
 			`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours', password_changed_at = now(), last_login_at = now(),
 				totp_enabled_at = NULL, totp_secret_ct = NULL, enforce_passkey = false WHERE tenant_id = '{A}'`,
 		},
-		call: `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_reissue_one_time_password((SELECT id FROM ctrlz.users), 'argon2id$new')`,
+		call: `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_reissue_one_time_password((SELECT id FROM ctrlz.users WHERE tenant_id = ctrlz.current_tenant_id()), 'argon2id$new')`,
 	},
 	"admin_begin_delete": {
 		call: `SELECT (ctrlz_fn.admin_begin_delete(true) = 'ok')::int`,

@@ -2,6 +2,7 @@ package catalogtest_test
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
 )
 
-// Tests of migrations 0139 and 0140 (P7 B1, docs/specs/p7-admin-ops.md 3). Each guard has a case that must be refused and one that must pass,
+// Tests of migrations 0139, 0140 and 0141 (P7 B1, docs/specs/p7-admin-ops.md 3). Each guard has a case that must be refused and one that must pass,
 // as the role that really calls it; the functions have two tenants. They need Postgres 18 and run on GitHub Actions (D69): nothing here was run
 // when it was written.
 
@@ -109,12 +110,39 @@ func TestP7UserReset(t *testing.T) {
 	wantVal(t, "a password of the user's own with nothing else asked", got, code, "use_forgot_password", "")
 	got, code = h.p5Run("admin", &b, []string{own, totp}, call("password"))
 	wantVal(t, "a password of the user's own with TOTP on", got, code, "ok", "")
+	// Enforce with a passkey asks for more than the password only when the login does (internal/auth/login: passkeys on, an RP ID set, a
+	// credential of that RP ID that is not stale). The seed's passkey has the RP ID example.test; a stolen admin session must not be able to
+	// make the row say "Enforce" while the login asks nothing, and then set a password that alone opens the account (P7B1-r3-3).
+	enforced := fmt.Sprintf(`UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL, totp_enabled_at = NULL, totp_secret_ct = NULL, enforce_passkey = true, enforce_lift_at = NULL WHERE id = '%s'`, bu)
+	rp := func(enabled, id string) string {
+		return fmt.Sprintf(`UPDATE ctrlz.webauthn_config SET enabled = %s, rp_id = %s`, enabled, id)
+	}
+	for _, c := range []struct {
+		what, want string
+		arrange    []string
+	}{
+		{"Enforce with a live passkey of the RP ID in force", "ok", []string{enforced, rp("true", "'example.test'")}},
+		{"Enforce with passkeys switched off", "use_forgot_password", []string{enforced, rp("false", "'example.test'")}},
+		{"Enforce with no RP ID set", "use_forgot_password", []string{enforced, rp("true", "NULL")}},
+		{"Enforce with a passkey of another RP ID", "use_forgot_password", []string{enforced, rp("true", "'other.test'")}},
+		{"Enforce with a stale passkey", "use_forgot_password", []string{enforced, rp("true", "'example.test'"),
+			`UPDATE ctrlz.webauthn_credentials SET stale_at = now() WHERE tenant_id = '` + b + `'`}},
+		// A lift time that is set keeps the conservative answer: the login may still ask for the passkey, but the function does not rely on it.
+		{"Enforce with a lift time", "use_forgot_password", []string{enforced, rp("true", "'example.test'"), `UPDATE ctrlz.users SET enforce_lift_at = now() + interval '1 day' WHERE id = '` + bu + `'`}},
+	} {
+		got, code = h.p5Run("admin", &b, c.arrange, call("password"))
+		wantVal(t, "a password reset of a user's own password, "+c.what, got, code, c.want, "")
+	}
+	// Refused, nothing moved: no hash, no row, no day count.
+	got, code = h.p5Then("admin", &b, call("password"), `SELECT (SELECT password_hash FROM ctrlz.users WHERE id = '`+bu+`') || '/' || (SELECT count(*) FROM ctrlz.user_resets WHERE user_id = '`+bu+`' AND kind = 'password')::text`,
+		enforced, rp("false", "'example.test'"))
+	wantVal(t, "the refused reset with passkeys off left the password and the log", got, code, "argon2id$seed/0", "")
 	// An admin-issued password of a user with no second factor is AUTH 10.7's re-issue.
 	oneTime := fmt.Sprintf(`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours', totp_enabled_at = NULL, totp_secret_ct = NULL, enforce_passkey = false WHERE id = '%s'; DELETE FROM ctrlz.webauthn_credentials WHERE tenant_id = '%s'`, bu, b)
 	got, code = h.p5Run("admin", &b, []string{oneTime}, call("password"))
 	wantVal(t, "an admin-issued password with no second factor", got, code, "use_reissue", "")
 
-	// too_soon: a reset of another kind in the last day (5.3 step 2). The same kind again is not, and the seeded row (a passkeys reset a month
+	// too_soon: a reset of another kind in the last day (5.3 step 2). The same kind again is not, and the seeded row (a password reset a month
 	// ago) is outside the day.
 	soon := fmt.Sprintf(`INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind) VALUES ('%s', '%s', 'password')`, b, bu)
 	got, code = h.p5Run("admin", &b, []string{totp, soon}, call("totp"))
@@ -124,7 +152,7 @@ func TestP7UserReset(t *testing.T) {
 	got, code = h.p5Run("admin", &b, []string{totp, soon, `UPDATE ctrlz.user_resets SET kind = 'passkeys' WHERE at > now() - interval '1 hour'`}, call("totp"))
 	wantVal(t, "a TOTP reset a few minutes after a passkeys reset", got, code, "too_soon", "")
 	got, code = h.p5Run("admin", &b, []string{totp}, call("totp"))
-	wantVal(t, "a TOTP reset with only an old passkeys reset in the log", got, code, "ok", "")
+	wantVal(t, "a TOTP reset with only an old password reset in the log", got, code, "ok", "")
 
 	// An admin-issued password lives 72 hours, longer than the day of too_soon: the reset of the password that made it is old by then, and a
 	// TOTP or passkeys reset must still wait, or the admin who set the password would be the only party able to open the account (5.3 step 3,
@@ -197,6 +225,16 @@ func TestP7BeginAndUndoDelete(t *testing.T) {
 		(SELECT count(*) FROM ctrlz.sessions WHERE tenant_id = '%[1]s' AND revoked_at IS NULL)::text || '/' ||
 		(SELECT status FROM ctrlz.tenants WHERE id = '%[2]s')`, b, a))
 	wantVal(t, "admin_begin_delete", got, code, "deleting/true/true/1/1/1/0/active", "")
+	// The links of the account end with it, and only that account's: the seed gives each tenant a share link and a download link. The
+	// key-ordered deletes lock their rows FOR UPDATE, which asks UPDATE on a column of the table (P7B1-r3-1), so a missing grant shows here.
+	links := func(tenant string) string {
+		return fmt.Sprintf("(SELECT count(*) FROM ctrlz.setup_share_tokens WHERE tenant_id = '%[1]s')::text || '/' || (SELECT count(*) FROM ctrlz.profile_download_tokens WHERE tenant_id = '%[1]s')::text", tenant)
+	}
+	got, code = h.p5Then("admin", &b, begin, `SELECT `+links(b)+` || '|' || `+links(a))
+	if code == "" && (!strings.HasPrefix(got, "0/0|") || strings.HasSuffix(got, "|0/0")) {
+		t.Errorf("the links after admin_begin_delete of B: %q, want none of B's and A's still there", got)
+	}
+	wantVal(t, "admin_begin_delete with links", "", code, "", "")
 
 	// From deleting it answers tenant_state; with the 20 of the day spent it answers daily_limit and the account stays whole.
 	got, code = h.p5Run("admin", &b, []string{`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'`}, begin)
@@ -295,7 +333,7 @@ func TestP7DailyBoundHoldsUnderRace(t *testing.T) {
 	for i := range users {
 		tenant := uuid.New()
 		users[i], tenants[i] = uuid.New(), tenant.String()
-		h.exec(`INSERT INTO ctrlz.tenants (id) VALUES ($1)`, tenant)
+		h.exec(`INSERT INTO ctrlz.tenants (id, plan_id) SELECT $1::uuid, p.id FROM ctrlz.plans p WHERE p.is_default`, tenant)
 		h.exec(`INSERT INTO ctrlz.users (tenant_id, id, phone_e164, password_hash, must_reset, password_expires_at) VALUES ($1, $2, $3, 'x', true, now() + interval '72 hours')`,
 			tenant, users[i], fmt.Sprintf("+98912555%04d", i))
 	}

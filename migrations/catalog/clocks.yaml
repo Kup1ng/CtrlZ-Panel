@@ -213,3 +213,10 @@ functions:
   auth_token_by_hash.revoked_at: api_tokens.revoked_at
   auth_user_by_phone.enforce_lift_at: users.enforce_lift_at
   auth_user_by_phone.password_changed_at: users.password_changed_at
+
+# A timestamp parameter of a SECURITY DEFINER function, "function.parameter", with the reason. None is allowed otherwise: a time handed in
+# by Go is the application clock deciding inside the database. The one case is a statement that counts rows by an application-clock
+# column and so may not read a database clock beside it (rule app-clock), which is told the application's time. Catalog check 24 refuses a
+# listed parameter that no function takes.
+args:
+  admin_tenant_usage.p_now: "the live API tokens are counted by api_tokens.expires_at, which is on the application clock, so the instant they are live at is the caller's (P7 3 item 7), as for the store statements that count the same tokens"

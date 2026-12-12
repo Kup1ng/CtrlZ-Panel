@@ -25,7 +25,8 @@ var defaultClock = regexp.MustCompile(`(?i)\b(now|clock_timestamp|statement_time
 //     database clock fails);
 //   - the argument types of the definer functions: none takes a timestamp, because a
 //     time handed in by Go would be the application clock deciding inside the
-//     database;
+//     database, except a parameter listed under args in clocks.yaml with its reason
+//     (the application's time, for a statement that compares application-clock columns);
 //   - the timestamp columns a definer function returns, each of which must be mapped
 //     in clocks.yaml to the column it reads (and a db column handed back raw must be
 //     listed under read, with its reason);
@@ -143,6 +144,7 @@ ORDER BY 1, 2, 3`)
 		return nil, err
 	}
 	returned := map[string]bool{}
+	usedArgs := map[string]bool{}
 	for _, f := range fns {
 		id := f.schema + "." + f.name
 		for _, fd := range reg.Analyze(f.src, clockrule.Options{}) {
@@ -151,10 +153,21 @@ ORDER BY 1, 2, 3`)
 		if f.schema != "ctrlz_fn" {
 			continue
 		}
-		for _, a := range f.argTypes {
-			if strings.HasPrefix(a, "timestamp") || a == "date" {
-				out = append(out, fmt.Sprintf("clock: %s takes a %s; a time handed in by Go would be the application clock deciding inside the database", id, a))
+		// The identity arguments name the inputs in order ("p_now timestamp with time zone"); an output column of a TABLE result is not among them.
+		inNames := strings.Split(f.args, ", ")
+		for i, a := range f.argTypes {
+			if !strings.HasPrefix(a, "timestamp") && a != "date" {
+				continue
 			}
+			name := ""
+			if len(inNames) == len(f.argTypes) {
+				name, _, _ = strings.Cut(inNames[i], " ")
+			}
+			if key := f.name + "." + name; name != "" && reg.Args[key] != "" {
+				usedArgs[key] = true
+				continue
+			}
+			out = append(out, fmt.Sprintf("clock: %s takes a %s; a time handed in by Go would be the application clock deciding inside the database (a parameter that is the application's time on purpose is listed under args in clocks.yaml, with the reason)", id, a))
 		}
 		for _, o := range f.outs {
 			name, typ, _ := strings.Cut(o, " ")
@@ -179,6 +192,11 @@ ORDER BY 1, 2, 3`)
 	for key := range reg.Functions {
 		if !returned[key] {
 			stale = append(stale, "clocks.yaml: functions."+key+" names a column no definer function returns; remove it")
+		}
+	}
+	for key := range reg.Args {
+		if !usedArgs[key] {
+			stale = append(stale, "clocks.yaml: args."+key+" names a timestamp parameter no definer function takes; remove it")
 		}
 	}
 	sort.Strings(stale)

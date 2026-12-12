@@ -171,13 +171,14 @@ func TestPlansReach(t *testing.T) {
 	h.exec(`UPDATE ctrlz.plans SET max_profiles = 3 WHERE id = $1`, small)
 	h.exec(`UPDATE ctrlz.tenants SET plan_id = $1 WHERE id = $2`, small, b)
 
-	// No role that serves a tenant reads the table or the column.
+	// No role that serves a tenant reads the table, and none but the worker reads the column: since P7 the worker reads tenants.plan_id to
+	// page the tenants of a plan whose limits changed (3 item 1, 7.2), and only that.
 	for _, role := range []string{"tenant", "worker", "hub"} {
 		if !h.denied(role, &a, `SELECT name FROM ctrlz.plans`) {
 			t.Errorf("%s read plans", role)
 		}
-		if !h.denied(role, &a, `SELECT plan_id FROM ctrlz.tenants`) {
-			t.Errorf("%s read tenants.plan_id", role)
+		if got, want := h.denied(role, &a, `SELECT plan_id FROM ctrlz.tenants`), role != "worker"; got != want {
+			t.Errorf("%s: tenants.plan_id refused = %v, want %v", role, got, want)
 		}
 	}
 	// The function answers the caller's own plan.
@@ -240,8 +241,15 @@ func TestPlansReach(t *testing.T) {
 			t.Errorf("admin was refused %q, which the plan routes of P7 run", w)
 		}
 	}
-	if !h.denied("admin", nil, `UPDATE ctrlz.tenants SET plan_id = plan_id`) {
-		t.Error("the admin role changed a tenant's plan with no route and no audit row behind it")
+	// The admin moves a tenant between plans since P7 (3 item 1, 7.2: admin U gains plan_id; the route writes the audit row). No other role does,
+	// and the admin's grant is that one column: it still cannot rewrite the tenant's status through this statement's neighbours.
+	if h.denied("admin", nil, `UPDATE ctrlz.tenants SET plan_id = plan_id WHERE false`) {
+		t.Error("the admin was refused the plan change that the plan routes of P7 run")
+	}
+	for _, role := range []string{"tenant", "worker", "hub", "compiler"} {
+		if !h.denied(role, nil, `UPDATE ctrlz.tenants SET plan_id = plan_id WHERE false`) {
+			t.Errorf("%s changed a tenant's plan with no route and no audit row behind it", role)
+		}
 	}
 	// ctrlz_auth reads three columns, no name and no limit but max_ip_claims.
 	if h.denied("auth", nil, `SELECT id, is_default, max_ip_claims FROM ctrlz.plans`) {

@@ -95,8 +95,8 @@ INSERT INTO ctrlz.idempotency_keys (tenant_id, key, route, request_hash, expires
 INSERT INTO ctrlz.tenant_assets (tenant_id, id, kind, sha256, mime, size, bytes)
   VALUES ('{{.Tenant}}', '00000000-0000-7000-8000-0000000{{.Index}}0a01', 'logo', decode(repeat('ab', 32), 'hex'), 'image/png', 4, '\x89504e47');
 INSERT INTO ctrlz.tenant_admin_events (tenant_id, action, reason) VALUES ('{{.Tenant}}', 'account.suspend', 'test');
--- An old row of a kind no test of the 24-hour rule uses, so that it is a row to count and never a reset that is "too soon".
-INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind, at) VALUES ('{{.Tenant}}', '{{.User}}', 'passkeys', now() - interval '30 days');
+-- An old row, a password reset a month ago: outside the day of the 24-hour rule, so it is a row to count and never a reset that is "too soon", and not a TOTP or passkeys reset, which the re-issue holds against a user who never chose a password of their own (5.3, P7B1-r2-1).
+INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind, at) VALUES ('{{.Tenant}}', '{{.User}}', 'password', now() - interval '30 days');
 -- The record of an erasure that ended long ago (a user's own, done), so that the table has a row to count for each tenant and no test of
 -- the open row (one per tenant, 3 item 8) finds one it did not make: the row is closed, and neither an admin's nor undone.
 INSERT INTO ctrlz.account_erasures (tenant_id, requested_at, requested_by, keep_analytics, done_at)
