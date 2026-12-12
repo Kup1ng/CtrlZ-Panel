@@ -259,6 +259,14 @@ func (e *Engine) importArchive(ctx context.Context, r io.Reader, size int64, wan
 		return res
 	}
 	res.signer = signer
+	if offlineOnly(res.kind) && signer != signerOffline {
+		// The panel's own key signed a filters or services bundle. The archive reader has proven the signature, so the file is a real bundle
+		// of someone who holds catalog_key, and that key signs only geoip and dnsroot (p6-catalog 13). It is refused here, before commit, and
+		// not after it: a row would claim its version, and the rollback check would then refuse every genuine offline bundle below it, which
+		// is the very use a thief of the online key would make of a bundle he can sign (CB1-r1-1, r1-6). No row, no importer call.
+		res.code = CodeSignature
+		return res
+	}
 	paths := []string{manifest.ArchiveManifestName}
 	for _, f := range m.Files {
 		paths = append(paths, f.Path)

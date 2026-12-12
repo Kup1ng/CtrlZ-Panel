@@ -33,7 +33,7 @@ import (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, appclock.Now())) }
 
 func run(args []string, out, errw io.Writer, now time.Time) int {
-	return runWith(args, out, errw, now, realDeps)
+	return runWith(args, out, errw, now, realDeps())
 }
 
 func runWith(args []string, out, errw io.Writer, now time.Time, d deps) int {
@@ -231,6 +231,15 @@ func buildDir(args []string, out io.Writer, now time.Time, d deps) error {
 	}, in)
 	if err != nil {
 		return err
+	}
+	if class, ok := classOf(*kind); ok {
+		// The check above read --from, and BuildDir read it again to copy and hash it: bytes changed in between would be signed unseen. The
+		// check is therefore run once more on the directory BuildDir wrote, which is exactly what the manifest hashes (CB1-r1-8).
+		if _, err := checkDir(d, class, *dst, *prev, *allow, now); err != nil {
+			_ = os.RemoveAll(*dst)
+			_ = os.Remove(release.UnsignedPath(*dst))
+			return err
+		}
 	}
 	fmt.Fprintf(out, "%d files, version %d, unsigned manifest %s\n", len(m.Files), m.Version, release.UnsignedPath(*dst))
 	return nil

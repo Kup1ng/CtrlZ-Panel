@@ -32,16 +32,6 @@ func (e *Engine) afterImport(ctx context.Context, res importResult, origin Origi
 	if !spec.Data {
 		return "", false, e.record(ctx, res.class, outcome{staged: version, tag: res.m.Tag})
 	}
-	if offlineOnly(res.kind) && res.signer != signerOffline {
-		// The panel's own key signed a filters or services bundle. The archive reader has proven the signature, so the file is a real
-		// bundle of someone who holds catalog_key, and that key signs only geoip and dnsroot (p6-catalog 13). The importer is never
-		// called, and the file's row says failed with the code, so the status page names a refused signer and not a bad file.
-		o := outcome{code: CodeSignature}
-		if err := e.failAndRecord(ctx, spec, kn, version, o, origin != OriginMirror); err != nil {
-			return "", false, err
-		}
-		return o.code, false, nil
-	}
 	imp, ok := e.importer[res.kind]
 	if !ok {
 		// CAT's importer is not registered in this build: the files wait staged and the class says why.

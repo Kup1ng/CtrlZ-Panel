@@ -116,6 +116,8 @@ func (c *Catalog) acceptBase(ctx context.Context, files base.Files, origin strin
 			same = &revs[i]
 		}
 	}
+	// A bundle made before the base's last good fetch must not move last_success_at back, as for any other source (decide, 13; CB1-r1-4).
+	moves := !(origin == originBundle && contentAt != nil && row.LastSuccessAt != nil && contentAt.Before(*row.LastSuccessAt))
 	if same != nil {
 		switch same.State {
 		case revAccepted:
@@ -125,13 +127,13 @@ func (c *Catalog) acceptBase(ctx context.Context, files base.Files, origin strin
 				return out, err
 			}
 			out.merge(o)
-			return out, c.do(ctx, func(tx Tx) error { return tx.CatalogSourceChecked(sourceBase, stateOK, 0, nil, nil, true, contentAt) })
+			return out, c.do(ctx, func(tx Tx) error { return tx.CatalogSourceChecked(sourceBase, stateOK, 0, nil, nil, moves, contentAt) })
 		case revHeld, revRejected:
 			st := stateOK
 			if same.State == revHeld {
 				st = stateHeld
 			}
-			return out, c.do(ctx, func(tx Tx) error { return tx.CatalogSourceChecked(sourceBase, st, 0, nil, nil, true, contentAt) })
+			return out, c.do(ctx, func(tx Tx) error { return tx.CatalogSourceChecked(sourceBase, st, 0, nil, nil, moves, contentAt) })
 		}
 	}
 	now := time.Time{}

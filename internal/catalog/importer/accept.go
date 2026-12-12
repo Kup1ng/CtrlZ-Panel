@@ -432,7 +432,9 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 	// a rejected revision is not "other content", so it is read as always, except that it must not move last_success_at back to the bundle's older date.
 	older := in.origin == originBundle && in.contentAt != nil && lastSuccess != nil && in.contentAt.Before(*lastSuccess)
 	moves := !older
-	if older && acc.has && (same == nil || same.State == revPrevious) {
+	// The rule does not need an accepted revision: last_success_at is set only by content that passed 6.2, so a source with a held first revision
+	// has it too, and an older bundle must not replace that held revision unreviewed (CB1-r1-5, r1-7).
+	if older && (same == nil || same.State == revPrevious) {
 		out.skipped = append(out.skipped, src.ID)
 		if c.cfg.Log != nil {
 			// No attribute: the source ids are in outcome.skipped, and a log line carries closed values only.
@@ -483,6 +485,16 @@ func (c *Catalog) decide(ctx context.Context, in decideIn) (outcome, error) {
 	}
 	next := in.sc
 	reasons, stampErr := c.judge(in, next, acc, cmp, now)
+	if stampErr != nil && in.origin == originBundle && parse.CheckStamps(now, next.stamps, parse.Stamps{}) == nil {
+		// The file's own date is older than the accepted revision's (the date is not ahead of the clock, which would be a bad file): a
+		// bundle that carries an upstream copy older than what the source already took brings nothing back, as an older created_at does (13).
+		// The source row stays as it is, and the fetcher's own source takes no strike for a bundle's stale mirror (CB1-r1-2).
+		out.skipped = append(out.skipped, src.ID)
+		if c.cfg.Log != nil {
+			c.cfg.Log.Warn("catalogue bundle content skipped: dated older than the accepted revision")
+		}
+		return out, nil
+	}
 	if stampErr != nil {
 		out.failed++
 		var row store.CatalogSource

@@ -460,7 +460,8 @@ func TestNoRootMeansTheFileIsKeptNotRefused(t *testing.T) {
 }
 
 // CB1 (p6-catalog 13): filters and services install only from a bundle that catalog_offline signed. The online key signs geoip and dnsroot, so a
-// filters or services bundle under it is refused as `signature`, the importer is never called, and the file's row says failed.
+// filters or services bundle under it is refused as `signature` and the importer is never called. It is refused before its row is written,
+// so it claims no version (CB1-r1-1, r1-6).
 func TestAFiltersOrServicesBundleSignedByThePanelKeyIsRefused(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -478,9 +479,8 @@ func TestAFiltersOrServicesBundleSignedByThePanelKeyIsRefused(t *testing.T) {
 			if len(imp.calls) != 0 {
 				t.Fatalf("the importer ran %d times on a bundle the panel's key signed", len(imp.calls))
 			}
-			b, ok := k.db.bundle(c.class, 202612041200)
-			if !ok || b.State != "failed" || b.Signer != "panel" || b.ErrorCode != "signature" {
-				t.Fatalf("row %+v (%v): want failed, signer panel, code signature", b, ok)
+			if b, ok := k.db.bundle(c.class, 202612041200); ok {
+				t.Fatalf("a bundle the panel's key signed left a row %+v, which would claim its version", b)
 			}
 			if st := k.db.class(c.class); st.LastError != "signature" || st.Failures != 1 || st.ActiveVersion != nil {
 				t.Fatalf("class row %+v: want one failure with the code signature and nothing active", st)
@@ -524,5 +524,25 @@ func TestAGeoipBundleSignedByThePanelKeyStillReachesItsImporter(t *testing.T) {
 	k.tick()
 	if len(imp.calls) != 1 {
 		t.Fatalf("importer calls %d, want 1", len(imp.calls))
+	}
+}
+
+// CB1-r1-1 and r1-6: a refused panel-signed bundle with a high version must not move the kind's rollback high-water mark, or a thief of
+// catalog_key could block every genuine offline bundle below it.
+func TestARefusedPanelSignedBundleDoesNotRaiseTheRollbackMark(t *testing.T) {
+	imp := &recImporter{kind: signv1.Kind_KIND_FILTERS, result: updates.Activated(7)}
+	k := newKit(t, func(cfg *updates.Config) { cfg.Importers = []updates.Importer{imp} })
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041500, map[string]string{"sources.json": "{}"}, 3))
+	k.tick()
+	if len(imp.calls) != 0 {
+		t.Fatal("the importer ran on a bundle the panel's key signed")
+	}
+	k.put(k.archive(signv1.Kind_KIND_FILTERS, 202612041200, map[string]string{"sources.json": "{}"}, 4))
+	k.tick()
+	if len(imp.calls) != 1 {
+		t.Fatalf("importer calls %d: a genuine offline bundle below the refused one was taken as a rollback", len(imp.calls))
+	}
+	if b, ok := k.db.bundle("filters", 202612041200); !ok || b.Signer != "offline" {
+		t.Fatalf("row %+v (%v): want the offline bundle staged", b, ok)
 	}
 }

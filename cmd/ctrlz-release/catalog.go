@@ -22,7 +22,8 @@ type deps struct {
 	getter   func(reg *source.Registry) (fetch.Getter, error)
 }
 
-var realDeps = deps{registry: source.Load, getter: realGetter}
+// realDeps is a function and not a package variable, so that nothing can swap the build machine's registry or getter at run time.
+func realDeps() deps { return deps{registry: source.Load, getter: realGetter} }
 
 // realGetter is the panel's own fetch client (p6-ops 6.5) with the hosts of the registry, so the build machine asks the same hosts under the
 // same rules as the worker does: HTTPS on 443, a public address, a redirect inside the list, a size cap, and a Date header within an hour of
