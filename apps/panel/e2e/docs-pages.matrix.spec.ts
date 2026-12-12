@@ -5,6 +5,8 @@ import {expectMatrixPage} from "@ctrlz/ui/testing/matrixAssert.ts";
 
 import enDocs from "../../../packages/i18n/messages/en/docs.json";
 import faDocs from "../../../packages/i18n/messages/fa/docs.json";
+import enShell from "../../../packages/i18n/messages/en/shell.json";
+import faShell from "../../../packages/i18n/messages/fa/shell.json";
 import {openProfiles} from "./profiles-support.ts";
 
 // The guide of the panel (p7 11, X5): the fixture page and the index render in the project's language, direction and theme, have no sideways
@@ -26,12 +28,19 @@ for (const page_ of PAGES) {
   });
 }
 
-test("a page that is not in the manifest is the Not found screen, in the language of the path", async ({page, context, baseURL, matrix, guard}) => {
+test("a page that is not in the manifest is the Not found screen, in the language of the path", async ({page, context, baseURL, matrix}) => {
   expect(matrix).not.toBeNull();
-  guard.allowConsole(/status of 404/);
   await openProfiles(context, baseURL, {theme: matrix!.theme});
-  const response = await page.goto(`/${matrix!.lang}/docs/guide/no-such-page`);
-  expect(response?.status()).toBe(404);
+  await page.goto(`/${matrix!.lang}/docs/guide/no-such-page`);
+  // The screen, not the status of the first answer: a page of the shell is served as 200, because the session gate draws a skeleton on the server,
+  // so the server render never reads the page and its notFound() is seen after hydration (spec 8.7: the page appears after client recovery).
+  // The screen is the contract of p7 11.1, and it is the same screen as an unknown path (shell.spec).
+  const shell = matrix!.lang === "fa" ? faShell : enShell;
+  await expect(page.locator(".empty-state__title")).toHaveText(shell.notFound.title);
+  await expect(page.locator("aside.sidebar")).toBeVisible();
+  await expect(page.getByRole("link", {name: shell.notFound.home})).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("lang", matrix!.lang);
+  await expect(page.getByRole("navigation", {name: (matrix!.lang === "fa" ? faDocs : enDocs).nav.onThisPage})).toHaveCount(0);
 });
 
 test("the guide page shows the heading anchors and a contents block that links to them", async ({page, context, baseURL, matrix}) => {

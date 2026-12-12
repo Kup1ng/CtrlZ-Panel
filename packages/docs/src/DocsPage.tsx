@@ -25,8 +25,9 @@ export function docsTitle(set: DocSet, locale: string, id: string): string | und
 
 /**
  * Whether a page of the set exists in the language. The route calls this itself and answers `notFound()` from the page segment, as the other
- * routes of the shell do (profiles/[id]): a not-found thrown by the async child that the route returns came back with status 200 in the
- * matrix run 48972674794. DocsPage checks again, so a caller that forgets still gets the not-found screen.
+ * routes of the shell do (profiles/[id]). The status of that answer is still 200 (run 48984476500): the session gate of the shell draws a skeleton on
+ * the server, so the page is not read until hydration, and the not-found screen comes from client recovery (spec 8.7). DocsPage checks again, so a
+ * caller that forgets still gets the not-found screen.
  */
 export function hasDocsPage(set: DocSet, locale: string, id: string): boolean {
   if (!isLocale(locale)) return false;

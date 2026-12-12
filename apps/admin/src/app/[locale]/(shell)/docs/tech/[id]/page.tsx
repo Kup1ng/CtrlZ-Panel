@@ -9,7 +9,8 @@ export async function generateMetadata({params}: {params: Promise<{locale: strin
 
 export default async function Page({params}: {params: Promise<{locale: string; id: string}>}) {
   const {locale, id} = await params;
-  // Decided here, in the segment, and not in the child: the status of the answer is 404 only when the route itself throws.
+  // Decided here, in the segment, so the child never starts a load for a page that is not there. The answer is 200 all the same: the session gate of
+  // the shell draws a skeleton on the server and the page is read only after hydration, where the not-found boundary shows the screen (spec 8.7).
   if (!hasDocsPage("tech", locale, id)) notFound();
   return <DocsPage set="tech" locale={locale} id={id} />;
 }

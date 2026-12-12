@@ -175,6 +175,29 @@ describe("clientRuleProblems in prose, round 2 of p7 A1", () => {
     }
   });
 
+  it("reads the Persian verbs of two words as an instruction even when a statement word is in the same clause (P7A1-r4-1)", () => {
+    // Each sample has `باشد` (a statement word) in the clause of the mode, so only the instruction verb keeps the sentence refused.
+    for (const text of [
+      "Private DNS \u0631\u0627 \u0631\u0648\u06cc Off \u0642\u0631\u0627\u0631 \u062f\u0647\u06cc\u062f \u062a\u0627 \u0628\u0627\u0634\u062f",
+      "Private DNS \u0631\u0627 \u0631\u0648\u06cc Off \u062a\u0646\u0638\u06cc\u0645 \u06a9\u0646\u06cc\u062f \u062a\u0627 \u0628\u0627\u0634\u062f",
+      "Private DNS \u0631\u0627 \u0631\u0648\u06cc Off \u0627\u0646\u062a\u062e\u0627\u0628 \u06a9\u0646\u06cc\u062f \u062a\u0627 \u0628\u0627\u0634\u062f",
+      "Private DNS \u0631\u0627 \u0631\u0648\u06cc Off \u0641\u0639\u0627\u0644 \u06a9\u0646\u06cc\u062f \u062a\u0627 \u0628\u0627\u0634\u062f",
+      "Private DNS \u0631\u0627 \u0631\u0648\u06cc Off \u0628\u06af\u0630\u0627\u0631\u06cc\u062f \u062a\u0627 \u0628\u0627\u0634\u062f",
+    ]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).not.toEqual([]);
+    }
+  });
+
+  it("refuses Private DNS \"Automatic\" in every form that Off and Opportunistic are refused in (P7A1-r4-2)", () => {
+    for (const text of ["Make sure Private DNS is Automatic.", "Make sure Private DNS mode Automatic is chosen.", "Make sure Private DNS stays set to Automatic.", "Set Private DNS to Automatic."]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).not.toEqual([]);
+    }
+    expect(clientRuleProblems("Private DNS mode Automatic", "w")).not.toEqual([]);
+    // A warning that names it stays clear.
+    expect(clientRuleProblems("Do not set Private DNS to Automatic.", "w", {prose: true})).toEqual([]);
+    expect(clientRuleProblems("If Private DNS is Automatic, queries may fall back to plain text.", "w", {prose: true})).toEqual([]);
+  });
+
   it("does not take support or the home page for the fallback and the main address in Persian (P7A1-r2-3)", () => {
     const support = "\u067e\u0634\u062a\u06cc\u0628\u0627\u0646\u06cc \u0648\u06cc\u0646\u062f\u0648\u0632 \u06f1\u06f1 \u0642\u0628\u0644 \u0627\u0632 \u0646\u0633\u062e\u0647 \u0627\u0635\u0644\u06cc";
     const home = "\u067e\u0634\u062a\u06cc\u0628\u0627\u0646 \u0631\u0627 \u0642\u0628\u0644 \u0627\u0632 \u0635\u0641\u062d\u0647 \u0627\u0635\u0644\u06cc \u0628\u0628\u06cc\u0646";

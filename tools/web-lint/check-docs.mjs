@@ -128,15 +128,17 @@ const WORD_END = String.raw`(?![\p{L}\u200c])`;
 const persianWord = (alternatives) => new RegExp(`${WORD_START}(?:${alternatives})${WORD_END}`, "u");
 const PERSIAN_CONDITION = persianWord("اگر|وقتی|هنگامی|چنانچه");
 const PERSIAN_NEGATION = new RegExp(`${persianWord("هرگز|نباید").source}|${WORD_START}ن(?:گذار|کن)(?:ید|ین)?${WORD_END}`, "u");
-const PERSIAN_INSTRUCTION = new RegExp(`${persianWord("باید").source}|${WORD_START}(?:بگذار|قرار\s+ده|تنظیم\s+کن|انتخاب\s+کن|فعال\s+کن|بزن)(?:ید|ین)?${WORD_END}`, "u");
+// String.raw: in an ordinary template literal `\s` is the letter "s", and the verbs of two words (`قرار دهید`) would never match (P7A1-r4-1).
+const PERSIAN_IMPERATIVE = String.raw`(?:بگذار|قرار\s+ده|تنظیم\s+کن|انتخاب\s+کن|فعال\s+کن|بزن)`;
+const PERSIAN_INSTRUCTION = new RegExp(`${persianWord("باید").source}|${WORD_START}${PERSIAN_IMPERATIVE}(?:ید|ین)?${WORD_END}`, "u");
 const PERSIAN_STATEMENT = persianWord("است|هست|باشد|می\u200cشود");
 const CLAUSE_BREAK = /[,;:()\u060c\u061b\u2014\u2013]|\s-\s/g;
 
 function privateModeProblem(unit, prose) {
   const found =
-    /\bprivate[ -]dns\s+(?:mode\s+)?(?:off|opportunistic)\b/i.exec(unit) ??
+    /\bprivate[ -]dns\s+(?:mode\s+)?(?:off|opportunistic|automatic)\b/i.exec(unit) ??
     /\bprivate[ -]dns\b[^.\n]{0,30}?(?:\b(?:to|as)\s+|(?:روی|به)\s+|[=:]\s*)(?:off|opportunistic|automatic)\b/i.exec(unit) ??
-    /\bprivate[ -]dns\s+(?:is|are|be|stays?|remains?)\s+(?:set\s+)?(?:to\s+)?(?:off|opportunistic)\b/i.exec(unit);
+    /\bprivate[ -]dns\s+(?:is|are|be|stays?|remains?)\s+(?:set\s+)?(?:to\s+)?(?:off|opportunistic|automatic)\b/i.exec(unit);
   if (!found) return false;
   if (!prose) return true;
   const modeEnd = found.index + found[0].length;
