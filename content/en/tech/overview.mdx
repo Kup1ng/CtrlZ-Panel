@@ -1,0 +1,27 @@
+# Servers and ports \{#overview\}
+
+A Ctrl Z installation has one panel server and one or more DNS nodes. This page is the short form of the technical documents.
+
+## Ports \{#ports\}
+
+<Figure name="dns-path" alt="A device asks a node, and the node asks the upstream resolver" caption="The path of one query" />
+
+The node listens for DNS on port 53 and for encrypted DNS on its own ports. Nothing else of the node is open to a device.
+
+## Check a node \{#check-a-node\}
+
+<Steps>
+
+1. Open the Nodes page of the admin app.
+2. Find the node and read its state.
+3. Ask it for a name from a machine on its network.
+
+</Steps>
+
+```
+dig @192.0.2.53 example.test
+```
+
+<Note>
+  The address above is a documentation address. Your own addresses are in the admin app and never in this text.
+</Note>

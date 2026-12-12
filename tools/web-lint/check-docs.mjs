@@ -1,0 +1,410 @@
+// check-docs (p7 11.2, 11.3, 11.6, 13.2 X10): what a documentation page may say and may not say, and that the two languages say the same.
+//
+//   node tools/web-lint/check-docs.mjs        exit 1 on a finding
+//
+// A page is MDX, and MDX can import code, evaluate an expression and write raw HTML, none of which a page may do: the text is a build file that
+// anyone who reaches the host can read, it holds nothing that belongs to an installation, and it draws only the components of packages/docs.
+// The rules are read from the syntax tree, not from the text, so a heading, a code sample and an attribute are each judged as what they are.
+//
+// - No `import` or `export`, no `{expression}`, no raw HTML, no JSX element that is not in ALLOWED_COMPONENTS, no attribute a component does not take.
+// - No `http:` address, no `https:` address of a real host (a reserved example name is fine), no IPv4 address outside the documentation,
+//   private and loopback ranges, no key id, fingerprint or long hex string: an installation's values are shown from the API in the browser.
+// - A link goes to a place on the same page, or to a path of the app (a page of the set, or a route that exists). An image is a `<Figure>` of
+//   content/images with a licence entry, an alternative text, and an SVG that holds no script and no address.
+// - Every heading has an explicit id, ids are unique in a page, and there is one level-one heading, first.
+// - SC 8a.8 over every sample and step: the main address before the fallback, no check turned off, no plain-text fallback.
+// - The two languages have the same pages, the same heading ids, the same number of steps and samples, the same figures and platforms.
+// - Every platform of the wizard has a guide page in both languages, and every platform page shows a wizard file (`platform-sync`).
+import {existsSync, readdirSync, readFileSync} from "node:fs";
+import {dirname, join, resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+
+import {createProcessor} from "@mdx-js/mdx";
+import remarkGfm from "remark-gfm";
+
+import {ALLOWED_COMPONENTS} from "../../packages/docs/src/allowed.ts";
+import {LOCALES, parseManifest} from "../../packages/docs/src/manifest.ts";
+import {ADMIN_ROUTES, PANEL_ROUTES} from "../../packages/ui/src/testing/routes.ts";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+
+const ATTRIBUTES = {
+  Note: [],
+  Warning: [],
+  Steps: [],
+  SetupSteps: ["platform", "version"],
+  Values: ["keys"],
+  Code: ["text", "label"],
+  Tech: [],
+  Figure: ["name", "alt", "caption"],
+};
+
+const ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const EXPLICIT_ID = /\s*\{#([A-Za-z0-9_-]+)\}$/;
+// Hosts a page may name: the names that RFC 2606 and RFC 6761 reserve for examples.
+const RESERVED_HOST = /(^|\.)(example|test|invalid|localhost)$|(^|\.)example\.(com|net|org)$/;
+
+/** True for an IPv4 address that cannot be an installation's: documentation, private, loopback and the unspecified address. */
+function documentationAddress([a, b, c]) {
+  return (
+    (a === 192 && b === 0 && c === 2) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    a === 10 ||
+    a === 127 ||
+    (a === 192 && b === 168) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 0 && b === 0)
+  );
+}
+
+/** What a piece of text must not hold. `where` names the place for the message. */
+export function textProblems(text, where) {
+  const problems = [];
+  if (/\bhttp:\/\//i.test(text)) problems.push(`${where}: an http: address`);
+  for (const match of text.matchAll(/\bhttps:\/\/([^\s/"'<>)\]]+)/gi)) {
+    const host = match[1].split("@").pop().replace(/:\d+$/, "").toLowerCase();
+    if (!RESERVED_HOST.test(host)) problems.push(`${where}: the address https://${host} is not a reserved example name`);
+  }
+  for (const match of text.matchAll(/(?<![\d.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\d.]*\d)/g)) {
+    const parts = match.slice(1, 5).map(Number);
+    if (parts.every((n) => n <= 255) && !documentationAddress(parts)) problems.push(`${where}: the address ${match[0]} is not in a documentation, private or loopback range`);
+  }
+  if (/\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{16,}\b/i.test(text)) problems.push(`${where}: a key id, fingerprint or long hex string`);
+  if (/\b(?:[0-9a-f]{2}:){7,}[0-9a-f]{2}\b/i.test(text)) problems.push(`${where}: a colon-separated fingerprint`);
+  if (/\bSHA256:[A-Za-z0-9+/=]{20,}/.test(text)) problems.push(`${where}: a SHA256 fingerprint`);
+  return problems;
+}
+
+/**
+ * SC 8a.8 over what a page shows a person to type or paste: the main address first wherever two are given, no certificate check turned off,
+ * and no plain-text fallback beside an encrypted setting.
+ */
+export function clientRuleProblems(text, where) {
+  const problems = [];
+  if (/\b(?:curl\b[^\n]*\s(?:-k|--insecure)\b|--no-check-certificate|InsecureSkipVerify|verify\s*=\s*false|tls_verify\s*=\s*false)/i.test(text)) {
+    problems.push(`${where}: a sample turns the certificate check off (SC 8a.8)`);
+  }
+  if (/\bDNSOverTLS\s*=\s*(?:no|opportunistic)\b/i.test(text)) problems.push(`${where}: DNSOverTLS must be yes, never no or opportunistic (SC 8a.8)`);
+  if (/\bprivate[ -]dns\s+(?:mode\s+)?(?:off|opportunistic)\b/i.test(text)) problems.push(`${where}: a private DNS mode that falls back to plain text (SC 8a.8)`);
+  // "Fallback before main": a line that names both, with the fallback first.
+  for (const line of text.split(/\r?\n/)) {
+    const fallback = /\b(?:fallback|secondary|alternate|dns2)\b|پشتیبان/i.exec(line);
+    const main = /\b(?:main|primary|preferred|dns1)\b|اصلی/i.exec(line);
+    if (fallback && main && fallback.index < main.index) problems.push(`${where}: the fallback address is named before the main one (SC 8a.8)`);
+  }
+  return problems;
+}
+
+/** The syntax tree of a source, or the message of the error that MDX gives. */
+function parse(source) {
+  const processor = createProcessor({format: "mdx", remarkPlugins: [remarkGfm]});
+  try {
+    return {tree: processor.parse(source)};
+  } catch (error) {
+    return {error: String(error && error.message ? error.message : error)};
+  }
+}
+
+const attributeText = (attr) => (typeof attr.value === "string" ? attr.value : null);
+
+function textOf(node) {
+  if (typeof node.value === "string") return node.value;
+  return (node.children ?? []).map(textOf).join("");
+}
+
+/**
+ * Reads one page. Returns what is in it (for the parity of two languages) and what is wrong.
+ * @param {string} source
+ * @param {{file: string, routes: string[], images?: Set<string>, licences?: Record<string, unknown>}} options  `routes` are the paths a link may
+ *   name besides the pages of a set, without a locale; `images` the names in content/images.
+ */
+export function checkSource(source, {file, routes, images, licences}) {
+  const problems = [];
+  const info = {headings: [], steps: [], samples: 0, setup: [], figures: [], links: [], words: 0};
+  const problem = (node, text) => problems.push(`${file}${node?.position ? `:${node.position.start.line}` : ""}: ${text}`);
+
+  const {tree, error} = parse(source);
+  if (!tree) {
+    problems.push(`${file}: MDX does not read it: ${error}`);
+    return {problems, info};
+  }
+
+  const ids = new Set();
+  const walk = (node, ancestors) => {
+    switch (node.type) {
+      case "mdxjsEsm":
+        problem(node, "import and export are not allowed in a page");
+        return;
+      case "mdxFlowExpression":
+      case "mdxTextExpression":
+        problem(node, "an {expression} is not allowed in a page (escape a brace as \\{)");
+        return;
+      case "html":
+        problem(node, "raw HTML is not allowed: use Markdown or a component");
+        return;
+      case "image":
+      case "imageReference":
+        problem(node, "an image is a <Figure> of content/images, never a Markdown image");
+        return;
+      case "heading": {
+        const last = node.children[node.children.length - 1];
+        const match = last && last.type === "text" ? EXPLICIT_ID.exec(last.value) : null;
+        if (!match) problem(node, "a heading needs an explicit id at its end: ## Title \\{#the-id\\}");
+        else {
+          const id = match[1];
+          if (!ID.test(id)) problem(node, `the heading id "${id}" must be lower-case words joined by hyphens`);
+          if (ids.has(id)) problem(node, `the heading id "${id}" is used twice in this page`);
+          ids.add(id);
+          info.headings.push({depth: node.depth, id});
+          problems.push(...textProblems(textOf(node).replace(EXPLICIT_ID, ""), `${file}:${node.position?.start.line ?? 0}`));
+        }
+        if (node.depth > 4) problem(node, "headings go to level four");
+        return;
+      }
+      case "link":
+      case "definition": {
+        const url = node.url ?? "";
+        info.links.push(url);
+        if (!(url.startsWith("#") || (url.startsWith("/") && !url.startsWith("//")))) problem(node, `the link ${url || "(empty)"} leaves the panel: a link goes to a place on this page or a path of the app`);
+        break;
+      }
+      case "mdxJsxFlowElement":
+      case "mdxJsxTextElement": {
+        const name = node.name;
+        if (name === null) {
+          problem(node, "a fragment <> is not allowed");
+          return;
+        }
+        if (!ALLOWED_COMPONENTS.includes(name)) {
+          problem(node, /^[a-z]/.test(name) ? `raw HTML <${name}> is not allowed: use Markdown or a component` : `<${name}> is not a component of the documentation (${ALLOWED_COMPONENTS.join(", ")})`);
+          return;
+        }
+        const taken = ATTRIBUTES[name];
+        const values = {};
+        for (const attr of node.attributes) {
+          if (attr.type !== "mdxJsxAttribute" || attributeText(attr) === null) {
+            problem(node, `<${name}> takes only text attributes, written name="text"`);
+            continue;
+          }
+          if (!taken.includes(attr.name)) problem(node, `<${name}> has no attribute "${attr.name}"`);
+          values[attr.name] = attr.value;
+          problems.push(...textProblems(attr.value, `${file}:${node.position?.start.line ?? 0} <${name} ${attr.name}>`));
+          problems.push(...clientRuleProblems(attr.value, `${file}:${node.position?.start.line ?? 0}`));
+        }
+        if (name === "Steps") {
+          const lists = node.children.filter((c) => c.type === "list");
+          if (lists.length !== 1 || !lists[0].ordered || node.children.length !== 1) problem(node, "<Steps> holds one numbered list and nothing else");
+          else info.steps.push(lists[0].children.length);
+        }
+        if (name === "Code") {
+          info.samples += 1;
+          if (!values.text) problem(node, "<Code> needs a text attribute");
+        }
+        if (name === "SetupSteps") {
+          if (!values.platform) problem(node, "<SetupSteps> needs a platform");
+          else info.setup.push(`${values.platform}${values.version ? `@${values.version}` : ""}`);
+        }
+        if (name === "Values" && !values.keys) problem(node, "<Values> needs keys");
+        if (name === "Figure") {
+          if (!values.name || !values.alt || !values.alt.trim()) problem(node, "<Figure> needs a name and an alternative text");
+          else {
+            info.figures.push(values.name);
+            if (images && !images.has(values.name)) problem(node, `<Figure> names ${values.name}, which is not in content/images`);
+            if (licences && !licences[values.name]) problem(node, `the drawing ${values.name} has no licence entry in content/images/licences.json`);
+          }
+        }
+        break;
+      }
+      case "code":
+        info.samples += 1;
+        problems.push(...textProblems(node.value, `${file}:${node.position?.start.line ?? 0}`));
+        problems.push(...clientRuleProblems(node.value, `${file}:${node.position?.start.line ?? 0}`));
+        return;
+      case "inlineCode":
+      case "text": {
+        info.words += node.value.split(/\s+/).filter(Boolean).length;
+        problems.push(...textProblems(node.value, `${file}:${node.position?.start.line ?? 0}`));
+        break;
+      }
+      default:
+    }
+    for (const child of node.children ?? []) walk(child, [...ancestors, node]);
+  };
+  walk(tree, []);
+
+  const first = info.headings[0];
+  const levelOnes = info.headings.filter((h) => h.depth === 1).length;
+  if (info.headings.length > 0 && (first.depth !== 1 || levelOnes !== 1)) problems.push(`${file}: a page has one level-one heading, and it comes first`);
+  if (info.headings.length === 0) problems.push(`${file}: a page needs a level-one heading`);
+  // A title with nothing under it is not a page.
+  if (info.words === 0 && info.samples === 0 && info.setup.length === 0 && info.figures.length === 0) problems.push(`${file}: the page is empty`);
+
+  return {problems, info};
+}
+
+/** The links of a page that lead nowhere. `pages` maps `<set>/<id>` to the heading ids of that page in the same language. */
+export function linkProblems(file, info, ownIds, pages, routes) {
+  const problems = [];
+  const routeMatches = routes.map((route) => new RegExp(`^${route.replace(/\[\.\.\.[^\]]+\]/g, ".+").replace(/\[[^\]]+\]/g, "[^/]+")}$`));
+  for (const url of info.links) {
+    if (url.startsWith("#")) {
+      if (!ownIds.has(url.slice(1))) problems.push(`${file}: the link ${url} names no heading of this page`);
+      continue;
+    }
+    const [path, fragment] = url.split("#");
+    const page = /^\/docs\/(guide|tech)\/([a-z0-9-]+)$/.exec(path);
+    if (page) {
+      const ids = pages.get(`${page[1]}/${page[2]}`);
+      if (!ids) problems.push(`${file}: the link ${url} leads to a page that is not in the manifest`);
+      else if (fragment && !ids.has(fragment)) problems.push(`${file}: the link ${url} names no heading of that page`);
+      continue;
+    }
+    if (!routeMatches.some((re) => re.test(path))) problems.push(`${file}: the link ${url} is not a page of the app`);
+  }
+  return problems;
+}
+
+/** One drawing of content/images: ours, with no script and no address. */
+export function checkSvg(file, text) {
+  const problems = [];
+  if (!/^\s*<svg[\s>]/.test(text)) problems.push(`${file}: not an SVG file`);
+  if (/<script|<foreignObject|<image\b|<use\b[^>]*href|\son\w+\s*=/i.test(text)) problems.push(`${file}: an SVG of the documentation holds no script, image or reference`);
+  // The namespace of the format is the one address it may carry.
+  const stripped = text.replace(/xmlns(?::\w+)?="[^"]*"/g, "");
+  problems.push(...textProblems(stripped, file));
+  if (/\b(?:https?:)?\/\/\S/.test(stripped.replace(/<!--[\s\S]*?-->/g, ""))) problems.push(`${file}: an SVG of the documentation holds no address`);
+  return problems;
+}
+
+/** What differs between two languages of the same page. */
+export function parityProblems(id, fa, en) {
+  const problems = [];
+  const same = (what, a, b) => {
+    if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`${id}: ${what} differs between fa and en: ${JSON.stringify(a)} against ${JSON.stringify(b)}`);
+  };
+  same("the headings (depth and id, in order)", fa.headings, en.headings);
+  same("the step counts", fa.steps, en.steps);
+  same("the number of samples", fa.samples, en.samples);
+  same("the wizard files shown", fa.setup, en.setup);
+  same("the figures", fa.figures, en.figures);
+  same("the links", [...fa.links].sort(), [...en.links].sort());
+  return problems;
+}
+
+/**
+ * The platforms of the wizard and the pages of the guide must name each other (p7 11.3). Self-arming: while no page names a platform (the
+ * pages of a platform are written after the machinery), it reports nothing, and the first platform page turns the check on for all of them.
+ * @returns {{armed: boolean, problems: string[]}}
+ */
+export function platformSyncProblems({pages, setupIds, setupShown}) {
+  const problems = [];
+  const platformPages = pages.filter((p) => p.platform);
+  if (platformPages.length === 0) return {armed: false, problems};
+  for (const platform of setupIds) {
+    if (!platformPages.some((p) => p.platform === platform)) problems.push(`the wizard file ${platform} has no guide page: add a page with "platform": "${platform}" to the manifest`);
+  }
+  for (const page of platformPages) {
+    if (!setupIds.includes(page.platform)) problems.push(`${page.id}: its platform ${page.platform} is not a file of the wizard`);
+    for (const locale of LOCALES) {
+      const shown = setupShown(locale, page);
+      if (!shown.some((s) => s.split("@")[0] === page.platform)) problems.push(`${locale}/${page.set}/${page.id}: a platform page must show <SetupSteps platform="${page.platform}" />`);
+    }
+  }
+  return {armed: true, problems};
+}
+
+/** The whole content tree: every rule above over every page, and the files that are not pages. */
+export function checkDocs({root = ROOT} = {}) {
+  const contentDir = join(root, "content");
+  const setupDir = join(root, "packages/ui/src/setup/content");
+  const problems = [];
+  const {pages, problems: manifestProblems} = parseManifest(JSON.parse(readFileSync(join(contentDir, "manifest.json"), "utf8")));
+  problems.push(...manifestProblems.map((p) => `content/manifest.json: ${p}`));
+
+  const imageDir = join(contentDir, "images");
+  const images = new Set();
+  let licences = {};
+  if (existsSync(imageDir)) {
+    licences = JSON.parse(readFileSync(join(imageDir, "licences.json"), "utf8"));
+    for (const name of readdirSync(imageDir)) {
+      if (name === "licences.json") continue;
+      if (!name.endsWith(".svg")) {
+        problems.push(`content/images/${name}: only SVG drawings of our own are kept (a raster image would carry an inline preview, which the policy refuses)`);
+        continue;
+      }
+      images.add(name.slice(0, -4));
+      problems.push(...checkSvg(`content/images/${name}`, readFileSync(join(imageDir, name), "utf8")));
+    }
+    for (const [name, entry] of Object.entries(licences)) {
+      if (!images.has(name)) problems.push(`content/images/licences.json: ${name} has no drawing`);
+      if (!entry || typeof entry.licence !== "string" || !entry.licence.trim()) problems.push(`content/images/licences.json: ${name} needs a licence`);
+    }
+  }
+
+  // Files in content/ that the manifest does not list.
+  const listed = new Set(pages.map((p) => `${p.set}/${p.id}.mdx`));
+  for (const locale of LOCALES) {
+    for (const set of ["guide", "tech"]) {
+      const dir = join(contentDir, locale, set);
+      if (!existsSync(dir)) continue;
+      for (const name of readdirSync(dir)) {
+        if (name.endsWith(".mdx") && !listed.has(`${set}/${name}`)) problems.push(`content/${locale}/${set}/${name}: not in content/manifest.json`);
+        if (!name.endsWith(".mdx") && name !== ".gitkeep") problems.push(`content/${locale}/${set}/${name}: only .mdx files are pages`);
+      }
+    }
+  }
+
+  const infos = new Map();
+  const shown = new Map();
+  for (const page of pages) {
+    for (const locale of LOCALES) {
+      const file = `content/${locale}/${page.set}/${page.id}.mdx`;
+      const path = join(root, file);
+      if (!existsSync(path)) {
+        problems.push(`${file}: in the manifest, and not there`);
+        continue;
+      }
+      const routes = (page.set === "guide" ? PANEL_ROUTES : ADMIN_ROUTES).filter((r) => r !== "/[...rest]");
+      const {problems: p, info} = checkSource(readFileSync(path, "utf8"), {file, routes, images, licences});
+      problems.push(...p);
+      infos.set(`${locale}/${page.set}/${page.id}`, {file, info, routes});
+      shown.set(`${locale}/${page.set}/${page.id}`, info.setup);
+    }
+  }
+
+  for (const locale of LOCALES) {
+    const ids = new Map();
+    for (const page of pages) {
+      const got = infos.get(`${locale}/${page.set}/${page.id}`);
+      if (got) ids.set(`${page.set}/${page.id}`, new Set(got.info.headings.map((h) => h.id)));
+    }
+    for (const page of pages) {
+      const got = infos.get(`${locale}/${page.set}/${page.id}`);
+      if (got) problems.push(...linkProblems(got.file, got.info, ids.get(`${page.set}/${page.id}`), ids, got.routes));
+    }
+  }
+  for (const page of pages) {
+    const fa = infos.get(`fa/${page.set}/${page.id}`);
+    const en = infos.get(`en/${page.set}/${page.id}`);
+    if (fa && en) problems.push(...parityProblems(`${page.set}/${page.id}`, fa.info, en.info));
+  }
+
+  const setupIds = existsSync(join(setupDir, "fa")) ? readdirSync(join(setupDir, "fa")).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort() : [];
+  for (const locale of LOCALES) {
+    const other = existsSync(join(setupDir, locale)) ? readdirSync(join(setupDir, locale)).filter((f) => f.endsWith(".json")).map((f) => f.slice(0, -5)).sort() : [];
+    if (JSON.stringify(other) !== JSON.stringify(setupIds)) problems.push(`packages/ui/src/setup/content/${locale}: the wizard files differ from the Persian ones`);
+  }
+  const sync = platformSyncProblems({pages, setupIds, setupShown: (locale, page) => shown.get(`${locale}/${page.set}/${page.id}`) ?? []});
+  problems.push(...sync.problems);
+  return {problems, pages: pages.length, platformSyncArmed: sync.armed};
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const {problems, pages, platformSyncArmed} = checkDocs();
+  if (problems.length > 0) {
+    console.error(`check-docs: ${problems.length} finding(s)\n${problems.join("\n")}`);
+    process.exit(1);
+  }
+  console.log(`check-docs: ${pages} pages in both languages${platformSyncArmed ? "" : " (platform-sync waits for the first platform page)"}`);
+}

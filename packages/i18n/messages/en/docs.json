@@ -1,0 +1,82 @@
+{
+  "guideTitle": "Guide",
+  "techTitle": "Technical documents",
+  "sets": {
+    "guide": "Guide",
+    "tech": "Technical"
+  },
+  "sections": {
+    "getting-started": "Getting started",
+    "set-up-a-device": "Set up a device",
+    "filters-and-services": "Filters and services",
+    "rules": "Rules",
+    "endpoints-and-clients": "Endpoints and clients",
+    "analytics": "Analytics",
+    "account-and-security": "Account and security",
+    "problems": "Problems",
+    "concepts": "Concepts",
+    "servers-and-ports": "Servers and ports",
+    "install": "Install and first login",
+    "root-ceremony": "The root ceremony",
+    "nodes": "Nodes",
+    "domain-and-certificates": "Domain and certificates",
+    "sms": "SMS",
+    "backup-and-restore": "Backup, restore and rehearsal",
+    "upgrade-and-rollback": "Upgrade and rollback",
+    "key-rotation": "Key rotation",
+    "compromise": "If a key or a server is lost",
+    "growth": "Growth"
+  },
+  "nav": {
+    "label": "Pages of the documentation",
+    "onThisPage": "On this page",
+    "all": "All documents",
+    "empty": "There are no pages yet."
+  },
+  "search": {
+    "label": "Search the documentation",
+    "placeholder": "Search",
+    "idle": "Type a word to search.",
+    "loading": "Loading the search",
+    "none": "Nothing found for \"{query}\".",
+    "tips": "Try fewer or shorter words, or the name of the setting.",
+    "failed": "The search could not be loaded.",
+    "retry": "Try again",
+    "results": "{count, plural, one {# result} other {# results}}"
+  },
+  "callout": {
+    "note": "Note",
+    "warning": "Warning"
+  },
+  "steps": {
+    "label": "Steps",
+    "step": "Step {n}"
+  },
+  "code": {
+    "label": "Sample"
+  },
+  "values": {
+    "title": "Your values",
+    "endpoint": "Endpoint",
+    "choose": "Choose an Endpoint to see your own values here.",
+    "none": "You have no Endpoint yet, so these are placeholders.",
+    "notReady": "This Endpoint is not ready yet, so these are placeholders.",
+    "loading": "Loading your values",
+    "failed": "Your values could not be loaded. These are placeholders.",
+    "placeholder": {
+      "host": "your host name",
+      "doh_url": "your DoH address",
+      "dns1": "the main address",
+      "dns2": "the fallback address",
+      "resolved_conf": "the drop-in file"
+    }
+  },
+  "setupSteps": {
+    "version": "Version",
+    "failed": "The steps could not be loaded.",
+    "retry": "Try again"
+  },
+  "figure": {
+    "licence": "Licence: {licence}"
+  }
+}

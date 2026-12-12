@@ -1,0 +1,35 @@
+{
+  "name": "@ctrlz/docs",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./remark/*": "./remark/*",
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "test": "vitest run --passWithNoTests",
+    "gen": "node scripts/gen.mjs && node scripts/index.mjs",
+    "gen:pages": "node scripts/gen.mjs",
+    "gen:check": "node scripts/gen.mjs --check",
+    "index": "node scripts/index.mjs"
+  },
+  "dependencies": {
+    "@ctrlz/api-client": "workspace:*",
+    "@ctrlz/i18n": "workspace:*",
+    "@ctrlz/icons": "workspace:*",
+    "@ctrlz/ui": "workspace:*",
+    "@heroui/react": "3.2.7",
+    "minisearch": "7.2.0",
+    "next": "16.4.5",
+    "next-intl": "4.14.9",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@testing-library/react": "16.3.3",
+    "@types/mdx": "2.0.13",
+    "jsdom": "31.0.1",
+    "vitest": "5.1.0"
+  }
+}
