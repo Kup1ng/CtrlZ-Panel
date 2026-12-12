@@ -2433,7 +2433,7 @@ type AdminErasurePage struct {
 	NextCursor *string        `json:"next_cursor,omitempty"`
 }
 
-// AdminFeedbackContext What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row.
+// AdminFeedbackContext What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row. The stored context (`POST /feedback`) keeps it under the key `domain`; no admin response carries a field of that name (D19, the walk of TestNoAdminResponseCarriesASecret), so this response names it `reported_domain` and the handler of B5 renames the one key when it reads the row.
 type AdminFeedbackContext struct {
 	Action         *AdminFeedbackContextAction `json:"action,omitempty"`
 	EndpointId     *openapi_types.UUID         `json:"endpoint_id,omitempty"`
@@ -2451,7 +2451,7 @@ type AdminFeedbackItem struct {
 	AdminReply *string `json:"admin_reply,omitempty"`
 	Body       string  `json:"body"`
 
-	// Context What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row.
+	// Context What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row. The stored context (`POST /feedback`) keeps it under the key `domain`; no admin response carries a field of that name (D19, the walk of TestNoAdminResponseCarriesASecret), so this response names it `reported_domain` and the handler of B5 renames the one key when it reads the row.
 	Context   *AdminFeedbackContext   `json:"context,omitempty"`
 	CreatedAt time.Time               `json:"created_at"`
 	Id        openapi_types.UUID      `json:"id"`

@@ -543,10 +543,10 @@ mutants:
     edits:
       - file: api/admin-openapi.yaml
         old: |-
-          `step_up_required`, `server_busy`.
+          `step_up_required`, `server_busy`, `reset_too_soon`, `reset_daily_limit`.
                 x-ctrlz-auth: admin-fresh
         new: |-
-          `step_up_required`, `server_busy`.
+          `step_up_required`, `server_busy`, `reset_too_soon`, `reset_daily_limit`.
                 x-ctrlz-auth: admin
     must_fail:
       - pkg: ./internal/apispec
@@ -16076,10 +16076,10 @@ mutants:
     edits:
       - file: api/admin-openapi.yaml
         old: |-
-          `validation_failed`, `server_busy`, `totp_fresh_required`.
+          `totp_fresh_required`, `not_found`.
                 x-ctrlz-auth: admin-fresh
         new: |-
-          `validation_failed`, `server_busy`, `totp_fresh_required`.
+          `totp_fresh_required`, `not_found`.
                 x-ctrlz-auth: admin
     must_fail:
       - pkg: ./internal/apispec

@@ -671,7 +671,7 @@ func TestIsolation(t *testing.T) {
 	for _, op := range docOps {
 		// A P7 route whose package has not landed answers 503 and has no fixture yet (routes_p7_pending.go); its package adds the fixture and
 		// removes the id from p7Pending in the same change.
-		if _, pending := p7Pending[op.ID]; pending {
+		if _, pending := p7Pending()[op.ID]; pending {
 			continue
 		}
 		ops = append(ops, isolation.Op{ID: op.ID, Method: op.Method, Takes: strings.Join(takes[op.ID], ", "), Locations: takes[op.ID]})

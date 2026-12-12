@@ -5284,7 +5284,11 @@ components:
         updated_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
     AdminFeedbackContext:
       type: object
-      description: What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row.
+      additionalProperties: false
+      description: >-
+        What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row. The stored
+        context (`POST /feedback`) keeps it under the key `domain`; no admin response carries a field of that name (D19, the walk of
+        TestNoAdminResponseCarriesASecret), so this response names it `reported_domain` and the handler of B5 renames the one key when it reads the row.
       properties:
         reported_domain: {type: string, maxLength: 253, pattern: '^[a-z0-9_.-]+$'}
         endpoint_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}

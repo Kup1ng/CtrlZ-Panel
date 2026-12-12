@@ -2472,7 +2472,7 @@ export interface paths {
          *     `false_positive` or `false_negative`; `body` is a message of at most 4000 characters. `context` is the row a report is about
          *     (`domain`, `endpoint_id`, `profile_id`, `action`, `stage`, `ref`); it is stored for the tenant and shown to the admin only, and
          *     its stored form is at most 4096 bytes. A tenant may send 20 a day, from all its sessions together (`rate_limited`, charged to the `feedback` class too). The
-         *     message is read in the admin console; nothing is answered here. An API token cannot call it. Errors: `validation_failed`,
+         *     message is read in the admin console, which may answer it (`GET /feedback` lists the answers; p7-admin-ops 8.2). An API token cannot call it. Errors: `validation_failed`,
          *     `rate_limited`, `not_found` (a `context.endpoint_id` or `context.profile_id` that is not the tenant's).
          */
         post: operations["createFeedback"];
@@ -3489,6 +3489,12 @@ export interface components {
                 used: number;
                 max: number;
             };
+            /** @description The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed. */
+            maintenance?: {
+                text: string;
+                /** Format: date-time */
+                until?: string;
+            };
         };
         /** @description The range the answer is about, widened to the edges of its step and cut to the raw retention when the widget had to read the raw log. */
         AnalyticsRange: {
@@ -3693,7 +3699,7 @@ export interface components {
              * @enum {string}
              */
             severity?: "info" | "warning";
-            /** @description Also shown in the banner stack until read. Absent is false. */
+            /** @description Also shown in the banner stack until read. A row made before P7 reads true (the column defaults to true). */
             banner?: boolean;
         };
         AnnouncementPage: {

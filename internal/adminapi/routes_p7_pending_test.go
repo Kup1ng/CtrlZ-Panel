@@ -28,7 +28,7 @@ func TestP7PendingNamesOnlyStubs(t *testing.T) {
 	for _, op := range adminOps(t) {
 		docIDs = append(docIDs, op.ID)
 	}
-	for id := range p7Pending {
+	for id := range p7Pending() {
 		if !slices.Contains(docIDs, id) {
 			t.Errorf("p7Pending names %s, which is no operation of the document", id)
 		}
@@ -37,7 +37,7 @@ func TestP7PendingNamesOnlyStubs(t *testing.T) {
 			t.Errorf("p7Pending names %s and routes_p7_pending.go has no stub for it", id)
 		}
 	}
-	if len(stubs) != len(p7Pending) {
-		t.Errorf("%d stubs and %d ids in p7Pending", len(stubs), len(p7Pending))
+	if len(stubs) != len(p7Pending()) {
+		t.Errorf("%d stubs and %d ids in p7Pending", len(stubs), len(p7Pending()))
 	}
 }

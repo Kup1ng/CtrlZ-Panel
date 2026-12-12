@@ -3318,7 +3318,7 @@ paths:
         `false_positive` or `false_negative`; `body` is a message of at most 4000 characters. `context` is the row a report is about
         (`domain`, `endpoint_id`, `profile_id`, `action`, `stage`, `ref`); it is stored for the tenant and shown to the admin only, and
         its stored form is at most 4096 bytes. A tenant may send 20 a day, from all its sessions together (`rate_limited`, charged to the `feedback` class too). The
-        message is read in the admin console; nothing is answered here. An API token cannot call it. Errors: `validation_failed`,
+        message is read in the admin console, which may answer it (`GET /feedback` lists the answers; p7-admin-ops 8.2). An API token cannot call it. Errors: `validation_failed`,
         `rate_limited`, `not_found` (a `context.endpoint_id` or `context.profile_id` that is not the tenant's).
       x-ctrlz-auth: session
       x-ctrlz-rate: user-write
@@ -5122,6 +5122,13 @@ components:
           properties:
             used: {type: integer, minimum: 0, maximum: 100000}
             max: {type: integer, minimum: 0, maximum: 100000}
+        maintenance:
+          type: object
+          required: [text]
+          description: The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed.
+          properties:
+            text: {type: string, minLength: 1, maxLength: 300, pattern: *prose}
+            until: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
     AnalyticsRange:
       type: object
       required: [from, to, step, tz, tz_snapped]
@@ -5325,7 +5332,7 @@ components:
         title_en: {type: string, maxLength: 120, pattern: *text}
         body_en: {type: string, maxLength: 2000, pattern: *text}
         severity: {type: string, maxLength: 7, enum: [info, warning], description: Absent is `info` (p7-admin-ops 8.1).}
-        banner: {type: boolean, description: Also shown in the banner stack until read. Absent is false.}
+        banner: {type: boolean, description: Also shown in the banner stack until read. A row made before P7 reads true (the column defaults to true).}
     AnnouncementPage:
       type: object
       required: [items, unread_count]

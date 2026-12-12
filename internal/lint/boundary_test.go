@@ -89,7 +89,7 @@ func proseField(at string) bool {
 }
 
 // p7ProseSchemas are the components of P7 (p7-admin-ops 5 to 8) that carry text a person writes or reads in Persian: the plan's name and
-// description, the title and the Persian text of an announcement and of the maintenance banner, the admin's note on a support action, and
+// description, the title and the Persian text of an announcement and of the maintenance banner (`maintenance.text` of the analytics status too), the admin's note on a support action, and
 // the plan name in a list. The Persian keyboard types U+200C inside words, so these fields take the `prose` pattern like the other
 // prose of the product. A schema outside this set gets no exemption.
 var p7ProseSchemas = map[string]bool{
@@ -97,7 +97,7 @@ var p7ProseSchemas = map[string]bool{
 	"MaintenanceRequest": true, "MaintenanceSettings": true, "TenantAdminEvent": true, "TenantView": true, "AdminUserPage": true,
 	"LockedProfileRow": true, "AdminReasonRequest": true, "SuspendTenantRequest": true, "ResetUserRequest": true, "LogoutUserRequest": true,
 	"DeleteTenantRequest": true, "EndpointHoldRequest": true, "SetTenantPlanRequest": true, "SetTenantEntitlementsRequest": true,
-	"SuspendIpClaimsRequest": true,
+	"SuspendIpClaimsRequest": true, "AnalyticsStatus": true,
 }
 
 // p7ProseField says the path is one of those fields. The last name decides, inside a schema of the set.
@@ -111,7 +111,7 @@ func p7ProseField(at string) bool {
 		return false
 	}
 	switch fieldName(at) {
-	case "name", "description", "title", "note", "plan_name", "text_fa", "per":
+	case "name", "description", "title", "note", "plan_name", "text_fa", "text", "per":
 		return true
 	}
 	return false

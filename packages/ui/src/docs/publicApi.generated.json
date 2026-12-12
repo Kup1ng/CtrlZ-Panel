@@ -4001,6 +4001,12 @@
      "required": true
     },
     {
+     "name": "maintenance",
+     "type": "object",
+     "required": false,
+     "description": "The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed."
+    },
+    {
      "name": "newest_ts",
      "type": "integer",
      "required": false,

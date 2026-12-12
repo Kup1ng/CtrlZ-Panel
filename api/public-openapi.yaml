@@ -3201,6 +3201,22 @@ components:
             - some
             - full
           type: object
+        maintenance:
+          description: The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed.
+          properties:
+            text:
+              maxLength: 300
+              minLength: 1
+              pattern: ^(?:[^\p{C}]|\x{200C})*$
+              type: string
+            until:
+              format: date-time
+              maxLength: 40
+              pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,16}(Z|[+-][0-9]{2}:[0-9]{2})$
+              type: string
+          required:
+            - text
+          type: object
         newest_ts:
           format: int64
           maximum: 4102444800

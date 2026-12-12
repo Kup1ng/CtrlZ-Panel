@@ -14,9 +14,11 @@ import (
 
 // p7Pending maps the operationId of every unbuilt P7 route to the package that builds it. The two-tenant harness skips these ids, and
 // TestP7PendingNamesOnlyStubs keeps the list equal to the stubs below, so a stub cannot outlive its package.
-var p7Pending = map[string]string{
-	"getAccountPlan": "B4",
-	"listFeedback":   "B5",
+func p7Pending() map[string]string {
+	return map[string]string{
+		"getAccountPlan": "B4",
+		"listFeedback":   "B5",
+	}
 }
 
 // notBuilt is the answer of a stub.

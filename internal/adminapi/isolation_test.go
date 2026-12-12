@@ -87,6 +87,10 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 	r := newRig(t)
 	ops := adminOps(t)
 	var logout *apispec.Operation
+	// This walk sends more than 60 admin-write requests from one session, and the rate class answers 429 before the gates it is not about.
+	// The rig's clock moves two seconds after every request (the bucket refills one token a second), so the rate stays out of the way and
+	// the whole walk still sits far inside the 15 minute idle limit.
+	paced := func() { r.ck.add(2 * time.Second) }
 
 	// 1. No cookie.
 	anon := r.browser()
@@ -112,6 +116,7 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 		}
 		p, body := sampleRequest(t, op)
 		res := setup.call(op.Method, p, body, sampleHeader(t, op))
+		paced()
 		if op.Auth == apispec.AdminSetup {
 			if res.Code == 401 || res.Code == 403 {
 				t.Errorf("%s in setup: %d %s", op.Key(), res.Code, res.Body)
@@ -136,6 +141,7 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 		}
 		p, body := sampleRequest(t, op)
 		res := ready.call(op.Method, p, body, sampleHeader(t, op))
+		paced()
 		if op.Auth == apispec.AdminFresh {
 			fresh++
 			if op.StepUp {
@@ -411,7 +417,7 @@ func TestIsolation(t *testing.T) {
 	for _, op := range adminOps(t) {
 		// A P7 route whose package has not landed answers 503 and has no fixture yet (routes_p7_pending.go). The package that builds it
 		// removes its id from p7Pending and adds its fixture in the same change, so the coverage rule above holds for it from then on.
-		if _, pending := p7Pending[op.ID]; pending {
+		if _, pending := p7Pending()[op.ID]; pending {
 			continue
 		}
 		ops = append(ops, isolation.Op{ID: op.ID, Method: op.Method})

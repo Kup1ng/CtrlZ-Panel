@@ -3791,6 +3791,12 @@ type AnalyticsStatus struct {
 		None int `json:"none"`
 		Some int `json:"some"`
 	} `json:"levels"`
+
+	// Maintenance The banner the admin switched on (p7-admin-ops 8.3). Absent when it is off or its `until` has passed.
+	Maintenance *struct {
+		Text  string     `json:"text"`
+		Until *time.Time `json:"until,omitempty"`
+	} `json:"maintenance,omitempty"`
 	NewestTs *int64 `json:"newest_ts,omitempty"`
 	Realtime struct {
 		Max  int `json:"max"`
@@ -3878,7 +3884,7 @@ type AnalyticsTopItemsGroup string
 
 // Announcement defines model for Announcement.
 type Announcement struct {
-	// Banner Also shown in the banner stack until read. Absent is false.
+	// Banner Also shown in the banner stack until read. A row made before P7 reads true (the column defaults to true).
 	Banner *bool              `json:"banner,omitempty"`
 	Body   string             `json:"body"`
 	BodyEn *string            `json:"body_en,omitempty"`

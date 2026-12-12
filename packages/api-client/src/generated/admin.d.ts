@@ -4123,7 +4123,7 @@ export interface components {
             /** Format: date-time */
             updated_at?: string;
         };
-        /** @description What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row. */
+        /** @description What the tenant agreed to send with a report (p5-analytics 8.7). The domain is the one the tenant reported, not a log row. The stored context (`POST /feedback`) keeps it under the key `domain`; no admin response carries a field of that name (D19, the walk of TestNoAdminResponseCarriesASecret), so this response names it `reported_domain` and the handler of B5 renames the one key when it reads the row. */
         AdminFeedbackContext: {
             reported_domain?: string;
             /** Format: uuid */

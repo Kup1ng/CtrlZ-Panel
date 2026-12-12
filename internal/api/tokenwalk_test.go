@@ -83,7 +83,7 @@ func TestTokenWalk(t *testing.T) {
 	// serverFault is a 5xx of a handler that is built. A P7 route whose package has not landed (routes_p7_pending.go) answers 503 by design
 	// once it is past the token screen, which is all this walk asks of it.
 	serverFault := func(id string, w *resp) bool {
-		_, pending := p7Pending[id]
+		_, pending := p7Pending()[id]
 		return w.Code >= 500 && !(pending && w.Code == 503)
 	}
 	isTokenRefusal := func(w *resp) bool {

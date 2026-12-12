@@ -20,12 +20,12 @@ func TestP7PendingNamesOnlyStubs(t *testing.T) {
 			stubs[fn.Name.Name] = true
 		}
 	}
-	for id := range p7Pending {
+	for id := range p7Pending() {
 		if !stubs[string(rune(id[0]-32))+id[1:]] {
 			t.Errorf("p7Pending names %s and routes_p7_pending.go has no stub for it", id)
 		}
 	}
-	if len(stubs) != len(p7Pending) {
-		t.Errorf("%d stubs and %d ids in p7Pending", len(stubs), len(p7Pending))
+	if len(stubs) != len(p7Pending()) {
+		t.Errorf("%d stubs and %d ids in p7Pending", len(stubs), len(p7Pending()))
 	}
 }
