@@ -37,7 +37,12 @@ test("a page that is not in the manifest is the Not found screen, in the languag
   // The screen is the contract of p7 11.1, and it is the same screen as an unknown path (shell.spec).
   const shell = matrix!.lang === "fa" ? faShell : enShell;
   await expect(page.locator(".empty-state__title")).toHaveText(shell.notFound.title);
-  await expect(page.locator("aside.sidebar")).toBeVisible();
+  // The shell is on the screen: the sidebar from 768 up, and at 375 the sidebar is hidden and the menu button that opens it is shown (shell.spec).
+  if (matrix!.width >= 768) await expect(page.locator("aside.sidebar")).toBeVisible();
+  else {
+    await expect(page.locator("aside.sidebar")).toBeHidden();
+    await expect(page.getByRole("button", {name: shell.sidebar.openMenu})).toBeVisible();
+  }
   await expect(page.getByRole("link", {name: shell.notFound.home})).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", matrix!.lang);
   await expect(page.getByRole("navigation", {name: (matrix!.lang === "fa" ? faDocs : enDocs).nav.onThisPage})).toHaveCount(0);
