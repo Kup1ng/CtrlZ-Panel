@@ -309,8 +309,11 @@ var trailScenarios = map[string]struct {
 	// P7 (migration 0140). The four acts of an administrator on an account. Each is called as ctrlz_admin under A's setting, so the user and the
 	// tenant are the ones that setting names; the answer is turned into 1 when the function did its work.
 	"admin_user_reset": {
-		setup: []string{`UPDATE ctrlz.users SET totp_secret_ct = '\x01'::bytea, totp_enabled_at = now() WHERE tenant_id = '{A}'`},
-		call:  `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_user_reset((SELECT id FROM ctrlz.users WHERE tenant_id = ctrlz.current_tenant_id()), 'totp', NULL)`,
+		// The setups are committed, and the re-issue's (a password an admin issued, still live) would make this reset too_soon (5.3 step 3),
+		// so the password goes back to the user's own and the log of the last day is emptied, whichever scenario ran before.
+		setup: []string{`UPDATE ctrlz.users SET totp_secret_ct = '\x01'::bytea, totp_enabled_at = now(), must_reset = false, password_expires_at = NULL WHERE tenant_id = '{A}'`,
+			`DELETE FROM ctrlz.user_resets WHERE tenant_id = '{A}' AND at > now() - interval '1 day'`},
+		call: `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_user_reset((SELECT id FROM ctrlz.users WHERE tenant_id = ctrlz.current_tenant_id()), 'totp', NULL)`,
 	},
 	// The notice is written for a user who has signed in, and the password in the row is an admin-issued one that the user chose nothing after.
 	"admin_reissue_one_time_password": {

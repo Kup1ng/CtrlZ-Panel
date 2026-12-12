@@ -53,7 +53,7 @@ func TestClockCheckCanFail(t *testing.T) {
 		{"a definer function takes a time from Go", "zz_takes_time takes a timestamp with time zone",
 			[]string{`CREATE FUNCTION ctrlz_fn.zz_takes_time(p timestamptz) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$`}},
 		{"a listed time parameter is under another name", "zz_takes_time takes a timestamp with time zone",
-			[]string{`CREATE FUNCTION ctrlz_fn.zz_takes_time(p_now timestamptz) RETURNS integer LANGUAGE sql AS $ SELECT 1 $`}},
+			[]string{`CREATE FUNCTION ctrlz_fn.zz_takes_time(p_now timestamptz) RETURNS integer LANGUAGE sql AS $$ SELECT 1 $$`}},
 		{"a listed time parameter that no function takes", "args.admin_tenant_usage.p_now names a timestamp parameter no definer function takes",
 			[]string{"DROP FUNCTION ctrlz_fn.admin_tenant_usage(timestamptz)"}},
 		{"a definer function returns a time nobody mapped", "functions has no entry for zz_returns_time.x",

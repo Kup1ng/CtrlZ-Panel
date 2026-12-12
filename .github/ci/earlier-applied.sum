@@ -11,7 +11,7 @@
 # bodies of auth_otp_issue in 0010, 0011 and 0023 were reworded in round 6 (commit ff1dc2c) before
 # anything was released. Behaviour did not change, and the manifest pins them as they are.
 
-# newest: 0140_p7_admin_ops_functions.sql
+# newest: 0141_p7_admin_ops_round3.sql
 
 c86f452cc6bc16552ca1fdc2a3c9fc3dde9d8caa1618e11142adc6a712568e92  0001_schemas.sql
 f0ec3cb2a983c096d185560abc6560872206e81db5573c86a852bd9c468d1b6a  0002_global_tables.sql
@@ -119,3 +119,4 @@ a9a6350ff83ef04fb66eefcc9dbf5716426aef428eda1d22aaac017ee9456f3c  0136_p5_purge_
 6a1b08718f0058fdf236c74d32a17fb91e0431bc46ab32f3d992facaa23bf1e9  0138_p5_purge_tenant_traces_after_purge.sql
 b4b22fcbe31ac563cfa5e81af5d51a4efdeed3685fd693b7a54a29fea3d5d799  0139_p7_admin_ops_schema.sql
 522cf9061717c7d89332f6b57fa7d06b04dac75f2153f8ff0d92075d0f9cc4c6  0140_p7_admin_ops_functions.sql
+c4830a50e62adc043b62bc7b56adbe2441e446dff39b67e54649792db8b825cd  0141_p7_admin_ops_round3.sql

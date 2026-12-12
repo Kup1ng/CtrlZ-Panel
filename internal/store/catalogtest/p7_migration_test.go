@@ -133,8 +133,8 @@ func TestP7UserReset(t *testing.T) {
 		got, code = h.p5Run("admin", &b, c.arrange, call("password"))
 		wantVal(t, "a password reset of a user's own password, "+c.what, got, code, c.want, "")
 	}
-	// Refused, nothing moved: no hash, no row, no day count.
-	got, code = h.p5Then("admin", &b, call("password"), `SELECT (SELECT password_hash FROM ctrlz.users WHERE id = '`+bu+`') || '/' || (SELECT count(*) FROM ctrlz.user_resets WHERE user_id = '`+bu+`' AND kind = 'password')::text`,
+	// Refused, nothing moved: no hash, no new row, no day count. The seed's own password reset is a month old, so only the last day is counted.
+	got, code = h.p5Then("admin", &b, call("password"), `SELECT (SELECT password_hash FROM ctrlz.users WHERE id = '`+bu+`') || '/' || (SELECT count(*) FROM ctrlz.user_resets WHERE user_id = '`+bu+`' AND kind = 'password' AND at > now() - interval '1 day')::text`,
 		enforced, rp("false", "'example.test'"))
 	wantVal(t, "the refused reset with passkeys off left the password and the log", got, code, "argon2id$seed/0", "")
 	// An admin-issued password of a user with no second factor is AUTH 10.7's re-issue.
