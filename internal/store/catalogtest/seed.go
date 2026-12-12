@@ -97,6 +97,10 @@ INSERT INTO ctrlz.tenant_assets (tenant_id, id, kind, sha256, mime, size, bytes)
 INSERT INTO ctrlz.tenant_admin_events (tenant_id, action, reason) VALUES ('{{.Tenant}}', 'account.suspend', 'test');
 -- An old row of a kind no test of the 24-hour rule uses, so that it is a row to count and never a reset that is "too soon".
 INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind, at) VALUES ('{{.Tenant}}', '{{.User}}', 'passkeys', now() - interval '30 days');
+-- The record of an erasure that ended long ago (a user's own, done), so that the table has a row to count for each tenant and no test of
+-- the open row (one per tenant, 3 item 8) finds one it did not make: the row is closed, and neither an admin's nor undone.
+INSERT INTO ctrlz.account_erasures (tenant_id, requested_at, requested_by, keep_analytics, done_at)
+  VALUES ('{{.Tenant}}', now() - interval '60 days', 'user', false, now() - interval '59 days');
 -- A number to settle after a restore. Every seeded tenant is therefore "unsettled": a test that moves one to active deletes this row first.
 INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ('{{.Tenant}}', '{{.User}}', '+98913200000{{.Index}}');
 

@@ -113,7 +113,7 @@ func (h *harness) fnFixtures() map[string]fnFix {
 	// oneTime puts the user in the state of an admin-issued one-time password.
 	oneTime := func(f *fnCtx, s catalogtest.SeedIDs) {
 		f.exec(`DELETE FROM ctrlz.webauthn_credentials WHERE tenant_id = $1`, s.Tenant)
-		f.exec(`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours' WHERE id = $1`, s.User)
+		f.exec(`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours', password_changed_at = now() WHERE id = $1`, s.User)
 	}
 	rpInForce := func(f *fnCtx, s catalogtest.SeedIDs) {
 		f.exec(`UPDATE ctrlz.webauthn_config SET rp_id = 'rp.test'`)
@@ -287,7 +287,7 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			args: user, own: "(1)", cross: "(0)", effect: fxChanges},
 		// The count reads the caller's own tenant: with no setting every count is zero, so the answer differs from B's.
 		"admin_tenant_usage": {
-			call: `SELECT used >= 1 FROM ctrlz_fn.admin_tenant_usage() WHERE key = 'password_set'`,
+			call: `SELECT used >= 1 FROM ctrlz_fn.admin_tenant_usage(now()) WHERE key = 'password_set'`,
 			own:  "(true)", noCross: true, effect: fxReads},
 		"tenant_phones_unsettled": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {

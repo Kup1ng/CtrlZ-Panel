@@ -59,7 +59,9 @@ func contentTables() []string {
 		"idempotency_keys", "batch_jobs", "policy_outbox", "job_outbox", "feedback_items",
 		"tenant_assets", "block_roots", "unblock_requests",
 		// P5: Clear and retention write floors and purges and drop stored preview results; Delete Account ends the tenant's tokens and links.
-		"analytics_read_floors", "analytics_purges", "filter_preview_results", "api_tokens", "setup_share_tokens", "profile_download_tokens", "filter_preview_jobs", "domain_tests"}
+		"analytics_read_floors", "analytics_purges", "filter_preview_results", "api_tokens", "setup_share_tokens", "profile_download_tokens", "filter_preview_jobs", "domain_tests",
+		// P7: Delete Account writes the request row of the erasure (tenant_begin_delete) for B only; the seed gives each tenant a closed one.
+		"account_erasures"}
 }
 
 // resetTables are emptied for the tenant between two cases: everything a route creates.

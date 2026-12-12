@@ -306,6 +306,33 @@ var trailScenarios = map[string]struct {
 		},
 		call: `SELECT ctrlz_fn.worker_enforce_clear_without_live('panel.localhost')`,
 	},
+	// P7 (migration 0140). The four acts of an administrator on an account. Each is called as ctrlz_admin under A's setting, so the user and the
+	// tenant are the ones that setting names; the answer is turned into 1 when the function did its work.
+	"admin_user_reset": {
+		setup: []string{`UPDATE ctrlz.users SET totp_secret_ct = '\x01'::bytea, totp_enabled_at = now() WHERE tenant_id = '{A}'`},
+		call:  `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_user_reset((SELECT id FROM ctrlz.users), 'totp', NULL)`,
+	},
+	// The notice is written for a user who has signed in, and the password in the row is an admin-issued one that the user chose nothing after.
+	"admin_reissue_one_time_password": {
+		setup: []string{
+			`DELETE FROM ctrlz.webauthn_credentials WHERE tenant_id = '{A}'`,
+			`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours', password_changed_at = now(), last_login_at = now(),
+				totp_enabled_at = NULL, totp_secret_ct = NULL, enforce_passkey = false WHERE tenant_id = '{A}'`,
+		},
+		call: `SELECT (outcome = 'ok')::int FROM ctrlz_fn.admin_reissue_one_time_password((SELECT id FROM ctrlz.users), 'argon2id$new')`,
+	},
+	"admin_begin_delete": {
+		call: `SELECT (ctrlz_fn.admin_begin_delete(true) = 'ok')::int`,
+	},
+	// An erasure that an administrator began a moment ago and the row the undo closes; the seed's number to settle would refuse the move back.
+	"admin_undo_delete": {
+		setup: []string{
+			`DELETE FROM ctrlz.restore_phones WHERE tenant_id = '{A}'`,
+			`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '{A}'`,
+			`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ('{A}', 'admin', true)`,
+		},
+		call: `SELECT (ctrlz_fn.admin_undo_delete() = 'ok')::int`,
+	},
 }
 
 // TestGuardedFunctionsLeaveATrail is rule role-reach (c), generated from

@@ -220,16 +220,24 @@ func TestPlansReach(t *testing.T) {
 			t.Errorf("%s called tenant_plan", role)
 		}
 	}
-	// The admin and the compiler read the table and write nothing of it (the writes are P7).
+	// The admin and the compiler read the table. The compiler writes nothing of it; the admin writes plans since P7 (3 item 2, 7.1), so the
+	// statements below are refused by no privilege (a WHERE that selects no row keeps them from touching a plan, and the insert is rolled back).
 	for _, role := range []string{"admin", "compiler"} {
 		if h.denied(role, nil, `SELECT name, max_profiles FROM ctrlz.plans`) {
 			t.Errorf("%s cannot read plans", role)
 		}
-		for _, w := range []string{`UPDATE ctrlz.plans SET max_profiles = 1`, `DELETE FROM ctrlz.plans`,
-			`INSERT INTO ctrlz.plans (name) VALUES ('x')`} {
-			if !h.denied(role, nil, w) {
-				t.Errorf("%s ran %q", role, w)
-			}
+	}
+	for _, w := range []string{`UPDATE ctrlz.plans SET max_profiles = 1`, `DELETE FROM ctrlz.plans`,
+		`INSERT INTO ctrlz.plans (name) VALUES ('x')`} {
+		if !h.denied("compiler", nil, w) {
+			t.Errorf("compiler ran %q", w)
+		}
+	}
+	cols := strings.Join(planCols, ", ")
+	for _, w := range []string{`UPDATE ctrlz.plans SET max_profiles = max_profiles WHERE false`, `DELETE FROM ctrlz.plans WHERE false`,
+		`INSERT INTO ctrlz.plans (name, ` + cols + `) SELECT 'admin-made', ` + cols + ` FROM ctrlz.plans WHERE is_default`} {
+		if h.denied("admin", nil, w) {
+			t.Errorf("admin was refused %q, which the plan routes of P7 run", w)
 		}
 	}
 	if !h.denied("admin", nil, `UPDATE ctrlz.tenants SET plan_id = plan_id`) {

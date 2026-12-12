@@ -127,13 +127,33 @@ func (s *Server) ReissueOneTimePassword(ctx context.Context, req gen.ReissueOneT
 	}
 	out := gen.OneTimePasswordIssued{}
 	err = adminError(s.d.Store.WithTenant(ctx, tenant, store.TxOpts{}, func(tx store.Tx) error {
+		// The user's row first, then what ranks after it in the order of internal/lockrank: the tickets, the sessions and the refresh
+		// tokens. The re-issue function below also writes the day's count (admin_action_days), which ranks after all three, so the
+		// revokes cannot follow it (P7 3 lock order). They come before the eligibility check and are still undone by it: a refusal is
+		// an error returned from this transaction, which rolls back, so a user who is not eligible keeps every session and ticket.
+		if _, ok, err := tx.OneTimePasswordLock(user); err != nil {
+			return err
+		} else if !ok {
+			return httpx.NotFound()
+		}
+		// e. Open mfa and reset tickets: no ticket outlives the credential it was
+		// issued against (3.7). First of the revokes, because tickets rank before sessions
+		// (internal/lockrank).
+		if err := tx.TicketsRevoke(user); err != nil {
+			return err
+		}
+		// c, d. Every session and refresh token of the user.
+		revoked, err := tx.RevokeUserSessions(user)
+		if err != nil {
+			return err
+		}
 		// a, b. The eligibility check and the update are one database function under
 		// the row lock (ctrlz_fn.admin_reissue_one_time_password): ctrlz_admin has no
 		// UPDATE on the password columns, so a user's own password cannot be replaced
 		// by any other statement either. A missing user and a tenant being deleted
-		// are 404; the reasons the user is not eligible are 409. Nothing has changed
-		// at either, and no audit row is written. The new password has the same 72
-		// hours as admin_create_user.
+		// are 404; the reasons the user is not eligible are 409. Nothing is kept at
+		// either (the transaction rolls back), and no audit row is written. The new
+		// password has the same 72 hours as admin_create_user.
 		re, err := tx.OneTimePasswordReissue(user, hash)
 		if err != nil {
 			return err
@@ -146,17 +166,6 @@ func (s *Server) ReissueOneTimePassword(ctx context.Context, req gen.ReissueOneT
 			return httpx.New(http.StatusConflict, httpx.CodePasswordNotOneTime)
 		}
 		expires := re.ExpiresAt
-		// e. Open mfa and reset tickets: no ticket outlives the credential it was
-		// issued against (3.7). First of the revokes, because tickets rank before sessions
-		// (internal/lockrank).
-		if err := tx.TicketsRevoke(user); err != nil {
-			return err
-		}
-		// c, d. Every session and refresh token of the user.
-		revoked, err := tx.RevokeUserSessions(user)
-		if err != nil {
-			return err
-		}
 		// f. The chained audit row, in this transaction: the change cannot commit
 		// without it. It holds neither the password nor its expiry (13.3).
 		if _, err := audit.Admin(audit.OnTenant(tx), s.now(), p.AdminID, httpx.ClientIPFrom(tx.Context()), audit.UserPasswordReissue{

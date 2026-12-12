@@ -7,7 +7,7 @@ execute ctrlz_fn.admin_one_time_state(p_user_id uuid)
 execute ctrlz_fn.admin_reissue_one_time_password(p_user_id uuid, p_password_hash text)
 execute ctrlz_fn.admin_revoke_user_sessions(p_user_id uuid)
 execute ctrlz_fn.admin_revoke_user_tokens(p_user_id uuid)
-execute ctrlz_fn.admin_tenant_usage()
+execute ctrlz_fn.admin_tenant_usage(p_now timestamp with time zone)
 execute ctrlz_fn.admin_undo_delete()
 execute ctrlz_fn.admin_user_reset(p_user_id uuid, p_kind text, p_password_hash text)
 execute ctrlz_fn.announcements_for_tenant()
@@ -91,7 +91,7 @@ table authorized_ips SELECT (endpoint_id, id, source, tenant_id)
 table clients SELECT (endpoint_id, id, source, tenant_id)
 table endpoints SELECT (admin_hold, id, pair_override_node_a, pair_override_node_b, tenant_id)
 table endpoints UPDATE (admin_hold)
-table ip_claims SELECT (state, tenant_id)
+table ip_claims SELECT (id, state, tenant_id)
 table ip_claims UPDATE (state)
 table node_pairs SELECT
 table nodes SELECT (dns_advertised_ip, id, status)
@@ -104,11 +104,11 @@ table plans SELECT (description, id, max_api_tokens, max_authorized_ips, max_cli
 table policy_outbox INSERT (aggregate_id, aggregate_type, batch_id, tenant_id)
 table policy_outbox SELECT (id, tenant_id)
 table profile_download_tokens DELETE
-table profile_download_tokens SELECT (tenant_id)
+table profile_download_tokens SELECT (id, tenant_id)
 table profiles SELECT (id, tenant_id)
 table public_settings SELECT
 table recovery_codes DELETE
-table recovery_codes SELECT (tenant_id, user_id)
+table recovery_codes SELECT (id, tenant_id, user_id)
 table refresh_tokens SELECT (id, revoked_at, tenant_id, user_id)
 table refresh_tokens UPDATE (revoked_at)
 table restore_phones SELECT
@@ -116,7 +116,7 @@ table rules SELECT (id, match_kind, profile_id, tenant_id)
 table sessions SELECT (id, revoked_at, tenant_id, user_id)
 table sessions UPDATE (revoked_at)
 table setup_share_tokens DELETE
-table setup_share_tokens SELECT (tenant_id)
+table setup_share_tokens SELECT (id, tenant_id)
 table sms_outbox INSERT (id, kind, locale, phone_e164, template_key)
 table tenant_audit_log INSERT (action, params, target, tenant_id, user_id)
 table tenant_audit_log SELECT (action, at, tenant_id, user_id)
@@ -125,7 +125,7 @@ table tenants SELECT (admin_hold, delete_analytics, deleted_at, id, plan_id, pur
 table tenants UPDATE (admin_hold, delete_analytics, deleted_at, purge_seq, status)
 table user_resets INSERT
 table user_resets SELECT
-table users SELECT (enforce_lift_at, enforce_passkey, id, last_login_at, locale, must_reset, password_expires_at, password_hash, phone_e164, phone_verified_at, tenant_id, totp_enabled_at, totp_pending_at, totp_secret_ct)
+table users SELECT (enforce_lift_at, enforce_passkey, id, last_login_at, locale, must_reset, password_changed_at, password_expires_at, password_hash, phone_e164, phone_verified_at, tenant_id, totp_enabled_at, totp_pending_at, totp_secret_ct)
 table users UPDATE (enforce_lift_at, enforce_passkey, must_reset, password_changed_at, password_expires_at, password_hash, phone_e164, phone_verified_at, totp_enabled_at, totp_last_step, totp_pending_at, totp_secret_ct)
 table webauthn_config SELECT (rp_id)
 table webauthn_credentials DELETE

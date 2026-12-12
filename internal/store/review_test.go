@@ -161,7 +161,7 @@ func TestAnnouncementsAreFilteredByTenant(t *testing.T) {
   ('all', NULL, 'expired'), ('all', NULL, 'later')`, f.B.Tenant, f.A.Tenant); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.announcements SET ends_at = now() - interval '1 hour' WHERE body = 'expired'`); err != nil {
+	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.announcements SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' WHERE body = 'expired'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := super.Exec(f.ctx, `UPDATE ctrlz.announcements SET starts_at = now() + interval '1 hour' WHERE body = 'later'`); err != nil {

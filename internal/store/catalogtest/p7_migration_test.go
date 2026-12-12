@@ -141,8 +141,34 @@ func TestP7UserReset(t *testing.T) {
 	wantVal(t, "the retry time of that refusal is the end of the password", got, code, "true", "")
 	got, code = h.p5Then("admin", &b, call("totp"), fmt.Sprintf(`SELECT (SELECT count(*) FROM ctrlz.recovery_codes WHERE user_id = '%[1]s')::text || '/' || (SELECT (totp_enabled_at IS NOT NULL)::text FROM ctrlz.users WHERE id = '%[1]s')`, bu), issued("now() + interval '42 hours'")...)
 	wantVal(t, "the refused reset left the second factor and its codes (the seed's and the arranged one)", got, code, "2/true", "")
-	got, code = h.p5Run("admin", &b, issued("now() - interval '1 hour'"), call("totp"))
-	wantVal(t, "a totp reset once the admin-issued password has ended", got, code, "ok", "")
+	// The password is still the admin's after its 72 hours, until the user replaces it (P7B1-r2-1): a reset of the second factor then is
+	// refused too, with the sentence that the user takes forgot password, and nothing moves. Without this, the chain "reset the password,
+	// wait 72 hours, reset TOTP, wait a day, re-issue" ends with a password the admin knows as the only way in.
+	for _, kind := range []string{"totp", "passkeys"} {
+		got, code = h.p5Run("admin", &b, issued("now() - interval '1 hour'"), call(kind))
+		wantVal(t, "a "+kind+" reset once the admin-issued password has ended", got, code, "use_forgot_password", "")
+	}
+	got, code = h.p5Then("admin", &b, call("totp"), fmt.Sprintf(`SELECT (SELECT count(*) FROM ctrlz.recovery_codes WHERE user_id = '%[1]s')::text || '/' || (SELECT (totp_enabled_at IS NOT NULL)::text FROM ctrlz.users WHERE id = '%[1]s') || '/' ||
+		(SELECT count(*) FROM ctrlz.user_resets WHERE user_id = '%[1]s' AND kind = 'totp')::text`, bu), issued("now() - interval '1 hour'")...)
+	wantVal(t, "the refused reset after the end of the password left the factor, its codes and the log", got, code, "2/true/0", "")
+	// The user has replaced the password (must_reset false): the reset goes through again.
+	got, code = h.p5Run("admin", &b, append(issued("now() - interval '1 hour'"), fmt.Sprintf(`UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL WHERE id = '%s'`, bu)), call("totp"))
+	wantVal(t, "a totp reset once the user has replaced the password", got, code, "ok", "")
+
+	// The re-issue asks the same thing again (P7B1-r2-1): a TOTP or passkeys reset newer than the user's last own password change keeps it
+	// from handing out a password that alone opens the account, whatever made the second factor go.
+	reissue := fmt.Sprintf(`SELECT outcome FROM ctrlz_fn.admin_reissue_one_time_password('%s', 'argon2id$new')`, bu)
+	gone := fmt.Sprintf(`INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind, at) VALUES ('%s', '%s', 'totp', now() - interval '30 hours')`, b, bu)
+	chose := func(ago string) string {
+		return fmt.Sprintf(`UPDATE ctrlz.users SET password_changed_at = now() - interval '%s' WHERE id = '%s'`, ago, bu)
+	}
+	expired := fmt.Sprintf(`UPDATE ctrlz.users SET password_expires_at = now() - interval '1 hour' WHERE id = '%s'`, bu)
+	got, code = h.p5Run("admin", &b, []string{oneTime, expired, gone, chose("40 hours")}, reissue)
+	wantVal(t, "a re-issue after a totp reset that came after the user's own password", got, code, "not_one_time", "")
+	got, code = h.p5Run("admin", &b, []string{oneTime, expired, gone, `UPDATE ctrlz.users SET password_changed_at = NULL WHERE id = '` + bu + `'`}, reissue)
+	wantVal(t, "a re-issue after a totp reset for a user who never chose a password", got, code, "not_one_time", "")
+	got, code = h.p5Run("admin", &b, []string{oneTime, expired, gone, chose("20 hours")}, reissue)
+	wantVal(t, "a re-issue after a totp reset that the user's own password followed", got, code, "ok", "")
 
 	// daily_limit: the 51st of the day, and the whole body is undone (the seed is still there).
 	full := `INSERT INTO ctrlz.admin_action_days (day, kind, n) VALUES ((now() AT TIME ZONE 'UTC')::date, 'reset', 50)`
@@ -261,20 +287,22 @@ func TestP7AnnouncementsForPlan(t *testing.T) {
 // one upsert whose WHERE holds the bound, so the row lock orders the callers and no one passes it.
 func TestP7DailyBoundHoldsUnderRace(t *testing.T) {
 	h := newHarness(t, testpg.Need(t, cluster))
-	b := h.B.Tenant.String()
 	const callers = 60
+	// One account to a user (users_one_owner_uq: a tenant has one owner), so each caller has a tenant of its own, and the day's count is the
+	// one row they all meet.
 	users := make([]uuid.UUID, callers)
+	tenants := make([]string, callers)
 	for i := range users {
-		users[i] = uuid.New()
+		tenant := uuid.New()
+		users[i], tenants[i] = uuid.New(), tenant.String()
+		h.exec(`INSERT INTO ctrlz.tenants (id) VALUES ($1)`, tenant)
 		h.exec(`INSERT INTO ctrlz.users (tenant_id, id, phone_e164, password_hash, must_reset, password_expires_at) VALUES ($1, $2, $3, 'x', true, now() + interval '72 hours')`,
-			h.B.Tenant, users[i], fmt.Sprintf("+98912555%04d", i))
+			tenant, users[i], fmt.Sprintf("+98912555%04d", i))
 	}
 	t.Cleanup(func() {
-		h.exec(`DELETE FROM ctrlz.user_resets WHERE tenant_id = $1`, h.B.Tenant)
-		h.exec(`DELETE FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = 'admin.reset'`, h.B.Tenant)
 		h.exec(`DELETE FROM ctrlz.admin_action_days WHERE kind = 'reset'`)
-		for _, u := range users {
-			h.exec(`DELETE FROM ctrlz.users WHERE tenant_id = $1 AND id = $2`, h.B.Tenant, u)
+		for _, tenant := range tenants {
+			h.exec(`DELETE FROM ctrlz.tenants WHERE id = $1`, tenant)
 		}
 	})
 	outcomes := make([]string, callers)
@@ -287,7 +315,7 @@ func TestP7DailyBoundHoldsUnderRace(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			h.inTx(conns[i], "admin", &b, func(tx pgx.Tx) {
+			h.inTx(conns[i], "admin", &tenants[i], func(tx pgx.Tx) {
 				if err := tx.QueryRow(h.ctx, `SELECT outcome FROM ctrlz_fn.admin_reissue_one_time_password($1, 'argon2id$new')`, users[i]).Scan(&outcomes[i]); err != nil {
 					outcomes[i] = "error: " + err.Error()
 					return

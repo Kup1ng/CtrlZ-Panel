@@ -429,6 +429,80 @@ func windowCases() []windowCase {
 			}
 		}},
 
+		// user_resets.at and account_erasures.requested_at are stamped by the database and judged by it (P7 5.3 step 2: a reset of another kind inside
+		// a day; 5.5: an erasure of an administrator is undone inside a day). The application clock takes no part, so a skew of three hours either way
+		// changes neither the stamp nor the day: 23 hours is inside the window and 25 hours is outside it.
+		{[]string{"user_resets.at", "account_erasures.requested_at"}, func(e *windowEnv) {
+			f := e.f
+			tenant, user := f.A.Tenant.String(), f.A.User.String()
+			// as runs stmt as ctrlz_admin under A's setting in a transaction that is rolled back, after the arrange statements as the superuser,
+			// and returns the first column of stmt and of check (read as the superuser, with the tenant as its one argument; "" for none).
+			as := func(arrange []string, stmt, check string) (answer, checked string) {
+				e.t.Helper()
+				tx, err := e.super.Begin(f.ctx)
+				if err != nil {
+					e.t.Fatal(err)
+				}
+				defer tx.Rollback(f.ctx)
+				for _, a := range arrange {
+					if _, err := tx.Exec(f.ctx, a); err != nil {
+						e.t.Fatalf("arrange %s: %v", a, err)
+					}
+				}
+				if _, err := tx.Exec(f.ctx, "SET LOCAL ROLE ctrlz_admin"); err != nil {
+					e.t.Fatal(err)
+				}
+				if _, err := tx.Exec(f.ctx, "SELECT pg_catalog.set_config('ctrlz.tenant_id', $1, true)", tenant); err != nil {
+					e.t.Fatal(err)
+				}
+				if err := tx.QueryRow(f.ctx, stmt).Scan(&answer); err != nil {
+					e.t.Fatalf("%s: %v", stmt, err)
+				}
+				if _, err := tx.Exec(f.ctx, "RESET ROLE"); err != nil {
+					e.t.Fatal(err)
+				}
+				if check != "" {
+					if err := tx.QueryRow(f.ctx, check, f.A.Tenant).Scan(&checked); err != nil {
+						e.t.Fatalf("%s: %v", check, err)
+					}
+				}
+				return answer, checked
+			}
+
+			totp := "UPDATE ctrlz.users SET totp_secret_ct = decode('01', 'hex'), totp_enabled_at = pg_catalog.now() WHERE id = '" + user + "'"
+			reset := func(ago string) []string {
+				return []string{totp, "INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind, at) VALUES ('" + tenant + "', '" + user + "', 'password', pg_catalog.now() - interval '" + ago + "')"}
+			}
+			resetTOTP := "SELECT outcome FROM ctrlz_fn.admin_user_reset('" + user + "', 'totp', NULL)"
+			if got, _ := as(reset("23 hours"), resetTOTP, ""); got != "too_soon" {
+				e.t.Errorf("a TOTP reset 23 hours after a password reset: %q, want too_soon", got)
+			}
+			got, stamped := as(reset("25 hours"), resetTOTP, "SELECT (at > pg_catalog.now() - interval '1 minute' AND at <= pg_catalog.now())::text FROM ctrlz.user_resets WHERE tenant_id = $1 AND kind = 'totp'")
+			if got != "ok" || stamped != "true" {
+				e.t.Errorf("a TOTP reset 25 hours after a password reset: %q, stamped by the database clock: %q, want ok and true", got, stamped)
+			}
+
+			deleting := func(ago string) []string {
+				return []string{
+					// The seed's number to settle would refuse the move back to active (9.7).
+					"DELETE FROM ctrlz.restore_phones WHERE tenant_id = '" + tenant + "'",
+					"UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '" + tenant + "'",
+					"INSERT INTO ctrlz.account_erasures (tenant_id, requested_at, requested_by, keep_analytics) VALUES ('" + tenant + "', pg_catalog.now() - interval '" + ago + "', 'admin', true)",
+				}
+			}
+			undo := "SELECT ctrlz_fn.admin_undo_delete()"
+			if got, _ := as(deleting("23 hours"), undo, ""); got != "ok" {
+				e.t.Errorf("an undo of an erasure begun 23 hours ago: %q, want ok", got)
+			}
+			if got, _ := as(deleting("25 hours"), undo, ""); got != "not_undoable" {
+				e.t.Errorf("an undo of an erasure begun 25 hours ago: %q, want not_undoable", got)
+			}
+			got, stamped = as(nil, "SELECT ctrlz_fn.admin_begin_delete(true)", "SELECT (requested_at > pg_catalog.now() - interval '1 minute' AND requested_at <= pg_catalog.now())::text FROM ctrlz.account_erasures WHERE tenant_id = $1 AND undone_at IS NULL AND done_at IS NULL")
+			if got != "ok" || stamped != "true" {
+				e.t.Errorf("an erasure begun by an administrator: %q, stamped by the database clock: %q, want ok and true", got, stamped)
+			}
+		}},
+
 		{[]string{"users.totp_pending_at", "users.password_expires_at"}, func(e *windowEnv) {
 			f, s := e.f, e.f.db.Store(e.f.ctx, e.t, store.RoleTenant)
 			f.inTenant(e.t, s, f.A.Tenant, func(tx store.Tx) {

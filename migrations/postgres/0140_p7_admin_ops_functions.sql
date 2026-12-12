@@ -75,8 +75,8 @@ AS $$
   SELECT a.id, a.audience, a.body, a.starts_at, a.ends_at, a.title, a.title_en, a.body_en, a.severity, a.banner
   FROM ctrlz.announcements a
   WHERE ctrlz.current_tenant_id() IS NOT NULL
-    AND (a.audience = 'all' OR a.tenant_id = ctrlz.current_tenant_id()
-         OR (a.audience = 'plan' AND a.plan_id = ctrlz.tenant_plan_id()))
+    -- One line, so that the test that rewrites the function without its tenant predicate cuts exactly this text.
+    AND (a.audience = 'all' OR a.tenant_id = ctrlz.current_tenant_id() OR (a.audience = 'plan' AND a.plan_id = ctrlz.tenant_plan_id()))
     AND a.cancelled_at IS NULL
     AND a.starts_at <= pg_catalog.now()
     AND (a.ends_at IS NULL OR a.ends_at > pg_catalog.now())
@@ -202,10 +202,12 @@ REVOKE ALL ON FUNCTION ctrlz_fn.admin_revoke_user_tokens(p_user_id uuid) FROM PU
 GRANT EXECUTE ON FUNCTION ctrlz_fn.admin_revoke_user_tokens(p_user_id uuid) TO ctrlz_admin;
 
 -- +goose StatementBegin
-CREATE FUNCTION ctrlz_fn.admin_tenant_usage() RETURNS TABLE (key text, used integer)
+CREATE FUNCTION ctrlz_fn.admin_tenant_usage(p_now timestamptz) RETURNS TABLE (key text, used integer)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp
 AS $$
   -- What 7.3 and 7.4 show beside each limit. The keys are the names of the limits; a per-parent limit shows its largest parent.
+  -- api_tokens.expires_at is on the application clock (clocks.yaml), so the instant a token is live at is the caller's, as for the
+  -- statements of the store that count the same tokens.
   SELECT 'max_profiles', pg_catalog.count(*)::integer FROM ctrlz.profiles p WHERE p.tenant_id = ctrlz.current_tenant_id()
   UNION ALL
   SELECT 'max_endpoints', pg_catalog.count(*)::integer FROM ctrlz.endpoints e WHERE e.tenant_id = ctrlz.current_tenant_id()
@@ -217,7 +219,7 @@ AS $$
    WHERE a.tenant_id = ctrlz.current_tenant_id() AND a.source = 'manual'
   UNION ALL
   SELECT 'max_api_tokens', pg_catalog.count(*)::integer FROM ctrlz.api_tokens t
-   WHERE t.tenant_id = ctrlz.current_tenant_id() AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > pg_catalog.now())
+   WHERE t.tenant_id = ctrlz.current_tenant_id() AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > p_now)
   UNION ALL
   SELECT 'max_clients_per_endpoint', COALESCE(pg_catalog.max(n), 0)::integer FROM
     (SELECT pg_catalog.count(*) AS n FROM ctrlz.clients c
@@ -235,8 +237,8 @@ AS $$
    WHERE u.tenant_id = ctrlz.current_tenant_id() AND u.password_hash IS NOT NULL
 $$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION ctrlz_fn.admin_tenant_usage() FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION ctrlz_fn.admin_tenant_usage() TO ctrlz_admin;
+REVOKE ALL ON FUNCTION ctrlz_fn.admin_tenant_usage(p_now timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ctrlz_fn.admin_tenant_usage(p_now timestamptz) TO ctrlz_admin;
 
 -- admin_user_reset (5.3). Reads decide the outcome first; the writes follow in the order of the lock ranks. The day count is the
 -- last refusal, and the exception handler undoes what came before it.
@@ -257,6 +259,7 @@ DECLARE
   v_asked    boolean;
   v_has_pk   boolean;
   v_has_totp boolean;
+  v_no_lift  boolean;
 BEGIN
   IF v_tenant IS NULL OR p_user_id IS NULL OR p_kind IS NULL OR p_kind NOT IN ('password', 'totp', 'passkeys')
      OR (p_kind = 'password' AND (p_password_hash IS NULL OR p_password_hash = '')) THEN
@@ -271,7 +274,7 @@ BEGIN
            u.password_hash IS NOT NULL AS has_password,
            (u.totp_enabled_at IS NOT NULL OR u.totp_secret_ct IS NOT NULL OR u.totp_pending_at IS NOT NULL) AS has_totp,
            u.totp_enabled_at IS NOT NULL AS totp_on,
-           u.enforce_passkey AS enforce, u.enforce_lift_at AS lift_at, u.password_expires_at AS pw_expires, t.status AS status
+           u.enforce_passkey AS enforce, u.password_expires_at AS pw_expires, t.status AS status
       INTO r
       FROM ctrlz.users u JOIN ctrlz.tenants t ON t.id = u.tenant_id
      WHERE u.tenant_id = v_tenant AND u.id = p_user_id
@@ -282,6 +285,9 @@ BEGIN
     END IF;
     v_has_pk := EXISTS (SELECT 1 FROM ctrlz.webauthn_credentials w WHERE w.tenant_id = v_tenant AND w.user_id = p_user_id);
     v_has_totp := r.has_totp;
+    -- enforce_lift_at is on the application clock (clocks.yaml) and the statement above reads the database clock through
+    -- credential_state, so the column is read here, on its own, under the lock that statement took. Only whether it is set matters.
+    SELECT u.enforce_lift_at IS NULL INTO v_no_lift FROM ctrlz.users u WHERE u.tenant_id = v_tenant AND u.id = p_user_id;
 
     -- 2. A second factor and a password of one account are not both taken inside a day. The count of the day is below.
     SELECT pg_catalog.max(x.at) INTO v_last
@@ -292,17 +298,24 @@ BEGIN
       RETURN QUERY SELECT 'too_soon'::text, v_last + interval '24 hours', NULL::timestamptz, 0, 0;
       RETURN;
     END IF;
-    -- A password an admin issued lives 72 hours, longer than the day above. While it is live and alone opens the account, taking
-    -- the second factor away as well would leave that password as the only way in (AUTH 10.7): the admin who set it would hold
-    -- the account. So a TOTP or passkeys reset waits until the password has ended, whatever the age of the row that made it.
+    -- A password an admin issued lives 72 hours, longer than the day above, and it is still an admin's password after it has ended:
+    -- it stays in the row until the user replaces it (forgot password, or a re-issue). Taking the second factor away while the row
+    -- holds it would leave a password the admin knows as the only thing between the account and a re-issue (AUTH 10.7), whether it is
+    -- live (P7B1-r1-8) or expired (P7B1-r2-1: reset TOTP after the 72 hours, re-issue after the day, sign in with the new password
+    -- alone). So a TOTP or passkeys reset waits for the user to replace the password: too_soon, with the end of the password, while
+    -- it is live, and use_forgot_password once it has ended, which is the way the user clears the state.
     IF p_kind IN ('totp', 'passkeys') AND r.st = 'one_time_live' THEN
       RETURN QUERY SELECT 'too_soon'::text, r.pw_expires, NULL::timestamptz, 0, 0;
+      RETURN;
+    END IF;
+    IF p_kind IN ('totp', 'passkeys') AND r.st = 'one_time_expired' THEN
+      RETURN QUERY SELECT 'use_forgot_password'::text, NULL::timestamptz, NULL::timestamptz, 0, 0;
       RETURN;
     END IF;
 
     -- 3. What this kind may do for this user.
     IF p_kind = 'password' THEN
-      v_asked := r.totp_on OR (r.enforce AND v_has_pk AND r.lift_at IS NULL);
+      v_asked := r.totp_on OR (r.enforce AND v_has_pk AND v_no_lift);
       IF r.st IN ('one_time_live', 'one_time_expired') THEN
         -- AUTH 10.7's route takes exactly an admin-issued password of a user with no second factor of any kind.
         IF NOT v_has_totp AND NOT r.enforce AND NOT v_has_pk THEN
@@ -340,11 +353,16 @@ BEGIN
        WHERE u.tenant_id = v_tenant AND u.id = p_user_id;
     END IF;
     IF p_kind = 'totp' THEN
-      DELETE FROM ctrlz.recovery_codes c WHERE c.tenant_id = v_tenant AND c.user_id = p_user_id;
+      -- The rows go in key order, as every writer of the table takes them (catalog check on definer writes).
+      DELETE FROM ctrlz.recovery_codes c
+       WHERE c.tenant_id = v_tenant AND c.id = ANY (ARRAY(SELECT x.id FROM ctrlz.recovery_codes x
+           WHERE x.tenant_id = v_tenant AND x.user_id = p_user_id ORDER BY x.id FOR UPDATE));
     END IF;
     PERFORM ctrlz_fn.auth_tickets_revoke(p_user_id);
     IF p_kind = 'passkeys' THEN
-      DELETE FROM ctrlz.webauthn_credentials w WHERE w.tenant_id = v_tenant AND w.user_id = p_user_id;
+      DELETE FROM ctrlz.webauthn_credentials w
+       WHERE w.tenant_id = v_tenant AND w.id = ANY (ARRAY(SELECT x.id FROM ctrlz.webauthn_credentials x
+           WHERE x.tenant_id = v_tenant AND x.user_id = p_user_id ORDER BY x.id FOR UPDATE));
     END IF;
     v_sessions := ctrlz_fn.admin_revoke_user_sessions(p_user_id);
     v_tokens := ctrlz_fn.admin_revoke_user_tokens(p_user_id);
@@ -405,6 +423,12 @@ BEGIN
             AND NOT EXISTS (SELECT 1 FROM ctrlz.webauthn_credentials w
                             WHERE w.tenant_id = u.tenant_id AND w.user_id = u.id)) AS no_second_factor,
            u.last_login_at IS NOT NULL AS has_logged_in,
+           -- A TOTP or passkeys reset made after the user's last own password change: the second factor went while the password in
+           -- the row was not the user's own, which is the way to an account that the one password alone opens (P7B1-r2-1). 5.3 step 3
+           -- stops a reset from being made in that state; this is the same rule, asked again where the re-issue would make it matter.
+           EXISTS (SELECT 1 FROM ctrlz.user_resets x
+                    WHERE x.tenant_id = u.tenant_id AND x.user_id = u.id AND x.kind IN ('totp', 'passkeys')
+                      AND (u.password_changed_at IS NULL OR x.at > u.password_changed_at)) AS factor_reset_since,
            t.status AS status
       INTO r
       FROM ctrlz.users u JOIN ctrlz.tenants t ON t.id = u.tenant_id
@@ -422,6 +446,10 @@ BEGIN
                 WHERE x.tenant_id = v_tenant AND x.user_id = p_user_id AND x.kind <> 'password'
                   AND x.at > pg_catalog.now() - interval '24 hours') THEN
       RETURN QUERY SELECT 'too_soon'::text, false, NULL::timestamptz;
+      RETURN;
+    END IF;
+    IF r.factor_reset_since THEN
+      RETURN QUERY SELECT 'not_one_time'::text, false, NULL::timestamptz;
       RETURN;
     END IF;
 
@@ -554,10 +582,19 @@ BEGIN
     INSERT INTO ctrlz.alerts (severity, kind, params)
     VALUES ('critical', 'account_delete_by_admin', pg_catalog.jsonb_build_object('tenant_id', v_tenant, 'sms', v_sms));
 
-    UPDATE ctrlz.endpoints e SET admin_hold = false WHERE e.tenant_id = v_tenant AND e.admin_hold;
-    UPDATE ctrlz.ip_claims c SET state = 'released' WHERE c.tenant_id = v_tenant AND c.state = 'suspended';
-    DELETE FROM ctrlz.setup_share_tokens s WHERE s.tenant_id = v_tenant;
-    DELETE FROM ctrlz.profile_download_tokens d WHERE d.tenant_id = v_tenant;
+    -- Each table's rows are taken in key order, as every other writer of it takes them.
+    UPDATE ctrlz.endpoints e SET admin_hold = false
+     WHERE e.tenant_id = v_tenant AND e.admin_hold AND e.id = ANY (ARRAY(SELECT x.id FROM ctrlz.endpoints x
+         WHERE x.tenant_id = v_tenant AND x.admin_hold ORDER BY x.id FOR NO KEY UPDATE));
+    UPDATE ctrlz.ip_claims c SET state = 'released'
+     WHERE c.tenant_id = v_tenant AND c.state = 'suspended' AND c.id = ANY (ARRAY(SELECT x.id FROM ctrlz.ip_claims x
+         WHERE x.tenant_id = v_tenant AND x.state = 'suspended' ORDER BY x.id FOR NO KEY UPDATE));
+    DELETE FROM ctrlz.setup_share_tokens s
+     WHERE s.tenant_id = v_tenant AND s.id = ANY (ARRAY(SELECT x.id FROM ctrlz.setup_share_tokens x
+         WHERE x.tenant_id = v_tenant ORDER BY x.id FOR UPDATE));
+    DELETE FROM ctrlz.profile_download_tokens d
+     WHERE d.tenant_id = v_tenant AND d.id = ANY (ARRAY(SELECT x.id FROM ctrlz.profile_download_tokens x
+         WHERE x.tenant_id = v_tenant ORDER BY x.id FOR UPDATE));
     INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics)
     VALUES (v_tenant, 'admin', NOT p_delete_analytics)
     ON CONFLICT DO NOTHING;

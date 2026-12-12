@@ -189,6 +189,10 @@ carry:
 # requires an entry for every timestamp column of every definer function.
 functions:
   admin_reissue_one_time_password.expires_at: users.password_expires_at
+  # admin_user_reset returns the end of the password it set (expires_at) or, for a refused TOTP or passkeys reset, the end of the live one
+  # (retry_at, 5.3 step 2): both are users.password_expires_at.
+  admin_user_reset.expires_at: users.password_expires_at
+  admin_user_reset.retry_at: users.password_expires_at
   admin_sms_stats.day: sms_counters.day
   announcements_for_tenant.starts_at: none
   announcements_for_tenant.ends_at: none

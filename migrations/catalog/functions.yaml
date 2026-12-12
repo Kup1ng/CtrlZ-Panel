@@ -138,7 +138,7 @@ security_definer:
     no_trail: "the route appends the chained admin audit row in the same transaction; revoked_at is one way"
   - name: admin_tenant_usage
     isolation: tenant
-    args: ""
+    args: "p_now timestamp with time zone"
     returns: "TABLE(key text, used integer)"
     owner: scoped
     execute: [admin]
@@ -176,7 +176,6 @@ security_definer:
     auth_owner_reason: "nodes is a global table that only ctrlz_auth may write, and the rules of a raise (one node at a time, the 180 seconds and the 10 minutes) are decided here against the rows of every node, so that code running as ctrlz_admin cannot restart two nodes together"
     execute: [admin]
     ranks: [nodes]
-    no_trail: "the command appends the chained admin audit row (10.3) in the same transaction"
   - name: admin_sms_stats
     isolation: none
     isolation_reason: "reads the global SMS counters, which carry no tenant"

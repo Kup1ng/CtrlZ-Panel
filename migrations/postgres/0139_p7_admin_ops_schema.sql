@@ -14,9 +14,10 @@
 -- 16. invites. 17. admin_jobs.kind plan_change. 19. The two SMS templates and the notice kinds of the outbox.
 -- Item 7 (the grants of the new scoped functions) is at the end of this file.
 --
--- A CHECK added to a table that may hold rows from before is NOT VALID: it binds every new row and every update, and a row of an
--- older deployment that is past a maximum (an edited default plan) does not stop the migration. An operator who meets it fixes
--- the row, which the admin dialog says.
+-- A CHECK added to a table that may hold rows from before is validated against them, not NOT VALID: catalog check 28 holds every
+-- constraint of the schema to be enforced and validated, with no list of exceptions, because a NOT VALID one stores what it was
+-- written to refuse. No release is in use before this file (10.5, P6 1.2), so no row of an older deployment is past a maximum; a
+-- database that has one stops the migration, and its operator fixes the row first.
 
 -- +goose Up
 
@@ -98,28 +99,28 @@ GRANT SELECT (description) ON ctrlz.plans TO ctrlz_scoped;
 -- (tenant_entitlements_rules_per_profile_max, validated), so neither table gets it again here: the name is taken.
 
 ALTER TABLE ctrlz.plans
-  ADD CONSTRAINT plans_profiles_max CHECK (max_profiles <= 1000) NOT VALID,
-  ADD CONSTRAINT plans_endpoints_max CHECK (max_endpoints <= 10000) NOT VALID,
-  ADD CONSTRAINT plans_api_tokens_max CHECK (max_api_tokens <= 100) NOT VALID,
-  ADD CONSTRAINT plans_rules_per_request_max CHECK (max_rules_per_request <= 10000) NOT VALID,
-  ADD CONSTRAINT plans_wildcards_per_profile_max CHECK (max_wildcards_per_profile <= 10000) NOT VALID,
-  ADD CONSTRAINT plans_clients_per_endpoint_max CHECK (max_clients_per_endpoint <= 10000) NOT VALID,
-  ADD CONSTRAINT plans_authorized_ips_max CHECK (max_authorized_ips <= 800) NOT VALID,
-  ADD CONSTRAINT plans_ip_claims_max CHECK (max_ip_claims <= 256) NOT VALID,
-  ADD CONSTRAINT plans_realtime_sessions_max CHECK (max_realtime_sessions <= 20) NOT VALID,
-  ADD CONSTRAINT plans_publishes_per_hour_max CHECK (max_publishes_per_hour <= 3600) NOT VALID;
+  ADD CONSTRAINT plans_profiles_max CHECK (max_profiles <= 1000),
+  ADD CONSTRAINT plans_endpoints_max CHECK (max_endpoints <= 10000),
+  ADD CONSTRAINT plans_api_tokens_max CHECK (max_api_tokens <= 100),
+  ADD CONSTRAINT plans_rules_per_request_max CHECK (max_rules_per_request <= 10000),
+  ADD CONSTRAINT plans_wildcards_per_profile_max CHECK (max_wildcards_per_profile <= 10000),
+  ADD CONSTRAINT plans_clients_per_endpoint_max CHECK (max_clients_per_endpoint <= 10000),
+  ADD CONSTRAINT plans_authorized_ips_max CHECK (max_authorized_ips <= 800),
+  ADD CONSTRAINT plans_ip_claims_max CHECK (max_ip_claims <= 256),
+  ADD CONSTRAINT plans_realtime_sessions_max CHECK (max_realtime_sessions <= 20),
+  ADD CONSTRAINT plans_publishes_per_hour_max CHECK (max_publishes_per_hour <= 3600);
 
 ALTER TABLE ctrlz.tenant_entitlements
-  ADD CONSTRAINT tenant_entitlements_profiles_max CHECK (max_profiles <= 1000) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_endpoints_max CHECK (max_endpoints <= 10000) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_api_tokens_max CHECK (max_api_tokens <= 100) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_rules_per_request_max CHECK (max_rules_per_request <= 10000) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_wildcards_per_profile_max CHECK (max_wildcards_per_profile <= 10000) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_clients_per_endpoint_max CHECK (max_clients_per_endpoint <= 10000) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_authorized_ips_max CHECK (max_authorized_ips <= 800) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_ip_claims_max CHECK (max_ip_claims <= 256) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_realtime_sessions_max CHECK (max_realtime_sessions <= 20) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_publishes_per_hour_max CHECK (max_publishes_per_hour <= 3600) NOT VALID;
+  ADD CONSTRAINT tenant_entitlements_profiles_max CHECK (max_profiles <= 1000),
+  ADD CONSTRAINT tenant_entitlements_endpoints_max CHECK (max_endpoints <= 10000),
+  ADD CONSTRAINT tenant_entitlements_api_tokens_max CHECK (max_api_tokens <= 100),
+  ADD CONSTRAINT tenant_entitlements_rules_per_request_max CHECK (max_rules_per_request <= 10000),
+  ADD CONSTRAINT tenant_entitlements_wildcards_per_profile_max CHECK (max_wildcards_per_profile <= 10000),
+  ADD CONSTRAINT tenant_entitlements_clients_per_endpoint_max CHECK (max_clients_per_endpoint <= 10000),
+  ADD CONSTRAINT tenant_entitlements_authorized_ips_max CHECK (max_authorized_ips <= 800),
+  ADD CONSTRAINT tenant_entitlements_ip_claims_max CHECK (max_ip_claims <= 256),
+  ADD CONSTRAINT tenant_entitlements_realtime_sessions_max CHECK (max_realtime_sessions <= 20),
+  ADD CONSTRAINT tenant_entitlements_publishes_per_hour_max CHECK (max_publishes_per_hour <= 3600);
 
 -- The list of 5.1 reads every tenant's caps. The table has tenant_isolation for the roles that act for one tenant.
 CREATE POLICY admin_read ON ctrlz.tenant_entitlements AS PERMISSIVE FOR SELECT TO ctrlz_admin USING (true);
@@ -245,9 +246,9 @@ ALTER TABLE ctrlz.announcements
   ADD CONSTRAINT announcements_plan_audience CHECK ((audience = 'plan') = (plan_id IS NOT NULL)),
   ADD CONSTRAINT announcements_title_len CHECK (title IS NULL OR pg_catalog.char_length(title) BETWEEN 1 AND 120),
   ADD CONSTRAINT announcements_title_en_len CHECK (title_en IS NULL OR pg_catalog.char_length(title_en) BETWEEN 1 AND 120),
-  ADD CONSTRAINT announcements_body_len CHECK (pg_catalog.char_length(body) BETWEEN 1 AND 2000) NOT VALID,
+  ADD CONSTRAINT announcements_body_len CHECK (pg_catalog.char_length(body) BETWEEN 1 AND 2000),
   ADD CONSTRAINT announcements_body_en_len CHECK (body_en IS NULL OR pg_catalog.char_length(body_en) BETWEEN 1 AND 2000),
-  ADD CONSTRAINT announcements_window CHECK (ends_at IS NULL OR ends_at > starts_at) NOT VALID;
+  ADD CONSTRAINT announcements_window CHECK (ends_at IS NULL OR ends_at > starts_at);
 
 -- The plan of the calling tenant, for the policy below. A policy of ctrlz_scoped that names a subquery would be stored in a form
 -- the catalog compares as text and a later Postgres may print differently; a call is the same text in every version. It runs as
@@ -287,7 +288,7 @@ GRANT UPDATE ON ctrlz.maintenance_settings TO ctrlz_admin;
 -- 11. feedback_items ----------------------------------------------------------------------------------------------------------------
 
 ALTER TABLE ctrlz.feedback_items
-  ADD CONSTRAINT feedback_items_admin_reply_len CHECK (pg_catalog.char_length(admin_reply) <= 4000) NOT VALID;
+  ADD CONSTRAINT feedback_items_admin_reply_len CHECK (pg_catalog.char_length(admin_reply) <= 4000);
 CREATE INDEX feedback_items_status_created_idx ON ctrlz.feedback_items (status, created_at);
 -- The worker's sweep of old answered items (8.2) reads and deletes across tenants. The grant is the column list of its statement.
 GRANT SELECT (tenant_id, id, status, updated_at), DELETE ON ctrlz.feedback_items TO ctrlz_worker;
@@ -389,13 +390,15 @@ ON CONFLICT (key, locale) DO NOTHING;
 
 GRANT UPDATE (enforce_lift_at) ON ctrlz.users TO ctrlz_scoped;
 GRANT UPDATE (admin_hold) ON ctrlz.endpoints TO ctrlz_scoped;
+-- The id columns are for the subselects that take the rows in key order (the rule of catalog check on definer writes).
 GRANT UPDATE (state) ON ctrlz.ip_claims TO ctrlz_scoped;
+GRANT SELECT (id) ON ctrlz.ip_claims TO ctrlz_scoped;
 GRANT UPDATE (revoked_at) ON ctrlz.api_tokens TO ctrlz_scoped;
 GRANT SELECT (tenant_id, id, user_id, revoked_at, expires_at) ON ctrlz.api_tokens TO ctrlz_scoped;
-GRANT SELECT (tenant_id, user_id), DELETE ON ctrlz.recovery_codes TO ctrlz_scoped;
+GRANT SELECT (tenant_id, id, user_id), DELETE ON ctrlz.recovery_codes TO ctrlz_scoped;
 GRANT SELECT (tenant_id, user_id), DELETE ON ctrlz.webauthn_credentials TO ctrlz_scoped;
-GRANT SELECT (tenant_id), DELETE ON ctrlz.setup_share_tokens TO ctrlz_scoped;
-GRANT SELECT (tenant_id), DELETE ON ctrlz.profile_download_tokens TO ctrlz_scoped;
+GRANT SELECT (tenant_id, id), DELETE ON ctrlz.setup_share_tokens TO ctrlz_scoped;
+GRANT SELECT (tenant_id, id), DELETE ON ctrlz.profile_download_tokens TO ctrlz_scoped;
 GRANT SELECT (tenant_id, id), INSERT (tenant_id, aggregate_type, aggregate_id, batch_id) ON ctrlz.policy_outbox TO ctrlz_scoped;
 GRANT INSERT (severity, kind, params) ON ctrlz.alerts TO ctrlz_scoped;
 -- tenant_notice_sms counts the notices of one kind from the last day (the audit row of an admin act names no user); a column
@@ -405,5 +408,6 @@ GRANT SELECT (tenant_id, id) ON ctrlz.profiles TO ctrlz_scoped;
 GRANT SELECT (tenant_id, id, endpoint_id, source) ON ctrlz.authorized_ips TO ctrlz_scoped;
 GRANT SELECT (tenant_id, id, endpoint_id, source) ON ctrlz.clients TO ctrlz_scoped;
 GRANT SELECT (tenant_id, id, profile_id, match_kind) ON ctrlz.rules TO ctrlz_scoped;
--- admin_user_reset and the re-issue read when an account last signed in, and when an enforce lift time was set.
-GRANT SELECT (last_login_at, enforce_lift_at) ON ctrlz.users TO ctrlz_scoped;
+-- admin_user_reset and the re-issue read when an account last signed in, and when an enforce lift time was set; the re-issue also reads
+-- when the user last chose a password.
+GRANT SELECT (last_login_at, enforce_lift_at, password_changed_at) ON ctrlz.users TO ctrlz_scoped;

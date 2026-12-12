@@ -55,6 +55,7 @@ import (
 func allowedTraces() map[string]string {
 	return map[string]string{
 		"analytics_purges": "the record of a removal outlives the tenant on purpose (no foreign key, 0108): a random id and a time, kept until 30 days after the removal is done",
+		"account_erasures": "the record of an erasure outlives the tenant on purpose (no foreign key, 0139): a random id and times, and the way it was asked for; the purge needs it to exist, and 5.5 keeps it as the proof that the erasure happened",
 		"announcements":    "an announcement an admin wrote to this tenant alone: the admin's own text and a random tenant id, no phone and no token; 7.4 allows the rows the admin side wrote that hold random ids only",
 		"sms_counters":     "the anti-abuse counter of the SMS caps, keyed by the phone itself (and phone|trusted): no tenant column, no link to the account, read by the issue function only, and swept two Tehran days after its day (a trigger refuses an earlier delete, 0034 and 0053). Deleting it with the account would let a delete and a new registration reset the per-phone cap (T314C-r1-1, 3)",
 	}
