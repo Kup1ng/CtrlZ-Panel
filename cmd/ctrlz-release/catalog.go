@@ -1,0 +1,145 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/fetcher"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/offline"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/fetch"
+)
+
+// deps are the two things the data-bundle commands take from outside, so that a test gives them a registry with announced sources and a
+// fake that serves bodies, and no test of this command can reach a network. The binary uses source.Load (the embedded registry, in which a
+// source is fetched only after the owner was told, 5.6 item 3) and realGetter.
+type deps struct {
+	registry func() (*source.Registry, error)
+	getter   func(reg *source.Registry) (fetch.Getter, error)
+}
+
+var realDeps = deps{registry: source.Load, getter: realGetter}
+
+// realGetter is the panel's own fetch client (p6-ops 6.5) with the hosts of the registry, so the build machine asks the same hosts under the
+// same rules as the worker does: HTTPS on 443, a public address, a redirect inside the list, a size cap, and a Date header within an hour of
+// this machine's clock. It trusts the roots at smshttp.BundlePath only, so a build machine without that file fetches nothing (the client
+// fails closed); that is a Linux build machine's /etc/ssl/certs/ca-certificates.crt.
+func realGetter(reg *source.Registry) (fetch.Getter, error) {
+	return fetch.New(fetch.Config{Class: fetch.ClassCatalog, Hosts: fetcher.Hosts(reg)})
+}
+
+// classOf maps a bundle kind of the catalog role's data classes to its class; the other kinds have none.
+func classOf(kind string) (source.Class, bool) {
+	for _, c := range offline.Classes() {
+		if string(c) == kind {
+			return c, true
+		}
+	}
+	return "", false
+}
+
+// cmdCatalog is `catalog fetch` and `catalog check` (p6-catalog 13).
+func cmdCatalog(ctx context.Context, args []string, out io.Writer, now time.Time, d deps) error {
+	if len(args) == 0 {
+		return errors.New("usage: catalog fetch|check ...")
+	}
+	switch args[0] {
+	case "fetch":
+		return catalogFetch(ctx, args[1:], out, now, d)
+	case "check":
+		return catalogCheck(args[1:], out, now, d)
+	}
+	return errors.New("usage: catalog fetch|check ...")
+}
+
+func catalogFetch(ctx context.Context, args []string, out io.Writer, now time.Time, d deps) error {
+	fs0 := flags("catalog fetch")
+	class := fs0.String("class", "", "")
+	dst := fs0.String("out", "", "")
+	baseDir := fs0.String("base", "", "")
+	prev := fs0.String("previous-base", "", "")
+	allow := fs0.Bool("allow-failed", false, "")
+	const usage = "usage: catalog fetch --class filters|services|geoip --out NEWDIR [--base DIR (services only, required there) --previous-base DIR --allow-failed]"
+	if err := fs0.Parse(args); err != nil || *dst == "" || fs0.NArg() != 0 {
+		return errors.New(usage)
+	}
+	c, ok := classOf(*class)
+	if !ok {
+		return errors.New(usage)
+	}
+	reg, err := d.registry()
+	if err != nil {
+		return err
+	}
+	get, err := d.getter(reg)
+	if err != nil {
+		return fmt.Errorf("the fetch client: %w", err)
+	}
+	f := offline.Fetch{
+		Check:  offline.Check{Class: c, Registry: reg, Now: func() time.Time { return now }, AllowFailed: *allow},
+		Getter: get, Out: *dst,
+	}
+	if *baseDir != "" {
+		f.Base = os.DirFS(*baseDir)
+	}
+	if *prev != "" {
+		f.Previous = os.DirFS(*prev)
+	}
+	rep, err := f.Run(ctx)
+	if err != nil {
+		return err
+	}
+	printReport(out, rep)
+	return nil
+}
+
+func catalogCheck(args []string, out io.Writer, now time.Time, d deps) error {
+	fs0 := flags("catalog check")
+	class := fs0.String("class", "", "")
+	dir := fs0.String("dir", "", "")
+	prev := fs0.String("previous-base", "", "")
+	allow := fs0.Bool("allow-failed", false, "")
+	const usage = "usage: catalog check --class filters|services|geoip --dir DIR [--previous-base DIR --allow-failed]"
+	if err := fs0.Parse(args); err != nil || *dir == "" || fs0.NArg() != 0 {
+		return errors.New(usage)
+	}
+	c, ok := classOf(*class)
+	if !ok {
+		return errors.New(usage)
+	}
+	rep, err := checkDir(d, c, *dir, *prev, *allow, now)
+	if err != nil {
+		return err
+	}
+	printReport(out, rep)
+	return nil
+}
+
+// checkDir is the check that `catalog check` runs and that `build dir` runs on its input for these three kinds, so a directory that was
+// not made by `catalog fetch`, or was changed after it, is never signed.
+func checkDir(d deps, c source.Class, dir, prev string, allowFailed bool, now time.Time) (offline.Report, error) {
+	reg, err := d.registry()
+	if err != nil {
+		return offline.Report{}, err
+	}
+	chk := offline.Check{Class: c, Registry: reg, Now: func() time.Time { return now }, AllowFailed: allowFailed}
+	if prev != "" {
+		chk.Previous = os.DirFS(prev)
+	}
+	return offline.Directory(os.DirFS(dir), chk)
+}
+
+// printReport prints one line a source: its id, its result and its files. Nothing else of a source (no URL, no header) is printed.
+func printReport(out io.Writer, r offline.Report) {
+	for _, s := range r.Sources {
+		fmt.Fprintf(out, "%s\t%s\t%d\n", s.ID, s.Result, s.Files)
+	}
+	if r.Class == source.ClassServices {
+		fmt.Fprintf(out, "base\t%d services\n", r.BaseServices)
+	}
+	fmt.Fprintf(out, "%s: %d sources, %d not ok\n", r.Class, len(r.Sources), len(r.Failed()))
+}
