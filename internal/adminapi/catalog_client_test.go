@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/Kup1ng/CtrlZ-Panel/api"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/adminapi/gen"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/check"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/importer"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/catalog/source"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/geoip"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -109,7 +112,7 @@ func TestCatalogRevisionReads(t *testing.T) {
 	r := newCatRig(t)
 	r.seedSources()
 	acc := r.revision("hagezi/light", "accepted", `{"entries": 1000}`, "")
-	held := r.revision("hagezi/light", "held", `{"entries": 1500, "added": 700, "removed": 200, "never_proxied_leaving": 3}`,
+	held := r.revision("hagezi/light", "held", `{"entries": 1500, "added": 700, "removed": 200, "leaves": 3}`,
 		`{"added": ["new.example.test"], "removed": ["old.example.test", "gone.example.test"]}`, "churn", "licence")
 
 	var list gen.CatalogRevisionList
@@ -263,7 +266,7 @@ func TestCatalogRebuildAndRestore(t *testing.T) {
 	// One source: nothing to restore without a previous revision, then the person-only rule of 6.5.
 	r.post("/catalog/versions:restore", map[string]any{"source": "hagezi/light"}).want(409, "nothing_to_restore")
 	r.post("/catalog/versions:restore", map[string]any{"source": "nope"}).want(404, "not_found")
-	r.revision("base", "previous", `{"entries": 1, "never_proxied_leaving": 40}`, "")
+	r.revision("base", "previous", `{"entries": 1, "leaves": 40}`, "")
 	cur := r.revision("base", "accepted", `{"entries": 2}`, "")
 	r.post("/catalog/versions:restore", map[string]any{"source": "base"}).want(409, "revision_state")
 	r.post("/catalog/versions:restore", map[string]any{"source": "base", "replaces": uuid.NewString()}).want(409, "revision_state")
@@ -301,7 +304,7 @@ func TestCatalogStatusAndVersions(t *testing.T) {
 	n := int64(2)
 	r.c.nodes = []store.CatalogNodeVersion{{ID: id, Name: "node-a", CatalogVersion: &n}, {ID: uuid.New(), Name: "node-b"}}
 	r.revision("base", "accepted", `{"entries": 3}`, "")
-	prev := r.revision("base", "previous", `{"entries": 2, "never_proxied_leaving": 12}`, "")
+	prev := r.revision("base", "previous", `{"entries": 2, "leaves": 12}`, "")
 	_ = prev
 
 	var st gen.CatalogStatus
@@ -1345,4 +1348,80 @@ func TestCatalogListEditSwapAtTheLimit(t *testing.T) {
 	r.post("/catalog/lists/protected", map[string]any{"add": row("new.example.test")}).want(422, "pattern_invalid")
 	r.post("/catalog/lists/protected", map[string]any{"remove": row("absent.example.test"), "add": row("new.example.test")}).want(422, "pattern_invalid")
 	r.post("/catalog/lists/protected", map[string]any{"remove": row("old.example.test"), "add": row("new.example.test")}).want(200, "")
+}
+
+// ---- the admin's writes against the build's reads ---------------------------------------------------------------------------------------
+
+// TestCatalogOverridesAreReadByTheBuild joins the two sides that used to pass alone (INT19-r1-1, r1-2, r1-4): every override row below is written by
+// a route, and the stored rows are read by the importer's own reader. A row the build cannot read is an issue, so the test fails on the first
+// key or value the two disagree on. It needs no database: the fake store keeps the rows the routes insert.
+func TestCatalogOverridesAreReadByTheBuild(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.s.d.LogoKnown = func(string) bool { return true }
+	r.c.denylist = nil
+	r.post("/catalog/services", r.serviceBody("fresh", "fresh.example.test", "cdn.fresh.example.test")).want(201, "")
+	r.post("/catalog/services", r.serviceBody("second", "second.example.test")).want(201, "")
+	r.post("/catalog/services/netflix/domains", map[string]any{"add": []map[string]string{{"pattern": "nflx.example.test", "kind": "full"}}, "remove": []string{"nflxvideo.net"}}).want(200, "")
+	r.post("/catalog/lists/no-redirect", map[string]any{"add": []map[string]string{{"pattern": "nr.example.test", "note": "x"}}}).want(200, "")
+	r.post("/catalog/lists/protected", map[string]any{"add": []map[string]any{{"pattern": "prot.example.test", "note": "x"}}}).want(200, "")
+	r.post("/catalog/lists/infra-denylist", map[string]any{"add": []map[string]any{{"pattern": "deny.example.test", "note": "x"}}}).want(200, "")
+
+	rows, _ := r.c.CatalogOverrides()
+	o, issues := importer.ReadOverrides(rows, nil)
+	if len(issues) != 0 {
+		t.Fatalf("the build cannot read rows the routes wrote: %v", issues)
+	}
+	ids := map[string]uint32{}
+	for _, s := range o.Services {
+		ids[s.Slug] = s.WireID
+		if s.Origin != "admin" {
+			t.Errorf("%s has origin %s", s.Slug, s.Origin)
+		}
+	}
+	if ids["fresh"] != check.FirstAdminID || ids["second"] != check.FirstAdminID+1 || len(ids) != 2 {
+		t.Errorf("admin ids = %v, want fresh and second at %d and the next", ids, check.FirstAdminID)
+	}
+	for _, s := range o.Services {
+		if s.Slug == "fresh" && len(s.Domains) != 2 {
+			t.Errorf("the created service has %d domains, want its two", len(s.Domains))
+		}
+	}
+	if got := o.DomainAdd["netflix"]; len(got) != 1 || got[0].Pattern != "nflx.example.test" || got[0].Kind != check.KindFull {
+		t.Errorf("domain add: %+v", o.DomainAdd)
+	}
+	if got := o.DomainRemove["netflix"]; len(got) != 1 || got[0] != "nflxvideo.net" {
+		t.Errorf("domain remove: %+v", o.DomainRemove)
+	}
+	if len(o.NoRedirectAdd) != 1 || o.NoRedirectAdd[0].Pattern != "nr.example.test" || len(o.ProtectedAdd) != 1 || len(o.DenylistAdd) != 1 {
+		t.Errorf("lists: no-redirect %+v, protected %v, denylist %v", o.NoRedirectAdd, o.ProtectedAdd, o.DenylistAdd)
+	}
+
+	// A built service keeps its id, and a later one takes the next, whatever the order of the rows.
+	o2, _ := importer.ReadOverrides(rows, map[string]uint32{"fresh": check.FirstAdminID + 7})
+	for _, s := range o2.Services {
+		if s.Slug == "fresh" && s.WireID != check.FirstAdminID+7 || s.Slug == "second" && s.WireID != check.FirstAdminID+8 {
+			t.Errorf("after a build: %s has id %d", s.Slug, s.WireID)
+		}
+	}
+	// A patch rewrites the add row and must not lose anything the build needs.
+	r.patch("/catalog/services/fresh", map[string]any{"name_en": "Renamed"}).want(200, "")
+	rows, _ = r.c.CatalogOverrides()
+	if o3, issues := importer.ReadOverrides(rows, nil); len(issues) != 0 || len(o3.Services) != 2 {
+		t.Errorf("after a patch: %d services, issues %v", len(o3.Services), issues)
+	}
+}
+
+// TestCatalogCountsOfTheWorkerAreReadByTheAdmin writes counts through the worker's own type and reads them through the admin's decoder: the number a
+// person sees before a restore is the one the worker stored (INT19-r1-3).
+func TestCatalogCountsOfTheWorkerAreReadByTheAdmin(t *testing.T) {
+	leaves, added := int64(37), int64(5)
+	raw, err := json.Marshal(importer.Counts{Entries: 900, Leaves: &leaves, Added: &added})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := decodeCounts(raw)
+	if c.Entries != 900 || c.NeverProxiedLeaving == nil || *c.NeverProxiedLeaving != leaves || c.Added == nil || *c.Added != added {
+		t.Fatalf("decoded %+v from %s", c, raw)
+	}
 }

@@ -33,13 +33,15 @@ func personOnly(id string) bool {
 func registry() (*source.Registry, error) { return source.Load() }
 
 // revCounts is the `counts` column of a revision as S1 writes it (6.3) and as the page reads it. The three optional numbers are the ones the
-// admin page needs beyond the entry count; a row that lacks them shows "unknown", never zero.
+// admin page needs beyond the entry count; a row that lacks them shows "unknown", never zero. The worker writes the number of never-proxied names that
+// leave if the revision comes back under the key `leaves` (importer.counts, spec S2-r1), so that is the key read here; `removed` is not stored by
+// the worker, and the page then counts the sample.
 type revCounts struct {
 	Entries             int64            `json:"entries"`
 	Modes               map[string]int64 `json:"modes"`
 	Added               *int64           `json:"added"`
 	Removed             *int64           `json:"removed"`
-	NeverProxiedLeaving *int64           `json:"never_proxied_leaving"`
+	NeverProxiedLeaving *int64           `json:"leaves"`
 }
 
 func decodeCounts(b []byte) revCounts {

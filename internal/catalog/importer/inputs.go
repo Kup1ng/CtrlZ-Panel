@@ -145,7 +145,6 @@ func (c *Catalog) snapshot(ctx context.Context) (*snapshot, error) {
 		if err != nil {
 			return err
 		}
-		s.override = readOverrides(ov)
 		if s.filters, err = tx.CatalogFiltersAll(); err != nil {
 			return err
 		}
@@ -155,6 +154,12 @@ func (c *Catalog) snapshot(ctx context.Context) (*snapshot, error) {
 		if s.services, err = tx.CatalogServicesAll(); err != nil {
 			return err
 		}
+		// The overrides are read after the services: an admin service keeps the id its first build gave it.
+		known := make(map[string]uint32, len(s.services))
+		for _, sv := range s.services {
+			known[sv.Slug] = uint32(sv.WireID)
+		}
+		s.override = readOverrides(ov, known)
 		doms, err := tx.CatalogServiceDomainsAll()
 		if err != nil {
 			return err

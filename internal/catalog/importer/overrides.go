@@ -16,9 +16,9 @@ import (
 // importer reads them and judges nothing but the shape, because the route already checked each (domain_refused, iranian_name and the rest). A row that
 // does not read is skipped and counted in the report's issues, so one bad row never stops a build.
 //
-//	target service         key slug               op add    value ServiceValue       a service of origin admin (wire_id from 1,000,000, chosen by the route)
+//	target service         key slug               op add    value ServiceValue       a service of origin admin (its wire id is allocated here, from 1,000,000: allocAdminIDs)
 //	                                              op set    value ServiceValue       fields of a service of the base or of the admin; absent fields keep
-//	target service_domain  key "slug pattern"     op add    value {"kind":"domain"|"full"}
+//	target service_domain  key "slug/pattern"     op add    value {"kind":"domain"|"full"}
 //	                                              op remove (no value)
 //	target alias           key alias              op add    value {"slug": "..."}
 //	                                              op remove
@@ -52,8 +52,51 @@ type overrideSet struct {
 	issues      []string
 }
 
-// readOverrides turns the rows into the build's inputs.
-func readOverrides(rows []store.CatalogOverride) overrideSet {
+// allocAdminIDs gives each admin service its wire id (8.1: the next id from check.FirstAdminID). The route writes no id, because two requests could
+// pick the same one; the build is the one place that sees every id. A slug that already has a row keeps its id for good (history is the panel's
+// "a slug and an id never change"); a new slug takes the next free id, in the order the admin created them (then by slug, so a tie stays stable).
+// An id the value itself names (an older row) is honoured when it is an admin id, so no row is renumbered.
+func allocAdminIDs(rows []store.CatalogOverride, known map[string]uint32) map[string]uint32 {
+	ids := map[string]uint32{}
+	last := uint32(check.FirstAdminID - 1)
+	for _, id := range known {
+		if id > last {
+			last = id
+		}
+	}
+	var fresh []store.CatalogOverride
+	for _, r := range rows {
+		if r.Target != "service" || r.Op != "add" {
+			continue
+		}
+		if id, ok := known[r.Key]; ok {
+			ids[r.Key] = id
+			continue
+		}
+		var v ServiceValue
+		if json.Unmarshal(r.Value, &v) == nil && v.WireID >= check.FirstAdminID {
+			ids[r.Key] = v.WireID
+			last = max(last, v.WireID)
+			continue
+		}
+		fresh = append(fresh, r)
+	}
+	slices.SortFunc(fresh, func(a, b store.CatalogOverride) int {
+		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	for _, r := range fresh {
+		last++
+		ids[r.Key] = last
+	}
+	return ids
+}
+
+// readOverrides turns the rows into the build's inputs. known maps a slug to the wire id the panel has recorded for it (the services of the
+// version in force), so an admin service keeps its id across builds.
+func readOverrides(rows []store.CatalogOverride, known map[string]uint32) overrideSet {
 	o := overrideSet{set: map[string]ServiceValue{}, aliasAdd: map[string]string{}, aliasRemove: map[string]bool{}}
 	sorted := slices.Clone(rows)
 	slices.SortFunc(sorted, func(a, b store.CatalogOverride) int {
@@ -70,16 +113,17 @@ func readOverrides(rows []store.CatalogOverride) overrideSet {
 	}
 	o.digest = h.Sum(nil)
 
+	adminIDs := allocAdminIDs(sorted, known)
 	admin := map[string]*check.Service{}
 	var adminOrder []string
 	for _, r := range sorted {
 		if r.Target == "service" && r.Op == "add" {
 			var v ServiceValue
-			if json.Unmarshal(r.Value, &v) != nil || v.Category == nil || v.NameEN == nil || v.NameFA == nil || v.WireID == 0 {
+			if json.Unmarshal(r.Value, &v) != nil || v.Category == nil || v.NameEN == nil || v.NameFA == nil {
 				o.issues = append(o.issues, "override service: unreadable")
 				continue
 			}
-			s := &check.Service{Slug: r.Key, WireID: v.WireID, Category: *v.Category, NameEN: *v.NameEN, NameFA: *v.NameFA, NameFAReviewed: true,
+			s := &check.Service{Slug: r.Key, WireID: adminIDs[r.Key], Category: *v.Category, NameEN: *v.NameEN, NameFA: *v.NameFA, NameFAReviewed: true,
 				Origin: check.OriginAdmin, Aliases: v.Aliases}
 			if v.Iranian != nil {
 				s.Iranian = *v.Iranian
@@ -125,7 +169,8 @@ func readOverrides(rows []store.CatalogOverride) overrideSet {
 			mergeValue(&cur, v)
 			o.set[r.Key] = cur
 		case "service_domain":
-			slug, pattern, ok := strings.Cut(r.Key, " ")
+			// Slugs and patterns hold neither '/' nor a space; the route and the store's SQL cut on the same '/'.
+			slug, pattern, ok := strings.Cut(r.Key, "/")
 			if !ok {
 				o.issues = append(o.issues, "override service_domain: bad key")
 				continue
