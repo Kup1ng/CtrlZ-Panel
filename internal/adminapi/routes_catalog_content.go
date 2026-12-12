@@ -905,14 +905,14 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 					// override per key, so a row of scope domain that a source other than this add gives cannot be narrowed to a host row: the 200
 					// would leave every name under it never-proxied (A1C-r2-1). The table's origin names only the first of base, admin and import, so
 					// it cannot say whether the add override alone made the domain scope (A1C-r3-2, r3-3, r3-4): any held row of scope domain is
-					// refused. A row the table no longer holds is judged by what its removal recorded: the scope the table row had when it was
-					// removed. A removed row of scope domain may be given as domain by the base or the import, and the host add would drop the
-					// removal (one override per key) and let the next build merge the returned domain row with it, with a 200 (A1C2-r1-1, r1-3), so
-					// that is refused; a removed row of scope host is host in every source and nothing is narrowed (A1C2-r2-3). A removal with no
-					// recorded scope reads as domain. A removed domain row that only the admin's own add gave is refused too, because the table
-					// cannot tell it from one the base gives (A1C2-r2-1). The way to a narrower row is to delete the admin's own override of the
-					// name (its add, or its removal) by its id, wait for the next build, and add it again; a row that the base or an import gives
-					// as domain comes back at that build and is refused again, because only an admin's own add narrows.
+					// refused. A row the table no longer holds may be hidden by a removal that a build has applied, and the removal hides the key
+					// from every source, so nothing this route reads shows what the base or the import give for it now. The scope the removal
+					// recorded is the table row's at the time of the removal and says nothing about a later release or import run, which may give
+					// the name as domain. The host add would drop the removal (one override per key) and let the next build merge that returned
+					// domain row with it, with a 200 (A1C2-r1-1, r1-3, r3-2), so a host add over any built removal is refused, whatever it recorded
+					// and whoever's row it hid. The way to a narrower row is to delete the admin's own override of the name (its add, or its
+					// removal) by its id, wait for the next build, and add it again; a row that the base or an import gives as domain comes back
+					// at that build and is refused again, because only an admin's own add narrows.
 					if scope == "host" {
 						rs, _, found, err := g.CatalogListRow(string(req.List), pat)
 						if err != nil {
@@ -924,7 +924,7 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 							if err != nil {
 								return err
 							}
-							hidden = ovFound && ov.Op == string(audit.CatalogOpRemove) && overrideScope("no-redirect", ov.Value) == "domain"
+							hidden = ovFound && ov.Op == string(audit.CatalogOpRemove)
 						}
 						if (found && rs == "domain") || hidden {
 							return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "scope_narrower"})
@@ -1051,8 +1051,9 @@ func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target a
 		return nil
 	}
 	if op == audit.CatalogOpRemove && list == "no-redirect" {
-		// The removal keeps the scope the table row had, because once a build has applied it nothing else can say what it hid: the host add and the
-		// delete of the removal both need it (A1C2-r2-1, r2-2, r2-3). A removal written before this, with no value, reads as domain (overrideScope).
+		// The removal keeps the scope the table row had when it was written, because once a build has applied it nothing else can say what it hid, and
+		// the delete of the removal needs it (A1C2-r2-2). It proves nothing later: a release or an import run may give the name as domain while the
+		// removal hides it, so the host add does not read it (A1C2-r3-2). A removal written before this, with no value, reads as domain (overrideScope).
 		value = struct {
 			Scope string `json:"scope"`
 		}{rowScope}
@@ -1231,6 +1232,10 @@ func (s *Server) judgeAfterDelete(g catalogTx, o store.CatalogOverride) error {
 		// A never-proxied row that comes back must not cover a base or admin domain of a service that is not Iranian: the edit route refuses to add such
 		// a row, and the admin may have added the domain while the removal hid the row. The build would otherwise drop the domain at the next release.
 		// The scope is the table row's while it is there, else the one the removal recorded, and domain when it recorded none, so the check fails closed.
+		// The table cannot tell a removal that hid only the admin's own add (add, build, remove, build) from one that hid a row of the base or the
+		// import, so such a stale removal is refused too while a service domain covers it or its list is full; the admin frees the place or drops the
+		// service domain first, then deletes the removal. That is the cost of failing closed (A1C2-r3-1). A recorded scope is the table row's at the
+		// time of the removal, so a base that has since made the row domain is read as host here, and only a name the row itself names is judged.
 		if o.Target == "no_redirect" {
 			scope, found, err := g.CatalogNoRedirectScope(o.Key)
 			if err != nil {

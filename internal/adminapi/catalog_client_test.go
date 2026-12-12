@@ -1226,9 +1226,10 @@ func TestCatalogListEditRefusesAHostAddOverARemovedDomainRow(t *testing.T) {
 	r.post("/catalog/lists/no-redirect", host).want(200, "")
 }
 
-// The removal records the scope the table row had, so a removed host row (host in every source) takes the host add and a removed domain row, or a
-// removal that recorded nothing, does not (A1C2-r2-1, r2-3). The remove, the build and the add are the real sequence: the build drops the row.
-func TestCatalogListEditHostAddOverARemovedHostRow(t *testing.T) {
+// A host add over a removal that a build has applied is refused whatever scope the removal recorded: the removal hides the key from every source,
+// so a release or an import run may have made the name domain since, and the add would drop the removal and let the next build widen the row
+// (A1C2-r1-1, r3-2). The removal still records the scope the table row had, which the delete of the removal reads (A1C2-r2-2).
+func TestCatalogListEditHostAddOverARemovedRow(t *testing.T) {
 	const name = "h.example.test"
 	host := map[string]any{"add": []map[string]string{{"pattern": name, "scope": "host", "note": "x"}}}
 	for _, origin := range []string{"base", "admin"} {
@@ -1240,19 +1241,26 @@ func TestCatalogListEditHostAddOverARemovedHostRow(t *testing.T) {
 			t.Fatalf("%s: the removal did not record the scope: %+v %v", origin, o, found)
 		}
 		r.c.lists["no-redirect"] = nil // the build ran
-		r.post("/catalog/lists/no-redirect", host).want(200, "")
-		if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "add" || !strings.Contains(string(o.Value), `"host"`) {
-			t.Fatalf("%s: the host add was not written: %+v %v", origin, o, found)
+		// The import now gives the name as domain: nothing the route reads can see it, and the recorded host must not let the add through.
+		r.post("/catalog/lists/no-redirect", host).want(422, "pattern_invalid")
+		if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "remove" || len(r.c.overrides) != 1 {
+			t.Fatalf("%s: a refused host add changed the overrides: %+v %v %d", origin, o, found, len(r.c.overrides))
 		}
 	}
-	// A removal of a domain row records domain, and one written before the scope was recorded has no value and reads as domain: both refuse.
-	for _, val := range [][]byte{nil, []byte(`{"scope":"domain"}`)} {
+	// A removal of a domain row records domain, and one written before the scope was recorded has no value and reads as domain: both refuse too.
+	for _, val := range [][]byte{nil, []byte(`{"scope":"domain"}`), []byte(`{"scope":"host"}`)} {
 		r := newCatRig(t)
 		r.seedServices()
 		r.c.overrides = append(r.c.overrides, store.CatalogOverride{ID: uuid.New(), Target: "no_redirect", Key: name, Op: "remove", Value: val})
 		r.post("/catalog/lists/no-redirect", host).want(422, "pattern_invalid")
 	}
+	// A removal the build has not applied leaves the table row, which says host: the add changes nothing and is taken.
 	r := newCatRig(t)
+	r.seedServices()
+	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "host", Origin: "admin"}}
+	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": name, "note": "x"}}}).want(200, "")
+	r.post("/catalog/lists/no-redirect", host).want(200, "")
+	r = newCatRig(t)
 	r.seedServices()
 	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "domain", Origin: "admin"}}
 	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": name, "note": "x"}}}).want(200, "")
@@ -1294,6 +1302,13 @@ func TestCatalogDeletingABuiltNeverProxiedRemoveIsJudged(t *testing.T) {
 	r, rm = setup("host")
 	r.c.domains["netflix"] = append(r.c.domains["netflix"], store.CatalogAdminDomain{Pattern: "foo.example.test", Kind: "domain", Origin: "admin"})
 	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "covers_service")
+	// A stale removal (it hid only the admin's own add) is refused as well, because the table cannot tell it from one that hid a base row. That is the
+	// cost of failing closed (A1C2-r3-1); once the covering service domain is gone the delete goes through.
+	r, rm = setup("domain")
+	r.c.domains["netflix"] = append(r.c.domains["netflix"], store.CatalogAdminDomain{Pattern: "cdn.foo.example.test", Kind: "domain", Origin: "admin"})
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "covers_service")
+	r.c.domains["netflix"] = r.c.domains["netflix"][:len(r.c.domains["netflix"])-1]
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(204, "")
 }
 
 // The sizes count the table less the pending removes, so a row that a build has already dropped is not in them: taking its removal back must add it
