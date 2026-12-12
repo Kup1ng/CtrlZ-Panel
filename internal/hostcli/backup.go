@@ -1,0 +1,406 @@
+package hostcli
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostexec"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/pull"
+)
+
+// The commands of package A5 (p7-admin-ops 9): `backup run|status|verify|init|recipients|keygen|pull`. The restore commands are not
+// here: they need the facts of 9.7 (package C1) and the services of 9.6, so `restore` says whose it is until those are wired.
+
+// BackupDeps are the seams of the backup commands. A nil field is the real host.
+type BackupDeps struct {
+	Paths   backup.Paths
+	Run     hostops.Runner
+	Release func() string
+	// CreatePullAccount makes the system account ctrlz-pull and returns its group id (useradd and getent are not on the closed
+	// program list of hostexec, so the account belongs to the install's unit; until it is wired a nil seam leaves it to the owner and
+	// `backup init` ends with ExitPartial).
+	// ServerMarkers are paths whose presence means this is a server, where `backup keygen` refuses (9.3). Nil means the real ones.
+	ServerMarkers     []string
+	CreatePullAccount func(ctx context.Context) (gid int, err error)
+}
+
+// Backup is the field of Env that tests and the lab replace.
+func (e Env) backupDeps() BackupDeps {
+	d := e.Backup
+	if d.Paths == (backup.Paths{}) {
+		d.Paths = backup.DefaultPaths()
+	}
+	if d.Run == nil {
+		d.Run = hostexec.Runner{}
+	}
+	if d.Release == nil {
+		d.Release = func() string {
+			t, err := os.Readlink("/opt/ctrlz/current")
+			if err != nil {
+				return ""
+			}
+			return filepath.Base(t)
+		}
+	}
+	return d
+}
+
+func (e Env) backupEnv(command string) (*backup.Env, BackupDeps) {
+	d := e.backupDeps()
+	return &backup.Env{
+		Paths: d.Paths, Now: e.Now, PG: backup.ScriptPG{Run: d.Run}, Release: d.Release,
+		Lock: catalog.FileLock{Path: filepath.Join(d.Paths.Ops, "catalog.lock"), Command: "ctrlz " + command},
+	}, d
+}
+
+func runBackup(ctx context.Context, e Env, args []string) int {
+	if len(args) == 0 {
+		return backupUsage(e)
+	}
+	switch args[0] {
+	case "run":
+		return runBackupRun(ctx, e, args[1:])
+	case "status":
+		return runBackupStatus(ctx, e, args[1:])
+	case "verify":
+		return runBackupVerify(ctx, e, args[1:])
+	case "init":
+		return runBackupInit(ctx, e, args[1:])
+	case "recipients":
+		return runBackupRecipients(ctx, e, args[1:])
+	case "keygen":
+		return runBackupKeygen(e, args[1:])
+	case "pull":
+		return runBackupPull(ctx, e, args[1:])
+	}
+	return backupUsage(e)
+}
+
+func backupUsage(e Env) int {
+	fmt.Fprintln(e.Stderr, "usage: ctrlz-host backup run wal|base|nightly | status | verify [--verify-key FILE] [--last N:HASH] [--all]")
+	fmt.Fprintln(e.Stderr, "       ctrlz-host backup init --recipients FILE | recipients FILE | keygen --out-dir DIR")
+	fmt.Fprintln(e.Stderr, "       ctrlz-host backup pull --from HOST --dir DIR --verify-key FILE [--key FILE] [--known-hosts FILE] [--accept recipients|chain]")
+	return ExitUsage
+}
+
+func runBackupRun(ctx context.Context, e Env, args []string) int {
+	if len(args) != 1 {
+		return backupUsage(e)
+	}
+	switch args[0] {
+	case "wal":
+		return backupWAL(ctx, e)
+	case "base":
+		return guarded(ctx, e, "backup run base", true, func() int { return backupBase(ctx, e) })
+	case "nightly":
+		return guarded(ctx, e, "backup run nightly", true, func() int { return backupNightly(ctx, e) })
+	case "clickhouse":
+		return notBuilt("backup run clickhouse", "B6")(ctx, e, nil)
+	}
+	return backupUsage(e)
+}
+
+// backupWAL is the minute run. It takes the catalog lock for each append and not the host lock, so it keeps archiving during a base
+// run or an upgrade (9.2); only a base that it asks for takes the host lock.
+func backupWAL(ctx context.Context, e Env) int {
+	be, _ := e.backupEnv("backup run wal")
+	rep, err := be.WALRun(ctx)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %v\n", err)
+		if errors.Is(err, backup.ErrNotInitialised) || errors.Is(err, backup.ErrNoRecipient) {
+			// Before `backup init` the run only records its state and is not a failure of the timer.
+			return ExitOK
+		}
+		return ExitFailed
+	}
+	fmt.Fprintf(e.Stdout, "archived %d, waiting %d\n", rep.Archived, rep.Waiting)
+	if len(rep.Conflicts) > 0 {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %d queued file(s) differ from their line (backup_verify_failed)\n", len(rep.Conflicts))
+		return ExitFailed
+	}
+	if rep.NeedBase {
+		return guarded(ctx, e, "backup run base", true, func() int { return backupBase(ctx, e) })
+	}
+	return ExitOK
+}
+
+func backupBase(ctx context.Context, e Env) int {
+	be, _ := e.backupEnv("backup run base")
+	rep, err := be.BaseRun(ctx)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run base: %v\n", err)
+		return ExitFailed
+	}
+	fmt.Fprintf(e.Stdout, "base %s, %d bytes, timeline %d, %s to %s\n", rep.Object, rep.Size, rep.Timeline, rep.StartLSN, rep.EndLSN)
+	return ExitOK
+}
+
+// backupNightly is verify and retention. The weekly secrets set, the old data volume and the leftovers of a killed run are B6's and
+// C1's; they join this function.
+func backupNightly(ctx context.Context, e Env) int {
+	be, _ := e.backupEnv("backup run nightly")
+	keys, err := be.LocalKeys()
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: %v\n", err)
+		return ExitFailed
+	}
+	rep, err := be.Verify(ctx, keys, nil, false)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: verify: %v\n", err)
+		return ExitFailed
+	}
+	for _, p := range rep.Problems {
+		fmt.Fprintln(e.Stderr, "problem: "+p)
+	}
+	if !rep.OK() {
+		// Retention is not run over a repository that does not verify: it would delete what a restore may still need.
+		return ExitFailed
+	}
+	r, err := be.Retention(ctx)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup run nightly: retention: %v\n", err)
+		return ExitFailed
+	}
+	fmt.Fprintf(e.Stdout, "verified %d lines, %d objects, rehashed %d; deleted %d objects, %d catalog files\n", rep.Lines, rep.Objects, rep.Rehashed, r.Objects, r.Files)
+	return ExitOK
+}
+
+func runBackupStatus(ctx context.Context, e Env, args []string) int {
+	if len(args) != 0 {
+		return backupUsage(e)
+	}
+	be, d := e.backupEnv("backup status")
+	files, err := catalog.ReadFiles(d.Paths.Repo)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup status: %v\n", err)
+		return ExitFailed
+	}
+	keys, err := be.LocalKeys()
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup status: %v\n", err)
+		return ExitFailed
+	}
+	chain, err := catalog.Verify(files, keys, nil)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup status: %v\n", err)
+		return ExitFailed
+	}
+	exists := func(l catalog.Line) bool {
+		_, err := os.Lstat(filepath.Join(d.Paths.Repo, filepath.FromSlash(catalog.ObjectPath(l))))
+		return err == nil
+	}
+	ws := backup.Windows(chain.Lines, exists)
+	if len(ws) == 0 {
+		fmt.Fprintln(e.Stdout, "no recovery window")
+	}
+	for _, w := range ws {
+		fmt.Fprintf(e.Stdout, "timeline %d: %s to %s\n", w.Timeline, w.From.UTC().Format(time.RFC3339), w.To.UTC().Format(time.RFC3339))
+	}
+	if g, ok := backup.LastGapWithoutBase(chain.Lines); ok {
+		fmt.Fprintf(e.Stdout, "a gap since %s has no base after it\n", g.Time)
+	}
+	return ExitOK
+}
+
+func runBackupVerify(ctx context.Context, e Env, args []string) int {
+	fs := flag.NewFlagSet("backup verify", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	keyFile := fs.String("verify-key", "", "the owner's verify.pub")
+	last := fs.String("last", "", "LINE:HASH the owner holds")
+	all := fs.Bool("all", false, "re-hash every object")
+	if fs.Parse(args) != nil || fs.NArg() != 0 {
+		return backupUsage(e)
+	}
+	be, _ := e.backupEnv("backup verify")
+	var keys []ed25519.PublicKey
+	var err error
+	if *keyFile != "" {
+		var b []byte
+		if b, err = os.ReadFile(*keyFile); err == nil {
+			keys, err = catalog.ParseVerifyKeys(b)
+		}
+	} else {
+		keys, err = be.LocalKeys()
+	}
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup verify: %v\n", err)
+		return ExitFailed
+	}
+	var anchor *catalog.Anchor
+	if *last != "" {
+		n, h, ok := strings.Cut(*last, ":")
+		num, perr := strconv.ParseInt(n, 10, 64)
+		if !ok || perr != nil || num < 1 || len(h) != 64 {
+			fmt.Fprintln(e.Stderr, "ctrlz-host backup verify: --last takes LINE:HASH")
+			return ExitUsage
+		}
+		anchor = &catalog.Anchor{N: num, Hash: h}
+	}
+	rep, err := be.Verify(ctx, keys, anchor, *all)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup verify: %v\n", err)
+		return ExitFailed
+	}
+	for _, p := range rep.Problems {
+		fmt.Fprintln(e.Stderr, "problem: "+p)
+	}
+	fmt.Fprintf(e.Stdout, "%d lines, %d objects, %d aged, %d rehashed\n", rep.Lines, rep.Objects, rep.Aged, rep.Rehashed)
+	if !rep.OK() {
+		return ExitFailed
+	}
+	return ExitOK
+}
+
+func runBackupInit(ctx context.Context, e Env, args []string) int {
+	fs := flag.NewFlagSet("backup init", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	rfile := fs.String("recipients", "", "recipients.txt of the offline machine")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *rfile == "" {
+		return backupUsage(e)
+	}
+	text, err := os.ReadFile(*rfile)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup init: %v\n", err)
+		return ExitFailed
+	}
+	return guarded(ctx, e, "backup init", true, func() int {
+		be, d := e.backupEnv("backup init")
+		gid, partial := -1, d.CreatePullAccount == nil
+		if d.CreatePullAccount != nil {
+			g, err := d.CreatePullAccount(ctx)
+			if err != nil {
+				fmt.Fprintf(e.Stderr, "ctrlz-host backup init: the pull account: %v\n", err)
+				return ExitFailed
+			}
+			gid = g
+		}
+		res, err := be.Init(ctx, text, gid)
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup init: %v\n", err)
+			return ExitFailed
+		}
+		fmt.Fprintln(e.Stdout, "keep this verify key with the identities, off this server:")
+		fmt.Fprint(e.Stdout, res.VerifyPub)
+		if partial {
+			fmt.Fprintln(e.Stderr, "ctrlz-host backup init: the repository and the catalog key are made; the account ctrlz-pull is not (its creation is not wired yet)")
+			return ExitPartial
+		}
+		return ExitOK
+	})
+}
+
+func runBackupRecipients(ctx context.Context, e Env, args []string) int {
+	if len(args) != 1 {
+		return backupUsage(e)
+	}
+	text, err := os.ReadFile(args[0])
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup recipients: %v\n", err)
+		return ExitFailed
+	}
+	return guarded(ctx, e, "backup recipients", true, func() int {
+		be, _ := e.backupEnv("backup recipients")
+		if err := be.SetRecipients(text); err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup recipients: %v\n", err)
+			return ExitFailed
+		}
+		return ExitOK
+	})
+}
+
+func runBackupKeygen(e Env, args []string) int {
+	fs := flag.NewFlagSet("backup keygen", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	out := fs.String("out-dir", "", "the directory of the two identities")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *out == "" {
+		return backupUsage(e)
+	}
+	markers := e.Backup.ServerMarkers
+	if markers == nil {
+		markers = []string{"/etc/ctrlz/compose.env", "/var/run/docker.sock", "/run/docker.sock"}
+	}
+	files, err := backup.Keygen(*out, markers)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup keygen: %v\n", err)
+		return ExitFailed
+	}
+	for _, f := range files {
+		fmt.Fprintln(e.Stdout, f)
+	}
+	return ExitOK
+}
+
+func runBackupPull(ctx context.Context, e Env, args []string) int {
+	fs := flag.NewFlagSet("backup pull", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	from := fs.String("from", "", "the server")
+	dir := fs.String("dir", "", "the copy")
+	vk := fs.String("verify-key", "", "the owner's verify.pub")
+	key := fs.String("key", "/root/.ssh/ctrlz-pull", "the private key of this machine")
+	known := fs.String("known-hosts", "/root/.ssh/ctrlz-known", "the server's host key, pinned")
+	accept := fs.String("accept", "", "recipients or chain")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *dir == "" || (*accept != "chain" && (*from == "" || *vk == "")) {
+		return backupUsage(e)
+	}
+	if *accept == "chain" {
+		to, err := pull.AcceptChain(*dir)
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+			return ExitFailed
+		}
+		fmt.Fprintf(e.Stdout, "the earlier copy is now %s; the next pull starts a new one\n", to)
+		return ExitOK
+	}
+	b, err := os.ReadFile(*vk)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+		return ExitFailed
+	}
+	keys, err := catalog.ParseVerifyKeys(b)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+		return ExitFailed
+	}
+	d := e.backupDeps()
+	cfg := pull.Config{
+		Dir: *dir, VerifyKeys: keys, Now: e.Now,
+		Remote: pull.RsyncRemote{Run: d.Run, Host: *from, Key: *key, KnownHosts: *known},
+	}
+	if *accept == "recipients" {
+		if err := pull.AcceptRecipients(ctx, cfg); err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+			return ExitFailed
+		}
+		return ExitOK
+	}
+	if *accept != "" {
+		return backupUsage(e)
+	}
+	// One pull at a time on the pull machine, by the same lock file the host tool uses everywhere.
+	lock, err := hostlock.Acquire(ctx, e.LockPath, "ctrlz-host backup pull", e.LockWait)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+		return ExitLockBusy
+	}
+	defer lock.Release()
+	rep, err := pull.Run(ctx, cfg)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+		return ExitFailed
+	}
+	fmt.Fprintf(e.Stdout, "%d new lines, %d objects fetched, line %d acknowledged, %d aged out\n", rep.NewLines, rep.Fetched, rep.AckedLine, rep.Deleted)
+	return ExitOK
+}

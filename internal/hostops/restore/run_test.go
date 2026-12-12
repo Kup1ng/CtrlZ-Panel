@@ -1,0 +1,298 @@
+package restore
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostlock"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
+)
+
+type mu struct{ m sync.Mutex }
+
+func (l *mu) Lock(context.Context) (func(), error) { l.m.Lock(); return l.m.Unlock, nil }
+
+// fakeHost records what a restore does to it and can fail one step.
+type fakeHost struct {
+	t        *testing.T
+	data     string
+	feed     string
+	calls    []string
+	failAt   string
+	needed   string // the segment recovery asks for
+	gotWAL   string
+	promoted time.Time
+}
+
+func (h *fakeHost) rec(s string) error {
+	h.calls = append(h.calls, s)
+	if h.failAt == s {
+		return errors.New("boom " + s)
+	}
+	return nil
+}
+func (h *fakeHost) StopServices(context.Context) error { return h.rec("stop") }
+func (h *fakeHost) MoveAsideData(context.Context) (string, error) {
+	return "/var/lib/pre-restore-1", h.rec("move")
+}
+func (h *fakeHost) DataDir() string { return h.data }
+func (h *fakeHost) FeedDir() string { return h.feed }
+func (h *fakeHost) Recover(ctx context.Context, rec Recovery, pump func(context.Context) error) (time.Time, string, error) {
+	if err := h.rec("recover"); err != nil {
+		return time.Time{}, "", err
+	}
+	conf, _ := os.ReadFile(filepath.Join(h.data, "postgresql.auto.conf"))
+	if !strings.Contains(string(conf), "recovery_target_timeline = '1'") || !strings.Contains(string(conf), DefaultFetchPath) {
+		h.t.Errorf("recovery settings: %s", conf)
+	}
+	if _, err := os.Lstat(filepath.Join(h.data, "recovery.signal")); err != nil {
+		h.t.Error("no recovery.signal")
+	}
+	// The container asks; the host's pump answers.
+	os.WriteFile(filepath.Join(h.feed, "req", h.needed), nil, 0o600)
+	if err := pump(ctx); err != nil {
+		return time.Time{}, "", err
+	}
+	b, _ := os.ReadFile(filepath.Join(h.feed, "out", h.needed))
+	h.gotWAL = string(b)
+	return h.promoted, "0/5000000", nil
+}
+func (h *fakeHost) Verify(context.Context, catalog.Line) error { return h.rec("verify") }
+func (h *fakeHost) ReplayFacts(context.Context, State) error   { return h.rec("facts") }
+func (h *fakeHost) RestoreOthers(context.Context, State) error { return h.rec("others") }
+func (h *fakeHost) StartServices(context.Context) error        { return h.rec("start") }
+
+type runRig struct {
+	cfg   Config
+	host  *fakeHost
+	lines []catalog.Line
+	in    Inputs
+	repo  string
+	now   time.Time
+}
+
+func newRunRig(t *testing.T) *runRig {
+	t.Helper()
+	r := &runRig{repo: t.TempDir(), now: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
+	ops := t.TempDir()
+	id, _ := age.GenerateHybridIdentity()
+	rc, _ := seal.ParseRecipients([]byte(id.Recipient().String() + "\n"))
+	signer, err := catalog.GenerateKey(rngReader{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &catalog.Writer{Dir: r.repo, Signer: signer, Lock: &mu{}, Now: func() time.Time { return r.now }}
+	r.host = &fakeHost{t: t, data: filepath.Join(t.TempDir(), "data"), feed: t.TempDir(), promoted: r.now.Add(-time.Minute)}
+	r.cfg = Config{Repo: r.repo, Ops: ops, Host: r.host, Identities: []age.Identity{id}, Writer: w, Now: func() time.Time { return r.now }}
+
+	base := outer(t, []ent{{name: "PG_VERSION", body: "18\n"}}, []ent{{name: segName(1, 3), body: "w"}})
+	var plain bytes.Buffer
+	plain.ReadFrom(base)
+	put := func(rel string, body []byte) seal.Result {
+		p := filepath.Join(r.repo, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0o750)
+		f, _ := os.Create(p)
+		defer f.Close()
+		res, err := seal.Seal(f, bytes.NewReader(body), rc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	bres := put("base/base-20261201T100000Z-1.zst.age", plain.Bytes())
+	l1, err := w.Append(context.Background(), catalog.Line{Kind: catalog.KindBase, Name: "base-20261201T100000Z-1.zst.age", Size: bres.CipherSize, SHA256: bres.CipherSHA256,
+		SysID: "7512345678901234567", Rcpt: rc.Hash, Timeline: 1, StartLSN: "0/3000028", EndLSN: "0/3000100",
+		StartTime: ts(-2 * time.Second), EndTime: ts(0), PGVersion: "18.7", Migration: 138, Release: "1.0.0",
+		Counts: &catalog.Counts{AdminUsers: 1, Plans: 1, Tenants: 1, Users: 1, AuditLog: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wname := segName(1, 3) + ".zst.age"
+	wres := put("wal/00000001/"+wname, []byte("wal-three"))
+	r.now = r.now.Add(time.Minute)
+	l2, err := w.Append(context.Background(), catalog.Line{Kind: catalog.KindWAL, Name: wname, Size: wres.CipherSize, SHA256: wres.CipherSHA256,
+		SysID: "7512345678901234567", Rcpt: rc.Hash, Timeline: 1, Plain: wres.PlainSHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.lines = []catalog.Line{l1, l2}
+	r.host.needed = segName(1, 3)
+	r.in = Inputs{Lines: r.lines, Exists: all}
+	return r
+}
+
+type rngReader struct{}
+
+func (rngReader) Read(p []byte) (int, error) { return randRead(p) }
+
+func (r *runRig) open(t *testing.T) bool {
+	t.Helper()
+	open, err := hostlock.RestoreOpen(Path(r.cfg.Ops))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return open
+}
+
+// The whole restore in order, over the fakes: the base is extracted from a sealed object, recovery settings are written, the feeder
+// answers the request, the restore line lands in the catalog, and only then is restore.json closed with a time hostlock accepts.
+func TestRunFullRestore(t *testing.T) {
+	r := newRunRig(t)
+	ctx := context.Background()
+	p, err := r.cfg.Start(ctx, r.in, []string{"no-replay"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.open(t) {
+		t.Fatal("a started restore is not open")
+	}
+	if err := r.cfg.Run(ctx, p, r.lines); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(r.host.calls, ","); got != "stop,move,recover,verify,facts,others,start" {
+		t.Fatalf("order: %s", got)
+	}
+	if r.host.gotWAL != "wal-three" {
+		t.Fatalf("recovery was fed %q", r.host.gotWAL)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.host.data, "PG_VERSION")); err != nil || string(b) != "18\n" {
+		t.Fatalf("data dir: %q %v", b, err)
+	}
+	if r.open(t) {
+		t.Fatal("a finished restore is still open")
+	}
+	st, _ := Load(Path(r.cfg.Ops))
+	if st.Step != 10 || st.FinishedAt == "" || st.PreRestore != "/var/lib/pre-restore-1" || st.ForkLSN != "0/5000000" {
+		t.Fatalf("state: %+v", st)
+	}
+	last := lastLine(t, r.repo)
+	if last.Kind != catalog.KindRestore || last.Restore.Timeline != 1 || last.Restore.ForkLSN != "0/5000000" || last.Restore.Flags[0] != "no-replay" {
+		t.Fatalf("restore line: %+v", last)
+	}
+}
+
+func lastLine(t *testing.T, dir string) catalog.Line {
+	t.Helper()
+	names, _ := catalog.ListFiles(dir)
+	b, _ := os.ReadFile(filepath.Join(dir, names[len(names)-1]))
+	rows := bytes.Split(bytes.TrimSuffix(b, []byte("\n")), []byte("\n"))
+	l, err := catalog.ParseLine(rows[len(rows)-1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// A step that fails leaves the restore open at the step before it, and the next run goes on from there without repeating the steps
+// that finished (stopping services and moving the data twice would move the restored directory aside).
+func TestRunResumesAfterAFailedStep(t *testing.T) {
+	for _, failAt := range []string{"stop", "move", "recover", "verify", "facts", "others", "start"} {
+		t.Run(failAt, func(t *testing.T) {
+			r := newRunRig(t)
+			ctx := context.Background()
+			p, err := r.cfg.Start(ctx, r.in, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.host.failAt = failAt
+			if err := r.cfg.Run(ctx, p, r.lines); err == nil {
+				t.Fatal("the failure was swallowed")
+			}
+			if !r.open(t) {
+				t.Fatal("a failed restore is closed")
+			}
+			r.host.failAt = ""
+			r.host.calls = nil
+			if err := r.cfg.Run(ctx, p, r.lines); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range r.host.calls {
+				if c == "stop" && failAt != "stop" || c == "move" && failAt != "stop" && failAt != "move" {
+					t.Fatalf("a finished step ran again: %v", r.host.calls)
+				}
+			}
+			if r.open(t) {
+				t.Fatal("still open after the resume")
+			}
+		})
+	}
+}
+
+func TestStartAndAbort(t *testing.T) {
+	r := newRunRig(t)
+	ctx := context.Background()
+	if _, err := r.cfg.Start(ctx, r.in, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.cfg.Start(ctx, r.in, nil); err == nil {
+		t.Fatal("a second restore was started over the first")
+	}
+	if err := r.cfg.Abort(); err != nil || r.open(t) {
+		t.Fatalf("abort at step 1: %v", err)
+	}
+	// A refusal of step 1 records nothing, so the system stays as it is.
+	r.in.To = t0.Add(-time.Hour)
+	if _, err := r.cfg.Start(ctx, r.in, nil); err == nil {
+		t.Fatal("a target before every base was accepted")
+	}
+	if _, err := os.Lstat(Path(r.cfg.Ops)); err == nil {
+		t.Fatal("a refused start left restore.json")
+	}
+	// After the services were stopped an abort is refused: only finishing closes it.
+	r.in.To = time.Time{}
+	p, _ := r.cfg.Start(ctx, r.in, nil)
+	r.host.failAt = "move"
+	_ = r.cfg.Run(ctx, p, r.lines)
+	if err := r.cfg.Abort(); err == nil {
+		t.Fatal("abort after the services were stopped")
+	}
+}
+
+// The base of the plan is checked against its line before a byte is extracted, and a failed check leaves no data directory behind.
+func TestRunRefusesAlteredBase(t *testing.T) {
+	r := newRunRig(t)
+	ctx := context.Background()
+	p, _ := r.cfg.Start(ctx, r.in, nil)
+	path := filepath.Join(r.repo, "base", "base-20261201T100000Z-1.zst.age")
+	b, _ := os.ReadFile(path)
+	b[len(b)-3] ^= 1
+	os.WriteFile(path, b, 0o640)
+	if err := r.cfg.Run(ctx, p, r.lines); err == nil {
+		t.Fatal("an altered base was restored")
+	}
+	if _, err := os.Lstat(filepath.Join(r.host.data, "PG_VERSION")); err == nil {
+		t.Fatal("an altered base was extracted")
+	}
+	if !r.open(t) {
+		t.Fatal("closed after a failure")
+	}
+}
+
+// restore.json is what hostlock reads: an RFC 3339 finished_at closes it and nothing else does.
+func TestStateFileAgreesWithHostlock(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "restore.json")
+	for _, c := range []struct {
+		fin  string
+		open bool
+	}{{"", true}, {"2026-12-01T12:00:00Z", false}} {
+		if err := Save(p, State{Step: 3, FinishedAt: c.fin}); err != nil {
+			t.Fatal(err)
+		}
+		if open, err := hostlock.RestoreOpen(p); err != nil || open != c.open {
+			t.Fatalf("finished_at %q: open=%v err=%v", c.fin, open, err)
+		}
+	}
+	if _, err := Load(filepath.Join(t.TempDir(), "none")); !errors.Is(err, ErrNoRestore) {
+		t.Fatal(err)
+	}
+}

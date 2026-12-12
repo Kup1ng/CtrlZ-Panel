@@ -1,0 +1,335 @@
+package backup
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
+)
+
+// WALReport is what one `wal` run did and found. The command turns the flags into ops_status, which the worker's watch turns into
+// the alerts of 9.5; this package raises nothing itself.
+type WALReport struct {
+	Archived          int      // files that were encrypted into the repository and given a line
+	Duplicates        int      // files whose line and plain hash were already there; the plain copy was deleted
+	Waiting           int      // files left in the queue
+	Conflicts         []string // queued names whose content differs from their line: backup_verify_failed (9.4)
+	Junk              []string // queue entries that are no WAL name; left alone
+	OnCreated         bool     // `.on` was absent and was made
+	GapWritten        bool     // a gap line was written (new volume, first recipients, queue overflow)
+	NeedBase          bool     // the caller starts a base run
+	NoRecipient       bool     // no valid recipient: nothing was written
+	RecipientsChanged bool
+}
+
+var queueNameRe = regexp.MustCompile(`^([0-9A-F]{24}(\.partial|\.[0-9A-F]{8}\.backup)?|[0-9A-F]{8}\.history)$`)
+
+// WALRun drains the queue of `walarchive` into the repository (9.2, 9.4). It holds no host lock (a base run may be going); each
+// catalog write holds the catalog lock. It is safe to run again after a kill at any point: an object without a line is replaced, a
+// line without a plain copy removed is a duplicate that is deleted, and a name that has a line with other content stays queued.
+func (e *Env) WALRun(ctx context.Context) (WALReport, error) {
+	var rep WALReport
+	w, err := e.writer()
+	if err != nil {
+		return rep, err
+	}
+	if err := CleanTemp(e.Paths.Repo); err != nil {
+		return rep, err
+	}
+	rc, err := e.loadRecipients()
+	if err != nil {
+		if errors.Is(err, ErrNoRecipient) {
+			// Nothing is written without a recipient, and the queue is not read: archive.sh drops segments while `.on` is absent.
+			// A `.on` made earlier is removed so a recipient file that went bad stops the queue growing.
+			rep.NoRecipient = true
+			_ = os.Remove(filepath.Join(e.Paths.WALArchive, ".on"))
+			return rep, nil
+		}
+		return rep, err
+	}
+	rep.RecipientsChanged = e.noteRecipients(ctx, rc)
+
+	known, err := e.recentWAL(w)
+	if err != nil {
+		return rep, err
+	}
+	onPath := filepath.Join(e.Paths.WALArchive, ".on")
+	if _, err := os.Stat(onPath); errors.Is(err, os.ErrNotExist) {
+		f, err := os.OpenFile(onPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+		if err != nil {
+			return rep, err
+		}
+		_ = f.Close()
+		rep.OnCreated = true
+		if err := e.gap(ctx, w, rc, "recipients"); err != nil {
+			return rep, err
+		}
+		rep.GapWritten, rep.NeedBase = true, true
+	} else if err != nil {
+		return rep, err
+	}
+	gapPath := filepath.Join(e.Paths.WALArchive, ".gap")
+	_, gapErr := os.Stat(gapPath)
+	gapOpen := gapErr == nil
+	if gapOpen {
+		// The queue passed its limit and archive.sh dropped segments: close the window once, then drain what is queued.
+		if wrote, err := e.gapOnce(ctx, w, rc, "queue"); err != nil {
+			return rep, err
+		} else if wrote {
+			rep.GapWritten = true
+		}
+		rep.NeedBase = true
+	}
+
+	names, junk, err := e.queue()
+	if err != nil {
+		return rep, err
+	}
+	rep.Junk = junk
+	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return rep, err
+		}
+		out, err := e.archiveOne(ctx, w, rc, known, name)
+		if err != nil {
+			return rep, err
+		}
+		switch out {
+		case outArchived:
+			rep.Archived++
+		case outDuplicate:
+			rep.Duplicates++
+		case outConflict:
+			rep.Conflicts = append(rep.Conflicts, name)
+			rep.Waiting++
+		}
+	}
+	if gapOpen && rep.Waiting == 0 {
+		if err := os.Remove(gapPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return rep, err
+		}
+	}
+	return rep, nil
+}
+
+type outcome int
+
+const (
+	outArchived outcome = iota
+	outDuplicate
+	outConflict
+)
+
+// queue lists the waiting files in name order, so segments of a timeline go in sequence. Dot files are archive.sh's own.
+func (e *Env) queue() (names, junk []string, err error) {
+	ents, err := os.ReadDir(e.Paths.WALArchive)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, ent := range ents {
+		n := ent.Name()
+		if strings.HasPrefix(n, ".") {
+			continue
+		}
+		if !ent.Type().IsRegular() || !queueNameRe.MatchString(n) {
+			junk = append(junk, n)
+			continue
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names, junk, nil
+}
+
+// recentWAL maps the names of the WAL lines of the newest two monthly files to their plain hash: a segment archived again after a
+// crash is looked up here. A segment older than two months is not in the queue.
+func (e *Env) recentWAL(w *catalog.Writer) (map[string]string, error) {
+	names, err := catalog.ListFiles(e.Paths.Repo)
+	if err != nil {
+		return nil, err
+	}
+	if len(names) > 2 {
+		names = names[len(names)-2:]
+	}
+	known := map[string]string{}
+	for _, n := range names {
+		b, err := readSmall(filepath.Join(e.Paths.Repo, n), 256<<20)
+		if err != nil {
+			return nil, err
+		}
+		for _, text := range strings.Split(string(b), "\n") {
+			if text == "" {
+				continue
+			}
+			ln, err := catalog.ParseLine([]byte(text))
+			if err != nil {
+				// A torn last line is the writer's to cut; anything else is for verify to name.
+				continue
+			}
+			if ln.Kind == catalog.KindWAL {
+				known[ln.Name] = ln.Plain
+			}
+		}
+	}
+	return known, nil
+}
+
+// archiveOne encrypts one queued file and gives it a line, in the order of 9.4: the object under a temporary name, fsync, rename;
+// its line, fsync; then the plain copy goes.
+func (e *Env) archiveOne(ctx context.Context, w *catalog.Writer, rc *seal.Recipients, known map[string]string, name string) (outcome, error) {
+	src := filepath.Join(e.Paths.WALArchive, name)
+	plain, size, err := hashFile(src)
+	if err != nil {
+		return 0, err
+	}
+	obj := name + ".zst.age"
+	if have, ok := known[obj]; ok {
+		if have == plain {
+			// Archived again after a crash: its line is there, so the copy only needs to go.
+			return outDuplicate, os.Remove(src)
+		}
+		// Other content under a name that has a line: it stays queued, and the status says so (backup_verify_failed).
+		return outConflict, nil
+	}
+	tl, ok := catalog.WALTimeline(obj)
+	if !ok {
+		return 0, fmt.Errorf("backup: %s has no timeline", name)
+	}
+	f, err := os.Open(src)
+	if err != nil {
+		return 0, err
+	}
+	rel := "wal/" + fmt.Sprintf("%08X", tl) + "/" + obj
+	res, err := e.putObject(rel, f, rc)
+	_ = f.Close() // before the delete below: a file that is open cannot be removed everywhere
+	if err != nil {
+		return 0, err
+	}
+	if res.PlainSHA256 != plain || res.PlainSize != size {
+		// The queued file changed while it was read: archive.sh renames a finished copy, so this is a damaged volume.
+		return 0, fmt.Errorf("backup: %s changed while it was archived", name)
+	}
+	err = w.Update(ctx, func(tx *catalog.Tx) error {
+		sys, err := e.sysID(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(catalog.Line{
+			Kind: catalog.KindWAL, Name: obj, Size: res.CipherSize, SHA256: res.CipherSHA256,
+			SysID: sys, Rcpt: rc.Hash, Timeline: tl, Plain: res.PlainSHA256,
+		})
+		return err
+	})
+	if err != nil {
+		return 0, err
+	}
+	known[obj] = plain
+	return outArchived, os.Remove(src)
+}
+
+func hashFile(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// gap writes a gap line.
+func (e *Env) gap(ctx context.Context, w *catalog.Writer, rc *seal.Recipients, reason string) error {
+	return w.Update(ctx, func(tx *catalog.Tx) error {
+		sys, err := e.sysID(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(catalog.Line{Kind: catalog.KindGap, Reason: reason, SysID: sys, Rcpt: rc.Hash})
+		return err
+	})
+}
+
+// gapOnce writes the gap line of a queue overflow unless the newest window event already is one: `.gap` stays until the queue is
+// empty, and the timer runs every minute.
+func (e *Env) gapOnce(ctx context.Context, w *catalog.Writer, rc *seal.Recipients, reason string) (bool, error) {
+	wrote := false
+	err := w.Update(ctx, func(tx *catalog.Tx) error {
+		lines, err := tx.Lines()
+		if err != nil {
+			return err
+		}
+		for i := len(lines) - 1; i >= 0; i-- {
+			l := lines[i]
+			if l.Kind == catalog.KindBase {
+				break
+			}
+			if l.Kind == catalog.KindGap && l.Reason == reason {
+				return nil
+			}
+		}
+		sys, err := e.sysID(ctx, tx)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Append(catalog.Line{Kind: catalog.KindGap, Reason: reason, SysID: sys, Rcpt: rc.Hash})
+		wrote = err == nil
+		return err
+	})
+	return wrote, err
+}
+
+// noteRecipients compares the hash of recipients.txt with the one the last run saw, notes a change with the fingerprints (9.3) and
+// keeps the new hash. The first run only keeps it.
+func (e *Env) noteRecipients(ctx context.Context, rc *seal.Recipients) bool {
+	path := filepath.Join(e.Paths.Ops, "recipients.hash")
+	old, err := readSmall(path, 128)
+	cur := rc.Hash
+	if err == nil && strings.TrimSpace(string(old)) == cur {
+		return false
+	}
+	_ = os.MkdirAll(e.Paths.Ops, 0o700)
+	_ = writeFileAtomic(path, []byte(cur+"\n"), 0o600)
+	if err != nil {
+		return false // the first run, or a state file that was lost: nothing to compare
+	}
+	if e.Note != nil {
+		e.Note(ctx, "backup.recipients", map[string]string{"old": seal.Fingerprint(strings.TrimSpace(string(old))), "new": seal.Fingerprint(cur)})
+	}
+	return true
+}
+
+// writeFileAtomic writes a small state file under a temporary name and renames it.
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	tmp := path + ".tmp"
+	_ = os.Remove(tmp)
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

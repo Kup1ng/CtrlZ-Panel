@@ -1,0 +1,217 @@
+package backup
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
+)
+
+// loadRecipients reads recipients.txt. A missing or invalid file is ErrNoRecipient, which is a state to report and not a failure.
+func (e *Env) loadRecipients() (*seal.Recipients, error) {
+	b, err := readSmall(e.Paths.recipients(), 1<<20)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrNoRecipient
+		}
+		return nil, err
+	}
+	r, err := seal.ParseRecipients(b)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNoRecipient, err)
+	}
+	return r, nil
+}
+
+func (e *Env) loadSigner() (*catalog.Signer, error) {
+	b, err := readSmall(e.Paths.signKey(), 4096)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrNotInitialised
+		}
+		return nil, err
+	}
+	return catalog.ParseSigner(b)
+}
+
+// Writer is the catalog writer of this host.
+func (e *Env) writer() (*catalog.Writer, error) {
+	s, err := e.loadSigner()
+	if err != nil {
+		return nil, err
+	}
+	return &catalog.Writer{Dir: e.Paths.Repo, Signer: s, Lock: e.Lock, Now: e.Now}, nil
+}
+
+// sysID asks the database, and falls back to the repository's own last line: a segment that waits in the queue while the database
+// is down must still be archived, and it belongs to the system the repository names.
+func (e *Env) sysID(ctx context.Context, tx *catalog.Tx) (string, error) {
+	rows, err := e.PG.Query(ctx, "SELECT system_identifier FROM pg_control_system()")
+	if err == nil && len(rows) == 1 && len(rows[0]) == 1 && catalogSysIDOK(rows[0][0]) {
+		id := rows[0][0]
+		if last, _, ok := tx.Last(); ok && last.SysID != id {
+			return "", catalog.ErrOtherSystem
+		}
+		return id, nil
+	}
+	if last, _, ok := tx.Last(); ok {
+		return last.SysID, nil
+	}
+	if err == nil {
+		err = errors.New("backup: the database answered no system identifier")
+	}
+	return "", err
+}
+
+func catalogSysIDOK(s string) bool {
+	if s == "" || len(s) > 20 {
+		return false
+	}
+	for _, c := range s {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// putObject writes zstd+age of src to repo/<rel> in the order of 9.4: a temporary name in the final directory, fsync, rename. A
+// file already at rel is replaced: an object without a line is never adopted, and one with a line is not rewritten (the caller
+// checked). The caller then appends the line, and only then removes the plain copy.
+func (e *Env) putObject(rel string, src io.Reader, rc *seal.Recipients) (seal.Result, error) {
+	return e.putStream(rel, rc, func(w io.Writer) error {
+		_, err := io.Copy(w, src)
+		return err
+	})
+}
+
+// putStream is putObject for a producer that writes the plain bytes itself (the tar of a base), in the caller's goroutine.
+func (e *Env) putStream(rel string, rc *seal.Recipients, produce func(io.Writer) error) (seal.Result, error) {
+	final := filepath.Join(e.Paths.Repo, filepath.FromSlash(rel))
+	dir := filepath.Dir(final)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return seal.Result{}, err
+	}
+	var rnd [6]byte
+	if _, err := rand.Read(rnd[:]); err != nil {
+		return seal.Result{}, err
+	}
+	tmp := filepath.Join(dir, "."+filepath.Base(final)+"."+hex.EncodeToString(rnd[:])+".tmp")
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
+		return seal.Result{}, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	sw, err := seal.NewWriter(f, rc)
+	if err != nil {
+		return seal.Result{}, err
+	}
+	perr := produce(sw)
+	res, cerr := sw.Close()
+	if err := errors.Join(perr, cerr); err != nil {
+		return seal.Result{}, err
+	}
+	if err := f.Sync(); err != nil {
+		return seal.Result{}, err
+	}
+	if err := f.Close(); err != nil {
+		return seal.Result{}, err
+	}
+	if err := os.Rename(tmp, final); err != nil {
+		return seal.Result{}, err
+	}
+	ok = true
+	syncDir(dir)
+	return res, nil
+}
+
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
+
+// CleanTemp removes the temporary objects a killed run left (a name that starts with a dot and ends in .tmp) from the repository.
+// Run at the start of every backup command. It never touches an object or a catalog file.
+func CleanTemp(root string) error {
+	for _, d := range []string{"base", "clickhouse", "secrets", "wal"} {
+		base := filepath.Join(root, d)
+		ents, err := os.ReadDir(base)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		for _, ent := range ents {
+			p := filepath.Join(base, ent.Name())
+			if ent.IsDir() {
+				sub, err := os.ReadDir(p)
+				if err != nil {
+					return err
+				}
+				for _, s := range sub {
+					if isTemp(s.Name()) {
+						_ = os.Remove(filepath.Join(p, s.Name()))
+					}
+				}
+				continue
+			}
+			if isTemp(ent.Name()) {
+				_ = os.Remove(p)
+			}
+		}
+	}
+	return nil
+}
+
+func isTemp(name string) bool { return strings.HasPrefix(name, ".") && strings.HasSuffix(name, ".tmp") }
+
+func readSmall(path string, max int64) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("backup: %s is over %d bytes", filepath.Base(path), max)
+	}
+	return b, nil
+}
+
+// setName is `<kind>-<UTC time>-<n>.zst.age` (9.4). n counts the objects of the kind made at that second so a run twice in a second
+// does not make one name twice.
+func setName(kind catalog.Kind, t time.Time, n int) string {
+	return fmt.Sprintf("%s-%s-%d.zst.age", kind, t.UTC().Format("20060102T150405Z"), n)
+}
+
+// LocalKeys are the verify keys of this host's own catalog key, for the nightly self-check. It finds corruption and a torn catalog; it
+// cannot find a compromise, which needs the owner's offline copy of verify.pub (`backup verify --verify-key`, 9.4).
+func (e *Env) LocalKeys() ([]ed25519.PublicKey, error) {
+	s, err := e.loadSigner()
+	if err != nil {
+		return nil, err
+	}
+	return []ed25519.PublicKey{s.Public()}, nil
+}

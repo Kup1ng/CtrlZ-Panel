@@ -1,0 +1,254 @@
+package restore
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"filippo.io/age"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
+)
+
+// Host is everything a restore does outside this package: the services, the recovery container and the parts that belong to other
+// packages. Each method is idempotent, since a restore killed in a step runs the step again.
+type Host interface {
+	// StopServices stops every service that writes to the database, and the database (step 2).
+	StopServices(ctx context.Context) error
+	// MoveAsideData moves the data directory of the stopped system to a new name and returns it ("" when there was no data
+	// directory). Nothing is deleted (step 3).
+	MoveAsideData(ctx context.Context) (string, error)
+	// DataDir is the host path of the new data directory, where the base is extracted (step 4).
+	DataDir() string
+	// FeedDir is the host path of the tmpfs the recovery container reads (step 5).
+	FeedDir() string
+	// Recover starts the recovery container with the settings of rec, waits until PostgreSQL has promoted and returns the new
+	// timeline's fork position. It stops the container when ctx ends (step 6). The host calls pump now and then while it waits: pump
+	// answers the requests of restore_command, since the identity is in this process and the container has no key (no goroutine
+	// is needed, the waiting loop is the host's).
+	Recover(ctx context.Context, rec Recovery, pump func(context.Context) error) (promoted time.Time, forkLSN string, err error)
+	// Verify checks the recovered database: the migration level the base line recorded, the table counts, and that recovery ended
+	// at the timeline asked for (step 7).
+	Verify(ctx context.Context, base catalog.Line) error
+	// ReplayFacts is package C1's: it brings back what a restore may not undo (9.7) and runs the key lines of step 8.
+	ReplayFacts(ctx context.Context, st State) error
+	// RestoreOthers restores ClickHouse and the secrets set to the point in time, when the catalog has them (step 9).
+	RestoreOthers(ctx context.Context, st State) error
+	// StartServices starts the services again (step 10) and runs the checks of 9.6.
+	StartServices(ctx context.Context) error
+}
+
+// Config is one `restore full`.
+type Config struct {
+	Repo       string
+	Ops        string
+	Host       Host
+	Identities []age.Identity
+	Writer     *catalog.Writer
+	Now        func() time.Time
+	// Poll is the pause of the feeder between looks at req/ (0 means its default).
+	Poll time.Duration
+}
+
+// Start does step 1 and records the open restore. It returns the plan, which the caller shows. The services are not touched yet, so a
+// refusal here (no base, a hole in the WAL, a target in the gap) leaves the system running.
+func (c Config) Start(ctx context.Context, in Inputs, flags []string) (Plan, error) {
+	if _, err := Load(Path(c.Ops)); err == nil {
+		return Plan{}, errors.New("restore: a restore is recorded already; run `restore full --resume` or `restore abort`")
+	} else if !errors.Is(err, ErrNoRestore) {
+		return Plan{}, err
+	}
+	p, err := Choose(in)
+	if err != nil {
+		return p, err
+	}
+	st := State{StartedAt: stamp(c.Now()), Step: 1, Timeline: p.Timeline, BaseName: p.Base.Name, BaseLine: p.Base.N, Flags: flags}
+	if !p.Target.IsZero() {
+		st.To = stamp(p.Target)
+	}
+	if len(p.Path) > 1 {
+		st.Parent = p.Path[len(p.Path)-2].Timeline
+	}
+	return p, Save(Path(c.Ops), st)
+}
+
+// Run does the steps from the recorded one on. A step that fails leaves restore.json at the step before it, and the error says which.
+func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
+	st, err := Load(Path(c.Ops))
+	if err != nil {
+		return err
+	}
+	if st.FinishedAt != "" {
+		return errors.New("restore: this restore is finished already")
+	}
+	steps := []struct {
+		n    int
+		name string
+		fn   func(context.Context, *State) error
+	}{
+		{2, "stop services", func(ctx context.Context, s *State) error {
+			s.StoppedAt = stamp(c.Now())
+			return c.Host.StopServices(ctx)
+		}},
+		{3, "move the data aside", func(ctx context.Context, s *State) error {
+			d, err := c.Host.MoveAsideData(ctx)
+			s.PreRestore = d
+			return err
+		}},
+		{4, "extract the base", func(ctx context.Context, s *State) error { return c.extract(p) }},
+		{5, "recovery settings", func(ctx context.Context, s *State) error { return c.writeRecovery(p) }},
+		{6, "recovery", func(ctx context.Context, s *State) error { return c.recover(ctx, p, lines, s) }},
+		{7, "verify the database", func(ctx context.Context, s *State) error { return c.Host.Verify(ctx, p.Base) }},
+		{8, "facts and key lines", func(ctx context.Context, s *State) error { return c.Host.ReplayFacts(ctx, *s) }},
+		{9, "ClickHouse and secrets", func(ctx context.Context, s *State) error { return c.Host.RestoreOthers(ctx, *s) }},
+		{10, "the restore line and the services", func(ctx context.Context, s *State) error { return c.finish(ctx, s) }},
+	}
+	for _, s := range steps {
+		if st.Step >= s.n {
+			continue
+		}
+		if err := s.fn(ctx, &st); err != nil {
+			// A failed step keeps what it learned (a moved-aside name must survive a crash after the move).
+			if s.n == 3 {
+				st.Step = 2
+				_ = Save(Path(c.Ops), st)
+			}
+			return fmt.Errorf("restore: step %d (%s): %w", s.n, s.name, err)
+		}
+		st.Step = s.n
+		if s.n == 10 {
+			st.FinishedAt = stamp(c.Now())
+		}
+		if err := Save(Path(c.Ops), st); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c Config) extract(p Plan) error {
+	f, err := os.Open(filepath.Join(c.Repo, filepath.FromSlash(BaseObjectPath(p))))
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	// The base object is age, then zstd, then tar. seal.Open yields the plain (zstd) bytes; the line signed the ciphertext hash, so a
+	// changed object is refused before a byte is trusted.
+	dir := c.Host.DataDir()
+	tmp, err := os.CreateTemp(filepath.Dir(dir), ".base-*.tar")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close() // runs before the Remove above: a file still open cannot be removed on every system
+	// The plain tar is kept in a file beside the data directory, since seal pushes into a writer and a pipe would need a goroutine;
+	// the disk must hold the base twice for a moment.
+	res, err := seal.Open(tmp, f, c.Identities, 1<<42)
+	if err == nil && res.CipherSHA256 != p.Base.SHA256 {
+		err = errors.New("the base object does not match its line")
+	}
+	if err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Seek(0, 0); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return ExtractBase(tmp, dir)
+}
+
+const confMarker = "# ctrlz restore: recovery settings\n"
+
+// writeRecovery appends the settings to postgresql.auto.conf and makes recovery.signal. The file is replaced whole through a temporary
+// name, and a block of an earlier try of this step is cut first, so the step can run again.
+func (c Config) writeRecovery(p Plan) error {
+	rec := Recovery{Target: p.Target, Timeline: p.Timeline}
+	dir := c.Host.DataDir()
+	path := filepath.Join(dir, "postgresql.auto.conf")
+	old, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if i := strings.Index(string(old), confMarker); i >= 0 {
+		old = old[:i]
+	}
+	tmp, err := os.CreateTemp(dir, ".auto.conf-*")
+	if err != nil {
+		return err
+	}
+	_, err = tmp.WriteString(string(old) + confMarker + rec.AutoConf())
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	return touch(filepath.Join(dir, "recovery.signal"))
+}
+
+func (c Config) recover(ctx context.Context, p Plan, lines []catalog.Line, s *State) error {
+	feed := c.Host.FeedDir()
+	for _, d := range []string{"req", "out"} {
+		if err := os.MkdirAll(filepath.Join(feed, d), 0o700); err != nil {
+			return err
+		}
+	}
+	fd := &Feeder{Repo: c.Repo, Dir: feed, Lines: lines, Identities: c.Identities, Poll: c.Poll}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pump := func(ctx context.Context) error { _, err := fd.Step(ctx); return err }
+	promoted, fork, err := c.Host.Recover(rctx, Recovery{Target: p.Target, Timeline: p.Timeline, FetchPath: DefaultFetchPath}, pump)
+	if err != nil {
+		return err
+	}
+	s.PromotedAt, s.ForkLSN = stamp(promoted), fork
+	return nil
+}
+
+// finish appends the restore line (carrying the earlier ones forward, which catalog.Writer does at a month's rotation) and starts the
+// services.
+func (c Config) finish(ctx context.Context, s *State) error {
+	err := c.Writer.Update(ctx, func(tx *catalog.Tx) error {
+		last, _, ok := tx.Last()
+		if !ok {
+			return errors.New("the catalog is empty")
+		}
+		_, err := tx.Append(catalog.Line{
+			Kind: catalog.KindRestore, SysID: last.SysID,
+			Restore: &catalog.RestoreInfo{
+				To: s.To, Flags: s.Flags, Timeline: s.Timeline, Parent: s.Parent, ForkLSN: s.ForkLSN,
+				StoppedAt: s.StoppedAt, PromotedAt: s.PromotedAt,
+			},
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return c.Host.StartServices(ctx)
+}
+
+// Abort drops the record of a restore that has not passed step 2, which touched nothing. After it the services have been stopped and
+// the data moved, and only `restore full` can close the restore.
+func (c Config) Abort() error {
+	st, err := Load(Path(c.Ops))
+	if err != nil {
+		return err
+	}
+	if st.Step >= 2 {
+		return errors.New("restore: the services were stopped; finish the restore with `restore full --resume`")
+	}
+	return os.Remove(Path(c.Ops))
+}
