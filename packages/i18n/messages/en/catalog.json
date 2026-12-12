@@ -1,0 +1,622 @@
+{
+  "nav": {
+    "catalog": "Catalogue"
+  },
+  "pages": {
+    "catalog": {
+      "title": "Catalogue",
+      "subtitle": "Filters, services, the Iranian lists and GeoIP: what is built, what waits for you, and what each node has."
+    }
+  },
+  "tabs": {
+    "label": "Catalogue sections",
+    "status": "Status",
+    "changes": "Changes to confirm",
+    "changesCount": "Changes to confirm ({count})",
+    "filters": "Filters",
+    "services": "Services",
+    "lists": "Iranian lists",
+    "geoip": "GeoIP",
+    "coverage": "Coverage"
+  },
+  "trigger": {
+    "schedule": "Scheduled",
+    "admin": "By an admin",
+    "bundle": "From a bundle",
+    "fixture": "Test data",
+    "restore": "A restore"
+  },
+  "versionState": {
+    "staged": "Being built",
+    "current": "Current",
+    "previous": "Previous",
+    "retired": "Retired",
+    "failed": "Failed"
+  },
+  "request": {
+    "kinds": {
+      "rebuild": "Build",
+      "accept": "Accept",
+      "reject": "Reject",
+      "reopen": "Reopen",
+      "restore": "Restore",
+      "check_domains": "Domain check"
+    },
+    "queued": {
+      "title": "{kind}: waiting",
+      "text": "The worker has the request and will start within seconds."
+    },
+    "running": {
+      "title": "{kind}: running",
+      "text": "The worker is on it. This page asks again every few seconds."
+    },
+    "done": {
+      "title": "{kind}: done",
+      "text": "The lists on this page are asked again."
+    },
+    "failed": {
+      "title": "{kind}: failed",
+      "text": "The request failed."
+    }
+  },
+  "requestErrors": {
+    "catalog_build_failed": "The build failed or its checks refused the release. Nothing was changed.",
+    "crashed": "The worker stopped in the middle of the build.",
+    "files_missing": "A source has lost files that the build needs. Fetch it again or switch it off.",
+    "base_missing": "There is no accepted base, so nothing can be built.",
+    "gate_refused": "A line of the gate marked as stopping a release failed.",
+    "import_failed": "A source file could not be read.",
+    "unknown": "The request ended with a reason this page has no words for."
+  },
+  "domainRefused": {
+    "denylist": "It is on the infrastructure denylist.",
+    "public_suffix": "It is a public suffix, or not a name of two labels at least.",
+    "other_service": "Another service already holds this domain.",
+    "parent": "It is a parent domain that a child service may not take.",
+    "limit": "The service already has the most domains it may have (14)."
+  },
+  "status": {
+    "loading": "Loading the status",
+    "asked": "Asked. The worker starts within seconds.",
+    "updatesLink": "Open the Updates page for the three classes of this catalogue",
+    "building": {
+      "title": "A request is running",
+      "text": "A build, a restore or a decision is queued or running. The buttons are off until it ends."
+    },
+    "failed": {
+      "title": "Version {version} failed"
+    },
+    "owed": {
+      "title": "A restore is owed",
+      "text": "{count, plural, one {# never-proxied name is} other {# never-proxied names are}} missing from the set that was swapped back. The worker restores by itself; this stays until a new version is released."
+    },
+    "held": {
+      "title": "{count, plural, one {# source waits} other {# sources wait}} for you",
+      "text": "A new revision was held back and the catalogue keeps the accepted one until you decide.",
+      "open": "Open the changes"
+    },
+    "empty": {
+      "title": "No version released yet",
+      "text": "The catalogue has not built its first version. Build now makes one from the accepted revisions. Until a version is released, the service and filter settings that people save are kept but do not act on DNS yet; their own domain rules work now."
+    },
+    "current": {
+      "title": "Current version"
+    },
+    "previous": {
+      "title": "Previous version"
+    },
+    "facts": {
+      "built": "Built",
+      "released": "Released",
+      "notReleased": "Not released",
+      "buildTime": "Build time",
+      "seconds": "{count, plural, one {# second} other {# seconds}}",
+      "sources": "Sources that changed",
+      "noSources": "None"
+    },
+    "changes": {
+      "label": "Changes against the version before",
+      "filters": "Filter entries",
+      "services": "Services",
+      "neverAdded": "Never-proxied names added",
+      "neverRemoved": "Never-proxied names removed"
+    },
+    "rebuild": {
+      "open": "Build now",
+      "title": "Build a new version now?",
+      "text": "The worker builds a version from the accepted revisions and your edits, checks every table, and releases it only if the checks pass. If they fail, nothing changes.",
+      "confirm": "Build now"
+    },
+    "restore": {
+      "open": "Restore previous",
+      "title": "Go back to the previous version?",
+      "text": "A new version is built from the revisions that version used, and released. Version {version} stays in the list. The sources below go back; the rest stay as they are.",
+      "personOnly": "A source that can take never-proxied names with it goes back only from its own row below, where you see how many leave.",
+      "confirm": "Restore"
+    },
+    "restoreSources": {
+      "title": "Go back one source",
+      "text": "Its newest earlier revision becomes the accepted one, and the one in use is rejected.",
+      "leaves": "{count, plural, one {# never-proxied name leaves} other {# never-proxied names leave}} at most",
+      "leavesUnknown": "The number of never-proxied names that leave is not known",
+      "open": "Restore"
+    },
+    "nodes": {
+      "title": "Nodes",
+      "text": "The catalogue version each node reports.",
+      "behind": "{count, plural, one {# node is} other {# nodes are}} behind the current version.",
+      "empty": "No node has been added yet.",
+      "lag": {
+        "current": "On the current version",
+        "behind": "Behind",
+        "none": "Has not reported"
+      }
+    }
+  },
+  "changes": {
+    "loading": "Loading the changes",
+    "empty": {
+      "title": "Nothing waits for you",
+      "text": "No revision is held, no service keeps old rows, and nothing was rejected."
+    },
+    "held": {
+      "title": "Revisions that wait",
+      "text": "The accepted revision stays in use until you accept or reject the new one.",
+      "chip": "Held"
+    },
+    "reasons": {
+      "label": "Why it was held",
+      "size": {
+        "title": "Size.",
+        "text": "The number of entries differs from the accepted revision by more than 30%."
+      },
+      "churn": {
+        "title": "Churn.",
+        "text": "Added and removed names together pass the limit of the source."
+      },
+      "parse_rate": {
+        "title": "Unreadable lines.",
+        "text": "More than 1% of the lines could not be read."
+      },
+      "range": {
+        "title": "Range.",
+        "text": "The size is outside what the source is expected to have, or it could take the never-proxied list over its limit."
+      },
+      "licence": {
+        "title": "Licence changed.",
+        "text": "Read both texts below before you accept."
+      },
+      "uncompared": {
+        "title": "Not compared.",
+        "text": "The accepted revision has no files, so the change could not be measured."
+      },
+      "coverage": {
+        "title": "Coverage.",
+        "text": "The Iranian space of the file differs too much from the one in use."
+      },
+      "base": {
+        "title": "Base.",
+        "text": "A base revision always waits for a person."
+      }
+    },
+    "facts": {
+      "now": "Entries in use",
+      "new": "Entries in the new one",
+      "added": "Added",
+      "removed": "Removed",
+      "fetched": "Fetched",
+      "neverLeaving": "Never-proxied rows that leave",
+      "none": "None"
+    },
+    "sample": {
+      "added": "Names added (a sample)",
+      "removed": "Names removed (a sample)"
+    },
+    "licence": {
+      "accepted": "Licence in use",
+      "new": "Licence of the new revision",
+      "none": "No text"
+    },
+    "decision": {
+      "asked": "Asked. The worker starts within seconds.",
+      "note": "Note (optional)",
+      "accept": {
+        "open": "Accept",
+        "title": "Accept the new revision of {source}?",
+        "text": "The new revision replaces the accepted one for {source} and is built into the next version. The old one is kept as the previous revision.",
+        "confirm": "Accept"
+      },
+      "reject": {
+        "open": "Reject",
+        "title": "Reject the new revision of {source}?",
+        "text": "Its files are deleted and it is not offered again until you reopen it. The accepted revision of {source} stays in use.",
+        "confirm": "Reject"
+      },
+      "reopen": {
+        "open": "Reopen",
+        "title": "Reopen a rejected revision of {source}?",
+        "text": "The rejected row is deleted, so the next run brings the content through every check again.",
+        "confirm": "Reopen"
+      }
+    },
+    "kept": {
+      "title": "Services that kept their old rows",
+      "text": "The new import would add or remove too many rows of these services, so their previous rows stay until you take the new ones.",
+      "counts": "{added} rows added, {removed} removed",
+      "take": "Take the new rows",
+      "limit": "Over its limit of rows: these rows cannot be taken",
+      "takeAll": "Take all ({count})",
+      "confirmTitle": "{count, plural, one {Take the new rows of # service?} other {Take the new rows of # services?}}",
+      "confirmText": "A build is asked for with the digest of the rows you saw. If the rows changed since, the old ones stay and the service is listed again.",
+      "confirm": "Take the new rows"
+    },
+    "rejected": {
+      "title": "Rejected revisions",
+      "text": "A rejected revision is not offered again until you reopen it."
+    }
+  },
+  "filters": {
+    "title": "Filters and modes",
+    "text": "Each mode with its entries and its sources.",
+    "loading": "Loading the filters",
+    "empty": {
+      "title": "No filter yet",
+      "text": "The first build makes the filters."
+    },
+    "entries": "{count, plural, one {# entry} other {# entries}}",
+    "state": {
+      "ok": "In use",
+      "unavailable": "Unavailable",
+      "stale": "Stale"
+    }
+  },
+  "sources": {
+    "title": "Sources",
+    "text": "Every source with its licence, its age and its error. A source that is off is not fetched.",
+    "loading": "Loading the sources",
+    "empty": "No source is registered.",
+    "licence": "Licence",
+    "lastSuccess": "Last success",
+    "lastChecked": "Last check",
+    "entries": "Entries",
+    "never": "Never",
+    "lastError": "Last error: {error}",
+    "failures": "{count, plural, one {# failure in a row} other {# failures in a row}}",
+    "required": "Always on",
+    "on": "On",
+    "off": "Off",
+    "switchLabel": "Fetch {name}",
+    "switchedOn": "{name} is on.",
+    "switchedOff": "{name} is off.",
+    "state": {
+      "ok": "In use",
+      "failing": "Failing",
+      "stale": "Stale",
+      "held": "Held",
+      "off": "Off",
+      "near_limit": "Near its limit"
+    },
+    "errors": {
+      "unreachable": "The source could not be reached.",
+      "refused": "The source refused the request.",
+      "too_large": "The file is larger than the limit.",
+      "bad_file": "The file is not in the expected form.",
+      "import_failed": "The file could not be read.",
+      "held": "A new revision is held for you.",
+      "no_space": "There is no room for another set of files.",
+      "empty": "The file has no entries.",
+      "size": "The size changed too much.",
+      "churn": "Too many names changed.",
+      "parse_rate": "Too many lines could not be read.",
+      "range": "The size is outside the expected range.",
+      "licence": "The licence changed.",
+      "uncompared": "There is nothing to compare with.",
+      "coverage": "The coverage changed too much.",
+      "base": "The base waits for a person.",
+      "files_missing": "Files of the accepted revision are missing.",
+      "unknown": "The reason has no words here."
+    }
+  },
+  "services": {
+    "title": "Services",
+    "text": "Every service of the catalogue. Edits take effect at the next build.",
+    "searchPlaceholder": "Name or slug of a service",
+    "loading": "Loading the services",
+    "listLabel": "Services",
+    "more": "Show more",
+    "open": "Open",
+    "check": "Check domains now",
+    "checkAsked": "Asked. The worker checks the domains within seconds.",
+    "iranian": "Iranian",
+    "risk": "High risk",
+    "noRegions": "None",
+    "noLogo": "A letter",
+    "domainCount": "{count, plural, one {# domain} other {# domains}}",
+    "state": {
+      "available": "Available",
+      "deprecated": "No longer updated"
+    },
+    "origin": {
+      "admin": "Added by an admin"
+    },
+    "flags": {
+      "dead": "Dead domains",
+      "registered_again": "Registered again",
+      "name_unreviewed": "Name not read",
+      "one_domain": "One domain"
+    },
+    "filters": {
+      "category": "Category",
+      "state": "State",
+      "all": "All",
+      "review": "Review list"
+    },
+    "empty": {
+      "title": "No services yet",
+      "text": "The first build makes the list.",
+      "filteredTitle": "No service matches",
+      "filteredText": "Change the search or the filters.",
+      "clear": "Clear the filters"
+    },
+    "fields": {
+      "slug": "Slug",
+      "slugHint": "Lower case letters, digits and single hyphens. It never changes after it is saved.",
+      "nameEn": "Name in English",
+      "nameFa": "Name in Persian",
+      "category": "Category",
+      "categoryPlaceholder": "Choose a category",
+      "domains": "Domains",
+      "domainsHint": "One a line, at most 14. Each matches the name and everything under it.",
+      "regions": "Allowed countries",
+      "regionsHint": "Two-letter codes separated by spaces. Leave empty for every country.",
+      "logo": "Logo",
+      "logoHint": "A name from the logo list. Leave empty to show the first letter.",
+      "iranian": "An Iranian service",
+      "iranianHint": "Its domains go onto the never-proxied list, and it is never redirected.",
+      "risk": "High risk",
+      "wire": "Number in logs"
+    },
+    "errors": {
+      "slug": "Use lower case letters, digits and single hyphens.",
+      "slug_long": "The slug has at most 48 characters.",
+      "category": "Choose a category.",
+      "name_en": "Write a name in English, up to 64 characters.",
+      "name_fa": "Write a name with a Persian letter, up to 64 characters.",
+      "domains": "Add one domain at least.",
+      "domains_many": "A service has at most 14 domains.",
+      "domain_invalid": "A domain has two labels at least and no space.",
+      "regions": "Write each country as two capital letters."
+    },
+    "add": {
+      "open": "Add a service",
+      "title": "Add a service",
+      "text": "A service you add stays in the catalogue for good: profiles may hold it, so it can be deprecated but not removed.",
+      "submit": "Add",
+      "created": "{name} was added."
+    },
+    "panel": {
+      "title": "Service",
+      "loading": "Loading the service",
+      "missing": "This service is not in the catalogue.",
+      "edit": "Edit",
+      "saved": "{name} was saved.",
+      "deprecate": "Deprecate",
+      "deprecateAsk": "Deprecate this service?",
+      "deprecateText": "It stays in every profile that has it and keeps acting, but it is no longer offered when a profile chooses a service.",
+      "deprecated": "{name} is deprecated.",
+      "restore": "Make available",
+      "restoreAsk": "Offer this service again?",
+      "restored": "{name} is available again.",
+      "keep": "Keep"
+    },
+    "domains": {
+      "title": "{count, plural, one {# domain} other {# domains}}",
+      "origin": {
+        "base": "From the base",
+        "import": "From the import",
+        "admin": "Added by an admin"
+      },
+      "check": {
+        "unknown": "Not checked",
+        "alive": "Alive",
+        "dead": "Dead"
+      },
+      "full": "Exact name",
+      "add": "Add a domain",
+      "addButton": "Add",
+      "added": "{name} was added.",
+      "removeLabel": "Remove {name}",
+      "removeConfirm": "Remove",
+      "deadSince": "Dead {when}",
+      "reregistered": "Registered again {when}"
+    }
+  },
+  "lists": {
+    "title": "Iranian lists",
+    "text": "The three lists that decide what is never blocked and never redirected. Every change is audited and keeps its note.",
+    "searchPlaceholder": "A name in the list",
+    "switchLabel": "Lists",
+    "loading": "Loading the list",
+    "more": "Show more",
+    "names": {
+      "protected": {
+        "name": "Protected names",
+        "text": "Banks, payment, government, universities and operators. No filter ever blocks them.",
+        "addText": "A name here, and everything under it, is dropped from every filter.",
+        "removeText": "will be blocked by filters again from the next build."
+      },
+      "noRedirect": {
+        "name": "Never-proxied",
+        "text": "Names that are never sent through a redirect, even when a rule asks for it.",
+        "addText": "A name here, and everything under it, is never redirected. Names under the Iranian top-level domain are covered already.",
+        "removeText": "can be redirected again from the next build."
+      },
+      "infra": {
+        "name": "Infrastructure denylist",
+        "text": "Names of shared infrastructure that no service may take as its own.",
+        "addText": "A name here may not be a domain of any service.",
+        "removeText": "may be taken by a service again from the next build."
+      }
+    },
+    "private": {
+      "title": "This list is never shown to users",
+      "text": "It is kept in the private bundle. No tenant page or route shows it."
+    },
+    "origin": {
+      "label": "Origin",
+      "all": "All",
+      "base": "Base",
+      "import": "Import",
+      "admin": "Admin"
+    },
+    "scope": {
+      "domain": "The name and everything under it",
+      "host": "This exact name"
+    },
+    "flags": {
+      "filtered-in-iran": "Filtered in Iran"
+    },
+    "empty": {
+      "title": "The list is empty",
+      "text": "Add a name, or wait for the first import.",
+      "filteredTitle": "No name matches",
+      "filteredText": "Change the search or the origin."
+    },
+    "add": {
+      "open": "Add a name",
+      "title": "Add a name",
+      "pattern": "Name",
+      "scope": "Scope",
+      "confirm": "Add",
+      "done": "The name was added."
+    },
+    "remove": {
+      "open": "Remove",
+      "label": "Remove {name}",
+      "title": "Remove this name?",
+      "confirm": "Remove",
+      "done": "The name was removed."
+    },
+    "note": {
+      "label": "Note (required)"
+    }
+  },
+  "overrides": {
+    "title": "Overrides",
+    "text": "Every change an admin made on top of the base and the imports. Undo puts the earlier state back at the next build.",
+    "loading": "Loading the overrides",
+    "empty": "No override yet.",
+    "undo": "Undo",
+    "undoLabel": "Undo the override of {name}",
+    "permanent": "A service that was added stays for good. Deprecate it instead.",
+    "target": {
+      "service": "Service",
+      "serviceDomain": "Service domain",
+      "alias": "Alias",
+      "protected": "Protected list",
+      "noRedirect": "Never-proxied list",
+      "infra": "Infrastructure denylist"
+    },
+    "op": {
+      "add": "Added",
+      "remove": "Removed",
+      "set": "Set"
+    },
+    "confirm": {
+      "title": "Undo this override?",
+      "textAdd": "{name} goes back to what the base and the imports say.",
+      "textRemove": "{name} is put back as the base and the imports have it.",
+      "confirm": "Undo",
+      "done": "The override was undone."
+    }
+  },
+  "geoip": {
+    "title": "GeoIP files",
+    "text": "City, country and network files in use. The three are swapped together.",
+    "loading": "Loading the files",
+    "empty": {
+      "title": "No file yet",
+      "text": "The first monthly import has not run. The class on the Updates page brings the files in."
+    },
+    "kinds": {
+      "city": "City",
+      "country": "Country",
+      "asn": "Network"
+    },
+    "version": "Version",
+    "built": "Built",
+    "size": "Size",
+    "active": "In use",
+    "inactive": "Not in use",
+    "missing": "Missing",
+    "next": "Next try {when}",
+    "nextNone": "No try is planned",
+    "lookup": {
+      "title": "Look an address up",
+      "text": "Asks the files in use. Nothing is stored.",
+      "label": "Address",
+      "submit": "Look up",
+      "address": "Address",
+      "country": "Country",
+      "city": "City",
+      "network": "Network",
+      "unknown": "Not known"
+    },
+    "credit": "IP geolocation data is by {name}."
+  },
+  "coverage": {
+    "loading": "Loading the coverage",
+    "empty": {
+      "title": "No version yet",
+      "text": "The coverage is computed for a released version."
+    },
+    "gate": {
+      "title": "Checks of version {version}",
+      "text": "A failed line that stops a release keeps the version from being released. Any other failed line is a note.",
+      "required": "Stops a release",
+      "count": "{count, plural, one {# case} other {# cases}}",
+      "look": {
+        "pass": "Passed",
+        "fail_stops": "Failed, stops a release",
+        "fail": "Failed, a note"
+      },
+      "lines": {
+        "S1": "Slugs, ids and categories are valid and unique.",
+        "S2": "Every reviewed service counts.",
+        "S3": "No domain is on the denylist or a public suffix, and none has two owners.",
+        "S4": "Every domain of an Iranian service is under the Iranian suffixes or on the never-proxied list.",
+        "S5": "The ranks of the never-proxied list hold.",
+        "S6": "Coverage of the names of the reference list.",
+        "S7": "No service has one domain without a review.",
+        "S8": "Every mode of every filter has a source with an accepted revision.",
+        "S9": "The held-out sample is covered.",
+        "S10": "Every logo has its file. Persian names nobody has read are counted.",
+        "S11": "The never-proxied, protected and denylist lists have their size.",
+        "unknown": "A line this page has no words for."
+      }
+    },
+    "categories": {
+      "title": "Services per category",
+      "text": "How many services each category has, with one domain, and Iranian.",
+      "category": "Category",
+      "services": "Services",
+      "oneDomain": "One domain",
+      "iranian": "Iranian"
+    },
+    "iranian": {
+      "title": "Iranian services",
+      "text": "Services that are never redirected.",
+      "empty": "No Iranian service.",
+      "domains": "{count, plural, one {# domain} other {# domains}}"
+    },
+    "one": {
+      "title": "Services with one domain",
+      "text": "A service with one domain needs a review before it counts.",
+      "empty": "No service has one domain.",
+      "reviewed": "Reviewed",
+      "unreviewed": "Not reviewed"
+    },
+    "offline": "The names of the reference list that no service covers are in the offline report of the service gate, not on this page."
+  },
+  "exampleDomain": "example.com"
+}
