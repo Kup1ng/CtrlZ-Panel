@@ -33,7 +33,7 @@ import {PlainCopyButton} from "../nodes/PlainCopyButton.tsx";
 import {BlockSkeleton} from "../shared/BlockSkeleton.tsx";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {gridState, PagedGrid} from "../shared/PagedGrid.tsx";
-import {keepRetry} from "../shared/restoreFocus.ts";
+import {keepFocus, keepRetry} from "../shared/restoreFocus.ts";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {hasContext, REPLY_MAX, replyProblem, statusMoves} from "./feedbackParts.ts";
 
@@ -233,7 +233,8 @@ function FeedbackItem({tenantId, id, onClose}: {tenantId: string; id: string; on
                 size="sm"
                 variant="secondary"
                 isDisabled={pending}
-                onPress={() => void run(() => setStatus.mutateAsync({status: move, updated_at: data.updated_at}))}
+                // The button that was pressed leaves with the old status (Close is not offered to a closed item), so the focus is given back to the dialog, or Escape would reach <body> and not close it.
+                onPress={() => keepFocus(() => run(() => setStatus.mutateAsync({status: move, updated_at: data.updated_at})))}
                 data-testid={`feedback-move-${move}`}
               >
                 {t(`feedback.item.move.${data.status === "closed" ? "reopen" : move}`)}

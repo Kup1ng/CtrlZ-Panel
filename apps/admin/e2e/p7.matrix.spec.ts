@@ -6,7 +6,7 @@ import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 import {expectMatrixPage} from "@ctrlz/ui/testing/matrixAssert.ts";
 
 import {allowAdminErrors, err, type Handlers, type Lang, openAdmin, p7Text} from "./admin-support.ts";
-import {dialogOf, p7World} from "./p7-support.ts";
+import {dialogOf, headerAction, p7World} from "./p7-support.ts";
 
 // The smoke case of every P7 admin screen and dialog (p7-admin-ops 13.7, spec 17.1, 19.2) on all 12 projects (three widths, two languages, two
 // themes): the page renders in the project's language, direction and theme, has no sideways scroll, carries dark text on the accent, and has no
@@ -46,9 +46,8 @@ const SCREENS: Screen[] = [
   {
     name: "tenant-suspend-dialog",
     path: `/users/${TENANT_A}`,
-   
     after: async (page, lang) => {
-      await page.getByRole("button", {name: p7Text(lang, "tenant.actions.suspend")}).click();
+      await headerAction(page, lang, p7Text(lang, "tenant.actions.suspend"));
       await expect(dialogOf(page, p7Text(lang, "tenant.suspend.title"))).toBeVisible();
     },
   },

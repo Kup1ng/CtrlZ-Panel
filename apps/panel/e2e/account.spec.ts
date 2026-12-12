@@ -409,9 +409,9 @@ for (const {lang, dir} of LANGS) {
         const mock = await open(context, baseURL, {handlers: {"POST /account/password": {status: 204}}});
         await gotoAccount(page, lang);
         await open_(page);
-        await expect(page.getByRole("meter")).toHaveCount(0);
+        await expect(row(page, "password").getByRole("meter")).toHaveCount(0);
         await row(page, "password").locator('input[name="new_password"]').fill(STRONG_PASSWORD);
-        await expect(page.getByRole("meter")).toBeVisible();
+        await expect(row(page, "password").getByRole("meter")).toBeVisible();
         await row(page, "password").getByRole("button", {name: A("password.save")}).click();
         await expect(page.getByText(A("password.done"))).toBeVisible();
         expect(bodies(mock, "POST", "/account/password")).toEqual([{new_password: STRONG_PASSWORD}]);

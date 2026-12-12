@@ -21,8 +21,8 @@ for (const {lang, dir} of LANGS) {
       const w = p7World({claims: [wide, host, held]});
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await gotoShell(page, lang as Lang, "/claims", P("claims.title"));
-      await expect(page.getByTestId(`claim-${wide.id}`)).toBeVisible();
-      await expect(page.getByTestId(`claim-${host.id}`)).toHaveCount(0);
+      await expect(page.getByTestId(`claim-tenant-${wide.id}`)).toBeVisible();
+      await expect(page.getByTestId(`claim-tenant-${host.id}`)).toHaveCount(0);
       await page.getByTestId(`claim-approve-${wide.id}`).click();
       const dialog = dialogOf(page, P("claims.approve.title"));
       await expect(dialog).toContainText("203.0.113.0/24");
@@ -38,8 +38,11 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await gotoShell(page, lang as Lang, "/claims", P("claims.title"));
       await expect(page.getByTestId("claims-suspend")).toBeDisabled();
-      await page.getByTestId(`claim-select-${wide.id}`).click();
-      await page.getByTestId(`claim-select-${second.id}`).click();
+      // The checkbox of a row has no label to click (its name is an aria-label), so it is ticked the way the keyboard does it.
+      for (const claim of [wide, second]) {
+        await page.getByRole("checkbox", {name: P("claims.select", {cidr: claim.cidr})}).focus();
+        await page.keyboard.press("Space");
+      }
       await page.getByTestId("claims-suspend").click();
       const dialog = dialogOf(page, P("claims.suspend.title"));
       await pickReason(page, lang as Lang, dialog, "abuse");

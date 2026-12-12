@@ -55,6 +55,30 @@ describe("the P7 mock", () => {
     expect(status(list("hello"))).toBe(400);
   });
 
+  it("makes a user on the default plan when the body names none, and on the named plan otherwise", () => {
+    const mock = createP7Mock();
+    const create = (body: Record<string, unknown>) => run(mock, "POST /users", call("POST", "/users", {body})) as {status: number; body: {tenant_id: string}};
+    const first = create({phone: "09121110001", locale: "fa"});
+    const other = mock.state.plans.find((p) => !p.is_default)!;
+    const second = create({phone: "09121110002", locale: "fa", plan_id: other.id});
+    expect(first.status).toBe(201);
+    expect(mock.state.tenants.find((t) => t.tenant_id === first.body.tenant_id)?.plan_id).toBe(mock.state.plans.find((p) => p.is_default)!.id);
+    expect(mock.state.tenants.find((t) => t.tenant_id === second.body.tenant_id)?.plan_id).toBe(other.id);
+    expect(code(create({phone: "09121110002", locale: "fa"}))).toBe("phone_unavailable");
+    expect(mock.state.writes).toEqual(["POST /users", "POST /users"]);
+  });
+
+  it("shows the effective limit of a tenant with an override, and a plan write moves no account row", () => {
+    const mock = createP7Mock();
+    const b = mock.state.tenants.find((t) => t.tenant_id === TENANT_B)!;
+    expect(b.limits.find((l) => l.key === "max_profiles")).toMatchObject({limit: 50, custom: true});
+    const before = JSON.stringify(mock.state.tenants);
+    const plan = mock.state.plans[1]!;
+    const reply = run(mock, "PUT /plans/{id}", call("PUT", `/plans/${plan.id}`, {body: {name: plan.name, description: "More room"}}));
+    expect(status(reply)).toBeLessThan(400);
+    expect(JSON.stringify(mock.state.tenants)).toBe(before);
+  });
+
   it("lists only the erasures of the model and the feedback of one tenant when asked", () => {
     const mock = createP7Mock({erasures: [erasureFixture()], feedback: [feedbackFixture(), feedbackFixture({tenant_id: TENANT_B})]});
     const list = run(mock, "GET /feedback", call("GET", "/feedback", {query: new URLSearchParams({tenant_id: TENANT_B})})) as {body: {items: {tenant_id: string}[]}};

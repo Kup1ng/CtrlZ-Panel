@@ -51,6 +51,7 @@ export function TenantPage({id}: {id: string}) {
     return (
       <>
         <BackToUsers />
+        <PageHeader icon="users" title={t("tenant.title")} />
         <div role="status" aria-busy="true" aria-label={t("tenant.loading")} className="flex flex-col gap-4">
           <Skeleton className="h-16 w-full rounded-(--radius-box)" />
           <Skeleton className="h-64 w-full rounded-(--radius-box)" />
@@ -63,6 +64,8 @@ export function TenantPage({id}: {id: string}) {
     return (
       <>
         <BackToUsers />
+        {/* A page has one h1 in every state, so the title of the page stands here while there is no phone number to name it. */}
+        <PageHeader icon="users" title={t("tenant.title")} />
         {hasCode(tenant.error, "not_found") ? (
           <SectionEmpty icon="users" title={t("tenant.notFound.title")} description={t("tenant.notFound.text")} size="md" />
         ) : (

@@ -2,7 +2,7 @@ import {adminAnnouncementFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts"
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
 import {allowAdminErrors, createTrigger, gotoShell, LANGS, openAdmin, p7Text, type Lang} from "./admin-support.ts";
-import {dialogOf, p7World} from "./p7-support.ts";
+import {dialogOf, p7World, switchOf} from "./p7-support.ts";
 
 // p7-admin-ops 13.7 `announcements.spec`: the Announcements page and its Maintenance tab on the mock of `p7Mock.ts`. A new announcement shows both
 // previews and the reach before it is sent; one that has started takes new texts and a new end only; cancel stops a live one at once; the maintenance
@@ -28,6 +28,8 @@ for (const {lang, dir} of LANGS) {
       await expect(dialog.getByTestId("announcement-preview")).toBeVisible();
       await dialog.getByTestId("announcement-save").click();
       await expect.poll(() => w.p7.state.announcements.length).toBe(1);
+      // It starts now, so it is live, and the page opens on Scheduled.
+      await page.getByRole("tab", {name: P("announcements.tabs.live")}).click();
       await expect(page.getByText("Maintenance tonight")).toBeVisible();
     });
 
@@ -39,7 +41,7 @@ for (const {lang, dir} of LANGS) {
       await page.getByTestId(`announcement-edit-${live.id}`).click();
       const dialog = dialogOf(page, P("announcements.form.editTitle"));
       await expect(dialog.getByTestId("announcement-started-note")).toBeVisible();
-      await expect(dialog.getByTestId("announcement-banner")).toBeDisabled();
+      await expect(dialog.getByRole("switch", {name: P("announcements.form.banner")})).toBeDisabled();
     });
 
     test("Cancel stops a live announcement and it leaves the live tab", async ({page, context, baseURL}) => {
@@ -60,7 +62,7 @@ for (const {lang, dir} of LANGS) {
       const panel = page.getByTestId("maintenance");
       await expect(panel).toBeVisible();
       await expect(page.getByTestId("maintenance-save")).toBeDisabled();
-      await panel.getByTestId("maintenance-switch").click();
+      await switchOf(panel, P("maintenance.switch")).click();
       await expect(panel).toContainText(P("maintenance.needText"));
       await panel.getByTestId("maintenance-text-fa").fill("نگه‌داری");
       await panel.getByTestId("maintenance-text-en").fill("Maintenance");

@@ -30,6 +30,7 @@ url https://admin.example.ir/fa/updates https://other.example/terms in .next/ # 
 url https://example.test/unblock in .next/ # the example address in the text of the public API document that the API docs page shows (the unblock link a request takes). The host is under `.test`, a TLD reserved by RFC 2606, and the text is shown and never fetched
 url https://[ in .next/ # the start of a pattern in the public API document that the API docs page shows (the `pattern` of the unblock link, `^https://[^...]*$`, a class that refuses white space and control characters, next to the doh_url pattern above). The scan reads the pattern as a URL whose authority is the bracket. Text for a developer to read, never a request
 url http://example.org/generate_204 in .next/ # the example probe address in the help text and the error text of the Xray probe field (nodes.json, en): a reserved example domain, shown to the person and never fetched
+url https://panel.example.ir/invite in .next/ # the fixture invite link that the P7 mock writes when an invite is renewed (packages/api-client/src/testing/p7Mock.ts, mock mode and tests only): the shape the API writes (a link and a #fragment), shown and copied by the page and never fetched. example.ir is a placeholder host
 
 # --- The server tree (.next/standalone): Next and its dependencies --------------------------------
 # Placeholders and template pieces: the URL is made at run time from the request's own host or is a

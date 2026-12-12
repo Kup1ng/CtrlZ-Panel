@@ -88,8 +88,8 @@ export function plusPlanFixture(over: Partial<Plan> = {}): Plan {
   });
 }
 
-/** `used` of each limit for a tenant with a few of everything; `max_rules_per_request` has none (7.4). */
-function usageFor(plan: Plan, over: Partial<Record<(typeof LIMIT_KEYS)[number], number>>, custom: readonly (typeof LIMIT_KEYS)[number][]): TenantView["limits"] {
+/** `used` of each limit for a tenant with a few of everything; `max_rules_per_request` has none (7.4). `custom` is the override of a limit: the limit of a view is the effective one, so it is that value and not the plan's. */
+function usageFor(plan: Plan, over: Partial<Record<(typeof LIMIT_KEYS)[number], number>>, custom: Partial<Record<(typeof LIMIT_KEYS)[number], number>>): TenantView["limits"] {
   const used: Record<(typeof LIMIT_KEYS)[number], number | undefined> = {
     max_profiles: 2,
     max_endpoints: 3,
@@ -105,7 +105,7 @@ function usageFor(plan: Plan, over: Partial<Record<(typeof LIMIT_KEYS)[number], 
   };
   return LIMIT_KEYS.map((key) => {
     const u = over[key] ?? used[key];
-    return {key, limit: plan[key], custom: custom.includes(key), ...(u === undefined ? {} : {used: u})};
+    return {key, limit: custom[key] ?? plan[key], custom: custom[key] !== undefined, ...(u === undefined ? {} : {used: u})};
   });
 }
 
@@ -125,7 +125,7 @@ export function tenantFixture(over: Partial<TenantView> = {}): TenantView {
     plan_name: plan.name,
     has_overrides: false,
     entitlements: Object.fromEntries(LIMIT_KEYS.map((k) => [k, null])) as TenantView["entitlements"],
-    limits: usageFor(plan, {}, []),
+    limits: usageFor(plan, {}, {}),
     endpoints: [
       {id: "00000000-0000-4000-8000-0000000a2001", type: "router", admin_state: "enabled", admin_hold: false, first_query_at: "2026-11-11T08:00:00Z", last_query_at: "2026-12-11T20:00:00Z"},
       {id: "00000000-0000-4000-8000-0000000a2002", type: "phone", admin_state: "enabled", admin_hold: false},
@@ -150,7 +150,7 @@ export function tenantBFixture(over: Partial<TenantView> = {}): TenantView {
     plan_name: plus.name,
     has_overrides: true,
     entitlements: {...tenantFixture().entitlements, max_profiles: 50},
-    limits: usageFor(plus, {max_profiles: 30}, ["max_profiles"]),
+    limits: usageFor(plus, {max_profiles: 30}, {max_profiles: 50}),
     security: {password_set: true, totp_enabled: true, live_passkeys: 1, enforce_passkey: false, live_sessions: 1, live_api_tokens: 0},
     endpoints: [{id: "00000000-0000-4000-8000-0000000b2001", type: "router", admin_state: "enabled", admin_hold: false}],
     locked_profiles: [],

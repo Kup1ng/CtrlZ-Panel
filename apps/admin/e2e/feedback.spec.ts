@@ -1,7 +1,7 @@
 import {feedbackFixture, TENANT_A, TENANT_B} from "@ctrlz/api-client/testing/p7Fixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
-import {allowAdminErrors, gotoShell, LANGS, openAdmin, p7Text, type Lang} from "./admin-support.ts";
+import {allowAdminErrors, commonText, gotoShell, LANGS, openAdmin, p7Text, type Lang} from "./admin-support.ts";
 import {p7World} from "./p7-support.ts";
 
 // p7-admin-ops 13.7 `feedback.spec` (admin side): the Feedback page on the mock of `p7Mock.ts`. A message opens with its context and a link to the
@@ -46,7 +46,10 @@ for (const {lang, dir} of LANGS) {
       await page.getByTestId(`feedback-open-${mine.id}`).click();
       await page.getByTestId("feedback-move-closed").click();
       await expect.poll(() => w.p7.state.feedback.find((f) => f.id === mine.id)!.status).toBe("closed");
+      // The dialog is locked while the write is in flight and has no Close button then; Escape counts only once the button is back, and the focus must be in the dialog.
+      await expect(page.getByRole("dialog").getByRole("button", {name: commonText(lang as Lang, "close")})).toBeVisible();
       await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
       await page.getByTestId("feedback-clear-tenant").click();
       await expect(page.getByTestId(`feedback-open-${theirs.id}`)).toBeVisible();
     });

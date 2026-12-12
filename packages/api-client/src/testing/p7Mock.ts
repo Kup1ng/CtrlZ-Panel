@@ -196,6 +196,20 @@ export function createP7Mock(initial: Partial<P7MockState> = {}): {state: P7Mock
         );
       return paged(rows.map(userRow), call);
     },
+    // A user made by the admin: the plan is the one named in the body, and the default plan when the body has none (the API picks it itself).
+    "POST /users": write("POST /users", (call) => {
+      const body = call.body as {phone: string; locale: "fa" | "en"; plan_id?: string};
+      if (!/^(\+98|0)9\d{9}$/.test(body.phone)) return fail(422, "validation_failed", {fields: [{name: "phone", code: "invalid_phone"}]});
+      const chosen = body.plan_id === undefined ? state.plans.find((p) => p.is_default) : plan(body.plan_id);
+      if (!chosen) return fail(404, "not_found");
+      const phone = "+98" + body.phone.replace(/^(\+98|0)/, "");
+      if (state.tenants.some((t) => t.phone_e164 === phone)) return fail(409, "phone_unavailable");
+      const made = tenantFixture({tenant_id: p7Id(), user_id: p7Id(), phone_e164: phone, locale: body.locale, plan_id: chosen.id, endpoints: [], claims: [], locked_profiles: [], events: [], open_feedback: 0, entitlements: Object.fromEntries(LIMIT_KEYS.map((k) => [k, null])) as TenantView["entitlements"]});
+      rebuild(made);
+      state.tenants.unshift(made);
+      recount();
+      return ok({tenant_id: made.tenant_id, user_id: made.user_id, one_time_password: "Fixture-One-Time-9"}, 201);
+    }),
     "GET /tenants/{tenant_id}": (call) => {
       state.tenantReads.push(call.path);
       const t = tenant(tenantOf(call));

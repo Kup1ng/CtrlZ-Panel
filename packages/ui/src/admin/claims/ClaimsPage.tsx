@@ -176,30 +176,39 @@ export function ClaimsPage() {
             ))}
           </Tabs.List>
         </Tabs.ListContainer>
+        {/* The tab that is selected names a panel (aria-controls), so the one list is the panel of whichever tab is in front: a tab with no panel is an id that points at nothing. */}
+        {TABS.map((id) => (
+          <Tabs.Panel key={id} id={id}>
+            {id === tab ? (
+              <>
+                <div className="my-4 flex flex-wrap items-end justify-between gap-3">
+                  <TextField variant="secondary" name="tenant" value={typed} onChange={(value) => setTyped(stripInvisible(value).trim().slice(0, 36))} isInvalid={!sendable} className="w-full max-w-sm">
+                    <Label>{t("claims.tenant.label")}</Label>
+                    <Input dir="ltr" autoComplete="off" className="text-start" placeholder={t("claims.tenant.placeholder")} data-testid="claims-tenant" />
+                    <Description>{sendable ? t("claims.tenant.hint") : t("claims.tenant.invalid")}</Description>
+                  </TextField>
+                  {tab === "waiting" ? (
+                    <Button variant="danger-soft" isDisabled={selectedClaims.length === 0} onPress={() => setAct({kind: "suspend"})} data-testid="claims-suspend">
+                      <Icon name="lock" className="size-4" />
+                      {t("claims.suspend.action", {count: selectedClaims.length})}
+                    </Button>
+                  ) : null}
+                </div>
+                {selected.size >= SUSPEND_BATCH_MAX ? <p className="text-muted mb-2 text-xs">{t("claims.suspend.max", {max: SUSPEND_BATCH_MAX})}</p> : null}
+                {result ? <SuspendResult result={result} onClose={() => setResult(null)} /> : null}
+                <PagedGrid
+                  {...grid}
+                  label={t("claims.gridLabel")}
+                  columns={columns}
+                  getRowId={keyOf}
+                  minWidth="min-w-[60rem]"
+                  empty={{icon: "shield", title: t(`claims.empty.${tab}.title`), description: t(`claims.empty.${tab}.text`)}}
+                />
+              </>
+            ) : null}
+          </Tabs.Panel>
+        ))}
       </Tabs>
-      <div className="my-4 flex flex-wrap items-end justify-between gap-3">
-        <TextField variant="secondary" name="tenant" value={typed} onChange={(value) => setTyped(stripInvisible(value).trim().slice(0, 36))} isInvalid={!sendable} className="w-full max-w-sm">
-          <Label>{t("claims.tenant.label")}</Label>
-          <Input dir="ltr" autoComplete="off" className="text-start" placeholder={t("claims.tenant.placeholder")} data-testid="claims-tenant" />
-          <Description>{sendable ? t("claims.tenant.hint") : t("claims.tenant.invalid")}</Description>
-        </TextField>
-        {tab === "waiting" ? (
-          <Button variant="danger-soft" isDisabled={selectedClaims.length === 0} onPress={() => setAct({kind: "suspend"})} data-testid="claims-suspend">
-            <Icon name="lock" className="size-4" />
-            {t("claims.suspend.action", {count: selectedClaims.length})}
-          </Button>
-        ) : null}
-      </div>
-      {selected.size >= SUSPEND_BATCH_MAX ? <p className="text-muted mb-2 text-xs">{t("claims.suspend.max", {max: SUSPEND_BATCH_MAX})}</p> : null}
-      {result ? <SuspendResult result={result} onClose={() => setResult(null)} /> : null}
-      <PagedGrid
-        {...grid}
-        label={t("claims.gridLabel")}
-        columns={columns}
-        getRowId={keyOf}
-        minWidth="min-w-[60rem]"
-        empty={{icon: "shield", title: t(`claims.empty.${tab}.title`), description: t(`claims.empty.${tab}.text`)}}
-      />
       {act ? <ClaimDialog act={act} selected={selectedClaims} onClose={() => setAct(null)} onSuspended={(r) => { setResult(r); setSelected(new Set()); }} /> : null}
     </>
   );
