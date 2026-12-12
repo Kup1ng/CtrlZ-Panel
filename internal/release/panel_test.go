@@ -352,6 +352,20 @@ func copyRepoParts(t *testing.T, repo string) string {
 			t.Fatal(err)
 		}
 	}
+	// The release code is read from the names of the numbered migrations (migrationCode), so the copy carries them as
+	// empty files: the build reads no content of them, and a copy without them is a tree that has no code.
+	names, err := filepath.Glob(filepath.Join(repo, "migrations", "postgres", "[0-9]*_*.sql"))
+	if err != nil || len(names) == 0 {
+		t.Fatalf("the repository holds no numbered migration: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(dst, "migrations", "postgres"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dst, "migrations", "postgres", filepath.Base(n)), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 	return dst
 }
 

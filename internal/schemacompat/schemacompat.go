@@ -18,6 +18,10 @@ import (
 
 // CodeOf is the highest migration number among the NNNN_name.sql files at the root of fsys: the code of a binary that embeds
 // them. A schema whose newest migration is above it was made by a newer release.
+//
+// The binaries embed 0*.sql (migrations/postgres/embed.go), so a file whose number does not start with 0 (1000 and up) would
+// be counted here and never applied by the migrator. That is an error, never a code the running binary cannot reach: the day
+// the numbers get there, the embed pattern and the generator's names change together with this check.
 func CodeOf(fsys fs.FS) (int64, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -30,7 +34,14 @@ func CodeOf(fsys fs.FS) (int64, error) {
 		if e.IsDir() || i < 1 || !strings.HasSuffix(name, ".sql") {
 			continue
 		}
-		if n, err := strconv.ParseInt(name[:i], 10, 64); err == nil && n > top {
+		n, err := strconv.ParseInt(name[:i], 10, 64)
+		if err != nil {
+			continue
+		}
+		if name[0] != '0' {
+			return 0, fmt.Errorf("schemacompat: migration %s is not matched by the embed pattern 0*.sql, so the migrator would never apply it", name)
+		}
+		if n > top {
 			top = n
 		}
 	}

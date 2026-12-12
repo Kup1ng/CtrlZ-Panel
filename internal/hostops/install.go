@@ -435,7 +435,10 @@ func readReleaseInfo(p string) (release.ReleaseInfo, error) {
 		return release.ReleaseInfo{}, errors.New("the release has no release.json")
 	}
 	var ri release.ReleaseInfo
-	if err := json.Unmarshal(b, &ri); err != nil || ri.Release == "" || ri.Release != filepath.Base(ri.Release) || strings.ContainsAny(ri.Release, " /\\") || strings.HasPrefix(ri.Release, ".") {
+	if err := json.Unmarshal(b, &ri); err != nil {
+		return release.ReleaseInfo{}, errors.New("release.json does not decode")
+	}
+	if ri.Release == "" || ri.Release != filepath.Base(ri.Release) || strings.ContainsAny(ri.Release, " /\\") || strings.HasPrefix(ri.Release, ".") {
 		return release.ReleaseInfo{}, errors.New("release.json does not name a usable release version")
 	}
 	return ri, nil

@@ -90,6 +90,17 @@ func TestCodeOfAndSince(t *testing.T) {
 	}
 }
 
+// P7A6-r3-3: the embed is 0*.sql, so a name the embed would skip must not become the code of a release.
+func TestCodeOfRefusesANumberTheEmbedWouldSkip(t *testing.T) {
+	fsys := fstest.MapFS{
+		"0001_a.sql": {Data: []byte("CREATE TABLE a (x int);")},
+		"1000_b.sql": {Data: []byte("CREATE TABLE b (x int);")},
+	}
+	if n, err := schemacompat.CodeOf(fsys); err == nil {
+		t.Errorf("code = %d with 1000_b.sql present, want an error", n)
+	}
+}
+
 // TestCodeIsTheNewestListedMigration ties the number a binary reports to the manifest that lists every migration it embeds:
 // a Code that read the wrong directory, or ignored a file, would put every rollback decision off.
 func TestCodeIsTheNewestListedMigration(t *testing.T) {
