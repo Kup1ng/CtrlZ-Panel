@@ -79,11 +79,56 @@ func (f *Feeder) prepare() {
 	}
 }
 
+// feedRoots opens the feed through os.Root. The host is root, the container is hostile once the restored database is, and req/ is
+// written by the container: a symlink it plants must never lead this process outside the feed (to delete or chown a file of the host,
+// P7A5-r2-6). The feed root itself is root-owned (host-backup.sh feed-create), so the container cannot swap req/ or out/ for a link;
+// os.Root refuses a link that leaves the tree whatever it does inside req/.
+type feedRoots struct{ req, out *os.Root }
+
+func (r feedRoots) close() { _ = r.req.Close(); _ = r.out.Close() }
+
+func openFeed(dir string) (feedRoots, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return feedRoots{}, err
+	}
+	defer root.Close()
+	req, err := root.OpenRoot("req")
+	if err != nil {
+		return feedRoots{}, err
+	}
+	out, err := root.OpenRoot("out")
+	if err != nil {
+		_ = req.Close()
+		return feedRoots{}, err
+	}
+	return feedRoots{req: req, out: out}, nil
+}
+
+// readNames lists a directory through its root, in name order.
+func readNames(r *os.Root) ([]os.DirEntry, error) {
+	d, err := r.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	defer d.Close()
+	ents, err := d.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
+	return ents, nil
+}
+
 // Step serves the requests that are waiting and returns how many it answered.
 func (f *Feeder) Step(ctx context.Context) (int, error) {
 	f.prepare()
-	req, out := filepath.Join(f.Dir, "req"), filepath.Join(f.Dir, "out")
-	ents, err := os.ReadDir(req)
+	fr, err := openFeed(f.Dir)
+	if err != nil {
+		return 0, err
+	}
+	defer fr.close()
+	ents, err := readNames(fr.req)
 	if err != nil {
 		return 0, err
 	}
@@ -96,24 +141,24 @@ func (f *Feeder) Step(ctx context.Context) (int, error) {
 		if !e.Type().IsRegular() || !catalog.ObjectNameOK(catalog.KindWAL, name+".zst.age") {
 			// Not a name the repository can hold: the container asked for something recovery never asks for. Answer none, delete.
 			if validOutName(name) {
-				_ = touch(filepath.Join(out, name+".none"))
+				_ = touchIn(fr.out, name+".none")
 			}
-			_ = os.Remove(filepath.Join(req, name))
+			_ = fr.req.Remove(name)
 			continue
 		}
 		l, ok := f.index[name]
 		if !ok {
-			if err := touch(filepath.Join(out, name+".none")); err != nil {
+			if err := touchIn(fr.out, name+".none"); err != nil {
 				return n, err
 			}
 		} else {
-			if err := f.publish(out, name, l); err != nil {
+			if err := f.publish(fr.out, name, l); err != nil {
 				return n, err
 			}
-			f.ahead(out, name)
-			f.sweep(out, name)
+			f.ahead(fr.out, name)
+			f.sweep(fr.out, name)
 		}
-		if err := os.Remove(filepath.Join(req, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := fr.req.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return n, err
 		}
 		n++
@@ -135,10 +180,10 @@ func validOutName(n string) bool {
 
 // publish decrypts one object into out/, through a temporary name, after its hashes match the catalog line: the ciphertext's, which
 // the line signed, and the plain content's, which a WAL line records. A file that does not match is never published, and the error
-// stops the restore: recovery would otherwise wait on it.
-func (f *Feeder) publish(out, name string, l catalog.Line) error {
-	final := filepath.Join(out, name)
-	if _, err := os.Lstat(final); err == nil {
+// stops the restore: recovery would otherwise wait on it. out/ is root-owned and the container cannot write it, so the temporary name
+// is ours alone; the owner is set on the open file, never by path.
+func (f *Feeder) publish(out *os.Root, name string, l catalog.Line) error {
+	if _, err := out.Lstat(name); err == nil {
 		return nil
 	}
 	src, err := os.Open(filepath.Join(f.Repo, filepath.FromSlash(catalog.ObjectPath(l))))
@@ -146,35 +191,34 @@ func (f *Feeder) publish(out, name string, l catalog.Line) error {
 		return err
 	}
 	defer src.Close()
-	tmp := filepath.Join(out, "."+name+".tmp")
-	dst, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	tmp := "." + name + ".tmp"
+	dst, err := out.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		_ = os.Remove(tmp)
-		dst, err = os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		_ = out.Remove(tmp) // a temporary file of an earlier try that was killed
+		dst, err = out.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			return err
 		}
 	}
 	res, err := seal.Open(dst, src, f.Identities, maxWAL)
-	cerr := dst.Close()
-	if err == nil {
-		err = cerr
-	}
 	if err == nil && (res.CipherSHA256 != l.SHA256 || res.PlainSHA256 != l.Plain) {
 		err = fmt.Errorf("restore: %s does not match its line", name)
 	}
 	if err == nil && f.Owner > 0 {
-		err = os.Chown(tmp, f.Owner, f.Owner)
+		err = dst.Chown(f.Owner, f.Owner)
+	}
+	if cerr := dst.Close(); err == nil {
+		err = cerr
 	}
 	if err != nil {
-		_ = os.Remove(tmp)
+		_ = out.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, final)
+	return out.Rename(tmp, name)
 }
 
 // ahead decrypts the next Prefetch segments of the same timeline.
-func (f *Feeder) ahead(out, name string) {
+func (f *Feeder) ahead(out *os.Root, name string) {
 	l := f.index[name]
 	i, ok := f.pos[name]
 	if !ok {
@@ -190,7 +234,7 @@ func (f *Feeder) ahead(out, name string) {
 
 // sweep deletes the segments of the timeline that recovery has replayed: two behind the one it asked for are kept, since recovery may
 // read the previous one again.
-func (f *Feeder) sweep(out, name string) {
+func (f *Feeder) sweep(out *os.Root, name string) {
 	l := f.index[name]
 	i, ok := f.pos[name]
 	if !ok {
@@ -198,7 +242,7 @@ func (f *Feeder) sweep(out, name string) {
 	}
 	names := f.order[l.Timeline]
 	for j := 0; j < i-2 && j < len(names); j++ {
-		_ = os.Remove(filepath.Join(out, names[j]))
+		_ = out.Remove(names[j])
 	}
 }
 
@@ -220,7 +264,19 @@ func (f *Feeder) Serve(ctx context.Context) error {
 	}
 }
 
-// touch makes an empty file and leaves one that is there. It never opens an existing file, which could be a link or a device.
+// touchIn makes an empty file in a root and leaves one that is there. It never opens an existing file, which could be a link or a device.
+func touchIn(r *os.Root, name string) error {
+	f, err := r.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+// touch is touchIn for a path the host owns (the data directory).
 func touch(path string) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {

@@ -47,7 +47,9 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	if err := CleanTemp(e.Paths.Repo); err != nil {
+	// The host lock is held, so nothing else writes base/ or clickhouse/ and every temporary file there is a killed run's. A `wal` run
+	// writes secrets/ and wal/ without the lock, so those are cleaned by age only (P7A5-r2-1).
+	if err := errors.Join(CleanTemp(e.Paths.Repo, 0, "base", "clickhouse"), CleanTemp(e.Paths.Repo, TempMinAge, "secrets", "wal")); err != nil {
 		return rep, err
 	}
 	meta, err := e.baseMeta(ctx)
@@ -118,8 +120,11 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 // removeOrphanSets deletes a base, ClickHouse or secrets object that has no line. The object is renamed into place before its line is
 // written, and the line waits for the catalog lock, so a run killed between the two (an upgrade, a reboot) leaves an object nobody names.
 // Nothing replaces it, since a set's name is unique to its start second, and verify would report it every night and retention would
-// stop for good (P7A5-r1-9). The host lock is held, so no other run of these kinds has an object in flight; a WAL object is not
-// judged here, because the queue brings its segment back and the WAL run replaces it.
+// stop for good (P7A5-r1-9). The host lock is held, so no other base or ClickHouse run has an object in flight; a WAL object is not
+// judged here, because the queue brings its segment back and the WAL run replaces it. A `secrets` set is written by the `wal` run,
+// which holds no host lock and may have renamed its object into place a moment before its line: that kind is swept only when the
+// object is older than TempMinAge, which no live writer reaches (P7A5-r2-2). The B6 writer of secrets keeps to that: its line follows
+// its rename within the catalog-lock wait.
 func removeOrphanSets(tx *catalog.Tx, repo string) error {
 	lines, err := tx.Lines()
 	if err != nil {
@@ -143,6 +148,11 @@ func removeOrphanSets(tx *catalog.Tx, repo string) error {
 		for _, ent := range ents {
 			if !ent.Type().IsRegular() || !catalog.ObjectNameOK(k, ent.Name()) || named[dir+"/"+ent.Name()] {
 				continue
+			}
+			if k == catalog.KindSecrets {
+				if fi, err := ent.Info(); err != nil || time.Since(fi.ModTime()) < TempMinAge {
+					continue
+				}
 			}
 			if err := tx.Root().Remove(dir + "/" + ent.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err

@@ -94,6 +94,12 @@ func TestWALRunAfterAKill(t *testing.T) {
 	obj := filepath.Join(r.env.Paths.Repo, "wal", "00000001", seg4+".zst.age")
 	os.WriteFile(obj, []byte("a half object from a killed run"), 0o640)
 	os.WriteFile(filepath.Join(r.env.Paths.Repo, "wal", "00000001", "."+seg4+".zst.age.deadbeef.tmp"), []byte("tmp"), 0o640)
+	// A temporary file of a killed run is hours old; a fresh one belongs to a run that is writing it (P7A5-r2-1).
+	killed := filepath.Join(r.env.Paths.Repo, "wal", "00000001", "."+seg4+".zst.age.deadbeef.tmp")
+	hours := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(killed, hours, hours); err != nil {
+		t.Fatal(err)
+	}
 	r.queue(seg4, "second")
 	if _, err := r.env.WALRun(ctx); err != nil {
 		t.Fatal(err)
@@ -466,5 +472,89 @@ func TestAllowPull(t *testing.T) {
 	}
 	if err := AllowPull(o); err != nil {
 		t.Fatalf("a second run: %v", err)
+	}
+}
+
+// The `wal` run holds no host lock, so a base run may be writing its temporary object while the timer starts it. Its clean-up must
+// leave a fresh temporary file in base/, clickhouse/ and secrets/ alone, and remove only an old one in the directories it may write
+// itself (P7A5-r2-1).
+func TestWALRunLeavesTheTemporaryObjectOfAnotherRun(t *testing.T) {
+	r := newRig(t)
+	ctx := testCtx()
+	repo := r.env.Paths.Repo
+	mk := func(rel string, age time.Duration) string {
+		p := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("in flight"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(-age)
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	liveBase := mk("base/.base-x-1.zst.age.aabbcc.tmp", time.Second)
+	killedBase := mk("base/.base-y-1.zst.age.aabbcc.tmp", 3*time.Hour)
+	liveSecrets := mk("secrets/.secrets-x-1.zst.age.aabbcc.tmp", time.Second)
+	killedSecrets := mk("secrets/.secrets-y-1.zst.age.aabbcc.tmp", 3*time.Hour)
+	if _, err := r.env.WALRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{liveBase, killedBase, liveSecrets} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("a `wal` run removed %s: %v", filepath.Base(p), err)
+		}
+	}
+	if _, err := os.Lstat(killedSecrets); !os.IsNotExist(err) {
+		t.Errorf("a killed run's temporary file in secrets/ stayed: %v", err)
+	}
+	// The base run holds the host lock, so base/ is its own: every temporary file there is a killed run's. A secrets file is not.
+	liveSecrets2 := mk("secrets/.secrets-z-1.zst.age.aabbcc.tmp", time.Second)
+	if _, err := r.env.BaseRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{liveBase, killedBase} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Errorf("a base run left %s: %v", filepath.Base(p), err)
+		}
+	}
+	for _, p := range []string{liveSecrets, liveSecrets2} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("a base run removed %s: %v", filepath.Base(p), err)
+		}
+	}
+}
+
+// A secrets object has no line for a moment after the `wal` run renamed it into place, with no host lock; a base run's orphan sweep
+// must not take it, and must take one that is old (P7A5-r2-2).
+func TestBaseRunKeepsAFreshSecretsObjectWithoutALine(t *testing.T) {
+	r := newRig(t)
+	ctx := testCtx()
+	dir := filepath.Join(r.env.Paths.Repo, "secrets")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	fresh := filepath.Join(dir, setName(catalog.KindSecrets, r.now.Add(-time.Minute), 1))
+	stale := filepath.Join(dir, setName(catalog.KindSecrets, r.now.Add(-48*time.Hour), 1))
+	for _, p := range []string{fresh, stale} {
+		if err := os.WriteFile(p, []byte("a secrets set"), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Now().Add(-3 * time.Hour)
+	if err := os.Chtimes(stale, at, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.env.BaseRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(fresh); err != nil {
+		t.Errorf("the object a `wal` run is naming was removed: %v", err)
+	}
+	if _, err := os.Lstat(stale); !os.IsNotExist(err) {
+		t.Errorf("an old unnamed secrets object stayed: %v", err)
 	}
 }

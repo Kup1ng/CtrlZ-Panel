@@ -230,7 +230,13 @@ func Run(ctx context.Context, c Config) (Report, error) {
 	}
 	m, err := ageRetired(c.Dir, now)
 	rep.Deleted += m
-	return rep, err
+	if err != nil {
+		return rep, err
+	}
+	if pruneState(c.Dir, chain.Lines, st) > 0 {
+		return rep, saveState(c.Dir, st)
+	}
+	return rep, nil
 }
 
 // verifyFetched judges the catalog the server sent: each stored file is a prefix of the fetched one, every line links and is signed,

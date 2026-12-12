@@ -43,7 +43,9 @@ case "$verb" in
     exec compose exec -T postgres gosu postgres pg_verifybackup -F tar -n "/backup-staging/$1"
     ;;
   feed-create)
-    exec docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=2g,uid=999,mode=0700 ctrlz-walfeed
+    # The root of the feed is root-owned and not writable by the container (0711): the host side runs as root and follows what the
+    # container leaves in req/, so the container must not be able to swap req or out for a link. The host gives req/ alone to uid 999.
+    exec docker volume create --driver local --opt type=tmpfs --opt device=tmpfs --opt o=size=2g,uid=0,mode=0711 ctrlz-walfeed
     ;;
   feed-remove)
     exec docker volume rm -f ctrlz-walfeed

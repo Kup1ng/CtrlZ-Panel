@@ -406,6 +406,18 @@ func runBackupPull(ctx context.Context, e Env, args []string) int {
 		Dir: *dir, VerifyKeys: keys, Now: e.Now, Disk: d.Disk,
 		Remote: pull.RsyncRemote{Run: d.Run, Host: *from, Key: *key, KnownHosts: *known},
 	}
+	if *accept != "" && *accept != "chain" && *accept != "recipients" {
+		return backupUsage(e)
+	}
+	// One pull at a time on the pull machine, by the same lock file the host tool uses everywhere. The two accepts take it as well: one
+	// renames the copy and the other rewrites its state file, which a pull that is running would undo or write into the wrong tree
+	// (P7A5-r2-4).
+	lock, err := hostlock.Acquire(ctx, e.LockPath, "ctrlz-host backup pull", e.LockWait)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+		return ExitLockBusy
+	}
+	defer lock.Release()
 	if *accept == "chain" {
 		// The server's new chain must verify under the owner's keys before the copy moves (9.5 step 5).
 		to, err := pull.AcceptChain(ctx, cfg)
@@ -423,16 +435,6 @@ func runBackupPull(ctx context.Context, e Env, args []string) int {
 		}
 		return ExitOK
 	}
-	if *accept != "" {
-		return backupUsage(e)
-	}
-	// One pull at a time on the pull machine, by the same lock file the host tool uses everywhere.
-	lock, err := hostlock.Acquire(ctx, e.LockPath, "ctrlz-host backup pull", e.LockWait)
-	if err != nil {
-		fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
-		return ExitLockBusy
-	}
-	defer lock.Release()
 	rep, err := pull.Run(ctx, cfg)
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)

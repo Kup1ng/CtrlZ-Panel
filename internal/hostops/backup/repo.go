@@ -148,10 +148,26 @@ func syncDir(dir string) {
 	}
 }
 
-// CleanTemp removes the temporary objects a killed run left (a name that starts with a dot and ends in .tmp) from the repository.
-// Run at the start of every backup command. It never touches an object or a catalog file.
-func CleanTemp(root string) error {
-	for _, d := range []string{"base", "clickhouse", "secrets", "wal"} {
+// TempMinAge is how old a temporary object must be before a run that does not own its directory removes it. A `wal` run holds no
+// host lock, so a base run, a `secrets` run and another `wal` run may be writing their own temporary file in the directory it
+// cleans. A file that is being written has a modification time of a few seconds ago (the compressor and age write all the time), so
+// an hour is far from any live one, and a file a killed run left is gone at the next run after it (P7A5-r2-1).
+const TempMinAge = time.Hour
+
+// CleanTemp removes the temporary objects a killed run left (a name that starts with a dot and ends in .tmp) from the named
+// directories of the repository, those older than minAge. A command that holds the host lock passes 0 for the kinds only the host lock
+// writes (base and clickhouse); anything a run without the lock may write (secrets, wal) is cleaned with TempMinAge. It never touches
+// an object or a catalog file.
+func CleanTemp(root string, minAge time.Duration, dirs ...string) error {
+	cutoff := time.Now().Add(-minAge)
+	old := func(e os.DirEntry) bool {
+		if minAge <= 0 {
+			return true
+		}
+		fi, err := e.Info()
+		return err == nil && fi.ModTime().Before(cutoff)
+	}
+	for _, d := range dirs {
 		base := filepath.Join(root, d)
 		ents, err := os.ReadDir(base)
 		if err != nil {
@@ -168,13 +184,13 @@ func CleanTemp(root string) error {
 					return err
 				}
 				for _, s := range sub {
-					if isTemp(s.Name()) {
+					if isTemp(s.Name()) && old(s) {
 						_ = os.Remove(filepath.Join(p, s.Name()))
 					}
 				}
 				continue
 			}
-			if isTemp(ent.Name()) {
+			if isTemp(ent.Name()) && old(ent) {
 				_ = os.Remove(p)
 			}
 		}

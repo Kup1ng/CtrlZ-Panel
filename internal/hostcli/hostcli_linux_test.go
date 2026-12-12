@@ -634,3 +634,29 @@ func TestBackupPullStopsOnAFullDisk(t *testing.T) {
 		t.Fatalf("a full disk: %d %q", code, errText)
 	}
 }
+
+// `pull --accept chain` renames the copy and `--accept recipients` rewrites its state file, so a pull that is running would undo the
+// owner's accept or write into the wrong tree. Both wait for the host lock like a plain pull (P7A5-r2-4).
+func TestBackupPullAcceptsTakeTheLock(t *testing.T) {
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "verify.pub")
+	if err := os.WriteFile(keys, []byte("ctrlz-catalog-pub1 "+strings.Repeat("A", 43)+"=\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(dir, "lock")
+	held, err := hostlock.Acquire(context.Background(), lockPath, "a pull that is running", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	env := Env{LockPath: lockPath, LockWait: 100 * time.Millisecond}
+	for _, accept := range []string{"chain", "recipients"} {
+		code, _, errText := runCLI(t, env, "backup", "pull", "--from", "h.example", "--dir", filepath.Join(dir, "copy"), "--verify-key", keys, "--accept", accept)
+		if code != ExitLockBusy || !strings.Contains(errText, "a pull that is running") {
+			t.Errorf("--accept %s while a pull runs: %d %q", accept, code, errText)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "copy")); !os.IsNotExist(err) {
+		t.Errorf("an accept touched the copy without the lock: %v", err)
+	}
+}

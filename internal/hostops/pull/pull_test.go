@@ -611,7 +611,8 @@ func TestPullBoundsWhatTheServerSends(t *testing.T) {
 	}
 }
 
-// A copy moved aside by `--accept chain` only ages (9.5): its objects go after their keep time, with no newer set needed.
+// A copy moved aside by `--accept chain` only ages (9.5): its objects go after their keep time, by the rule of a live copy, so its
+// newest two sets stay for ever (P7A5-r2-8).
 func TestRetiredCopiesAge(t *testing.T) {
 	s := newServer(t)
 	start := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
@@ -628,8 +629,8 @@ func TestRetiredCopiesAge(t *testing.T) {
 	if n, err := ageRetired(p.cfg.Dir, start.Add(3*24*time.Hour)); err != nil || n != 0 || !has(t, to, "clickhouse/"+c1.Name) {
 		t.Fatalf("young: %d %v", n, err)
 	}
-	if n, err := ageRetired(p.cfg.Dir, start.Add(9*24*time.Hour)); err != nil || n != 1 || has(t, to, "clickhouse/"+c1.Name) {
-		t.Fatalf("old: %d %v", n, err)
+	if n, err := ageRetired(p.cfg.Dir, start.Add(9*24*time.Hour)); err != nil || n != 0 || !has(t, to, "clickhouse/"+c1.Name) {
+		t.Fatalf("the only set went: %d %v", n, err)
 	}
 }
 
@@ -654,4 +655,53 @@ func (c *catalogReader) lines() ([]catalog.Line, error) {
 		}
 	}
 	return out, nil
+}
+
+// The last clean backups sit in a retired copy. Past their keep time they still stay while fewer than two newer sets of their kind are
+// there, and the oldest goes only when two newer ones remain (P7A5-r2-8).
+func TestRetiredCopyKeepsItsNewestTwoSets(t *testing.T) {
+	s := newServer(t)
+	start := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+	c1 := s.addClickHouse(start)
+	c2 := s.addClickHouse(start.Add(24 * time.Hour))
+	c3 := s.addClickHouse(start.Add(48 * time.Hour))
+	p := newPuller(t, s)
+	p.now = start.Add(72 * time.Hour)
+	if _, err := p.run(); err != nil {
+		t.Fatal(err)
+	}
+	to, err := AcceptChain(context.Background(), p.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ageRetired(p.cfg.Dir, start.Add(400*24*time.Hour)); err != nil || n != 1 {
+		t.Fatalf("aged: %d %v", n, err)
+	}
+	if has(t, to, "clickhouse/"+c1.Name) || !has(t, to, "clickhouse/"+c2.Name) || !has(t, to, "clickhouse/"+c3.Name) {
+		t.Fatal("the newest two sets of a retired copy must stay, and the oldest must go")
+	}
+}
+
+// The state of a copy forgets an object that is gone and whose line left the chain, and keeps one whose line is still in it or that is
+// still held (P7A5-r2-5).
+func TestPruneStateForgetsWhatIsGone(t *testing.T) {
+	dir := t.TempDir()
+	held, inChain, gone := "clickhouse/clickhouse-20261001T100000Z-1.zst.age", "clickhouse/clickhouse-20261002T100000Z-2.zst.age", "clickhouse/clickhouse-20261003T100000Z-3.zst.age"
+	if err := os.MkdirAll(filepath.Join(dir, "clickhouse"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(held)), []byte("x"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	at := "2026-10-01T10:00:00Z"
+	st := state{FirstSeen: map[string]string{held: at, inChain: at, gone: at}, LineTime: map[string]string{held: at, inChain: at, gone: at}}
+	lines := []catalog.Line{{Kind: catalog.KindClickHouse, Name: filepath.Base(inChain)}}
+	if n := pruneState(dir, lines, st); n != 2 {
+		t.Fatalf("pruned %d", n)
+	}
+	for _, m := range []map[string]string{st.FirstSeen, st.LineTime} {
+		if _, ok := m[gone]; ok || len(m) != 2 {
+			t.Fatalf("after the prune: %v", m)
+		}
+	}
 }

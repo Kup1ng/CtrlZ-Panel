@@ -171,6 +171,9 @@ func TestFetchScriptExitCodes(t *testing.T) {
 		}
 		pre := "export CTRLZ_WALFEED='" + feed + "' CTRLZ_WALFEED_WAIT=" + wait + "\nexec sh \"$@\""
 		_, err := hostexec.Runner{}.Run(context.Background(), "sh", append([]string{"-c", pre, "_", path}, args...)...)
+		if err == nil {
+			return 0 // ExitCode answers -1 for no error at all, which is not an exit status
+		}
 		return hostops.ExitCode(err)
 	}
 	feed := t.TempDir()
@@ -203,5 +206,58 @@ func TestFetchScriptExitCodes(t *testing.T) {
 	}
 	if got := run(feed, "1", "../evil", dst); got != 255 {
 		t.Errorf("a name outside the grammar: exit %d", got)
+	}
+}
+
+// The container owns req/ in the restored system's worst case. A link it plants for req or out must never lead the root feeder out of
+// the feed, to delete or write a file of the host (P7A5-r2-6).
+func TestFeederRefusesALinkedDirectory(t *testing.T) {
+	for _, which := range []string{"req", "out"} {
+		t.Run(which, func(t *testing.T) {
+			r := newFeedRig(t, 1)
+			outside := t.TempDir()
+			victim := filepath.Join(outside, "000000010000000000000003")
+			if err := os.WriteFile(victim, []byte("host file"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			link := filepath.Join(r.dir, which)
+			if err := os.RemoveAll(link); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Skipf("no symlinks here: %v", err)
+			}
+			if _, err := r.feeder().Step(context.Background()); err == nil {
+				t.Fatal("a feed directory that is a link was followed")
+			}
+			if b, err := os.ReadFile(victim); err != nil || string(b) != "host file" {
+				t.Fatalf("a file outside the feed was changed: %q %v", b, err)
+			}
+			ents, _ := os.ReadDir(outside)
+			if len(ents) != 1 {
+				t.Fatalf("something was written outside the feed: %d entries", len(ents))
+			}
+		})
+	}
+}
+
+// A request that is a link, or a name that is not a WAL name, is removed as itself and answers nothing outside req/.
+func TestFeederRemovesALinkedRequestAsALink(t *testing.T) {
+	r := newFeedRig(t, 1)
+	outside := filepath.Join(t.TempDir(), "keep")
+	if err := os.WriteFile(outside, []byte("host file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(r.dir, "req", "000000010000000000000003")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if _, err := r.feeder().Step(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(outside); err != nil || string(b) != "host file" {
+		t.Fatalf("the link's target was touched: %q %v", b, err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.dir, "req", "000000010000000000000003")); !os.IsNotExist(err) {
+		t.Fatalf("the link stayed: %v", err)
 	}
 }

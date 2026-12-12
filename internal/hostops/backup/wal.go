@@ -43,7 +43,8 @@ func (e *Env) WALRun(ctx context.Context) (WALReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	if err := CleanTemp(e.Paths.Repo); err != nil {
+	// Only what a run without the host lock cannot be writing right now: a base run may be mid-object in base/ (P7A5-r2-1).
+	if err := CleanTemp(e.Paths.Repo, TempMinAge, "secrets", "wal"); err != nil {
 		return rep, err
 	}
 	rc, err := e.loadRecipients()

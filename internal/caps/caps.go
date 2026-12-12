@@ -350,6 +350,7 @@ func Bounds() []Bound {
 		{"maxAck", "size of the ack file the pull account writes (internal/hostops/backup), checked on the file in hand; a file over it counts for nothing, and nothing is shared that racing actors could spend"},
 		{"maxTotalSize", "bytes of one base the restore extracts (internal/hostops/restore), counted on the stream in hand while it is written into the new data directory; nothing shared that racing actors could spend"},
 		{"maxWAL", "size of one decrypted WAL file the restore feeder writes (internal/hostops/restore), checked while it is written to the tmpfs of the restore; nothing shared that racing actors could spend"},
+		{"maxCatalogFile", "size of one monthly catalog file the off-site pull fetches (internal/hostops/pull, p7-admin-ops 9.5), checked on the file in hand before it is held in memory; nothing shared that racing actors could spend"},
 		{"MaxEntries", "entries one FetchEntries call returns (hubxfer, p4-nodes 5.2): the size of one read of the log; nothing is spent and nothing is shared that racing actors could spend"},
 		{"maxDebMember", "size of one ar member of a .deb, checked on the header of the file in hand (internal/release, the builder on the build machine); one file, nothing shared that racing actors could spend"},
 		{"maxTarScan", "bytes of one decompressed package archive the builder scans for one file, counted on the stream in hand (internal/release); nothing shared that racing actors could spend"},

@@ -71,6 +71,8 @@ type Config struct {
 	// since the host extracts as root and the container drops every capability (P7A5-r1-12, r1-22). 0 means the image's 999; -1 leaves
 	// ownership alone (a test that is not root).
 	PGUID int
+	// Chown replaces os.Lchown, for a test that is not root.
+	Chown func(path string, uid, gid int) error
 }
 
 // DefaultPGUID is the postgres user of the official image.
@@ -142,7 +144,12 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			if err := c.Host.InstallConfig(ctx, c.Host.DataDir()); err != nil {
 				return err
 			}
-			return c.writeRecovery(p)
+			if err := c.writeRecovery(p); err != nil {
+				return err
+			}
+			// The host is root, and InstallConfig and writeRecovery made files that only root can read; the container runs as the postgres
+			// user and would skip an unreadable postgresql.auto.conf, so restore_command and the targets would never load (P7A5-r2-7).
+			return c.chownTree(c.Host.DataDir())
 		}},
 		{6, "recovery", func(ctx context.Context, s *State) error { return c.recover(ctx, p, lines, s) }},
 		{7, "verify the database", func(ctx context.Context, s *State) error { return c.Host.Verify(ctx, p.Base) }},
@@ -157,7 +164,13 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 		{10, "the restore line and the services", func(ctx context.Context, s *State) error { return c.finish(ctx, s) }},
 	}
 	for _, s := range steps {
-		if st.Step >= s.n {
+		// Step 2 is done again until step 3 has finished: a service that was started after the first stop (the owner, a reboot hook)
+		// would otherwise be running, with writes nobody replays, when the data is moved aside (P7A5-r2-3).
+		done := st.Step >= s.n
+		if s.n == 2 {
+			done = st.Step >= 3
+		}
+		if done {
 			continue
 		}
 		if err := s.fn(ctx, &st); err != nil {
@@ -213,20 +226,25 @@ func (c Config) extract(p Plan) error {
 	if err := ExtractBase(tmp, dir); err != nil {
 		return err
 	}
-	return chownTree(dir, c.pguid())
+	return c.chownTree(dir)
 }
 
 // chownTree gives the extracted data directory to the postgres user of the container. The host runs as root and extracts as root, and
 // the container has no capability to chown it itself, so the files would be unreadable to PostgreSQL. A negative id leaves them.
-func chownTree(dir string, uid int) error {
+func (c Config) chownTree(dir string) error {
+	uid := c.pguid()
 	if uid < 0 {
 		return nil
+	}
+	chown := c.Chown
+	if chown == nil {
+		chown = os.Lchown
 	}
 	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		return os.Lchown(p, uid, uid)
+		return chown(p, uid, uid)
 	})
 }
 
@@ -266,17 +284,8 @@ func (c Config) writeRecovery(p Plan) error {
 
 func (c Config) recover(ctx context.Context, p Plan, lines []catalog.Line, s *State) error {
 	feed := c.Host.FeedDir()
-	for _, d := range []string{"req", "out"} {
-		p := filepath.Join(feed, d)
-		if err := os.MkdirAll(p, 0o700); err != nil {
-			return err
-		}
-		// The container's postgres user writes req/ and reads out/; root made them, and mode 0700 would shut it out of both.
-		if u := c.pguid(); u >= 0 {
-			if err := os.Chown(p, u, u); err != nil {
-				return err
-			}
-		}
+	if err := c.prepareFeed(feed); err != nil {
+		return err
 	}
 	fd := &Feeder{Repo: c.Repo, Dir: feed, Lines: lines, Identities: c.Identities, Poll: c.Poll, Owner: c.pguid()}
 	rctx, cancel := context.WithCancel(ctx)
@@ -336,4 +345,42 @@ func (c Config) Abort() error {
 		return errors.New("restore: the services were stopped; finish the restore with `restore full --resume`")
 	}
 	return os.Remove(Path(c.Ops))
+}
+
+// prepareFeed makes req/ and out/ in the feed and gives req/ to the container's postgres user, which writes its requests there. out/
+// stays root's: the container only reads it, and a directory it could write would let it plant a link for the root feeder to follow
+// (P7A5-r2-6). Everything goes through os.Root and Lchown after an Lstat, so a link in the feed is refused, never followed. The feed
+// root itself is root-owned (host-backup.sh feed-create), which keeps the container from replacing either directory.
+func (c Config) prepareFeed(feed string) error {
+	root, err := os.OpenRoot(feed)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, d := range []struct {
+		name  string
+		mode  os.FileMode
+		owned bool
+	}{{"req", 0o700, true}, {"out", 0o755, false}} {
+		if err := root.Mkdir(d.name, d.mode); err != nil && !errors.Is(err, os.ErrExist) {
+			return err
+		}
+		fi, err := root.Lstat(d.name)
+		if err != nil {
+			return err
+		}
+		if !fi.IsDir() {
+			return fmt.Errorf("restore: %s in the feed is not a directory", d.name)
+		}
+		if u := c.pguid(); d.owned && u >= 0 {
+			lchown := func() error { return root.Lchown(d.name, u, u) }
+			if c.Chown != nil { // a test that is not root records the call instead
+				lchown = func() error { return c.Chown(filepath.Join(feed, d.name), u, u) }
+			}
+			if err := lchown(); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

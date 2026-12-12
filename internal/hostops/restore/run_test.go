@@ -228,8 +228,13 @@ func TestRunResumesAfterAFailedStep(t *testing.T) {
 			if err := r.cfg.Run(ctx, p, r.lines); err != nil {
 				t.Fatal(err)
 			}
+			// Step 2 runs again whenever step 3 has not finished: a service started in between must be stopped, and what it wrote counts
+			// (P7A5-r2-3).
+			if redo := failAt == "stop" || failAt == "drain" || failAt == "move"; redo != (len(r.host.calls) > 0 && r.host.calls[0] == "stop") {
+				t.Fatalf("step 2 on the resume after a failure at %s: %v", failAt, r.host.calls)
+			}
 			for _, c := range r.host.calls {
-				if c == "stop" && failAt != "stop" || c == "move" && failAt != "stop" && failAt != "drain" && failAt != "move" {
+				if c == "stop" && failAt != "stop" && failAt != "drain" && failAt != "move" || c == "move" && failAt != "stop" && failAt != "drain" && failAt != "move" {
 					t.Fatalf("a finished step ran again: %v", r.host.calls)
 				}
 			}
@@ -367,5 +372,42 @@ func TestFinishWritesTheRestoreLineOnce(t *testing.T) {
 	files, _ := catalog.ReadFiles(r.repo)
 	if n := bytes.Count(bytes.Join(files, nil), []byte(`"kind":"restore"`)); n != 1 {
 		t.Fatalf("restore lines: %d", n)
+	}
+}
+
+// Step 5 writes postgresql.auto.conf and recovery.signal as root, after the extracted tree was given to the postgres user. The tree is
+// given again after step 5, or the container would skip the unreadable settings and stop at step 6 for good (P7A5-r2-7). PGUID is
+// not negative here, and the chown is recorded, since the test is not root.
+func TestRunGivesTheRecoverySettingsToThePostgresUser(t *testing.T) {
+	r := newRunRig(t)
+	ctx := context.Background()
+	chowned := map[string]int{}
+	r.cfg.PGUID = 999
+	r.cfg.Chown = func(path string, uid, gid int) error {
+		if uid != 999 || gid != 999 {
+			t.Errorf("chown %s to %d:%d", path, uid, gid)
+		}
+		chowned[filepath.ToSlash(path)] = uid
+		return nil
+	}
+	p, err := r.cfg.Start(ctx, r.in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.host.failAt = "recover"
+	if err := r.cfg.Run(ctx, p, r.lines); err == nil {
+		t.Fatal("the failure was swallowed")
+	}
+	data := filepath.ToSlash(r.host.data)
+	for _, f := range []string{"/PG_VERSION", "/postgresql.auto.conf", "/recovery.signal"} {
+		if _, ok := chowned[data+f]; !ok {
+			t.Errorf("%s was not given to the postgres user", f)
+		}
+	}
+	if _, ok := chowned[filepath.ToSlash(filepath.Join(r.host.feed, "req"))]; !ok {
+		t.Error("req/ was not given to the container")
+	}
+	if _, ok := chowned[filepath.ToSlash(filepath.Join(r.host.feed, "out"))]; ok {
+		t.Error("out/ was given to the container: it could plant a link for the root feeder")
 	}
 }
