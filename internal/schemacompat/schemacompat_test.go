@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -107,4 +108,55 @@ func TestCodeIsTheNewestListedMigration(t *testing.T) {
 		// When the migration of spec 3 item 14 lands this number is its own; the test then pins it to the file name.
 		t.Logf("schema_compat is created by migration %d (%v)", n, err)
 	}
+}
+
+// P7A6-r1-10: a migration set the scan cannot read is an error, never "no floor to be below".
+func TestCheckRefusesWhenTheEmbeddedMigrationsCannotBeRead(t *testing.T) {
+	broken := fstest.MapFS{
+		"0001_a.sql": {Data: []byte("CREATE TABLE ctrlz.schema_compat (min_code int); SELECT 'never closed;")},
+	}
+	if err := schemacompat.Check(broken, 0, false); err == nil {
+		t.Error("a migration that mentions schema_compat and cannot be tokenised must stop the service, not pass as since = 0")
+	}
+	good := fstest.MapFS{"0007_c.sql": {Data: []byte("CREATE TABLE ctrlz.schema_compat (min_code int);")}}
+	if err := schemacompat.Check(good, 0, false); !errors.Is(err, schemacompat.ErrNoFloor) {
+		t.Errorf("a build that carries the table and finds none must refuse: %v", err)
+	}
+	if err := schemacompat.Check(good, 7, true); err != nil {
+		t.Errorf("code 7 on a floor of 7: %v", err)
+	}
+	var old *schemacompat.TooOldError
+	if err := schemacompat.Check(good, 8, true); !errors.As(err, &old) {
+		t.Errorf("code 7 on a floor of 8: %v", err)
+	}
+}
+
+// P7A6-r1-6: from the build that carries schema_compat on, every service runs migrate.CheckCode at start (spec 10.5). The
+// call is wired by the migration of spec 3 item 14 (package C3), so until that file exists nothing is asked; the day it
+// exists this test fails until app.Run makes the call.
+func TestAServiceAsksTheFloorOnceSchemaCompatExists(t *testing.T) {
+	since, err := schemacompat.Since(pgmigrations.Migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if since == 0 {
+		t.Skip("no migration creates schema_compat yet; package C3 adds the table and the call together")
+	}
+	entries, err := os.ReadDir("../app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile("../app/" + e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "migrate.CheckCode(") {
+			return
+		}
+	}
+	t.Errorf("migration %d creates schema_compat, and no file of internal/app calls migrate.CheckCode: a service started by hand after ctrlz rollback would run below the floor", since)
 }

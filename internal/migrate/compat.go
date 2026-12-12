@@ -22,21 +22,12 @@ import (
 //   - the schema is at or below the highest migration this binary embeds (its code): run Up and CheckReach as always;
 //   - the schema is above it: run neither, and only ask schema_compat.min_code whether this code may run on it.
 //
-// min_code is written by contract migrations only (the lint of internal/migrategen holds that), and it is the number of the
+// min_code is written by contract migrations only (the lint of internal/migratelint holds that), and it is the number of the
 // oldest code that can still live on the schema. schema_compat is created by the migration of spec 3 item 14.
 
 // Code is the number of this binary: the highest migration it embeds.
 func Code() int64 {
 	n, err := schemacompat.CodeOf(pgmigrations.Migrations)
-	if err != nil {
-		return 0
-	}
-	return n
-}
-
-// CompatSince is the number of the embedded migration that creates schema_compat, 0 for a build that has none yet.
-func CompatSince() int64 {
-	n, err := schemacompat.Since(pgmigrations.Migrations)
 	if err != nil {
 		return 0
 	}
@@ -54,7 +45,9 @@ func CheckCode(ctx context.Context, read MinCodeReader) error {
 	if err != nil {
 		return fmt.Errorf("migrate: reading schema_compat: %w", err)
 	}
-	return schemacompat.Service(Code(), CompatSince(), min, present)
+	// Check reads the embedded migrations itself and fails on a file it cannot read: a service must not start because the scan
+	// that says where schema_compat begins came back as "no such migration".
+	return schemacompat.Check(pgmigrations.Migrations, min, present)
 }
 
 // SchemaVersion is the highest migration the database has applied, 0 for a database that has none (no version table yet).

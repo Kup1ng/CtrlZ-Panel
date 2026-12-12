@@ -72,8 +72,9 @@ func TestApplyOnAMigratedDatabaseRunsUpAndTheReachCheck(t *testing.T) {
 	if err != nil || out.SchemaNewer || out.Applied != 0 || out.SchemaVersion != migrate.Code() {
 		t.Fatalf("a database at this binary's code: %+v, %v", out, err)
 	}
-	// The reach check runs on this path: a lost bound is refused.
-	if err := d.Exec(ctx, "ALTER ROLE ctrlz_hub SET statement_timeout = 0"); err != nil {
+	// The reach check runs on this path: a privilege PUBLIC must not hold is refused. The hole is a grant on this one database:
+	// ALTER ROLE without IN DATABASE is cluster-wide, outlives the dropped database and fails every later test of the package.
+	if err := d.Exec(ctx, "GRANT TEMPORARY ON DATABASE "+d.Name+" TO PUBLIC"); err != nil {
 		t.Fatal(err)
 	}
 	var re *migrate.ReachError
@@ -96,8 +97,9 @@ func TestApplyOnANewerSchema(t *testing.T) {
 		}
 		defer db.Close()
 		newer := plantNewerSchema(t, ctx, d, migrate.Code())
-		// A hole that CheckReach would refuse, as a newer release's own role would look to an older list.
-		if err := d.Exec(ctx, "ALTER ROLE ctrlz_hub SET statement_timeout = 0"); err != nil {
+		// A hole that CheckReach would refuse, as a newer release's own grant would look to an older list. It is per database, so
+		// it dies with the test database and reaches no other test of the package.
+		if err := d.Exec(ctx, "GRANT TEMPORARY ON DATABASE "+d.Name+" TO PUBLIC"); err != nil {
 			t.Fatal(err)
 		}
 		out, err := migrate.Apply(ctx, db)

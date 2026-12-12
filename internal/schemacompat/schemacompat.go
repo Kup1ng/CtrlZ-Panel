@@ -3,7 +3,7 @@
 //
 // `ctrlz rollback` puts the previous release's code on the schema of the newer one, and nothing is undone. The schema carries
 // one number for it, schema_compat.min_code: the oldest code that can still live on it, raised by contract migrations only
-// (internal/migrategen holds that). The code of a binary is the highest migration it embeds.
+// (internal/migratelint holds that). The code of a binary is the highest migration it embeds.
 package schemacompat
 
 import (
@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Kup1ng/CtrlZ-Panel/internal/migrategen"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/migratelint"
 )
 
 // CodeOf is the highest migration number among the NNNN_name.sql files at the root of fsys: the code of a binary that embeds
@@ -45,7 +45,7 @@ func Since(fsys fs.FS) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	var files []migrategen.SQLFile
+	var files []migratelint.SQLFile
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
 			continue
@@ -54,13 +54,27 @@ func Since(fsys fs.FS) (int64, error) {
 		if err != nil {
 			return 0, err
 		}
-		files = append(files, migrategen.SQLFile{Name: e.Name(), Text: string(b)})
+		files = append(files, migratelint.SQLFile{Name: e.Name(), Text: string(b)})
 	}
-	_, n, found, err := migrategen.CompatMigration(files)
+	_, n, found, err := migratelint.CompatMigration(files)
 	if err != nil || !found {
 		return 0, err
 	}
 	return n, nil
+}
+
+// Check is Service for the migrations a binary embeds. An embedded set that cannot be read is an error, never a zero: a zero
+// since would read as "this build has no floor to be below" and let a service start on a database that lost its table.
+func Check(fsys fs.FS, minCode int64, present bool) error {
+	code, err := CodeOf(fsys)
+	if err != nil {
+		return fmt.Errorf("schemacompat: reading the embedded migrations: %w", err)
+	}
+	since, err := Since(fsys)
+	if err != nil {
+		return fmt.Errorf("schemacompat: reading the embedded migrations: %w", err)
+	}
+	return Service(code, since, minCode, present)
 }
 
 // TooOldError says that the schema needs newer code than this binary. It names two numbers and nothing else.

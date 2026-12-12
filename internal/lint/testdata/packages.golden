@@ -113,6 +113,7 @@ internal/lockrank
 internal/logattr
 internal/migrate
 internal/migrategen
+internal/migratelint
 internal/mobileconfig
 internal/mutant
 internal/netkey
@@ -128,6 +129,7 @@ internal/riverpoll
 internal/rootcmd
 internal/rootkey
 internal/safego
+internal/schemacompat
 internal/seccompgen
 internal/secret
 internal/setup

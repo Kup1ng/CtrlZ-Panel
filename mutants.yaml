@@ -5957,16 +5957,18 @@ mutants:
     rule: role-reach
     finding: db-r15-8
     docker: true
-    why: runMigrate stops calling CheckReach, so the standing question is never asked on a start and only CI reads the live ACLs.
+    why: migrate.Apply (what runMigrate calls) stops calling CheckReach after Up, so the standing question is never asked on a start and only CI reads the live ACLs.
     edits:
-      - file: internal/app/app.go
+      - file: internal/migrate/compat.go
         old: |-
-          if err := migrate.CheckReach(ctx, db); err != nil {
+          return out, CheckReach(ctx, db)
         new: |-
-          if err := error(nil); err != nil {
+          return out, nil
     must_fail:
       - pkg: ./internal/app
         tests: [TestRunMigrateAsksTheReachQuestion]
+      - pkg: ./internal/migrate
+        tests: [TestApplyOnAMigratedDatabaseRunsUpAndTheReachCheck]
   - id: role-reach-the-open-catalog-is-not-compared
     rule: role-reach
     finding: db-r15-9

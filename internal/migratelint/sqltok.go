@@ -1,4 +1,4 @@
-package migrategen
+package migratelint
 
 import (
 	"fmt"
