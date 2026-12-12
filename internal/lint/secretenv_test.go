@@ -396,6 +396,12 @@ var allowedEnvironmentAssignments = map[string]map[string]string{
 		`export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`: "the search path of a host script that runs from a systemd unit, a list of directories",
 		`export LC_ALL=C`: "the locale of the host script, so that grep, sort and date read bytes the same way on every host; no credential",
 	},
+	// The off-site pull's transport (package A5): rsync's `-e` is the remote shell command, not a container's environment. The line holds
+	// no credential: the key is a file path, passed to ssh with -i.
+	"internal/hostops/pull/pull.sh": {
+		`exec rsync -d $common --max-size=256M --include='catalog-*.jsonl' --exclude='*' -e "$ssh_cmd" "$remote:./" "$dest/"`: "rsync's -e names the remote shell, ssh with a key file; it is no environment of a container",
+		`exec rsync --files-from=- --ignore-existing $common --max-size="$max" -e "$ssh_cmd" "$remote:./" "$dest/"`:           "rsync's -e names the remote shell, ssh with a key file; it is no environment of a container",
+	},
 	"deploy/compose/valkey/maintain.sh": {
 		`cli() { REDISCLI_AUTH=$pw valkey-cli -h 127.0.0.1 -p "$port" --user "$user" --no-auth-warning "$@"; }`: "the password is a variable of the " +
 			"loop's shell and is never exported; it is in the environment of one valkey-cli for the length of one command, which is no " +

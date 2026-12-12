@@ -319,6 +319,15 @@ func TestVerifyKeysAndAnchor(t *testing.T) {
 	if _, err := f.w.Append(ctx, Line{Kind: KindKey, SysID: sysID, Rcpt: sum("recipients"), NewKey: k2.PublicBase64()}); err != nil {
 		t.Fatal(err)
 	}
+	// A chain whose last line is a key line that names k2 was signed by k1 alone, and k2 is public: it ends under the older half. A thief
+	// who holds k1 can write exactly this (round 1, P7A5-r1-1).
+	files, _ = ReadFiles(f.dir)
+	if _, err := Verify(files, both, nil); !errors.Is(err, ErrKeyEnd) {
+		t.Fatalf("a chain that ends in a key line naming the newest half: %v", err)
+	}
+	if c, err := Verify(files, both, &Anchor{N: 4, Hash: lastHash(t, files)}); err != nil || !c.Key.Equal(k2.Public()) {
+		t.Fatalf("the anchor takes a chain that ends in the key line: %v", err)
+	}
 	f.w.Signer = k2
 	if _, err := f.w.Append(ctx, walLine("000000010000000000000030")); err != nil {
 		t.Fatal(err)
@@ -441,3 +450,72 @@ const (
 	goldSig  = "c8NTzkZb+H6ycHPZ4LGPX9iTkNIKgmfx42ICrC0cQecrAho2S3DiPCcY9jSVpt8NFKzud8oYvmajzydV8jX4Dg=="
 	goldHash = "1b8c8753eb62ad272705ce68f28997bb2f04679417a3e3659cb4c653d17e4e1b"
 )
+
+// A writer killed between two of the copies a new month carries (P7A5-r1-14) leaves a file that names the new month already. The next
+// line finishes the carry from what the file holds, and a file that has all of them gets no second set.
+func TestCarryIsFinishedAfterAKilledWriter(t *testing.T) {
+	s := signer(t, 3)
+	f := newFixture(t, s)
+	ctx := context.Background()
+	restore := func(stopped string) Line {
+		return Line{Kind: KindRestore, SysID: sysID, Rcpt: sum("recipients"), Restore: &RestoreInfo{
+			To: "2026-12-01T09:00:00Z", Timeline: 2, Parent: 1, ForkLSN: "0/5000000",
+			StoppedAt: stopped, PromotedAt: stopped, HeadID: 70, CutHeadID: 90, CutHeadHash: sum("cut"),
+		}}
+	}
+	if _, err := f.w.Append(ctx, baseLine(1)); err != nil {
+		t.Fatal(err)
+	}
+	r1, _ := f.w.Append(ctx, restore("2026-12-01T10:05:00Z"))
+	r2, _ := f.w.Append(ctx, restore("2026-12-02T10:05:00Z"))
+	f.now = time.Date(2027, 1, 2, 0, 0, 5, 0, time.UTC)
+	// The writer wrote the first copy and was killed.
+	err := f.w.Update(ctx, func(tx *Tx) error {
+		c := *r1.Restore
+		c.Of = r1.N
+		_, err := tx.write("catalog-202701.jsonl", Line{Kind: KindRestore, SysID: sysID, Rcpt: sum("recipients"), Time: "2027-01-02T00:00:05Z", Restore: &c})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ { // the second append must not carry again
+		if _, err := f.w.Append(ctx, walLine("00000002000000000000000"+itoa(i+1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := ReadFiles(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Verify(files, []ed25519.PublicKey{s.Public()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origins := map[int64]int{}
+	for _, l := range c.Lines {
+		if l.Kind == KindRestore && l.Restore.Of != 0 {
+			origins[l.Restore.Of]++
+		}
+	}
+	if len(origins) != 2 || origins[r1.N] != 1 || origins[r2.N] != 1 {
+		t.Fatalf("the carried copies by origin: %v", origins)
+	}
+	// A new file that a torn first line left empty is begun again, not skipped.
+	f.now = time.Date(2027, 2, 1, 0, 0, 5, 0, time.UTC)
+	if err := os.WriteFile(filepath.Join(f.dir, "catalog-202702.jsonl"), []byte(`{"n":9,"pr`), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.w.Append(ctx, walLine("000000020000000000000003")); err != nil {
+		t.Fatal(err)
+	}
+	files, _ = ReadFiles(f.dir)
+	c, err = Verify(files, []ed25519.PublicKey{s.Public()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feb := bytes.Count(files[len(files)-1], []byte(`"kind":"restore"`))
+	if feb != 2 {
+		t.Fatalf("restore copies in the file that began with a torn line: %d", feb)
+	}
+}

@@ -108,6 +108,9 @@ type Tx struct {
 	lastHash string
 	have     bool
 	lastFile string
+	// carryPending says the newest file may hold only part of the carried restore lines: a writer was killed between two of them, or
+	// after a torn first line was cut. The first Append then looks at what the file holds and writes what is missing (P7A5-r1-14).
+	carryPending bool
 }
 
 // Update runs fn with the lock held.
@@ -168,6 +171,9 @@ func (tx *Tx) load() error {
 			return fmt.Errorf("catalog: the last line of %s does not read: %w", names[i], err)
 		}
 		tx.last, tx.lastHash, tx.have = ln, Hash(text), true
+		// The last line sits in an older file (the newest is empty), or it is itself a carried copy: the carry of a new month may have
+		// been cut short. A real line after the copies means it was finished.
+		tx.carryPending = i != len(names)-1 || (ln.Kind == KindRestore && ln.Restore.Of != 0)
 		break
 	}
 	if len(names) > 0 {
@@ -229,7 +235,7 @@ const tailBytes = 64 << 10
 
 // tail returns the last bytes of a file whose size is known, from a line start when it can.
 func (tx *Tx) tail(name string, size int64) ([]byte, error) {
-	f, err := tx.root.Open(name)
+	f, err := tx.root.OpenFile(name, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -250,24 +256,44 @@ func (tx *Tx) Last() (Line, string, bool) { return tx.last, tx.lastHash, tx.have
 
 // Lines reads the whole catalog (for a decision that needs it).
 func (tx *Tx) Lines() ([]Line, error) {
-	files, err := ReadFiles(tx.w.Dir)
+	_, per, err := tx.fileLines()
 	if err != nil {
 		return nil, err
 	}
 	var out []Line
-	for _, f := range files {
+	for _, ls := range per {
+		out = append(out, ls...)
+	}
+	return out, nil
+}
+
+// fileLines reads the lines of every monthly file, oldest file first, with the file names.
+func (tx *Tx) fileLines() ([]string, [][]Line, error) {
+	names, err := ListFiles(tx.w.Dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	files, err := ReadFiles(tx.w.Dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(files) != len(names) {
+		return nil, nil, errors.New("catalog: a monthly file appeared while the catalog was read")
+	}
+	per := make([][]Line, len(files))
+	for i, f := range files {
 		for _, text := range bytes.Split(f, []byte{'\n'}) {
 			if len(text) == 0 {
 				continue
 			}
 			ln, err := ParseLine(text)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			out = append(out, ln)
+			per[i] = append(per[i], ln)
 		}
 	}
-	return out, nil
+	return names, per, nil
 }
 
 // Append numbers, links, signs and writes l, and fsyncs. The caller fills the kind and its fields; N, Prev, Time (unless set) and
@@ -289,10 +315,11 @@ func (tx *Tx) Append(l Line) (Line, error) {
 	if tx.lastFile != "" && name < tx.lastFile {
 		name = tx.lastFile
 	}
-	if name != tx.lastFile {
+	if name != tx.lastFile || tx.carryPending {
 		if err := tx.carryRestores(name, l); err != nil {
 			return Line{}, err
 		}
+		tx.carryPending = false
 	}
 	return tx.write(name, l)
 }
@@ -303,23 +330,39 @@ func (tx *Tx) carryRestores(file string, next Line) error {
 	if !tx.have {
 		return nil
 	}
-	all, err := tx.Lines()
+	names, per, err := tx.fileLines()
 	if err != nil {
 		return err
 	}
+	// What the file already holds is judged by its contents and not by its name: a file that a killed writer left with some of the
+	// copies is finished here, and one that holds all of them gets none twice.
+	held := map[int64]bool{}
 	seen := map[int64]bool{}
 	var carry []Line
-	for _, ln := range all {
-		if ln.Kind != KindRestore {
-			continue
+	for i, ls := range per {
+		for _, ln := range ls {
+			if ln.Kind != KindRestore {
+				continue
+			}
+			o := ln.Restore.Origin(ln.N)
+			if names[i] == file {
+				held[o] = true
+				continue
+			}
+			if seen[o] || names[i] > file {
+				continue
+			}
+			seen[o] = true
+			carry = append(carry, ln)
 		}
-		o := ln.Restore.Origin(ln.N)
-		if seen[o] {
-			continue
-		}
-		seen[o] = true
-		carry = append(carry, ln)
 	}
+	kept := carry[:0]
+	for _, ln := range carry {
+		if !held[ln.Restore.Origin(ln.N)] {
+			kept = append(kept, ln)
+		}
+	}
+	carry = kept
 	for _, ln := range carry {
 		r := *ln.Restore
 		r.Of = r.Origin(ln.N)

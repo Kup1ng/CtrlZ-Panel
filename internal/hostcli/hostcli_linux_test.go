@@ -618,3 +618,19 @@ func TestLockPathProblemExitsFailedNotBusy(t *testing.T) {
 		t.Errorf("unopenable lock: exit %d, %q", got, b2.stderr.String())
 	}
 }
+
+// The pull command makes the 20 percent stop (9.5 step 5): its default reads the real disk, and a disk under the floor ends the run
+// before the server is asked for anything (P7A5-r1-5).
+func TestBackupPullStopsOnAFullDisk(t *testing.T) {
+	dir := t.TempDir()
+	keys := filepath.Join(dir, "verify.pub")
+	pub := "ctrlz-catalog-pub1 " + strings.Repeat("A", 43) + "=\n"
+	if err := os.WriteFile(keys, []byte(pub), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := Env{LockPath: filepath.Join(dir, "lock"), Backup: BackupDeps{Disk: func(string) (uint64, uint64, error) { return 10, 100, nil }}}
+	code, _, errText := runCLI(t, env, "backup", "pull", "--from", "h.example", "--dir", filepath.Join(dir, "copy"), "--verify-key", keys)
+	if code != ExitFailed || !strings.Contains(errText, "20 percent") {
+		t.Fatalf("a full disk: %d %q", code, errText)
+	}
+}

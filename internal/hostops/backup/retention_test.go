@@ -238,3 +238,49 @@ func TestWindows(t *testing.T) {
 		t.Fatal("a gap with a later base is closed")
 	}
 }
+
+// The catalog files that go are a leading run (9.4): a month in the middle whose objects have all aged out stays while an older month
+// still holds a kept object, because the line numbers must not jump (P7A5-r1-4).
+func TestRetentionRemovesOnlyALeadingRunOfCatalogFiles(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	w, err := r.env.writer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := strings.Repeat("a", 64)
+	// October: a ClickHouse object that the "newest seven" keeps, whatever its age.
+	ch := setName(catalog.KindClickHouse, time.Date(2026, 10, 5, 3, 0, 0, 0, time.UTC), 1)
+	if err := os.MkdirAll(filepath.Join(r.env.Paths.Repo, "clickhouse"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.env.Paths.Repo, "clickhouse", ch), []byte("x"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Append(ctx, catalog.Line{Kind: catalog.KindClickHouse, Name: ch, Size: 1, SHA256: h, SysID: testSys, Rcpt: h, Time: "2026-10-05T03:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	// November: a WAL line whose object has aged away already.
+	if _, err := w.Append(ctx, catalog.Line{Kind: catalog.KindWAL, Name: seg3 + ".zst.age", Size: 1, SHA256: h, SysID: testSys, Rcpt: h, Timeline: 1, Plain: h, Time: "2026-11-05T03:00:00Z"}); err != nil {
+		t.Fatal(err)
+	}
+	r.now = time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	if _, err := r.env.BaseRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := r.env.Retention(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names, _ := catalog.ListFiles(r.env.Paths.Repo)
+	if rep.Files != 0 || len(names) != 3 {
+		t.Fatalf("a middle file went: %+v %v", rep, names)
+	}
+	files, err := catalog.ReadFiles(r.env.Paths.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := catalog.Verify(files, r.keys, nil); err != nil {
+		t.Fatalf("the chain after retention: %v", err)
+	}
+}

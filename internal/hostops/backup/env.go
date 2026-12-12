@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
-	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
 
 // Paths are the places of 9.1 and 9.4. A test gives a temporary directory for each.
@@ -68,9 +67,6 @@ type Env struct {
 
 // MaxQueue is the number of waiting segments past which archive.sh writes `.gap` and drops (9.2, D31).
 const MaxQueue = 1024
-
-// ErrNoRecipient says nothing is written: with no valid recipient a run only records its state (9.3).
-var ErrNoRecipient = seal.ErrNoRecipient
 
 // ErrNotInitialised is returned where the repository or the key does not exist: before `backup init` a run only records ops_status.
 var ErrNotInitialised = errors.New("backup: the repository is not initialised (ctrlz backup init)")

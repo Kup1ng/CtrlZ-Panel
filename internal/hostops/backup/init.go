@@ -1,8 +1,8 @@
 package backup
 
 import (
+	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -14,11 +14,6 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
-
-// PullGateScript is the forced command of the pull account; AllowPull installs it.
-//
-//go:embed pullgate.sh
-var PullGateScript []byte
 
 // Keygen is `ctrlz backup keygen --out-dir DIR` (9.3). It runs on the offline machine and refuses where a Compose environment file
 // or a Docker socket exists, so a key is never made on the server. It writes two age hybrid identities, one file each (0600, never
@@ -110,26 +105,73 @@ func (e *Env) Init(ctx context.Context, recipients []byte, gid int) (InitResult,
 		}
 		res.Created = append(res.Created, d+"/")
 	}
-	signer, err := catalog.GenerateKey(randReader{})
+	// recipients.txt is placed before the key is made. The owner may have put the very file at its place (the path the spec names) and
+	// pointed --recipients at it, so a file that holds the same bytes is the file; one that differs is for `backup recipients`. Doing the
+	// key last means a failure here never leaves a key whose public half was not printed (P7A5-r1-19).
+	if have, err := os.ReadFile(e.Paths.recipients()); err == nil {
+		if !bytes.Equal(have, recipients) {
+			return res, errors.New("backup: recipients.txt exists and differs from the file given; `backup recipients FILE` replaces it")
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		if err := writeNew(e.Paths.recipients(), recipients, 0o644); err != nil {
+			return res, err
+		}
+		res.Created = append(res.Created, "recipients.txt")
+	} else {
+		return res, err
+	}
+	signer, err := e.initSigner()
 	if err != nil {
 		return res, err
 	}
-	if err := writeNew(e.Paths.signKey(), signer.Text(), 0o600); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return res, errors.New("backup: the repository has a catalog key already; `backup init --new` starts a repository again")
-		}
-		return res, err
-	}
-	if err := writeNew(e.Paths.recipients(), recipients, 0o644); err != nil {
-		return res, err
+	if signer.fresh {
+		res.Created = append(res.Created, "sign.key")
 	}
 	rc, _ := seal.ParseRecipients(recipients)
 	if err := writeFileAtomic(filepath.Join(e.Paths.Ops, "recipients.hash"), []byte(rc.Hash+"\n"), 0o600); err != nil {
 		return res, err
 	}
 	res.VerifyPub = signer.PublicText()
-	res.Created = append(res.Created, "sign.key", "recipients.txt")
 	return res, nil
+}
+
+type initKey struct {
+	*catalog.Signer
+	fresh bool
+}
+
+// initSigner makes the catalog key, or reads the one a run of init that did not finish left. A key with no line in the repository has
+// signed nothing, and its public half is not a secret, so it is read and printed again; a key that already signs a chain is refused,
+// because `backup init --new` is what starts a repository again (9.4).
+func (e *Env) initSigner() (initKey, error) {
+	text, err := os.ReadFile(e.Paths.signKey())
+	if errors.Is(err, os.ErrNotExist) {
+		s, err := catalog.GenerateKey(randReader{})
+		if err != nil {
+			return initKey{}, err
+		}
+		if err := writeNew(e.Paths.signKey(), s.Text(), 0o600); err != nil {
+			return initKey{}, err
+		}
+		return initKey{Signer: s, fresh: true}, nil
+	}
+	if err != nil {
+		return initKey{}, err
+	}
+	files, err := catalog.ReadFiles(e.Paths.Repo)
+	if err != nil {
+		return initKey{}, err
+	}
+	for _, f := range files {
+		if len(f) > 0 {
+			return initKey{}, errors.New("backup: the repository has a catalog key and a catalog already; `backup init --new` starts a repository again")
+		}
+	}
+	s, err := catalog.ParseSigner(text)
+	if err != nil {
+		return initKey{}, err
+	}
+	return initKey{Signer: s}, nil
 }
 
 // SetRecipients is `ctrlz backup recipients FILE`: the new file replaces recipients.txt after it parses. The next wal run notes the

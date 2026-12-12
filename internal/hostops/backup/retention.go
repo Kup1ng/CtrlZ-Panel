@@ -196,12 +196,14 @@ func (e *Env) Retention(ctx context.Context) (RetentionReport, error) {
 		if err != nil {
 			return err
 		}
-		// A catalog file goes when no kept object has its line in it. The newest file stays whatever it holds.
+		// A catalog file goes when no kept object is older than its last line (9.4), which is a leading run of files: the first file
+		// that still holds an object ends it, and no file after that one goes, whatever it holds. A file in the middle that went
+		// would leave a jump in the line numbers that Verify, the pull and a restore all refuse (P7A5-r1-4). The newest file stays.
 		for _, n := range names[:max(len(names)-1, 0)] {
 			if held, err := e.holdsObject(n); err != nil {
 				return err
 			} else if held {
-				continue
+				break
 			}
 			if err := tx.Remove(n); err != nil {
 				return err

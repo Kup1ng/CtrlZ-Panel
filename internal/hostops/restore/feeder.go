@@ -2,7 +2,7 @@ package restore
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
 	"os"
@@ -16,10 +16,19 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
 
-// FetchScript is fetch.sh, the restore_command of the recovery container.
+// scripts holds fetch.sh. An embed.FS is read-only, where a []byte variable would be package-level mutable state.
 //
 //go:embed fetch.sh
-var FetchScript []byte
+var scripts embed.FS
+
+// FetchScript is fetch.sh, the restore_command of the recovery container.
+func FetchScript() []byte {
+	b, err := scripts.ReadFile("fetch.sh")
+	if err != nil {
+		panic("restore: embedded fetch.sh: " + err.Error()) // the embed directive fails the build when the file is missing
+	}
+	return b
+}
 
 // Prefetch is how many segments after the requested one the feeder decrypts ahead (D31). The tmpfs holds that many segments and a
 // few behind, so a restore of a 30 GiB WAL range needs under 2 GiB of memory.
@@ -34,6 +43,9 @@ type Feeder struct {
 	Identities []age.Identity
 	// Poll is the pause between looks at req/.
 	Poll time.Duration
+	// Owner is the user id the decrypted files are given to, the postgres user of the container, whose restore_command reads them. The
+	// feeder runs as root, and a file of mode 0600 that root made is unreadable there. 0 or less leaves them as made.
+	Owner int
 
 	index map[string]catalog.Line // plain name to its line
 	order map[int][]string        // timeline to the segment names in order
@@ -150,6 +162,9 @@ func (f *Feeder) publish(out, name string, l catalog.Line) error {
 	}
 	if err == nil && (res.CipherSHA256 != l.SHA256 || res.PlainSHA256 != l.Plain) {
 		err = fmt.Errorf("restore: %s does not match its line", name)
+	}
+	if err == nil && f.Owner > 0 {
+		err = os.Chown(tmp, f.Owner, f.Owner)
 	}
 	if err != nil {
 		_ = os.Remove(tmp)

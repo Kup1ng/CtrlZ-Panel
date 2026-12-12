@@ -31,6 +31,10 @@ type State struct {
 	StoppedAt  string `json:"stopped_at,omitempty"`
 	PromotedAt string `json:"promoted_at,omitempty"`
 	ForkLSN    string `json:"fork_lsn,omitempty"`
+	// HeadID, CutHeadID and CutHeadHash are what step 8 learned from the audit chain, for the restore line of step 10.
+	HeadID      int64  `json:"head_id,omitempty"`
+	CutHeadID   int64  `json:"cut_head_id,omitempty"`
+	CutHeadHash string `json:"cut_head_hash,omitempty"`
 	// FinishedAt is an RFC 3339 UTC time once the restore is complete: hostlock.RestoreOpen accepts nothing else as closed.
 	FinishedAt string `json:"finished_at,omitempty"`
 }

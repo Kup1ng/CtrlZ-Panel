@@ -17,7 +17,7 @@ case "$verb" in
   catalog)
     dest=${1:?}
     # shellcheck disable=SC2086
-    exec rsync -d $common --include='catalog-*.jsonl' --exclude='*' -e "$ssh_cmd" "$remote:./" "$dest/"
+    exec rsync -d $common --max-size=256M --include='catalog-*.jsonl' --exclude='*' -e "$ssh_cmd" "$remote:./" "$dest/"
     ;;
   objects)
     dest=${1:?}; max=${2:?}

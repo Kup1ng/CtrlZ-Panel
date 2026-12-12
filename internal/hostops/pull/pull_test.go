@@ -135,6 +135,8 @@ type fakeRemote struct {
 	afterFetch func(dir string)
 	cutAfter   int // fetch this many objects, then fail like a cut connection
 	ackErr     error
+	extra      map[string][]byte // files served besides the server's own, under their names
+	onlyExtra  bool              // the server's own files are not sent: it deleted them
 }
 
 func (f *fakeRemote) FetchCatalog(_ context.Context, dir string) error {
@@ -143,11 +145,19 @@ func (f *fakeRemote) FetchCatalog(_ context.Context, dir string) error {
 	if err != nil {
 		return err
 	}
+	if f.onlyExtra {
+		names = nil
+	}
 	for _, n := range names {
 		b, _ := os.ReadFile(filepath.Join(f.srv.dir, n))
 		if f.mutateCat != nil {
 			b = f.mutateCat(n, b)
 		}
+		if err := os.WriteFile(filepath.Join(dir, n), b, 0o640); err != nil {
+			return err
+		}
+	}
+	for n, b := range f.extra {
 		if err := os.WriteFile(filepath.Join(dir, n), b, 0o640); err != nil {
 			return err
 		}
@@ -391,11 +401,11 @@ func TestPullStopsOnAFullDisk(t *testing.T) {
 	s := newServer(t)
 	s.addBase(s.now)
 	p := newPuller(t, s)
-	p.cfg.FreePercent = func(string) (float64, error) { return 19.9, nil }
+	p.cfg.Disk = func(string) (uint64, uint64, error) { return 199 << 20, 1000 << 20, nil }
 	if _, err := p.run(); !errors.Is(err, ErrDisk) || p.rem.catalogs != 0 {
 		t.Fatalf("a full disk: %v, catalog asked %d times", err, p.rem.catalogs)
 	}
-	p.cfg.FreePercent = func(string) (float64, error) { return 20, nil }
+	p.cfg.Disk = func(string) (uint64, uint64, error) { return 200 << 20, 1000 << 20, nil }
 	if _, err := p.run(); err != nil {
 		t.Fatalf("exactly 20 percent: %v", err)
 	}
@@ -409,15 +419,21 @@ func TestAcceptChainMovesTheCopy(t *testing.T) {
 	if _, err := p.run(); err != nil {
 		t.Fatal(err)
 	}
-	to, err := AcceptChain(p.cfg.Dir)
+	to, err := AcceptChain(context.Background(), p.cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !has(t, to, "base/"+b.Name) || has(t, p.cfg.Dir, "base/"+b.Name) {
 		t.Fatal("the copy was not moved whole")
 	}
-	if to2, err := AcceptChain(p.cfg.Dir); err != nil || to2 == to {
+	if to2, err := AcceptChain(context.Background(), p.cfg); err != nil || to2 == to {
 		t.Fatalf("a second move: %v %q", err, to2)
+	}
+	// The new chain must verify under the owner's keys before anything moves: a server of a stranger's key moves nothing.
+	other, _ := catalog.GenerateKey(rngReader{})
+	p.cfg.VerifyKeys = []ed25519.PublicKey{other.Public()}
+	if _, err := AcceptChain(context.Background(), p.cfg); !errors.Is(err, catalog.ErrSignature) {
+		t.Fatalf("a chain of a stranger's key: %v", err)
 	}
 }
 
@@ -461,4 +477,181 @@ func TestPullAckFailure(t *testing.T) {
 	if _, err := p.run(); err == nil {
 		t.Fatal("a failed ack ended well")
 	}
+}
+
+// `--accept recipients` vouches for the lines archived under the old hash before the change, which sit in the part not pulled yet
+// (P7A5-r1-2): without it the pull stopped again at them for ever. A line after the acceptance under a third hash stops it again.
+func TestAcceptRecipientsClearsTheUnpulledOldLines(t *testing.T) {
+	s := newServer(t)
+	s.addBase(s.now)
+	p := newPuller(t, s)
+	if _, err := p.run(); err != nil {
+		t.Fatal(err)
+	}
+	// Lines under the old hash arrive, then the owner replaces the recipients and lines under the new hash arrive.
+	s.addWAL(s.now.Add(time.Minute), 4)
+	s.addWAL(s.now.Add(time.Minute), 5)
+	id, _ := age.GenerateHybridIdentity()
+	s.rc, _ = seal.ParseRecipients([]byte(id.Recipient().String() + "\n"))
+	s.addWAL(s.now.Add(time.Minute), 6)
+	if _, err := p.run(); !errors.Is(err, ErrRecipients) {
+		t.Fatalf("a changed recipient hash: %v", err)
+	}
+	if err := AcceptRecipients(context.Background(), p.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if rep, err := p.run(); err != nil || rep.Fetched != 3 {
+		t.Fatalf("after the acceptance: %+v %v", rep, err)
+	}
+	// Another change after the acceptance is a new decision for the owner.
+	id2, _ := age.GenerateHybridIdentity()
+	s.rc, _ = seal.ParseRecipients([]byte(id2.Recipient().String() + "\n"))
+	s.addWAL(s.now.Add(time.Minute), 7)
+	if _, err := p.run(); !errors.Is(err, ErrRecipients) {
+		t.Fatalf("a second change: %v", err)
+	}
+}
+
+// A catalog that does not continue the stored one is refused, whatever its files are named (P7A5-r1-3, r1-16): a thief of the key who
+// deleted the old files and wrote a new chain under a later name passed the prefix test, which skipped every stored file the server
+// no longer sent.
+func TestPullRefusesAChainThatDoesNotLinkToTheCopy(t *testing.T) {
+	s := newServer(t)
+	s.addBase(s.now)
+	s.addWAL(s.now.Add(time.Minute), 4)
+	p := newPuller(t, s)
+	if _, err := p.run(); err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := os.ReadFile(filepath.Join(p.cfg.Dir, catalog.FileName(s.now)))
+	// A second server under the same key, with its own chain, served under a name later than every stored one.
+	forged := newServer(t)
+	forged.signer, forged.w.Signer = s.signer, s.signer
+	forged.addBase(s.now.Add(time.Hour))
+	forgedText, _ := os.ReadFile(filepath.Join(forged.dir, catalog.FileName(s.now.Add(time.Hour))))
+	p.rem.onlyExtra = true
+	for _, name := range []string{"catalog-999912.jsonl"} {
+		p.rem.extra = map[string][]byte{name: forgedText}
+		if _, err := p.run(); !errors.Is(err, ErrNotPrefix) {
+			t.Fatalf("an unlinked chain under %s: %v", name, err)
+		}
+	}
+	if len(p.rem.acks) != 1 {
+		t.Fatalf("acknowledged the unlinked chain: %v", p.rem.acks)
+	}
+	if now, _ := os.ReadFile(filepath.Join(p.cfg.Dir, catalog.FileName(s.now))); !bytes.Equal(now, stored) {
+		t.Fatal("the stored copy changed")
+	}
+}
+
+// A server that holds the key and writes a second line for each held object with an old time cannot have the copies aged out
+// (P7A5-r1-15): the line is refused, and age runs from the time recorded when the object was first taken.
+func TestPullRefusesAReCataloguedObject(t *testing.T) {
+	s := newServer(t)
+	day := 24 * time.Hour
+	start := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+	s.addBase(start)
+	s.addBase(start.Add(day))
+	s.addBase(start.Add(2 * day))
+	p := newPuller(t, s)
+	p.now = start.Add(3 * day)
+	if _, err := p.run(); err != nil {
+		t.Fatal(err)
+	}
+	// The thief signs a line for each held base, as it was, with the time long ago.
+	lines, err := (&catalogReader{dir: s.dir}).lines()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range lines {
+		if l.Kind != catalog.KindBase {
+			continue
+		}
+		s.now = start.Add(3 * day)
+		l.Time = "2000-01-01T00:00:00Z"
+		l.N, l.Prev, l.Sig = 0, "", ""
+		if _, err := s.w.Append(context.Background(), l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.now = start.Add(4 * day)
+	if _, err := p.run(); !errors.Is(err, ErrObject) {
+		t.Fatalf("a second line for a held object: %v", err)
+	}
+	for _, l := range lines {
+		if l.Kind == catalog.KindBase && !has(t, p.cfg.Dir, "base/"+l.Name) {
+			t.Fatalf("a copy was deleted: %s", l.Name)
+		}
+	}
+	if len(p.rem.acks) != 1 {
+		t.Fatalf("acknowledged: %v", p.rem.acks)
+	}
+}
+
+// The size a signed line names is the server's to choose, so the fetch is judged against the disk measured at that moment, and a
+// catalog file over the cap is not read (P7A5-r1-13).
+func TestPullBoundsWhatTheServerSends(t *testing.T) {
+	s := newServer(t)
+	s.addBase(s.now)
+	p := newPuller(t, s)
+	p.cfg.Disk = func(string) (uint64, uint64, error) { return 300, 1000, nil } // above the 20 percent floor, below the size of the object
+	if _, err := p.run(); !errors.Is(err, ErrDisk) || len(p.rem.objects) != 0 {
+		t.Fatalf("an object that does not fit: %v, fetched %d times", err, len(p.rem.objects))
+	}
+	p.cfg.Disk = func(string) (uint64, uint64, error) { return 300 << 20, 1000 << 20, nil }
+	if _, err := p.run(); err != nil {
+		t.Fatalf("room enough: %v", err)
+	}
+	big := filepath.Join(t.TempDir(), "catalog-202612.jsonl")
+	f, _ := os.Create(big)
+	f.Truncate(maxCatalogFile + 1)
+	f.Close()
+	if _, err := readCapped(big); err == nil {
+		t.Fatal("a catalog file over the cap was read")
+	}
+}
+
+// A copy moved aside by `--accept chain` only ages (9.5): its objects go after their keep time, with no newer set needed.
+func TestRetiredCopiesAge(t *testing.T) {
+	s := newServer(t)
+	start := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+	c1 := s.addClickHouse(start)
+	p := newPuller(t, s)
+	p.now = start.Add(time.Hour)
+	if _, err := p.run(); err != nil {
+		t.Fatal(err)
+	}
+	to, err := AcceptChain(context.Background(), p.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ageRetired(p.cfg.Dir, start.Add(3*24*time.Hour)); err != nil || n != 0 || !has(t, to, "clickhouse/"+c1.Name) {
+		t.Fatalf("young: %d %v", n, err)
+	}
+	if n, err := ageRetired(p.cfg.Dir, start.Add(9*24*time.Hour)); err != nil || n != 1 || has(t, to, "clickhouse/"+c1.Name) {
+		t.Fatalf("old: %d %v", n, err)
+	}
+}
+
+type catalogReader struct{ dir string }
+
+func (c *catalogReader) lines() ([]catalog.Line, error) {
+	files, err := catalog.ReadFiles(c.dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []catalog.Line
+	for _, f := range files {
+		for _, text := range bytes.Split(f, []byte{'\n'}) {
+			if len(text) == 0 {
+				continue
+			}
+			l, err := catalog.ParseLine(text)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, l)
+		}
+	}
+	return out, nil
 }

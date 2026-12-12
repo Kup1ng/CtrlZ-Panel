@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,8 +18,11 @@ import (
 // Host is everything a restore does outside this package: the services, the recovery container and the parts that belong to other
 // packages. Each method is idempotent, since a restore killed in a step runs the step again.
 type Host interface {
-	// StopServices stops every service that writes to the database, and the database (step 2).
+	// StopServices stops every service that writes to the database, and the database (steps 2 and 3).
 	StopServices(ctx context.Context) error
+	// DrainWAL runs the `wal` run until its queue is empty, with the database stopped, so the repository holds every segment and
+	// history file of the old timeline (step 3). A point in time later on that timeline has no hole because of what was still queued.
+	DrainWAL(ctx context.Context) error
 	// MoveAsideData moves the data directory of the stopped system to a new name and returns it ("" when there was no data
 	// directory). Nothing is deleted (step 3).
 	MoveAsideData(ctx context.Context) (string, error)
@@ -26,6 +30,9 @@ type Host interface {
 	DataDir() string
 	// FeedDir is the host path of the tmpfs the recovery container reads (step 5).
 	FeedDir() string
+	// InstallConfig replaces postgresql.auto.conf, postgresql.conf, pg_hba.conf and pg_ident.conf of the extracted data directory by the
+	// release's own (step 5). A base taken under an older release comes with that release's archive_command and rules otherwise.
+	InstallConfig(ctx context.Context, dataDir string) error
 	// Recover starts the recovery container with the settings of rec, waits until PostgreSQL has promoted and returns the new
 	// timeline's fork position. It stops the container when ctx ends (step 6). The host calls pump now and then while it waits: pump
 	// answers the requests of restore_command, since the identity is in this process and the container has no key (no goroutine
@@ -34,12 +41,20 @@ type Host interface {
 	// Verify checks the recovered database: the migration level the base line recorded, the table counts, and that recovery ended
 	// at the timeline asked for (step 7).
 	Verify(ctx context.Context, base catalog.Line) error
-	// ReplayFacts is package C1's: it brings back what a restore may not undo (9.7) and runs the key lines of step 8.
-	ReplayFacts(ctx context.Context, st State) error
+	// ReplayFacts is package C1's: it brings back what a restore may not undo (9.7) and runs the key lines of step 8. It answers the
+	// values the restore line carries from the audit chain.
+	ReplayFacts(ctx context.Context, st State) (Heads, error)
 	// RestoreOthers restores ClickHouse and the secrets set to the point in time, when the catalog has them (step 9).
 	RestoreOthers(ctx context.Context, st State) error
 	// StartServices starts the services again (step 10) and runs the checks of 9.6.
 	StartServices(ctx context.Context) error
+}
+
+// Heads are the audit values of the restore line (9.7): the head the replay left, and the catalog head above it when there is one.
+type Heads struct {
+	HeadID      int64
+	CutHeadID   int64
+	CutHeadHash string
 }
 
 // Config is one `restore full`.
@@ -52,6 +67,20 @@ type Config struct {
 	Now        func() time.Time
 	// Poll is the pause of the feeder between looks at req/ (0 means its default).
 	Poll time.Duration
+	// PGUID is the user id the postgres process of the recovery container runs as. The data directory and the feed are given to it,
+	// since the host extracts as root and the container drops every capability (P7A5-r1-12, r1-22). 0 means the image's 999; -1 leaves
+	// ownership alone (a test that is not root).
+	PGUID int
+}
+
+// DefaultPGUID is the postgres user of the official image.
+const DefaultPGUID = 999
+
+func (c Config) pguid() int {
+	if c.PGUID == 0 {
+		return DefaultPGUID
+	}
+	return c.PGUID
 }
 
 // Start does step 1 and records the open restore. It returns the plan, which the caller shows. The services are not touched yet, so a
@@ -64,6 +93,10 @@ func (c Config) Start(ctx context.Context, in Inputs, flags []string) (Plan, err
 	}
 	p, err := Choose(in)
 	if err != nil {
+		return p, err
+	}
+	// Every hash is checked before anything stops (9.6 step 1): Choose read lines, and this reads the objects.
+	if err := VerifyObjects(c.Repo, in.Lines, p); err != nil {
 		return p, err
 	}
 	st := State{StartedAt: stamp(c.Now()), Step: 1, Timeline: p.Timeline, BaseName: p.Base.Name, BaseLine: p.Base.N, Flags: flags}
@@ -94,16 +127,32 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			s.StoppedAt = stamp(c.Now())
 			return c.Host.StopServices(ctx)
 		}},
-		{3, "move the data aside", func(ctx context.Context, s *State) error {
+		{3, "drain the WAL and move the data aside", func(ctx context.Context, s *State) error {
+			if err := c.Host.DrainWAL(ctx); err != nil {
+				return err
+			}
 			d, err := c.Host.MoveAsideData(ctx)
-			s.PreRestore = d
+			if d != "" { // a second run finds no data directory to move and says so with "": the name of the first move stays
+				s.PreRestore = d
+			}
 			return err
 		}},
 		{4, "extract the base", func(ctx context.Context, s *State) error { return c.extract(p) }},
-		{5, "recovery settings", func(ctx context.Context, s *State) error { return c.writeRecovery(p) }},
+		{5, "recovery settings", func(ctx context.Context, s *State) error {
+			if err := c.Host.InstallConfig(ctx, c.Host.DataDir()); err != nil {
+				return err
+			}
+			return c.writeRecovery(p)
+		}},
 		{6, "recovery", func(ctx context.Context, s *State) error { return c.recover(ctx, p, lines, s) }},
 		{7, "verify the database", func(ctx context.Context, s *State) error { return c.Host.Verify(ctx, p.Base) }},
-		{8, "facts and key lines", func(ctx context.Context, s *State) error { return c.Host.ReplayFacts(ctx, *s) }},
+		{8, "facts and key lines", func(ctx context.Context, s *State) error {
+			h, err := c.Host.ReplayFacts(ctx, *s)
+			if err == nil {
+				s.HeadID, s.CutHeadID, s.CutHeadHash = h.HeadID, h.CutHeadID, h.CutHeadHash
+			}
+			return err
+		}},
 		{9, "ClickHouse and secrets", func(ctx context.Context, s *State) error { return c.Host.RestoreOthers(ctx, *s) }},
 		{10, "the restore line and the services", func(ctx context.Context, s *State) error { return c.finish(ctx, s) }},
 	}
@@ -161,7 +210,24 @@ func (c Config) extract(p Plan) error {
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	return ExtractBase(tmp, dir)
+	if err := ExtractBase(tmp, dir); err != nil {
+		return err
+	}
+	return chownTree(dir, c.pguid())
+}
+
+// chownTree gives the extracted data directory to the postgres user of the container. The host runs as root and extracts as root, and
+// the container has no capability to chown it itself, so the files would be unreadable to PostgreSQL. A negative id leaves them.
+func chownTree(dir string, uid int) error {
+	if uid < 0 {
+		return nil
+	}
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Lchown(p, uid, uid)
+	})
 }
 
 const confMarker = "# ctrlz restore: recovery settings\n"
@@ -201,11 +267,18 @@ func (c Config) writeRecovery(p Plan) error {
 func (c Config) recover(ctx context.Context, p Plan, lines []catalog.Line, s *State) error {
 	feed := c.Host.FeedDir()
 	for _, d := range []string{"req", "out"} {
-		if err := os.MkdirAll(filepath.Join(feed, d), 0o700); err != nil {
+		p := filepath.Join(feed, d)
+		if err := os.MkdirAll(p, 0o700); err != nil {
 			return err
 		}
+		// The container's postgres user writes req/ and reads out/; root made them, and mode 0700 would shut it out of both.
+		if u := c.pguid(); u >= 0 {
+			if err := os.Chown(p, u, u); err != nil {
+				return err
+			}
+		}
 	}
-	fd := &Feeder{Repo: c.Repo, Dir: feed, Lines: lines, Identities: c.Identities, Poll: c.Poll}
+	fd := &Feeder{Repo: c.Repo, Dir: feed, Lines: lines, Identities: c.Identities, Poll: c.Poll, Owner: c.pguid()}
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	pump := func(ctx context.Context) error { _, err := fd.Step(ctx); return err }
@@ -218,18 +291,30 @@ func (c Config) recover(ctx context.Context, p Plan, lines []catalog.Line, s *St
 }
 
 // finish appends the restore line (carrying the earlier ones forward, which catalog.Writer does at a month's rotation) and starts the
-// services.
+// services. A run that is repeated (the services failed to start, or the process was killed before step 10 was saved) finds its own
+// line by the timeline and the two times and appends no second one: one promotion is one restore (9.7).
 func (c Config) finish(ctx context.Context, s *State) error {
 	err := c.Writer.Update(ctx, func(tx *catalog.Tx) error {
 		last, _, ok := tx.Last()
 		if !ok {
 			return errors.New("the catalog is empty")
 		}
-		_, err := tx.Append(catalog.Line{
+		all, err := tx.Lines()
+		if err != nil {
+			return err
+		}
+		for _, l := range all {
+			if l.Kind == catalog.KindRestore && l.Restore.Of == 0 && l.Restore.Timeline == s.Timeline &&
+				l.Restore.PromotedAt == s.PromotedAt && l.Restore.StoppedAt == s.StoppedAt {
+				return nil
+			}
+		}
+		_, err = tx.Append(catalog.Line{
 			Kind: catalog.KindRestore, SysID: last.SysID,
 			Restore: &catalog.RestoreInfo{
 				To: s.To, Flags: s.Flags, Timeline: s.Timeline, Parent: s.Parent, ForkLSN: s.ForkLSN,
 				StoppedAt: s.StoppedAt, PromotedAt: s.PromotedAt,
+				HeadID: s.HeadID, CutHeadID: s.CutHeadID, CutHeadHash: s.CutHeadHash,
 			},
 		})
 		return err

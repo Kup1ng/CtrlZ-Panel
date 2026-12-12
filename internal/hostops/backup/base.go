@@ -20,7 +20,7 @@ import (
 
 // baseFiles are the three files `pg_basebackup -F t -X stream` writes: the cluster, the WAL it streamed, and the manifest that
 // pg_verifybackup checks. The object holds exactly these, in one tar, so a restore reads one object (9.2).
-var baseFiles = []string{"base.tar", "pg_wal.tar", "backup_manifest"}
+func baseFiles() []string { return []string{"base.tar", "pg_wal.tar", "backup_manifest"} }
 
 var versionTokenRe = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3})?`)
 
@@ -59,7 +59,7 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 		if last, _, ok := tx.Last(); ok && last.SysID != meta.sysID {
 			return catalog.ErrOtherSystem
 		}
-		return nil
+		return removeOrphanSets(tx, e.Paths.Repo)
 	}); err != nil {
 		return rep, err
 	}
@@ -115,6 +115,43 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 	return BaseReport{Object: obj, Size: res.CipherSize, Timeline: man.timeline, StartLSN: man.startLSN, EndLSN: man.endLSN, Duration: end.Sub(start)}, nil
 }
 
+// removeOrphanSets deletes a base, ClickHouse or secrets object that has no line. The object is renamed into place before its line is
+// written, and the line waits for the catalog lock, so a run killed between the two (an upgrade, a reboot) leaves an object nobody names.
+// Nothing replaces it, since a set's name is unique to its start second, and verify would report it every night and retention would
+// stop for good (P7A5-r1-9). The host lock is held, so no other run of these kinds has an object in flight; a WAL object is not
+// judged here, because the queue brings its segment back and the WAL run replaces it.
+func removeOrphanSets(tx *catalog.Tx, repo string) error {
+	lines, err := tx.Lines()
+	if err != nil {
+		return err
+	}
+	named := map[string]bool{}
+	for _, l := range lines {
+		if l.Kind.HasObject() {
+			named[catalog.ObjectPath(l)] = true
+		}
+	}
+	for _, k := range []catalog.Kind{catalog.KindBase, catalog.KindClickHouse, catalog.KindSecrets} {
+		dir := catalog.ObjectDir(catalog.Line{Kind: k})
+		ents, err := os.ReadDir(filepath.Join(repo, dir))
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		for _, ent := range ents {
+			if !ent.Type().IsRegular() || !catalog.ObjectNameOK(k, ent.Name()) || named[dir+"/"+ent.Name()] {
+				continue
+			}
+			if err := tx.Root().Remove(dir + "/" + ent.Name()); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 type metaRow struct {
 	sysID     string
 	version   string
@@ -126,8 +163,9 @@ type metaRow struct {
 // baseMeta reads what a base line records: the version, the migration number and the row counts the rehearsal compares (9.10).
 func (e *Env) baseMeta(ctx context.Context) (metaRow, error) {
 	var m metaRow
-	one := func(sql string, want int) ([]string, error) {
-		rows, err := e.PG.Query(ctx, sql)
+	// The statements are constants at the call, which is how the repository keeps a dynamic statement out of the code (TestNoDynamicSQL);
+	// one shape check (shaped) serves them all.
+	shaped := func(rows [][]string, err error, want int) ([]string, error) {
 		if err != nil {
 			return nil, err
 		}
@@ -136,12 +174,14 @@ func (e *Env) baseMeta(ctx context.Context) (metaRow, error) {
 		}
 		return rows[0], nil
 	}
-	r, err := one("SELECT system_identifier FROM pg_control_system()", 1)
+	rows, err := e.PG.Query(ctx, "SELECT system_identifier FROM pg_control_system()")
+	r, err := shaped(rows, err, 1)
 	if err != nil {
 		return m, err
 	}
 	m.sysID = r[0]
-	r, err = one("SHOW server_version", 1)
+	rows, err = e.PG.Query(ctx, "SELECT current_setting('server_version')")
+	r, err = shaped(rows, err, 1)
 	if err != nil {
 		return m, err
 	}
@@ -149,14 +189,16 @@ func (e *Env) baseMeta(ctx context.Context) (metaRow, error) {
 	if m.version == "" {
 		return m, errors.New("backup: the server version is not a version")
 	}
-	r, err = one("SELECT coalesce(max(version_id), 0) FROM ctrlz.schema_migrations", 1)
+	rows, err = e.PG.Query(ctx, "SELECT coalesce(max(version_id), 0) FROM ctrlz.schema_migrations")
+	r, err = shaped(rows, err, 1)
 	if err != nil {
 		return m, err
 	}
 	if m.migration, err = strconv.Atoi(r[0]); err != nil || m.migration < 1 {
 		return m, errors.New("backup: no migration is recorded")
 	}
-	r, err = one("SELECT (SELECT count(*) FROM ctrlz.admin_users), (SELECT count(*) FROM ctrlz.plans), (SELECT count(*) FROM ctrlz.tenants), (SELECT count(*) FROM ctrlz.users), (SELECT count(*) FROM ctrlz.audit_log)", 5)
+	rows, err = e.PG.Query(ctx, "SELECT (SELECT count(*) FROM ctrlz.admin_users), (SELECT count(*) FROM ctrlz.plans), (SELECT count(*) FROM ctrlz.tenants), (SELECT count(*) FROM ctrlz.users), (SELECT count(*) FROM ctrlz.audit_log)")
+	r, err = shaped(rows, err, 5)
 	if err != nil {
 		return m, err
 	}
@@ -223,13 +265,13 @@ func writeBaseTar(w io.Writer, dir string) error {
 		got = append(got, ent.Name())
 	}
 	sort.Strings(got)
-	want := append([]string(nil), baseFiles...)
+	want := baseFiles()
 	sort.Strings(want)
 	if strings.Join(got, "\x00") != strings.Join(want, "\x00") {
 		return errors.New("backup: the staging directory does not hold exactly the three files of a base")
 	}
 	tw := tar.NewWriter(w)
-	for _, n := range baseFiles {
+	for _, n := range baseFiles() {
 		p := filepath.Join(dir, n)
 		st, err := os.Lstat(p)
 		if err != nil {

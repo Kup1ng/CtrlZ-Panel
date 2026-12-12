@@ -68,7 +68,7 @@ func readNoLink(path string) (string, error) {
 	}
 	defer root.Close()
 	name := filepath.Base(path)
-	f, err := root.Open(name)
+	f, err := root.OpenFile(name, os.O_RDONLY, 0)
 	if err != nil {
 		return "", err
 	}

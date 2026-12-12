@@ -22,13 +22,23 @@ const (
 // with an old time given by a server that holds a stolen key cannot make anything younger, and one made old only ages a copy that is
 // still protected by the two newer sets.
 func ageOf(l catalog.Line, st state, now time.Time) time.Duration {
-	t := l.At()
+	t := lineTime(l, st)
 	if fs, ok := st.FirstSeen[catalog.ObjectPath(l)]; ok {
 		if ft, err := time.Parse(catalog.TimeLayout, fs); err == nil && ft.Before(t) {
 			t = ft
 		}
 	}
 	return now.Sub(t)
+}
+
+// lineTime is the time a line had when its object was first taken here; a line written later for the same object does not change it.
+func lineTime(l catalog.Line, st state) time.Time {
+	if s, ok := st.LineTime[catalog.ObjectPath(l)]; ok {
+		if t, err := time.Parse(catalog.TimeLayout, s); err == nil {
+			return t
+		}
+	}
+	return l.At()
 }
 
 func keepFor(l catalog.Line) time.Duration {
@@ -53,12 +63,12 @@ func (c Config) age(lines []catalog.Line, st state, now time.Time) (int, error) 
 		if !l.Kind.HasObject() || l.Kind == catalog.KindWAL || !present(l) {
 			continue
 		}
-		sets[group(l.Kind)] = append(sets[group(l.Kind)], l.At())
+		sets[group(l.Kind)] = append(sets[group(l.Kind)], lineTime(l, st))
 	}
 	newer := func(l catalog.Line) int {
 		n := 0
 		for _, t := range sets[group(l.Kind)] {
-			if t.After(l.At()) {
+			if t.After(lineTime(l, st)) {
 				n++
 			}
 		}

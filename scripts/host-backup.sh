@@ -10,7 +10,9 @@
 #   verifybackup NAME         pg_verifybackup -F tar -n on that directory (the checksums of the manifest, not the WAL)
 #   feed-create               a tmpfs volume of 2 GiB for the decrypted WAL of a restore (it never reaches a disk)
 #   feed-remove               remove that volume
-#   recover-start IMAGE DATA FEED   the recovery container: no network, no key, the data directory and the feed volume only
+#   recover-start IMAGE DATA FEED   the recovery container: no network, no key, the data directory and the feed volume only. It runs as
+#                             the postgres user (999) from the start, with no capability, so the entrypoint makes no chown or gosu step
+#                             that the dropped capabilities would refuse; the host gives the extracted data directory to that user
 #   recover-state             print `running`, or `exited CODE`, or `none`
 #   recover-promoted          print `t` once the recovered server accepts writes (pg_is_in_recovery() is false), else `f`
 #   recover-stop              stop and remove the recovery container
@@ -50,7 +52,7 @@ case "$verb" in
     [ $# -eq 3 ] || { echo "host-backup: recover-start takes the image, the data directory and the feed" >&2; exit 2; }
     case "$1" in *[!0-9A-Za-z._:@/-]*|'') echo "host-backup: not an image name" >&2; exit 2 ;; esac
     case "$2$3" in *[!0-9A-Za-z._/-]*) echo "host-backup: not a plain path" >&2; exit 2 ;; esac
-    exec docker run -d --name ctrlz-restore --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+    exec docker run -d --pull never --name ctrlz-restore --user 999:999 --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
       --tmpfs /var/run/postgresql:uid=999,mode=0700 -v "$2:/var/lib/postgresql/data" -v "$3:/walfeed" \
       "$1" postgres -c listen_addresses= -c archive_mode=off
     ;;
@@ -59,7 +61,7 @@ case "$verb" in
     case "$s" in running*) echo running ;; *) echo "exited ${s#* }" ;; esac
     ;;
   recover-promoted)
-    docker exec ctrlz-restore gosu postgres psql -U postgres -d postgres --no-psqlrc -X -At -c 'SELECT NOT pg_is_in_recovery()' 2>/dev/null || echo f
+    docker exec ctrlz-restore psql -U postgres -d postgres --no-psqlrc -X -At -c 'SELECT NOT pg_is_in_recovery()' 2>/dev/null || echo f
     ;;
   recover-stop)
     docker rm -f ctrlz-restore >/dev/null 2>&1 || true

@@ -42,6 +42,13 @@ func (h *fakeHost) rec(s string) error {
 	return nil
 }
 func (h *fakeHost) StopServices(context.Context) error { return h.rec("stop") }
+func (h *fakeHost) DrainWAL(context.Context) error     { return h.rec("drain") }
+func (h *fakeHost) InstallConfig(_ context.Context, dir string) error {
+	if dir != h.data {
+		h.t.Errorf("the release's config went to %s, not the data directory", dir)
+	}
+	return h.rec("config")
+}
 func (h *fakeHost) MoveAsideData(context.Context) (string, error) {
 	return "/var/lib/pre-restore-1", h.rec("move")
 }
@@ -68,7 +75,9 @@ func (h *fakeHost) Recover(ctx context.Context, rec Recovery, pump func(context.
 	return h.promoted, "0/5000000", nil
 }
 func (h *fakeHost) Verify(context.Context, catalog.Line) error { return h.rec("verify") }
-func (h *fakeHost) ReplayFacts(context.Context, State) error   { return h.rec("facts") }
+func (h *fakeHost) ReplayFacts(context.Context, State) (Heads, error) {
+	return Heads{HeadID: 70, CutHeadID: 90, CutHeadHash: strings.Repeat("c", 64)}, h.rec("facts")
+}
 func (h *fakeHost) RestoreOthers(context.Context, State) error { return h.rec("others") }
 func (h *fakeHost) StartServices(context.Context) error        { return h.rec("start") }
 
@@ -93,7 +102,7 @@ func newRunRig(t *testing.T) *runRig {
 	}
 	w := &catalog.Writer{Dir: r.repo, Signer: signer, Lock: &mu{}, Now: func() time.Time { return r.now }}
 	r.host = &fakeHost{t: t, data: filepath.Join(t.TempDir(), "data"), feed: t.TempDir(), promoted: r.now.Add(-time.Minute)}
-	r.cfg = Config{Repo: r.repo, Ops: ops, Host: r.host, Identities: []age.Identity{id}, Writer: w, Now: func() time.Time { return r.now }}
+	r.cfg = Config{Repo: r.repo, Ops: ops, Host: r.host, Identities: []age.Identity{id}, Writer: w, Now: func() time.Time { return r.now }, PGUID: -1}
 
 	base := outer(t, []ent{{name: "PG_VERSION", body: "18\n"}}, []ent{{name: segName(1, 3), body: "w"}})
 	var plain bytes.Buffer
@@ -159,7 +168,7 @@ func TestRunFullRestore(t *testing.T) {
 	if err := r.cfg.Run(ctx, p, r.lines); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(r.host.calls, ","); got != "stop,move,recover,verify,facts,others,start" {
+	if got := strings.Join(r.host.calls, ","); got != "stop,drain,move,config,recover,verify,facts,others,start" {
 		t.Fatalf("order: %s", got)
 	}
 	if r.host.gotWAL != "wal-three" {
@@ -179,6 +188,9 @@ func TestRunFullRestore(t *testing.T) {
 	if last.Kind != catalog.KindRestore || last.Restore.Timeline != 1 || last.Restore.ForkLSN != "0/5000000" || last.Restore.Flags[0] != "no-replay" {
 		t.Fatalf("restore line: %+v", last)
 	}
+	if last.Restore.HeadID != 70 || last.Restore.CutHeadID != 90 || last.Restore.CutHeadHash != strings.Repeat("c", 64) {
+		t.Fatalf("the audit values of the restore line: %+v", last.Restore)
+	}
 }
 
 func lastLine(t *testing.T, dir string) catalog.Line {
@@ -196,7 +208,7 @@ func lastLine(t *testing.T, dir string) catalog.Line {
 // A step that fails leaves the restore open at the step before it, and the next run goes on from there without repeating the steps
 // that finished (stopping services and moving the data twice would move the restored directory aside).
 func TestRunResumesAfterAFailedStep(t *testing.T) {
-	for _, failAt := range []string{"stop", "move", "recover", "verify", "facts", "others", "start"} {
+	for _, failAt := range []string{"stop", "drain", "move", "config", "recover", "verify", "facts", "others", "start"} {
 		t.Run(failAt, func(t *testing.T) {
 			r := newRunRig(t)
 			ctx := context.Background()
@@ -217,7 +229,7 @@ func TestRunResumesAfterAFailedStep(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, c := range r.host.calls {
-				if c == "stop" && failAt != "stop" || c == "move" && failAt != "stop" && failAt != "move" {
+				if c == "stop" && failAt != "stop" || c == "move" && failAt != "stop" && failAt != "drain" && failAt != "move" {
 					t.Fatalf("a finished step ran again: %v", r.host.calls)
 				}
 			}
@@ -294,5 +306,66 @@ func TestStateFileAgreesWithHostlock(t *testing.T) {
 	}
 	if _, err := Load(filepath.Join(t.TempDir(), "none")); !errors.Is(err, ErrNoRestore) {
 		t.Fatal(err)
+	}
+}
+
+// Step 1 checks every object, not the lines alone, before anything stops (P7A5-r1-6): a WAL object that retention removed or that is
+// damaged, a damaged base, and a history file that is missing all end the start with the services untouched and nothing recorded.
+func TestStartChecksTheObjectsBeforeAnythingStops(t *testing.T) {
+	wal := func(r *runRig) string { return filepath.Join(r.repo, "wal", "00000001", segName(1, 3)+".zst.age") }
+	base := func(r *runRig) string { return filepath.Join(r.repo, "base", "base-20261201T100000Z-1.zst.age") }
+	cases := map[string]func(r *runRig){
+		"a WAL object that is gone": func(r *runRig) { os.Remove(wal(r)) },
+		"a WAL object that differs": func(r *runRig) {
+			b, _ := os.ReadFile(wal(r))
+			b[len(b)-3] ^= 1
+			os.WriteFile(wal(r), b, 0o640)
+		},
+		"a base that differs": func(r *runRig) {
+			b, _ := os.ReadFile(base(r))
+			b[len(b)-3] ^= 1
+			os.WriteFile(base(r), b, 0o640)
+		},
+		"a base that is cut": func(r *runRig) {
+			b, _ := os.ReadFile(base(r))
+			os.WriteFile(base(r), b[:len(b)-2], 0o640)
+		},
+	}
+	for name, damage := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRunRig(t)
+			damage(r)
+			if _, err := r.cfg.Start(context.Background(), r.in, nil); !errors.Is(err, ErrObject) {
+				t.Fatalf("start: %v", err)
+			}
+			if _, err := os.Lstat(Path(r.cfg.Ops)); err == nil {
+				t.Fatal("a refused start left restore.json")
+			}
+			if len(r.host.calls) != 0 {
+				t.Fatalf("the host was touched: %v", r.host.calls)
+			}
+		})
+	}
+}
+
+// A step 10 that is repeated (the services failed to start) does not write a second restore line (P7A5-r1-10).
+func TestFinishWritesTheRestoreLineOnce(t *testing.T) {
+	r := newRunRig(t)
+	ctx := context.Background()
+	p, err := r.cfg.Start(ctx, r.in, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.host.failAt = "start"
+	if err := r.cfg.Run(ctx, p, r.lines); err == nil {
+		t.Fatal("the failure was swallowed")
+	}
+	r.host.failAt = ""
+	if err := r.cfg.Run(ctx, p, r.lines); err != nil {
+		t.Fatal(err)
+	}
+	files, _ := catalog.ReadFiles(r.repo)
+	if n := bytes.Count(bytes.Join(files, nil), []byte(`"kind":"restore"`)); n != 1 {
+		t.Fatalf("restore lines: %d", n)
 	}
 }

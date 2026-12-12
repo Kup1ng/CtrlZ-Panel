@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -58,9 +59,22 @@ type Config struct {
 	VerifyKeys []ed25519.PublicKey
 	Remote     Remote
 	Now        func() time.Time
-	// FreePercent reports the free share of the disk Dir is on. A nil one means the check is not made (a test).
-	FreePercent func(dir string) (float64, error)
+	// Disk reports the free and the total bytes of the disk Dir is on. A nil one means the check is not made (a test). It is read at the
+	// start of a pull, and again before the objects are fetched, so a hostile line cannot name a size the disk cannot hold.
+	Disk func(dir string) (free, total uint64, err error)
 }
+
+// freePercent is the free share of a disk, in percent.
+func freePercent(free, total uint64) float64 {
+	if total == 0 {
+		return 0
+	}
+	return float64(free) * 100 / float64(total)
+}
+
+// maxCatalogFile is the most one monthly catalog file may hold when it is fetched: the server's own reader takes no more (a month of
+// WAL lines is about 20 MiB), so a file over it is the server's fault, not something to hold in memory.
+const maxCatalogFile = 256 << 20
 
 // state is what the copy remembers between pulls (Dir/.pull-state.json).
 type state struct {
@@ -68,6 +82,13 @@ type state struct {
 	Rcpt string `json:"rcpt"`
 	// FirstSeen maps an object's path to the time this machine first held it.
 	FirstSeen map[string]string `json:"first_seen"`
+	// LineTime maps an object's path to the time its line carried when the object was first taken. Age runs from this value and
+	// never from a later line: a server that holds the signing key can write a second line for a held object with a time long ago,
+	// and the aging would delete every copy at the next pull (P7A5-r1-15).
+	LineTime map[string]string `json:"line_time,omitempty"`
+	// AcceptedThrough is the newest line the owner vouched for with `--accept recipients`: a line up to it may carry a recipient hash
+	// other than the pinned one, since the owner has looked at the change (P7A5-r1-2).
+	AcceptedThrough int64 `json:"accepted_through,omitempty"`
 }
 
 const stateFile = ".pull-state.json"
@@ -88,12 +109,12 @@ func Run(ctx context.Context, c Config) (Report, error) {
 	if err := os.MkdirAll(c.Dir, 0o750); err != nil {
 		return rep, err
 	}
-	if c.FreePercent != nil {
-		free, err := c.FreePercent(c.Dir)
+	if c.Disk != nil {
+		free, total, err := c.Disk(c.Dir)
 		if err != nil {
 			return rep, err
 		}
-		if free < MinFreePercent {
+		if freePercent(free, total) < MinFreePercent {
 			return rep, ErrDisk
 		}
 	}
@@ -123,18 +144,14 @@ func Run(ctx context.Context, c Config) (Report, error) {
 	if err != nil {
 		return rep, err
 	}
-	if err := checkExtension(stored, fetched, names); err != nil {
-		return rep, err
-	}
-	files := make([][]byte, len(names))
-	for i, n := range names {
-		files[i] = fetched[n]
-	}
-	chain, err := catalog.Verify(files, c.VerifyKeys, nil)
+	chain, err := verifyFetched(stored, fetched, names, c.VerifyKeys)
 	if err != nil {
 		return rep, err
 	}
-	storedLast := lastNumber(stored)
+	storedLast, _ := lastLine(stored)
+	if err := checkNewObjects(chain, storedLast, st); err != nil {
+		return rep, err
+	}
 	for _, l := range chain.Lines {
 		if l.N > storedLast {
 			rep.NewLines++
@@ -154,6 +171,14 @@ func Run(ctx context.Context, c Config) (Report, error) {
 		p := catalog.ObjectPath(l)
 		byPath[p] = l
 		if _, err := os.Lstat(filepath.Join(c.Dir, filepath.FromSlash(p))); err == nil {
+			// Held already: the leftover of a pull that stopped after it moved the object and before it saved the state. Its line is
+			// recorded now, from the first time it is seen, so a later line of the same name has nothing to age.
+			if _, ok := st.LineTime[p]; !ok {
+				if st.LineTime == nil {
+					st.LineTime = map[string]string{}
+				}
+				st.LineTime[p] = l.Time
+			}
 			continue
 		}
 		want = append(want, p)
@@ -162,6 +187,9 @@ func Run(ctx context.Context, c Config) (Report, error) {
 		}
 	}
 	sort.Strings(want)
+	if err := c.roomFor(want, byPath); err != nil {
+		return rep, err
+	}
 	objDir := filepath.Join(tmp, "objects")
 	if err := os.Mkdir(objDir, 0o700); err != nil {
 		return rep, err
@@ -197,7 +225,95 @@ func Run(ctx context.Context, c Config) (Report, error) {
 	// Aging comes after the acknowledgement: deleting a copy is never what an unfinished pull does.
 	n, err := c.age(chain.Lines, st, now)
 	rep.Deleted = n
+	if err != nil {
+		return rep, err
+	}
+	m, err := ageRetired(c.Dir, now)
+	rep.Deleted += m
 	return rep, err
+}
+
+// verifyFetched judges the catalog the server sent: each stored file is a prefix of the fetched one, every line links and is signed,
+// and the whole chain continues the stored one. A stored file the server no longer sends is the server's own aging, which is why the
+// prefix test alone does not do: a thief who deleted the old files and wrote a new chain under a later name would pass it, so the
+// chain must hold the stored last line, or begin with the line that follows it (9.5 step 1, P7A5-r1-3).
+func verifyFetched(stored, fetched map[string][]byte, names []string, keys []ed25519.PublicKey) (*catalog.Chain, error) {
+	if err := checkExtension(stored, fetched, names); err != nil {
+		return nil, err
+	}
+	files := make([][]byte, len(names))
+	for i, n := range names {
+		files[i] = fetched[n]
+	}
+	chain, err := catalog.Verify(files, keys, nil)
+	if err != nil {
+		return nil, err
+	}
+	n, h := lastLine(stored)
+	if n == 0 {
+		return chain, nil
+	}
+	for i, l := range chain.Lines {
+		if l.N == n {
+			if chain.Hashes[i] != h {
+				return nil, ErrNotPrefix
+			}
+			return chain, nil
+		}
+	}
+	if first := chain.Lines[0]; first.N == n+1 && first.Prev == h {
+		return chain, nil
+	}
+	return nil, ErrNotPrefix
+}
+
+// checkNewObjects refuses a new line that names an object path an earlier line of the chain already named, or one already held and
+// recorded in the state. Object names are unique, so such a line is never the host's; it is a server that holds the key re-cataloguing
+// held objects (with an old time, to have them aged out, P7A5-r1-15).
+func checkNewObjects(chain *catalog.Chain, storedLast int64, st state) error {
+	first := map[string]int64{}
+	for _, l := range chain.Lines {
+		if !l.Kind.HasObject() {
+			continue
+		}
+		p := catalog.ObjectPath(l)
+		if l.N > storedLast {
+			if _, dup := first[p]; dup {
+				return fmt.Errorf("%w (line %d: its object has a line already)", ErrObject, l.N)
+			}
+			if _, held := st.LineTime[p]; held {
+				return fmt.Errorf("%w (line %d: its object is held already)", ErrObject, l.N)
+			}
+		}
+		if _, ok := first[p]; !ok {
+			first[p] = l.N
+		}
+	}
+	return nil
+}
+
+// roomFor refuses a fetch of objects that the disk, measured now, cannot hold, or a disk that fell under MinFreePercent since the start of
+// the pull. The 20 percent rule stops a pull from starting (9.5 step 5); this keeps a size that is not the disk's from being believed. The sizes come from
+// signed lines, which a server that holds the key chooses freely.
+func (c Config) roomFor(want []string, byPath map[string]catalog.Line) error {
+	if c.Disk == nil {
+		return nil
+	}
+	free, total, err := c.Disk(c.Dir)
+	if err != nil {
+		return err
+	}
+	var need uint64
+	for _, p := range want {
+		if sz := byPath[p].Size; sz > 0 {
+			need += uint64(sz)
+		}
+	}
+	floor := uint64(float64(total) * MinFreePercent / 100)
+	if free < floor || need > free {
+		return ErrDisk
+	}
+	return nil
 }
 
 func (c Config) checkRecipients(st *state, chain *catalog.Chain, storedLast int64) error {
@@ -217,7 +333,7 @@ func (c Config) checkRecipients(st *state, chain *catalog.Chain, storedLast int6
 		return nil
 	}
 	for _, l := range chain.Lines {
-		if l.N > storedLast && l.Kind.HasObject() && l.Rcpt != st.Rcpt {
+		if l.N > storedLast && l.N > st.AcceptedThrough && l.Kind.HasObject() && l.Rcpt != st.Rcpt {
 			return ErrRecipients
 		}
 	}
@@ -259,6 +375,10 @@ func (c Config) takeObject(objDir, rel string, l catalog.Line, st *state, now ti
 		st.FirstSeen = map[string]string{}
 	}
 	st.FirstSeen[rel] = now.Format(catalog.TimeLayout)
+	if st.LineTime == nil {
+		st.LineTime = map[string]string{}
+	}
+	st.LineTime[rel] = l.Time
 	return nil
 }
 
@@ -278,7 +398,7 @@ func readFetched(dir string) (map[string][]byte, []string, error) {
 		if !e.Type().IsRegular() {
 			return nil, nil, fmt.Errorf("pull: %s is not a regular file", e.Name())
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		b, err := readCapped(filepath.Join(dir, e.Name()))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -292,6 +412,23 @@ func readFetched(dir string) (map[string][]byte, []string, error) {
 	}
 	sort.Strings(names)
 	return out, names, nil
+}
+
+// readCapped reads a fetched file whole, but not past maxCatalogFile.
+func readCapped(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxCatalogFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxCatalogFile {
+		return nil, fmt.Errorf("pull: %s is over %d MiB", filepath.Base(path), maxCatalogFile>>20)
+	}
+	return b, nil
 }
 
 func readStored(dir string) (map[string][]byte, error) {
@@ -332,7 +469,8 @@ func checkExtension(stored, fetched map[string][]byte, fetchedNames []string) er
 	return nil
 }
 
-func lastNumber(stored map[string][]byte) int64 {
+// lastLine is the number and the hash of the newest stored line, or zero.
+func lastLine(stored map[string][]byte) (int64, string) {
 	var names []string
 	for n := range stored {
 		names = append(names, n)
@@ -343,12 +481,12 @@ func lastNumber(stored map[string][]byte) int64 {
 		if len(b) == 0 {
 			continue
 		}
-		l, err := catalog.ParseLine(b[bytes.LastIndexByte(b, '\n')+1:])
-		if err == nil {
-			return l.N
+		text := b[bytes.LastIndexByte(b, '\n')+1:]
+		if l, err := catalog.ParseLine(text); err == nil {
+			return l.N, catalog.Hash(text)
 		}
 	}
-	return 0
+	return 0, ""
 }
 
 // requiredObjects are the object lines the server's own retention still holds (so a pull that cannot find one is a fault) and that
@@ -422,8 +560,12 @@ func saveState(dir string, st state) error {
 }
 
 // AcceptRecipients is `pull --accept recipients`: after the catalog has been fetched and verified, it pins the hash of the newest
-// object line. It touches no stored object.
+// object line and vouches for every line up to the newest one, so the lines archived under the old hash before the change (they are
+// in the part not pulled yet) no longer stop the pull. It touches no stored object and stores no catalog.
 func AcceptRecipients(ctx context.Context, c Config) error {
+	if err := os.MkdirAll(c.Dir, 0o750); err != nil {
+		return err
+	}
 	tmp, err := os.MkdirTemp(c.Dir, ".incoming-")
 	if err != nil {
 		return err
@@ -440,14 +582,7 @@ func AcceptRecipients(ctx context.Context, c Config) error {
 	if err != nil {
 		return err
 	}
-	if err := checkExtension(stored, fetched, names); err != nil {
-		return err
-	}
-	files := make([][]byte, len(names))
-	for i, n := range names {
-		files[i] = fetched[n]
-	}
-	chain, err := catalog.Verify(files, c.VerifyKeys, nil)
+	chain, err := verifyFetched(stored, fetched, names, c.VerifyKeys)
 	if err != nil {
 		return err
 	}
@@ -459,19 +594,51 @@ func AcceptRecipients(ctx context.Context, c Config) error {
 	if err := c.checkRecipients(&st, chain, 0); err != nil {
 		return err
 	}
+	last, _, _ := chain.Last()
+	st.AcceptedThrough = last.N
 	return saveState(c.Dir, st)
 }
 
-// AcceptChain is `pull --accept chain --verify-key FILE`: the copy moves to Dir.<n>, where objects only age, and an empty one starts.
-// It touches no stored object, and the next pull pins what the new chain says. It returns the name the old copy now has.
-func AcceptChain(dir string) (string, error) {
+// AcceptChain is `pull --accept chain --verify-key FILE`: the server's catalog is fetched and must verify under the owner's keys, then
+// the copy moves to Dir.<n>, where objects only age (retired.go), and an empty one starts. It touches no stored object, and the next
+// pull pins what the new chain says. It returns the name the old copy now has.
+func AcceptChain(ctx context.Context, c Config) (string, error) {
+	if err := os.MkdirAll(c.Dir, 0o750); err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp(c.Dir, ".incoming-")
+	if err != nil {
+		return "", err
+	}
+	err = func() error {
+		defer os.RemoveAll(tmp)
+		if err := c.Remote.FetchCatalog(ctx, tmp); err != nil {
+			return err
+		}
+		fetched, names, err := readFetched(tmp)
+		if err != nil {
+			return err
+		}
+		if len(names) == 0 {
+			return catalog.ErrEmpty
+		}
+		files := make([][]byte, len(names))
+		for i, n := range names {
+			files[i] = fetched[n]
+		}
+		_, err = catalog.Verify(files, c.VerifyKeys, nil)
+		return err
+	}()
+	if err != nil {
+		return "", err
+	}
 	for n := 1; n < 1000; n++ {
-		to := fmt.Sprintf("%s.%d", dir, n)
+		to := fmt.Sprintf("%s.%d", c.Dir, n)
 		if _, err := os.Lstat(to); errors.Is(err, fs.ErrNotExist) {
-			if err := os.Rename(dir, to); err != nil {
+			if err := os.Rename(c.Dir, to); err != nil {
 				return "", err
 			}
-			return to, os.MkdirAll(dir, 0o750)
+			return to, os.MkdirAll(c.Dir, 0o750)
 		}
 	}
 	return "", errors.New("pull: too many earlier copies")

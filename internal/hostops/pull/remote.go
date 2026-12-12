@@ -2,7 +2,7 @@ package pull
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
 	"regexp"
@@ -15,10 +15,16 @@ import (
 // script is pull.sh: the one place the rsync and ssh command lines are written.
 //
 //go:embed pull.sh
-var script string
+var scripts embed.FS
 
-// Script is the text of pull.sh, for the test of its command lines.
-func Script() string { return script }
+// Script is the text of pull.sh. It is read from an embed.FS and not held in a package-level variable, which would be mutable state.
+func Script() string {
+	b, err := scripts.ReadFile("pull.sh")
+	if err != nil {
+		panic("pull: embedded pull.sh: " + err.Error()) // the embed directive fails the build when the file is missing
+	}
+	return string(b)
+}
 
 // RsyncRemote is the real transport: rsync and ssh, run by `sh` through a hostops.Runner (the one seam by which the host tool starts
 // a program). The account on the server is `ctrlz-pull`, whose forced command is the gate of package backup.
@@ -42,7 +48,7 @@ func (r RsyncRemote) args(verb string, rest ...string) ([]string, error) {
 	if !pathRe.MatchString(r.Key) || !pathRe.MatchString(r.KnownHosts) {
 		return nil, errors.New("pull: the key and known_hosts paths must be absolute paths of plain names")
 	}
-	out := []string{"-c", script, "pull.sh", verb, r.Host, r.Key, r.KnownHosts}
+	out := []string{"-c", Script(), "pull.sh", verb, r.Host, r.Key, r.KnownHosts}
 	return append(out, rest...), nil
 }
 

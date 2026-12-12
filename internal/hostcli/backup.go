@@ -19,6 +19,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/backup"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/pull"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
 
 // The commands of package A5 (p7-admin-ops 9): `backup run|status|verify|init|recipients|keygen|pull`. The restore commands are not
@@ -35,6 +36,10 @@ type BackupDeps struct {
 	// ServerMarkers are paths whose presence means this is a server, where `backup keygen` refuses (9.3). Nil means the real ones.
 	ServerMarkers     []string
 	CreatePullAccount func(ctx context.Context) (gid int, err error)
+	// PullHome and PullGate are where allow-pull puts the account's line and the gate; empty is the real places.
+	PullHome, PullGate string
+	// Disk reads the free and the total bytes of the disk a path is on, for the pull's 20 percent stop. Nil is the real statfs.
+	Disk func(path string) (free, total uint64, err error)
 }
 
 // Backup is the field of Env that tests and the lab replace.
@@ -45,6 +50,9 @@ func (e Env) backupDeps() BackupDeps {
 	}
 	if d.Run == nil {
 		d.Run = hostexec.Runner{}
+	}
+	if d.Disk == nil {
+		d.Disk = hostops.DiskUsage
 	}
 	if d.Release == nil {
 		d.Release = func() string {
@@ -85,13 +93,15 @@ func runBackup(ctx context.Context, e Env, args []string) int {
 		return runBackupKeygen(e, args[1:])
 	case "pull":
 		return runBackupPull(ctx, e, args[1:])
+	case "allow-pull":
+		return runBackupAllowPull(ctx, e, args[1:])
 	}
 	return backupUsage(e)
 }
 
 func backupUsage(e Env) int {
 	fmt.Fprintln(e.Stderr, "usage: ctrlz-host backup run wal|base|nightly | status | verify [--verify-key FILE] [--last N:HASH] [--all]")
-	fmt.Fprintln(e.Stderr, "       ctrlz-host backup init --recipients FILE | recipients FILE | keygen --out-dir DIR")
+	fmt.Fprintln(e.Stderr, "       ctrlz-host backup init --recipients FILE | recipients FILE | keygen --out-dir DIR | allow-pull --from ADDRESS --key FILE")
 	fmt.Fprintln(e.Stderr, "       ctrlz-host backup pull --from HOST --dir DIR --verify-key FILE [--key FILE] [--known-hosts FILE] [--accept recipients|chain]")
 	return ExitUsage
 }
@@ -120,7 +130,7 @@ func backupWAL(ctx context.Context, e Env) int {
 	rep, err := be.WALRun(ctx)
 	if err != nil {
 		fmt.Fprintf(e.Stderr, "ctrlz-host backup run wal: %v\n", err)
-		if errors.Is(err, backup.ErrNotInitialised) || errors.Is(err, backup.ErrNoRecipient) {
+		if errors.Is(err, backup.ErrNotInitialised) || errors.Is(err, seal.ErrNoRecipient) {
 			// Before `backup init` the run only records its state and is not a failure of the timer.
 			return ExitOK
 		}
@@ -302,6 +312,32 @@ func runBackupInit(ctx context.Context, e Env, args []string) int {
 	})
 }
 
+// runBackupAllowPull is `backup allow-pull --from ADDRESS --key FILE` (9.5): it writes the pull account's one authorized_keys line and
+// installs the gate that line names.
+func runBackupAllowPull(ctx context.Context, e Env, args []string) int {
+	fs := flag.NewFlagSet("backup allow-pull", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	from := fs.String("from", "", "the address the off-site machine connects from")
+	keyFile := fs.String("key", "", "its public key file")
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *from == "" || *keyFile == "" {
+		return backupUsage(e)
+	}
+	key, err := os.ReadFile(*keyFile)
+	if err != nil {
+		fmt.Fprintf(e.Stderr, "ctrlz-host backup allow-pull: %v\n", err)
+		return ExitFailed
+	}
+	return guarded(ctx, e, "backup allow-pull", false, func() int {
+		d := e.backupDeps()
+		err := backup.AllowPull(backup.AllowPullOptions{Home: d.PullHome, Gate: d.PullGate, From: *from, Key: string(key)})
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup allow-pull: %v\n", err)
+			return ExitFailed
+		}
+		return ExitOK
+	})
+}
+
 func runBackupRecipients(ctx context.Context, e Env, args []string) int {
 	if len(args) != 1 {
 		return backupUsage(e)
@@ -352,17 +388,8 @@ func runBackupPull(ctx context.Context, e Env, args []string) int {
 	key := fs.String("key", "/root/.ssh/ctrlz-pull", "the private key of this machine")
 	known := fs.String("known-hosts", "/root/.ssh/ctrlz-known", "the server's host key, pinned")
 	accept := fs.String("accept", "", "recipients or chain")
-	if fs.Parse(args) != nil || fs.NArg() != 0 || *dir == "" || (*accept != "chain" && (*from == "" || *vk == "")) {
+	if fs.Parse(args) != nil || fs.NArg() != 0 || *dir == "" || *from == "" || *vk == "" {
 		return backupUsage(e)
-	}
-	if *accept == "chain" {
-		to, err := pull.AcceptChain(*dir)
-		if err != nil {
-			fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
-			return ExitFailed
-		}
-		fmt.Fprintf(e.Stdout, "the earlier copy is now %s; the next pull starts a new one\n", to)
-		return ExitOK
 	}
 	b, err := os.ReadFile(*vk)
 	if err != nil {
@@ -376,8 +403,18 @@ func runBackupPull(ctx context.Context, e Env, args []string) int {
 	}
 	d := e.backupDeps()
 	cfg := pull.Config{
-		Dir: *dir, VerifyKeys: keys, Now: e.Now,
+		Dir: *dir, VerifyKeys: keys, Now: e.Now, Disk: d.Disk,
 		Remote: pull.RsyncRemote{Run: d.Run, Host: *from, Key: *key, KnownHosts: *known},
+	}
+	if *accept == "chain" {
+		// The server's new chain must verify under the owner's keys before the copy moves (9.5 step 5).
+		to, err := pull.AcceptChain(ctx, cfg)
+		if err != nil {
+			fmt.Fprintf(e.Stderr, "ctrlz-host backup pull: %v\n", err)
+			return ExitFailed
+		}
+		fmt.Fprintf(e.Stdout, "the earlier copy is now %s; the next pull starts a new one\n", to)
+		return ExitOK
 	}
 	if *accept == "recipients" {
 		if err := pull.AcceptRecipients(ctx, cfg); err != nil {

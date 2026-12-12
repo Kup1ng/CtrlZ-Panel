@@ -48,7 +48,7 @@ func (e *Env) WALRun(ctx context.Context) (WALReport, error) {
 	}
 	rc, err := e.loadRecipients()
 	if err != nil {
-		if errors.Is(err, ErrNoRecipient) {
+		if errors.Is(err, seal.ErrNoRecipient) {
 			// Nothing is written without a recipient, and the queue is not read: archive.sh drops segments while `.on` is absent.
 			// A `.on` made earlier is removed so a recipient file that went bad stops the queue growing.
 			rep.NoRecipient = true

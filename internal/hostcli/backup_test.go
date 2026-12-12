@@ -51,3 +51,10 @@ func TestBackupUsageAndRestoreNotBuilt(t *testing.T) {
 		t.Errorf("restore: exit %d", code)
 	}
 }
+
+// The pull reads the real disk unless a test gives one (P7A5-r1-5): without a default the 20 percent stop of 9.5 step 5 was never made.
+func TestBackupPullHasADiskCheckByDefault(t *testing.T) {
+	if (Env{}).backupDeps().Disk == nil {
+		t.Fatal("the pull has no disk check by default")
+	}
+}

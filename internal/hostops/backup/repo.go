@@ -17,18 +17,18 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
 
-// loadRecipients reads recipients.txt. A missing or invalid file is ErrNoRecipient, which is a state to report and not a failure.
+// loadRecipients reads recipients.txt. A missing or invalid file is seal.ErrNoRecipient, which is a state to report and not a failure.
 func (e *Env) loadRecipients() (*seal.Recipients, error) {
 	b, err := readSmall(e.Paths.recipients(), 1<<20)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, ErrNoRecipient
+			return nil, seal.ErrNoRecipient
 		}
 		return nil, err
 	}
 	r, err := seal.ParseRecipients(b)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNoRecipient, err)
+		return nil, fmt.Errorf("%w: %v", seal.ErrNoRecipient, err)
 	}
 	return r, nil
 }

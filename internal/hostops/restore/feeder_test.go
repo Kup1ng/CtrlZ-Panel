@@ -4,12 +4,16 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"filippo.io/age"
 
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostexec"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/seal"
 )
@@ -142,10 +146,62 @@ func TestFeederSweepsReplayedSegments(t *testing.T) {
 }
 
 func TestFetchScriptShape(t *testing.T) {
-	s := string(FetchScript)
+	s := string(FetchScript())
 	for _, want := range []string{"$dir/req/$f", ".none", "case \"$f\" in", "exit 1"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("fetch.sh lacks %q", want)
 		}
+	}
+}
+
+// fetch.sh answers 1 only for a file the repository does not have (recovery then ends); every fault is above 125, which PostgreSQL
+// treats as fatal, so a late or dead feeder cannot promote a cluster that lacks WAL (P7A5-r1-11).
+func TestFetchScriptExitCodes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the script runs in a Linux container")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	run := func(feed string, wait string, args ...string) int {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "fetch.sh")
+		if err := os.WriteFile(path, FetchScript(), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pre := "export CTRLZ_WALFEED='" + feed + "' CTRLZ_WALFEED_WAIT=" + wait + "\nexec sh \"$@\""
+		_, err := hostexec.Runner{}.Run(context.Background(), "sh", append([]string{"-c", pre, "_", path}, args...)...)
+		return hostops.ExitCode(err)
+	}
+	feed := t.TempDir()
+	for _, d := range []string{"req", "out"} {
+		if err := os.MkdirAll(filepath.Join(feed, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst := filepath.Join(t.TempDir(), "seg")
+	if got := run(feed, "1", "000000010000000000000009", dst); got != 255 {
+		t.Errorf("no answer in time: exit %d", got)
+	}
+	if err := os.WriteFile(filepath.Join(feed, "out", "000000010000000000000009.none"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(feed, "1", "000000010000000000000009", dst); got != 1 {
+		t.Errorf("a file the repository lacks: exit %d", got)
+	}
+	if err := os.WriteFile(filepath.Join(feed, "out", "00000001000000000000000A"), []byte("seg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(feed, "1", "00000001000000000000000A", dst); got != 0 {
+		t.Errorf("a published file: exit %d", got)
+	}
+	if b, _ := os.ReadFile(dst); string(b) != "seg" {
+		t.Errorf("the copy: %q", b)
+	}
+	if got := run(filepath.Join(feed, "missing"), "1", "00000001000000000000000B", dst); got != 255 {
+		t.Errorf("a request that cannot be written: exit %d", got)
+	}
+	if got := run(feed, "1", "../evil", dst); got != 255 {
+		t.Errorf("a name outside the grammar: exit %d", got)
 	}
 }

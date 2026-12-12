@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Kup1ng/CtrlZ-Panel/internal/hostops/catalog"
 )
@@ -335,14 +336,46 @@ func TestKeygenAndInit(t *testing.T) {
 	if _, err := Keygen(filepath.Join(dir, "k"), nil); err == nil {
 		t.Fatal("a second keygen replaced the identities")
 	}
-	// init refuses a second key, and keeps the first.
+	// init never replaces the key. While the repository has no line the key has signed nothing, so a second init prints its public half
+	// again (the first run may have been cut before it printed, P7A5-r1-19); once a line exists it refuses.
 	r := newRig(t)
 	first, _ := os.ReadFile(r.env.Paths.signKey())
-	if _, err := r.env.Init(context.Background(), r.recips, -1); err == nil {
-		t.Fatal("init replaced the catalog key")
+	again, err := r.env.Init(context.Background(), r.recips, -1)
+	if err != nil || again.VerifyPub != catalogPubOf(t, first) {
+		t.Fatalf("init on a key that signed nothing: %+v %v", again, err)
 	}
 	if now, _ := os.ReadFile(r.env.Paths.signKey()); string(now) != string(first) {
 		t.Fatal("the catalog key changed")
+	}
+	if _, err := r.env.BaseRun(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.env.Init(context.Background(), r.recips, -1); err == nil {
+		t.Fatal("init ran on a repository that has a chain")
+	}
+	if now, _ := os.ReadFile(r.env.Paths.signKey()); string(now) != string(first) {
+		t.Fatal("the catalog key changed")
+	}
+	// The recipients file placed at its path by the owner is the file init was pointed at; a different one is refused before any key.
+	r2 := newRig2(t, false)
+	os.MkdirAll(r2.env.Paths.Conf, 0o700)
+	if err := os.WriteFile(r2.env.Paths.recipients(), r2.recips, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r2.env.Init(context.Background(), r2.recips, -1)
+	if err != nil || res.VerifyPub == "" {
+		t.Fatalf("init with recipients.txt in place: %+v %v", res, err)
+	}
+	r3 := newRig2(t, false)
+	os.MkdirAll(r3.env.Paths.Conf, 0o700)
+	if err := os.WriteFile(r3.env.Paths.recipients(), []byte("# other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r3.env.Init(context.Background(), r3.recips, -1); err == nil {
+		t.Fatal("init over a different recipients.txt")
+	}
+	if _, err := os.Stat(r3.env.Paths.signKey()); err == nil {
+		t.Fatal("a key was made although init stopped on recipients.txt")
 	}
 	if _, err := r.env.Init(context.Background(), []byte("junk"), -1); err == nil {
 		t.Fatal("init with junk recipients")
@@ -366,5 +399,72 @@ func TestAuthorizedKeyLine(t *testing.T) {
 		if _, err := AuthorizedKeyLine(c[0], c[1], c[2]); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// A base run killed after the object was renamed into place and before its line was written leaves an object nobody names. The next
+// base run removes it, so verify does not report it every night and retention is not stopped for good (P7A5-r1-9).
+func TestBaseRunRemovesAnObjectThatHasNoLine(t *testing.T) {
+	r := newRig(t)
+	ctx := testCtx()
+	rep, err := r.env.BaseRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphan := filepath.Join(r.env.Paths.Repo, "base", setName(catalog.KindBase, r.now.Add(-time.Hour), 1))
+	if err := os.WriteFile(orphan, []byte("a base that was cut before its line"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if v := r.verify(); v.OK() {
+		t.Fatal("the orphan was not seen by verify")
+	}
+	r.now = r.now.Add(24 * time.Hour)
+	if _, err := r.env.BaseRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(orphan); !os.IsNotExist(err) {
+		t.Fatalf("the orphan stayed: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(r.env.Paths.Repo, "base", rep.Object)); err != nil {
+		t.Fatalf("the base that has a line was removed: %v", err)
+	}
+	if v := r.verify(); !v.OK() {
+		t.Fatalf("verify after the clean-up: %+v", v)
+	}
+}
+
+// `backup allow-pull` installs the gate and the account's one line (P7A5-r1-8); a key or an address that is refused writes nothing.
+func TestAllowPull(t *testing.T) {
+	dir := t.TempDir()
+	o := AllowPullOptions{Home: filepath.Join(dir, "home"), Gate: filepath.ToSlash(filepath.Join(dir, "lib", "pull-gate.sh")), From: "203.0.113.7",
+		Key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderPlaceholderPlaceholder0000000 pull@offsite"}
+	if err := AllowPull(o); err == nil {
+		t.Fatal("an account without a home")
+	}
+	if err := os.MkdirAll(o.Home, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bad := o
+	bad.Key = "ssh-ed25519 AAAA\ncommand=\"evil\" ssh-ed25519 BBBB"
+	if err := AllowPull(bad); err == nil {
+		t.Fatal("two keys were accepted")
+	}
+	if _, err := os.Lstat(o.Gate); err == nil {
+		t.Fatal("a refused key left a gate behind")
+	}
+	if err := AllowPull(o); err != nil {
+		t.Fatal(err)
+	}
+	gate, _ := os.ReadFile(o.Gate)
+	if string(gate) != string(PullGateScript()) {
+		t.Fatal("the gate is not the embedded script")
+	}
+	line, _ := os.ReadFile(filepath.Join(o.Home, ".ssh", "authorized_keys"))
+	want := `restrict,from="203.0.113.7",command="` + o.Gate + `" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholderPlaceholderPlaceholder0000000` + "\n"
+	if string(line) != want {
+		t.Fatalf("authorized_keys: %q", line)
+	}
+	if err := AllowPull(o); err != nil {
+		t.Fatalf("a second run: %v", err)
 	}
 }

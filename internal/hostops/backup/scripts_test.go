@@ -63,7 +63,7 @@ func TestArchiveScript(t *testing.T) {
 	os.WriteFile(src, []byte("content"), 0o600)
 	env := []string{"CTRLZ_WALARCHIVE=" + dir, "CTRLZ_WALARCHIVE_LIMIT=2"}
 	run := func(name string) error {
-		_, err := runScript(t, sh, ArchiveScript, env, src, name)
+		_, err := runScript(t, sh, ArchiveScript(), env, src, name)
 		return err
 	}
 	if err := run(seg3); err != nil {
@@ -125,7 +125,7 @@ func TestArchiveScriptMatchesCompose(t *testing.T) {
 	if err != nil {
 		t.Skip("package B0 has not put archive.sh in deploy/compose/postgres yet")
 	}
-	if !bytes.Equal(b, ArchiveScript) {
+	if !bytes.Equal(b, ArchiveScript()) {
 		t.Fatal("deploy/compose/postgres/archive.sh differs from internal/hostops/backup/archive.sh")
 	}
 }
@@ -140,7 +140,7 @@ func TestPullGate(t *testing.T) {
 	ack := filepath.Join(home, "ack")
 	hash := strings.Repeat("ab", 32)
 	gate := func(cmd string) (string, error) {
-		return runScript(t, sh, PullGateScript, []string{"CTRLZ_PULL_ACK=" + ack, "CTRLZ_BACKUP_DIR=/repo", "SSH_ORIGINAL_COMMAND=" + cmd, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")})
+		return runScript(t, sh, PullGateScript(), []string{"CTRLZ_PULL_ACK=" + ack, "CTRLZ_BACKUP_DIR=/repo", "SSH_ORIGINAL_COMMAND=" + cmd, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")})
 	}
 	if _, err := gate(AckLine(42, hash)); err != nil {
 		t.Fatalf("a good ack: %v", err)

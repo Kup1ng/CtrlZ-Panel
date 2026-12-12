@@ -112,11 +112,11 @@ func Verify(files [][]byte, keys []ed25519.PublicKey, last *Anchor) (*Chain, err
 			c.Lines = append(c.Lines, ln)
 			c.Hashes = append(c.Hashes, h)
 			if ln.Kind == KindKey {
+				// A key line only names the next key. It does not count as the newest key being in force: a holder of a retired
+				// half could end a forged chain with a key line that names the newest half, which is public. The newest half has
+				// to sign a line of its own (the check above, on a later line), or the chain is taken only with --last (9.4).
 				next, _ := ParsePublicKey(ln.NewKey) // Validate has judged it
 				cur = next
-				if cur.Equal(newest) {
-					reachedNewest = true
-				}
 			}
 			if last != nil && ln.N == last.N {
 				if h != last.Hash {

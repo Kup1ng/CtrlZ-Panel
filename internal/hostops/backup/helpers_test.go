@@ -96,7 +96,10 @@ type rig struct {
 const testSys = "7512345678901234567"
 
 // newRig makes a repository the way `backup init` does, in temporary directories, with the two identities of 9.3.
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T) *rig { return newRig2(t, true) }
+
+// newRig2 is newRig with the choice of running init: the tests of init itself start from a repository that has not been made.
+func newRig2(t *testing.T, doInit bool) *rig {
 	t.Helper()
 	root := t.TempDir()
 	p := Paths{
@@ -125,6 +128,9 @@ func newRig(t *testing.T) *rig {
 			t.Fatal(err)
 		}
 		r.ids = append(r.ids, ids...)
+	}
+	if !doInit {
+		return r
 	}
 	res, err := r.env.Init(context.Background(), r.recips, -1)
 	if err != nil {
@@ -207,3 +213,13 @@ func untar(t *testing.T, b []byte) map[string][]byte {
 }
 
 func testCtx() context.Context { return context.Background() }
+
+// catalogPubOf is the verify.pub text of the signing key file's content.
+func catalogPubOf(t *testing.T, signKey []byte) string {
+	t.Helper()
+	s, err := catalog.ParseSigner(signKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.PublicText()
+}
