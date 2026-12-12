@@ -142,7 +142,7 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 				if err != nil {
 					return err
 				}
-				if d == "" { // nothing to move: the old data is gone already, and abort stays possible
+				if d == "" { // nothing to move, so step 3 is done; like any finished step 3 it ends the right to abort
 					return nil
 				}
 				// Saved before the move, not after: a kill between the two would leave the old data under a name nobody recorded. A
@@ -152,7 +152,21 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 					return err
 				}
 			}
-			return c.Host.MoveAsideData(ctx, s.PreRestore)
+			err := c.Host.MoveAsideData(ctx, s.PreRestore)
+			if err == nil {
+				return nil
+			}
+			// A move that failed before it moved anything leaves the data where it was, and step 3 is not done, so 9.6 step 2 still
+			// allows `restore abort`. PlanMoveAside moves nothing and answers "" only when the data directory is gone, so a name here
+			// means the data is still in place and the saved name can be dropped. If the probe fails, or the data is gone, the name stays
+			// and abort stays refused, which is the safe side (P7A5-r5-1).
+			if d, perr := c.Host.PlanMoveAside(ctx); perr == nil && d != "" {
+				s.PreRestore = ""
+				if serr := Save(Path(c.Ops), *s); serr != nil {
+					return errors.Join(err, serr)
+				}
+			}
+			return err
 		}},
 		{4, "extract the base", func(ctx context.Context, s *State) error { return c.extract(p) }},
 		{5, "recovery settings", func(ctx context.Context, s *State) error {

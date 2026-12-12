@@ -34,6 +34,9 @@ type fakeHost struct {
 	promoted time.Time
 	// killAfterMove panics once the data is moved, the way a SIGKILL ends the process before restore.json is written again.
 	killAfterMove bool
+	// moved is true once the data directory is gone from its place. movedOnFail makes a failing move do its rename first, the way a
+	// move that fails in its last sync has.
+	moved, movedOnFail bool
 }
 
 func (h *fakeHost) rec(s string) error {
@@ -52,6 +55,9 @@ func (h *fakeHost) InstallConfig(_ context.Context, dir string) error {
 	return h.rec("config")
 }
 func (h *fakeHost) PlanMoveAside(context.Context) (string, error) {
+	if h.moved {
+		return "", nil
+	}
 	return "/var/lib/pre-restore-1", nil
 }
 func (h *fakeHost) MoveAsideData(_ context.Context, name string) error {
@@ -59,6 +65,9 @@ func (h *fakeHost) MoveAsideData(_ context.Context, name string) error {
 		h.t.Errorf("the data was moved to %q, not the planned name", name)
 	}
 	err := h.rec("move")
+	if err == nil || h.movedOnFail {
+		h.moved = true
+	}
 	if err == nil && h.killAfterMove {
 		panic("killed after the move")
 	}
@@ -297,12 +306,27 @@ func TestStartAndAbort(t *testing.T) {
 		t.Fatalf("abort with a service that does not start: %v", err)
 	}
 	r.host.failAt = ""
-	// Once the data is moved aside an abort is refused: only finishing closes it.
+	// A move that failed before it moved anything leaves the data in place and step 3 undone: abort works, and the saved name is gone
+	// (P7A5-r5-1). It keeps working however often the move fails.
 	p, _ = r.cfg.Start(ctx, r.in, nil)
 	r.host.failAt = "move"
 	_ = r.cfg.Run(ctx, p, r.lines)
+	if st, _ := Load(Path(r.cfg.Ops)); st.PreRestore != "" {
+		t.Fatalf("a move that moved nothing left the name %q", st.PreRestore)
+	}
+	_ = r.cfg.Run(ctx, p, r.lines)
+	if err := r.cfg.Abort(ctx); err != nil || r.open(t) {
+		t.Fatalf("abort after a move that moved nothing: %v", err)
+	}
+	// Once the data is moved aside, even by a move that then failed, an abort is refused: only finishing closes it.
+	r.host.failAt, r.host.movedOnFail = "move", true
+	p, _ = r.cfg.Start(ctx, r.in, nil)
+	_ = r.cfg.Run(ctx, p, r.lines)
 	if err := r.cfg.Abort(ctx); err == nil || !r.open(t) {
 		t.Fatalf("abort after the data was moved: %v", err)
+	}
+	if st, _ := Load(Path(r.cfg.Ops)); st.PreRestore != "/var/lib/pre-restore-1" {
+		t.Fatalf("the name of the moved data was dropped: %+v", st)
 	}
 }
 

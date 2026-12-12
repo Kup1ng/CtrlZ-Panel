@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 )
 
@@ -84,7 +85,29 @@ func Save(path string, s State) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	// The rename lives in the directory, not in the file: without a sync of the directory a power cut can bring back the older
+	// restore.json after the data directory was moved on another filesystem, and the name saved before the move (P7A5-r4-2) would be
+	// lost (P7A5-r5-3). The step that moves the data relies on this return.
+	return syncDir(filepath.Dir(path))
+}
+
+// syncDir flushes the entries of a directory. The host runs on Linux only; Windows cannot sync a directory handle, so a failure there
+// (development machines and the unit tests) is not an error.
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err == nil {
+		err = d.Sync()
+		if cerr := d.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	return err
 }
 
 // Path of restore.json below the ops directory.
