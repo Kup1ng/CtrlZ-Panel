@@ -4077,7 +4077,7 @@ export interface components {
             /** @enum {string} */
             severity: "info" | "warning";
             banner: boolean;
-            title: string;
+            title?: string;
             title_en?: string;
             body: string;
             body_en?: string;

@@ -5231,7 +5231,7 @@ components:
         ends_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
     AdminAnnouncement:
       type: object
-      required: [id, audience, severity, banner, title, body, starts_at, state, created_at, updated_at]
+      required: [id, audience, severity, banner, body, starts_at, state, created_at, updated_at]
       properties:
         id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
         audience: {type: string, maxLength: 6, enum: [all, plan, tenant]}

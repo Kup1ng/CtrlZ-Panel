@@ -2374,7 +2374,7 @@ type AdminAnnouncement struct {
 	StartsAt    time.Time                 `json:"starts_at"`
 	State       AdminAnnouncementState    `json:"state"`
 	TenantId    *openapi_types.UUID       `json:"tenant_id,omitempty"`
-	Title       string                    `json:"title"`
+	Title       *string                   `json:"title,omitempty"`
 	TitleEn     *string                   `json:"title_en,omitempty"`
 	UpdatedAt   time.Time                 `json:"updated_at"`
 }
