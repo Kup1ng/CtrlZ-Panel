@@ -1,0 +1,19 @@
+# Router \{#router\}
+
+Set the two addresses on the router and every device behind it uses your Endpoint, with no setting on the device itself. The router also covers devices that cannot be set up, such as a game console or a smart TV.
+
+## Before you start \{#before-you-start\}
+
+- Plain DNS must be on for the Endpoint, and your network must be linked to it. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
+- A router gives DNS by Plain DNS, so a device behind it gets no encryption on the way to the router's provider. The filter still applies.
+- The menus differ between makers, and between firmware versions. Look for DNS in the Internet, WAN or DHCP settings, and write down the old values before you change them.
+
+## Steps \{#steps\}
+
+<SetupSteps platform="router" />
+
+## After you finish \{#after-you-finish\}
+
+If the router has a field for IPv6 DNS, clear it or set it to the same Endpoint. A device that gets another DNS from IPv6 asks it first and skips your Profile. Models that run OpenWrt, pfSense, OPNsense, DD-WRT and similar take the same two addresses in their DNS settings.
+
+Run the [setup check](/docs/guide/check-your-setup). If nothing works, read [Nothing loads](/docs/guide/nothing-loads).
