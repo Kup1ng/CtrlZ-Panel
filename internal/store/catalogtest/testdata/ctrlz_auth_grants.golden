@@ -42,12 +42,14 @@ execute ctrlz_fn.ip_claim_release(p_claim_id uuid)
 execute ctrlz_fn.ip_claim_sweep(p_cutoff_unix bigint, p_max_rows integer, p_batch_id uuid)
 execute ctrlz_fn.keytool_audit_key_event(p_action text, p_key_number integer, p_rewritten integer, p_changed integer, p_failed integer)
 execute ctrlz_fn.keytool_totp_replace(p_user_id uuid, p_old bytea, p_new bytea)
+execute ctrlz_fn.node_address_lock(p_addr inet)
 execute ctrlz_fn.node_alert_close(p_kind text, p_node uuid)
 execute ctrlz_fn.node_pairs_lock()
 execute ctrlz_fn.node_upstreams_lock()
 execute ctrlz_fn.profile_tenant_lock()
 execute ctrlz_fn.worker_alert_close(p_kind text, p_key text)
 execute ctrlz_fn.worker_purge_tenant(p_id uuid)
+execute ctrlz_fn.worker_purge_tenant_traces(p_id uuid)
 execute ctrlz_fn.worker_sweep_otp_challenges(p_limit integer)
 execute ctrlz_fn.worker_sweep_sms_counters(p_limit integer)
 execute ctrlz_fn.worker_sweep_sms_deliveries(p_limit integer)
@@ -76,6 +78,9 @@ policy idempotency_keys tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz
 policy ip_claims auth_claims ALL PERMISSIVE using=true check=-
 policy ip_claims tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy job_outbox tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
+policy notifications auth_purge_notices SELECT PERMISSIVE using=(EXISTS ( SELECT 1
+   FROM ctrlz.tenants t
+  WHERE ((t.id = notifications.tenant_id) AND (t.status = 'deleting'::text)))) check=-
 policy notifications tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
 policy otp_challenges auth_challenges ALL PERMISSIVE using=true check=true
 policy phone_change_requests tenant_isolation ALL PERMISSIVE using=(tenant_id = ctrlz.current_tenant_id()) check=(tenant_id = ctrlz.current_tenant_id())
@@ -135,7 +140,8 @@ table auth_tickets UPDATE
 table domain_settings SELECT (applied_panel_host)
 table endpoints SELECT (admin_hold, admin_state, claim_link_hash, claim_link_key, id, legacy_dns, pair_override_node_a, pair_override_node_b, resolver_id, tenant_id)
 table free_dns_settings SELECT (enabled)
-table invites SELECT (expires_at, id, phone_e164, revoked_at, token_hash, used_at)
+table invites DELETE
+table invites SELECT (accepted_tenant_id, expires_at, id, phone_e164, revoked_at, token_hash, used_at)
 table invites UPDATE (accepted_tenant_id, used_at)
 table ip_claims DELETE
 table ip_claims INSERT
@@ -144,6 +150,7 @@ table ip_claims UPDATE
 table node_pairs SELECT
 table nodes SELECT (dns_advertised_ip, free_advertised_ip, id, status)
 table notifications INSERT (kind, params, severity, tenant_id)
+table notifications SELECT (id, tenant_id)
 table otp_challenges DELETE
 table otp_challenges INSERT
 table otp_challenges SELECT
@@ -164,6 +171,8 @@ table sms_counters UPDATE
 table sms_deliveries DELETE
 table sms_deliveries SELECT (created_at, id)
 table sms_gateways SELECT (provider, role, unusable_now)
+table sms_outbox DELETE
+table sms_outbox SELECT (id, phone_e164)
 table system_settings SELECT
 table tenant_audit_log INSERT (action, params, target, tenant_id, user_id)
 table tenant_entitlements INSERT

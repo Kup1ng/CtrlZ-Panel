@@ -98,3 +98,10 @@ type PublishFunc func(ctx context.Context, kind Kind, dir string, m *Manifest) (
 func (f PublishFunc) Publish(ctx context.Context, kind Kind, dir string, m *Manifest) (uint64, error) {
 	return f(ctx, kind, dir, m)
 }
+
+// Stepper is a class's own work on the engine's beat, under the lease `updates` (p6-catalog 6.1: the admin's requests answered within a pass, the
+// hourly step). It is optional and separate from Importer because it is not an import: no bundle, no class row. An error is logged by stage and does
+// not stop the other steps of the pass.
+type Stepper interface {
+	Step(ctx context.Context) error
+}

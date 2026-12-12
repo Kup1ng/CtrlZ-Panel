@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base32"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -480,7 +481,8 @@ func TestAdminLoginAndPasswordChangeWithDatabaseDown(t *testing.T) {
 
 	noLeak := func(what string, res *aresp) {
 		t.Helper()
-		body := strings.ToLower(string(res.Body))
+		// The random hex request id can hold "5432" by chance, so it is cut first.
+		body := strings.ToLower(requestIDRE.ReplaceAllString(string(res.Body), ""))
 		for _, leak := range []string{"sqlstate", "pgx", "refused", "5432", "dial", "connect", "postgres", strings.ToLower(adminPW), strings.ToLower(adminNewPW)} {
 			if strings.Contains(body, leak) {
 				t.Errorf("%s: the 503 body leaks %q", what, leak)
@@ -516,3 +518,6 @@ func TestAdminLoginAndPasswordChangeWithDatabaseDown(t *testing.T) {
 		t.Fatal("a password change was recorded while the database was down")
 	}
 }
+
+// requestIDRE matches the request id member of an error body: random hex that can contain a leak word.
+var requestIDRE = regexp.MustCompile(`"request_id":"[^"]*",?`)

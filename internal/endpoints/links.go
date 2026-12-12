@@ -51,7 +51,7 @@ func (e *Env) ResolverFor(tx store.Tx, endpoint uuid.UUID, client string) (setup
 	if client != "" && !identity.ValidClient(client) {
 		return setup.ResolverView{}, store.EndpointRow{}, invalid(Field{"client", CodeInvalid})
 	}
-	row, ok, err := tx.EndpointGet(endpoint)
+	row, ok, err := tx.EndpointGetPlain(endpoint)
 	if err != nil {
 		return setup.ResolverView{}, row, err
 	}
@@ -522,7 +522,7 @@ type Profile struct {
 }
 
 // DownloadApple spends one use of a download link and builds the profile from its stored params and the Endpoint's current view
-// (GET /public/apple-profile/{token}, 7.3). It writes the three columns of the Endpoint that tell a profile is stale, a recorded
+// (GET /public/apple-profile/{token}, 7.3). It writes the four columns of the Endpoint (generated_at, pair_version, resolver_id and the root the profile embeds) that tell a profile is stale, a recorded
 // exception to AUTH 3.6 (Safari and a QR scanner can only GET). Nothing is stored of the profile.
 func (e *Env) DownloadApple(ctx context.Context, st *store.Store, opts store.TxOpts, id uuid.UUID, value string) (out Profile, dead bool, err error) {
 	now := e.now()
@@ -536,14 +536,25 @@ func (e *Env) DownloadApple(ctx context.Context, st *store.Store, opts store.TxO
 	if info.TenantStatus != "active" || info.UsesLeft <= 0 || !info.ExpiresAt.After(now) {
 		return Profile{}, false, notFound()
 	}
-	// The one refusal that needs no read is decided before a connection is taken: while the panel's private root is not trusted by
-	// devices the builder is off for every link, so a holder of a live link could otherwise ask for it as often as public-link
-	// allows and have each request lock the Endpoint for nothing (p3-D4-r2-2).
+	// A fixed trust that is switched off is refused before a connection is taken (p3-D4-r2-2).
 	if e.Trust != nil && e.Trust.Mode() == mobileconfig.TrustPrivateDisabled {
 		return Profile{}, false, &Error{Kind: KindSetupUnavailable}
 	}
 	err = e.public(ctx, st, info.TenantID, opts, func(tx store.Tx) error {
 		out = Profile{}
+		// The trust the zone is served in is read, and a zone with no usable root refused, before the Endpoint is locked: a holder of a live
+		// link could otherwise ask as often as public-link allows and have each request lock the Endpoint for nothing (p3-D4-r2-2, PT-r1-4).
+		// The read takes no lock and no use is spent.
+		trust, err := e.trustFor(tx, now)
+		if err != nil {
+			return err
+		}
+		if trust.Mode() == mobileconfig.TrustPrivateDisabled {
+			return &Error{Kind: KindSetupUnavailable}
+		}
+		// One snapshot of mode and root serves both the build and the record, so a Trust that changes between two calls cannot make the record
+		// name a root other than the one the file carries (D106).
+		trust = mobileconfig.StaticTrust{M: trust.Mode(), DER: trust.RootDER()}
 		found, err := tx.EndpointsLock([]uuid.UUID{info.EndpointID})
 		if err != nil {
 			return err
@@ -579,7 +590,7 @@ func (e *Env) DownloadApple(ctx context.Context, st *store.Store, opts store.TxO
 			return &Error{Kind: KindSetupUnavailable}
 		}
 		res, err := mobileconfig.Build(mobileconfig.Input{
-			EndpointID: strings.ToLower(row.ID.String()), Name: row.Name, Params: params, Trust: e.Trust, Now: now,
+			EndpointID: strings.ToLower(row.ID.String()), Name: row.Name, Params: params, Trust: trust, Now: now,
 			Resolver: mobileconfig.Resolver{Host: v.Host, DoHURL: v.DoHURL, Primary: v.Legacy.DNS1, Fallback: v.Legacy.DNS2},
 		})
 		if err != nil {
@@ -595,13 +606,52 @@ func (e *Env) DownloadApple(ctx context.Context, st *store.Store, opts store.TxO
 		if !won.Yes() {
 			return notFound()
 		}
-		if err := tx.AppleProfileDownloaded(info.EndpointID, now); err != nil {
+		if err := tx.AppleProfileDownloaded(info.EndpointID, now, embeddedRoot(trust)); err != nil {
 			return err
 		}
 		out = Profile{Data: res.Data, FileName: res.FileName}
 		return nil
 	})
 	return out, false, err
+}
+
+// trustFor says how devices trust the nodes' certificate for the zone, so the profile is built in the mode the zone is served in (7.3): with the
+// private zone CA embedded as a root while no wildcard covers the zone, and with nothing embedded while one does. A fixed Env.Trust, which only a
+// test or a setup that never changes sets, wins over the rows. A private zone with no zone CA row yet, or with one that is not a usable root, is
+// the builder switched off: a profile with no root would install and then fail every lookup, and one with a root a device cannot use is no
+// better, which is worse than the 409 the owner can act on (PT-r1-3).
+func (e *Env) trustFor(tx store.Tx, now time.Time) (mobileconfig.Trust, error) {
+	if e.Trust != nil {
+		return e.Trust, nil
+	}
+	off := mobileconfig.StaticTrust{M: mobileconfig.TrustPrivateDisabled}
+	at, err := tx.AppleTrust(now)
+	switch {
+	case errors.Is(err, store.ErrAppleTrustRow):
+		return off, nil
+	case err != nil:
+		return nil, err
+	case at.Public:
+		return mobileconfig.StaticTrust{M: mobileconfig.TrustPublic}, nil
+	case at.RootDER == nil:
+		return off, nil
+	}
+	// The builder's own checks of a root (a CA, self-signed, valid now), so a row it would refuse is a 409 here and not a 500 from Build.
+	embed := mobileconfig.StaticTrust{M: mobileconfig.TrustPrivateEmbed, DER: at.RootDER}
+	if err := mobileconfig.CheckTrust(embed, now); err != nil {
+		return off, nil
+	}
+	return embed, nil
+}
+
+// embeddedRoot is what apple_profile_root records for a profile built with trust: the fingerprint of the root the profile embeds, or the empty
+// string when it embeds none (public mode, or no trust at all, which the builder reads as public). It is read from the same Trust value that was
+// handed to Build, so the record cannot disagree with the file the person received (D106, PT-r1-7).
+func embeddedRoot(t mobileconfig.Trust) string {
+	if t == nil || t.Mode() != mobileconfig.TrustPrivateEmbed {
+		return ""
+	}
+	return store.AppleRootFingerprint(t.RootDER())
 }
 
 func sameFamily(a, b netip.Addr) bool { return a.Is4() == b.Is4() }

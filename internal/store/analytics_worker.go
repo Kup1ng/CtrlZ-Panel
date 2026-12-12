@@ -300,6 +300,21 @@ func (g GlobalTx) AccountPurgeOpen(tenant uuid.UUID, before, raised time.Time) e
 
 const qWorkerPurgeTenant = `SELECT ctrlz_fn.worker_purge_tenant($1)`
 
+const qWorkerPurgeTenantTraces = `SELECT ctrlz_fn.worker_purge_tenant_traces($1)`
+
+// TenantTracesPurge deletes the rows of the four global tables that name an ending account's tenant or phone with no foreign key (its
+// invite and the security notice SMS to its phone, its tickets and login codes), which the cascade of TenantPurge cannot reach. The caller
+// runs it in a transaction of its own just before TenantPurge: the phones are read from the users it still has, and the tables rank
+// below the outbox the cascade locks, so one transaction could not take both in lock order. It does nothing, and returns 0, for a
+// tenant that is not deleting, a day old, past its sequence and held by nobody. Running it twice is harmless.
+func (g GlobalTx) TenantTracesPurge(id uuid.UUID) (int, error) {
+	var n int32
+	if err := g.tx.QueryRow(g.ctx, qWorkerPurgeTenantTraces, id).Scan(&n); err != nil {
+		return 0, sanitize(err)
+	}
+	return int(n), nil
+}
+
 // TenantPurge is step (d). It returns true when the tenant row was deleted, held true for a hold or a suspension that landed after
 // the account began to end (the tenant stays, and the job raises an alert once), and false with no error for a tenant that is not
 // ready or is gone: the next run asks again.

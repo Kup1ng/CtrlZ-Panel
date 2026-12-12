@@ -143,7 +143,7 @@ func (s *Server) ClearEndpointAnalytics(ctx context.Context, req gen.ClearEndpoi
 	}
 	id := uuid.UUID(req.Id)
 	err = s.inTenant(ctx, p.TenantID, func(tx store.Tx) error {
-		if _, ok, err := tx.EndpointGet(id); err != nil {
+		if _, ok, err := tx.EndpointGetPlain(id); err != nil {
 			return err
 		} else if !ok {
 			return httpx.NotFound()

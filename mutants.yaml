@@ -11050,9 +11050,9 @@ mutants:
     rule: lock-order
     finding: db-r17-13
     docker: true
-    why: The release of the Endpoint's own addresses inside the range that ip_claim_admin_add absorbs is a plain predicate again, so two callers (or a press and a range) that release overlapping rows can lock them in opposite orders. (ip_claim_take, which this entry first named, was dropped by 0107, so it moved to the function that now holds the same statement.)
+    why: The release of the Endpoint's own addresses inside the range that ip_claim_admin_add absorbs is a plain predicate again, so two callers (or a press and a range) that release overlapping rows can lock them in opposite orders. (ip_claim_take, which this entry first named, was dropped by 0107, so it moved to the function that now holds the same statement; 0130 replaced ip_claim_admin_add, so it is the copy the database runs.)
     edits:
-      - file: migrations/postgres/0107_d82_three_addresses_and_link_claims.sql
+      - file: migrations/postgres/0130_p3_claim_guard.sql
         old: |-
           WHERE c.id = ANY (ARRAY(SELECT x.id FROM ctrlz.ip_claims x
                   WHERE x.tenant_id = v_tenant AND x.endpoint_id = p_endpoint_id AND x.state = 'active' AND x.cidr <<= p_cidr

@@ -101,6 +101,9 @@ type Output struct {
 	// Protected and Denylist are the effective lists, sorted. Common is common-domains.txt, which `catalog_common_domains` takes.
 	Protected, Denylist, Common []string
 	Rewrites                    []base.Rewrite
+	// Imports are the import rows this build read from the two sources of 9.1 item 2, before the ranks: the importer counts the rows of the previous
+	// version that are not among them as one more run missing (item 4).
+	Imports []check.Row
 
 	Report Report
 }
@@ -178,7 +181,8 @@ func Run(ctx context.Context, in Input) (*Output, error) {
 		return err
 	}
 	out := &Output{Version: in.Version, Key: in.Key, Filters: fo.Tables, Services: svc.Services, Rows: rows, Imported: svc.Imported,
-		Protected: sortedNames(lists.Protected), Denylist: sortedNames(lists.Denylist), Common: sortedNames(common), Rewrites: in.Base.Rewrites}
+		Protected: sortedNames(lists.Protected), Denylist: sortedNames(lists.Denylist), Common: sortedNames(common), Rewrites: in.Base.Rewrites,
+		Imports: imports}
 	if out.Service, err = writeServiceTable(in, svc.Services); tableErr(err) != nil {
 		return nil, err
 	}

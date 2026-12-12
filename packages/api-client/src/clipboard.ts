@@ -19,8 +19,9 @@
 //
 // The clipboard is shared by every tab of the origin, the memory is not (gate-r7-10). A copy made in tab 1 and a logout (or a sign-in as
 // another person) in tab 2: tab 1 hears of it, but it is in the background, so the browser refuses its write; tab 2 has the focus and the
-// gesture, and held nothing. So the tabs tell each other on a BroadcastChannel: "held" when a copy is remembered, "clear" when the clipboard
-// no longer holds it (a write was accepted, or the person copied something else), "query" when a page loads. A tab that knows a sibling
+// gesture, and held nothing. So the tabs tell each other on a BroadcastChannel: "held" when a copy is made, "clear" when the clipboard
+// no longer holds it (a write was accepted, or the person copied something else), "query" when a page loads, and "have" in answer to a query
+// (the copy is still remembered; it is not a new one, gate-r9-7 red-1). A tab that knows a sibling
 // holds a copy overwrites too, from its own gesture, and its "clear" makes the sibling forget. Only the fact that a copy exists is sent,
 // never the secret.
 //
@@ -44,7 +45,7 @@ const WINDOW_EVENTS = ["focus", "pointerdown", "keydown"] as const;
 
 const CLIP_CHANNEL = "ctrlz-clip";
 
-type ClipMessage = "held" | "clear" | "query";
+type ClipMessage = "held" | "have" | "clear" | "query";
 
 let held = false;
 /** Another tab of the origin reported a copy that nobody has overwritten since. */
@@ -109,11 +110,18 @@ function onSibling(message: unknown) {
     siblingCopies += 1;
     return;
   }
+  // The answer to a query says that a copy exists, not that a newer one was made. Counted as a copy, the answer of a background tab that arrived
+  // while a wipe was writing made the wipe keep its memory and its flag though the clipboard was empty (gate-r9-7, red-1), and the sibling was
+  // never told "clear".
+  if (message === "have") {
+    siblingHeld = true;
+    return;
+  }
   if (message === "clear") {
     forget();
     return;
   }
-  if (message === "query" && held) post("held");
+  if (message === "query" && held) post("have");
 }
 
 function hold() {

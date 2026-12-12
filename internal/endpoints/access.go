@@ -170,7 +170,7 @@ func deleteRows(tx store.Tx, g *Guard, endpoint uuid.UUID, ids []uuid.UUID, curr
 			return err
 		}
 	}
-	ep, ok, err := tx.EndpointGet(endpoint)
+	ep, ok, err := tx.EndpointGetPlain(endpoint)
 	if err != nil {
 		return err
 	}
@@ -239,7 +239,7 @@ func (e *Env) SetCleanupOptIn(ctx context.Context, st *store.Store, tenant uuid.
 		if len(rows) != 1 {
 			return notFound()
 		}
-		ep, ok, err := tx.EndpointGet(endpoint)
+		ep, ok, err := tx.EndpointGetPlain(endpoint)
 		if err != nil {
 			return err
 		}

@@ -696,7 +696,9 @@ func TestAppleProfileStaleRoot(t *testing.T) {
 	setChanged := func(at *time.Time) { exec(`UPDATE ctrlz.domain_settings SET changed_at = $1`, at) }
 	exec(`DELETE FROM ctrlz.certificates WHERE kind = 'zone_ca'`)
 	// zone inserts a zone CA row that came to exist at created. The hub backdates NotBefore by five minutes (hubpki), so the
-	// row carries that skew: a comparison against not_before would miss a profile downloaded inside the window.
+	// row carries that skew: a comparison against not_before would miss a profile downloaded inside the window. The chain is the text 'x', which
+	// is no certificate: the store reads such a zone CA as a private zone with a broken root, so the root clause applies (the modes themselves are
+	// tested through the API, internal/api/flow_trust_test.go, with real certificates).
 	zone := func(state string, created time.Time) {
 		exec(`INSERT INTO ctrlz.certificates (kind, chain_pem, not_before, not_after, state, source, created_at)
   VALUES ('zone_ca', 'x', $1::timestamptz - interval '5 minutes', $1::timestamptz + interval '3650 days', $2, 'issued', $1::timestamptz)`, created, state)

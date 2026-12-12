@@ -102,7 +102,13 @@ type EndpointRow struct {
 	CreatedAt            time.Time
 	UpdatedAt            time.Time
 	// Derived by the statement.
-	AppleStale    bool
+	AppleStale bool
+	// appleRootNewer is the statement's fact that the active zone CA row is newer than the profile; Tx.settleRootStale turns it into AppleStale for
+	// the zones that are private now (P3 7.3). It is unexported so no caller reads the half answer.
+	appleRootNewer bool
+	// appleRoot is apple_profile_root as read: nil for a profile made before migration 0135 or never downloaded (no reason), the empty string for a profile
+	// that embeds no root, else the fingerprint of the root it embeds. Tx.settleRootStale compares it with the root the zone needs now (D106, PT-r1-7).
+	appleRoot     *string
 	HasSchedule   bool
 	Clients       int
 	AuthorizedIPs int
@@ -118,14 +124,18 @@ type EndpointRow struct {
 // flag a plain bool, since false OR NULL is NULL and the scan target cannot take it. The root time is the row's created_at and not its
 // not_before, which the hub backdates by five minutes: a profile downloaded inside that window carries the old root and would
 // otherwise compare as newer than the new row. Both times are
-// global on purpose: a domain change or a root reissue moves every tenant's profile, and no tenant's own edit moves another's.
+// global on purpose: a domain change or a root reissue moves every tenant's profile, and no tenant's own edit moves another's. The
+// root clause is the separate column apple_root_newer, finished in Go by settleRootStale: only a zone served under its private CA now is marked by
+// a new root (P3 7.3), and the wildcard choice that says so is certcheck's.
+// The column after it, apple_profile_root, is the root the profile embeds; settleRootStale also compares it with the root the zone needs now (D106).
 const endpointColumns = `e.id, e.name, e.type, e.group_id, e.comment, e.resolver_id, e.profile_id, e.profile2_id, e.analytics_level,
   e.admin_state, e.admin_hold, e.legacy_dns, e.authorize_secure_dns, e.authorize_ddns, e.expose_ip, e.prevent_deactivation,
   e.require_authorized_ips, e.schedule_timezone, e.first_query_at, e.last_query_at, e.created_at, e.updated_at,
   COALESCE(e.apple_profile_generated_at IS NOT NULL AND (e.apple_profile_pair_version IS DISTINCT FROM e.pair_version
      OR e.apple_profile_resolver_id IS DISTINCT FROM e.resolver_id
-     OR e.apple_profile_generated_at < (SELECT d.changed_at FROM ctrlz.domain_settings d)
-     OR e.apple_profile_generated_at < (SELECT max(z.created_at) FROM ctrlz.certificates z WHERE z.kind = 'zone_ca' AND z.state = 'active')), false),
+     OR e.apple_profile_generated_at < (SELECT d.changed_at FROM ctrlz.domain_settings d)), false),
+  COALESCE(e.apple_profile_generated_at < (SELECT max(z.created_at) FROM ctrlz.certificates z WHERE z.kind = 'zone_ca' AND z.state = 'active'), false),
+  e.apple_profile_root,
   EXISTS (SELECT 1 FROM ctrlz.schedule_windows w WHERE w.tenant_id = e.tenant_id AND w.endpoint_id = e.id),
   (SELECT count(*) FROM ctrlz.clients c WHERE c.tenant_id = e.tenant_id AND c.endpoint_id = e.id),
   (SELECT count(*) FROM ctrlz.authorized_ips a WHERE a.tenant_id = e.tenant_id AND a.endpoint_id = e.id),
@@ -138,7 +148,7 @@ func scanEndpoint(r interface{ Scan(...any) error }) (EndpointRow, error) {
 	err := r.Scan(&e.ID, &e.Name, &e.Type, &group, &e.Comment, &e.ResolverID, &e.ProfileID, &p2, &e.AnalyticsLevel,
 		&e.AdminState, &e.AdminHold, &e.LegacyDNS, &e.AuthorizeSecureDNS, &e.AuthorizeDDNS, &e.ExposeIP, &e.PreventDeactivation,
 		&e.RequireAuthorizedIPs, &e.ScheduleTimezone, &e.FirstQueryAt, &e.LastQueryAt, &e.CreatedAt, &e.UpdatedAt,
-		&e.AppleStale, &e.HasSchedule, &clients, &auth, &claims)
+		&e.AppleStale, &e.appleRootNewer, &e.appleRoot, &e.HasSchedule, &clients, &auth, &claims)
 	if group != nil {
 		e.GroupID = *group
 	}
@@ -153,6 +163,21 @@ const qEndpointGet = `SELECT ` + endpointColumns + ` FROM ctrlz.endpoints e WHER
 
 // EndpointGet reads one Endpoint of the tenant; found is false for an id that is not the tenant's.
 func (t Tx) EndpointGet(id uuid.UUID) (EndpointRow, bool, error) {
+	e, ok, err := t.EndpointGetPlain(id)
+	if err != nil || !ok {
+		return e, ok, err
+	}
+	rows := []EndpointRow{e}
+	if err := t.settleRootStale(rows); err != nil {
+		return EndpointRow{}, false, err
+	}
+	return rows[0], true, nil
+}
+
+// EndpointGetPlain is EndpointGet without the judgment of AppleStale (PT2-r1-4): the row's AppleStale is only what the statement says. It is for the
+// callers that never show or test the flag (existence checks, the guard's reads, ResolverFor, which runs inside the Endpoint lock of the download), so
+// none of them pays the zone trust read that settleRootStale makes.
+func (t Tx) EndpointGetPlain(id uuid.UUID) (EndpointRow, bool, error) {
 	e, err := scanEndpoint(t.tx.QueryRow(t.ctx, qEndpointGet, t.tenant, id))
 	ok, err := notFound(err)
 	return e, ok, err
@@ -163,6 +188,15 @@ const qEndpointsGet = `SELECT ` + endpointColumns + ` FROM ctrlz.endpoints e WHE
 // EndpointsGet reads the Endpoints of the tenant that have one of the ids, in id order. An id that is not the tenant's is
 // absent from the answer.
 func (t Tx) EndpointsGet(ids []uuid.UUID) ([]EndpointRow, error) {
+	out, err := t.EndpointsGetPlain(ids)
+	if err != nil {
+		return nil, err
+	}
+	return out, t.settleRootStale(out)
+}
+
+// EndpointsGetPlain is EndpointsGet without the judgment of AppleStale, for the reasons of EndpointGetPlain.
+func (t Tx) EndpointsGetPlain(ids []uuid.UUID) ([]EndpointRow, error) {
 	rows, err := t.tx.Query(t.ctx, qEndpointsGet, t.tenant, ids)
 	if err != nil {
 		return nil, sanitize(err)
@@ -244,7 +278,11 @@ func (t Tx) EndpointList(f EndpointFilter) ([]EndpointRow, error) {
 	if err != nil {
 		return nil, sanitize(err)
 	}
-	return collectEndpoints(rows)
+	out, err := collectEndpoints(rows)
+	if err != nil {
+		return nil, err
+	}
+	return out, t.settleRootStale(out)
 }
 
 // EndpointFacets is the counters of the list page: Endpoints by type, and by status.

@@ -257,6 +257,15 @@ func (g GlobalTx) CatalogRevisionSetState(id uuid.UUID, state string, reasons []
 	return tag.RowsAffected() == 1, nil
 }
 
+const qCatalogRevisionCountsSet = `UPDATE ctrlz.catalog_revisions SET counts = $2 WHERE id = $1`
+
+// CatalogRevisionCountsSet replaces the counts of a revision (worker). It is how a revision that becomes `previous` carries the number of never-proxied
+// names that leave if it comes back (6.3), which is known only when the revision that replaces it is decided.
+func (g GlobalTx) CatalogRevisionCountsSet(id uuid.UUID, counts []byte) error {
+	_, err := g.tx.Exec(g.ctx, qCatalogRevisionCountsSet, id, counts)
+	return sanitize(err)
+}
+
 // Requests -----------------------------------------------------------------------------------------
 
 // jsonObject turns a missing document into the empty object: an explicit NULL does not take the column default of a NOT NULL jsonb column, so a
@@ -309,12 +318,17 @@ func (g GlobalTx) CatalogRequestQueue(kind string, params, paramsSHA256 []byte, 
 // One request at a time, the oldest first, and one a second worker holds is skipped (the shape of every take).
 const qCatalogRequestTake = `UPDATE ctrlz.catalog_requests SET state = 'running', started_at = now()
 WHERE id = ANY (ARRAY(SELECT id FROM ctrlz.catalog_requests WHERE state = 'queued'` + keyOrder + ` LIMIT 1` + lockUpdateSkipLocked + `))
-RETURNING id, kind, params`
+RETURNING id, kind, params, requested_by`
 
-// CatalogRequestTake takes the oldest queued request and marks it running (worker); found is false when none is queued.
+// CatalogRequestTake takes the oldest queued request and marks it running (worker); found is false when none is queued. RequestedBy is the admin who
+// asked, which a revision they accept or reject keeps as decided_by (6.3); a request with no requester (the column is nullable) reads as the nil UUID.
 func (g GlobalTx) CatalogRequestTake() (CatalogRequest, bool, error) {
 	var r CatalogRequest
-	ok, err := notFound(g.tx.QueryRow(g.ctx, qCatalogRequestTake).Scan(&r.ID, &r.Kind, &r.Params))
+	var by *uuid.UUID
+	ok, err := notFound(g.tx.QueryRow(g.ctx, qCatalogRequestTake).Scan(&r.ID, &r.Kind, &r.Params, &by))
+	if by != nil {
+		r.RequestedBy = *by
+	}
 	r.State = "running"
 	return r, ok, err
 }

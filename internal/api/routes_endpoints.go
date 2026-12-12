@@ -793,7 +793,7 @@ func (s *Server) ListClients(ctx context.Context, req gen.ListClientsRequestObje
 	}
 	out := gen.ListClients200JSONResponse{Items: []gen.Client{}}
 	err = s.snapshotTx(ctx, pr.TenantID, func(tx store.Tx) error {
-		if _, ok, err := tx.EndpointGet(f.Endpoint); err != nil {
+		if _, ok, err := tx.EndpointGetPlain(f.Endpoint); err != nil {
 			return err
 		} else if !ok {
 			return httpx.NotFound()

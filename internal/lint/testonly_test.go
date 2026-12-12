@@ -28,16 +28,17 @@ import (
 // fails: with TLS verification still on, so that every other check stays green, a production caller
 // that passed testtls.Roots() as RootCAs would trust a key anyone can use.
 var harnessPackages = map[string]string{
-	"deploy":                            "the image references of the container harnesses (testpg, testvalkey); production code never names an image",
-	"internal/testtls":                  "trusts the certificate every httptest TLS server presents, whose key is published",
-	"internal/testpg":                   "starts a real Postgres cluster and holds the superuser",
-	"internal/testvalkey":               "starts a Valkey with no ACL",
-	"internal/testwait":                 "the waits of a test: polls a condition and receives from a channel with a limit",
-	"internal/authtest":                 "the two-tenant and oracle harness of the auth packages, built on testpg",
-	"internal/auth/passkey/passkeytest": "a software authenticator",
-	"internal/store/catalogtest":        "the catalog checks, which read the whole database as the superuser",
-	"internal/store/growth":             "tests of the growth path (T-378) and no code: a standby with a TLS login, two hubs on one database; no production code has a reason to import it",
-	"internal/xraycorpus":               "one test and no code: it runs the pinned Xray binary that CI fetches over the share-link corpus (T-067); no production code has a reason to import it",
+	"deploy":                              "the image references of the container harnesses (testpg, testvalkey); production code never names an image",
+	"internal/testtls":                    "trusts the certificate every httptest TLS server presents, whose key is published",
+	"internal/testpg":                     "starts a real Postgres cluster and holds the superuser",
+	"internal/testvalkey":                 "starts a Valkey with no ACL",
+	"internal/testwait":                   "the waits of a test: polls a condition and receives from a channel with a limit",
+	"internal/authtest":                   "the two-tenant and oracle harness of the auth packages, built on testpg",
+	"internal/auth/passkey/passkeytest":   "a software authenticator",
+	"internal/store/catalogtest":          "the catalog checks, which read the whole database as the superuser",
+	"internal/store/growth":               "tests of the growth path (T-378) and no code: a standby with a TLS login, two hubs on one database; no production code has a reason to import it",
+	"internal/xraycorpus":                 "one test and no code: it runs the pinned Xray binary that CI fetches over the share-link corpus (T-067); no production code has a reason to import it",
+	"internal/worker/analytics/tracetest": "one test and no code: the no-trace test of Delete Account (T-314) starts Postgres and ClickHouse containers and reads every table as the superuser; no production code has a reason to import it",
 }
 
 // dirOf returns the directory of a slash path.
@@ -311,6 +312,7 @@ func TestTestOnlyImportsLintCanFail(t *testing.T) {
 		{"internal/store/catalogtest/t.go", `var X int`},
 		{"internal/xraycorpus/t.go", `var X int`},
 		{"internal/store/growth/t.go", `var X int`},
+		{"internal/worker/analytics/tracetest/t.go", `var X int`},
 		{"deploy/t.go", `var X int`},
 	}
 	cases := []struct {

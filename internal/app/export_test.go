@@ -1,5 +1,12 @@
 package app
 
+import (
+	"log/slog"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/updates"
+)
+
 // NewRuntimeForTest lets the external test package build a role's runtime without a
 // database: newRuntime is what every entry point, services and console tools, goes
 // through to get its keys and its hasher (rule argon2-memory-budget).
@@ -23,4 +30,7 @@ var PreviewWantedForTest = previewWanted
 func HubCHPasswordForTest(h HubConfig) string { return h.chPassword.Reveal() }
 
 // NewUpdatesForTest exposes newUpdates, so a test can hold the configuration rules of the update engine without a database.
-var NewUpdatesForTest = newUpdates
+var NewUpdatesForTest = func(cfg Config, st *store.Store, log *slog.Logger) (*updates.Engine, error) {
+	e, _, err := newUpdates(cfg, st, log, nil)
+	return e, err
+}

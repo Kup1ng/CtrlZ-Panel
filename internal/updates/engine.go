@@ -39,6 +39,9 @@ type Config struct {
 	Importers []Importer
 	// Fetchers are the online halves of the classes that registered one.
 	Fetchers map[Class]FetchFunc
+	// Steppers are the work a class does on its own beat under the same lease: CAT answers the admin's requests of the catalogue within a pass (15 s,
+	// p6-catalog 6.1) and does its hourly step. Each runs after the operator's requests and before the inbox, holding the lease as an importer does.
+	Steppers []Stepper
 	// Resign are the checks that let the worker sign the active content of a kind again (6.2 item 9): CAT's for geoip (the files must
 	// be those of its active rows), O8b's for dnsroot (the zone passes 8.2). A kind with no check is never signed again.
 	Resign map[Kind]ResignCheck
@@ -122,6 +125,7 @@ const (
 	stageLease    stage = "lease"
 	stageStart    stage = "start"
 	stageRequests stage = "requests"
+	stageCatalog  stage = "catalog"
 	stageInbox    stage = "inbox"
 	stageClasses  stage = "classes"
 	stageHouse    stage = "housekeeping"
@@ -132,7 +136,7 @@ const (
 // Valid reports membership of the closed set.
 func (s stage) Valid() bool {
 	switch s {
-	case stageLease, stageStart, stageRequests, stageInbox, stageClasses, stageHouse, stageAlerts, stageResign:
+	case stageLease, stageStart, stageRequests, stageCatalog, stageInbox, stageClasses, stageHouse, stageAlerts, stageResign:
 		return true
 	}
 	return false
@@ -289,6 +293,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 		e.started = true
 	}
 	step(stageRequests, e.requests)
+	step(stageCatalog, e.steppers)
 	step(stageInbox, e.inbox)
 	step(stageClasses, e.classes)
 	step(stageHouse, e.housekeeping)
@@ -472,4 +477,26 @@ func randomName() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// steppers runs each class's Step with the lease held for as long as it runs, as an import does: a step may build for minutes.
+func (e *Engine) steppers(ctx context.Context) error {
+	var errs []error
+	for _, s := range e.cfg.Steppers {
+		if ctx.Err() != nil {
+			break
+		}
+		hctx, stop := e.holdLease(ctx)
+		err := s.Step(hctx)
+		// Read before stop: stop cancels hctx, which would read as a lost lease every time.
+		lost := hctx.Err() != nil && ctx.Err() == nil
+		stop()
+		if lost {
+			return errors.Join(append(errs, errLeaseLost)...)
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

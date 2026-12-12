@@ -99,7 +99,8 @@ var composeEnvTable = map[string]map[string]string{
 		// composeupdates_test.go holds the values to the mounts; this row is what lets them be in the file at all.
 		"CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_INBOX_DIR": "/srv/ctrlz/inbox", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust",
 		"CTRLZ_CATALOG_KEY_FILE": composeEnvFile, "CTRLZ_EGRESS_PROXY_FILE": composeEnvFile,
-		"GOMEMLIMIT": "${GOMEMLIMIT_WORKER:-560MiB}",
+		"CTRLZ_CATALOG_DIR": "/srv/ctrlz/catalog",
+		"GOMEMLIMIT":        "${GOMEMLIMIT_WORKER:-560MiB}",
 	},
 	"hub": {
 		"CTRLZ_DB_MAX_CONNS": "${CTRLZ_HUB_DB_MAX_CONNS:-16}", "CTRLZ_DB_PASSWORD_FILE": composeEnvFile,

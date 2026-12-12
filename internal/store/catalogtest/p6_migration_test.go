@@ -37,11 +37,15 @@ func TestP6NewTablesAreNoTenants(t *testing.T) {
 	}
 	h.exec(p6Cert(p6CertA, "zone_ca", "issued", "active", "NULL"))
 	h.exec(p6Cert(p6CertB, "wildcard", "uploaded", "active", "NULL"))
-	// The tenant holds no SELECT on id (only chain_pem and names), so the rows are counted: the wildcard row beside the zone_ca one must not show.
-	got, code := h.texts("tenant", nil, `SELECT count(*)::text FROM ctrlz.certificates`)
+	// A retired wildcard and a panel row: neither is for the tenant (0131 shows active wildcards, 0100 the zone CA).
+	h.exec(p6Cert("00000000-0000-7000-8000-00000000aa03", "wildcard", "uploaded", "retired", "NULL"))
+	h.exec(p6Cert("00000000-0000-7000-8000-00000000aa04", "panel", "uploaded", "active", "NULL"))
+	// The tenant holds no SELECT on id (only chain_pem and names), so the rows are counted by kind: the zone_ca row and the active wildcard
+	// show (the Apple profile makes the hub's choice between them, P3 7.3), the retired wildcard and the panel row do not.
+	got, code := h.texts("tenant", nil, `SELECT kind || ':' || state FROM ctrlz.certificates ORDER BY kind`)
 	want(t, "the tenant reads certificates", code, "")
-	if len(got) != 1 || got[0] != "1" {
-		t.Errorf("the tenant counts %v rows, want the zone_ca row alone", got)
+	if len(got) != 2 || got[0] != "wildcard:active" || got[1] != "zone_ca:active" {
+		t.Errorf("the tenant sees %v, want the active wildcard and the zone_ca row alone", got)
 	}
 	want(t, "the tenant reads the chain and names", h.seq("tenant", nil, `SELECT chain_pem, names FROM ctrlz.certificates`), "")
 	want(t, "the tenant reads the sealed key", h.seq("tenant", nil, `SELECT wrapped_key_ct FROM ctrlz.certificates`), "42501")

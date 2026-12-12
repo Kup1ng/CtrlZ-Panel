@@ -379,6 +379,8 @@ services:
       CTRLZ_INBOX_DIR: /srv/ctrlz/inbox
       CTRLZ_TRUST_DIR: /etc/ctrlz/trust
       CTRLZ_CATALOG_KEY_FILE: /run/secrets/catalog_key
+      # The tree of the catalogue importer (p6-catalog 3.3: raw/ and tables/), the volume mounted below; with it set the worker registers the filters and services importers.
+      CTRLZ_CATALOG_DIR: /srv/ctrlz/catalog
       CTRLZ_EGRESS_PROXY_FILE: /run/secrets/egress_proxy
     # The preview job and the janitor are two ClickHouse users, one secret each (P5 3.4). The rest is P6's (p6-ops 3.3): acme_key (X25519, seals the
     # ACME account keys and EAB values) with its public half, catalog_key (Ed25519, signs the geoip and dnsroot manifests), egress_proxy (one line or

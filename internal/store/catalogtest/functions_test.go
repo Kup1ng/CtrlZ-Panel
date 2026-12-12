@@ -205,8 +205,8 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 	// TestP4NodePairsOnePeer and TestP4UpstreamLoops (EXECUTE for the admin alone, the lock that serialises two commits),
 	// config_log_lock by TestP4ConfigLogLock (the compiler and the worker, the roles refused, the lock that serialises two transactions),
 	// free_dns_public by TestP4FreeDNS (the shape of its row in four states of the global pair, the roles that may not call it),
-	// (P4b, 0105) node_alert_close by TestP4bNodeAlertClose and (0106) hub_alert_close by TestP4HubAlertClose and (P6, 0117) worker_alert_close by TestP6WorkerAlertClose and (P6, 0121) catalog_release_lock by TestP6CatalogReleaseLock.
-	for _, name := range []string{"node_pairs_lock", "node_upstreams_lock", "config_log_lock", "free_dns_public", "node_alert_close", "hub_alert_close", "worker_alert_close", "catalog_release_lock"} {
+	// (P4b, 0105) node_alert_close by TestP4bNodeAlertClose and (0106) hub_alert_close by TestP4HubAlertClose and (P6, 0117) worker_alert_close by TestP6WorkerAlertClose and (P6, 0121) catalog_release_lock by TestP6CatalogReleaseLock and (P3 claim guard, 0130) node_address_lock by TestP3ClaimGuard.
+	for _, name := range []string{"node_pairs_lock", "node_upstreams_lock", "node_address_lock", "config_log_lock", "free_dns_public", "node_alert_close", "hub_alert_close", "worker_alert_close", "catalog_release_lock"} {
 		covered[name] = true
 	}
 	// D82 (migration 0107): the lookup by the hash of a claim link, the sweep and the admin range have their calls in the fixtures of
@@ -217,7 +217,7 @@ func TestSecurityDefinerFunctions(t *testing.T) {
 	// P5 (migration 0108), the end of an account: tenant_begin_delete (from active only, never while an admin holds the account or one of its
 	// Endpoints or claims, B's call leaves A) is driven by TestP5BeginDelete, and worker_purge_tenant (one DELETE whose WHERE holds every
 	// condition, and the two exceptions it raises) by TestP5PurgeTenant; both have a two-tenant call in the fixtures of TestFunctionIsolation.
-	for _, name := range []string{"tenant_begin_delete", "worker_purge_tenant"} {
+	for _, name := range []string{"tenant_begin_delete", "worker_purge_tenant", "worker_purge_tenant_traces"} {
 		covered[name] = true
 	}
 	// tenant_notice_sms queues the SMS of a security notice (question 19): its two-tenant call is the fixture of

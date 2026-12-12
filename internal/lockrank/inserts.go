@@ -326,6 +326,12 @@ func InsertOrder() map[string]InsertKey {
 		"rules":                      {Cols: []string{"rule_key"}, Why: "the unique value the caller chooses within a profile (tenant and profile are the same for the whole statement); the id is generated and never collides"},
 		"node_location_config_state": {Cols: []string{"config_id"}, Why: "one row per config the node reports; config_id is the primary key and what a second reporter of the same node collides on"},
 		"catalog_domain_check":       {Cols: []string{"pattern"}, Why: "the primary key, which the caller chooses (a service domain) and a second seeder of the same base collides on (P6 M1, 8.5)"},
+		"catalog_service":            {Cols: []string{"slug"}, Why: "the primary key, which the base chooses and a second writer of the same base collides on; the only writer is the worker's release transaction under the release lock (P6 S2)"},
+		"catalog_service_domain":     {Cols: []string{"slug", "pattern"}, Why: "the primary key (slug, pattern), chosen by the base and the imports; a second writer collides on exactly this pair (P6 S2)"},
+		"catalog_service_alias":      {Cols: []string{"alias"}, Why: "the primary key, which the base chooses; a second writer of an alias collides on it (P6 S2)"},
+		"catalog_protected_domains":  {Cols: []string{"pattern"}, Why: "the primary key, which the base and the admin choose; a second writer collides on it (P6 S2)"},
+		"catalog_infra_denylist":     {Cols: []string{"pattern"}, Why: "the primary key, which the base and the admin choose; a second writer collides on it (P6 S2)"},
+		"catalog_no_redirect_domain": {Cols: []string{"pattern"}, Why: "the primary key, which the lists choose; a second writer collides on it (P6 S2)"},
 	}
 }
 

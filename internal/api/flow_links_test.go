@@ -696,7 +696,7 @@ func TestDownloadWhileTheBuilderIsOffTakesNoTransaction(t *testing.T) {
 		t.Fatal("a value that screens cost no lookup")
 	}
 	f.srv.ep.Trust = mobileconfig.StaticTrust{M: mobileconfig.TrustPrivateDisabled}
-	t.Cleanup(func() { f.srv.ep.Trust = nil })
+	t.Cleanup(func() { f.srv.ep.Trust = mobileconfig.StaticTrust{M: mobileconfig.TrustPublic} })
 	r.download(value).want(409, "setup_unavailable")
 	f.ck.add(2 * time.Second)
 	before = f.st.Asked()
@@ -711,7 +711,7 @@ func TestDownloadWhileTheBuilderIsOffTakesNoTransaction(t *testing.T) {
 		t.Errorf("%d uses spent by refused downloads", uses)
 	}
 	// With the builder back on, the same link still builds.
-	f.srv.ep.Trust = nil
+	f.srv.ep.Trust = mobileconfig.StaticTrust{M: mobileconfig.TrustPublic}
 	r.download(value).want(200, "")
 }
 

@@ -61,7 +61,7 @@ func (e *Env) SetSchedule(ctx context.Context, st *store.Store, tenant uuid.UUID
 		if err != nil {
 			return err
 		}
-		row, _, err := tx.EndpointGet(id)
+		row, _, err := tx.EndpointGetPlain(id)
 		if err != nil {
 			return err
 		}
@@ -159,7 +159,7 @@ func sameWindows(a, b []store.WindowRow) bool {
 
 // ReadSchedule reads an Endpoint's schedule.
 func ReadSchedule(tx store.Tx, id uuid.UUID) (Schedule, bool, error) {
-	row, ok, err := tx.EndpointGet(id)
+	row, ok, err := tx.EndpointGetPlain(id)
 	if err != nil || !ok {
 		return Schedule{}, ok, err
 	}

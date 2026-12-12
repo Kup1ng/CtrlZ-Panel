@@ -18,6 +18,7 @@ execute ctrlz_fn.admin_totp_replace(p_admin_id uuid, p_old bytea, p_new bytea)
 execute ctrlz_fn.audit_lock()
 execute ctrlz_fn.auth_tickets_revoke(p_user_id uuid)
 execute ctrlz_fn.ip_claim_admin_add(p_endpoint_id uuid, p_cidr cidr, p_batch_id uuid)
+execute ctrlz_fn.node_address_lock(p_addr inet)
 execute ctrlz_fn.node_pairs_lock()
 execute ctrlz_fn.node_upstreams_lock()
 policy acme_orders admin_queue INSERT PERMISSIVE using=- check=true
@@ -160,7 +161,7 @@ table domain_settings UPDATE (admin_host, changed_at, dns_zone, panel_host, prev
 table endpoint_types INSERT
 table endpoint_types SELECT
 table endpoint_types UPDATE
-table endpoints SELECT (admin_hold, admin_state, apple_profile_generated_at, claim_link_key, first_query_at, id, last_query_at, tenant_id, type)
+table endpoints SELECT (admin_hold, admin_state, apple_profile_generated_at, apple_profile_root, claim_link_key, first_query_at, id, last_query_at, tenant_id, type)
 table endpoints UPDATE (admin_hold)
 table feedback_items SELECT
 table feedback_items UPDATE (admin_reply, replied_at, status)

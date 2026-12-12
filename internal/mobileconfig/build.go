@@ -287,6 +287,14 @@ func writeRoot(p *plist, id appleprofile.Identity, der []byte) {
 	p.closeDict()
 }
 
+// CheckTrust says whether Build would accept t at now: nil, ErrDisabled for a disabled private mode, or an ErrInput for a root that is not a usable
+// one (expired, not yet valid, not a CA, not self-signed). A caller that reads its trust from rows uses it to tell a broken root from a bad request
+// before it takes any lock.
+func CheckTrust(t Trust, now time.Time) error {
+	_, _, err := checkTrust(t, now)
+	return err
+}
+
 func checkTrust(t Trust, now time.Time) (root []byte, warns []Warning, err error) {
 	warns = []Warning{WarnUnsigned}
 	if t == nil {

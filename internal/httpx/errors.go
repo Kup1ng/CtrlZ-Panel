@@ -92,8 +92,11 @@ const (
 	// CodeAddressReused is an advertised address that has had another role (SC 5.2b, No role change); CodeNodeOutdated is an enrolment record whose
 	// node_version is below the first D82 release (SC 5.2b, Mixed versions).
 	CodeAddressReused = "address_reused"
-	CodeNodeOutdated  = "node_outdated"
-	CodeTableInvalid  = "table_invalid"
+	// CodeAddressClaimed is an advertised dns or free address that a tenant's claim holds (P3 4.6, Node and panel addresses): a node never takes it. 409, and the body
+	// names no tenant, Endpoint or claim.
+	CodeAddressClaimed = "address_claimed"
+	CodeNodeOutdated   = "node_outdated"
+	CodeTableInvalid   = "table_invalid"
 	// The state and pair codes of the node routes (p4-nodes 9.4).
 	CodeNodeState   = "node_state"
 	CodeNodePaired  = "node_paired"

@@ -59,7 +59,7 @@ tables:
     tenant: "S I(tenant_id,kind,severity,params) U(read_at)"
     worker: "I"
     admin: "I"
-    auth: "I(tenant_id,kind,severity,params)"
+    auth: "S(tenant_id,id) I(tenant_id,kind,severity,params)"
   announcement_reads:
     tenant: "S I"
     worker: "D"
@@ -134,11 +134,11 @@ tables:
     compiler: "S"
   endpoints:
     scoped: "S(id,tenant_id,pair_override_node_a,pair_override_node_b,admin_hold)"
-    tenant: "S(-doh_token_hash-activity_lossy_at) I(tenant_id,id,name,type,group_id,comment,resolver_id,doh_token_ct,doh_token_hash,profile_id,profile2_id,analytics_level,admin_state,legacy_dns,authorize_secure_dns,authorize_ddns,expose_ip,prevent_deactivation,require_authorized_ips,schedule_timezone,apple_profile_generated_at,apple_profile_pair_version,apple_profile_resolver_id) U(name,type,group_id,comment,profile_id,profile2_id,analytics_level,admin_state,legacy_dns,authorize_secure_dns,authorize_ddns,expose_ip,prevent_deactivation,require_authorized_ips,schedule_timezone,resolver_id,doh_token_ct,doh_token_hash,apple_profile_generated_at,apple_profile_pair_version,apple_profile_resolver_id,claim_link_hash,claim_link_ct,claim_link_key,claim_link_at) D"
+    tenant: "S(-doh_token_hash-activity_lossy_at) I(tenant_id,id,name,type,group_id,comment,resolver_id,doh_token_ct,doh_token_hash,profile_id,profile2_id,analytics_level,admin_state,legacy_dns,authorize_secure_dns,authorize_ddns,expose_ip,prevent_deactivation,require_authorized_ips,schedule_timezone,apple_profile_generated_at,apple_profile_pair_version,apple_profile_resolver_id,apple_profile_root) U(name,type,group_id,comment,profile_id,profile2_id,analytics_level,admin_state,legacy_dns,authorize_secure_dns,authorize_ddns,expose_ip,prevent_deactivation,require_authorized_ips,schedule_timezone,resolver_id,doh_token_ct,doh_token_hash,apple_profile_generated_at,apple_profile_pair_version,apple_profile_resolver_id,apple_profile_root,claim_link_hash,claim_link_ct,claim_link_key,claim_link_at) D"
     hub: "S(id,tenant_id,pair_override_node_a,pair_override_node_b,pair_version,first_query_at,last_query_at,authorize_secure_dns,activity_lossy_at) U(first_query_at,last_query_at,activity_lossy_at)"
     compiler: "S(-doh_token_ct-apple_profile_pair_version-apple_profile_resolver_id-claim_link_hash-claim_link_ct-claim_link_key-claim_link_at-activity_lossy_at)"
     worker: "S(tenant_id,id,legacy_dns,authorize_ddns,require_authorized_ips,last_query_at,profile_id,profile2_id,pair_override_node_a,pair_override_node_b,pair_version,activity_lossy_at,analytics_level) U(pair_version)"
-    admin: "S(tenant_id,id,type,admin_state,admin_hold,first_query_at,last_query_at,apple_profile_generated_at,claim_link_key) U(admin_hold)"
+    admin: "S(tenant_id,id,type,admin_state,admin_hold,first_query_at,last_query_at,apple_profile_generated_at,apple_profile_root,claim_link_key) U(admin_hold)"
     auth: "S(tenant_id,id,resolver_id,pair_override_node_a,pair_override_node_b,admin_state,legacy_dns,admin_hold,claim_link_hash,claim_link_key)"
   endpoint_ddns_hosts:
     tenant: "S I U D"
@@ -224,7 +224,7 @@ tables:
   invites:
     worker: "S(id,expires_at,used_at) D"
     admin: "S(id,phone_e164,locale,expires_at,created_at,used_at,revoked_at) I(id,token_hash,phone_e164,locale,created_by,expires_at) U(revoked_at)"
-    auth: "S(id,token_hash,phone_e164,expires_at,used_at,revoked_at) U(used_at,accepted_tenant_id)"
+    auth: "S(id,token_hash,phone_e164,expires_at,used_at,revoked_at,accepted_tenant_id) U(used_at,accepted_tenant_id) D"
   otp_challenges:
     worker: "S(id,phone_e164,purpose,code_hash,delivery_ct,expires_at,created_at,delivery_claimed_until,delivery_attempts,consumed_at) U(delivery_ct,delivery_claimed_until,delivery_attempts)"
     scoped: "S(id,tenant_id,phone_e164,purpose,consumed_at)"
@@ -252,6 +252,7 @@ tables:
     scoped: "I(id,kind,phone_e164,template_key,locale)"
     worker: "S U(state,attempts,claimed_until,last_error,sent_at,params_ct) D"
     admin: "S(id,kind,gateway_id,state,attempts,last_error,created_by,created_at,sent_at) I(id,kind,gateway_id,phone_e164,template_key,locale,params_ct,created_by)"
+    auth: "S(id,phone_e164) D"
   sms_deliveries:
     worker: "S I"
     auth: "S(id,created_at) D"

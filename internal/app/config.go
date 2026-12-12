@@ -127,6 +127,10 @@ type Config struct {
 	// the process, as the compiler's does), and the two files are optional (no catalog_key means no geoip or dnsroot is published, and
 	// no egress_proxy means a direct client).
 	BundlesDir, InboxDir, TrustDir, CatalogKeyFile, EgressProxyFile, ReleaseMirror string
+	// CatalogDir is CTRLZ_CATALOG_DIR, the tree of p6-catalog 3.3 (raw/ and tables/) that the catalogue importer writes; empty means the worker has no catalogue importer,
+	// so the filters and services classes stage their files and say no_importer. CatalogBaseDir is CTRLZ_CATALOG_BASE_DIR, optional: a directory of the base files
+	// the first release is made from when no base was ever accepted (D100); a services bundle brings the base otherwise. Worker only.
+	CatalogDir, CatalogBaseDir string
 
 	// Env is production (the default), dev or test. Only test may run without
 	// key files (see keyring wiring in runtime.go); anything else is a start
@@ -356,6 +360,7 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 		// (hub.go), so another role neither reads nor refuses them here.
 		c.BundlesDir, c.InboxDir, c.TrustDir = getenv("CTRLZ_BUNDLES_DIR"), getenv("CTRLZ_INBOX_DIR"), getenv("CTRLZ_TRUST_DIR")
 		c.CatalogKeyFile, c.EgressProxyFile, c.ReleaseMirror = getenv("CTRLZ_CATALOG_KEY_FILE"), getenv("CTRLZ_EGRESS_PROXY_FILE"), getenv("CTRLZ_RELEASE_MIRROR")
+		c.CatalogDir, c.CatalogBaseDir = getenv("CTRLZ_CATALOG_DIR"), getenv("CTRLZ_CATALOG_BASE_DIR")
 	}
 	if a := getenv("CTRLZ_CH_ADDR"); a != "" && role == RoleWorker {
 		f := getenv("CTRLZ_CH_PASSWORD_FILE")

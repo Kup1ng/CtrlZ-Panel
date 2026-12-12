@@ -130,9 +130,29 @@ func (s pgStore) AccountPurgeOpen(ctx context.Context, tenant uuid.UUID, before,
 	return s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error { return g.AccountPurgeOpen(tenant, before, raised) })
 }
 
+// TenantPurge first removes the rows the cascade of the purge cannot reach (invites, outbox notice messages, tickets and login codes
+// that name the account), in a transaction of its own because they rank below what the cascade locks, and then purges the tenant. The
+// first is idempotent and holds nothing the second needs, and does nothing for a held account (an admin ends a hold, the user does not, 7.4), so a purge that is refused leaves only rows that were of no
+// use to an ending account.
 func (s pgStore) TenantPurge(ctx context.Context, tenant uuid.UUID) (deleted, held bool, err error) {
-	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
+	if err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := g.TenantTracesPurge(tenant)
+		return err
+	}); err != nil {
+		return false, false, err
+	}
+	if err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) (err error) {
 		deleted, held, err = g.TenantPurge(tenant)
+		return err
+	}); err != nil || !deleted {
+		return deleted, held, err
+	}
+	// The two transactions above leave a gap: a login code or ticket that a request wrote for the account between the first one and the
+	// commit of the purge is stamped with the tenant id, and no foreign key removes it (T314C-r1-2). Once the tenant is gone the same
+	// function deletes what still names its id. A failure here is returned, so the job logs it and the account is not reported done by
+	// mistake; the tenant row is already gone, so the next run does not ask again, and the rows that are left expire with their own sweep.
+	err = s.db.WithGlobal(ctx, store.TxOpts{}, func(g store.GlobalTx) error {
+		_, err := g.TenantTracesPurge(tenant)
 		return err
 	})
 	return deleted, held, err

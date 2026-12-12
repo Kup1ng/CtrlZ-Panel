@@ -713,7 +713,7 @@ export interface paths {
          *     transaction inserts the pending node row (the key of the record, the first free slot), moves the
          *     record to approved and writes the audit row. The would-be PairTable, with the node counted as active,
          *     must be valid (SC 8a.4). Errors: `not_found`, `fingerprint_mismatch`, `enrollment_state`,
-         *     `key_reused`, `node_limit_reached`, `address_refused`, `address_reused`, `node_outdated` (the record's node_version is below the first D82 release, SC 5.2b), `table_invalid`, `totp_fresh_required`.
+         *     `key_reused`, `node_limit_reached`, `address_refused`, `address_reused`, `address_claimed` (a tenant's claim holds the dns or free address, P3 4.6), `node_outdated` (the record's node_version is below the first D82 release, SC 5.2b), `table_invalid`, `totp_fresh_required`.
          */
         post: operations["confirmNodeEnrollment"];
         delete?: never;
@@ -874,7 +874,7 @@ export interface paths {
          * @description The old addresses are given up and listed by `GET /nodes/addresses-given-up`. A node that is in a pair
          *     queues a `pair_change` job, which bumps the pair version of the Endpoints that use the pair and notifies
          *     their tenants. The FREE_IP pair is set, changed or removed here too; any change of an address holds the node until the role check
-         *     frees it (SC 5.2b). Errors: `not_found`, `node_state`, `address_refused`, `address_reused`, `table_invalid`, `upstream_loop`,
+         *     frees it (SC 5.2b). Errors: `not_found`, `node_state`, `address_refused`, `address_reused`, `address_claimed`, `table_invalid`, `upstream_loop`,
          *     `totp_fresh_required`.
          */
         put: operations["putNodeAddresses"];

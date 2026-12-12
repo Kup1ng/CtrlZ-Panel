@@ -26,6 +26,8 @@ named:
   - {table: tenant_entitlements, name: auth_create, cmd: INSERT, role: ctrlz_auth, qual: null, with_check: "true"}
   - {table: tenant_entitlements, name: auth_limits, cmd: SELECT, role: ctrlz_auth, qual: "(tenant_id = ctrlz.current_tenant_id())", with_check: null}
   - {table: users, name: auth_lookup, cmd: SELECT, role: ctrlz_auth, qual: "true", with_check: null}
+  # T-314 (0136, narrowed by 0137): worker_purge_tenant_traces reads the ids of an ending tenant's notifications (two columns) to find the notice SMS rows that carry them; no row of a live tenant.
+  - {table: notifications, name: auth_purge_notices, cmd: SELECT, role: ctrlz_auth, qual: "(EXISTS ( SELECT 1\n   FROM ctrlz.tenants t\n  WHERE ((t.id = notifications.tenant_id) AND (t.status = 'deleting'::text))))", with_check: null}
   - {table: users, name: auth_create, cmd: INSERT, role: ctrlz_auth, qual: null, with_check: "true"}
   - {table: users, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: sessions, name: auth_lookup, cmd: SELECT, role: ctrlz_auth, qual: "true", with_check: null}
@@ -81,6 +83,7 @@ named:
   - {table: certificates, name: admin_upload, cmd: INSERT, role: ctrlz_admin, qual: null, with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (source = 'uploaded'::text) AND (state = 'active'::text))"}
   - {table: certificates, name: admin_retire, cmd: UPDATE, role: ctrlz_admin, qual: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'active'::text))", with_check: "((kind = ANY (ARRAY['wildcard'::text, 'panel'::text, 'admin'::text])) AND (state = 'retired'::text))"}
   - {table: certificates, name: tenant_zone_ca, cmd: SELECT, role: ctrlz_tenant, qual: "(kind = 'zone_ca'::text)", with_check: null}
+  - {table: certificates, name: tenant_wildcard_public, cmd: SELECT, role: ctrlz_tenant, qual: "((kind = 'wildcard'::text) AND (state = 'active'::text))", with_check: null}
   - {table: certificates, name: domain_apply_read, cmd: SELECT, role: ctrlz_domain_apply, qual: "(kind = ANY (ARRAY['panel'::text, 'admin'::text, 'wildcard'::text]))", with_check: null}
   # P4b (migration 0105). The hub serves every account, so it reads every block_roots row and gives an empty one its
   # certificate (10.3); the tenant sees and inserts its own row through tenant_isolation.

@@ -34,6 +34,10 @@ var (
 	// own text is dropped because it can repeat the value.
 	ErrDriver = errors.New("store: database driver error")
 
+	// ErrAddressClaimed is a node write that the trigger nodes_address_claimed refused: the address is inside a claim that a press or an
+	// admin range committed after the route asked (P3 4.6, Node and panel addresses). It names no tenant, and the route answers address_claimed.
+	ErrAddressClaimed = errors.New("store: node address held by a claim")
+
 	// ErrNotFound is returned by the few methods that have no found flag in their
 	// result and are asked for a row that is not there (or not the tenant's).
 	ErrNotFound = errors.New("store: not found")
@@ -89,6 +93,19 @@ func driverClass(err error) error {
 
 // SQLState returns the five character SQLSTATE code.
 func (e *Error) SQLState() string { return e.code }
+
+// constraintNodesAddressClaimed is the name the trigger gives its refusal (migration 0130).
+const constraintNodesAddressClaimed = "nodes_address_claimed"
+
+// sanitizeNodeWrite is sanitize for the statements that write a node's advertised address: the refusal of the claim guard is a name of its
+// own, because the route already asks the same question without a lock and the two must give one answer when a press wins the race between them.
+func sanitizeNodeWrite(err error) error {
+	var pg *pgconn.PgError
+	if errors.As(err, &pg) && pg.ConstraintName == constraintNodesAddressClaimed {
+		return ErrAddressClaimed
+	}
+	return sanitize(err)
+}
 
 // sanitize turns any error that came from the driver into one that carries no
 // detail. A database error becomes an *Error with its SQLSTATE; a context error

@@ -84,7 +84,7 @@ const qNodeSetAddresses = `UPDATE ctrlz.nodes SET dns_advertised_ip = $2, proxy_
 // node in this transaction when any of the four address columns changes (SC 5.2b, Hold): this statement writes no hold column.
 func (g GlobalTx) NodeSetAddresses(id uuid.UUID, dns, proxy, freeBind, freeAdv netip.Addr) error {
 	_, err := g.tx.Exec(g.ctx, qNodeSetAddresses, id, addrArg(dns), addrArg(proxy), addrArg(freeBind), addrArg(freeAdv))
-	return sanitize(err)
+	return sanitizeNodeWrite(err)
 }
 
 const qNodeAddressRoleTaken = `SELECT EXISTS (SELECT 1 FROM ctrlz.nodes n WHERE n.id <> $1
@@ -100,6 +100,18 @@ func (g GlobalTx) NodeAddressRoleTaken(id uuid.UUID, role string, addr netip.Add
 	var taken bool
 	err := g.tx.QueryRow(g.ctx, qNodeAddressRoleTaken, id, role, addrArg(addr)).Scan(&taken)
 	return taken, sanitize(err)
+}
+
+const qNodeAddressClaimed = `SELECT EXISTS (SELECT 1 FROM ctrlz.ip_claims c WHERE c.state <> 'released' AND c.cidr >>= $1::inet)`
+
+// NodeAddressClaimed says whether any tenant's claim that is not released holds the address (P3 4.6, Node and panel addresses). A node never
+// takes an address a claim holds: its own queries would be identified as that tenant's and dropped by the hop guard (p4-nodes 7.6). It is
+// the question the trigger nodes_address_claimed asks under its locks, asked before the write so the route answers address_claimed and
+// names no tenant. The admin role reads every claim (policy admin_read); an IPv6 address is never in a claim (ip_claims_ipv4).
+func (g GlobalTx) NodeAddressClaimed(addr netip.Addr) (bool, error) {
+	var held bool
+	err := g.tx.QueryRow(g.ctx, qNodeAddressClaimed, addrArg(addr)).Scan(&held)
+	return held, sanitize(err)
 }
 
 const qNodeDelete = `DELETE FROM ctrlz.nodes WHERE id = $1`

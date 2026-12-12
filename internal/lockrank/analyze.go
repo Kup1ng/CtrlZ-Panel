@@ -47,6 +47,9 @@ func advisoryKeys() map[string]string {
 		"ctrlz.ip_claim_request:": "ip_claims",
 		// D82: the address lock of ip_claim_link, taken after the tenant key and before any claim row.
 		"ctrlz.ip_claim_addr:": "ip_claims",
+		// P3 claim guard (migration 0130): the one key a node address edit and an admin range take before they look at claims and nodes.
+		// It sits with the claim locks it guards; ip_claims and nodes share the config band, so it also never lands below the node row.
+		"ctrlz.claim_node_guard": "ip_claims",
 		// The lock that serialises the creators of profiles of one tenant (spec 3.4): it takes the
 		// rank of the idempotency keys, before users, and ctrlz_fn.profile_tenant_lock is the only
 		// caller.

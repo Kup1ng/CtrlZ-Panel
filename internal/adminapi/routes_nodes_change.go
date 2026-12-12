@@ -498,8 +498,19 @@ func (s *Server) PutNodeAddresses(ctx context.Context, req gen.PutNodeAddressesR
 		} else if reused {
 			return httpx.New(http.StatusConflict, httpx.CodeAddressReused)
 		}
-		if err := g.NodeSetAddresses(req.Id, dns, proxy, freeBind, freeAdv); err != nil {
+		// A node never takes an address a tenant's claim holds (P3 4.6, Node and panel addresses), asked only for an address this edit changes.
+		var newDNS, newFree netip.Addr
+		if n.DNSAdv == nil || *n.DNSAdv != dns {
+			newDNS = dns
+		}
+		if n.FreeAdv == nil || *n.FreeAdv != freeAdv {
+			newFree = freeAdv
+		}
+		if err := addressesClaimed(g, newDNS, newFree); err != nil {
 			return err
+		}
+		if err := g.NodeSetAddresses(req.Id, dns, proxy, freeBind, freeAdv); err != nil {
+			return claimRace(err)
 		}
 		m, err := membership(g)
 		if err != nil {

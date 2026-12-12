@@ -106,6 +106,8 @@ type Store struct {
 	// asks the pool, because under a busy pool each ask is a wait that the answer's floor must
 	// hide, and the oracle test compares this number for a known and an unknown subject.
 	asked atomic.Uint64
+	// apple is the root pool and the last wildcard choice of AppleTrust. Tests replace the roots (WithAppleRoots).
+	apple appleState
 }
 
 // Asked is the number of times the store asked its pool for a connection since it opened.

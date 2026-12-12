@@ -17,6 +17,7 @@ func TestComposeWorkerCarriesTheVariablesOfTheUpdateEngine(t *testing.T) {
 	for name, want := range map[string]string{
 		"CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles",
 		"CTRLZ_INBOX_DIR":   "/srv/ctrlz/inbox",
+		"CTRLZ_CATALOG_DIR": "/srv/ctrlz/catalog",
 		"CTRLZ_TRUST_DIR":   "/etc/ctrlz/trust",
 	} {
 		if got := w.Environment[name]; got != want {

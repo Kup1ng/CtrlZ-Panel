@@ -209,6 +209,28 @@ func (g GlobalTx) CatalogVersionList(limit int) ([]CatalogVersion, error) {
 	return out, sanitize(rows.Err())
 }
 
+const qCatalogVersionsLive = `SELECT ` + catalogVersionCols + ` FROM ctrlz.catalog_versions WHERE state IN ('current', 'previous') ORDER BY version DESC LIMIT 4`
+
+// CatalogVersionsLive reads the `current` and `previous` versions, newest first. They are what a restore, the retention of revisions and the alerts
+// are judged against, and a window of the newest versions is not the way to find them: every failed build adds a row above them (the database allows one
+// of each, so the limit is a bound and not a cut).
+func (g GlobalTx) CatalogVersionsLive() ([]CatalogVersion, error) {
+	rows, err := g.tx.Query(g.ctx, qCatalogVersionsLive)
+	if err != nil {
+		return nil, sanitize(err)
+	}
+	defer rows.Close()
+	var out []CatalogVersion
+	for rows.Next() {
+		v, err := scanCatalogVersion(rows)
+		if err != nil {
+			return nil, sanitize(err)
+		}
+		out = append(out, v)
+	}
+	return out, sanitize(rows.Err())
+}
+
 // CatalogDue is a version the hourly step may have work on (6.5).
 type CatalogDue struct {
 	Version   int64

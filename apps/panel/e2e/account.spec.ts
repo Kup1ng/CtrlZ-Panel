@@ -954,7 +954,8 @@ for (const {lang, dir} of LANGS) {
         // The first press in the login page is the gesture, and the page writes on it.
         await second.mouse.click(4, 4);
         await expect.poll(readClipboard, "the login page of the focused tab retried the wipe").toBe("");
-        expect(await second.evaluate(() => sessionStorage.getItem("ctrlz_clip_pending"))).toBeNull();
+        // The flag goes when the page hears that the write was accepted, which is a step after the clipboard reads empty from another tab.
+        await expect.poll(() => second.evaluate(() => sessionStorage.getItem("ctrlz_clip_pending")), "the accepted write cleared the flag").toBeNull();
       });
 
       test("a wipe that the browser refuses is not given up: the next press in the page, or the page that a full load opens, does it", async ({page, context, baseURL}) => {

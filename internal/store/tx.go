@@ -105,6 +105,8 @@ type Tx struct {
 	ctx    context.Context
 	tenant uuid.UUID
 	batch  uuid.UUID
+	// apple is the store's (AppleTrust).
+	apple *appleState
 }
 
 // Context returns the context the callback must use for everything it does.
@@ -184,7 +186,7 @@ func (s *Store) WithTenant(ctx context.Context, tenant uuid.UUID, opts TxOpts, f
 				return sanitize(err)
 			}
 		}
-		return fn(Tx{tx: tx, ctx: ctx, tenant: tenant, batch: batch})
+		return fn(Tx{tx: tx, ctx: ctx, tenant: tenant, batch: batch, apple: &s.apple})
 	})
 }
 

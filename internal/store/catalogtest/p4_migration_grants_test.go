@@ -206,7 +206,7 @@ func TestP4CertificatePolicies(t *testing.T) {
 		return strings.Join(got, ",")
 	}
 	for role, w := range map[string]string{
-		"hub": "node_ca,wildcard,zone_ca", "tenant": "zone_ca", "domain_apply": "admin,panel,wildcard",
+		"hub": "node_ca,wildcard,zone_ca", "tenant": "wildcard,zone_ca", "domain_apply": "admin,panel,wildcard",
 		"admin": "admin,node_ca,panel,wildcard,zone_ca", "worker": "admin,node_ca,panel,wildcard,zone_ca",
 		"compiler": "42501", "auth": "42501",
 	} {

@@ -209,6 +209,7 @@
       "other": "this section"
     }
   },
+  "address_claimed": "A customer already holds one of these addresses as a Plain DNS address, so a node cannot use it. Choose another address.",
   "address_reused": "Another node already uses one of these addresses, or this node uses the same address for two jobs.",
   "node_outdated": "This node runs a version older than the one that can serve a free address. Update the node first.",
   "nodes_outdated": "Free DNS cannot be turned on while a node runs an old version. Update the nodes named here first.",

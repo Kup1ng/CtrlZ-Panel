@@ -55,6 +55,7 @@ internal/catalog/check
 internal/catalog/fetcher
 internal/catalog/gate
 internal/catalog/geoipimport
+internal/catalog/importer
 internal/catalog/parse
 internal/catalog/source
 internal/catalogfx

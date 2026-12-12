@@ -41,6 +41,33 @@ func errAddress(field string) *httpx.Error {
 	return httpx.New(http.StatusUnprocessableEntity, httpx.CodeAddressRefused).WithFields(httpx.FieldError{Name: field, Code: "refused"})
 }
 
+// addressesClaimed refuses an advertised dns or free address that a claim of any tenant holds (P3 4.6, Node and panel addresses). The
+// trigger nodes_address_claimed is the guarantee, under the claim locks; this is the same question asked first, so the answer is a name
+// and says nothing of whose claim it is. Only an address the write changes is asked, so a node whose address already sits in a claim can
+// still be edited elsewhere (the press and the range add no longer make that state).
+func addressesClaimed(g store.GlobalTx, changed ...netip.Addr) error {
+	for _, a := range changed {
+		if !a.IsValid() {
+			continue
+		}
+		if held, err := g.NodeAddressClaimed(a); err != nil {
+			return err
+		} else if held {
+			return httpx.New(http.StatusConflict, httpx.CodeAddressClaimed)
+		}
+	}
+	return nil
+}
+
+// claimRace turns the trigger's refusal of a write the route had just judged free of claims into the route's own answer: a press or an
+// admin range that commits between the question and the write must not turn a documented 409 into a generic failure.
+func claimRace(err error) error {
+	if errors.Is(err, store.ErrAddressClaimed) {
+		return httpx.New(http.StatusConflict, httpx.CodeAddressClaimed)
+	}
+	return err
+}
+
 func errEnrollmentState() *httpx.Error {
 	return httpx.New(http.StatusConflict, httpx.CodeEnrollmentState)
 }
@@ -336,6 +363,11 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 				return httpx.New(http.StatusConflict, httpx.CodeAddressReused)
 			}
 		}
+		// A node never takes an address a tenant's claim holds (P3 4.6, Node and panel addresses); the trigger nodes_address_claimed judges the row
+		// this route inserts, so the answer is asked here and is a name.
+		if err := addressesClaimed(g, *rec.DNSAdv, freeAdv); err != nil {
+			return err
+		}
 		// The trigger node_upstreams_no_loop covers the free pair too, so the answer is asked for it here and is a name.
 		for _, a := range []netip.Addr{*rec.DNSAdv, *rec.DNSBind, freeBind, freeAdv} {
 			if !a.IsValid() {
@@ -362,7 +394,7 @@ func (s *Server) ConfirmNodeEnrollment(ctx context.Context, req gen.ConfirmNodeE
 			nn.ProxyAdv = *rec.ProxyAdv
 		}
 		if nodeID, err = g.NodeInsert(nn); err != nil {
-			return err
+			return claimRace(err)
 		}
 		// The table the log would carry once this node is approved must be one every node accepts (SC 8a.4,
 		// Valid table): a node that repeats an address in use, or has no proxy address, is refused here and

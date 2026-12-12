@@ -97,3 +97,39 @@ func TestOpsFilesBelongToTheirRoles(t *testing.T) {
 		t.Fatal("the api accepted the inbox")
 	}
 }
+
+// With CTRLZ_CATALOG_DIR the worker takes the catalogue importers (p6-catalog 6) and makes the tree they write; without it the filters and services classes
+// stage their files and say no_importer, as before.
+func TestWorkerRegistersTheCatalogImportersOnlyWithItsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	pw := filepath.Join(dir, "pw")
+	if err := os.WriteFile(pw, []byte("pw\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	load := func(extra map[string]string) app.Config {
+		m := map[string]string{"CTRLZ_DB_HOST": "db", "CTRLZ_DB_PASSWORD_FILE": pw, "CTRLZ_BUNDLES_DIR": dir, "CTRLZ_INBOX_DIR": dir, "CTRLZ_TRUST_DIR": dir}
+		for k, v := range extra {
+			m[k] = v
+		}
+		cfg, err := app.LoadConfig(app.RoleWorker, env(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	tree := filepath.Join(t.TempDir(), "catalog")
+	if _, err := app.NewUpdatesForTest(load(nil), nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(tree); err == nil {
+		t.Fatalf("the tree exists before anyone asked for it")
+	}
+	if e, err := app.NewUpdatesForTest(load(map[string]string{"CTRLZ_CATALOG_DIR": tree}), nil, nil); e == nil || err != nil {
+		t.Fatalf("with the directory: engine %v, error %v", e, err)
+	}
+	for _, sub := range []string{"raw", "tables"} {
+		if st, err := os.Stat(filepath.Join(tree, sub)); err != nil || !st.IsDir() {
+			t.Errorf("%s was not made under the catalogue directory: %v", sub, err)
+		}
+	}
+}

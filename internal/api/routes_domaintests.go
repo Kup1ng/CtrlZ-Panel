@@ -66,7 +66,7 @@ func (s *Server) CreateDomainTest(ctx context.Context, req gen.CreateDomainTestR
 		if err := tx.QuotaLock(); err != nil {
 			return err
 		}
-		if _, found, err := tx.EndpointGet(in.Endpoint); err != nil {
+		if _, found, err := tx.EndpointGetPlain(in.Endpoint); err != nil {
 			return err
 		} else if !found {
 			return httpx.NotFound()

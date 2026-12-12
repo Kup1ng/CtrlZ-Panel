@@ -24,6 +24,7 @@ import (
 	"github.com/Kup1ng/CtrlZ-Panel/internal/authtest"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/httpx"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/keyring"
+	"github.com/Kup1ng/CtrlZ-Panel/internal/mobileconfig"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/ratelimit"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/secret"
 	"github.com/Kup1ng/CtrlZ-Panel/internal/store"
@@ -149,6 +150,9 @@ func (f *frig) setLimiter(l *ratelimit.Limiter) {
 		f.t.Fatal(err)
 	}
 	f.h, f.srv = h, srv
+	// The flows that download a profile have no certificate rows; they run with the public setup fixed, and the tests of the trust itself
+	// (flow_trust_test.go) set Trust back to nil, which is production.
+	srv.ep.Trust = mobileconfig.StaticTrust{M: mobileconfig.TrustPublic}
 }
 
 func (f *frig) setPassword(tenant, user uuid.UUID, pw string) {

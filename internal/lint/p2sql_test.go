@@ -21,8 +21,8 @@ import (
 //	    store.ProfileWrite of that profile, and names the profile it is bounded by; the only others are the system
 //	    writers of the named list, each with its reason and the shape of its statement, and an entry that matches no
 //	    statement fails.
-//	S8  no statement names catalog_no_redirect_domain except the predicate's one lookup, which returns booleans, so no
-//	    route can return the list.
+//	S8  no statement names catalog_no_redirect_domain except the predicate's one lookup, which returns booleans, and the
+//	    three statements of the catalogue importer's own writers (p6-catalog K3), so no route can return the list.
 //	S9  no statement writes lock_state, lock_password_hash, lock_message, locked_by or locked_at outside the Lock and
 //	    Unlock methods, none reads lock_password_hash outside them, and none reads a whole row of ctrlz.profiles (a star,
 //	    an alias star, RETURNING *, a row reference, to_jsonb or row_to_json of the row), because that row holds the hash.
@@ -87,6 +87,21 @@ func p2SystemWriters() map[string]p2SystemWriter {
 // decision, not a drift.
 func p2NoRedirectLookup() (fn, norm string) {
 	return "NoRedirectLookup", p2Norm("SELECT pattern, scope = 'host' FROM ctrlz.catalog_no_redirect_domain WHERE pattern = ANY ($1::text[])")
+}
+
+// p2NoRedirectWriters are the functions of the catalogue release that read and write the list as a whole (p6-catalog 6.5, K3), each with the text of its one
+// statement. They are methods of the worker's global transaction, which no tenant route reaches; the text is pinned like the lookup's, so a change is a decision.
+func p2NoRedirectWriters() map[string]string {
+	return map[string]string{
+		"CatalogNoRedirectAll": p2Norm("SELECT pattern, scope, origin, flags, missing_runs FROM ctrlz.catalog_no_redirect_domain ORDER BY pattern"),
+		"CatalogNoRedirectUpsert": p2Norm(`INSERT INTO ctrlz.catalog_no_redirect_domain (pattern, scope, origin, flags, missing_runs)
+SELECT u.pattern, u.scope, u.origin, COALESCE(string_to_array(NULLIF(u.flags, ''), ','), '{}'::text[]), u.missing
+FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::smallint[]) AS u(pattern, scope, origin, flags, missing)
+ORDER BY u.pattern
+ON CONFLICT (pattern) DO UPDATE SET scope = EXCLUDED.scope, origin = EXCLUDED.origin, flags = COALESCE(EXCLUDED.flags, '{}'::text[]),
+  missing_runs = EXCLUDED.missing_runs`),
+		"CatalogNoRedirectRemove": p2Norm("DELETE FROM ctrlz.catalog_no_redirect_domain WHERE pattern = ANY ($1::text[])"),
+	}
 }
 
 // p2Site is one database call whose statement is a constant, with the function that makes the call.
@@ -289,6 +304,7 @@ func p2Problems(fset *token.FileSet, files []file, writers map[string]p2SystemWr
 	}
 	used := map[string]bool{}
 	lookupFn, lookupNorm := p2NoRedirectLookup()
+	listWriters := p2NoRedirectWriters()
 	for _, s := range sites {
 		// S1: a write of profile content, reported once for each table a statement writes.
 		reported := map[string]bool{}
@@ -321,8 +337,8 @@ func p2Problems(fset *token.FileSet, files []file, writers map[string]p2SystemWr
 		}
 		// S8: the list of names that are never proxied is read by one lookup.
 		if strings.Contains(s.norm, "catalog_no_redirect_domain") {
-			if !(s.fn == lookupFn && s.norm == lookupNorm) {
-				add(s, "statement %q names catalog_no_redirect_domain: only the lookup of %s, which returns booleans, may (spec 3.6, 10.2 S8)", s.name, lookupFn)
+			if !(s.fn == lookupFn && s.norm == lookupNorm) && !(listWriters[s.fn] != "" && s.norm == listWriters[s.fn]) {
+				add(s, "statement %q names catalog_no_redirect_domain: only the lookup of %s, which returns booleans, and the release's own three statements may (spec 3.6, 10.2 S8, p6-catalog K3)", s.name, lookupFn)
 			}
 		}
 		// S9: the lock columns, the hash and the whole row.
@@ -469,6 +485,10 @@ func TestP2SQLLintsCanFail(t *testing.T) {
 		{"the list read by a route", `func List() { db.Query(ctx, "SELECT pattern FROM ctrlz.catalog_no_redirect_domain") }`, 1},
 		{"the list joined into a read", `func Names() { db.Query(ctx, "SELECT d.domain FROM ctrlz.catalog_service_domain d WHERE NOT EXISTS (SELECT 1 FROM ctrlz.catalog_no_redirect_domain n WHERE n.pattern = d.domain)") }`, 1},
 		{"the lookup", `func NoRedirectLookup() { db.Query(ctx, "SELECT pattern, scope = 'host' FROM ctrlz.catalog_no_redirect_domain WHERE pattern = ANY ($1::text[])") }`, 0},
+		{"the release's read of the list", `func CatalogNoRedirectAll() { db.Query(ctx, "SELECT pattern, scope, origin, flags, missing_runs FROM ctrlz.catalog_no_redirect_domain ORDER BY pattern") }`, 0},
+		{"the release's remove", `func CatalogNoRedirectRemove() { db.Exec(ctx, "DELETE FROM ctrlz.catalog_no_redirect_domain WHERE pattern = ANY ($1::text[])") }`, 0},
+		{"the release's read sent by another function", `func Search() { db.Query(ctx, "SELECT pattern, scope, origin, flags, missing_runs FROM ctrlz.catalog_no_redirect_domain ORDER BY pattern") }`, 1},
+		{"the release's read grown a column", `func CatalogNoRedirectAll() { db.Query(ctx, "SELECT pattern, scope, origin, flags, missing_runs, note FROM ctrlz.catalog_no_redirect_domain ORDER BY pattern") }`, 1},
 		{"the lookup grown to return the scope as text", `func NoRedirectLookup() { db.Query(ctx, "SELECT pattern, scope FROM ctrlz.catalog_no_redirect_domain WHERE pattern = ANY ($1::text[])") }`, 1},
 	}
 	for _, c := range cases {

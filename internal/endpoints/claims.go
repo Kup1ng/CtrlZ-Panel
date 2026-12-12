@@ -270,7 +270,7 @@ func (e *Env) PressClaimLink(ctx context.Context, st *store.Store, opts store.Tx
 				return &Error{Kind: KindEndpointDisabled}
 			case "suspended":
 				return &Error{Kind: KindIPSuspended}
-			case "unavailable", "invalid_address", "unsupported":
+			case "unavailable", "invalid_address", "unsupported", "node_address":
 				return &Error{Kind: KindIPUnavailable}
 			case "quota_exceeded":
 				return invalid(Field{"max_ip_claims", CodeExceeded})
