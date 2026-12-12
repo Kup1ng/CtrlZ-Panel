@@ -99,6 +99,44 @@ func TestCatalogAdminReadsAreOfTheEffectiveState(t *testing.T) {
 				t.Errorf("never-proxied covers %s: %v %v, want %v", name, got, err, want)
 			}
 		}
+		// Exact membership of the effective list, in any scope: the table's row less the pending remove, plus the pending add.
+		for _, c := range []struct {
+			list, pattern string
+			want          bool
+		}{
+			{"no-redirect", "hostonly.adm.example.test", true},
+			{"no-redirect", "nr.adm.example.test", false}, // the pending remove hides it
+			{"no-redirect", "pending.adm.example.test", true},
+			{"no-redirect", "pendinghost.adm.example.test", true},
+			{"no-redirect", "sub.hostonly.adm.example.test", false}, // exact, not covered
+			{"protected", "prot.adm.example.test", false},
+			{"protected", "pprot.adm.example.test", true},
+			{"infra-denylist", "deny.adm.example.test", true},
+			{"infra-denylist", "pdeny.adm.example.test", true},
+			{"infra-denylist", "none.adm.example.test", false},
+			{"nothing", "deny.adm.example.test", false},
+		} {
+			if got, err := g.CatalogListHas(c.list, c.pattern); err != nil || got != c.want {
+				t.Errorf("list %s has %s: %v %v, want %v", c.list, c.pattern, got, err, c.want)
+			}
+		}
+		// The table's own row ignores the overrides: nr is hidden by a pending remove and still has its row.
+		for _, c := range []struct {
+			list, pattern, scope, origin string
+			found                        bool
+		}{
+			{"no-redirect", "nr.adm.example.test", "domain", "base", true},
+			{"no-redirect", "hostonly.adm.example.test", "host", "base", true},
+			{"no-redirect", "pending.adm.example.test", "", "", false}, // a pending add has no table row yet
+			{"protected", "prot.adm.example.test", "", "base", true},
+			{"infra-denylist", "deny.adm.example.test", "", "base", true},
+			{"nothing", "deny.adm.example.test", "", "", false},
+		} {
+			scope, origin, found, err := g.CatalogListRow(c.list, c.pattern)
+			if err != nil || found != c.found || scope != c.scope || origin != c.origin {
+				t.Errorf("row of %s in %s: %q %q %v %v, want %q %q %v", c.pattern, c.list, scope, origin, found, err, c.scope, c.origin, c.found)
+			}
+		}
 		for name, want := range map[string]bool{"pdeny.adm.example.test": true, "a.pdeny.adm.example.test": true, "deny.adm.example.test": true, "other.adm.example.test": false} {
 			if got, err := g.CatalogDenylistCovers(name); err != nil || got != want {
 				t.Errorf("denylist covers %s: %v %v, want %v", name, got, err, want)

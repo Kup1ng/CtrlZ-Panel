@@ -72,7 +72,6 @@
     "denylist": "It is on the infrastructure denylist.",
     "public_suffix": "It is a public suffix, or not a name of two labels at least.",
     "other_service": "Another service already holds this domain.",
-    "parent": "It is a parent domain that a child service may not take.",
     "limit": "The service already has the most domains it may have (14)."
   },
   "status": {

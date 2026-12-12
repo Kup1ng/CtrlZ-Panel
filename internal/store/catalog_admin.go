@@ -302,6 +302,64 @@ func (g GlobalTx) CatalogNoRedirectCovers(name string) (bool, error) {
 	return ok, sanitize(err)
 }
 
+// One statement per list for the two reads of a list row, for the same reason CatalogAdminList has one each. A row is effective when the table holds
+// it and no remove override hides it, or an add override gives it, in any scope: this is the measure CatalogSizes counts by (a UNION on the pattern),
+// so the limit check and the sizes agree on what a new row is.
+const (
+	// The table's own row, with no override applied: its origin says who the next build gets the row from.
+	qCatalogRowProtected  = `SELECT '', origin FROM ctrlz.catalog_protected_domains WHERE pattern = $1`
+	qCatalogRowNoRedirect = `SELECT scope, origin FROM ctrlz.catalog_no_redirect_domain WHERE pattern = $1`
+	qCatalogRowInfra      = `SELECT '', origin FROM ctrlz.catalog_infra_denylist WHERE pattern = $1`
+	qCatalogHasProtected  = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_protected_domains t WHERE t.pattern = $1)
+    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'protected' AND o.op = 'remove' AND o.key = $1))
+  OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'protected' AND o.op = 'add' AND o.key = $1)`
+	qCatalogHasInfra = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_infra_denylist t WHERE t.pattern = $1)
+    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'remove' AND o.key = $1))
+  OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'infra_denylist' AND o.op = 'add' AND o.key = $1)`
+	qCatalogHasNoRedirect = `SELECT (EXISTS (SELECT 1 FROM ctrlz.catalog_no_redirect_domain n WHERE n.pattern = $1)
+    AND NOT EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'remove' AND o.key = $1))
+  OR EXISTS (SELECT 1 FROM ctrlz.catalog_overrides o WHERE o.target = 'no_redirect' AND o.op = 'add' AND o.key = $1)`
+)
+
+// CatalogListRow is the table's row of a list for a pattern, with its scope (only the never-proxied list has one) and its origin, whatever overrides
+// are pending. The table is the output of the last build, which replays every override on the base and merges the base, the admin and the import: the
+// row's origin is only the first of those that give it, and its scope the widest. Neither names the full set of sources, so a row of origin `admin`
+// may be given by the import too, and a row of origin `base` and scope `domain` may be a base host row that another source widened. The list edit
+// route reads it for what it can say (a row of scope `host` is host in every source; a row of scope `domain` is not narrowed) and writes an override
+// when it cannot tell, never skipping one on the strength of the origin (A1C-r2-3, A1C-r3-1, A1C2-r1-4). A row the table does not hold says nothing
+// about the sources behind a remove override either: the build hid them.
+func (g GlobalTx) CatalogListRow(list, pattern string) (scope, origin string, found bool, err error) {
+	// One call per statement, so the lint that pins the statements which name the never-proxied table reads each one.
+	switch list {
+	case "protected":
+		found, err = notFound(g.tx.QueryRow(g.ctx, qCatalogRowProtected, pattern).Scan(&scope, &origin))
+	case "no-redirect":
+		found, err = notFound(g.tx.QueryRow(g.ctx, qCatalogRowNoRedirect, pattern).Scan(&scope, &origin))
+	case "infra-denylist":
+		found, err = notFound(g.tx.QueryRow(g.ctx, qCatalogRowInfra, pattern).Scan(&scope, &origin))
+	}
+	return scope, origin, found, err
+}
+
+// CatalogListHas reports whether the effective list (the table with the pending overrides applied) holds this pattern, in any scope. The list edit
+// route reads it to count the rows an edit adds: a row the list already holds is no growth (A1C-r1-3), and a change of its scope is none either
+// (A1C-r2-2).
+func (g GlobalTx) CatalogListHas(list, pattern string) (bool, error) {
+	var ok bool
+	var err error
+	switch list {
+	case "protected":
+		err = g.tx.QueryRow(g.ctx, qCatalogHasProtected, pattern).Scan(&ok)
+	case "no-redirect":
+		err = g.tx.QueryRow(g.ctx, qCatalogHasNoRedirect, pattern).Scan(&ok)
+	case "infra-denylist":
+		err = g.tx.QueryRow(g.ctx, qCatalogHasInfra, pattern).Scan(&ok)
+	default:
+		return false, nil
+	}
+	return ok, sanitize(err)
+}
+
 // CatalogDenylistCovers reports whether a name is on the infrastructure denylist or under a row of it, counting the pending overrides.
 func (g GlobalTx) CatalogDenylistCovers(name string) (bool, error) {
 	var ok bool

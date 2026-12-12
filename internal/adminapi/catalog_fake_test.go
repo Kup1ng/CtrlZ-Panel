@@ -2,6 +2,7 @@ package adminapi
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"maps"
 	"slices"
@@ -313,10 +314,73 @@ func (f *fakeCatalog) CatalogNoRedirectCovers(name string) (bool, error) {
 	return false, nil
 }
 
-// CatalogNoRedirectScope reads the table rows of the fake, which are all of scope domain.
+// hasAdd reports whether an add override of the key is pending.
+func (f *fakeCatalog) hasAdd(target, key string) bool {
+	for _, o := range f.pendingOf(target, "add") {
+		if o.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// listTable is the table rows the fake holds for a list: its plain slice (rows of origin base and scope domain) and the rows it shows on the page.
+func (f *fakeCatalog) listTable(list string) (target string, rows map[string]store.CatalogAdminListRow, ok bool) {
+	var plain []string
+	switch list {
+	case "protected":
+		target = "protected"
+	case "no-redirect":
+		target, plain = "no_redirect", f.noRedir
+	case "infra-denylist":
+		target, plain = "infra_denylist", f.denylist
+	default:
+		return "", nil, false
+	}
+	rows = map[string]store.CatalogAdminListRow{}
+	for _, p := range plain {
+		rows[p] = store.CatalogAdminListRow{Pattern: p, Origin: "base", Scope: "domain"}
+	}
+	for _, r := range f.lists[list] {
+		r.Scope = cmp.Or(r.Scope, "domain")
+		rows[r.Pattern] = r
+	}
+	return target, rows, true
+}
+
+// CatalogListHas is the membership of the effective list in any scope, as the real read is: the table row less a pending remove, or a pending add.
+func (f *fakeCatalog) CatalogListHas(list, pattern string) (bool, error) {
+	target, table, ok := f.listTable(list)
+	if !ok {
+		return false, nil
+	}
+	_, held := table[pattern]
+	for _, o := range f.pendingOf(target, "remove") {
+		if o.Key == pattern {
+			held = false
+		}
+	}
+	return held || f.hasAdd(target, pattern), nil
+}
+
+// CatalogListRow is the table's own row with no override applied, as the real read is. Only the never-proxied list has a scope.
+func (f *fakeCatalog) CatalogListRow(list, pattern string) (string, string, bool, error) {
+	_, table, _ := f.listTable(list)
+	r, ok := table[pattern]
+	if !ok {
+		return "", "", false, nil
+	}
+	if list != "no-redirect" {
+		r.Scope = ""
+	}
+	return r.Scope, r.Origin, true, nil
+}
+
+// CatalogNoRedirectScope reads the table rows of the fake: the plain rows are of scope domain, the rows of lists["no-redirect"] have their own.
 func (f *fakeCatalog) CatalogNoRedirectScope(pattern string) (string, bool, error) {
-	if slices.Contains(f.noRedir, pattern) {
-		return "domain", true, nil
+	_, table, _ := f.listTable("no-redirect")
+	if r, ok := table[pattern]; ok {
+		return r.Scope, true, nil
 	}
 	return "", false, nil
 }
