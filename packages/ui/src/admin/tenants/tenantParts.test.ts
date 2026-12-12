@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest";
 
-import {belowUsage, erasureOpen, erasureSteps, limitLevel, meterFraction, phoneMatches, tenantActions} from "./tenantParts.ts";
+import {belowUsage, erasureHasUser, erasureOpen, erasureSteps, limitLevel, meterFraction, phoneMatches, tenantActions} from "./tenantParts.ts";
 
 const security = {password_set: true, totp_enabled: false, live_passkeys: 0, enforce_passkey: false, live_sessions: 0, live_api_tokens: 0};
 const NOW = Date.parse("2026-12-12T10:00:00Z");
@@ -82,6 +82,13 @@ describe("the steps of an erasure", () => {
     expect(erasureOpen({done_at: "2026-12-12T08:00:00Z"})).toBe(false);
     expect(erasureOpen({undone_at: "2026-12-12T08:00:00Z"})).toBe(false);
   });
+
+  it("has a user page until the purge, and again once it is taken back", () => {
+    expect(erasureHasUser({})).toBe(true);
+    expect(erasureHasUser({purged_at: "2026-12-12T08:00:00Z"})).toBe(false);
+    expect(erasureHasUser({purged_at: "2026-12-12T08:00:00Z", done_at: "2026-12-12T09:00:00Z"})).toBe(false);
+    expect(erasureHasUser({undone_at: "2026-12-12T08:00:00Z"})).toBe(true);
+  });
 });
 
 describe("the number typed to confirm a deletion", () => {
@@ -91,5 +98,12 @@ describe("the number typed to confirm a deletion", () => {
     expect(phoneMatches("9120001001", "+989120001001")).toBe(true);
     expect(phoneMatches("09120001002", "+989120001001")).toBe(false);
     expect(phoneMatches("", "+989120001001")).toBe(false);
+  });
+
+  it("reads Persian and Arabic-Indic digits and the 0098 spelling", () => {
+    expect(phoneMatches("۰۹۱۲۰۰۰۱۰۰۱", "+989120001001")).toBe(true);
+    expect(phoneMatches("٠٩١٢٠٠٠١٠٠١", "+989120001001")).toBe(true);
+    expect(phoneMatches("00989120001001", "+989120001001")).toBe(true);
+    expect(phoneMatches("0098 912 000 1002", "+989120001001")).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import type {LimitUsage, TenantView} from "@ctrlz/api-client/admin/hooks/tenants.ts";
+import {toAsciiDigits} from "@ctrlz/i18n/digits.ts";
 
 // p7-admin-ops 5.1 to 5.5 and 7.3, as functions: which actions a user's page offers for the state it reads, how a limit sits against its use, and the
 // steps of an erasure. The API decides every one of them; these only keep the page from offering what it already knows will be refused, and say why.
@@ -53,6 +54,15 @@ export function erasureOpen(row: {done_at?: string | undefined; undone_at?: stri
   return !row.done_at && !row.undone_at;
 }
 
+/**
+ * Whether the user page still exists for this erasure: the tenant row is gone from the purge step on (24 hours after the request), and an undone erasure has an
+ * active account again. `open` is not the same question: an erasure past its purge is open and has no page to open.
+ */
+export function erasureHasUser(row: {purged_at?: string | undefined; done_at?: string | undefined; undone_at?: string | undefined}): boolean {
+  if (row.undone_at) return true;
+  return !row.purged_at && !row.done_at;
+}
+
 /** The event names of `tenant_admin_events` that read as a sentence key (`events.<action>`); any other is shown as the tech name. */
 export const KNOWN_EVENTS = [
   "tenant.suspend",
@@ -79,9 +89,14 @@ export const isKnownEvent = (action: string): action is (typeof KNOWN_EVENTS)[nu
  * that the API checks (after its own normaliser); this only enables the button when the page can see it matches, so the admin retypes before the call, not after.
  */
 export function phoneMatches(typed: string, phone: string): boolean {
+  // Persian and Arabic-Indic digits and full-width forms are digits to the server normaliser, so they are here too; without it a Persian keyboard
+  // reduces to the empty string and the confirm never enables. The country code is cut by length (a national number is 10 digits), so a number that
+  // happens to start with 98 is not mistaken for one with a prefix.
   const norm = (value: string) => {
-    const d = value.replace(/[^0-9]/g, "");
-    return d.startsWith("98") ? d.slice(2) : d.startsWith("0") ? d.slice(1) : d;
+    let d = toAsciiDigits(value.normalize("NFKC")).replace(/[^0-9]/g, "");
+    if (d.startsWith("0098") && d.length > 10) d = d.slice(4);
+    else if (d.startsWith("98") && d.length > 10) d = d.slice(2);
+    return d.startsWith("0") ? d.slice(1) : d;
   };
   return norm(typed) !== "" && norm(typed) === norm(phone);
 }

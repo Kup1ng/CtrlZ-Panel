@@ -125,6 +125,10 @@
       "suspended": "Suspended",
       "deleting": "Being deleted"
     },
+    "banner": {
+      "suspended": "This account is suspended. The user cannot sign in or use the API, and their devices still get DNS answers.",
+      "held": "This account is suspended and held. Every Endpoint of it is stopped: its devices get no DNS answer."
+    },
     "overview": {
       "account": "Account",
       "related": "Related",
@@ -390,7 +394,8 @@
     "tabs": {
       "label": "Claims",
       "waiting": "Waiting",
-      "suspended": "Suspended"
+      "suspended": "Suspended",
+      "all": "All"
     },
     "gridLabel": "Address claims",
     "columns": {
@@ -466,6 +471,10 @@
       "suspended": {
         "title": "No claim is suspended",
         "text": "Suspended claims appear here."
+      },
+      "all": {
+        "title": "No claim yet",
+        "text": "Every address claim of every account appears here, and an approval can be taken back from here."
       }
     }
   },

@@ -59,6 +59,19 @@ for (const {lang, dir} of LANGS) {
       await expect.poll(() => w.p7.state.claims[0]!.state).toBe("pending_proof");
     });
 
+    // P7A3-r1-5: an approval leaves the Waiting view at once, so the take-back lives in the All view.
+    test("the all tab offers Unapprove for an approved claim that is not suspended", async ({page, context, baseURL}) => {
+      const approved = claimFixture({cidr: "203.0.116.0/24", approved_by_admin: true});
+      const w = p7World({claims: [approved]});
+      await openAdmin(context, baseURL, {handlers: w.handlers});
+      await gotoShell(page, lang as Lang, "/claims?tab=all", P("claims.title"));
+      await page.getByTestId(`claim-unapprove-${approved.id}`).click();
+      const dialog = dialogOf(page, P("claims.unapprove.title"));
+      await pickReason(page, lang as Lang, dialog, "support");
+      await dialog.getByTestId("claim-unapprove-confirm").click();
+      await expect.poll(() => w.p7.state.claims[0]!.approved_by_admin).toBe(false);
+    });
+
     test("two tenants: approving a claim of A changes nothing of B", async ({page, context, baseURL}) => {
       const other = claimFixture({cidr: "203.0.115.0/24", tenant_id: TENANT_B, tenant_phone_e164: "+989350002002"});
       const w = p7World({claims: [{...wide, tenant_id: TENANT_A}, other]});

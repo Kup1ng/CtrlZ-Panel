@@ -19,10 +19,10 @@ import type {Ask} from "./TenantDialogs.tsx";
 
 const STATUS_COLOR = {active: "success", suspended: "warning", deleting: "danger"} as const;
 
-export function StatusChip({status}: {status: TenantView["status"]}) {
+export function StatusChip({status, testId = "tenant-status"}: {status: TenantView["status"]; testId?: string}) {
   const t = useTranslations("p7");
   return (
-    <Chip size="sm" variant="soft" color={STATUS_COLOR[status]} data-testid="tenant-status" data-status={status}>
+    <Chip size="sm" variant="soft" color={STATUS_COLOR[status]} data-testid={testId} data-status={status}>
       <Chip.Label>{t(`tenant.status.${status}`)}</Chip.Label>
     </Chip>
   );

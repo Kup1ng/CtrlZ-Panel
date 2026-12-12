@@ -18,7 +18,7 @@ import {Alert, Button, Checkbox, Chip, Description, Input, Label, Tabs, TextFiel
 import type {DataGridColumn} from "@heroui-pro/react";
 import {useSearchParams} from "next/navigation";
 import {useTranslations} from "next-intl";
-import {useMemo, useState} from "react";
+import {useState} from "react";
 
 import {Tech} from "../../data/Tech.tsx";
 import {urlWith} from "../../dialog/useUrlDialog.ts";
@@ -32,9 +32,9 @@ import {canApprove, canLift, canSuspend, canUnapprove, outcomeCounts, toggleSele
 // evidence); a suspension is one transaction for each claim, so the answer says which were suspended; a lift goes back to `pending_proof`, never to `active`. Each act is a
 // `ReasonAction` (a reason, a note, the fresh code). The tenant search takes the id the user page links with (`?tenant=`), and a text that is not an id is not sent.
 
-const TABS = ["waiting", "suspended"] as const satisfies readonly ClaimView[];
+const TABS = ["waiting", "suspended", "all"] as const satisfies readonly ClaimView[];
 type Tab = (typeof TABS)[number];
-const tabOf = (value: string | null): Tab => (value === "suspended" ? "suspended" : "waiting");
+const tabOf = (value: string | null): Tab => (value === "suspended" || value === "all" ? value : "waiting");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Act = {kind: "approve" | "unapprove" | "lift"; claim: AdminIpClaim} | {kind: "suspend"};
@@ -64,7 +64,8 @@ export function ClaimsPage() {
     window.history.replaceState(null, "", urlWith(window.location.href, "tab", next === "waiting" ? null : next));
   };
 
-  const columns = useMemo<DataGridColumn<AdminIpClaim>[]>(() => {
+  // Not in useMemo: the compiler memoises it, and it refused to keep a hand-written list that closes over the setters.
+  const buildColumns = (): DataGridColumn<AdminIpClaim>[] => {
     const cols: DataGridColumn<AdminIpClaim>[] = [];
     if (tab === "waiting") {
       cols.push({
@@ -158,7 +159,8 @@ export function ClaimsPage() {
       },
     );
     return cols;
-  }, [t, format, tab, selected]);
+  };
+  const columns = buildColumns();
 
   return (
     <>

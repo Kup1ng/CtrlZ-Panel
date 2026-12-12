@@ -25,13 +25,15 @@ import {draftOfMaintenance, maintenanceBody, maintenanceProblems, maintenanceSta
 export function MaintenancePanel() {
   const t = useTranslations("p7");
   const maintenance = useMaintenance();
+  // Held here, above the key: a save writes the server answer (a new updated_at) into the cache, which mounts a fresh Editor, and the line would die with the old one.
+  const [saved, setSaved] = useState(false);
   if (maintenance.isPending) return <BlockSkeleton height="h-64" />;
   if (!maintenance.data) return <SectionError error={maintenance.error} onRetry={keepRetry(() => maintenance.refetch())} />;
   // Keyed on the saved row, so a save (or another admin's) puts the fields at the server's value.
-  return <Editor key={maintenance.data.updated_at ?? "initial"} settings={maintenance.data} title={t("maintenance.title")} />;
+  return <Editor key={maintenance.data.updated_at ?? "initial"} settings={maintenance.data} title={t("maintenance.title")} saved={saved} setSaved={setSaved} />;
 }
 
-function Editor({settings, title}: {settings: NonNullable<ReturnType<typeof useMaintenance>["data"]>; title: string}) {
+function Editor({settings, title, saved, setSaved}: {settings: NonNullable<ReturnType<typeof useMaintenance>["data"]>; title: string; saved: boolean; setSaved: (saved: boolean) => void}) {
   const t = useTranslations("p7");
   const format = useAppFormat();
   const errorText = useErrorText();
@@ -39,7 +41,6 @@ function Editor({settings, title}: {settings: NonNullable<ReturnType<typeof useM
   const {send, pending} = useCheckedWrite();
   const [draft, setDraft] = useState<MaintenanceDraft>(draftOfMaintenance(settings));
   const [error, setError] = useState<unknown>(null);
-  const [saved, setSaved] = useState(false);
   const [now] = useState(() => new Date());
   const state = maintenanceState(settings);
   const problems = maintenanceProblems(draft, now);

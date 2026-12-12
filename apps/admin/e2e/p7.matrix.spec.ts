@@ -32,10 +32,6 @@ const announcements = [
 const messages = [feedbackFixture(), feedbackFixture({kind: "false_positive", status: "replied"}), feedbackFixture({kind: "feature", status: "closed"})];
 const erasures = [erasureFixture({overdue: true}), erasureFixture({keep_analytics: true})];
 
-const open = (id: string) => async (page: Page) => {
-  await page.getByTestId(id).click();
-};
-
 const SCREENS: Screen[] = [
   {name: "users", path: "/users", after: (page) => expect(page.getByTestId("users-filters")).toBeVisible()},
   {name: "users-empty", path: "/users", world: {tenants: []}},

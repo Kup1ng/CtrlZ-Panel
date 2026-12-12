@@ -2,6 +2,7 @@
 
 import {useCreateUser, userKeys} from "@ctrlz/api-client/admin/hooks/users.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
+import {usePlans} from "@ctrlz/api-client/admin/hooks/plans.ts";
 import {Alert} from "@heroui/react";
 import {useQueryClient} from "@tanstack/react-query";
 import {isLocale, type Locale} from "@ctrlz/i18n/locale.ts";
@@ -20,6 +21,7 @@ import {useLocale, useTranslations} from "next-intl";
 import {useRef, useState} from "react";
 
 import {stripDialogParam} from "../shared/dialogUrl.ts";
+import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {useCheckedWrite} from "../shared/useCheckedWrite.ts";
 import {LocaleSegment} from "../shared/LocaleSegment.tsx";
 import {OneTimeResult} from "../shared/OneTimeResult.tsx";
@@ -77,6 +79,11 @@ function CreateForm({
   const form = useAdminForm({focus: "phone"});
   const [phone, setPhone] = useState("");
   const [locale, setLocale] = useState<Locale>(isLocale(pageLocale) ? pageLocale : "fa");
+  // `null` is the default plan, which the API picks itself when plan_id is absent; the select shows it preselected.
+  const plans = usePlans();
+  const [planId, setPlanId] = useState<string | null>(null);
+  const planItems = plans.data?.items ?? [];
+  const shownPlan = planId ?? planItems.find((p) => p.is_default)?.id ?? null;
   const [pending, setPending] = useState(false);
   // No answer came after the server may have committed: the user may exist with a password nobody saw (gate-r32-7).
   const [lost, setLost] = useState(false);
@@ -99,7 +106,7 @@ function CreateForm({
     let done = false;
     try {
       // A write that needs the fresh TOTP window opens the dialog and is repeated once (admin-fresh, gate-r32-3).
-      const created = await send(() => create.mutateAsync({phone: number, locale}));
+      const created = await send(() => create.mutateAsync({phone: number, locale, ...(planId ? {plan_id: planId} : {})}));
       done = true;
       // The secret moves into the result panel's state, and the mutation forgets it.
       onCreated(number, created.one_time_password);
@@ -130,6 +137,17 @@ function CreateForm({
       <p className="text-muted text-sm">{t("users.create.text")}</p>
       <PhoneField name="phone" autoComplete="off" value={phone} {...form.bind("phone", setPhone)} isDisabled={pending} />
       <LocaleSegment label={t("users.create.locale")} value={locale} onChange={setLocale} isDisabled={pending} />
+      {planItems.length > 0 ? (
+        <FieldSelect
+          name="plan_id"
+          label={t("users.create.plan")}
+          placeholder={t("users.create.planPlaceholder")}
+          value={shownPlan}
+          onChange={setPlanId}
+          isDisabled={pending}
+          options={planItems.map((p) => ({id: p.id, label: <bdi dir="auto">{p.name}</bdi>, textValue: p.name}))}
+        />
+      ) : null}
       {lost ? (
         <Alert status="warning" data-testid="create-lost">
           <Alert.Indicator />

@@ -12,7 +12,7 @@ import {Tech} from "../../data/Tech.tsx";
 import {PageHeader} from "../../shell/PageHeader.tsx";
 import {FieldSelect} from "../shared/FieldSelect.tsx";
 import {gridState, PagedGrid} from "../shared/PagedGrid.tsx";
-import {erasureOpen, erasureSteps} from "../tenants/tenantParts.ts";
+import {erasureHasUser, erasureSteps} from "../tenants/tenantParts.ts";
 
 // p7-admin-ops 5.5: the erasures of accounts, newest first, with the steps of each and their times. A row holds random ids and times and nothing else, and it
 // outlives the account (so the link to the user is only offered while the erasure is open: a done one has no account to open).
@@ -32,7 +32,7 @@ export function ErasuresPage() {
         header: t("erasures.columns.tenant"),
         minWidth: 200,
         cell: (e) =>
-          erasureOpen(e) ? (
+          erasureHasUser(e) ? (
             <Link href={`/users/${e.tenant_id}`} className="underline underline-offset-2" data-testid={`erasure-link-${e.id}`}>
               <Tech className="text-xs">{e.tenant_id}</Tech>
             </Link>

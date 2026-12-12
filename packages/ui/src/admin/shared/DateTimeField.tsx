@@ -39,7 +39,7 @@ export function DateTimeField({
     <div className="flex flex-col gap-1.5" data-testid={testId}>
       <span className="text-sm font-medium">{label}</span>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="secondary" isDisabled={isDisabled} aria-expanded={open} onPress={() => setOpen((v) => !v)}>
+        <Button size="sm" variant="secondary" isDisabled={isDisabled} aria-label={`${label}: ${t("time.pick")}`} aria-expanded={open} onPress={() => setOpen((v) => !v)}>
           <Icon name="calendar" className="size-4" />
           {t("time.pick")}
         </Button>

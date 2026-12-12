@@ -4,7 +4,7 @@ import {useTenant} from "@ctrlz/api-client/admin/hooks/tenants.ts";
 import {hasCode} from "@ctrlz/api-client/errors.ts";
 import {Link} from "@ctrlz/i18n/navigation.ts";
 import {Icon} from "@ctrlz/icons/Icon.tsx";
-import {buttonVariants, Skeleton, Tabs} from "@heroui/react";
+import {Alert, buttonVariants, Skeleton, Tabs} from "@heroui/react";
 import {useSearchParams} from "next/navigation";
 import {useTranslations} from "next-intl";
 import {useState} from "react";
@@ -19,7 +19,7 @@ import {keepRetry} from "../shared/restoreFocus.ts";
 import {PlanTab} from "./PlanTab.tsx";
 import {tenantActions} from "./tenantParts.ts";
 import {TenantDialogs, type Ask, type Secret} from "./TenantDialogs.tsx";
-import {EndpointsTab, HistoryTab, OverviewTab, SecurityTab} from "./TenantTabs.tsx";
+import {EndpointsTab, HistoryTab, OverviewTab, SecurityTab, StatusChip} from "./TenantTabs.tsx";
 
 // p7-admin-ops 5.1: one user, for the support desk. Facts and counts and a few acts, never a log row or the content of a profile (D19). The tabs are the address
 // (`?tab=`, replaced and not pushed), as on a node. The page holds ONE `Ask`: the dialog of the act the admin chose, mounted only while it is open. A one-time
@@ -85,6 +85,17 @@ export function TenantPage({id}: {id: string}) {
     <>
       <BackToUsers />
       <PageHeader icon="users" title={view.phone_e164} subtitle={t("tenant.subtitle")} actions={actions} />
+      <div className="flex flex-wrap items-center gap-2" data-testid="tenant-header-status">
+        <StatusChip status={view.status} testId="tenant-header-chip" />
+      </div>
+      {view.status === "suspended" ? (
+        <Alert status="warning" className="mt-3" data-testid="tenant-suspended-banner" data-held={view.admin_hold}>
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{t(view.admin_hold ? "tenant.banner.held" : "tenant.banner.suspended")}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      ) : null}
       <RefreshFailed error={tenant.error} onRetry={() => tenant.refetch()} />
       <div data-testid="tenant-page" data-tenant={view.tenant_id} data-status={view.status}>
         <Tabs selectedKey={tab} onSelectionChange={(key) => selectTab(key as Tab)} className="w-full">

@@ -14,7 +14,8 @@ export type AnnouncementReach = S["AnnouncementReach"];
 export type MaintenanceSettings = S["MaintenanceSettings"];
 export type MaintenanceRequest = S["MaintenanceRequest"];
 
-export const ANNOUNCEMENT_STATES = ["scheduled", "live", "ended", "cancelled"] as const;
+/** The states a list can be asked for. A row also reads `cancelled`, which no list filter returns (a cancelled announcement is in no tab). */
+export const ANNOUNCEMENT_STATES = ["scheduled", "live", "ended"] as const;
 export type AnnouncementState = (typeof ANNOUNCEMENT_STATES)[number];
 export const ANNOUNCEMENT_AUDIENCES = ["all", "plan", "tenant"] as const;
 /** At most 20 live and scheduled at once (D31), and `starts_at` is now to one year ahead. */
