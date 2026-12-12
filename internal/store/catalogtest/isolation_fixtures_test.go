@@ -285,7 +285,7 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			call: `SELECT ctrlz_fn.worker_purge_tenant($1)`,
 			args: func(_, s catalogtest.SeedIDs) []any { return []any{s.Tenant} },
 			own:  "(true)", noCross: true, effect: fxChanges},
-		// T-314 (0128). Keyed by the tenant id like the purge: both tenants are ready to be purged, and B's id must remove B's invite and
+		// T-314 (0136). Keyed by the tenant id like the purge: both tenants are ready to be purged, and B's id must remove B's invite and
 		// nothing of A's. The T-314 trace test (internal/worker/analytics/tracetest) holds the rows of each of the four tables.
 		"worker_purge_tenant_traces": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {

@@ -68,6 +68,36 @@ func TestUpIsCompleteAndIdempotent(t *testing.T) {
 	}
 }
 
+// TestUpAfterTheNewestMigrationOfMain: a database that already ran main (0129 was its newest
+// migration when int-18 merged) must take every later migration. goose refuses an unapplied
+// version that sits below the highest applied one ("missing (out-of-order) migrations"), so a
+// migration numbered under 0129 would stop the panel from starting on exactly such a database
+// while a fresh one (the case every other test migrates) applied it fine (INT18-r1-1, r1-3).
+func TestUpAfterTheNewestMigrationOfMain(t *testing.T) {
+	c := testpg.Need(t, cluster)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	d := c.NewEmptyDB(ctx, t)
+	db, err := d.MigratorDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	const mainNewest = 129
+	first, err := migrate.UpTo(ctx, db, mainNewest)
+	if err != nil || first == 0 {
+		t.Fatalf("UpTo(%d) applied %d: %v", mainNewest, first, err)
+	}
+	rest, err := migrate.Up(ctx, db)
+	if err != nil {
+		t.Fatalf("Up on a database at %d: %v", mainNewest, err)
+	}
+	if want := migrationFiles(t); first+rest != want || rest == 0 {
+		t.Errorf("applied %d then %d, want %d in all and some after %d", first, rest, want, mainNewest)
+	}
+}
+
 // TestConcurrentRunsAreSafe: two migrate containers starting together must not
 // both apply the schema. goose takes an advisory lock.
 func TestConcurrentRunsAreSafe(t *testing.T) {

@@ -26,7 +26,7 @@ named:
   - {table: tenant_entitlements, name: auth_create, cmd: INSERT, role: ctrlz_auth, qual: null, with_check: "true"}
   - {table: tenant_entitlements, name: auth_limits, cmd: SELECT, role: ctrlz_auth, qual: "(tenant_id = ctrlz.current_tenant_id())", with_check: null}
   - {table: users, name: auth_lookup, cmd: SELECT, role: ctrlz_auth, qual: "true", with_check: null}
-  # T-314 (0128, narrowed by 0133): worker_purge_tenant_traces reads the ids of an ending tenant's notifications (two columns) to find the notice SMS rows that carry them; no row of a live tenant.
+  # T-314 (0136, narrowed by 0137): worker_purge_tenant_traces reads the ids of an ending tenant's notifications (two columns) to find the notice SMS rows that carry them; no row of a live tenant.
   - {table: notifications, name: auth_purge_notices, cmd: SELECT, role: ctrlz_auth, qual: "(EXISTS ( SELECT 1\n   FROM ctrlz.tenants t\n  WHERE ((t.id = notifications.tenant_id) AND (t.status = 'deleting'::text))))", with_check: null}
   - {table: users, name: auth_create, cmd: INSERT, role: ctrlz_auth, qual: null, with_check: "true"}
   - {table: users, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}

@@ -1,9 +1,9 @@
 -- P5, package T314 (docs/specs/p5-analytics.md 7.4, T-314 review rounds 2 and 3): the purge of the traces of Delete Account finds the notice
 -- SMS rows, keeps its hands off a held account, and reads only the notifications of an ending tenant.
 --
--- 0128 was published with the first version of ctrlz_fn.worker_purge_tenant_traces, and a published migration is never edited
+-- 0136 was published with the first version of ctrlz_fn.worker_purge_tenant_traces, and a published migration is never edited
 -- (applied-migrations-are-frozen), so what review found since is fixed forward here:
---   - The outbox message that names a person is the security notice SMS (kind 'notice'), not the invite message 0128 looked for; the
+--   - The outbox message that names a person is the security notice SMS (kind 'notice'), not the invite message 0136 looked for; the
 --     invite kind has not existed since 0062 (D67), so that delete never matched a row. The function finds a notice two ways, because
 --     either alone misses one: by the phone of a user of the tenant, and by its id, which is the id of the notification of the tenant
 --     (tenant_notice_sms queues the row under it), so a notice sent to a phone the user changed afterwards goes too. The column it reads
@@ -16,13 +16,13 @@
 --     (the shape of worker_sweep_sms_deliveries, 0053): ctrlz_auth holds no UPDATE on sms_outbox, so a locking subselect (FOR UPDATE)
 --     is not open to it, and one keyed shape serves the four tables.
 --
--- Reading the notifications needs a column grant and a SELECT policy for ctrlz_auth, because tenant_isolation shows it none. 0128 (as
+-- Reading the notifications needs a column grant and a SELECT policy for ctrlz_auth, because tenant_isolation shows it none. 0136 (as
 -- published) created neither, so both are made here. Permissive policies are ORed, so a policy of USING (true) would let every function
 -- owned by ctrlz_auth (the login and registration definers a tenant session calls included) read the notification ids and tenant ids of
 -- every tenant. The policy is therefore limited to the tenants that are deleting, the one pattern tenants.auth_purge already uses;
 -- ctrlz_auth reads the tenants row through auth_lookup. The grant is two columns, never a tenant's text or params.
 --
--- CREATE OR REPLACE keeps the owner (ctrlz_auth) and the EXECUTE grant of the worker that 0128 set.
+-- CREATE OR REPLACE keeps the owner (ctrlz_auth) and the EXECUTE grant of the worker that 0136 set.
 
 -- +goose Up
 

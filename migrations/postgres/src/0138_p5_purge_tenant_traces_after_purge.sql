@@ -1,7 +1,7 @@
 -- P5, package T314 (docs/specs/p5-analytics.md 7.4, T-314 review C round 1): the purge of the traces of Delete Account runs once more
 -- after the purge has deleted the tenant, and then finds the rows that were written in the gap.
 --
--- 0133 was published, and a published migration is never edited (applied-migrations-are-frozen), so the change is a new migration that
+-- 0137 was published, and a published migration is never edited (applied-migrations-are-frozen), so the change is a new migration that
 -- replaces the function again.
 --
 -- The first run and the purge are two transactions, and a login code asked for the phone of the account in between is stamped with the
@@ -9,7 +9,7 @@
 -- no longer exists the function therefore deletes by id alone: the tickets, codes and invites that still name it. It still does nothing
 -- for a tenant that is present and not ready.
 --
--- CREATE OR REPLACE keeps the owner (ctrlz_auth) and the EXECUTE grant of the worker that 0128 set; no grant or policy changes.
+-- CREATE OR REPLACE keeps the owner (ctrlz_auth) and the EXECUTE grant of the worker that 0136 set; no grant or policy changes.
 
 -- +goose Up
 
