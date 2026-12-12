@@ -77,21 +77,32 @@ export function textProblems(text, where) {
 }
 
 /**
- * SC 8a.8 over what a page shows a person to type or paste: the main address first wherever two are given, no certificate check turned off,
- * and no plain-text fallback beside an encrypted setting.
+ * SC 8a.8 over what a page shows a person to type, paste or choose: the main address first wherever two are given, no certificate check
+ * turned off, and no plain-text fallback beside an encrypted setting. A sample is judged line by line; `prose` judges a sentence, where a
+ * fallback that merely comes after the main one in the wording ("the fallback follows the main address") is fine and only an instruction to
+ * do the fallback first is not.
  */
-export function clientRuleProblems(text, where) {
+export function clientRuleProblems(text, where, {prose = false} = {}) {
   const problems = [];
   if (/\b(?:curl\b[^\n]*\s(?:-k|--insecure)\b|--no-check-certificate|InsecureSkipVerify|verify\s*=\s*false|tls_verify\s*=\s*false)/i.test(text)) {
     problems.push(`${where}: a sample turns the certificate check off (SC 8a.8)`);
   }
   if (/\bDNSOverTLS\s*=\s*(?:no|opportunistic)\b/i.test(text)) problems.push(`${where}: DNSOverTLS must be yes, never no or opportunistic (SC 8a.8)`);
-  if (/\bprivate[ -]dns\s+(?:mode\s+)?(?:off|opportunistic)\b/i.test(text)) problems.push(`${where}: a private DNS mode that falls back to plain text (SC 8a.8)`);
-  // "Fallback before main": a line that names both, with the fallback first.
-  for (const line of text.split(/\r?\n/)) {
-    const fallback = /\b(?:fallback|secondary|alternate|dns2)\b|پشتیبان/i.exec(line);
-    const main = /\b(?:main|primary|preferred|dns1)\b|اصلی/i.exec(line);
-    if (fallback && main && fallback.index < main.index) problems.push(`${where}: the fallback address is named before the main one (SC 8a.8)`);
+  // "Private DNS off" and "set Private DNS to opportunistic" (also the Persian "روی" and "به"): the modes of Android that fall back to plain text.
+  if (/\bprivate[ -]dns\s+(?:mode\s+)?(?:off|opportunistic)\b/i.test(text) || /\bprivate[ -]dns\b[^.\n]{0,30}?(?:\b(?:to|as)\s+|(?:روی|به)\s+|[=:]\s*)(?:off|opportunistic|automatic)\b/i.test(text)) {
+    problems.push(`${where}: a private DNS mode that falls back to plain text (SC 8a.8)`);
+  }
+  const fallbackWord = /\b(?:fallback|secondary|alternate|dns2)\b|پشتیبان/i;
+  const mainWord = /\b(?:main|primary|preferred|dns1)\b|اصلی/i;
+  // In prose the order of the words proves nothing ("the fallback follows the main address"), so the fallback must be put first by a word that says so.
+  const sequencing = /\b(?:first|before|then|ahead of|followed by)\b|ابتدا|اول|سپس|قبل/i;
+  // "Fallback before main": a line (a sentence, in prose) that names both, with the fallback first.
+  const units = prose ? (text.match(/[^.!?؟\n]+/g) ?? []) : text.split(/\r?\n/);
+  for (const unit of units) {
+    const fallback = fallbackWord.exec(unit);
+    const main = mainWord.exec(unit);
+    if (!fallback || !main || fallback.index >= main.index) continue;
+    if (!prose || sequencing.test(unit.slice(fallback.index, main.index))) problems.push(`${where}: the fallback address is named before the main one (SC 8a.8)`);
   }
   return problems;
 }
@@ -157,11 +168,17 @@ export function checkSource(source, {file, routes, images, licences}) {
           if (ids.has(id)) problem(node, `the heading id "${id}" is used twice in this page`);
           ids.add(id);
           info.headings.push({depth: node.depth, id});
-          problems.push(...textProblems(textOf(node).replace(EXPLICIT_ID, ""), `${file}:${node.position?.start.line ?? 0}`));
         }
         if (node.depth > 4) problem(node, "headings go to level four");
-        return;
+        // The children are read like any other text: an {expression}, a raw element, an image or a link in a title is as refused as in a paragraph.
+        problems.push(...clientRuleProblems(textOf(node).replace(EXPLICIT_ID, ""), `${file}:${node.position?.start.line ?? 0}`, {prose: true}));
+        break;
       }
+      case "paragraph":
+      case "tableCell":
+        // A step, a paragraph or a cell is read whole, so a sentence that is cut by inline code or a link is still one sentence.
+        problems.push(...clientRuleProblems(textOf(node), `${file}:${node.position?.start.line ?? 0}`, {prose: true}));
+        break;
       case "link":
       case "definition": {
         const url = node.url ?? "";
@@ -223,7 +240,8 @@ export function checkSource(source, {file, routes, images, licences}) {
         return;
       case "inlineCode":
       case "text": {
-        info.words += node.value.split(/\s+/).filter(Boolean).length;
+        // A title is not the body of a page: a page of a title alone stays empty.
+        if (!ancestors.some((a) => a.type === "heading")) info.words += node.value.split(/\s+/).filter(Boolean).length;
         problems.push(...textProblems(node.value, `${file}:${node.position?.start.line ?? 0}`));
         break;
       }
@@ -243,8 +261,8 @@ export function checkSource(source, {file, routes, images, licences}) {
   return {problems, info};
 }
 
-/** The links of a page that lead nowhere. `pages` maps `<set>/<id>` to the heading ids of that page in the same language. */
-export function linkProblems(file, info, ownIds, pages, routes) {
+/** The links of a page that lead nowhere. `pages` maps `<set>/<id>` to the heading ids of that page in the same language; `ownSet` is the set of the page. */
+export function linkProblems(file, info, ownIds, pages, routes, ownSet) {
   const problems = [];
   const routeMatches = routes.map((route) => new RegExp(`^${route.replace(/\[\.\.\.[^\]]+\]/g, ".+").replace(/\[[^\]]+\]/g, "[^/]+")}$`));
   for (const url of info.links) {
@@ -255,6 +273,11 @@ export function linkProblems(file, info, ownIds, pages, routes) {
     const [path, fragment] = url.split("#");
     const page = /^\/docs\/(guide|tech)\/([a-z0-9-]+)$/.exec(path);
     if (page) {
+      // The guide is served by the panel and the technical set by the admin app, on other hosts: a link across the two is a not-found page.
+      if (page[1] !== ownSet) {
+        problems.push(`${file}: the link ${url} leads to a page of the ${page[1]} set, which this app does not serve`);
+        continue;
+      }
       const ids = pages.get(`${page[1]}/${page[2]}`);
       if (!ids) problems.push(`${file}: the link ${url} leads to a page that is not in the manifest`);
       else if (fragment && !ids.has(fragment)) problems.push(`${file}: the link ${url} names no heading of that page`);
@@ -381,7 +404,7 @@ export function checkDocs({root = ROOT} = {}) {
     }
     for (const page of pages) {
       const got = infos.get(`${locale}/${page.set}/${page.id}`);
-      if (got) problems.push(...linkProblems(got.file, got.info, ids.get(`${page.set}/${page.id}`), ids, got.routes));
+      if (got) problems.push(...linkProblems(got.file, got.info, ids.get(`${page.set}/${page.id}`), ids, got.routes, page.set));
     }
   }
   for (const page of pages) {

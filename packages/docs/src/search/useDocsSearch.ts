@@ -21,17 +21,17 @@ export function useDocsSearch(locale: SearchLocale, load: () => Promise<{default
     if (index.current || pending.current) return;
     pending.current = true;
     setStatus("loading");
-    load().then(
-      (module) => {
+    // Opening the index is in the same chain as the fetch: a chunk that loads and then fails to open (corrupt JSON, a MiniSearch of another
+    // version) is an error with a Retry, never a box that says loading for ever.
+    load()
+      .then((module) => {
         index.current = openIndex(module.default, locale);
-        pending.current = false;
         setStatus("ready");
-      },
-      () => {
+      })
+      .catch(() => setStatus("error"))
+      .finally(() => {
         pending.current = false;
-        setStatus("error");
-      },
-    );
+      });
   }, [load, locale]);
 
   const search = useCallback((query: string): Hit[] => (index.current ? searchHits(index.current, query, locale) : []), [locale]);

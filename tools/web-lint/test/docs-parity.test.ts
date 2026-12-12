@@ -4,7 +4,7 @@ import {checkSource, parityProblems, type PageInfo} from "../check-docs.mjs";
 
 // p7 11.6: the two languages of a page say the same thing in the same shape. Each difference that the spec names fails here.
 
-const h = (depth: number, text: string, id: string) => `${"#".repeat(depth)} ${text} \{#${id}\}`;
+const h = (depth: number, text: string, id: string) => `${"#".repeat(depth)} ${text} \\{#${id}\\}`;
 const read = (...parts: string[]): PageInfo =>
   checkSource(parts.join("\n\n") + "\n", {file: "p.mdx", routes: ["/docs/api"], images: new Set(["dns-path"]), licences: {"dns-path": {licence: "own"}}}).info;
 

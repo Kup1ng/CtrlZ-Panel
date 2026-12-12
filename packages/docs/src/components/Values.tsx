@@ -28,7 +28,12 @@ export function useDocsView(): Source {
   const endpointId = scope?.endpointId ?? null;
   const endpoints = useEndpoints();
   const query = useResolverView(endpointId ?? undefined);
-  if (endpointId === null) return {view: undefined, note: endpoints.isPending ? "loading" : endpoints.endpoints.length === 0 ? "none" : "choose"};
+  if (endpointId === null) {
+    if (endpoints.isPending) return {view: undefined, note: "loading"};
+    // A list that failed to load is not an empty one: a 429 or a 5xx must not tell a person with Endpoints that they have none.
+    if (endpoints.isError && endpoints.endpoints.length === 0) return {view: undefined, note: "failed"};
+    return {view: undefined, note: endpoints.endpoints.length === 0 ? "none" : "choose"};
+  }
   if (query.isPending) return {view: undefined, note: "loading"};
   if (query.isError) return {view: undefined, note: "failed"};
   return query.data.ready ? {view: query.data, note: null} : {view: undefined, note: "notReady"};

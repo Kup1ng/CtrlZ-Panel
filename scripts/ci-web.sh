@@ -125,6 +125,8 @@ generated_hash() {
     echo packages/ui/styles/radius.generated.css
     # The icons are src/generated/**/*.tsx and registry.ts; build:check below stays a second guard.
     find packages/icons/src/generated -type f 2>/dev/null
+    # The docs package writes its tables from content/: a stale commit must fail here, before the checks that compare the files with themselves.
+    find packages/docs/src/generated -type f 2>/dev/null
   } | sort | while read -r f; do [ -f "$f" ] && cat "$f"; done | cksum
 }
 before=$(generated_hash)

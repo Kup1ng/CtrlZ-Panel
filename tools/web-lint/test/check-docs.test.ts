@@ -73,6 +73,14 @@ describe("what a page may not contain", () => {
     ["a fingerprint", page(h(1, "T", "t"), "Words 0123456789abcdef0123456789abcdef here."), /long hex/],
     ["an address in an attribute", page(h(1, "T", "t"), '<Code text="dig @8.8.4.4 example.test" />'), /not in a documentation/],
     ["a sample that turns the certificate check off", page(h(1, "T", "t"), "```\ncurl -k https://dns.example.test\n```"), /certificate check/],
+    ["an expression in a heading", page(h(1, "T", "t"), "## Part {1 + 1} \\{#part\\}", "Words."), /expression/],
+    ["a Markdown image in a heading", page(h(1, "T", "t"), "## ![x](https://real.org/a.png) \\{#part\\}", "Words."), /Figure/],
+    ["a raw element in a heading", page(h(1, "T", "t"), '## <img src="https://real.org/a.png" /> \\{#part\\}', "Words."), /raw HTML <img>/],
+    ["a link out of the panel in a heading", page(h(1, "T", "t"), "## [x](https://real.org/a) \\{#part\\}", "Words."), /leaves the panel/],
+    ["a step that turns the certificate check off", page(h(1, "T", "t"), "<Steps>\n\n1. Run curl -k https://dns.example.test now\n2. Done\n\n</Steps>"), /certificate check/],
+    ["a step that puts the fallback first", page(h(1, "T", "t"), "<Steps>\n\n1. Enter the fallback address first, then the main address\n2. Done\n\n</Steps>"), /fallback address is named before/],
+    ["inline code that turns the check off", page(h(1, "T", "t"), "Run `curl --insecure https://dns.example.test` to try."), /certificate check/],
+    ["a paragraph that sets Private DNS to opportunistic", page(h(1, "T", "t"), "Set Private DNS to opportunistic and go on."), /private DNS mode/],
     ["MDX that does not parse", page(h(1, "T", "t"), "<Note>Words"), /does not read it/],
   ];
   it.each(refused)("refuses %s", (_name, source, finding) => {
@@ -109,10 +117,23 @@ describe("clientRuleProblems (SC 8a.8)", () => {
   });
 });
 
+describe("clientRuleProblems in prose", () => {
+  it("lets through a sentence that only says the fallback comes after the main address", () => {
+    for (const text of ["The fallback address follows the main address.", "Enter the main address, then the fallback address.", "DNS1 is the main address and DNS2 the fallback."]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).toEqual([]);
+    }
+  });
+  it("refuses a sentence that puts the fallback first", () => {
+    for (const text of ["First enter the fallback address, then the main address.", "Fill the fallback before the main address."]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).not.toEqual([]);
+    }
+  });
+});
+
 describe("linkProblems", () => {
   const pages = new Map([["guide/welcome", new Set(["welcome", "start"])]]);
   const info = (links: string[]) => ({headings: [], steps: [], samples: 0, setup: [], figures: [], links, words: 1});
-  const run = (links: string[]) => linkProblems("p.mdx", info(links), new Set(["here"]), pages, ROUTES);
+  const run = (links: string[], set = "guide") => linkProblems("p.mdx", info(links), new Set(["here"]), pages, ROUTES, set);
   it("lets through a heading of the page, a page of the set with a heading of it, and a route of the app", () => {
     expect(run(["#here", "/docs/guide/welcome", "/docs/guide/welcome#start", "/profiles", "/endpoints/abc", "/docs/api"])).toEqual([]);
   });
@@ -121,6 +142,10 @@ describe("linkProblems", () => {
     expect(run(["/docs/guide/missing"]).join()).toMatch(/not in the manifest/);
     expect(run(["/docs/guide/welcome#nope"]).join()).toMatch(/names no heading of that page/);
     expect(run(["/billing"]).join()).toMatch(/not a page of the app/);
+  });
+  it("refuses a page of the other set, which the other app serves", () => {
+    expect(run(["/docs/guide/welcome"], "tech").join()).toMatch(/set, which this app does not serve/);
+    expect(run(["/docs/tech/overview"]).join()).toMatch(/set, which this app does not serve/);
   });
 });
 
