@@ -23,11 +23,20 @@ export function docsTitle(set: DocSet, locale: string, id: string): string | und
   return PAGE_META[`${locale}/${set}/${id}`]?.title;
 }
 
+/**
+ * Whether a page of the set exists in the language. The route calls this itself and answers `notFound()` from the page segment, as the other
+ * routes of the shell do (profiles/[id]): a not-found thrown by the async child that the route returns came back with status 200 in the
+ * matrix run 48972674794. DocsPage checks again, so a caller that forgets still gets the not-found screen.
+ */
+export function hasDocsPage(set: DocSet, locale: string, id: string): boolean {
+  if (!isLocale(locale)) return false;
+  return PAGE_META[`${locale}/${set}/${id}`] !== undefined && typeof PAGE_LOADERS[set][locale as Locale][id] === "function";
+}
+
 export async function DocsPage({set, locale, id}: {set: DocSet; locale: string; id: string}) {
-  if (!isLocale(locale)) notFound();
-  const meta = PAGE_META[`${locale}/${set}/${id}`];
-  const load = (PAGE_LOADERS[set][locale as Locale] as Record<string, (typeof PAGE_LOADERS)["guide"]["fa"][string]>)[id];
-  if (!meta || !load) notFound();
+  if (!hasDocsPage(set, locale, id)) notFound();
+  const meta = PAGE_META[`${locale}/${set}/${id}`]!;
+  const load = (PAGE_LOADERS[set][locale as Locale] as Record<string, (typeof PAGE_LOADERS)["guide"]["fa"][string]>)[id]!;
   const [{default: Content}, t] = await Promise.all([load(), getTranslations("docs")]);
   const sections = navigation(PAGES, set);
   const contents = meta.headings.filter((h) => h.id !== null && h.depth >= 2 && h.depth <= 3);

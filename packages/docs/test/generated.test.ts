@@ -39,6 +39,13 @@ describe("the generated files", () => {
     expect(readFileSync(declaration, "utf8")).toContain('declare module "*.mdx"');
   });
 
+  // The same for the pictures: the type check of CI runs before any `next build`, so no next-env.d.ts exists to declare `*.svg` (run 48972674794, step 3).
+  // The reference is Next's own file, not a declaration of ours, which would clash with it as a second default export once next-env.d.ts is there.
+  it("reach the declaration of the image modules that Next ships", () => {
+    expect(files["images.generated.ts"]).toContain('/// <reference types="next/image-types/global" />');
+    expect(existsSync(path.join(import.meta.dirname, "../src/assets.d.ts"))).toBe(false);
+  });
+
   const dirs: string[] = [];
   afterEach(() => {
     for (const d of dirs.splice(0)) rmSync(d, {recursive: true, force: true});

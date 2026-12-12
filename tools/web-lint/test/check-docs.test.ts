@@ -157,6 +157,24 @@ describe("clientRuleProblems in prose, round 2 of p7 A1", () => {
     expect(clientRuleProblems("Private DNS is set to Off", "w")).not.toEqual([]);
   });
 
+  it("reads a Persian statement by whole words, and a condition or negation only in the clause that holds the mode (P7A1-r3-1, r3-2)", () => {
+    // `استفاده` (use) holds `است`, and a Persian instruction has no `باید`: neither makes the sentence a statement.
+    const persianInstructions = [
+      "Private DNS \u0631\u0627 \u0631\u0648\u06cc Off \u0628\u06af\u0630\u0627\u0631\u06cc\u062f \u0648 \u0627\u0632 \u0622\u0646 \u0627\u0633\u062a\u0641\u0627\u062f\u0647 \u06a9\u0646\u06cc\u062f.",
+      "\u0648\u0642\u062a\u06cc \u0628\u0647 \u0635\u0641\u062d\u0647 \u0631\u0633\u06cc\u062f\u06cc\u060c Private DNS \u0631\u0627 \u0631\u0648\u06cc Off \u0642\u0631\u0627\u0631 \u062f\u0647\u06cc\u062f.",
+      "Private DNS \u0631\u0627 \u062f\u0633\u062a\u06cc \u0631\u0648\u06cc Off \u062a\u0646\u0638\u06cc\u0645 \u06a9\u0646\u06cc\u062f.",
+    ];
+    // A condition or "so that" ahead of the instruction does not clear it.
+    const englishInstructions = ["Set it so that Private DNS is Off.", "When you reach the screen, set Private DNS to Off.", "When asked, set Private DNS to Off."];
+    for (const text of [...persianInstructions, ...englishInstructions]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).not.toEqual([]);
+    }
+    // The statements and the warnings stay clear, also in Persian with a whole-word `است` or a negative verb after the mode.
+    for (const text of ["Private DNS \u0631\u0648\u06cc Off \u0627\u0633\u062a.", "Private DNS \u0631\u0627 \u0631\u0648\u06cc Off \u0646\u06af\u0630\u0627\u0631\u06cc\u062f.", "If Private DNS is Off, nothing is encrypted."]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).toEqual([]);
+    }
+  });
+
   it("does not take support or the home page for the fallback and the main address in Persian (P7A1-r2-3)", () => {
     const support = "\u067e\u0634\u062a\u06cc\u0628\u0627\u0646\u06cc \u0648\u06cc\u0646\u062f\u0648\u0632 \u06f1\u06f1 \u0642\u0628\u0644 \u0627\u0632 \u0646\u0633\u062e\u0647 \u0627\u0635\u0644\u06cc";
     const home = "\u067e\u0634\u062a\u06cc\u0628\u0627\u0646 \u0631\u0627 \u0642\u0628\u0644 \u0627\u0632 \u0635\u0641\u062d\u0647 \u0627\u0635\u0644\u06cc \u0628\u0628\u06cc\u0646";

@@ -117,20 +117,38 @@ export function clientRuleProblems(text, where, {prose = false} = {}) {
 
 /**
  * "Private DNS off" and "set Private DNS to opportunistic" (also the Persian `روی` and `به`): the modes of Android that fall back to plain text.
- * A sample is refused whatever its words. In prose only the choosing is refused: a sentence with a negation or a condition before the mode
- * ("do not set", "if Private DNS is Off") or a plain statement ("it is set to Off on some phones") warns, and a sentence that says "make
- * sure" or "must" does not.
+ * A sample is refused whatever its words. In prose only the choosing is refused. What clears a sentence is read in the clause that holds the mode
+ * (a clause ends at a comma, semicolon, colon, dash or bracket): a negation ("do not set") or a condition ("if Private DNS is Off") in an earlier
+ * clause does not govern the mode ("When asked, set Private DNS to Off" is an instruction), and a plain statement ("it is set to Off on some
+ * phones") warns. A sentence that says "make sure", "must", "so that" or, in Persian, "باید" or an imperative verb is an instruction, not a statement.
+ * Persian words are whole words: `استفاده` (use) and `دست` (hand) hold `است` and are no statement.
  */
+const WORD_START = String.raw`(?<![\p{L}\u200c])`;
+const WORD_END = String.raw`(?![\p{L}\u200c])`;
+const persianWord = (alternatives) => new RegExp(`${WORD_START}(?:${alternatives})${WORD_END}`, "u");
+const PERSIAN_CONDITION = persianWord("اگر|وقتی|هنگامی|چنانچه");
+const PERSIAN_NEGATION = new RegExp(`${persianWord("هرگز|نباید").source}|${WORD_START}ن(?:گذار|کن)(?:ید|ین)?${WORD_END}`, "u");
+const PERSIAN_INSTRUCTION = new RegExp(`${persianWord("باید").source}|${WORD_START}(?:بگذار|قرار\s+ده|تنظیم\s+کن|انتخاب\s+کن|فعال\s+کن|بزن)(?:ید|ین)?${WORD_END}`, "u");
+const PERSIAN_STATEMENT = persianWord("است|هست|باشد|می\u200cشود");
+const CLAUSE_BREAK = /[,;:()\u060c\u061b\u2014\u2013]|\s-\s/g;
+
 function privateModeProblem(unit, prose) {
   const found =
     /\bprivate[ -]dns\s+(?:mode\s+)?(?:off|opportunistic)\b/i.exec(unit) ??
-    /\bprivate[ -]dns\b[^.\n]{0,30}?(?:\b(?:to|as)\s+|(?:روی|به)\s+|[=:]\s*)(?:off|opportunistic|automatic)\b/i.exec(unit);
+    /\bprivate[ -]dns\b[^.\n]{0,30}?(?:\b(?:to|as)\s+|(?:روی|به)\s+|[=:]\s*)(?:off|opportunistic|automatic)\b/i.exec(unit) ??
+    /\bprivate[ -]dns\s+(?:is|are|be|stays?|remains?)\s+(?:set\s+)?(?:to\s+)?(?:off|opportunistic)\b/i.exec(unit);
   if (!found) return false;
   if (!prose) return true;
-  const before = unit.slice(0, found.index + found[0].length);
-  if (/\b(?:not|never|avoid|if|when|whenever|unless|while|because|since|without)\b|n't/i.test(before) || /هرگز|نباید|ن(?:گذار|کن)|اگر|وقتی|چنانچه/.test(unit)) return false;
-  const instructed = /\b(?:make sure|ensure|must|should|needs? to|be sure)\b|باید/i.test(unit);
-  if (!instructed && (/\b(?:is|are|was|were|has been|have been)\b/i.test(before) || /است|باشد|می\u200cشود/.test(unit))) return false;
+  const modeEnd = found.index + found[0].length;
+  let start = 0;
+  for (const m of unit.slice(0, found.index).matchAll(CLAUSE_BREAK)) start = m.index + m[0].length;
+  const next = unit.slice(modeEnd).search(new RegExp(CLAUSE_BREAK.source));
+  const clause = unit.slice(start, next === -1 ? unit.length : modeEnd + next);
+  const before = unit.slice(start, modeEnd);
+  const negated = /\b(?:not|never|avoid|if|when|whenever|unless|while|because|since|without)\b|n['\u2019]t/i.test(before) || PERSIAN_NEGATION.test(clause) || PERSIAN_CONDITION.test(before);
+  if (negated) return false;
+  const instructed = /\b(?:make sure|ensure|must|should|needs? to|be sure|so that|in order (?:that|to))\b/i.test(unit) || PERSIAN_INSTRUCTION.test(unit);
+  if (!instructed && (/\b(?:is|are|was|were|has been|have been)\b/i.test(before) || PERSIAN_STATEMENT.test(clause))) return false;
   return true;
 }
 

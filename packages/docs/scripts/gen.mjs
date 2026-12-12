@@ -87,7 +87,9 @@ export function renderGenerated(contentDir) {
   const imageImports = images.map((img, i) => `import image${i} from ${JSON.stringify(`${rel}/images/${img.file}`)};`);
   const imageRows = images.map((img, i) => `  ${JSON.stringify(img.id)}: {image: image${i}, licence: ${JSON.stringify(img.licence)}},`);
   const imagesFile =
-    `${HEADER}${imageImports.join("\n")}${imageImports.length ? "\n\n" : ""}` +
+    // The reference is the one next-env.d.ts holds: a program that has not run `next dev` or `next build` yet (the type check of CI, the package's
+    // own) still knows the `*.svg` module. A declaration of our own would clash with Next's (duplicate default export) once next-env.d.ts exists.
+    `${HEADER}${imageImports.length ? '/// <reference types="next/image-types/global" />\n' : ""}${imageImports.join("\n")}${imageImports.length ? "\n\n" : ""}` +
     `/** The pictures of the documentation: our own SVG drawings, each with its licence entry (content/images/licences.json). */\n` +
     `export const IMAGES: Readonly<Record<string, {image: {src: string; width?: number; height?: number}; licence: string}>> = {\n${imageRows.join("\n")}\n};\n`;
 
