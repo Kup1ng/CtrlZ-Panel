@@ -1228,7 +1228,7 @@ func TestCatalogListEditRefusesAHostAddOverARemovedDomainRow(t *testing.T) {
 
 // A host add over a removal that a build has applied is refused whatever scope the removal recorded: the removal hides the key from every source,
 // so a release or an import run may have made the name domain since, and the add would drop the removal and let the next build widen the row
-// (A1C2-r1-1, r3-2). The removal still records the scope the table row had, which the delete of the removal reads (A1C2-r2-2).
+// (A1C2-r1-1, r3-2). The removal records no scope: nothing could trust it later (A1C3-r1-1).
 func TestCatalogListEditHostAddOverARemovedRow(t *testing.T) {
 	const name = "h.example.test"
 	host := map[string]any{"add": []map[string]string{{"pattern": name, "scope": "host", "note": "x"}}}
@@ -1237,8 +1237,8 @@ func TestCatalogListEditHostAddOverARemovedRow(t *testing.T) {
 		r.seedServices()
 		r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "host", Origin: origin}}
 		r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": name, "note": "x"}}}).want(200, "")
-		if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "remove" || !strings.Contains(string(o.Value), `"host"`) {
-			t.Fatalf("%s: the removal did not record the scope: %+v %v", origin, o, found)
+		if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "remove" || len(o.Value) != 0 {
+			t.Fatalf("%s: the removal is not a plain removal: %+v %v", origin, o, found)
 		}
 		r.c.lists["no-redirect"] = nil // the build ran
 		// The import now gives the name as domain: nothing the route reads can see it, and the recorded host must not let the add through.
@@ -1264,13 +1264,11 @@ func TestCatalogListEditHostAddOverARemovedRow(t *testing.T) {
 	r.seedServices()
 	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "domain", Origin: "admin"}}
 	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": name, "note": "x"}}}).want(200, "")
-	if o, _, _ := r.c.CatalogOverrideGet("no_redirect", name); !strings.Contains(string(o.Value), `"domain"`) {
-		t.Fatalf("the removal of a domain row did not record domain: %s", o.Value)
-	}
 }
 
-// A build that applied a removal leaves the table without the row, so the delete of the removal reads nothing to judge. The scope the removal
-// recorded stands in for the table's, and a row that returns is judged as it would be if the build had not run yet (A1C2-r2-2).
+// A build that applied a removal leaves the table without the row, so the delete of the removal reads nothing to judge. The scope of the
+// returning row is judged as scope domain, as the host add does over a built removal, because a release or an import run may give it as domain
+// since the removal was written (A1C2-r2-2, A1C3-r1-1, r1-3).
 func TestCatalogDeletingABuiltNeverProxiedRemoveIsJudged(t *testing.T) {
 	setup := func(scope string) (*catRig, store.CatalogOverride) {
 		r := newCatRig(t)
@@ -1292,11 +1290,17 @@ func TestCatalogDeletingABuiltNeverProxiedRemoveIsJudged(t *testing.T) {
 	if len(r.c.overrides) != before {
 		t.Fatalf("a refused delete moved: %d overrides, want %d", len(r.c.overrides), before)
 	}
-	// A removal that recorded nothing reads as domain, so the check fails closed.
-	r.c.overrides[len(r.c.overrides)-1].Value = nil
-	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "covers_service")
-	// A row of scope host covers the one name only.
+	// A removal that hid a host row is judged as domain too: a later release may give the name as domain, and the returning row would then drop the
+	// service domain at the next build (A1C3-r1-1, r1-3).
 	r, rm = setup("host")
+	r.c.domains["netflix"] = append(r.c.domains["netflix"], store.CatalogAdminDomain{Pattern: "cdn.foo.example.test", Kind: "domain", Origin: "admin"})
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "covers_service")
+	// A removal that no build has applied leaves the table row, whose scope host covers the one name only.
+	r = newCatRig(t)
+	r.seedServices()
+	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: "foo.example.test", Scope: "host", Origin: "base"}}
+	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": "foo.example.test", "note": "x"}}}).want(200, "")
+	rm, _, _ = r.c.CatalogOverrideGet("no_redirect", "foo.example.test")
 	r.c.domains["netflix"] = append(r.c.domains["netflix"], store.CatalogAdminDomain{Pattern: "cdn.foo.example.test", Kind: "domain", Origin: "admin"})
 	r.delete("/catalog/overrides/"+rm.ID.String()).want(204, "")
 	r, rm = setup("host")

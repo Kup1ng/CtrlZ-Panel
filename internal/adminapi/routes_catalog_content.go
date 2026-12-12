@@ -1050,14 +1050,6 @@ func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target a
 		// gone (A1C-r3-1, r3-4). A remove override of a row nothing else gives changes no build, and the next add drops it.
 		return nil
 	}
-	if op == audit.CatalogOpRemove && list == "no-redirect" {
-		// The removal keeps the scope the table row had when it was written, because once a build has applied it nothing else can say what it hid, and
-		// the delete of the removal needs it (A1C2-r2-2). It proves nothing later: a release or an import run may give the name as domain while the
-		// removal hides it, so the host add does not read it (A1C2-r3-2). A removal written before this, with no value, reads as domain (overrideScope).
-		value = struct {
-			Scope string `json:"scope"`
-		}{rowScope}
-	}
 	var raw []byte
 	if value != nil {
 		if raw, err = json.Marshal(value); err != nil {
@@ -1231,18 +1223,20 @@ func (s *Server) judgeAfterDelete(g catalogTx, o store.CatalogOverride) error {
 		}
 		// A never-proxied row that comes back must not cover a base or admin domain of a service that is not Iranian: the edit route refuses to add such
 		// a row, and the admin may have added the domain while the removal hid the row. The build would otherwise drop the domain at the next release.
-		// The scope is the table row's while it is there, else the one the removal recorded, and domain when it recorded none, so the check fails closed.
+		// The scope is the table row's while it is there. A removal that a build has applied hides the row from every source, so nothing this route
+		// reads shows what the base or the import give for the name now, and a release or an import run may give it as domain: the row is then judged
+		// as scope domain, the same fail-closed rule the host add applies over a built removal (A1C2-r3-2, A1C3-r1-1, r1-3). The removal records no
+		// scope, because nothing could trust it later.
 		// The table cannot tell a removal that hid only the admin's own add (add, build, remove, build) from one that hid a row of the base or the
-		// import, so such a stale removal is refused too while a service domain covers it or its list is full; the admin frees the place or drops the
-		// service domain first, then deletes the removal. That is the cost of failing closed (A1C2-r3-1). A recorded scope is the table row's at the
-		// time of the removal, so a base that has since made the row domain is read as host here, and only a name the row itself names is judged.
+		// import, so such a stale removal is refused too while a service domain covers the name or its list is full; the admin frees the place or drops
+		// the service domain first, then deletes the removal. That is the cost of failing closed (A1C2-r3-1).
 		if o.Target == "no_redirect" {
 			scope, found, err := g.CatalogNoRedirectScope(o.Key)
 			if err != nil {
 				return err
 			}
 			if !found {
-				scope = overrideScope("no-redirect", o.Value)
+				scope = "domain"
 			}
 			if _, covered, err := g.CatalogCoveredService(o.Key, scope); err != nil || covered {
 				if err != nil {
