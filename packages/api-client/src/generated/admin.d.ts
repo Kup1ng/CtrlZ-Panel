@@ -2175,7 +2175,7 @@ export interface paths {
         put?: never;
         /**
          * Add and remove rows of a list as overrides (p6-catalog 15.1)
-         * @description At most 500 items. A removal of a row an admin added deletes that override; a removal of any other row is a `remove` override. Errors:
+         * @description At most 500 items. A removal of a row an admin added drops that add, and also writes a `remove` override whenever the table holds the row (another source may give it); a removal of any other row is a `remove` override. A `host` add of a never-proxied name is refused as `pattern_invalid` with the field code `scope_narrower` when the table holds the name at scope `domain` or a removal of it exists. Errors:
          *     `not_found`, `pattern_invalid`, `tld_rule`, `covers_service`, `iranian_name`, `validation_failed`.
          */
         post: operations["editCatalogList"];
@@ -2214,7 +2214,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an override (p6-catalog 15.1)
-         * @description The `add` of a service the build has made stays, because a profile may hold the service (8.6): deprecate it instead. The `add` of a service the build has not made yet goes with the domains the admin gave it. Taking an override back can restore a state an edit refuses (a domain another service now holds, a service that is no longer Iranian with an Iranian domain, a list over its limit): the state is judged after the delete and the delete is refused. Errors `not_found`, `service_permanent`, `domain_refused`, `iranian_name`, `pattern_invalid`.
+         * @description The `add` of a service the build has made stays, because a profile may hold the service (8.6): deprecate it instead. The `add` of a service the build has not made yet goes with the domains the admin gave it. Taking an override back can restore a state an edit refuses (a domain another service now holds, a service that is no longer Iranian with an Iranian domain, a list over its limit): the state is judged after the delete and the delete is refused. Taking back the removal of a never-proxied row that would cover a domain of a service that is not Iranian is refused as `covers_service`; a removal that a build has applied is judged as scope `domain`. Errors `not_found`, `service_permanent`, `domain_refused`, `iranian_name`, `covers_service`, `pattern_invalid`.
          */
         delete: operations["deleteCatalogOverride"];
         options?: never;
