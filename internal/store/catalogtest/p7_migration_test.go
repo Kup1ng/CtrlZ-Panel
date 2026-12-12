@@ -1,0 +1,276 @@
+package catalogtest_test
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/testpg"
+)
+
+// Tests of migrations 0139 and 0140 (P7 B1, docs/specs/p7-admin-ops.md 3). Each guard has a case that must be refused and one that must pass,
+// as the role that really calls it; the functions have two tenants. They need Postgres 18 and run on GitHub Actions (D69): nothing here was run
+// when it was written.
+
+// TestP7StatusMoves: the trigger tenants_status_moves says in the database who moves an account's status (3 item 1).
+func TestP7StatusMoves(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	a, b := h.A.Tenant.String(), h.B.Tenant.String()
+	// A tenant that is deleting from now (the trigger tenants_deleting_stamp stamps the clock), set by the superuser as a restore would.
+	deleting := []string{`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'`}
+	old := append(append([]string{}, deleting...), `UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days' WHERE id = '`+b+`'`)
+	phones := fmt.Sprintf(`INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ('%s', '%s', '+989129990001')`, b, h.B.User)
+	suspended := `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = '` + b + `'`
+
+	// Active and suspended move both ways for the admin, in the tenant's own context.
+	_, code := h.p5Rows("admin", &b, nil, `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = $1`, b)
+	want(t, "the admin suspends an active account", code, "")
+	n, code := h.p5Rows("admin", &b, []string{suspended}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	if code != "" || n != 1 {
+		t.Errorf("the admin activates a suspended account: %d rows, SQLSTATE %q", n, code)
+	}
+	// Nobody but a function of ctrlz_scoped begins an erasure, and an admin cannot leave 'deleting'.
+	_, code = h.p5Rows("admin", &b, nil, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, b)
+	want(t, "the admin sets deleting", code, "42501")
+	_, code = h.p5Rows("admin", &b, deleting, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	want(t, "the admin brings a deleting account back", code, "42501")
+	_, code = h.p5Rows("admin", &b, deleting, `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = $1`, b)
+	want(t, "the admin moves a deleting account to suspended", code, "42501")
+	// A superuser session (a restore, 9.7 and 9.9) may.
+	n, code = h.p5Rows("", nil, old, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	if code != "" || n != 1 {
+		t.Errorf("a restore brings a deleting account back: %d rows, SQLSTATE %q", n, code)
+	}
+	// 'active' is refused while the tenant has a number to settle, and passes without one.
+	_, code = h.p5Rows("admin", &b, []string{suspended, phones}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	want(t, "activation with a row in restore_phones", code, "23514")
+	// ... and in no other tenant's context: the check reads the tenant of the call, so a call that does not name this tenant is refused.
+	_, code = h.p5Rows("admin", &a, []string{suspended, phones}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	want(t, "activation of B in A's context", code, "42501")
+	_, code = h.p5Rows("admin", nil, []string{suspended}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	want(t, "activation with no tenant context", code, "42501")
+	// A's phone row does not stop B.
+	n, code = h.p5Rows("admin", &b, []string{suspended, fmt.Sprintf(`INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ('%s', '%s', '+989129990002')`, a, h.A.User)},
+		`UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	if code != "" || n != 1 {
+		t.Errorf("B is activated while only A has a row in restore_phones: %d rows, SQLSTATE %q", n, code)
+	}
+	// The tenant's own role never held UPDATE (status): the grant is what refuses, not the trigger.
+	_, code = h.p5Rows("tenant", &b, nil, `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = $1`, b)
+	want(t, "the tenant sets its status", code, "42501")
+}
+
+// TestP7UserReset: the outcomes of admin_user_reset, in the order of 5.3, and what each leaves.
+func TestP7UserReset(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	a, b := h.A.Tenant.String(), h.B.Tenant.String()
+	bu, au := h.B.User.String(), h.A.User.String()
+	totp := fmt.Sprintf(`UPDATE ctrlz.users SET totp_secret_ct = '\x01'::bytea, totp_enabled_at = now() WHERE id = '%s'; INSERT INTO ctrlz.recovery_codes (tenant_id, user_id, code_hash) VALUES ('%s', '%s', '\x02'::bytea)`, bu, b, bu)
+	call := func(kind string) string {
+		return fmt.Sprintf(`SELECT outcome FROM ctrlz_fn.admin_user_reset('%s', '%s', 'argon2id$new')`, bu, kind)
+	}
+
+	// totp: the seed and the recovery codes go, the ticket, sessions and tokens end, and the trail is written.
+	got, code := h.p5Then("admin", &b, call("totp"), fmt.Sprintf(`SELECT
+		(SELECT (totp_enabled_at IS NULL AND totp_secret_ct IS NULL)::text FROM ctrlz.users WHERE id = '%[1]s') || '/' ||
+		(SELECT count(*) FROM ctrlz.recovery_codes WHERE tenant_id = '%[2]s' AND user_id = '%[1]s')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = '%[2]s' AND kind = 'admin_totp_reset' AND severity = 'critical')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = '%[2]s' AND action = 'admin.reset')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.user_resets WHERE tenant_id = '%[2]s' AND user_id = '%[1]s' AND kind = 'totp')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.alerts WHERE kind = 'user_reset_by_admin')::text || '/' ||
+		(SELECT n FROM ctrlz.admin_action_days WHERE kind = 'reset' AND day = (now() AT TIME ZONE 'UTC')::date)::text`, bu, b), totp)
+	wantVal(t, "a TOTP reset", got, code, "true/0/1/1/1/1/1", "")
+
+	// A's user under B's setting is not found and nothing of A moves.
+	got, code = h.p5Run("admin", &b, []string{totp}, fmt.Sprintf(`SELECT outcome FROM ctrlz_fn.admin_user_reset('%s', 'totp', NULL)`, au))
+	wantVal(t, "A's user under B's setting", got, code, "not_found", "")
+
+	// Nothing to reset: a user with no TOTP, and a user with no passkey and no Enforce.
+	got, code = h.p5Run("admin", &b, nil, call("totp"))
+	wantVal(t, "a TOTP reset of a user with none", got, code, "nothing_to_reset", "")
+	got, code = h.p5Run("admin", &b, []string{`DELETE FROM ctrlz.webauthn_credentials WHERE tenant_id = '` + b + `'`, `UPDATE ctrlz.users SET enforce_passkey = false WHERE id = '` + bu + `'`}, call("passkeys"))
+	wantVal(t, "a passkey reset of a user with none", got, code, "nothing_to_reset", "")
+
+	// A password of the user's own, or none, is replaced only when the login asks for more than the password.
+	own := fmt.Sprintf(`UPDATE ctrlz.users SET must_reset = false, password_expires_at = NULL, totp_enabled_at = NULL, totp_secret_ct = NULL, enforce_passkey = false WHERE id = '%s'; DELETE FROM ctrlz.webauthn_credentials WHERE tenant_id = '%s'`, bu, b)
+	got, code = h.p5Run("admin", &b, []string{own}, call("password"))
+	wantVal(t, "a password of the user's own with nothing else asked", got, code, "use_forgot_password", "")
+	got, code = h.p5Run("admin", &b, []string{own, totp}, call("password"))
+	wantVal(t, "a password of the user's own with TOTP on", got, code, "ok", "")
+	// An admin-issued password of a user with no second factor is AUTH 10.7's re-issue.
+	oneTime := fmt.Sprintf(`UPDATE ctrlz.users SET must_reset = true, password_expires_at = now() + interval '72 hours', totp_enabled_at = NULL, totp_secret_ct = NULL, enforce_passkey = false WHERE id = '%s'; DELETE FROM ctrlz.webauthn_credentials WHERE tenant_id = '%s'`, bu, b)
+	got, code = h.p5Run("admin", &b, []string{oneTime}, call("password"))
+	wantVal(t, "an admin-issued password with no second factor", got, code, "use_reissue", "")
+
+	// too_soon: a reset of another kind in the last day. The same kind again is not.
+	soon := fmt.Sprintf(`INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind) VALUES ('%s', '%s', 'password')`, b, bu)
+	got, code = h.p5Run("admin", &b, []string{totp, soon}, call("totp"))
+	wantVal(t, "a TOTP reset a few minutes after a password reset", got, code, "ok", "")
+	got, code = h.p5Run("admin", &b, []string{totp, soon, `UPDATE ctrlz.user_resets SET kind = 'passkeys'`}, call("totp"))
+	wantVal(t, "a TOTP reset a few minutes after a passkeys reset", got, code, "too_soon", "")
+
+	// daily_limit: the 51st of the day, and the whole body is undone (the seed is still there).
+	full := `INSERT INTO ctrlz.admin_action_days (day, kind, n) VALUES ((now() AT TIME ZONE 'UTC')::date, 'reset', 50)`
+	got, code = h.p5Then("admin", &b, call("totp"), fmt.Sprintf(`SELECT (SELECT totp_enabled_at IS NOT NULL FROM ctrlz.users WHERE id = '%s')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.user_resets WHERE tenant_id = '%s')::text || '/' || (SELECT count(*) FROM ctrlz.notifications WHERE kind = 'admin_totp_reset')::text`, bu, b), totp, full)
+	wantVal(t, "the 51st reset of a day (the reset is undone)", got, code, "true/0/0", "")
+	_ = a
+
+	// Only the admin role calls it.
+	for _, role := range []string{"tenant", "worker", "hub", "compiler", "keytool", "domain_apply"} {
+		_, code := h.p5Run(role, &b, []string{totp}, call("totp"))
+		want(t, role+" calls admin_user_reset", code, "42501")
+	}
+}
+
+// TestP7BeginAndUndoDelete: admin_begin_delete and admin_undo_delete (5.5), the 20 a day, and the open row the purge waits on.
+func TestP7BeginAndUndoDelete(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	a, b := h.A.Tenant.String(), h.B.Tenant.String()
+	begin := `SELECT ctrlz_fn.admin_begin_delete(true)`
+	got, code := h.p5Then("admin", &b, begin, fmt.Sprintf(`SELECT
+		(SELECT status || '/' || (deleted_at IS NOT NULL)::text || '/' || delete_analytics::text FROM ctrlz.tenants WHERE id = '%[1]s') || '/' ||
+		(SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = '%[1]s' AND requested_by = 'admin' AND keep_analytics = false)::text || '/' ||
+		(SELECT count(*) FROM ctrlz.notifications WHERE tenant_id = '%[1]s' AND kind = 'admin_account_delete' AND severity = 'critical')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = '%[1]s' AND action = 'account.delete')::text || '/' ||
+		(SELECT count(*) FROM ctrlz.sessions WHERE tenant_id = '%[1]s' AND revoked_at IS NULL)::text || '/' ||
+		(SELECT status FROM ctrlz.tenants WHERE id = '%[2]s')`, b, a))
+	wantVal(t, "admin_begin_delete", got, code, "deleting/true/true/1/1/1/0/active", "")
+
+	// From deleting it answers tenant_state; with the 20 of the day spent it answers daily_limit and the account stays whole.
+	got, code = h.p5Run("admin", &b, []string{`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'`}, begin)
+	wantVal(t, "a deleting account", got, code, "tenant_state", "")
+	full := `INSERT INTO ctrlz.admin_action_days (day, kind, n) VALUES ((now() AT TIME ZONE 'UTC')::date, 'delete', 20)`
+	got, code = h.p5Then("admin", &b, begin, `SELECT status FROM ctrlz.tenants WHERE id = '`+b+`'`, full)
+	wantVal(t, "the 21st deletion of a day (the account stays active)", got, code, "active", "")
+
+	// Undo: an erasure of an administrator under a day old goes back; a user's own, and an old one, do not.
+	deletingBy := func(by, ago string) []string {
+		return []string{`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'`,
+			`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, requested_at) VALUES ('` + b + `', '` + by + `', true, now() - interval '` + ago + `')`}
+	}
+	undo := `SELECT ctrlz_fn.admin_undo_delete()`
+	got, code = h.p5Then("admin", &b, undo, fmt.Sprintf(`SELECT status || '/' || (deleted_at IS NULL)::text || '/' ||
+		(SELECT count(*) FROM ctrlz.account_erasures WHERE tenant_id = '%[1]s' AND undone_at IS NOT NULL)::text || '/' ||
+		(SELECT count(*) FROM ctrlz.tenant_audit_log WHERE tenant_id = '%[1]s' AND action = 'account.undelete')::text FROM ctrlz.tenants WHERE id = '%[1]s'`, b), deletingBy("admin", "1 hour")...)
+	wantVal(t, "admin_undo_delete", got, code, "active/true/1/1", "")
+	got, code = h.p5Run("admin", &b, deletingBy("user", "1 hour"), undo)
+	wantVal(t, "undoing the user's own deletion", got, code, "not_undoable", "")
+	got, code = h.p5Run("admin", &b, deletingBy("admin", "30 hours"), undo)
+	wantVal(t, "undoing a deletion a day and more old", got, code, "not_undoable", "")
+	got, code = h.p5Run("admin", &b, nil, undo)
+	wantVal(t, "undoing nothing", got, code, "not_undoable", "")
+
+	// The purge waits on an open erasure row.
+	ready := `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'; UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days', purge_seq = 7 WHERE id = '` + b + `'`
+	row := `INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ('` + b + `', 'user', true)`
+	purge := `SELECT ctrlz_fn.worker_purge_tenant('` + b + `')`
+	got, code = h.p5Run("worker", nil, []string{ready}, purge)
+	wantVal(t, "a purge with no erasure row", got, code, "", "CZ003")
+	got, code = h.p5Run("worker", nil, []string{ready, row, `UPDATE ctrlz.account_erasures SET undone_at = now()`}, purge)
+	wantVal(t, "a purge of an undone erasure", got, code, "", "CZ003")
+	got, code = h.p5Run("worker", nil, []string{ready, row}, purge)
+	wantVal(t, "a purge with an open row", got, code, "true", "")
+	// tenant_begin_delete writes the row of the user's own deletion.
+	got, code = h.p5Then("tenant", &b, `SELECT ctrlz_fn.tenant_begin_delete(false)`, `SELECT count(*)::text FROM ctrlz.account_erasures WHERE tenant_id = '`+b+`' AND requested_by = 'user' AND keep_analytics`)
+	wantVal(t, "the user's own deletion", got, code, "1", "")
+}
+
+// TestP7SetNodeTarget: the refusals of admin_set_node_target that need no node, and the roles. The rules of a raise with several nodes
+// (the 180 seconds, the 10 minutes, a node below its target) need rows of nodes with a version_info and are not here.
+func TestP7SetNodeTarget(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	got, code := h.p5Run("admin", nil, nil, fmt.Sprintf(`SELECT ctrlz_fn.admin_set_node_target('%s', 5)`, uuid.New()))
+	wantVal(t, "a node that does not exist", got, code, "not_found", "")
+	got, code = h.p5Run("admin", nil, nil, fmt.Sprintf(`SELECT ctrlz_fn.admin_set_node_target('%s', 0)`, uuid.New()))
+	wantVal(t, "a version of zero", got, code, "not_found", "")
+	for _, role := range []string{"tenant", "worker", "hub", "compiler", "keytool", "domain_apply"} {
+		_, code := h.p5Run(role, nil, nil, fmt.Sprintf(`SELECT ctrlz_fn.admin_set_node_target('%s', 5)`, uuid.New()))
+		want(t, role+" calls admin_set_node_target", code, "42501")
+	}
+	// No role writes the two columns but the function.
+	_, code = h.p5Rows("admin", nil, nil, `UPDATE ctrlz.nodes SET target_version = 5`)
+	want(t, "the admin writes target_version", code, "42501")
+	_, code = h.p5Rows("hub", nil, nil, `UPDATE ctrlz.nodes SET target_set_at = now()`)
+	want(t, "the hub writes target_set_at", code, "42501")
+}
+
+// TestP7AnnouncementsForPlan: an announcement for a plan reaches the tenants of that plan and no others, and a cancelled one nobody.
+func TestP7AnnouncementsForPlan(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	b := h.B.Tenant.String()
+	plan := uuid.New().String()
+	arrange := []string{
+		fmt.Sprintf(`INSERT INTO ctrlz.plans (id, name, max_profiles, max_endpoints, max_clients_per_endpoint, max_authorized_ips, max_api_tokens, max_rules_per_request,
+			max_rules_per_profile, max_wildcards_per_profile, max_realtime_sessions, max_publishes_per_hour, max_ip_claims, description)
+			VALUES ('%s', 'p7-plan', 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 'd')`, plan),
+		fmt.Sprintf(`UPDATE ctrlz.tenants SET plan_id = '%s' WHERE id = '%s'`, plan, b),
+		fmt.Sprintf(`INSERT INTO ctrlz.announcements (audience, plan_id, body, title) VALUES ('plan', '%s', 'for-plan', 'T')`, plan),
+		fmt.Sprintf(`INSERT INTO ctrlz.announcements (audience, plan_id, body, cancelled_at) VALUES ('plan', '%s', 'cancelled', now())`, plan),
+	}
+	count := `SELECT count(*)::text FROM ctrlz_fn.announcements_for_tenant() WHERE body IN ('for-plan', 'cancelled')`
+	got, code := h.p5Run("tenant", &b, arrange, count)
+	wantVal(t, "B, on the plan", got, code, "1", "")
+	a := h.A.Tenant.String()
+	got, code = h.p5Run("tenant", &a, arrange, count)
+	wantVal(t, "A, on another plan", got, code, "0", "")
+	// A plan row with a plan_id and no audience of plan, and the reverse, are refused by the CHECK.
+	_, code = h.p5Rows("admin", nil, nil, fmt.Sprintf(`INSERT INTO ctrlz.announcements (audience, plan_id, body) VALUES ('all', '%s', 'x')`, plan))
+	want(t, "an announcement for all with a plan", code, "23514")
+	_, code = h.p5Rows("admin", nil, nil, `INSERT INTO ctrlz.announcements (audience, body) VALUES ('plan', 'x')`)
+	want(t, "an announcement for a plan with none", code, "23514")
+}
+
+// TestP7DailyBoundHoldsUnderRace: 60 callers of the re-issue at once spend the 50 of a day exactly: 50 answer ok, 10 daily_limit. The count is
+// one upsert whose WHERE holds the bound, so the row lock orders the callers and no one passes it.
+func TestP7DailyBoundHoldsUnderRace(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	b := h.B.Tenant.String()
+	const callers = 60
+	users := make([]uuid.UUID, callers)
+	for i := range users {
+		users[i] = uuid.New()
+		h.exec(`INSERT INTO ctrlz.users (tenant_id, id, phone_e164, password_hash, must_reset, password_expires_at) VALUES ($1, $2, $3, 'x', true, now() + interval '72 hours')`,
+			h.B.Tenant, users[i], fmt.Sprintf("+98912555%04d", i))
+	}
+	t.Cleanup(func() {
+		h.exec(`DELETE FROM ctrlz.user_resets WHERE tenant_id = $1`, h.B.Tenant)
+		h.exec(`DELETE FROM ctrlz.tenant_audit_log WHERE tenant_id = $1 AND action = 'admin.reset'`, h.B.Tenant)
+		h.exec(`DELETE FROM ctrlz.admin_action_days WHERE kind = 'reset'`)
+		for _, u := range users {
+			h.exec(`DELETE FROM ctrlz.users WHERE tenant_id = $1 AND id = $2`, h.B.Tenant, u)
+		}
+	})
+	outcomes := make([]string, callers)
+	conns := make([]*pgx.Conn, callers)
+	for i := range conns {
+		conns[i] = h.fresh() // opened here: a failure to connect is the test's, not a goroutine's
+	}
+	var wg sync.WaitGroup
+	for i := range users {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h.inTx(conns[i], "admin", &b, func(tx pgx.Tx) {
+				if err := tx.QueryRow(h.ctx, `SELECT outcome FROM ctrlz_fn.admin_reissue_one_time_password($1, 'argon2id$new')`, users[i]).Scan(&outcomes[i]); err != nil {
+					outcomes[i] = "error: " + err.Error()
+					return
+				}
+				if err := tx.Commit(h.ctx); err != nil {
+					outcomes[i] = "error: " + err.Error()
+				}
+			})
+		}()
+	}
+	wg.Wait()
+	counts := map[string]int{}
+	for _, o := range outcomes {
+		counts[o]++
+	}
+	if counts["ok"] != 50 || counts["daily_limit"] != 10 {
+		t.Errorf("60 racing re-issues answered %v, want 50 ok and 10 daily_limit", counts)
+	}
+}
