@@ -23,9 +23,13 @@ type Host interface {
 	// DrainWAL runs the `wal` run until its queue is empty, with the database stopped, so the repository holds every segment and
 	// history file of the old timeline (step 3). A point in time later on that timeline has no hole because of what was still queued.
 	DrainWAL(ctx context.Context) error
-	// MoveAsideData moves the data directory of the stopped system to a new name and returns it ("" when there was no data
-	// directory). Nothing is deleted (step 3).
-	MoveAsideData(ctx context.Context) (string, error)
+	// PlanMoveAside names the place the data directory of the stopped system will be moved to, and "" when there is no data directory.
+	// It moves nothing. The name is saved in restore.json before MoveAsideData runs, so a run killed between the move and the save of
+	// the step still knows where the old data went, and `restore cleanup` can find it (P7A5-r4-2).
+	PlanMoveAside(ctx context.Context) (string, error)
+	// MoveAsideData moves the data directory of the stopped system to name, which PlanMoveAside gave. A directory that is gone while
+	// name exists is a move that already happened, and answers nil. Nothing is deleted (step 3).
+	MoveAsideData(ctx context.Context, name string) error
 	// DataDir is the host path of the new data directory, where the base is extracted (step 4).
 	DataDir() string
 	// FeedDir is the host path of the tmpfs the recovery container reads (step 5).
@@ -133,11 +137,22 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			if err := c.Host.DrainWAL(ctx); err != nil {
 				return err
 			}
-			d, err := c.Host.MoveAsideData(ctx)
-			if d != "" { // a second run finds no data directory to move and says so with "": the name of the first move stays
+			if s.PreRestore == "" { // a second run keeps the name the first one saved
+				d, err := c.Host.PlanMoveAside(ctx)
+				if err != nil {
+					return err
+				}
+				if d == "" { // nothing to move: the old data is gone already, and abort stays possible
+					return nil
+				}
+				// Saved before the move, not after: a kill between the two would leave the old data under a name nobody recorded. A
+				// recorded name also means the move may have begun, which is what ends the right to `restore abort`.
 				s.PreRestore = d
+				if err := Save(Path(c.Ops), *s); err != nil {
+					return err
+				}
 			}
-			return err
+			return c.Host.MoveAsideData(ctx, s.PreRestore)
 		}},
 		{4, "extract the base", func(ctx context.Context, s *State) error { return c.extract(p) }},
 		{5, "recovery settings", func(ctx context.Context, s *State) error {
@@ -174,11 +189,6 @@ func (c Config) Run(ctx context.Context, p Plan, lines []catalog.Line) error {
 			continue
 		}
 		if err := s.fn(ctx, &st); err != nil {
-			// A failed step keeps what it learned (a moved-aside name must survive a crash after the move).
-			if s.n == 3 {
-				st.Step = 2
-				_ = Save(Path(c.Ops), st)
-			}
 			return fmt.Errorf("restore: step %d (%s): %w", s.n, s.name, err)
 		}
 		st.Step = s.n
@@ -334,17 +344,27 @@ func (c Config) finish(ctx context.Context, s *State) error {
 	return c.Host.StartServices(ctx)
 }
 
-// Abort drops the record of a restore that has not passed step 2, which touched nothing. After it the services have been stopped and
-// the data moved, and only `restore full` can close the restore.
-func (c Config) Abort() error {
+// Abort drops the record of a restore that has not moved the data aside and starts the services again (9.6 step 2: allowed until step 3
+// is done). A recorded PreRestore means the move began or finished, and after it the old data is not where the services expect it, so
+// only `restore full --resume` can close the restore. A step 3 that failed in the WAL drain, before the name was saved, leaves the data
+// where it was, and abort works.
+func (c Config) Abort(ctx context.Context) error {
 	st, err := Load(Path(c.Ops))
 	if err != nil {
 		return err
 	}
-	if st.Step >= 2 {
-		return errors.New("restore: the services were stopped; finish the restore with `restore full --resume`")
+	if st.Step >= 3 || st.PreRestore != "" {
+		return errors.New("restore: the data was moved aside; finish the restore with `restore full --resume`")
 	}
-	return os.Remove(Path(c.Ops))
+	if err := os.Remove(Path(c.Ops)); err != nil {
+		return err
+	}
+	// Step 1 stopped nothing and step 2 may have stopped some services; starting is idempotent either way. It comes after the record is
+	// removed, since hostlock.RestoreOpen refuses a start while a restore is open.
+	if err := c.Host.StartServices(ctx); err != nil {
+		return fmt.Errorf("restore: the record is removed but the services did not start: %w", err)
+	}
+	return nil
 }
 
 // prepareFeed makes req/ and out/ in the feed and gives req/ to the container's postgres user, which writes its requests there. out/

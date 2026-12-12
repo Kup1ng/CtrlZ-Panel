@@ -32,6 +32,8 @@ type fakeHost struct {
 	needed   string // the segment recovery asks for
 	gotWAL   string
 	promoted time.Time
+	// killAfterMove panics once the data is moved, the way a SIGKILL ends the process before restore.json is written again.
+	killAfterMove bool
 }
 
 func (h *fakeHost) rec(s string) error {
@@ -49,11 +51,22 @@ func (h *fakeHost) InstallConfig(_ context.Context, dir string) error {
 	}
 	return h.rec("config")
 }
-func (h *fakeHost) MoveAsideData(context.Context) (string, error) {
-	return "/var/lib/pre-restore-1", h.rec("move")
+func (h *fakeHost) PlanMoveAside(context.Context) (string, error) {
+	return "/var/lib/pre-restore-1", nil
 }
-func (h *fakeHost) DataDir() string { return h.data }
-func (h *fakeHost) FeedDir() string { return h.feed }
+func (h *fakeHost) MoveAsideData(_ context.Context, name string) error {
+	if name != "/var/lib/pre-restore-1" {
+		h.t.Errorf("the data was moved to %q, not the planned name", name)
+	}
+	err := h.rec("move")
+	if err == nil && h.killAfterMove {
+		panic("killed after the move")
+	}
+	return err
+}
+func (h *fakeHost) StartServices(context.Context) error { return h.rec("start") }
+func (h *fakeHost) DataDir() string                     { return h.data }
+func (h *fakeHost) FeedDir() string                     { return h.feed }
 func (h *fakeHost) Recover(ctx context.Context, rec Recovery, pump func(context.Context) error) (time.Time, string, error) {
 	if err := h.rec("recover"); err != nil {
 		return time.Time{}, "", err
@@ -79,7 +92,6 @@ func (h *fakeHost) ReplayFacts(context.Context, State) (Heads, error) {
 	return Heads{HeadID: 70, CutHeadID: 90, CutHeadHash: strings.Repeat("c", 64)}, h.rec("facts")
 }
 func (h *fakeHost) RestoreOthers(context.Context, State) error { return h.rec("others") }
-func (h *fakeHost) StartServices(context.Context) error        { return h.rec("start") }
 
 type runRig struct {
 	cfg   Config
@@ -254,7 +266,7 @@ func TestStartAndAbort(t *testing.T) {
 	if _, err := r.cfg.Start(ctx, r.in, nil); err == nil {
 		t.Fatal("a second restore was started over the first")
 	}
-	if err := r.cfg.Abort(); err != nil || r.open(t) {
+	if err := r.cfg.Abort(ctx); err != nil || r.open(t) {
 		t.Fatalf("abort at step 1: %v", err)
 	}
 	// A refusal of step 1 records nothing, so the system stays as it is.
@@ -265,13 +277,61 @@ func TestStartAndAbort(t *testing.T) {
 	if _, err := os.Lstat(Path(r.cfg.Ops)); err == nil {
 		t.Fatal("a refused start left restore.json")
 	}
-	// After the services were stopped an abort is refused: only finishing closes it.
+	// Step 2 has stopped the services and step 3 failed in the drain, before anything moved: abort works and starts the services again
+	// (9.6 step 2, P7A5-r4-1).
 	r.in.To = time.Time{}
 	p, _ := r.cfg.Start(ctx, r.in, nil)
+	r.host.failAt = "drain"
+	_ = r.cfg.Run(ctx, p, r.lines)
+	r.host.failAt, r.host.calls = "", nil
+	if err := r.cfg.Abort(ctx); err != nil || r.open(t) {
+		t.Fatalf("abort after step 2: %v", err)
+	}
+	if got := strings.Join(r.host.calls, ","); got != "start" {
+		t.Fatalf("abort did not start the services: %q", got)
+	}
+	// A failed start leaves the record removed and says so.
+	p, _ = r.cfg.Start(ctx, r.in, nil)
+	r.host.failAt = "start"
+	if err := r.cfg.Abort(ctx); err == nil || r.open(t) {
+		t.Fatalf("abort with a service that does not start: %v", err)
+	}
+	r.host.failAt = ""
+	// Once the data is moved aside an abort is refused: only finishing closes it.
+	p, _ = r.cfg.Start(ctx, r.in, nil)
 	r.host.failAt = "move"
 	_ = r.cfg.Run(ctx, p, r.lines)
-	if err := r.cfg.Abort(); err == nil {
-		t.Fatal("abort after the services were stopped")
+	if err := r.cfg.Abort(ctx); err == nil || !r.open(t) {
+		t.Fatalf("abort after the data was moved: %v", err)
+	}
+}
+
+// A kill between the move and the save of step 3 used to lose the name of the old data directory, which `restore cleanup` needs. The
+// name is saved before the move, so the resumed run keeps it, abort is refused, and the host is asked to move to the same name again
+// (P7A5-r4-2).
+func TestKillAfterTheMoveKeepsTheName(t *testing.T) {
+	r := newRunRig(t)
+	ctx := context.Background()
+	p, _ := r.cfg.Start(ctx, r.in, nil)
+	r.host.killAfterMove = true
+	func() {
+		defer func() { _ = recover() }()
+		_ = r.cfg.Run(ctx, p, r.lines)
+		t.Error("the run was not killed")
+	}()
+	st, err := Load(Path(r.cfg.Ops))
+	if err != nil || st.Step != 2 || st.PreRestore != "/var/lib/pre-restore-1" {
+		t.Fatalf("state after the kill: %+v %v", st, err)
+	}
+	if err := r.cfg.Abort(ctx); err == nil {
+		t.Fatal("abort after the data was moved")
+	}
+	r.host.killAfterMove = false
+	if err := r.cfg.Run(ctx, p, r.lines); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := Load(Path(r.cfg.Ops)); st.PreRestore != "/var/lib/pre-restore-1" || st.FinishedAt == "" {
+		t.Fatalf("state after the resume: %+v", st)
 	}
 }
 

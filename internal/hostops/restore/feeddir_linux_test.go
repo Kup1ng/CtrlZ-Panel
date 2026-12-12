@@ -5,30 +5,33 @@ package restore
 import (
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 )
 
 // The container reads out/ as "other". A restore run from a root shell with umask 027 or 077 (a common hardening) used to make out/
-// 0750 or 0700, so no published WAL file was visible and recovery waited out its 600 s and stopped. The modes are set, not masked, and
-// an out/ left by an earlier try with a wrong mode is corrected (P7A5-r3-2). The umask is process-wide, so this test does not run in
-// parallel with another.
-func TestPrepareFeedSetsTheModesWhateverTheUmask(t *testing.T) {
-	for _, mask := range []int{0o027, 0o077} {
-		old := syscall.Umask(mask)
+// 0750 or 0700, so no published WAL file was visible and recovery waited out its 600 s and stopped. The modes are set by chmod and not
+// left to the umask, and a directory left by an earlier try with a wrong mode is corrected (P7A5-r3-2). The test makes the wrong
+// modes itself instead of setting the process umask, since syscall is not allowed in a test file (the escape-hatch lint): a directory
+// that Mkdir made under a strict umask has exactly the modes planted here.
+func TestPrepareFeedSetsTheModesWhateverTheyWere(t *testing.T) {
+	for _, wrong := range []os.FileMode{0o700, 0o750, 0o777} {
 		feed := t.TempDir()
-		// An earlier try left out/ closed to the container.
-		if err := os.Mkdir(filepath.Join(feed, "out"), 0o700); err != nil {
-			syscall.Umask(old)
-			t.Fatal(err)
+		for _, name := range []string{"req", "out"} {
+			p := filepath.Join(feed, name)
+			if err := os.Mkdir(p, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(p, wrong); err != nil {
+				t.Fatal(err)
+			}
 		}
-		c := Config{PGUID: -1}
-		err := c.prepareFeed(feed)
 		fresh := t.TempDir()
-		err2 := c.prepareFeed(fresh)
-		syscall.Umask(old)
-		if err != nil || err2 != nil {
-			t.Fatalf("umask %#o: %v %v", mask, err, err2)
+		c := Config{PGUID: -1}
+		if err := c.prepareFeed(feed); err != nil {
+			t.Fatalf("mode %#o: %v", wrong, err)
+		}
+		if err := c.prepareFeed(fresh); err != nil {
+			t.Fatal(err)
 		}
 		for _, dir := range []string{feed, fresh} {
 			for name, want := range map[string]os.FileMode{"req": 0o700, "out": 0o755} {
@@ -37,7 +40,7 @@ func TestPrepareFeedSetsTheModesWhateverTheUmask(t *testing.T) {
 					t.Fatal(err)
 				}
 				if got := fi.Mode().Perm(); got != want {
-					t.Errorf("umask %#o: %s has mode %#o, want %#o", mask, name, got, want)
+					t.Errorf("start mode %#o: %s has mode %#o, want %#o", wrong, name, got, want)
 				}
 			}
 		}
