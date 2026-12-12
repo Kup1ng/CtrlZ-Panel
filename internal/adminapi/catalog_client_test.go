@@ -1203,3 +1203,37 @@ func TestCatalogListEditScopeChangeAtTheLimitIsNoGrowth(t *testing.T) {
 	r.post("/catalog/lists/no-redirect", map[string]any{"add": []map[string]string{{"pattern": "row.example.test", "scope": "domain", "note": "x"}}}).want(200, "")
 	r.post("/catalog/lists/no-redirect", map[string]any{"add": []map[string]string{{"pattern": "new.example.test", "note": "x"}}}).want(422, "pattern_invalid")
 }
+
+// A remove override of a row the table no longer holds hides what the base or the import gives, so the table cannot show its scope. A host add would
+// drop that remove (one override per key) and the next build would merge the returned domain row with it, with a 200: the way out the message used to
+// give (remove, wait for the build, add again) ended there (A1C2-r1-1, r1-3). It is refused, with nothing written.
+func TestCatalogListEditRefusesAHostAddOverARemovedDomainRow(t *testing.T) {
+	const name = "gone.example.test"
+	host := map[string]any{"add": []map[string]string{{"pattern": name, "scope": "host", "note": "x"}}}
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "domain", Origin: "base"}}
+	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": name, "note": "x"}}}).want(200, "")
+	r.c.lists["no-redirect"] = nil // the build ran: the remove hid the base's row
+	r.post("/catalog/lists/no-redirect", host).want(422, "pattern_invalid")
+	if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "remove" || len(r.c.overrides) != 1 {
+		t.Fatalf("a refused narrowing changed the overrides: %+v %v %d", o, found, len(r.c.overrides))
+	}
+	// A domain add is no narrowing and is taken; a name nothing holds or hides takes the host add.
+	r.post("/catalog/lists/no-redirect", map[string]any{"add": []map[string]string{{"pattern": name, "scope": "domain", "note": "x"}}}).want(200, "")
+	r = newCatRig(t)
+	r.seedServices()
+	r.post("/catalog/lists/no-redirect", host).want(200, "")
+}
+
+// The remove of a request frees the place of a held row, so a swap on a list at its limit is no growth, and an add alone is still refused (A1C2-r1-2).
+func TestCatalogListEditSwapAtTheLimit(t *testing.T) {
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.lists["protected"] = []store.CatalogAdminListRow{{Pattern: "old.example.test", Origin: "base"}}
+	r.c.sizes.Protected = source.MaxProtected
+	row := func(p string) []map[string]string { return []map[string]string{{"pattern": p, "note": "x"}} }
+	r.post("/catalog/lists/protected", map[string]any{"add": row("new.example.test")}).want(422, "pattern_invalid")
+	r.post("/catalog/lists/protected", map[string]any{"remove": row("absent.example.test"), "add": row("new.example.test")}).want(422, "pattern_invalid")
+	r.post("/catalog/lists/protected", map[string]any{"remove": row("old.example.test"), "add": row("new.example.test")}).want(200, "")
+}

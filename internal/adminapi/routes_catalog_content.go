@@ -905,13 +905,25 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 					// override per key, so a row of scope domain that a source other than this add gives cannot be narrowed to a host row: the 200
 					// would leave every name under it never-proxied (A1C-r2-1). The table's origin names only the first of base, admin and import, so
 					// it cannot say whether the add override alone made the domain scope (A1C-r3-2, r3-3, r3-4): any held row of scope domain is
-					// refused, and the way to a narrower row is to remove it, wait for the build, and add it again.
+					// refused. A remove override of a row the table no longer holds hides what the base or the import gives, so the table cannot
+					// show their scope either: the host add would drop that remove (one override per key) and the next build would merge the
+					// returned domain row with it, with a 200 (A1C2-r1-1, r1-3). That is refused as well. The way to a narrower row is to delete
+					// the admin's own override of the name (its add, or its removal), wait for the next build, and add it again; a row that the
+					// base or an import gives as domain comes back at that build and is refused again, because only an admin's own add narrows.
 					if scope == "host" {
 						rs, _, found, err := g.CatalogListRow(string(req.List), pat)
 						if err != nil {
 							return err
 						}
-						if found && rs == "domain" {
+						hidden := false
+						if !found {
+							ov, ovFound, err := g.CatalogOverrideGet(string(target), pat)
+							if err != nil {
+								return err
+							}
+							hidden = ovFound && ov.Op == string(audit.CatalogOpRemove)
+						}
+						if (found && rs == "domain") || hidden {
 							return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "scope_narrower"})
 						}
 					}
@@ -936,11 +948,26 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 				removes = append(removes, add{pattern: pat, note: string(r.Note)})
 			}
 		}
-		// The limit counts the rows the edit would put on the list: an add of a row the list already holds, or the same name twice, writes nothing
-		// (editListRow) and is no growth (A1C-r1-3). A row the list holds in another scope is held too: a change of scope adds none (A1C-r2-2).
+		// The limit counts the rows the list would hold once the whole request is done: an add of a row the list already holds, or the same name
+		// twice, writes nothing (editListRow) and is no growth (A1C-r1-3), a row held in another scope is held too (A1C-r2-2), and a remove of a
+		// held row frees its place, so a swap at the cap is no growth (A1C2-r1-2). The adds run before the removes, so a name in both ends removed.
+		gone, freed := map[string]bool{}, int64(0)
+		for _, r := range removes {
+			if gone[r.pattern] {
+				continue
+			}
+			gone[r.pattern] = true
+			has, err := g.CatalogListHas(string(req.List), r.pattern)
+			if err != nil {
+				return err
+			}
+			if has {
+				freed++
+			}
+		}
 		fresh, seen := int64(0), map[string]bool{}
 		for _, a := range adds {
-			if seen[a.pattern] {
+			if seen[a.pattern] || gone[a.pattern] {
 				continue
 			}
 			seen[a.pattern] = true
@@ -952,7 +979,7 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 				fresh++
 			}
 		}
-		if have+fresh > limit {
+		if have+fresh-freed > limit {
 			return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "limit"})
 		}
 		for _, a := range adds {

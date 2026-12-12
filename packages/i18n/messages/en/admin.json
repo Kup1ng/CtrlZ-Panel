@@ -393,7 +393,7 @@
     "unknown_node": "This node is not in the list.",
     "wildcard_only": "A zone can be named only for a wildcard certificate.",
     "covers_service": "This pattern would also cover a base or admin domain of a service that is not Iranian.",
-    "scope_narrower": "This name is already on the list with its subdomains, and a row for the name alone cannot replace that row. Remove the row, wait for the next build, then add it again.",
+    "scope_narrower": "This name is on the list with its subdomains, or was removed from it, and a row for the name alone cannot replace what the base or an import gives. Delete your own override of the name (its add, or its removal), wait for the next build, then add it again. A name that the base or an import gives with its subdomains cannot be narrowed.",
     "iranian": "This name is Iranian and is never redirected, so it stays on the never-proxied list and cannot be held by a service that is not Iranian.",
     "limit": "This would go over the limit.",
     "not_applicable": "This value does not apply to this request.",

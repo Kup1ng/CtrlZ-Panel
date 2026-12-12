@@ -322,10 +322,12 @@ const (
 )
 
 // CatalogListRow is the table's row of a list for a pattern, with its scope (only the never-proxied list has one) and its origin, whatever overrides
-// are pending. The table is the output of the last build, and the build replays every override on the base, so a row of origin `admin` is there only
-// because an add override produced it: it says nothing about what the next build holds once that override is gone. A row of origin `base` or `import`
-// is what the build gets from the base or the import with no override at all. The list edit route decides what an override must say from that, and
-// not from the table alone, which would drop an admin's row at the next build after a remove and a re-add (A1C-r2-3).
+// are pending. The table is the output of the last build, which replays every override on the base and merges the base, the admin and the import: the
+// row's origin is only the first of those that give it, and its scope the widest. Neither names the full set of sources, so a row of origin `admin`
+// may be given by the import too, and a row of origin `base` and scope `domain` may be a base host row that another source widened. The list edit
+// route reads it for what it can say (a row of scope `host` is host in every source; a row of scope `domain` is not narrowed) and writes an override
+// when it cannot tell, never skipping one on the strength of the origin (A1C-r2-3, A1C-r3-1, A1C2-r1-4). A row the table does not hold says nothing
+// about the sources behind a remove override either: the build hid them.
 func (g GlobalTx) CatalogListRow(list, pattern string) (scope, origin string, found bool, err error) {
 	// One call per statement, so the lint that pins the statements which name the never-proxied table reads each one.
 	switch list {
