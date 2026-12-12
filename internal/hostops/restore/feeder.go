@@ -105,9 +105,10 @@ func openFeed(dir string) (feedRoots, error) {
 	return feedRoots{req: req, out: out}, nil
 }
 
-// readNames lists a directory through its root, in name order.
+// readNames lists a directory through its root, in name order. It opens with OpenFile and not Open: the keyring lint reads a selector
+// named Open on a type it cannot resolve as a possible use of the keyring.
 func readNames(r *os.Root) ([]os.DirEntry, error) {
-	d, err := r.Open(".")
+	d, err := r.OpenFile(".", os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}

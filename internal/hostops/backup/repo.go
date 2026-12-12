@@ -157,9 +157,9 @@ const TempMinAge = time.Hour
 // CleanTemp removes the temporary objects a killed run left (a name that starts with a dot and ends in .tmp) from the named
 // directories of the repository, those older than minAge. A command that holds the host lock passes 0 for the kinds only the host lock
 // writes (base and clickhouse); anything a run without the lock may write (secrets, wal) is cleaned with TempMinAge. It never touches
-// an object or a catalog file.
-func CleanTemp(root string, minAge time.Duration, dirs ...string) error {
-	cutoff := time.Now().Add(-minAge)
+// an object or a catalog file. The caller gives the time (the injected clock), so no age is judged by a second reading of the machine's clock.
+func CleanTemp(root string, now time.Time, minAge time.Duration, dirs ...string) error {
+	cutoff := now.Add(-minAge)
 	old := func(e os.DirEntry) bool {
 		if minAge <= 0 {
 			return true

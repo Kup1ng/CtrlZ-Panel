@@ -96,7 +96,7 @@ func TestWALRunAfterAKill(t *testing.T) {
 	os.WriteFile(filepath.Join(r.env.Paths.Repo, "wal", "00000001", "."+seg4+".zst.age.deadbeef.tmp"), []byte("tmp"), 0o640)
 	// A temporary file of a killed run is hours old; a fresh one belongs to a run that is writing it (P7A5-r2-1).
 	killed := filepath.Join(r.env.Paths.Repo, "wal", "00000001", "."+seg4+".zst.age.deadbeef.tmp")
-	hours := time.Now().Add(-3 * time.Hour)
+	hours := r.now.Add(-3 * time.Hour)
 	if err := os.Chtimes(killed, hours, hours); err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +490,7 @@ func TestWALRunLeavesTheTemporaryObjectOfAnotherRun(t *testing.T) {
 		if err := os.WriteFile(p, []byte("in flight"), 0o640); err != nil {
 			t.Fatal(err)
 		}
-		at := time.Now().Add(-age)
+		at := r.now.Add(-age)
 		if err := os.Chtimes(p, at, at); err != nil {
 			t.Fatal(err)
 		}
@@ -544,7 +544,7 @@ func TestBaseRunKeepsAFreshSecretsObjectWithoutALine(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	at := time.Now().Add(-3 * time.Hour)
+	at := r.now.Add(-3 * time.Hour)
 	if err := os.Chtimes(stale, at, at); err != nil {
 		t.Fatal(err)
 	}

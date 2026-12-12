@@ -49,7 +49,7 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 	}
 	// The host lock is held, so nothing else writes base/ or clickhouse/ and every temporary file there is a killed run's. A `wal` run
 	// writes secrets/ and wal/ without the lock, so those are cleaned by age only (P7A5-r2-1).
-	if err := errors.Join(CleanTemp(e.Paths.Repo, 0, "base", "clickhouse"), CleanTemp(e.Paths.Repo, TempMinAge, "secrets", "wal")); err != nil {
+	if err := errors.Join(CleanTemp(e.Paths.Repo, e.Now(), 0, "base", "clickhouse"), CleanTemp(e.Paths.Repo, e.Now(), TempMinAge, "secrets", "wal")); err != nil {
 		return rep, err
 	}
 	meta, err := e.baseMeta(ctx)
@@ -61,7 +61,7 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 		if last, _, ok := tx.Last(); ok && last.SysID != meta.sysID {
 			return catalog.ErrOtherSystem
 		}
-		return removeOrphanSets(tx, e.Paths.Repo)
+		return removeOrphanSets(tx, e.Paths.Repo, e.Now())
 	}); err != nil {
 		return rep, err
 	}
@@ -125,7 +125,7 @@ func (e *Env) BaseRun(ctx context.Context) (BaseReport, error) {
 // which holds no host lock and may have renamed its object into place a moment before its line: that kind is swept only when the
 // object is older than TempMinAge, which no live writer reaches (P7A5-r2-2). The B6 writer of secrets keeps to that: its line follows
 // its rename within the catalog-lock wait.
-func removeOrphanSets(tx *catalog.Tx, repo string) error {
+func removeOrphanSets(tx *catalog.Tx, repo string, now time.Time) error {
 	lines, err := tx.Lines()
 	if err != nil {
 		return err
@@ -150,7 +150,7 @@ func removeOrphanSets(tx *catalog.Tx, repo string) error {
 				continue
 			}
 			if k == catalog.KindSecrets {
-				if fi, err := ent.Info(); err != nil || time.Since(fi.ModTime()) < TempMinAge {
+				if fi, err := ent.Info(); err != nil || now.Sub(fi.ModTime()) < TempMinAge {
 					continue
 				}
 			}

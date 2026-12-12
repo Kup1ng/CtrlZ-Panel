@@ -12,7 +12,9 @@ dir=${CTRLZ_WALFEED:-/walfeed}
 f=${1:?fetch.sh: the name}
 p=${2:?fetch.sh: the path}
 case "$f" in ''|.*|*[!0-9A-Za-z.]*) fatal "not a WAL file name" ;; esac
-: > "$dir/req/$f" || fatal "the request could not be written"
+# `true`, not `:`: a failed redirection on a special built-in such as `:` ends a POSIX shell with status 2 before `|| fatal` is reached,
+# and 2 is not above 125, so PostgreSQL would read it as an ordinary failure instead of the fatal stop.
+true > "$dir/req/$f" || fatal "the request could not be written"
 waited=0
 limit=${CTRLZ_WALFEED_WAIT:-600}
 while [ "$waited" -lt "$limit" ]; do

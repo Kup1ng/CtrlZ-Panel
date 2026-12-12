@@ -372,6 +372,12 @@ func (c Config) prepareFeed(feed string) error {
 		if !fi.IsDir() {
 			return fmt.Errorf("restore: %s in the feed is not a directory", d.name)
 		}
+		// Mkdir is masked by the umask of the owner's shell, and a directory of an earlier try keeps whatever mode it had. The container
+		// reads out/ as "other", so a 0750 out/ (umask 027) makes every published file invisible and recovery waits out its 600 s and
+		// stops (P7A5-r3-2). The mode is set here, after the Lstat has shown a directory and not a link.
+		if err := root.Chmod(d.name, d.mode); err != nil {
+			return err
+		}
 		if u := c.pguid(); d.owned && u >= 0 {
 			lchown := func() error { return root.Lchown(d.name, u, u) }
 			if c.Chown != nil { // a test that is not root records the call instead
