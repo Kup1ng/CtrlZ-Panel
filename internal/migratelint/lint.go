@@ -122,12 +122,13 @@ func headerOf(text string) (class string, ok bool) {
 var markerLine = regexp.MustCompile(`^\s*--\s*ctrlz:compatible\s+(\S+)\s*$`)
 var gooseLine = regexp.MustCompile(`^\s*--\s*\+goose\b`)
 
-// CompatMigration finds the file that creates schema_compat. found is false while there is none. More than one is an error:
+// CompatMigration finds the file that creates schema_compat. The word is looked for in lower case, as qname reads names: Postgres
+// folds an unquoted CREATE TABLE ctrlz.Schema_Compat to the same table, and a miscased creator must not keep the lint dormant. found is false while there is none. More than one is an error:
 // the floor must be one number.
 func CompatMigration(files []SQLFile) (name string, number int64, found bool, err error) {
 	for _, f := range files {
 		n := FileNumber(f.Name)
-		if n < 0 || !strings.Contains(f.Text, "schema_compat") {
+		if n < 0 || !strings.Contains(strings.ToLower(f.Text), "schema_compat") {
 			continue
 		}
 		toks, terr := tokenize(f.Text)
@@ -372,9 +373,19 @@ func firstValueProblems(f SQLFile, floor int64) []Problem {
 				out = append(out, Problem{File: f.Name, Line: st.line,
 					Msg: fmt.Sprintf("the first min_code is %d, and spec 3 item 14 says it is this file's own number %d", v, floor)})
 			}
-		case "update", "delete", "truncate", "do", "with", "select", "merge", "call":
+		case "grant", "comment":
+			// A GRANT only widens who reads the table. One that gives more than SELECT would let a service write the floor.
+			if st.toks[0].isWord("grant") && !(len(st.toks) > 2 && st.toks[1].isWord("select") && st.toks[2].isWord("on")) {
+				out = append(out, Problem{File: f.Name, Line: st.line, Msg: "schema_compat is read by the services (S) and written by migrations only: GRANT SELECT is the one grant it takes"})
+			}
+		default:
+			if selectGrant(st.toks) || ownerChange(st.toks) {
+				continue
+			}
+			// Anything else on the table (a trigger, a rule, a policy, an ALTER, a function whose body names it) can make the
+			// stored row differ from the INSERT the lint read, so the lint's floor and the table's would differ for good.
 			out = append(out, Problem{File: f.Name, Line: st.line,
-				Msg: "the migration that creates schema_compat only inserts its first value; " + strings.ToUpper(st.toks[0].text) + " could change it"})
+				Msg: "the migration that creates schema_compat only inserts its first value (and grants SELECT on it); " + strings.ToUpper(st.toks[0].text) + " could change the stored value"})
 		}
 	}
 	switch {
@@ -384,6 +395,35 @@ func firstValueProblems(f SQLFile, floor int64) []Problem {
 		out = append(out, Problem{File: f.Name, Msg: "the migration that creates schema_compat inserts one row: the first value is one statement"})
 	}
 	return out
+}
+
+// selectGrant reads the grant macro the generator writes for a grant, SELECT pg_temp.grant_dsl('<table>', '<role>', 'S'), and
+// accepts it only with the read-only spec: the third argument is exactly S.
+func selectGrant(t []token) bool {
+	if len(t) < 8 || !t[0].isWord("select") || !t[1].isWord("pg_temp") || !t[2].isPunct(".") || !t[3].isWord("grant_dsl") || !t[4].isPunct("(") {
+		return false
+	}
+	end := matchingParen(t, 4)
+	if end != len(t)-1 {
+		return false
+	}
+	var args []token
+	for _, x := range t[5:end] {
+		if x.depth == t[4].depth+1 && x.isPunct(",") {
+			continue
+		}
+		args = append(args, x)
+	}
+	return len(args) == 3 && args[0].kind == tkString && args[1].kind == tkString && args[2].kind == tkString && args[2].text == "S"
+}
+
+// ownerChange reads ALTER TABLE <name> OWNER TO <role>, the one ALTER that cannot change a stored value.
+func ownerChange(t []token) bool {
+	if len(t) < 6 || !t[0].isWord("alter") || !t[1].isWord("table") {
+		return false
+	}
+	_, i, ok := qname(t, 2)
+	return ok && i+3 == len(t) && t[i].isWord("owner") && t[i+1].isWord("to") && t[i+2].isName()
 }
 
 // insertedMinCode reads INSERT INTO schema_compat [(columns)] VALUES (a, b, ...) with one row of literals, and returns the
@@ -464,6 +504,10 @@ func matchingParen(t []token, i int) int {
 type objects struct {
 	names map[string]bool
 	fns   map[string][][]string
+	// bodies says why an INSERT or UPDATE of this file may run a body that its text does not name: the file replaces a
+	// function (a trigger or a default of an older table may call it), creates a trigger, or gives a column a default that
+	// calls a function it made. "" when none of these holds.
+	bodies string
 }
 
 func lintExpand(name, text string, off int) []Problem {
@@ -476,6 +520,7 @@ func lintExpand(name, text string, off int) []Problem {
 	for _, st := range stmts {
 		own.register(st.toks)
 	}
+	own.findBodies(stmts)
 	lines := strings.Split(text, "\n")
 	var out []Problem
 	consumed := map[int]bool{}
@@ -579,6 +624,39 @@ func (o objects) register(t []token) {
 	o.names[name] = true
 }
 
+// findBodies sets o.bodies after every statement is registered (a default may call a function that is created below it). The
+// lint does not read function bodies, and a data statement reaches one without naming it through a trigger of a table, a
+// default of a column, or an older trigger whose function this file has just rewritten; so a file that holds one of those
+// may not also write rows without a marker that a reviewer has read.
+func (o *objects) findBodies(stmts []statement) {
+	for _, st := range stmts {
+		t := st.toks
+		kind, _ := createKind(t)
+		switch {
+		case kind == "trigger":
+			o.bodies = "creates a trigger"
+		case (kind == "function" || kind == "procedure") && t[1].isWord("or"):
+			o.bodies = "replaces a function"
+		case (t[0].isWord("create") || t[0].isWord("alter")) && o.defaultCallsOwnFunction(t):
+			o.bodies = "gives a column a default that calls a function made in it"
+		}
+		if o.bodies != "" {
+			return
+		}
+	}
+}
+
+// defaultCallsOwnFunction reports whether a CREATE or ALTER TABLE statement has a DEFAULT or GENERATED expression that calls
+// a function this file created.
+func (o objects) defaultCallsOwnFunction(t []token) bool {
+	for i, x := range t {
+		if x.isAnyWord("default", "generated") && o.callsOwnFunction(t[i+1:]) {
+			return true
+		}
+	}
+	return false
+}
+
 // paramList reads the parameter list that starts at t[i] as one normalised text per parameter: lower-cased, a leading mode and
 // a default left off. ok is false when t[i] is not a "(".
 func paramList(t []token, i int) (params []string, ok bool) {
@@ -671,7 +749,7 @@ func (o objects) judge(t []token) string {
 		if o.callsOwnFunction(t) {
 			return "an " + strings.ToUpper(t[0].text) + " that calls a function made in this file runs a body the lint does not read"
 		}
-		return ""
+		return o.bodiesReason(strings.ToUpper(t[0].text))
 	case "set", "reset", "grant", "comment":
 		return ""
 	case "revoke":
@@ -708,6 +786,14 @@ func (o objects) judge(t []token) string {
 	}
 }
 
+// bodiesReason is why a data statement may not be in a file that can reach a body without naming it, or "".
+func (o objects) bodiesReason(verb string) string {
+	if o.bodies == "" {
+		return ""
+	}
+	return "an " + verb + " in a file that " + o.bodies + " may run a function body the lint does not read"
+}
+
 // withReason reads a statement that starts with WITH: its main verb must be INSERT or UPDATE, and no step of it may DELETE.
 func (o objects) withReason(t []token) string {
 	for _, x := range t {
@@ -724,7 +810,7 @@ func (o objects) withReason(t []token) string {
 			if o.callsOwnFunction(t) {
 				return "a WITH statement that calls a function made in this file runs a body the lint does not read"
 			}
-			return ""
+			return o.bodiesReason("WITH")
 		case x.isAnyWord("select", "delete"):
 			return "WITH ... SELECT can call any function"
 		}

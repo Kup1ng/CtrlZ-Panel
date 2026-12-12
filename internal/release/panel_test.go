@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	signv1 "github.com/Kup1ng/CtrlZ-Shared/gen/ctrlz/sign/v1"
+
+	"github.com/Kup1ng/CtrlZ-Panel/internal/schemacompat"
 )
 
 // panelFixture is a complete set of inputs for BuildPanel: the real repository tree for deploy/ and the rest, and
@@ -74,7 +76,7 @@ func newPanelFixture(t *testing.T) *panelFixture {
 	return &panelFixture{k: k, o: PanelInputs{
 		Repo: repo, Units: units, HostTool: write("ctrlz-host", "elf"), Images: imagesFor(t, plan, "2026.12.1", ""),
 		Debs: debs, Sources: reg, Bundles: bundles, Notices: write("THIRD_PARTY_NOTICES", "notices"),
-		Info:     ReleaseInfo{Release: "2026.12.1", MinFrom: "2026.11.0", Code: "abc", Secrets: []string{"acme_key"}, KeyDomains: []string{}, MinFreeGiB: 10},
+		Info:     ReleaseInfo{Release: "2026.12.1", MinFrom: "2026.11.0", Secrets: []string{"acme_key"}, KeyDomains: []string{}, MinFreeGiB: 10},
 		RootPath: k.rootPath, Out: filepath.Join(t.TempDir(), "panel"), Now: testNow.Unix(),
 	}}
 }
@@ -466,5 +468,64 @@ func TestHoldCopyToChecks(t *testing.T) {
 	}
 	if err := holdCopyToChecks(f.o.Out, m, sums, compose, relYML, archives); err == nil {
 		t.Error("an archive replaced after S5 passed")
+	}
+}
+
+// P7A6-r2-2 and r2-5: release.json code is a number the build computes from the migrations of the tree (the function that
+// gives migrate.Code()), a maintainer's file may leave it out or repeat it, and any other value refuses the build.
+func TestReleaseJSONCodeIsTheHighestMigrationOfTheTree(t *testing.T) {
+	want, err := schemacompat.CodeOf(os.DirFS(filepath.Join("..", "..", "migrations", "postgres")))
+	if err != nil || want < 1 {
+		t.Fatalf("code of the tree: %d, %v", want, err)
+	}
+	read := func(f *panelFixture) ReleaseInfo {
+		raw, err := os.ReadFile(filepath.Join(f.o.Out, "release.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ri ReleaseInfo
+		if err := json.Unmarshal(raw, &ri); err != nil {
+			t.Fatal(err)
+		}
+		return ri
+	}
+	for _, stated := range []int64{0, want} {
+		f := newPanelFixture(t)
+		f.o.Info.Code = stated
+		if _, err := BuildPanel(f.o); err != nil {
+			t.Fatalf("code %d stated: %v", stated, err)
+		}
+		if got := read(f).Code; got != want {
+			t.Errorf("code %d stated: release.json says %d, want %d", stated, got, want)
+		}
+	}
+	for _, stated := range []int64{want - 1, want + 1, 9} {
+		f := newPanelFixture(t)
+		f.o.Info.Code = stated
+		if _, err := BuildPanel(f.o); err == nil || !strings.Contains(err.Error(), "states code") {
+			t.Errorf("code %d stated against %d: %v", stated, want, err)
+		}
+		if _, err := os.Stat(f.o.Out); err == nil {
+			t.Errorf("a refused build left output for code %d", stated)
+		}
+	}
+}
+
+// A code written as text ("9" next to 140 sorts above it as a string) does not decode: the field is a number.
+func TestReleaseInfoCodeIsANumberInTheFile(t *testing.T) {
+	dir := t.TempDir()
+	for body, ok := range map[string]bool{
+		`{"release":"2026.12.1","min_free_gib":10,"code":140}`:   true,
+		`{"release":"2026.12.1","min_free_gib":10}`:              true,
+		`{"release":"2026.12.1","min_free_gib":10,"code":"abc"}`: false,
+		`{"release":"2026.12.1","min_free_gib":10,"code":"9"}`:   false,
+	} {
+		p := filepath.Join(dir, "r.json")
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadReleaseInfo(p); (err == nil) != ok {
+			t.Errorf("%s: err %v, want ok=%v", body, err, ok)
+		}
 	}
 }

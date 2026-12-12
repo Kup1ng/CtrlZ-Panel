@@ -2,6 +2,8 @@ package schemacompat_test
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
 	"strconv"
@@ -133,30 +135,55 @@ func TestCheckRefusesWhenTheEmbeddedMigrationsCannotBeRead(t *testing.T) {
 
 // P7A6-r1-6: from the build that carries schema_compat on, every service runs migrate.CheckCode at start (spec 10.5). The
 // call is wired by the migration of spec 3 item 14 (package C3), so until that file exists nothing is asked; the day it
-// exists this test fails until app.Run makes the call.
-func TestAServiceAsksTheFloorOnceSchemaCompatExists(t *testing.T) {
-	since, err := schemacompat.Since(pgmigrations.Migrations)
-	if err != nil {
-		t.Fatal(err)
-	}
+// exists the test fails until app.Run makes the call. The rule is a function over the migration number and the files of
+// internal/app, so both of its sides run in every build: a test that skipped before C3 would be a skip that CI refuses, and
+// would also leave the scan itself unproven.
+func checkCodeWired(since int64, appFS fs.FS) error {
 	if since == 0 {
-		t.Skip("no migration creates schema_compat yet; package C3 adds the table and the call together")
+		return nil
 	}
-	entries, err := os.ReadDir("../app")
+	entries, err := fs.ReadDir(appFS, ".")
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
-		b, err := os.ReadFile("../app/" + e.Name())
+		b, err := fs.ReadFile(appFS, e.Name())
 		if err != nil {
-			t.Fatal(err)
+			return err
 		}
 		if strings.Contains(string(b), "migrate.CheckCode(") {
-			return
+			return nil
 		}
 	}
-	t.Errorf("migration %d creates schema_compat, and no file of internal/app calls migrate.CheckCode: a service started by hand after ctrlz rollback would run below the floor", since)
+	return fmt.Errorf("migration %d creates schema_compat, and no file of internal/app calls migrate.CheckCode: a service started by hand after ctrlz rollback would run below the floor", since)
+}
+
+func TestAServiceAsksTheFloorOnceSchemaCompatExists(t *testing.T) {
+	since, err := schemacompat.Since(pgmigrations.Migrations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkCodeWired(since, os.DirFS("../app")); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTheCheckCodeGuardSeesTheCallAndItsAbsence(t *testing.T) {
+	wired := fstest.MapFS{"run.go": {Data: []byte("package app\nfunc f() { _ = migrate.CheckCode(ctx, read) }\n")}}
+	bare := fstest.MapFS{
+		"run.go":      {Data: []byte("package app\n")},
+		"run_test.go": {Data: []byte("migrate.CheckCode(")}, // a test file does not count as the service's call
+	}
+	if err := checkCodeWired(0, bare); err != nil {
+		t.Errorf("no schema_compat yet, nothing to ask: %v", err)
+	}
+	if err := checkCodeWired(150, wired); err != nil {
+		t.Errorf("a call exists: %v", err)
+	}
+	if err := checkCodeWired(150, bare); err == nil || !strings.Contains(err.Error(), "migration 150") {
+		t.Errorf("schema_compat exists and no service asks: %v", err)
+	}
 }
