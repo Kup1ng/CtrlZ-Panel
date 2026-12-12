@@ -87,6 +87,17 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 	r := newRig(t)
 	ops := adminOps(t)
 	var logout *apispec.Operation
+	// One session walks the whole document, and admin-write is 60 a minute per session: the walk is not the bound under test, so the clock moves a
+	// minute after every 50 writes, as the other walks of this package do. A route added to the document would otherwise tip the count over.
+	writes := 0
+	pace := func(op apispec.Operation) {
+		if op.Rate != "admin-write" {
+			return
+		}
+		if writes++; writes%50 == 0 {
+			r.ck.add(time.Minute)
+		}
+	}
 
 	// 1. No cookie.
 	anon := r.browser()
@@ -111,6 +122,7 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 			continue
 		}
 		p, body := sampleRequest(t, op)
+		pace(op)
 		res := setup.call(op.Method, p, body, sampleHeader(t, op))
 		if op.Auth == apispec.AdminSetup {
 			if res.Code == 401 || res.Code == 403 {
@@ -135,6 +147,7 @@ func TestEveryAdminOperationIsGated(t *testing.T) {
 			continue
 		}
 		p, body := sampleRequest(t, op)
+		pace(op)
 		res := ready.call(op.Method, p, body, sampleHeader(t, op))
 		if op.Auth == apispec.AdminFresh {
 			fresh++

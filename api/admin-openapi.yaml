@@ -76,6 +76,8 @@ x-ctrlz-patterns:
   b64url: &b64url '^[A-Za-z0-9_-]*$'
   b64urlsome: &b64urlsome '^[A-Za-z0-9_-]+$'
   word: &word '^[a-z][a-z0-9_.-]*$'
+  # The code of a field of an error is a word, or the id of the request that is already running (request_running names it, and a uuid may start with a digit).
+  fieldcode: &fieldcode '^[a-z0-9][a-z0-9_.-]*$'
   key: &key '^[A-Za-z][A-Za-z0-9_.-]*$'
   host: &host '^[A-Za-z0-9.-]*$'
   alpha2: &alpha2 '^[A-Za-z]{2}$'
@@ -2269,6 +2271,553 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/RevokeAccepted"}
         default: {$ref: "#/components/responses/Problem"}
+  # ---- P6 catalogue (p6-catalog 15.1). Tag `nodes` like the P6 operations routes, so the P1 route tables stay about P1 (internal/lint). Every write
+  # is a request row the worker answers or an override row the next build replays; the admin never writes catalogue content (3.2 item 11).
+  /catalog/status:
+    get:
+      tags: [nodes]
+      operationId: getCatalogStatus
+      summary: The current and previous catalogue version, what waits, and the version each node reports (p6-catalog 15.1)
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      responses:
+        "200":
+          description: The status.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogStatus"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/sources:
+    get:
+      tags: [nodes]
+      operationId: listCatalogSources
+      summary: Every source of the registry with its state (p6-catalog 15.1)
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      responses:
+        "200":
+          description: The sources, by id.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogSourceList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/sources/{id}:
+    patch:
+      tags: [nodes]
+      operationId: setCatalogSourceEnabled
+      summary: Switch a source on or off (p6-catalog 15.1)
+      description: |
+        The id of a source may hold a slash (`hagezi/pro`), which a client sends as `%2F`. Errors: `not_found`, `source_required` (`base` stays on).
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/CatalogSourceIdPath"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/UpdateEnabledRequest"}
+      responses:
+        "200":
+          description: The source after the change.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogSourceRow"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/sources/{id}/revisions:
+    get:
+      tags: [nodes]
+      operationId: listCatalogRevisions
+      summary: The newest revisions of a source (p6-catalog 15.1)
+      description: 'Never the body of a revision. At most 50, newest first. Errors: `not_found`.'
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/CatalogSourceIdPath"}
+      responses:
+        "200":
+          description: The revisions.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogRevisionList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/revisions/{id}:
+    get:
+      tags: [nodes]
+      operationId: getCatalogRevision
+      summary: One revision with its counts, sample and licence text (p6-catalog 15.1)
+      description: 'The licence text of the accepted revision of the same source stands beside it when the reason is `licence`. Errors: `not_found`.'
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      responses:
+        "200":
+          description: The revision.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogRevisionDetail"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/revisions/{id}:accept:
+    post:
+      tags: [nodes]
+      operationId: acceptCatalogRevision
+      summary: Ask the worker to accept a held revision (p6-catalog 6.3, 15.1)
+      description: 'Errors: `not_found`, `revision_state` (not held), `request_running`.'
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CatalogDecision"}
+      responses:
+        "202":
+          description: Asked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogAccepted"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/revisions/{id}:reject:
+    post:
+      tags: [nodes]
+      operationId: rejectCatalogRevision
+      summary: Ask the worker to reject a held revision (p6-catalog 6.3, 15.1)
+      description: 'Errors: `not_found`, `revision_state` (not held), `request_running`.'
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CatalogDecision"}
+      responses:
+        "202":
+          description: Asked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogAccepted"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/revisions/{id}:reopen:
+    post:
+      tags: [nodes]
+      operationId: reopenCatalogRevision
+      summary: Ask the worker to reopen a rejected revision (p6-catalog 6.3, 15.1)
+      description: 'Errors: `not_found`, `revision_state` (not rejected), `request_running`.'
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CatalogDecision"}
+      responses:
+        "202":
+          description: Asked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogAccepted"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/versions:
+    get:
+      tags: [nodes]
+      operationId: listCatalogVersions
+      summary: The catalogue versions, newest first (p6-catalog 15.1)
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogVersionPage"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/versions/{v}:
+    get:
+      tags: [nodes]
+      operationId: getCatalogVersion
+      summary: One version with its report (p6-catalog 15.1)
+      description: 'Errors: `not_found`.'
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/CatalogVersionPath"}
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogVersionDetail"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/versions:rebuild:
+    post:
+      tags: [nodes]
+      operationId: rebuildCatalog
+      summary: Ask the worker to build a version now (p6-catalog 6.1, 15.1)
+      description: |
+        `accept_imports` names services whose new import rows the admin takes (8.2 item 5), each with the digest the report showed. A pair that
+        the current version's report does not list, or that is over the limit and cannot be taken, is `revision_state`. Errors: `revision_state`, `request_running`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CatalogRebuildRequest"}
+      responses:
+        "202":
+          description: Asked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogAccepted"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/versions:restore:
+    post:
+      tags: [nodes]
+      operationId: restoreCatalog
+      summary: Ask the worker to go back to the previous version or revision (p6-catalog 6.5, 15.1)
+      description: |
+        With no `source` the previous version; with one, that source's newest previous revision. `base`, `bootmortis` and `geosite/category-ir`
+        go back only by a person, who names the revision the request replaces. Errors: `not_found`, `nothing_to_restore`, `revision_state`,
+        `request_running`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CatalogRestoreRequest"}
+      responses:
+        "202":
+          description: Asked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogAccepted"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/requests/{id}:
+    get:
+      tags: [nodes]
+      operationId: getCatalogRequest
+      summary: The state of a request the admin made (p6-catalog 15.1)
+      description: 'Errors: `not_found`.'
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      responses:
+        "200":
+          description: The request.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogRequestRow"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/filters:
+    get:
+      tags: [nodes]
+      operationId: listCatalogFilterRows
+      summary: The filters with their modes, entries and sources (p6-catalog 15.1)
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      responses:
+        "200":
+          description: The filters.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogFilterRowList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/services:
+    get:
+      tags: [nodes]
+      operationId: listCatalogServiceRows
+      summary: The services of the catalogue, one page (p6-catalog 15.1)
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: {type: string, maxLength: 128, pattern: *pasted}
+        - name: category
+          in: query
+          required: false
+          schema: {type: string, maxLength: 32, pattern: *word}
+        - name: state
+          in: query
+          required: false
+          schema: {type: string, maxLength: 16, enum: [available, deprecated]}
+        - name: flag
+          in: query
+          required: false
+          schema: {$ref: "#/components/schemas/CatalogServiceFlag"}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page, with the categories.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogServicePage"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [nodes]
+      operationId: createCatalogService
+      summary: Add a service as an override (p6-catalog 15.1)
+      description: |
+        The row is an `add` override that the next build replays; the answer is the service as the builder will see it. The slug and the wire id never
+        change and never come back (8.1). Errors: `slug_taken`, `iranian_name`, `domain_refused` (the first field names the reason), `logo_unknown`,
+        `validation_failed`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CatalogServiceCreate"}
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogServiceDetail"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/services/{slug}:
+    get:
+      tags: [nodes]
+      operationId: getCatalogServiceRow
+      summary: One service with its domains by origin and check (p6-catalog 15.1)
+      description: 'Errors: `not_found`.'
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/CatalogSlugPath"}
+      responses:
+        "200":
+          description: The service.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogServiceDetail"}
+        default: {$ref: "#/components/responses/Problem"}
+    patch:
+      tags: [nodes]
+      operationId: patchCatalogService
+      summary: Change a service as an override (p6-catalog 15.1)
+      description: 'Errors: `not_found`, `iranian_name`, `logo_unknown`, `validation_failed`.'
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/CatalogSlugPath"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CatalogServicePatch"}
+      responses:
+        "200":
+          description: The service after the change.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogServiceDetail"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/services/{slug}/domains:
+    post:
+      tags: [nodes]
+      operationId: editCatalogServiceDomains
+      summary: Add and remove domains of a service as overrides (p6-catalog 15.1)
+      description: 'At most 500 items. Errors: `not_found`, `domain_refused`, `iranian_name`, `validation_failed`.'
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/CatalogSlugPath"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CatalogDomainEdit"}
+      responses:
+        "200":
+          description: The service after the change.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogServiceDetail"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/services:check:
+    post:
+      tags: [nodes]
+      operationId: checkCatalogServices
+      summary: Ask the worker to check the service domains now (p6-catalog 8.5, 15.1)
+      description: 'Errors: `request_running`.'
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      responses:
+        "202":
+          description: Asked.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogAccepted"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/lists/{list}:
+    get:
+      tags: [nodes]
+      operationId: listCatalogListRows
+      summary: The rows of one of the three lists, one page (p6-catalog 9.1, 15.1)
+      description: |
+        The never-proxied list is for an admin's eyes only (9.1 item 6): no tenant route returns it. Errors: `not_found` (an unknown list).
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/CatalogListPath"}
+        - name: q
+          in: query
+          required: false
+          schema: {type: string, maxLength: 128, pattern: *pasted}
+        - name: origin
+          in: query
+          required: false
+          schema: {$ref: "#/components/schemas/CatalogOrigin"}
+        - {$ref: "#/components/parameters/Cursor"}
+        - {$ref: "#/components/parameters/Limit"}
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogListPage"}
+        default: {$ref: "#/components/responses/Problem"}
+    post:
+      tags: [nodes]
+      operationId: editCatalogList
+      summary: Add and remove rows of a list as overrides (p6-catalog 15.1)
+      description: |
+        At most 500 items. A removal of a row an admin added drops that add, and also writes a `remove` override whenever the table holds the row (another source may give it); a removal of any other row is a `remove` override. A `host` add of a never-proxied name is refused as `pattern_invalid` with the field code `scope_narrower` when the table holds the name at scope `domain` or a removal of it exists. Errors:
+        `not_found`, `pattern_invalid`, `tld_rule`, `covers_service`, `iranian_name`, `validation_failed`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/CatalogListPath"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CatalogListEdit"}
+      responses:
+        "200":
+          description: The overrides after the change.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogOverrideList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/overrides:
+    get:
+      tags: [nodes]
+      operationId: listCatalogOverrides
+      summary: Every override, in the order the builder replays them (p6-catalog 15.1)
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      responses:
+        "200":
+          description: The overrides.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogOverrideList"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/overrides/{id}:
+    delete:
+      tags: [nodes]
+      operationId: deleteCatalogOverride
+      summary: Remove an override (p6-catalog 15.1)
+      description: |
+        The `add` of a service the build has made stays, because a profile may hold the service (8.6): deprecate it instead. The `add` of a service the build has not made yet goes with the domains the admin gave it. Taking an override back can restore a state an edit refuses (a domain another service now holds, a service that is no longer Iranian with an Iranian domain, a list over its limit): the state is judged after the delete and the delete is refused. Taking back the removal of a never-proxied row that would cover a domain of a service that is not Iranian is refused as `covers_service`; a removal that a build has applied is judged as scope `domain`. Errors `not_found`, `service_permanent`, `domain_refused`, `iranian_name`, `covers_service`, `pattern_invalid`.
+      x-ctrlz-auth: admin-fresh
+      x-ctrlz-rate: admin-write
+      x-ctrlz-token: none
+      parameters:
+        - {$ref: "#/components/parameters/Id"}
+      responses:
+        "204": {description: Removed.}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/coverage:
+    get:
+      tags: [nodes]
+      operationId: getCatalogCoverage
+      summary: The gate lines, the services per category and those with one domain, of the current version (p6-catalog 8.7, 15.1)
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      responses:
+        "200":
+          description: The coverage.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogCoverage"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/geoip:
+    get:
+      tags: [nodes]
+      operationId: getCatalogGeoip
+      summary: The GeoIP files of each kind (p6-catalog 10.1, 15.1)
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      responses:
+        "200":
+          description: The files.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogGeoip"}
+        default: {$ref: "#/components/responses/Problem"}
+  /catalog/geoip/lookup:
+    get:
+      tags: [nodes]
+      operationId: lookupCatalogGeoip
+      summary: What the files in use say about one address (p6-catalog 10.3, 15.1)
+      description: 'Errors: `validation_failed` (the text is not an address).'
+      x-ctrlz-auth: admin
+      x-ctrlz-rate: admin-read
+      x-ctrlz-token: none
+      parameters:
+        - name: addr
+          in: query
+          required: true
+          schema: {type: string, minLength: 2, maxLength: 64, pattern: *ip}
+      responses:
+        "200":
+          description: The answer; a field the files do not know is null.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogGeoipLookup"}
+        default: {$ref: "#/components/responses/Problem"}
 components:
   securitySchemes:
     admin:
@@ -2276,6 +2825,27 @@ components:
       in: cookie
       name: __Host-ctrlz_admin
   parameters:
+    CatalogSourceIdPath:
+      name: id
+      in: path
+      required: true
+      description: A source id of the registry. It may hold a slash, which a client sends as `%2F`.
+      schema: {$ref: "#/components/schemas/CatalogSourceId"}
+    CatalogSlugPath:
+      name: slug
+      in: path
+      required: true
+      schema: {$ref: "#/components/schemas/CatalogSlug"}
+    CatalogListPath:
+      name: list
+      in: path
+      required: true
+      schema: {type: string, maxLength: 16, enum: [protected, no-redirect, infra-denylist]}
+    CatalogVersionPath:
+      name: v
+      in: path
+      required: true
+      schema: {type: integer, format: int64, minimum: 1, maximum: 9007199254740991}
     UpdateClass:
       name: class
       in: path
@@ -2378,7 +2948,7 @@ components:
             required: [name, code]
             properties:
               name: {type: string, maxLength: 64, pattern: *word}
-              code: {type: string, maxLength: 64, pattern: *word}
+              code: {type: string, maxLength: 64, pattern: *fieldcode}
     Empty:
       type: object
       additionalProperties: false
@@ -3925,5 +4495,587 @@ components:
         reason: {type: string, maxLength: 16, enum: [key_compromise, superseded, cessation]}
         done_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
         error_code: {type: string, maxLength: 64, pattern: *word}
+    # ---- P6 catalogue (p6-catalog 15.1). The shapes are the ones of packages/api-client/src/admin/hooks/catalogTypes.ts (A0). A value the type says may be
+    # null is sent as null and not left out (`x-omitempty: false`), so the page reads what the mock of A0 gave it. No schema here holds the body of a
+    # revision, a path of the store, a hash of a file or a key. The sample of a revision and the lists of 9.1 hold domain names: admin only.
+    CatalogSourceId: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9][a-z0-9!./_-]{0,63}$'}
+    CatalogSlug: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'}
+    CatalogClass: {type: string, maxLength: 8, enum: [filters, services, geoip]}
+    CatalogOrigin: {type: string, maxLength: 8, enum: [base, import, admin]}
+    CatalogServiceFlag: {type: string, maxLength: 20, enum: [dead, registered_again, name_unreviewed, one_domain]}
+    CatalogPattern: {type: string, minLength: 1, maxLength: 253, pattern: *host}
+    CatalogPatternIn: {type: string, minLength: 1, maxLength: 512, pattern: *content}
+    CatalogNote: {type: string, minLength: 1, maxLength: 500, pattern: *content}
+    CatalogTime: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+    CatalogCount: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991}
+    CatalogDelta: {type: integer, format: int64, minimum: -9007199254740991, maximum: 9007199254740991}
+    CatalogAccepted:
+      type: object
+      required: [request_id]
+      properties:
+        request_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+    CatalogDecision:
+      type: object
+      additionalProperties: false
+      properties:
+        note: {$ref: "#/components/schemas/CatalogNote"}
+    CatalogRebuildRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        accept_imports:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            additionalProperties: false
+            required: [slug, rows_sha256]
+            properties:
+              slug: {$ref: "#/components/schemas/CatalogSlug"}
+              rows_sha256: {type: string, minLength: 64, maxLength: 64, pattern: '^[0-9a-f]{64}$'}
+    CatalogRestoreRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        source: {$ref: "#/components/schemas/CatalogSourceId"}
+        replaces: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+    CatalogRequestRow:
+      type: object
+      required: [id, kind, state]
+      properties:
+        id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        kind: {type: string, maxLength: 16, enum: [rebuild, accept, reject, reopen, restore, check_domains]}
+        state: {type: string, maxLength: 8, enum: [queued, running, done, failed]}
+        error: {type: string, maxLength: 64, pattern: *text, x-omitempty: false}
+    CatalogVersionChanges:
+      type: object
+      required: [filter_entries_delta, services_delta, never_proxied_added, never_proxied_removed, sources_changed]
+      properties:
+        filter_entries_delta: {$ref: "#/components/schemas/CatalogDelta"}
+        services_delta: {$ref: "#/components/schemas/CatalogDelta"}
+        never_proxied_added: {$ref: "#/components/schemas/CatalogCount"}
+        never_proxied_removed: {$ref: "#/components/schemas/CatalogCount"}
+        sources_changed:
+          type: array
+          maxItems: 128
+          items: {$ref: "#/components/schemas/CatalogSourceId"}
+    CatalogVersionSummary:
+      type: object
+      required: [version, trigger, state, build_ms, changes]
+      properties:
+        version: {type: integer, format: int64, minimum: 1, maximum: 9007199254740991}
+        trigger: {type: string, maxLength: 8, enum: [schedule, admin, bundle, fixture, restore]}
+        state: {type: string, maxLength: 8, enum: [staged, current, previous, retired, failed]}
+        built_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+        released_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+        build_ms: {type: integer, minimum: 0, maximum: 2147483647}
+        changes: {$ref: "#/components/schemas/CatalogVersionChanges"}
+    CatalogGateLine:
+      type: object
+      required: [id, required, passed]
+      properties:
+        id: {type: string, maxLength: 32, pattern: *key}
+        required: {type: boolean}
+        passed: {type: boolean}
+        count: {$ref: "#/components/schemas/CatalogCount"}
+    CatalogKeptService:
+      type: object
+      required: [slug, added, removed, added_sample, removed_sample, rows_sha256]
+      properties:
+        slug: {$ref: "#/components/schemas/CatalogSlug"}
+        added: {$ref: "#/components/schemas/CatalogCount"}
+        removed: {$ref: "#/components/schemas/CatalogCount"}
+        added_sample:
+          type: array
+          maxItems: 5
+          items: {$ref: "#/components/schemas/CatalogPattern"}
+        removed_sample:
+          type: array
+          maxItems: 5
+          items: {$ref: "#/components/schemas/CatalogPattern"}
+        rows_sha256: {type: string, minLength: 64, maxLength: 64, pattern: '^[0-9a-f]{64}$'}
+        reason: {type: string, maxLength: 8, enum: [churn, limit]}
+    CatalogVersionReport:
+      type: object
+      required: [gate, kept_services, drops]
+      properties:
+        gate:
+          type: array
+          maxItems: 64
+          items: {$ref: "#/components/schemas/CatalogGateLine"}
+        kept_services:
+          type: array
+          maxItems: 100
+          items: {$ref: "#/components/schemas/CatalogKeptService"}
+        drops:
+          type: object
+          description: Drops by rule, as counts. A name never appears here.
+          maxProperties: 256
+          patternProperties:
+            '^[a-z][a-z0-9_.-]{0,63}$': {type: integer, minimum: 0, maximum: 9007199254740991}
+          additionalProperties: false
+        truncated: {type: boolean}
+    CatalogVersionDetail:
+      allOf:
+        - $ref: "#/components/schemas/CatalogVersionSummary"
+        - type: object
+          required: [report]
+          properties:
+            report: {$ref: "#/components/schemas/CatalogVersionReport"}
+    CatalogVersionPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: "#/components/schemas/CatalogVersionSummary"}
+        next_cursor: {type: string, maxLength: 128, pattern: *b64url}
+    CatalogNodeVersion:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        name: {type: string, minLength: 1, maxLength: 64, pattern: *text}
+        catalog_version: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, x-omitempty: false}
+    CatalogRestoreSource:
+      type: object
+      required: [source, replaces, person_only]
+      properties:
+        source: {$ref: "#/components/schemas/CatalogSourceId"}
+        replaces: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        leaves: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, x-omitempty: false}
+        person_only: {type: boolean}
+    CatalogStatus:
+      type: object
+      required: [building, held_count, restore_sources, nodes]
+      properties:
+        current:
+          allOf: [{$ref: "#/components/schemas/CatalogVersionSummary"}]
+          x-omitempty: false
+        previous:
+          allOf: [{$ref: "#/components/schemas/CatalogVersionSummary"}]
+          x-omitempty: false
+        building: {type: boolean}
+        failed:
+          type: object
+          x-omitempty: false
+          required: [version, error, at]
+          properties:
+            version: {type: integer, format: int64, minimum: 1, maximum: 9007199254740991}
+            error: {type: string, maxLength: 64, pattern: *text}
+            at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+        held_count: {$ref: "#/components/schemas/CatalogCount"}
+        restore_owed:
+          type: object
+          x-omitempty: false
+          required: [never_proxied_missing]
+          properties:
+            never_proxied_missing: {$ref: "#/components/schemas/CatalogCount"}
+        restore_sources:
+          type: array
+          maxItems: 64
+          items: {$ref: "#/components/schemas/CatalogRestoreSource"}
+        nodes:
+          type: array
+          maxItems: 256
+          items: {$ref: "#/components/schemas/CatalogNodeVersion"}
+    CatalogSourceRow:
+      type: object
+      required: [id, class, feeds, enabled, required, state, failures, licence, max_age_hours, near_limit, rejected_count]
+      properties:
+        id: {$ref: "#/components/schemas/CatalogSourceId"}
+        class: {$ref: "#/components/schemas/CatalogClass"}
+        feeds:
+          type: array
+          maxItems: 64
+          items: {type: string, minLength: 1, maxLength: 64, pattern: *text}
+        enabled: {type: boolean}
+        required: {type: boolean}
+        state: {type: string, maxLength: 8, enum: [ok, failing, stale, held, off]}
+        failures: {type: integer, minimum: 0, maximum: 2147483647}
+        last_checked_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+        last_success_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+        last_error: {type: string, maxLength: 64, pattern: *text, x-omitempty: false}
+        licence: {type: string, maxLength: 32, pattern: *text}
+        max_age_hours: {type: integer, minimum: 0, maximum: 1000000}
+        near_limit: {type: boolean}
+        accepted_entries: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, x-omitempty: false}
+        held_revision_id: {type: string, format: uuid, maxLength: 36, pattern: *uuid, x-omitempty: false}
+        rejected_count: {$ref: "#/components/schemas/CatalogCount"}
+    CatalogSourceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 512
+          items: {$ref: "#/components/schemas/CatalogSourceRow"}
+    CatalogRevisionCounts:
+      type: object
+      required: [entries]
+      properties:
+        entries: {$ref: "#/components/schemas/CatalogCount"}
+        modes:
+          type: object
+          maxProperties: 16
+          patternProperties:
+            '^[a-z][a-z0-9_]{0,31}$': {type: integer, minimum: 0, maximum: 9007199254740991}
+          additionalProperties: false
+    CatalogRevisionRow:
+      type: object
+      required: [id, source_id, state, bytes, counts, origin, reasons, fetched_at, decided_by_person]
+      properties:
+        id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        source_id: {$ref: "#/components/schemas/CatalogSourceId"}
+        state: {type: string, maxLength: 8, enum: [accepted, previous, held, rejected]}
+        upstream_version: {type: string, maxLength: 128, pattern: *text, x-omitempty: false}
+        upstream_time: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+        bytes: {$ref: "#/components/schemas/CatalogCount"}
+        counts: {$ref: "#/components/schemas/CatalogRevisionCounts"}
+        origin: {type: string, maxLength: 8, enum: [online, bundle]}
+        reasons:
+          type: array
+          maxItems: 8
+          items: {type: string, maxLength: 16, enum: [size, churn, parse_rate, range, licence, uncompared, coverage, base]}
+        fetched_at: {$ref: "#/components/schemas/CatalogTime"}
+        decided_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+        decided_by_person: {type: boolean}
+    CatalogRevisionList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 50
+          items: {$ref: "#/components/schemas/CatalogRevisionRow"}
+    CatalogRevisionDetail:
+      allOf:
+        - $ref: "#/components/schemas/CatalogRevisionRow"
+        - type: object
+          required: [sample, added_count, removed_count]
+          properties:
+            sample:
+              type: object
+              required: [added, removed]
+              properties:
+                added:
+                  type: array
+                  maxItems: 100
+                  items: {$ref: "#/components/schemas/CatalogPattern"}
+                removed:
+                  type: array
+                  maxItems: 100
+                  items: {$ref: "#/components/schemas/CatalogPattern"}
+            added_count: {$ref: "#/components/schemas/CatalogCount"}
+            removed_count: {$ref: "#/components/schemas/CatalogCount"}
+            never_proxied_leaving: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991, x-omitempty: false}
+            licence_text: {type: string, minLength: 1, maxLength: 65536, pattern: *multiline}
+            accepted_licence_text: {type: string, minLength: 1, maxLength: 65536, pattern: *multiline}
+            accepted_counts:
+              type: object
+              x-omitempty: false
+              required: [entries]
+              properties:
+                entries: {$ref: "#/components/schemas/CatalogCount"}
+    CatalogFilterMode:
+      type: object
+      required: [id, entries, state, sources]
+      properties:
+        id: {type: string, minLength: 1, maxLength: 32, pattern: *word}
+        entries: {$ref: "#/components/schemas/CatalogCount"}
+        state: {type: string, maxLength: 12, enum: [ok, unavailable, stale]}
+        sources:
+          type: array
+          maxItems: 32
+          items: {$ref: "#/components/schemas/CatalogSourceId"}
+    CatalogFilterRow:
+      type: object
+      required: [slug, name, category, modes]
+      properties:
+        slug: {type: string, minLength: 1, maxLength: 64, pattern: *word}
+        name:
+          type: object
+          required: [fa, en]
+          properties:
+            fa: {type: string, minLength: 1, maxLength: 128, pattern: *prose}
+            en: {type: string, minLength: 1, maxLength: 128, pattern: *text}
+        category: {type: string, maxLength: 64, pattern: *text}
+        modes:
+          type: array
+          maxItems: 16
+          items: {$ref: "#/components/schemas/CatalogFilterMode"}
+    CatalogFilterRowList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 128
+          items: {$ref: "#/components/schemas/CatalogFilterRow"}
+    CatalogServiceRow:
+      type: object
+      required: [slug, category_id, name_en, name_fa, state, iranian, origin, flags, domain_count]
+      properties:
+        slug: {$ref: "#/components/schemas/CatalogSlug"}
+        category_id: {type: string, maxLength: 32, pattern: *word}
+        name_en: {type: string, minLength: 1, maxLength: 128, pattern: *text}
+        name_fa: {type: string, minLength: 1, maxLength: 128, pattern: *prose}
+        logo: {type: string, maxLength: 64, pattern: *text, x-omitempty: false}
+        state: {type: string, maxLength: 16, enum: [available, deprecated]}
+        iranian: {type: boolean}
+        origin: {type: string, maxLength: 8, enum: [base, admin]}
+        flags:
+          type: array
+          maxItems: 4
+          items: {$ref: "#/components/schemas/CatalogServiceFlag"}
+        domain_count: {type: integer, minimum: 0, maximum: 1000000}
+    CatalogServiceCategory:
+      type: object
+      required: [id, name_fa, name_en]
+      properties:
+        id: {type: string, maxLength: 32, pattern: *word}
+        name_fa: {type: string, minLength: 1, maxLength: 128, pattern: *prose}
+        name_en: {type: string, minLength: 1, maxLength: 128, pattern: *text}
+    CatalogServicePage:
+      type: object
+      required: [items, categories]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: "#/components/schemas/CatalogServiceRow"}
+        next_cursor: {type: string, maxLength: 128, pattern: *b64url}
+        categories:
+          type: array
+          maxItems: 32
+          items: {$ref: "#/components/schemas/CatalogServiceCategory"}
+    CatalogDomainKind: {type: string, maxLength: 8, enum: [domain, full]}
+    CatalogServiceDomain:
+      type: object
+      required: [pattern, kind, origin, check]
+      properties:
+        pattern: {$ref: "#/components/schemas/CatalogPattern"}
+        kind: {$ref: "#/components/schemas/CatalogDomainKind"}
+        origin: {$ref: "#/components/schemas/CatalogOrigin"}
+        check: {type: string, maxLength: 8, enum: [unknown, alive, dead]}
+        checked_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+        dead_since: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+        reregistered_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+    CatalogServiceDetail:
+      type: object
+      required: [slug, category_id, name_en, name_fa, state, iranian, origin, flags, wire_id, name_fa_reviewed, risk, single_reviewed, domains]
+      properties:
+        slug: {$ref: "#/components/schemas/CatalogSlug"}
+        category_id: {type: string, maxLength: 32, pattern: *word}
+        name_en: {type: string, minLength: 1, maxLength: 128, pattern: *text}
+        name_fa: {type: string, minLength: 1, maxLength: 128, pattern: *prose}
+        logo: {type: string, maxLength: 64, pattern: *text, x-omitempty: false}
+        state: {type: string, maxLength: 16, enum: [available, deprecated]}
+        iranian: {type: boolean}
+        origin: {type: string, maxLength: 8, enum: [base, admin]}
+        flags:
+          type: array
+          maxItems: 4
+          items: {$ref: "#/components/schemas/CatalogServiceFlag"}
+        wire_id: {type: integer, format: int64, minimum: 0, maximum: 9007199254740991}
+        name_fa_reviewed: {type: boolean}
+        risk: {type: boolean}
+        allowed_regions:
+          type: array
+          x-omitempty: false
+          maxItems: 64
+          items: {type: string, minLength: 2, maxLength: 2, pattern: '^[A-Z]{2}$'}
+        single_reviewed: {type: boolean}
+        domains:
+          type: array
+          maxItems: 2000
+          items: {$ref: "#/components/schemas/CatalogServiceDomain"}
+    CatalogDomainIn:
+      type: object
+      additionalProperties: false
+      required: [pattern, kind]
+      properties:
+        pattern: {$ref: "#/components/schemas/CatalogPatternIn"}
+        kind: {$ref: "#/components/schemas/CatalogDomainKind"}
+    CatalogServiceCreate:
+      type: object
+      additionalProperties: false
+      required: [slug, category, name_en, name_fa, domains, iranian, risk]
+      properties:
+        slug: {$ref: "#/components/schemas/CatalogSlug"}
+        category: {type: string, minLength: 1, maxLength: 32, pattern: *word}
+        name_en: {type: string, minLength: 1, maxLength: 128, pattern: *content}
+        name_fa: {type: string, minLength: 1, maxLength: 128, pattern: *prosebody}
+        domains:
+          type: array
+          maxItems: 500
+          items: {$ref: "#/components/schemas/CatalogDomainIn"}
+        iranian: {type: boolean}
+        risk: {type: boolean}
+        allowed_regions:
+          type: array
+          maxItems: 64
+          items: {type: string, minLength: 2, maxLength: 2, pattern: '^[A-Z]{2}$'}
+        logo: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9][a-z0-9-]{0,63}$'}
+    CatalogServicePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        category: {type: string, minLength: 1, maxLength: 32, pattern: *word}
+        name_en: {type: string, minLength: 1, maxLength: 128, pattern: *content}
+        name_fa: {type: string, minLength: 1, maxLength: 128, pattern: *prosebody}
+        iranian: {type: boolean}
+        risk: {type: boolean}
+        allowed_regions:
+          type: array
+          maxItems: 64
+          items: {type: string, minLength: 2, maxLength: 2, pattern: '^[A-Z]{2}$'}
+        logo: {type: string, minLength: 1, maxLength: 64, pattern: '^[a-z0-9][a-z0-9-]{0,63}$'}
+        state: {type: string, maxLength: 16, enum: [available, deprecated]}
+        name_fa_reviewed: {type: boolean}
+    CatalogDomainEdit:
+      type: object
+      additionalProperties: false
+      properties:
+        add:
+          type: array
+          maxItems: 500
+          items: {$ref: "#/components/schemas/CatalogDomainIn"}
+        remove:
+          type: array
+          maxItems: 500
+          items: {$ref: "#/components/schemas/CatalogPatternIn"}
+    CatalogListRow:
+      type: object
+      required: [pattern, origin, flags]
+      properties:
+        pattern: {$ref: "#/components/schemas/CatalogPattern"}
+        scope: {type: string, maxLength: 8, enum: [domain, host], x-omitempty: false}
+        origin: {$ref: "#/components/schemas/CatalogOrigin"}
+        flags:
+          type: array
+          maxItems: 16
+          items: {type: string, minLength: 1, maxLength: 64, pattern: *text}
+    CatalogListPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: {$ref: "#/components/schemas/CatalogListRow"}
+        next_cursor: {type: string, maxLength: 128, pattern: *b64url}
+    CatalogListEdit:
+      type: object
+      additionalProperties: false
+      properties:
+        add:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            additionalProperties: false
+            required: [pattern, note]
+            properties:
+              pattern: {$ref: "#/components/schemas/CatalogPatternIn"}
+              scope: {type: string, maxLength: 8, enum: [domain, host]}
+              note: {$ref: "#/components/schemas/CatalogNote"}
+        remove:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            additionalProperties: false
+            required: [pattern, note]
+            properties:
+              pattern: {$ref: "#/components/schemas/CatalogPatternIn"}
+              note: {$ref: "#/components/schemas/CatalogNote"}
+    CatalogOverrideRow:
+      type: object
+      required: [id, target, key, op, note, created_at]
+      properties:
+        id: {type: string, format: uuid, maxLength: 36, pattern: *uuid}
+        target: {type: string, maxLength: 16, enum: [service, service_domain, alias, protected, no_redirect, infra_denylist]}
+        key: {type: string, minLength: 1, maxLength: 512, pattern: *content}
+        op: {type: string, maxLength: 8, enum: [add, remove, set]}
+        note: {type: string, maxLength: 500, pattern: *content}
+        created_at: {$ref: "#/components/schemas/CatalogTime"}
+    CatalogOverrideList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 10000
+          items: {$ref: "#/components/schemas/CatalogOverrideRow"}
+    CatalogCategoryCoverage:
+      type: object
+      required: [id, services, one_domain, iranian]
+      properties:
+        id: {type: string, maxLength: 32, pattern: *word}
+        services: {$ref: "#/components/schemas/CatalogCount"}
+        one_domain: {$ref: "#/components/schemas/CatalogCount"}
+        iranian: {$ref: "#/components/schemas/CatalogCount"}
+    CatalogCoverage:
+      type: object
+      required: [gate, categories, iranian, one_domain]
+      properties:
+        version: {type: integer, format: int64, minimum: 1, maximum: 9007199254740991, x-omitempty: false}
+        gate:
+          type: array
+          maxItems: 64
+          items: {$ref: "#/components/schemas/CatalogGateLine"}
+        categories:
+          type: array
+          maxItems: 32
+          items: {$ref: "#/components/schemas/CatalogCategoryCoverage"}
+        iranian:
+          type: array
+          maxItems: 5000
+          items:
+            type: object
+            required: [slug, name_fa, name_en, domains]
+            properties:
+              slug: {$ref: "#/components/schemas/CatalogSlug"}
+              name_fa: {type: string, minLength: 1, maxLength: 128, pattern: *prose}
+              name_en: {type: string, minLength: 1, maxLength: 128, pattern: *text}
+              domains: {$ref: "#/components/schemas/CatalogCount"}
+        one_domain:
+          type: array
+          maxItems: 5000
+          items:
+            type: object
+            required: [slug, single_reviewed]
+            properties:
+              slug: {$ref: "#/components/schemas/CatalogSlug"}
+              single_reviewed: {type: boolean}
+    CatalogGeoipFile:
+      type: object
+      required: [kind, version, built_at, active]
+      properties:
+        kind: {type: string, maxLength: 8, enum: [city, country, asn]}
+        version: {type: string, minLength: 1, maxLength: 64, pattern: *text}
+        built_at: {$ref: "#/components/schemas/CatalogTime"}
+        size_bytes: {$ref: "#/components/schemas/CatalogCount"}
+        active: {type: boolean}
+    CatalogGeoip:
+      type: object
+      required: [files]
+      properties:
+        files:
+          type: array
+          maxItems: 6
+          items: {$ref: "#/components/schemas/CatalogGeoipFile"}
+        next_try_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime, x-omitempty: false}
+    CatalogGeoipLookup:
+      type: object
+      required: [addr]
+      properties:
+        addr: {type: string, minLength: 2, maxLength: 64, pattern: *ip}
+        country: {type: string, minLength: 2, maxLength: 2, pattern: '^[A-Z]{2}$', x-omitempty: false}
+        city: {type: string, maxLength: 256, pattern: *text, x-omitempty: false}
+        asn: {type: integer, format: int64, minimum: 1, maximum: 4294967295, x-omitempty: false}
+        network: {type: string, maxLength: 256, pattern: *text, x-omitempty: false}
 security:
   - admin: []

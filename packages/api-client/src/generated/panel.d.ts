@@ -1061,6 +1061,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/catalog/data-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+         * @description The sources of the current catalogue and the word list of the password check, with the licence and the notice each licence asks for. The
+         *     address is text, never a link. The answer is the same for every tenant and names no tenant, no profile and no domain of a list.
+         */
+        get: operations["listCatalogDataSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/profiles": {
         parameters: {
             query?: never;
@@ -3692,6 +3713,18 @@ export interface components {
             categories: components["schemas"]["Category"][];
             services: components["schemas"]["CatalogService"][];
         };
+        CatalogDataSource: {
+            name: string;
+            address_text: string;
+            licence: string;
+            notice: string;
+            version: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CatalogDataSources: {
+            sources: components["schemas"]["CatalogDataSource"][];
+        };
         EndpointRef: {
             /** Format: uuid */
             id: string;
@@ -6099,6 +6132,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogServiceList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCatalogDataSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sources, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogDataSources"];
                 };
             };
             default: components["responses"]["Problem"];

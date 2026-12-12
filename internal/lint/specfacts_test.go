@@ -361,8 +361,13 @@ func tenantRouteSplit4(t *testing.T) (tenant, profiles, endpoints, blockPage map
 	p2 := tableRouteKeys(t, "p2-profiles.md", "routes-profiles")
 	p3 := tableRouteKeys(t, "p3-endpoints.md", "routes-endpoints")
 	p4b := tableRouteKeys(t, "p4b-proxy.md", "routes-block-page")
+	p6 := tableRouteKeys(t, "p6-catalog.md", "routes-tenant-p6-catalog")
 	tenant, profiles, endpoints, blockPage = map[string]routeFact{}, map[string]routeFact{}, map[string]routeFact{}, map[string]routeFact{}
 	for k, f := range routeFacts(t, api.Tenant()) {
+		if p6[k] {
+			// The catalogue's own table lists it (catalogDataRoutes), so the plain tenant table does not.
+			continue
+		}
 		n := 0
 		for _, in := range []bool{p2[k], p3[k], p4b[k]} {
 			if in {
@@ -383,6 +388,19 @@ func tenantRouteSplit4(t *testing.T) (tenant, profiles, endpoints, blockPage map
 		}
 	}
 	return tenant, profiles, endpoints, blockPage
+}
+
+// catalogDataRoutes are the operations of the table routes-tenant-p6-catalog of the catalogue spec (docs/specs/p6-catalog.md 15.2).
+func catalogDataRoutes(t *testing.T) map[string]routeFact {
+	t.Helper()
+	keys := tableRouteKeys(t, "p6-catalog.md", "routes-tenant-p6-catalog")
+	out := map[string]routeFact{}
+	for k, f := range routeFacts(t, api.Tenant()) {
+		if keys[k] {
+			out[k] = f
+		}
+	}
+	return out
 }
 
 // blockPageRoutes are the operations of the P4b table routes-block-page.

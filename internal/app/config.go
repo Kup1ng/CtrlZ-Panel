@@ -170,9 +170,9 @@ type Config struct {
 	// and must be writable.
 	SpoolDir string
 
-	// GeoIPDir is /srv/ctrlz/geoip (CTRLZ_GEOIP_DIR), the files the worker writes and the api reads for the city and ISP of an address and
-	// the names of networks (p6-catalog 10.3). Api only; empty means no GeoIP, and every place is unknown. A directory that is set but has no
-	// files yet is not an error: the reader keeps looking, because the first import comes after the first start.
+	// GeoIPDir is /srv/ctrlz/geoip (CTRLZ_GEOIP_DIR), the files the worker writes and the api and the admin read (p6-catalog 10.3): the api for the
+	// city and ISP of an address and the names of networks, the admin for the lookup box and the file sizes of the GeoIP tab. Empty means no GeoIP.
+	// A directory that is set but has no files yet is not an error: the reader keeps looking, because the first import comes after the first start.
 	GeoIPDir string
 
 	// CHAddr, CHUser and CHPassword say how the process reaches ClickHouse (CTRLZ_CH_ADDR, CTRLZ_CH_USER, CTRLZ_CH_PASSWORD_FILE). The api
@@ -292,6 +292,9 @@ func LoadConfig(role Role, getenv Getenv) (Config, error) {
 			}
 			c.CHPassword = pw
 		}
+	}
+	if role == RoleAPI || role == RoleAdmin {
+		c.GeoIPDir = getenv("CTRLZ_GEOIP_DIR")
 	}
 	if f := getenv("CTRLZ_NOOP_SMS_FILE"); f != "" {
 		if c.Env == EnvProduction {

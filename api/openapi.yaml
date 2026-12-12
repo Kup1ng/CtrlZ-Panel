@@ -1234,6 +1234,26 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/CatalogServiceList"}
         default: {$ref: "#/components/responses/Problem"}
+  /catalog/data-sources:
+    get:
+      tags: [service-categories]
+      operationId: listCatalogDataSources
+      summary: Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+      description: |
+        The sources of the current catalogue and the word list of the password check, with the licence and the notice each licence asks for. The
+        address is text, never a link. The answer is the same for every tenant and names no tenant, no profile and no domain of a list.
+      x-ctrlz-auth: session
+      x-ctrlz-rate: user-read
+      x-ctrlz-token: read
+      x-ctrlz-lock: none
+      x-ctrlz-outbox: none
+      responses:
+        "200":
+          description: The sources, by name.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/CatalogDataSources"}
+        default: {$ref: "#/components/responses/Problem"}
   /profiles:
     get:
       tags: [profiles]
@@ -5327,6 +5347,24 @@ components:
           type: array
           maxItems: 5000
           items: {$ref: "#/components/schemas/CatalogService"}
+    CatalogDataSource:
+      type: object
+      required: [name, address_text, licence, notice, version, updated_at]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128, pattern: *text}
+        address_text: {type: string, maxLength: 512, pattern: *text}
+        licence: {type: string, maxLength: 32, pattern: *text}
+        notice: {type: string, maxLength: 1024, pattern: *text}
+        version: {type: string, maxLength: 128, pattern: *text}
+        updated_at: {type: string, format: date-time, maxLength: 40, pattern: *datetime}
+    CatalogDataSources:
+      type: object
+      required: [sources]
+      properties:
+        sources:
+          type: array
+          maxItems: 256
+          items: {$ref: "#/components/schemas/CatalogDataSource"}
     EndpointRef:
       type: object
       required: [id, name]

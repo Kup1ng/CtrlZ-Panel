@@ -145,6 +145,14 @@ func (s *Service) Lookup(p netip.Prefix) Info {
 	return lookup(cur.city.reader(), cur.country.reader(), cur.asn.reader(), p)
 }
 
+// Size is the size in bytes of the open file of a kind, for the file table of the admin page, and 0 when that kind is not open.
+func (s *Service) Size(k Kind) int64 {
+	if src := s.cur.Load().src(k); src != nil {
+		return src.r.size
+	}
+	return 0
+}
+
 // NetworkName is the organisation of an AS number, or the number when unknown (10.2).
 func (s *Service) NetworkName(asn uint32) string {
 	var n *Names

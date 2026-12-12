@@ -156,7 +156,7 @@ describe("services", () => {
   it("names the reason of a refused domain", async () => {
     const m = mock();
     const add = (pattern: string) => m.send("POST /catalog/services/{slug}/domains", call("POST", "/catalog/services/example-music/domains", {add: [{pattern, kind: "domain"}]}));
-    for (const [pattern, why] of [["com", "public_suffix"], ["cdn.example.net", "denylist"], ["example-parent.com", "parent"], ["chat.example.com", "other_service"]] as const) {
+    for (const [pattern, why] of [["com", "public_suffix"], ["cdn.example.net", "denylist"], ["chat.example.com", "other_service"]] as const) {
       const r = await add(pattern);
       expect([r.status, code(r.body), reason(r.body)], pattern).toEqual([422, "domain_refused", why]);
     }

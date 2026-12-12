@@ -392,6 +392,12 @@
     "same_node": "Choose two different nodes.",
     "unknown_node": "This node is not in the list.",
     "wildcard_only": "A zone can be named only for a wildcard certificate.",
+    "covers_service": "This pattern would also cover a base or admin domain of a service that is not Iranian.",
+    "scope_narrower": "This name is on the list with its subdomains, or it was removed from the list and a build has applied the removal, and a row for the name alone cannot replace what the base or an import may give. Delete your own override of the name (its add, or its removal) by its id, wait for the next build, then add it again. A name that the base or an import gives with its subdomains cannot be narrowed.",
+    "iranian": "This name is Iranian and is never redirected, so it stays on the never-proxied list and cannot be held by a service that is not Iranian.",
+    "limit": "This would go over the limit.",
+    "not_applicable": "This value does not apply to this request.",
+    "tld_rule": "Names under the Iranian top-level domain are already covered by the suffix rule and are not added one by one.",
     "body": {
       "invalid": "The text was refused. Check the number of placeholders, and remove any link.",
       "too_long": "The text needs more than one billed part. A login-code text or a security notice must fit one part."
@@ -801,6 +807,12 @@
         "activate": "Bundle version activation requested",
         "rollback": "Bundle rollback requested"
       },
+      "catalog": {
+        "source": "Catalogue source switched",
+        "request": "Catalogue change queued for the worker",
+        "override_add": "Catalogue override added",
+        "override_delete": "Catalogue override removed"
+      },
       "update": {
         "class": "Update class switched or fetched now"
       }
@@ -840,15 +852,18 @@
       "old_free_bind_ip": "Earlier free DNS bind IP",
       "old_free_ip": "Earlier free DNS IP",
       "old_proxy_ip": "Earlier proxy IP",
+      "op": "Operation",
       "priority": "Priority",
       "probe_urls": "Probe URLs",
       "proxy_blocked": "Proxy blocked",
       "qps": "Queries per second",
       "renamed": "Renamed",
+      "revision_id": "Revision",
       "revoked_sessions": "Sessions revoked",
       "rewritten": "Rewritten",
       "slot": "Slot",
       "suspended_at_once": "Suspended at once",
+      "target": "Target",
       "tag": "Tag",
       "to": "To",
       "to_enabled": "Is enabled",

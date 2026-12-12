@@ -172,6 +172,21 @@ const (
 	CodeRevokeUploaded   = "revoke_uploaded"
 	CodeRevokeOpen       = "revoke_open"
 	CodeNoNodeBundle     = "no_node_bundle"
+
+	// The catalogue routes of the admin (p6-catalog 15.1, 15.3). The list is P6_CATALOG_ERROR_CODES in packages/api-client/src/errors.ts.
+	// domain_refused names its reason (denylist, public_suffix, other_service, limit) as the code of the field it answers on.
+	CodeSourceRequired   = "source_required"
+	CodeRevisionState    = "revision_state"
+	CodeRequestRunning   = "request_running"
+	CodeNothingToRestore = "nothing_to_restore"
+	CodeSlugTaken        = "slug_taken"
+	CodeServicePermanent = "service_permanent"
+	CodeDomainRefused    = "domain_refused"
+	CodeIranianName      = "iranian_name"
+	CodeLogoUnknown      = "logo_unknown"
+	CodePatternInvalid   = "pattern_invalid"
+	CodeCoversService    = "covers_service"
+	CodeTLDRule          = "tld_rule"
 )
 
 // FieldError names one invalid field. The code is a stable machine value, never

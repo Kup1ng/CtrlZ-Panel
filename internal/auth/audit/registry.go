@@ -41,5 +41,6 @@ func AdminEvents() []AdminEvent {
 		FreeDNSChange{}, DomainChange{}, CertificateUpload{}, CertificateRetire{},
 		XrayConfigCreate{}, XrayConfigUpdate{}, XrayConfigDelete{}, XrayConfigReveal{}, XrayConfigCopy{}, ProxySettingsChange{}, NodeResolverUpdate{}, NodeBindChange{},
 		AcmeSettingsChange{}, AcmeTermsAccepted{}, AcmeAccountDeactivate{}, AcmeIssue{}, CertificateRevoke{}, BundleUpload{}, BundleActivate{}, BundleRollback{}, NodeBundleFetch{}, UpdateClassChange{},
+		CatalogSourceSwitch{}, CatalogRequestQueue{}, CatalogOverrideAdd{}, CatalogOverrideDelete{},
 	}
 }

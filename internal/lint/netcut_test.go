@@ -348,6 +348,10 @@ var netCutAllowed = map[string]string{
 	"internal/geoip/known.go#checkKnown": "looks the twenty compiled-in public addresses (resolvers and root servers, not a client) up in a Country file to see which country answers; it keys no bucket and keeps nothing",
 	"internal/geoip/space.go#irSpace":    "turns the prefixes of a Country file that answer IR into numeric spans (IPv4 addresses, IPv6 /64s) to count the Iranian space of a file for the import's coverage rule; the prefixes are the file's, not a client's, and the spans key no bucket",
 
+	// The admin's GeoIP test box (p6-catalog 15.1): an admin types one address and reads what the DB-IP files say about it. The address is the
+	// admin's own input and not a client's, it is parsed to ask the files and echoed as the typed text, and it is not logged, kept, audited or keyed.
+	"internal/adminapi/routes_catalog_content.go#(Server).LookupCatalogGeoip": "parses the address an admin typed into the GeoIP test box and hands it to the DB-IP lookup, then echoes it; it is not a client address, keys no bucket and keeps nothing",
+
 	// The block page authority (P4b B7): the name constraint of an intermediate excludes every address, which is a mask of zero bits.
 	"internal/hub/hubblock/authority.go#(Authority).IssueIntermediate": "writes the X.509 name constraint of an intermediate that excludes every IPv4 and IPv6 address (a mask of zero bits, so the certificate can sign no address); it names no client address, keys no bucket and keeps nothing",
 

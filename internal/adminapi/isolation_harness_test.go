@@ -111,6 +111,31 @@ func (e *admIso) fixtures() map[string]isolation.Fixture {
 	}
 	tenantB := func() string { return r.env.B.Tenant.String() }
 
+	// The catalogue is global: no tenant owns a row of it, so each write is Elsewhere and each read is a read of the shared content. The seeds are
+	// idempotent (each arrange clears what an earlier fixture left), and the proof is the audit row a write must leave.
+	catClear := func() {
+		e.login()
+		r.env.Exec(t, `DELETE FROM ctrlz.catalog_requests; DELETE FROM ctrlz.catalog_overrides; DELETE FROM ctrlz.catalog_revisions;`)
+	}
+	catSource := `INSERT INTO ctrlz.catalog_sources (id, class) VALUES ('hagezi/light', 'filters') ON CONFLICT (id) DO UPDATE SET enabled = true`
+	catService := `INSERT INTO ctrlz.catalog_service (slug, wire_id, category_id, name_en, name_fa) VALUES ('iso-svc', 61001, 'video', 'Iso', 'ایزو') ON CONFLICT (slug) DO NOTHING`
+	catRevision := func(state string) func() {
+		return func() {
+			catClear()
+			r.env.Exec(t, catSource)
+			r.env.Scan(t, `INSERT INTO ctrlz.catalog_revisions (source_id, sha256, origin, state) VALUES ('hagezi/light', decode(repeat('ab', 32), 'hex'), 'online', '`+state+`') RETURNING id::text`, nil, &e.id)
+		}
+	}
+	catVersions := func() {
+		catClear()
+		r.env.Exec(t, `UPDATE ctrlz.catalog_versions SET state = 'retired' WHERE state = 'previous' AND version <> 990001`)
+		r.env.Exec(t, `INSERT INTO ctrlz.catalog_versions (version, key, state) VALUES (990001, decode(repeat('04', 16), 'hex'), 'previous') ON CONFLICT (version) DO UPDATE SET state = 'previous'`)
+	}
+	audited := func(action string) string {
+		return `SELECT count(*) FROM ctrlz.audit_log WHERE action = '` + action + `'`
+	}
+	post := func(path string, body any) func() *aresp { return func() *aresp { return e.b.post(path, body) } }
+
 	return map[string]isolation.Fixture{
 		"adminLogin": e.elsewhere(200, "opens a console session, which no tenant owns", `SELECT count(*) FROM ctrlz.admin_sessions`,
 			func() { e.seed = e.prepare(true); e.b = r.browser(); r.freeStep(t) },
@@ -525,6 +550,64 @@ VALUES ('panel', 'x', decode('00', 'hex'), now() - interval '1 day', now() + int
 			func() *aresp {
 				return e.b.post("/certificates/"+e.id+":revoke", map[string]any{"reason": "superseded"})
 			}),
+
+		// The catalogue (p6-catalog 15.1). Every operation is the console's, over content that no tenant owns.
+		"getCatalogStatus":     e.reads(login, "/catalog/status", nil),
+		"listCatalogSources":   e.reads(func() { catClear(); r.env.Exec(t, catSource) }, "/catalog/sources", nil),
+		"listCatalogRevisions": e.reads(login, "/catalog/sources/base/revisions", nil),
+		"getCatalogRevision":   e.reads(catRevision("held"), "/catalog/revisions/{id}", nil),
+		"listCatalogVersions":  e.reads(login, "/catalog/versions", nil),
+		"getCatalogVersion":    e.reads(catVersions, "/catalog/versions/990001", nil),
+		"getCatalogRequest": e.reads(func() {
+			catClear()
+			r.env.Scan(t, `INSERT INTO ctrlz.catalog_requests (kind, params_sha256) VALUES ('rebuild', decode(repeat('cd', 32), 'hex')) RETURNING id::text`, nil, &e.id)
+		}, "/catalog/requests/{id}", nil),
+		"listCatalogFilterRows":  e.reads(login, "/catalog/filters", nil),
+		"listCatalogServiceRows": e.reads(login, "/catalog/services", nil),
+		"getCatalogServiceRow":   e.reads(func() { e.login(); r.env.Exec(t, catService) }, "/catalog/services/iso-svc", nil),
+		"listCatalogListRows":    e.reads(login, "/catalog/lists/protected", nil),
+		"listCatalogOverrides":   e.reads(login, "/catalog/overrides", nil),
+		"getCatalogCoverage":     e.reads(login, "/catalog/coverage", nil),
+		"getCatalogGeoip":        e.reads(login, "/catalog/geoip", nil),
+		"lookupCatalogGeoip": e.reads(func() {
+			r.h = r.handler(t, func(d *Deps) { d.GeoIP = &fakeGeo{} })
+			e.login()
+		}, "/catalog/geoip/lookup?addr=192.0.2.1", nil),
+
+		"setCatalogSourceEnabled": e.elsewhere(200, "switches a source of the catalogue, a row no tenant owns", audited("catalog.source"),
+			func() { catClear(); r.env.Exec(t, catSource) },
+			func() *aresp {
+				return e.b.call("PATCH", "/catalog/sources/hagezi%2Flight", map[string]any{"enabled": false})
+			}),
+		"acceptCatalogRevision": e.elsewhere(202, "asks the worker to accept a held revision", audited("catalog.request"), catRevision("held"),
+			func() *aresp { return e.b.post("/catalog/revisions/"+e.id+":accept", map[string]any{}) }),
+		"rejectCatalogRevision": e.elsewhere(202, "asks the worker to reject a held revision", audited("catalog.request"), catRevision("held"),
+			func() *aresp { return e.b.post("/catalog/revisions/"+e.id+":reject", map[string]any{}) }),
+		"reopenCatalogRevision": e.elsewhere(202, "asks the worker to offer a rejected revision again", audited("catalog.request"), catRevision("rejected"),
+			func() *aresp { return e.b.post("/catalog/revisions/"+e.id+":reopen", map[string]any{}) }),
+		"rebuildCatalog": e.elsewhere(202, "asks the worker for a build", audited("catalog.request"), catClear, post("/catalog/versions:rebuild", map[string]any{})),
+		"restoreCatalog": e.elsewhere(202, "asks the worker to return to the previous version", audited("catalog.request"), catVersions,
+			post("/catalog/versions:restore", map[string]any{})),
+		"checkCatalogServices": e.elsewhere(202, "asks the worker to check the domains", audited("catalog.request"), catClear, post("/catalog/services:check", nil)),
+		"createCatalogService": e.elsewhere(201, "writes the overrides of a new service", audited("catalog.override_add"), catClear,
+			post("/catalog/services", map[string]any{"slug": "iso-new", "category": "video", "name_en": "Iso", "name_fa": "ایزو", "iranian": false, "risk": false,
+				"domains": []map[string]string{{"pattern": "iso-new.example.test", "kind": "domain"}}})),
+		"patchCatalogService": e.elsewhere(200, "writes the override of a change to a service", audited("catalog.override_add"),
+			func() { catClear(); r.env.Exec(t, catService) },
+			func() *aresp {
+				return e.b.call("PATCH", "/catalog/services/iso-svc", map[string]any{"name_en": "Renamed"})
+			}),
+		"editCatalogServiceDomains": e.elsewhere(200, "writes the overrides of a change to a service's domains", audited("catalog.override_add"),
+			func() { catClear(); r.env.Exec(t, catService) },
+			post("/catalog/services/iso-svc/domains", map[string]any{"add": []map[string]string{{"pattern": "iso-two.example.test", "kind": "domain"}}})),
+		"editCatalogList": e.elsewhere(200, "writes the override of a change to a list", audited("catalog.override_add"), catClear,
+			post("/catalog/lists/protected", map[string]any{"add": []map[string]string{{"pattern": "iso.example.test", "note": "x"}}})),
+		"deleteCatalogOverride": e.elsewhere(204, "takes back an override", audited("catalog.override_delete"),
+			func() {
+				catClear()
+				r.env.Scan(t, `INSERT INTO ctrlz.catalog_overrides (target, key, op) VALUES ('protected', 'iso.example.test', 'add') RETURNING id::text`, nil, &e.id)
+			},
+			func() *aresp { return e.b.call("DELETE", "/catalog/overrides/"+e.id, nil) }),
 	}
 }
 

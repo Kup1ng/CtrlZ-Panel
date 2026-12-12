@@ -99,6 +99,7 @@ type Mapped struct {
 	Reader *maxminddb.Reader
 	unmap  func() error
 	once   sync.Once
+	size   int64 // the size the check judged, which is the size mapped
 }
 
 // Close closes the reader and unmaps the file.
@@ -144,7 +145,7 @@ func openMMDBAfterCheck(root *os.Root, dir, name string, between func()) (*Mappe
 	if openErr != nil {
 		return nil, openErr
 	}
-	return &Mapped{Reader: rd, unmap: unmap}, nil
+	return &Mapped{Reader: rd, unmap: unmap, size: st.Size()}, nil
 }
 
 // readSmall reads a whole file of at most limit bytes through the root.

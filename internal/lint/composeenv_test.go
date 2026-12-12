@@ -82,7 +82,7 @@ var composeEnvTable = map[string]map[string]string{
 		"CTRLZ_ADMIN_HOST": "${CTRLZ_ADMIN_HOST:-admin.localhost}", "CTRLZ_ARGON2_BUDGET_MIB": "${CTRLZ_ADMIN_ARGON2_BUDGET_MIB:-64}",
 		"CTRLZ_ARGON2_CONCURRENCY": "1", "CTRLZ_DB_MAX_CONNS": "${CTRLZ_ADMIN_DB_MAX_CONNS:-5}", "CTRLZ_DB_PASSWORD_FILE": composeEnvFile,
 		"CTRLZ_LISTEN": ":8081", "CTRLZ_PANEL_HOST": "${CTRLZ_PANEL_HOST:-panel.localhost}", "CTRLZ_TRUSTED_PROXY": "10.213.78.200",
-		"CTRLZ_HUB_HOST": "${CTRLZ_HUB_HOST:-localhost}", "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust",
+		"CTRLZ_HUB_HOST": "${CTRLZ_HUB_HOST:-localhost}", "CTRLZ_HUB_PUBLIC_DIR": "/var/lib/ctrlz/hub_public", "CTRLZ_BUNDLES_DIR": "/srv/ctrlz/bundles", "CTRLZ_GEOIP_DIR": "/srv/ctrlz/geoip", "CTRLZ_TRUST_DIR": "/etc/ctrlz/trust",
 		"CTRLZ_INBOX_DIR": "/srv/ctrlz/inbox", "CTRLZ_ACME_KEY_PUB_FILE": composeEnvFile,
 		"CTRLZ_WILDCARD_INTAKE_PUB_FILE": composeEnvFile, "CTRLZ_WEB_INTAKE_PUB_FILE": composeEnvFile,
 		"CTRLZ_VALKEY_ADDR": "valkey-admin:6379", "CTRLZ_VALKEY_PASSWORD_FILE": composeEnvFile, "CTRLZ_VALKEY_USER": "admin",

@@ -86,6 +86,8 @@ func adminEvents() []audit.AdminEvent {
 		audit.AcmeAccountDeactivate{CA: audit.AcmeLetsEncrypt}, audit.AcmeIssue{Order: id, Kind: audit.CertWildcard, Purpose: audit.PurposeTest}, audit.CertificateRevoke{Certificate: id, Reason: audit.ReasonKeyCompromise, Rows: 3},
 		audit.BundleUpload{Upload: id, SizeBytes: 1 << 20}, audit.BundleActivate{Bundle: id, Kind: audit.BundleGeoIP, Version: 202612061200}, audit.BundleRollback{Bundle: id, Kind: audit.BundleFilters, Version: 5},
 		audit.NodeBundleFetch{Node: id, Kind: audit.BundleXray, Version: 7}, audit.UpdateClassChange{Class: audit.ClassDNSRoot, Enabled: true, Fetch: false},
+		audit.CatalogSourceSwitch{Class: audit.CatalogClassFilters, Enabled: false}, audit.CatalogRequestQueue{Request: id, Kind: audit.CatalogAccept, Revision: id},
+		audit.CatalogOverrideAdd{Override: id, Kind: audit.CatalogTargetService, Op: audit.CatalogOpAdd}, audit.CatalogOverrideDelete{Override: id, Kind: audit.CatalogTargetNoRedirect, Op: audit.CatalogOpRemove},
 	}
 }
 

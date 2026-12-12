@@ -34,7 +34,8 @@ type opsRig struct {
 }
 
 type opsEnvelope struct {
-	Code string `json:"code"`
+	Code   string             `json:"code"`
+	Fields []httpx.FieldError `json:"fields,omitempty"`
 }
 
 func newOpsRig(t *testing.T) *opsRig {
@@ -76,7 +77,7 @@ func (r *opsRig) router(admin uuid.UUID) http.Handler {
 func writeOpsErr(w http.ResponseWriter, e *httpx.Error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(e.Status)
-	_ = json.NewEncoder(w).Encode(opsEnvelope{Code: e.Code})
+	_ = json.NewEncoder(w).Encode(opsEnvelope{Code: e.Code, Fields: e.Fields})
 }
 
 type opsResp struct {

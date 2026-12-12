@@ -92,11 +92,19 @@ type Deps struct {
 	// EABSealer seals an EAB HMAC to the public half of acme_key (p6-ops 3.3). Nil makes PUT /settings/acme with eab answer service_unavailable;
 	// nothing the admin holds opens a sealed value.
 	EABSealer EABSealer
+	// LogoKnown says whether the icon set has a logo with this slug (p6-catalog 8.8); the catalogue routes answer logo_unknown for one it does
+	// not. Nil is internal/catalog/logos.Known.
+	LogoKnown func(slug string) bool
+	// GeoIP answers GET /catalog/geoip/lookup from the files the geoip service holds (p6-catalog 10.3). Nil answers service_unavailable.
+	GeoIP GeoIPReader
 	// TrustedProxies are the peers that may set X-Forwarded-For (CTRLZ_TRUSTED_PROXY).
 	TrustedProxies []netip.Prefix
 	// NewOneTime replaces password.NewOneTime; only tests set it, to plant a
 	// canary and prove the generated password reaches no log (18.4).
 	NewOneTime func() (secret.String, error)
+
+	// catalogStore replaces the admin's store for the catalogue routes. Only the handler tests set it, with a fake.
+	catalogStore catalogStore
 
 	// opsStore replaces the admin's store for the P6 operations routes. Only the handler tests set it, with a fake.
 	opsStore opsStore

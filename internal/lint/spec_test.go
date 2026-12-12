@@ -100,6 +100,24 @@ func withP6Audit(t *testing.T, base specTable) specTable {
 	return out
 }
 
+// withP6CatalogAudit adds the rows of the table audit-admin-p6catalog of the catalogue spec (docs/specs/p6-catalog.md 15.1) the same way: the
+// events of the catalogue routes are written beside their routes. The table has the columns of the AUTH one.
+func withP6CatalogAudit(t *testing.T, base specTable) specTable {
+	t.Helper()
+	cat, problems := markedTables(readSpecFile(t, "p6-catalog.md"))
+	if len(problems) > 0 {
+		t.Fatal(strings.Join(problems, "\n"))
+	}
+	extra, ok := cat["audit-admin-p6catalog"]
+	if !ok {
+		t.Fatal("the catalogue spec has no table marked <!-- spec-fact: audit-admin-p6catalog -->")
+	}
+	out := base
+	out.rows = append(append([][]string(nil), base.rows...), extra.rows...)
+	out.lines = append(append([]int(nil), base.lines...), extra.lines...)
+	return out
+}
+
 // proseSections are the sections whose prose may not repeat a life of keyring.Uses.
 var proseSections = []string{"8.1", "8.2", "8.3", "8.4", "8.5"}
 
@@ -140,7 +158,7 @@ func TestSpecFactTables(t *testing.T) {
 		})
 	}
 	run("audit-tenant", compareAudit(tables["audit-tenant"], tenantAudit, false))
-	run("audit-admin", compareAudit(withP6Audit(t, withP4bAudit(t, withP4Audit(t, tables["audit-admin"]))), adminAudit, true))
+	run("audit-admin", compareAudit(withP6CatalogAudit(t, withP6Audit(t, withP4bAudit(t, withP4Audit(t, tables["audit-admin"])))), adminAudit, true))
 	run("keyring-domains", compareDomains(tables["keyring-domains"], keyring.Domains()))
 	run("keyring-uses", compareUses(tables["keyring-uses"], keyring.Uses()))
 	run("keyring-prose", compareLifetimeProse(sections, keyring.Uses()))
@@ -174,6 +192,15 @@ func TestSpecFactTables(t *testing.T) {
 		t.Fatal("\n" + strings.Join(p4bproblems, "\n"))
 	}
 	run("routes-block-page", compareRoutes(p4btables["routes-block-page"], blockPageRoutes(t)))
+	// The tenant route of the catalogue is compared against its own table in the catalogue spec (docs/specs/p6-catalog.md 15.2).
+	cattables, catproblems := markedTables(readSpecFile(t, "p6-catalog.md"))
+	if _, ok := cattables["routes-tenant-p6-catalog"]; !ok {
+		catproblems = append(catproblems, "the catalogue spec has no table marked <!-- spec-fact: routes-tenant-p6-catalog -->")
+	}
+	if len(catproblems) > 0 {
+		t.Fatal("\n" + strings.Join(catproblems, "\n"))
+	}
+	run("routes-tenant-p6-catalog", compareRoutes(cattables["routes-tenant-p6-catalog"], catalogDataRoutes(t)))
 	run("routes-admin", compareRoutes(tables["routes-admin"], adminRoutes(t)))
 	run("admin-fresh", compareFresh(tables["admin-fresh"], adminRoutes(t)))
 	ix := buildTestIndex(t)

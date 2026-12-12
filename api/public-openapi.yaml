@@ -385,6 +385,27 @@ paths:
       tags:
         - block-page
       x-ctrlz-token: read
+  /catalog/data-sources:
+    get:
+      description: |
+        The sources of the current catalogue and the word list of the password check, with the licence and the notice each licence asks for. The
+        address is text, never a link. The answer is the same for every tenant and names no tenant, no profile and no domain of a list.
+      operationId: listCatalogDataSources
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatalogDataSources'
+          description: The sources, by name.
+        default:
+          $ref: '#/components/responses/Problem'
+      security:
+        - apiToken: []
+      summary: Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+      tags:
+        - service-categories
+      x-ctrlz-token: read
   /catalog/filters:
     get:
       description: |
@@ -3708,6 +3729,52 @@ components:
         - fingerprint
         - not_before
         - not_after
+      type: object
+    CatalogDataSource:
+      properties:
+        address_text:
+          maxLength: 512
+          pattern: ^[^\p{C}]*$
+          type: string
+        licence:
+          maxLength: 32
+          pattern: ^[^\p{C}]*$
+          type: string
+        name:
+          maxLength: 128
+          minLength: 1
+          pattern: ^[^\p{C}]*$
+          type: string
+        notice:
+          maxLength: 1024
+          pattern: ^[^\p{C}]*$
+          type: string
+        updated_at:
+          format: date-time
+          maxLength: 40
+          pattern: ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,16}(Z|[+-][0-9]{2}:[0-9]{2})$
+          type: string
+        version:
+          maxLength: 128
+          pattern: ^[^\p{C}]*$
+          type: string
+      required:
+        - name
+        - address_text
+        - licence
+        - notice
+        - version
+        - updated_at
+      type: object
+    CatalogDataSources:
+      properties:
+        sources:
+          items:
+            $ref: '#/components/schemas/CatalogDataSource'
+          maxItems: 256
+          type: array
+      required:
+        - sources
       type: object
     CatalogFilter:
       properties:

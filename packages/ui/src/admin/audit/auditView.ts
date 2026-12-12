@@ -67,6 +67,10 @@ export const AUDIT_ACTIONS = [
   "bundle.rollback",
   "node.bundle_fetch",
   "update.class",
+  "catalog.source",
+  "catalog.request",
+  "catalog.override_add",
+  "catalog.override_delete",
 ] as const;
 
 const KNOWN_ACTIONS: ReadonlySet<string> = new Set(AUDIT_ACTIONS);

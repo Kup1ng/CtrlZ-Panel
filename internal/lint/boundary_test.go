@@ -80,7 +80,7 @@ func proseField(at string) bool {
 		return true
 	}
 	switch fieldName(at) {
-	case "name", "name_fa", "comment", "message", "title", "lock_message", "alias", "group_name", "names[]", "excluded_ssids[]":
+	case "name", "name_fa", "fa", "comment", "message", "title", "lock_message", "alias", "group_name", "names[]", "excluded_ssids[]":
 		return p2Location(at)
 	case "city", "isp", "label":
 		return placeField(at)
@@ -120,7 +120,10 @@ func p2Schemas() map[string]bool {
 		"ApiToken": true, "ApiTokenCreate": true, "ApiTokenPatch": true, "ApiTokenCreated": true, "ApiTokenList": true,
 		// The branded block page (P4b 10.5, 13.2): a title and a message are Persian prose, as a profile's comment is, and the page of a
 		// document holds the same two.
-		"BlockPage": true, "BlockPageWrite": true, "DocBlockPage": true, "UnblockRequest": true, "UnblockPage": true}
+		"BlockPage": true, "BlockPageWrite": true, "DocBlockPage": true, "UnblockRequest": true, "UnblockPage": true,
+		// The catalogue routes of the admin (p6-catalog 15.1): the Persian name of a service, a category and a filter is prose, as a profile's name is.
+		"CatalogCoverage": true, "CatalogFilterRow": true, "CatalogServiceCategory": true, "CatalogServiceCreate": true, "CatalogServiceDetail": true,
+		"CatalogServicePage": true, "CatalogServicePatch": true}
 }
 
 // blockPageMessage says the path is the message of the block page of a profile or of a visitor's unblock request: the second textarea of
@@ -235,6 +238,10 @@ func multilineField(at, pattern string) bool {
 		return strings.Contains(low, "feedback")
 	case "text", "fragment", "preview":
 		return strings.Contains(low, "xray")
+	case "licence_text", "accepted_licence_text":
+		// The licence text of a catalogue revision (p6-catalog 15.1) is the upstream licence, several lines long; the admin reads it side by side
+		// with the accepted one. No request carries it.
+		return strings.Contains(low, "catalogrevision")
 	}
 	return false
 }

@@ -191,7 +191,7 @@ export type ServicePatch = Partial<Pick<ServiceCreate, "category" | "name_en" | 
 export type DomainEdit = {add?: {pattern: string; kind: DomainKind}[]; remove?: string[]};
 
 /** The reasons a domain is refused (15.1, `domain_refused`): the first field of the error names one. */
-export const DOMAIN_REFUSED_REASONS = ["denylist", "public_suffix", "other_service", "parent", "limit"] as const;
+export const DOMAIN_REFUSED_REASONS = ["denylist", "public_suffix", "other_service", "limit"] as const;
 export type DomainRefusedReason = (typeof DOMAIN_REFUSED_REASONS)[number];
 
 /** The three lists an admin edits (9.1, 9.2, 8.2). */

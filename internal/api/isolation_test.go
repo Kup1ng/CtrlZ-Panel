@@ -648,6 +648,8 @@ func (e *isoEnv) fixtures() map[string]isolation.Fixture {
 	maps.Copy(fixes, e.previewFixtures())
 	// The Domain Test routes have theirs in isolation_domaintests_test.go.
 	maps.Copy(fixes, e.domainTestFixtures())
+	// The data-sources route has its fixture in isolation_catalog_test.go.
+	maps.Copy(fixes, e.catalogDataFixtures())
 	return fixes
 }
 

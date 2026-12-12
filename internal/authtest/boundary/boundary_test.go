@@ -301,6 +301,7 @@ func requiredQuery(op *openapi3.Operation, except *openapi3.Parameter) url.Value
 func TestAPastedQueryReachesTheHandler(t *testing.T) {
 	const marks = "\u200f\u061c\u2060\u00ad\t"
 	coveredBy := map[string]int{}
+	covered := map[string]bool{} // "doc METHOD path param" of every parameter proven below
 	for name, raw := range map[string][]byte{"tenant": api.Tenant(), "admin": api.Admin()} {
 		v, err := httpx.NewValidator(raw)
 		if err != nil {
@@ -324,6 +325,7 @@ func TestAPastedQueryReachesTheHandler(t *testing.T) {
 						continue
 					}
 					coveredBy[name]++
+					covered[name+" "+strings.ToUpper(method)+" "+path+" "+p.Name] = true
 					q := requiredQuery(op, p)
 					q.Set(p.Name, marks+"0912"+marks+"345")
 					r := httptest.NewRequest(method, "/api/v1"+path+"?"+q.Encode(), nil)
@@ -344,6 +346,14 @@ func TestAPastedQueryReachesTheHandler(t *testing.T) {
 	for _, name := range []string{"tenant", "admin"} {
 		if coveredBy[name] < 1 {
 			t.Errorf("%s: no query parameter is on a pasted pattern: the search filter has left the document or the test has stopped looking", name)
+		}
+	}
+	// The count is not enough for the admin document: the catalogue lists carry search parameters on the same pattern, so the Users
+	// filter going back to the text pattern would leave the count at one or more. The folded parameters are named here and each must
+	// be among those proven (mutant boundary-input-a-folded-request-field-is-on-the-text-pattern).
+	for _, want := range []string{"admin GET /users q"} {
+		if !covered[want] {
+			t.Errorf("%s: this folded query parameter is not on a pasted pattern, so a paste is refused before the handler folds it", want)
 		}
 	}
 }

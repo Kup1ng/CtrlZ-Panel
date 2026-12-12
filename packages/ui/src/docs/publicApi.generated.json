@@ -962,6 +962,30 @@
    "description": "`crt` is the DER certificate, `pem` the same as text, and `mobileconfig` the Apple profile with one removable root\npayload named Ctrl Z Block Page. Only over the panel's HTTPS, never from the block page. Errors: `not_ready`."
   },
   {
+   "id": "listCatalogDataSources",
+   "tag": "service-categories",
+   "method": "GET",
+   "path": "/catalog/data-sources",
+   "summary": "Where the catalogue data comes from (p6-catalog 15.2, 16.3)",
+   "token": "read",
+   "parameters": [],
+   "responses": [
+    {
+     "status": "200",
+     "description": "The sources, by name.",
+     "body": {
+      "mediaType": "application/json",
+      "ref": "CatalogDataSources"
+     }
+    },
+    {
+     "status": "default",
+     "shared": "Problem"
+    }
+   ],
+   "description": "The sources of the current catalogue and the word list of the password check, with the licence and the notice each licence asks for. The\naddress is text, never a link. The answer is the same for every tenant and names no tenant, no profile and no domain of a list."
+  },
+  {
    "id": "listCatalogFilters",
    "tag": "filters",
    "method": "GET",
@@ -4423,6 +4447,61 @@
      "type": "date-time",
      "required": true,
      "limits": "0 to 40 characters"
+    }
+   ]
+  },
+  "CatalogDataSource": {
+   "name": "CatalogDataSource",
+   "type": "object",
+   "fields": [
+    {
+     "name": "address_text",
+     "type": "string",
+     "required": true,
+     "limits": "0 to 512 characters"
+    },
+    {
+     "name": "licence",
+     "type": "string",
+     "required": true,
+     "limits": "0 to 32 characters"
+    },
+    {
+     "name": "name",
+     "type": "string",
+     "required": true,
+     "limits": "1 to 128 characters"
+    },
+    {
+     "name": "notice",
+     "type": "string",
+     "required": true,
+     "limits": "0 to 1024 characters"
+    },
+    {
+     "name": "updated_at",
+     "type": "date-time",
+     "required": true,
+     "limits": "0 to 40 characters"
+    },
+    {
+     "name": "version",
+     "type": "string",
+     "required": true,
+     "limits": "0 to 128 characters"
+    }
+   ]
+  },
+  "CatalogDataSources": {
+   "name": "CatalogDataSources",
+   "type": "object",
+   "fields": [
+    {
+     "name": "sources",
+     "type": "[CatalogDataSource]",
+     "required": true,
+     "limits": "at most 256 items",
+     "ref": "CatalogDataSource"
     }
    ]
   },

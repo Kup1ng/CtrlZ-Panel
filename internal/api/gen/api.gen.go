@@ -3956,6 +3956,21 @@ type BlockRoot struct {
 	NotBefore   time.Time `json:"not_before"`
 }
 
+// CatalogDataSource defines model for CatalogDataSource.
+type CatalogDataSource struct {
+	AddressText string    `json:"address_text"`
+	Licence     string    `json:"licence"`
+	Name        string    `json:"name"`
+	Notice      string    `json:"notice"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	Version     string    `json:"version"`
+}
+
+// CatalogDataSources defines model for CatalogDataSources.
+type CatalogDataSources struct {
+	Sources []CatalogDataSource `json:"sources"`
+}
+
 // CatalogFilter defines model for CatalogFilter.
 type CatalogFilter struct {
 	Id     string             `json:"id"`
@@ -7033,6 +7048,9 @@ type ServerInterface interface {
 	// DownloadBlockCertificate Download the root certificate
 	// (GET /block-page/certificate/{format})
 	DownloadBlockCertificate(w http.ResponseWriter, r *http.Request, format DownloadBlockCertificateParamsFormat)
+	// ListCatalogDataSources Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+	// (GET /catalog/data-sources)
+	ListCatalogDataSources(w http.ResponseWriter, r *http.Request)
 	// ListCatalogFilters The 20 Native and 12 3rd Party filters with their modes
 	// (GET /catalog/filters)
 	ListCatalogFilters(w http.ResponseWriter, r *http.Request)
@@ -7678,6 +7696,12 @@ func (_ Unimplemented) GetBlockCertificate(w http.ResponseWriter, r *http.Reques
 // DownloadBlockCertificate Download the root certificate
 // (GET /block-page/certificate/{format})
 func (_ Unimplemented) DownloadBlockCertificate(w http.ResponseWriter, r *http.Request, format DownloadBlockCertificateParamsFormat) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCatalogDataSources Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+// (GET /catalog/data-sources)
+func (_ Unimplemented) ListCatalogDataSources(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -10779,6 +10803,20 @@ func (siw *ServerInterfaceWrapper) DownloadBlockCertificate(w http.ResponseWrite
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.DownloadBlockCertificate(w, r, format)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCatalogDataSources operation middleware
+func (siw *ServerInterfaceWrapper) ListCatalogDataSources(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCatalogDataSources(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -13976,6 +14014,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/catalog/services", wrapper.ListCatalogServices)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/data-sources", wrapper.ListCatalogDataSources)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/profiles", wrapper.ListProfiles)
 	})
 	r.Group(func(r chi.Router) {
@@ -16914,6 +16955,48 @@ type DownloadBlockCertificatedefaultJSONResponse struct {
 }
 
 func (response DownloadBlockCertificatedefaultJSONResponse) VisitDownloadBlockCertificateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogDataSourcesRequestObject struct {
+}
+
+type ListCatalogDataSourcesResponseObject interface {
+	VisitListCatalogDataSourcesResponse(w http.ResponseWriter) error
+}
+
+type ListCatalogDataSources200JSONResponse CatalogDataSources
+
+func (response ListCatalogDataSources200JSONResponse) VisitListCatalogDataSourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogDataSourcesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListCatalogDataSourcesdefaultJSONResponse) VisitListCatalogDataSourcesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -21177,6 +21260,9 @@ type StrictServerInterface interface {
 	// DownloadBlockCertificate Download the root certificate
 	// (GET /block-page/certificate/{format})
 	DownloadBlockCertificate(ctx context.Context, request DownloadBlockCertificateRequestObject) (DownloadBlockCertificateResponseObject, error)
+	// ListCatalogDataSources Where the catalogue data comes from (p6-catalog 15.2, 16.3)
+	// (GET /catalog/data-sources)
+	ListCatalogDataSources(ctx context.Context, request ListCatalogDataSourcesRequestObject) (ListCatalogDataSourcesResponseObject, error)
 	// ListCatalogFilters The 20 Native and 12 3rd Party filters with their modes
 	// (GET /catalog/filters)
 	ListCatalogFilters(ctx context.Context, request ListCatalogFiltersRequestObject) (ListCatalogFiltersResponseObject, error)
@@ -23255,6 +23341,30 @@ func (sh *strictHandler) DownloadBlockCertificate(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(DownloadBlockCertificateResponseObject); ok {
 		if err := validResponse.VisitDownloadBlockCertificateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCatalogDataSources operation middleware
+func (sh *strictHandler) ListCatalogDataSources(w http.ResponseWriter, r *http.Request) {
+	var request ListCatalogDataSourcesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCatalogDataSources(ctx, request.(ListCatalogDataSourcesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCatalogDataSources")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCatalogDataSourcesResponseObject); ok {
+		if err := validResponse.VisitListCatalogDataSourcesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

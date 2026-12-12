@@ -87,9 +87,8 @@ const idOf = (call: MockCall, index = 3): string => decodeURIComponent(call.path
 let made = 0;
 const newId = () => `00000000-0000-4000-8000-${String(950_000 + ++made).padStart(12, "0")}`;
 
-/** Domains the denylist refuses, and the parents that a child service may not take (8.2 item 4), in the mock's world. */
+/** Domains the denylist refuses, in the mock's world. */
 const DENYLIST = new Set(["cdn.example.net", "edge.example.org"]);
-const PARENTS = new Set(["example-parent.com"]);
 const DOMAIN_LIMIT = 14;
 const NAME_RE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,}$/;
 
@@ -179,7 +178,6 @@ export function createCatalogMock(initial: Partial<CatalogMockState> = {}): {sta
   const domainRefusal = (s: Pick<ServiceDetail, "slug" | "iranian" | "domains">, pattern: string): MockReply | null => {
     if (!NAME_RE.test(pattern)) return fail(422, "domain_refused", [{name: "pattern", code: "public_suffix"}]);
     if (DENYLIST.has(pattern)) return fail(422, "domain_refused", [{name: "pattern", code: "denylist"}]);
-    if (PARENTS.has(pattern)) return fail(422, "domain_refused", [{name: "pattern", code: "parent"}]);
     if (owner(pattern, s.slug)) return fail(422, "domain_refused", [{name: "pattern", code: "other_service"}]);
     if (s.domains.length >= DOMAIN_LIMIT) return fail(422, "domain_refused", [{name: "pattern", code: "limit"}]);
     if (isIr(pattern) && !s.iranian) return fail(422, "iranian_name");

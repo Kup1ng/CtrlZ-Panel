@@ -357,6 +357,693 @@ func (e BundleUploadViewState) Valid() bool {
 	}
 }
 
+// Defines values for CatalogClass.
+const (
+	CatalogClassFilters  CatalogClass = "filters"
+	CatalogClassGeoip    CatalogClass = "geoip"
+	CatalogClassServices CatalogClass = "services"
+)
+
+// Valid indicates whether the value is a known member of the CatalogClass enum.
+func (e CatalogClass) Valid() bool {
+	switch e {
+	case CatalogClassFilters:
+		return true
+	case CatalogClassGeoip:
+		return true
+	case CatalogClassServices:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogDomainKind.
+const (
+	CatalogDomainKindDomain CatalogDomainKind = "domain"
+	CatalogDomainKindFull   CatalogDomainKind = "full"
+)
+
+// Valid indicates whether the value is a known member of the CatalogDomainKind enum.
+func (e CatalogDomainKind) Valid() bool {
+	switch e {
+	case CatalogDomainKindDomain:
+		return true
+	case CatalogDomainKindFull:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogFilterModeState.
+const (
+	CatalogFilterModeStateOk          CatalogFilterModeState = "ok"
+	CatalogFilterModeStateStale       CatalogFilterModeState = "stale"
+	CatalogFilterModeStateUnavailable CatalogFilterModeState = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the CatalogFilterModeState enum.
+func (e CatalogFilterModeState) Valid() bool {
+	switch e {
+	case CatalogFilterModeStateOk:
+		return true
+	case CatalogFilterModeStateStale:
+		return true
+	case CatalogFilterModeStateUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogGeoipFileKind.
+const (
+	Asn     CatalogGeoipFileKind = "asn"
+	City    CatalogGeoipFileKind = "city"
+	Country CatalogGeoipFileKind = "country"
+)
+
+// Valid indicates whether the value is a known member of the CatalogGeoipFileKind enum.
+func (e CatalogGeoipFileKind) Valid() bool {
+	switch e {
+	case Asn:
+		return true
+	case City:
+		return true
+	case Country:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogKeptServiceReason.
+const (
+	CatalogKeptServiceReasonChurn CatalogKeptServiceReason = "churn"
+	CatalogKeptServiceReasonLimit CatalogKeptServiceReason = "limit"
+)
+
+// Valid indicates whether the value is a known member of the CatalogKeptServiceReason enum.
+func (e CatalogKeptServiceReason) Valid() bool {
+	switch e {
+	case CatalogKeptServiceReasonChurn:
+		return true
+	case CatalogKeptServiceReasonLimit:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogListEditAddScope.
+const (
+	CatalogListEditAddScopeDomain CatalogListEditAddScope = "domain"
+	CatalogListEditAddScopeHost   CatalogListEditAddScope = "host"
+)
+
+// Valid indicates whether the value is a known member of the CatalogListEditAddScope enum.
+func (e CatalogListEditAddScope) Valid() bool {
+	switch e {
+	case CatalogListEditAddScopeDomain:
+		return true
+	case CatalogListEditAddScopeHost:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogListRowScope.
+const (
+	CatalogListRowScopeDomain CatalogListRowScope = "domain"
+	CatalogListRowScopeHost   CatalogListRowScope = "host"
+)
+
+// Valid indicates whether the value is a known member of the CatalogListRowScope enum.
+func (e CatalogListRowScope) Valid() bool {
+	switch e {
+	case CatalogListRowScopeDomain:
+		return true
+	case CatalogListRowScopeHost:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogOrigin.
+const (
+	CatalogOriginAdmin  CatalogOrigin = "admin"
+	CatalogOriginBase   CatalogOrigin = "base"
+	CatalogOriginImport CatalogOrigin = "import"
+)
+
+// Valid indicates whether the value is a known member of the CatalogOrigin enum.
+func (e CatalogOrigin) Valid() bool {
+	switch e {
+	case CatalogOriginAdmin:
+		return true
+	case CatalogOriginBase:
+		return true
+	case CatalogOriginImport:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogOverrideRowOp.
+const (
+	Add    CatalogOverrideRowOp = "add"
+	Remove CatalogOverrideRowOp = "remove"
+	Set    CatalogOverrideRowOp = "set"
+)
+
+// Valid indicates whether the value is a known member of the CatalogOverrideRowOp enum.
+func (e CatalogOverrideRowOp) Valid() bool {
+	switch e {
+	case Add:
+		return true
+	case Remove:
+		return true
+	case Set:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogOverrideRowTarget.
+const (
+	CatalogOverrideRowTargetAlias         CatalogOverrideRowTarget = "alias"
+	CatalogOverrideRowTargetInfraDenylist CatalogOverrideRowTarget = "infra_denylist"
+	CatalogOverrideRowTargetNoRedirect    CatalogOverrideRowTarget = "no_redirect"
+	CatalogOverrideRowTargetProtected     CatalogOverrideRowTarget = "protected"
+	CatalogOverrideRowTargetService       CatalogOverrideRowTarget = "service"
+	CatalogOverrideRowTargetServiceDomain CatalogOverrideRowTarget = "service_domain"
+)
+
+// Valid indicates whether the value is a known member of the CatalogOverrideRowTarget enum.
+func (e CatalogOverrideRowTarget) Valid() bool {
+	switch e {
+	case CatalogOverrideRowTargetAlias:
+		return true
+	case CatalogOverrideRowTargetInfraDenylist:
+		return true
+	case CatalogOverrideRowTargetNoRedirect:
+		return true
+	case CatalogOverrideRowTargetProtected:
+		return true
+	case CatalogOverrideRowTargetService:
+		return true
+	case CatalogOverrideRowTargetServiceDomain:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogRequestRowKind.
+const (
+	CatalogRequestRowKindAccept       CatalogRequestRowKind = "accept"
+	CatalogRequestRowKindCheckDomains CatalogRequestRowKind = "check_domains"
+	CatalogRequestRowKindRebuild      CatalogRequestRowKind = "rebuild"
+	CatalogRequestRowKindReject       CatalogRequestRowKind = "reject"
+	CatalogRequestRowKindReopen       CatalogRequestRowKind = "reopen"
+	CatalogRequestRowKindRestore      CatalogRequestRowKind = "restore"
+)
+
+// Valid indicates whether the value is a known member of the CatalogRequestRowKind enum.
+func (e CatalogRequestRowKind) Valid() bool {
+	switch e {
+	case CatalogRequestRowKindAccept:
+		return true
+	case CatalogRequestRowKindCheckDomains:
+		return true
+	case CatalogRequestRowKindRebuild:
+		return true
+	case CatalogRequestRowKindReject:
+		return true
+	case CatalogRequestRowKindReopen:
+		return true
+	case CatalogRequestRowKindRestore:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogRequestRowState.
+const (
+	CatalogRequestRowStateDone    CatalogRequestRowState = "done"
+	CatalogRequestRowStateFailed  CatalogRequestRowState = "failed"
+	CatalogRequestRowStateQueued  CatalogRequestRowState = "queued"
+	CatalogRequestRowStateRunning CatalogRequestRowState = "running"
+)
+
+// Valid indicates whether the value is a known member of the CatalogRequestRowState enum.
+func (e CatalogRequestRowState) Valid() bool {
+	switch e {
+	case CatalogRequestRowStateDone:
+		return true
+	case CatalogRequestRowStateFailed:
+		return true
+	case CatalogRequestRowStateQueued:
+		return true
+	case CatalogRequestRowStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogRevisionDetailOrigin.
+const (
+	CatalogRevisionDetailOriginBundle CatalogRevisionDetailOrigin = "bundle"
+	CatalogRevisionDetailOriginOnline CatalogRevisionDetailOrigin = "online"
+)
+
+// Valid indicates whether the value is a known member of the CatalogRevisionDetailOrigin enum.
+func (e CatalogRevisionDetailOrigin) Valid() bool {
+	switch e {
+	case CatalogRevisionDetailOriginBundle:
+		return true
+	case CatalogRevisionDetailOriginOnline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogRevisionDetailReasons.
+const (
+	CatalogRevisionDetailReasonsBase       CatalogRevisionDetailReasons = "base"
+	CatalogRevisionDetailReasonsChurn      CatalogRevisionDetailReasons = "churn"
+	CatalogRevisionDetailReasonsCoverage   CatalogRevisionDetailReasons = "coverage"
+	CatalogRevisionDetailReasonsLicence    CatalogRevisionDetailReasons = "licence"
+	CatalogRevisionDetailReasonsParseRate  CatalogRevisionDetailReasons = "parse_rate"
+	CatalogRevisionDetailReasonsRange      CatalogRevisionDetailReasons = "range"
+	CatalogRevisionDetailReasonsSize       CatalogRevisionDetailReasons = "size"
+	CatalogRevisionDetailReasonsUncompared CatalogRevisionDetailReasons = "uncompared"
+)
+
+// Valid indicates whether the value is a known member of the CatalogRevisionDetailReasons enum.
+func (e CatalogRevisionDetailReasons) Valid() bool {
+	switch e {
+	case CatalogRevisionDetailReasonsBase:
+		return true
+	case CatalogRevisionDetailReasonsChurn:
+		return true
+	case CatalogRevisionDetailReasonsCoverage:
+		return true
+	case CatalogRevisionDetailReasonsLicence:
+		return true
+	case CatalogRevisionDetailReasonsParseRate:
+		return true
+	case CatalogRevisionDetailReasonsRange:
+		return true
+	case CatalogRevisionDetailReasonsSize:
+		return true
+	case CatalogRevisionDetailReasonsUncompared:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogRevisionDetailState.
+const (
+	CatalogRevisionDetailStateAccepted CatalogRevisionDetailState = "accepted"
+	CatalogRevisionDetailStateHeld     CatalogRevisionDetailState = "held"
+	CatalogRevisionDetailStatePrevious CatalogRevisionDetailState = "previous"
+	CatalogRevisionDetailStateRejected CatalogRevisionDetailState = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the CatalogRevisionDetailState enum.
+func (e CatalogRevisionDetailState) Valid() bool {
+	switch e {
+	case CatalogRevisionDetailStateAccepted:
+		return true
+	case CatalogRevisionDetailStateHeld:
+		return true
+	case CatalogRevisionDetailStatePrevious:
+		return true
+	case CatalogRevisionDetailStateRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogRevisionRowOrigin.
+const (
+	CatalogRevisionRowOriginBundle CatalogRevisionRowOrigin = "bundle"
+	CatalogRevisionRowOriginOnline CatalogRevisionRowOrigin = "online"
+)
+
+// Valid indicates whether the value is a known member of the CatalogRevisionRowOrigin enum.
+func (e CatalogRevisionRowOrigin) Valid() bool {
+	switch e {
+	case CatalogRevisionRowOriginBundle:
+		return true
+	case CatalogRevisionRowOriginOnline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogRevisionRowReasons.
+const (
+	CatalogRevisionRowReasonsBase       CatalogRevisionRowReasons = "base"
+	CatalogRevisionRowReasonsChurn      CatalogRevisionRowReasons = "churn"
+	CatalogRevisionRowReasonsCoverage   CatalogRevisionRowReasons = "coverage"
+	CatalogRevisionRowReasonsLicence    CatalogRevisionRowReasons = "licence"
+	CatalogRevisionRowReasonsParseRate  CatalogRevisionRowReasons = "parse_rate"
+	CatalogRevisionRowReasonsRange      CatalogRevisionRowReasons = "range"
+	CatalogRevisionRowReasonsSize       CatalogRevisionRowReasons = "size"
+	CatalogRevisionRowReasonsUncompared CatalogRevisionRowReasons = "uncompared"
+)
+
+// Valid indicates whether the value is a known member of the CatalogRevisionRowReasons enum.
+func (e CatalogRevisionRowReasons) Valid() bool {
+	switch e {
+	case CatalogRevisionRowReasonsBase:
+		return true
+	case CatalogRevisionRowReasonsChurn:
+		return true
+	case CatalogRevisionRowReasonsCoverage:
+		return true
+	case CatalogRevisionRowReasonsLicence:
+		return true
+	case CatalogRevisionRowReasonsParseRate:
+		return true
+	case CatalogRevisionRowReasonsRange:
+		return true
+	case CatalogRevisionRowReasonsSize:
+		return true
+	case CatalogRevisionRowReasonsUncompared:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogRevisionRowState.
+const (
+	CatalogRevisionRowStateAccepted CatalogRevisionRowState = "accepted"
+	CatalogRevisionRowStateHeld     CatalogRevisionRowState = "held"
+	CatalogRevisionRowStatePrevious CatalogRevisionRowState = "previous"
+	CatalogRevisionRowStateRejected CatalogRevisionRowState = "rejected"
+)
+
+// Valid indicates whether the value is a known member of the CatalogRevisionRowState enum.
+func (e CatalogRevisionRowState) Valid() bool {
+	switch e {
+	case CatalogRevisionRowStateAccepted:
+		return true
+	case CatalogRevisionRowStateHeld:
+		return true
+	case CatalogRevisionRowStatePrevious:
+		return true
+	case CatalogRevisionRowStateRejected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogServiceDetailOrigin.
+const (
+	CatalogServiceDetailOriginAdmin CatalogServiceDetailOrigin = "admin"
+	CatalogServiceDetailOriginBase  CatalogServiceDetailOrigin = "base"
+)
+
+// Valid indicates whether the value is a known member of the CatalogServiceDetailOrigin enum.
+func (e CatalogServiceDetailOrigin) Valid() bool {
+	switch e {
+	case CatalogServiceDetailOriginAdmin:
+		return true
+	case CatalogServiceDetailOriginBase:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogServiceDetailState.
+const (
+	CatalogServiceDetailStateAvailable  CatalogServiceDetailState = "available"
+	CatalogServiceDetailStateDeprecated CatalogServiceDetailState = "deprecated"
+)
+
+// Valid indicates whether the value is a known member of the CatalogServiceDetailState enum.
+func (e CatalogServiceDetailState) Valid() bool {
+	switch e {
+	case CatalogServiceDetailStateAvailable:
+		return true
+	case CatalogServiceDetailStateDeprecated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogServiceDomainCheck.
+const (
+	CatalogServiceDomainCheckAlive   CatalogServiceDomainCheck = "alive"
+	CatalogServiceDomainCheckDead    CatalogServiceDomainCheck = "dead"
+	CatalogServiceDomainCheckUnknown CatalogServiceDomainCheck = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the CatalogServiceDomainCheck enum.
+func (e CatalogServiceDomainCheck) Valid() bool {
+	switch e {
+	case CatalogServiceDomainCheckAlive:
+		return true
+	case CatalogServiceDomainCheckDead:
+		return true
+	case CatalogServiceDomainCheckUnknown:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogServiceFlag.
+const (
+	CatalogServiceFlagDead            CatalogServiceFlag = "dead"
+	CatalogServiceFlagNameUnreviewed  CatalogServiceFlag = "name_unreviewed"
+	CatalogServiceFlagOneDomain       CatalogServiceFlag = "one_domain"
+	CatalogServiceFlagRegisteredAgain CatalogServiceFlag = "registered_again"
+)
+
+// Valid indicates whether the value is a known member of the CatalogServiceFlag enum.
+func (e CatalogServiceFlag) Valid() bool {
+	switch e {
+	case CatalogServiceFlagDead:
+		return true
+	case CatalogServiceFlagNameUnreviewed:
+		return true
+	case CatalogServiceFlagOneDomain:
+		return true
+	case CatalogServiceFlagRegisteredAgain:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogServicePatchState.
+const (
+	CatalogServicePatchStateAvailable  CatalogServicePatchState = "available"
+	CatalogServicePatchStateDeprecated CatalogServicePatchState = "deprecated"
+)
+
+// Valid indicates whether the value is a known member of the CatalogServicePatchState enum.
+func (e CatalogServicePatchState) Valid() bool {
+	switch e {
+	case CatalogServicePatchStateAvailable:
+		return true
+	case CatalogServicePatchStateDeprecated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogServiceRowOrigin.
+const (
+	CatalogServiceRowOriginAdmin CatalogServiceRowOrigin = "admin"
+	CatalogServiceRowOriginBase  CatalogServiceRowOrigin = "base"
+)
+
+// Valid indicates whether the value is a known member of the CatalogServiceRowOrigin enum.
+func (e CatalogServiceRowOrigin) Valid() bool {
+	switch e {
+	case CatalogServiceRowOriginAdmin:
+		return true
+	case CatalogServiceRowOriginBase:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogServiceRowState.
+const (
+	CatalogServiceRowStateAvailable  CatalogServiceRowState = "available"
+	CatalogServiceRowStateDeprecated CatalogServiceRowState = "deprecated"
+)
+
+// Valid indicates whether the value is a known member of the CatalogServiceRowState enum.
+func (e CatalogServiceRowState) Valid() bool {
+	switch e {
+	case CatalogServiceRowStateAvailable:
+		return true
+	case CatalogServiceRowStateDeprecated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogSourceRowState.
+const (
+	CatalogSourceRowStateFailing CatalogSourceRowState = "failing"
+	CatalogSourceRowStateHeld    CatalogSourceRowState = "held"
+	CatalogSourceRowStateOff     CatalogSourceRowState = "off"
+	CatalogSourceRowStateOk      CatalogSourceRowState = "ok"
+	CatalogSourceRowStateStale   CatalogSourceRowState = "stale"
+)
+
+// Valid indicates whether the value is a known member of the CatalogSourceRowState enum.
+func (e CatalogSourceRowState) Valid() bool {
+	switch e {
+	case CatalogSourceRowStateFailing:
+		return true
+	case CatalogSourceRowStateHeld:
+		return true
+	case CatalogSourceRowStateOff:
+		return true
+	case CatalogSourceRowStateOk:
+		return true
+	case CatalogSourceRowStateStale:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogVersionDetailState.
+const (
+	CatalogVersionDetailStateCurrent  CatalogVersionDetailState = "current"
+	CatalogVersionDetailStateFailed   CatalogVersionDetailState = "failed"
+	CatalogVersionDetailStatePrevious CatalogVersionDetailState = "previous"
+	CatalogVersionDetailStateRetired  CatalogVersionDetailState = "retired"
+	CatalogVersionDetailStateStaged   CatalogVersionDetailState = "staged"
+)
+
+// Valid indicates whether the value is a known member of the CatalogVersionDetailState enum.
+func (e CatalogVersionDetailState) Valid() bool {
+	switch e {
+	case CatalogVersionDetailStateCurrent:
+		return true
+	case CatalogVersionDetailStateFailed:
+		return true
+	case CatalogVersionDetailStatePrevious:
+		return true
+	case CatalogVersionDetailStateRetired:
+		return true
+	case CatalogVersionDetailStateStaged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogVersionDetailTrigger.
+const (
+	CatalogVersionDetailTriggerAdmin    CatalogVersionDetailTrigger = "admin"
+	CatalogVersionDetailTriggerBundle   CatalogVersionDetailTrigger = "bundle"
+	CatalogVersionDetailTriggerFixture  CatalogVersionDetailTrigger = "fixture"
+	CatalogVersionDetailTriggerRestore  CatalogVersionDetailTrigger = "restore"
+	CatalogVersionDetailTriggerSchedule CatalogVersionDetailTrigger = "schedule"
+)
+
+// Valid indicates whether the value is a known member of the CatalogVersionDetailTrigger enum.
+func (e CatalogVersionDetailTrigger) Valid() bool {
+	switch e {
+	case CatalogVersionDetailTriggerAdmin:
+		return true
+	case CatalogVersionDetailTriggerBundle:
+		return true
+	case CatalogVersionDetailTriggerFixture:
+		return true
+	case CatalogVersionDetailTriggerRestore:
+		return true
+	case CatalogVersionDetailTriggerSchedule:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogVersionSummaryState.
+const (
+	CatalogVersionSummaryStateCurrent  CatalogVersionSummaryState = "current"
+	CatalogVersionSummaryStateFailed   CatalogVersionSummaryState = "failed"
+	CatalogVersionSummaryStatePrevious CatalogVersionSummaryState = "previous"
+	CatalogVersionSummaryStateRetired  CatalogVersionSummaryState = "retired"
+	CatalogVersionSummaryStateStaged   CatalogVersionSummaryState = "staged"
+)
+
+// Valid indicates whether the value is a known member of the CatalogVersionSummaryState enum.
+func (e CatalogVersionSummaryState) Valid() bool {
+	switch e {
+	case CatalogVersionSummaryStateCurrent:
+		return true
+	case CatalogVersionSummaryStateFailed:
+		return true
+	case CatalogVersionSummaryStatePrevious:
+		return true
+	case CatalogVersionSummaryStateRetired:
+		return true
+	case CatalogVersionSummaryStateStaged:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CatalogVersionSummaryTrigger.
+const (
+	CatalogVersionSummaryTriggerAdmin    CatalogVersionSummaryTrigger = "admin"
+	CatalogVersionSummaryTriggerBundle   CatalogVersionSummaryTrigger = "bundle"
+	CatalogVersionSummaryTriggerFixture  CatalogVersionSummaryTrigger = "fixture"
+	CatalogVersionSummaryTriggerRestore  CatalogVersionSummaryTrigger = "restore"
+	CatalogVersionSummaryTriggerSchedule CatalogVersionSummaryTrigger = "schedule"
+)
+
+// Valid indicates whether the value is a known member of the CatalogVersionSummaryTrigger enum.
+func (e CatalogVersionSummaryTrigger) Valid() bool {
+	switch e {
+	case CatalogVersionSummaryTriggerAdmin:
+		return true
+	case CatalogVersionSummaryTriggerBundle:
+		return true
+	case CatalogVersionSummaryTriggerFixture:
+		return true
+	case CatalogVersionSummaryTriggerRestore:
+		return true
+	case CatalogVersionSummaryTriggerSchedule:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CertificateKindName.
 const (
 	CertificateKindNameAdmin    CertificateKindName = "admin"
@@ -1239,6 +1926,27 @@ func (e XrayNodeReleaseStatus) Valid() bool {
 	}
 }
 
+// Defines values for CatalogListPath.
+const (
+	CatalogListPathInfraDenylist CatalogListPath = "infra-denylist"
+	CatalogListPathNoRedirect    CatalogListPath = "no-redirect"
+	CatalogListPathProtected     CatalogListPath = "protected"
+)
+
+// Valid indicates whether the value is a known member of the CatalogListPath enum.
+func (e CatalogListPath) Valid() bool {
+	switch e {
+	case CatalogListPathInfraDenylist:
+		return true
+	case CatalogListPathNoRedirect:
+		return true
+	case CatalogListPathProtected:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Locale.
 const (
 	LocaleEn Locale = "en"
@@ -1251,6 +1959,66 @@ func (e Locale) Valid() bool {
 	case LocaleEn:
 		return true
 	case LocaleFa:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListCatalogListRowsParamsList.
+const (
+	ListCatalogListRowsParamsListInfraDenylist ListCatalogListRowsParamsList = "infra-denylist"
+	ListCatalogListRowsParamsListNoRedirect    ListCatalogListRowsParamsList = "no-redirect"
+	ListCatalogListRowsParamsListProtected     ListCatalogListRowsParamsList = "protected"
+)
+
+// Valid indicates whether the value is a known member of the ListCatalogListRowsParamsList enum.
+func (e ListCatalogListRowsParamsList) Valid() bool {
+	switch e {
+	case ListCatalogListRowsParamsListInfraDenylist:
+		return true
+	case ListCatalogListRowsParamsListNoRedirect:
+		return true
+	case ListCatalogListRowsParamsListProtected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for EditCatalogListParamsList.
+const (
+	EditCatalogListParamsListInfraDenylist EditCatalogListParamsList = "infra-denylist"
+	EditCatalogListParamsListNoRedirect    EditCatalogListParamsList = "no-redirect"
+	EditCatalogListParamsListProtected     EditCatalogListParamsList = "protected"
+)
+
+// Valid indicates whether the value is a known member of the EditCatalogListParamsList enum.
+func (e EditCatalogListParamsList) Valid() bool {
+	switch e {
+	case EditCatalogListParamsListInfraDenylist:
+		return true
+	case EditCatalogListParamsListNoRedirect:
+		return true
+	case EditCatalogListParamsListProtected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ListCatalogServiceRowsParamsState.
+const (
+	ListCatalogServiceRowsParamsStateAvailable  ListCatalogServiceRowsParamsState = "available"
+	ListCatalogServiceRowsParamsStateDeprecated ListCatalogServiceRowsParamsState = "deprecated"
+)
+
+// Valid indicates whether the value is a known member of the ListCatalogServiceRowsParamsState enum.
+func (e ListCatalogServiceRowsParamsState) Valid() bool {
+	switch e {
+	case ListCatalogServiceRowsParamsStateAvailable:
+		return true
+	case ListCatalogServiceRowsParamsStateDeprecated:
 		return true
 	default:
 		return false
@@ -1601,6 +2369,542 @@ type BundleUploadView struct {
 
 // BundleUploadViewState defines model for BundleUploadView.State.
 type BundleUploadViewState string
+
+// CatalogAccepted defines model for CatalogAccepted.
+type CatalogAccepted struct {
+	RequestId openapi_types.UUID `json:"request_id"`
+}
+
+// CatalogCategoryCoverage defines model for CatalogCategoryCoverage.
+type CatalogCategoryCoverage struct {
+	Id        string       `json:"id"`
+	Iranian   CatalogCount `json:"iranian"`
+	OneDomain CatalogCount `json:"one_domain"`
+	Services  CatalogCount `json:"services"`
+}
+
+// CatalogClass defines model for CatalogClass.
+type CatalogClass string
+
+// CatalogCount defines model for CatalogCount.
+type CatalogCount = int64
+
+// CatalogCoverage defines model for CatalogCoverage.
+type CatalogCoverage struct {
+	Categories []CatalogCategoryCoverage `json:"categories"`
+	Gate       []CatalogGateLine         `json:"gate"`
+	Iranian    []struct {
+		Domains CatalogCount `json:"domains"`
+		NameEn  string       `json:"name_en"`
+		NameFa  string       `json:"name_fa"`
+		Slug    CatalogSlug  `json:"slug"`
+	} `json:"iranian"`
+	OneDomain []struct {
+		SingleReviewed bool        `json:"single_reviewed"`
+		Slug           CatalogSlug `json:"slug"`
+	} `json:"one_domain"`
+	Version *int64 `json:"version"`
+}
+
+// CatalogDecision defines model for CatalogDecision.
+type CatalogDecision struct {
+	Note *CatalogNote `json:"note,omitempty"`
+}
+
+// CatalogDelta defines model for CatalogDelta.
+type CatalogDelta = int64
+
+// CatalogDomainEdit defines model for CatalogDomainEdit.
+type CatalogDomainEdit struct {
+	Add    *[]CatalogDomainIn  `json:"add,omitempty"`
+	Remove *[]CatalogPatternIn `json:"remove,omitempty"`
+}
+
+// CatalogDomainIn defines model for CatalogDomainIn.
+type CatalogDomainIn struct {
+	Kind    CatalogDomainKind `json:"kind"`
+	Pattern CatalogPatternIn  `json:"pattern"`
+}
+
+// CatalogDomainKind defines model for CatalogDomainKind.
+type CatalogDomainKind string
+
+// CatalogFilterMode defines model for CatalogFilterMode.
+type CatalogFilterMode struct {
+	Entries CatalogCount           `json:"entries"`
+	Id      string                 `json:"id"`
+	Sources []CatalogSourceId      `json:"sources"`
+	State   CatalogFilterModeState `json:"state"`
+}
+
+// CatalogFilterModeState defines model for CatalogFilterMode.State.
+type CatalogFilterModeState string
+
+// CatalogFilterRow defines model for CatalogFilterRow.
+type CatalogFilterRow struct {
+	Category string              `json:"category"`
+	Modes    []CatalogFilterMode `json:"modes"`
+	Name     struct {
+		En string `json:"en"`
+		Fa string `json:"fa"`
+	} `json:"name"`
+	Slug string `json:"slug"`
+}
+
+// CatalogFilterRowList defines model for CatalogFilterRowList.
+type CatalogFilterRowList struct {
+	Items []CatalogFilterRow `json:"items"`
+}
+
+// CatalogGateLine defines model for CatalogGateLine.
+type CatalogGateLine struct {
+	Count    *CatalogCount `json:"count,omitempty"`
+	Id       string        `json:"id"`
+	Passed   bool          `json:"passed"`
+	Required bool          `json:"required"`
+}
+
+// CatalogGeoip defines model for CatalogGeoip.
+type CatalogGeoip struct {
+	Files     []CatalogGeoipFile `json:"files"`
+	NextTryAt *time.Time         `json:"next_try_at"`
+}
+
+// CatalogGeoipFile defines model for CatalogGeoipFile.
+type CatalogGeoipFile struct {
+	Active    bool                 `json:"active"`
+	BuiltAt   CatalogTime          `json:"built_at"`
+	Kind      CatalogGeoipFileKind `json:"kind"`
+	SizeBytes *CatalogCount        `json:"size_bytes,omitempty"`
+	Version   string               `json:"version"`
+}
+
+// CatalogGeoipFileKind defines model for CatalogGeoipFile.Kind.
+type CatalogGeoipFileKind string
+
+// CatalogGeoipLookup defines model for CatalogGeoipLookup.
+type CatalogGeoipLookup struct {
+	Addr    string  `json:"addr"`
+	Asn     *int64  `json:"asn"`
+	City    *string `json:"city"`
+	Country *string `json:"country"`
+	Network *string `json:"network"`
+}
+
+// CatalogKeptService defines model for CatalogKeptService.
+type CatalogKeptService struct {
+	Added         CatalogCount              `json:"added"`
+	AddedSample   []CatalogPattern          `json:"added_sample"`
+	Reason        *CatalogKeptServiceReason `json:"reason,omitempty"`
+	Removed       CatalogCount              `json:"removed"`
+	RemovedSample []CatalogPattern          `json:"removed_sample"`
+	RowsSha256    string                    `json:"rows_sha256"`
+	Slug          CatalogSlug               `json:"slug"`
+}
+
+// CatalogKeptServiceReason defines model for CatalogKeptService.Reason.
+type CatalogKeptServiceReason string
+
+// CatalogListEdit defines model for CatalogListEdit.
+type CatalogListEdit struct {
+	Add *[]struct {
+		Note    CatalogNote              `json:"note"`
+		Pattern CatalogPatternIn         `json:"pattern"`
+		Scope   *CatalogListEditAddScope `json:"scope,omitempty"`
+	} `json:"add,omitempty"`
+	Remove *[]struct {
+		Note    CatalogNote      `json:"note"`
+		Pattern CatalogPatternIn `json:"pattern"`
+	} `json:"remove,omitempty"`
+}
+
+// CatalogListEditAddScope defines model for CatalogListEdit.Add.Scope.
+type CatalogListEditAddScope string
+
+// CatalogListPage defines model for CatalogListPage.
+type CatalogListPage struct {
+	Items      []CatalogListRow `json:"items"`
+	NextCursor *string          `json:"next_cursor,omitempty"`
+}
+
+// CatalogListRow defines model for CatalogListRow.
+type CatalogListRow struct {
+	Flags   []string             `json:"flags"`
+	Origin  CatalogOrigin        `json:"origin"`
+	Pattern CatalogPattern       `json:"pattern"`
+	Scope   *CatalogListRowScope `json:"scope"`
+}
+
+// CatalogListRowScope defines model for CatalogListRow.Scope.
+type CatalogListRowScope string
+
+// CatalogNodeVersion defines model for CatalogNodeVersion.
+type CatalogNodeVersion struct {
+	CatalogVersion *int64             `json:"catalog_version"`
+	Id             openapi_types.UUID `json:"id"`
+	Name           string             `json:"name"`
+}
+
+// CatalogNote defines model for CatalogNote.
+type CatalogNote = string
+
+// CatalogOrigin defines model for CatalogOrigin.
+type CatalogOrigin string
+
+// CatalogOverrideList defines model for CatalogOverrideList.
+type CatalogOverrideList struct {
+	Items []CatalogOverrideRow `json:"items"`
+}
+
+// CatalogOverrideRow defines model for CatalogOverrideRow.
+type CatalogOverrideRow struct {
+	CreatedAt CatalogTime              `json:"created_at"`
+	Id        openapi_types.UUID       `json:"id"`
+	Key       string                   `json:"key"`
+	Note      string                   `json:"note"`
+	Op        CatalogOverrideRowOp     `json:"op"`
+	Target    CatalogOverrideRowTarget `json:"target"`
+}
+
+// CatalogOverrideRowOp defines model for CatalogOverrideRow.Op.
+type CatalogOverrideRowOp string
+
+// CatalogOverrideRowTarget defines model for CatalogOverrideRow.Target.
+type CatalogOverrideRowTarget string
+
+// CatalogPattern defines model for CatalogPattern.
+type CatalogPattern = string
+
+// CatalogPatternIn defines model for CatalogPatternIn.
+type CatalogPatternIn = string
+
+// CatalogRebuildRequest defines model for CatalogRebuildRequest.
+type CatalogRebuildRequest struct {
+	AcceptImports *[]struct {
+		RowsSha256 string      `json:"rows_sha256"`
+		Slug       CatalogSlug `json:"slug"`
+	} `json:"accept_imports,omitempty"`
+}
+
+// CatalogRequestRow defines model for CatalogRequestRow.
+type CatalogRequestRow struct {
+	Error *string                `json:"error"`
+	Id    openapi_types.UUID     `json:"id"`
+	Kind  CatalogRequestRowKind  `json:"kind"`
+	State CatalogRequestRowState `json:"state"`
+}
+
+// CatalogRequestRowKind defines model for CatalogRequestRow.Kind.
+type CatalogRequestRowKind string
+
+// CatalogRequestRowState defines model for CatalogRequestRow.State.
+type CatalogRequestRowState string
+
+// CatalogRestoreRequest defines model for CatalogRestoreRequest.
+type CatalogRestoreRequest struct {
+	Replaces *openapi_types.UUID `json:"replaces,omitempty"`
+	Source   *CatalogSourceId    `json:"source,omitempty"`
+}
+
+// CatalogRestoreSource defines model for CatalogRestoreSource.
+type CatalogRestoreSource struct {
+	Leaves     *int64             `json:"leaves"`
+	PersonOnly bool               `json:"person_only"`
+	Replaces   openapi_types.UUID `json:"replaces"`
+	Source     CatalogSourceId    `json:"source"`
+}
+
+// CatalogRevisionCounts defines model for CatalogRevisionCounts.
+type CatalogRevisionCounts struct {
+	Entries CatalogCount            `json:"entries"`
+	Modes   *map[string]interface{} `json:"modes,omitempty"`
+}
+
+// CatalogRevisionDetail defines model for CatalogRevisionDetail.
+type CatalogRevisionDetail struct {
+	AcceptedCounts *struct {
+		Entries CatalogCount `json:"entries"`
+	} `json:"accepted_counts"`
+	AcceptedLicenceText *string                        `json:"accepted_licence_text,omitempty"`
+	AddedCount          CatalogCount                   `json:"added_count"`
+	Bytes               CatalogCount                   `json:"bytes"`
+	Counts              CatalogRevisionCounts          `json:"counts"`
+	DecidedAt           *time.Time                     `json:"decided_at"`
+	DecidedByPerson     bool                           `json:"decided_by_person"`
+	FetchedAt           CatalogTime                    `json:"fetched_at"`
+	Id                  openapi_types.UUID             `json:"id"`
+	LicenceText         *string                        `json:"licence_text,omitempty"`
+	NeverProxiedLeaving *int64                         `json:"never_proxied_leaving"`
+	Origin              CatalogRevisionDetailOrigin    `json:"origin"`
+	Reasons             []CatalogRevisionDetailReasons `json:"reasons"`
+	RemovedCount        CatalogCount                   `json:"removed_count"`
+	Sample              struct {
+		Added   []CatalogPattern `json:"added"`
+		Removed []CatalogPattern `json:"removed"`
+	} `json:"sample"`
+	SourceId        CatalogSourceId            `json:"source_id"`
+	State           CatalogRevisionDetailState `json:"state"`
+	UpstreamTime    *time.Time                 `json:"upstream_time"`
+	UpstreamVersion *string                    `json:"upstream_version"`
+}
+
+// CatalogRevisionDetailOrigin defines model for CatalogRevisionDetail.Origin.
+type CatalogRevisionDetailOrigin string
+
+// CatalogRevisionDetailReasons defines model for CatalogRevisionDetail.Reasons.
+type CatalogRevisionDetailReasons string
+
+// CatalogRevisionDetailState defines model for CatalogRevisionDetail.State.
+type CatalogRevisionDetailState string
+
+// CatalogRevisionList defines model for CatalogRevisionList.
+type CatalogRevisionList struct {
+	Items []CatalogRevisionRow `json:"items"`
+}
+
+// CatalogRevisionRow defines model for CatalogRevisionRow.
+type CatalogRevisionRow struct {
+	Bytes           CatalogCount                `json:"bytes"`
+	Counts          CatalogRevisionCounts       `json:"counts"`
+	DecidedAt       *time.Time                  `json:"decided_at"`
+	DecidedByPerson bool                        `json:"decided_by_person"`
+	FetchedAt       CatalogTime                 `json:"fetched_at"`
+	Id              openapi_types.UUID          `json:"id"`
+	Origin          CatalogRevisionRowOrigin    `json:"origin"`
+	Reasons         []CatalogRevisionRowReasons `json:"reasons"`
+	SourceId        CatalogSourceId             `json:"source_id"`
+	State           CatalogRevisionRowState     `json:"state"`
+	UpstreamTime    *time.Time                  `json:"upstream_time"`
+	UpstreamVersion *string                     `json:"upstream_version"`
+}
+
+// CatalogRevisionRowOrigin defines model for CatalogRevisionRow.Origin.
+type CatalogRevisionRowOrigin string
+
+// CatalogRevisionRowReasons defines model for CatalogRevisionRow.Reasons.
+type CatalogRevisionRowReasons string
+
+// CatalogRevisionRowState defines model for CatalogRevisionRow.State.
+type CatalogRevisionRowState string
+
+// CatalogServiceCategory defines model for CatalogServiceCategory.
+type CatalogServiceCategory struct {
+	Id     string `json:"id"`
+	NameEn string `json:"name_en"`
+	NameFa string `json:"name_fa"`
+}
+
+// CatalogServiceCreate defines model for CatalogServiceCreate.
+type CatalogServiceCreate struct {
+	AllowedRegions *[]string         `json:"allowed_regions,omitempty"`
+	Category       string            `json:"category"`
+	Domains        []CatalogDomainIn `json:"domains"`
+	Iranian        bool              `json:"iranian"`
+	Logo           *string           `json:"logo,omitempty"`
+	NameEn         string            `json:"name_en"`
+	NameFa         string            `json:"name_fa"`
+	Risk           bool              `json:"risk"`
+	Slug           CatalogSlug       `json:"slug"`
+}
+
+// CatalogServiceDetail defines model for CatalogServiceDetail.
+type CatalogServiceDetail struct {
+	AllowedRegions *[]string                  `json:"allowed_regions"`
+	CategoryId     string                     `json:"category_id"`
+	Domains        []CatalogServiceDomain     `json:"domains"`
+	Flags          []CatalogServiceFlag       `json:"flags"`
+	Iranian        bool                       `json:"iranian"`
+	Logo           *string                    `json:"logo"`
+	NameEn         string                     `json:"name_en"`
+	NameFa         string                     `json:"name_fa"`
+	NameFaReviewed bool                       `json:"name_fa_reviewed"`
+	Origin         CatalogServiceDetailOrigin `json:"origin"`
+	Risk           bool                       `json:"risk"`
+	SingleReviewed bool                       `json:"single_reviewed"`
+	Slug           CatalogSlug                `json:"slug"`
+	State          CatalogServiceDetailState  `json:"state"`
+	WireId         int64                      `json:"wire_id"`
+}
+
+// CatalogServiceDetailOrigin defines model for CatalogServiceDetail.Origin.
+type CatalogServiceDetailOrigin string
+
+// CatalogServiceDetailState defines model for CatalogServiceDetail.State.
+type CatalogServiceDetailState string
+
+// CatalogServiceDomain defines model for CatalogServiceDomain.
+type CatalogServiceDomain struct {
+	Check          CatalogServiceDomainCheck `json:"check"`
+	CheckedAt      *time.Time                `json:"checked_at"`
+	DeadSince      *time.Time                `json:"dead_since"`
+	Kind           CatalogDomainKind         `json:"kind"`
+	Origin         CatalogOrigin             `json:"origin"`
+	Pattern        CatalogPattern            `json:"pattern"`
+	ReregisteredAt *time.Time                `json:"reregistered_at"`
+}
+
+// CatalogServiceDomainCheck defines model for CatalogServiceDomain.Check.
+type CatalogServiceDomainCheck string
+
+// CatalogServiceFlag defines model for CatalogServiceFlag.
+type CatalogServiceFlag string
+
+// CatalogServicePage defines model for CatalogServicePage.
+type CatalogServicePage struct {
+	Categories []CatalogServiceCategory `json:"categories"`
+	Items      []CatalogServiceRow      `json:"items"`
+	NextCursor *string                  `json:"next_cursor,omitempty"`
+}
+
+// CatalogServicePatch defines model for CatalogServicePatch.
+type CatalogServicePatch struct {
+	AllowedRegions *[]string                 `json:"allowed_regions,omitempty"`
+	Category       *string                   `json:"category,omitempty"`
+	Iranian        *bool                     `json:"iranian,omitempty"`
+	Logo           *string                   `json:"logo,omitempty"`
+	NameEn         *string                   `json:"name_en,omitempty"`
+	NameFa         *string                   `json:"name_fa,omitempty"`
+	NameFaReviewed *bool                     `json:"name_fa_reviewed,omitempty"`
+	Risk           *bool                     `json:"risk,omitempty"`
+	State          *CatalogServicePatchState `json:"state,omitempty"`
+}
+
+// CatalogServicePatchState defines model for CatalogServicePatch.State.
+type CatalogServicePatchState string
+
+// CatalogServiceRow defines model for CatalogServiceRow.
+type CatalogServiceRow struct {
+	CategoryId  string                  `json:"category_id"`
+	DomainCount int                     `json:"domain_count"`
+	Flags       []CatalogServiceFlag    `json:"flags"`
+	Iranian     bool                    `json:"iranian"`
+	Logo        *string                 `json:"logo"`
+	NameEn      string                  `json:"name_en"`
+	NameFa      string                  `json:"name_fa"`
+	Origin      CatalogServiceRowOrigin `json:"origin"`
+	Slug        CatalogSlug             `json:"slug"`
+	State       CatalogServiceRowState  `json:"state"`
+}
+
+// CatalogServiceRowOrigin defines model for CatalogServiceRow.Origin.
+type CatalogServiceRowOrigin string
+
+// CatalogServiceRowState defines model for CatalogServiceRow.State.
+type CatalogServiceRowState string
+
+// CatalogSlug defines model for CatalogSlug.
+type CatalogSlug = string
+
+// CatalogSourceId defines model for CatalogSourceId.
+type CatalogSourceId = string
+
+// CatalogSourceList defines model for CatalogSourceList.
+type CatalogSourceList struct {
+	Items []CatalogSourceRow `json:"items"`
+}
+
+// CatalogSourceRow defines model for CatalogSourceRow.
+type CatalogSourceRow struct {
+	AcceptedEntries *int64                `json:"accepted_entries"`
+	Class           CatalogClass          `json:"class"`
+	Enabled         bool                  `json:"enabled"`
+	Failures        int                   `json:"failures"`
+	Feeds           []string              `json:"feeds"`
+	HeldRevisionId  *openapi_types.UUID   `json:"held_revision_id"`
+	Id              CatalogSourceId       `json:"id"`
+	LastCheckedAt   *time.Time            `json:"last_checked_at"`
+	LastError       *string               `json:"last_error"`
+	LastSuccessAt   *time.Time            `json:"last_success_at"`
+	Licence         string                `json:"licence"`
+	MaxAgeHours     int                   `json:"max_age_hours"`
+	NearLimit       bool                  `json:"near_limit"`
+	RejectedCount   CatalogCount          `json:"rejected_count"`
+	Required        bool                  `json:"required"`
+	State           CatalogSourceRowState `json:"state"`
+}
+
+// CatalogSourceRowState defines model for CatalogSourceRow.State.
+type CatalogSourceRowState string
+
+// CatalogStatus defines model for CatalogStatus.
+type CatalogStatus struct {
+	Building bool                   `json:"building"`
+	Current  *CatalogVersionSummary `json:"current"`
+	Failed   *struct {
+		At      time.Time `json:"at"`
+		Error   string    `json:"error"`
+		Version int64     `json:"version"`
+	} `json:"failed"`
+	HeldCount   CatalogCount           `json:"held_count"`
+	Nodes       []CatalogNodeVersion   `json:"nodes"`
+	Previous    *CatalogVersionSummary `json:"previous"`
+	RestoreOwed *struct {
+		NeverProxiedMissing CatalogCount `json:"never_proxied_missing"`
+	} `json:"restore_owed"`
+	RestoreSources []CatalogRestoreSource `json:"restore_sources"`
+}
+
+// CatalogTime defines model for CatalogTime.
+type CatalogTime = time.Time
+
+// CatalogVersionChanges defines model for CatalogVersionChanges.
+type CatalogVersionChanges struct {
+	FilterEntriesDelta  CatalogDelta      `json:"filter_entries_delta"`
+	NeverProxiedAdded   CatalogCount      `json:"never_proxied_added"`
+	NeverProxiedRemoved CatalogCount      `json:"never_proxied_removed"`
+	ServicesDelta       CatalogDelta      `json:"services_delta"`
+	SourcesChanged      []CatalogSourceId `json:"sources_changed"`
+}
+
+// CatalogVersionDetail defines model for CatalogVersionDetail.
+type CatalogVersionDetail struct {
+	BuildMs    int                         `json:"build_ms"`
+	BuiltAt    *time.Time                  `json:"built_at"`
+	Changes    CatalogVersionChanges       `json:"changes"`
+	ReleasedAt *time.Time                  `json:"released_at"`
+	Report     CatalogVersionReport        `json:"report"`
+	State      CatalogVersionDetailState   `json:"state"`
+	Trigger    CatalogVersionDetailTrigger `json:"trigger"`
+	Version    int64                       `json:"version"`
+}
+
+// CatalogVersionDetailState defines model for CatalogVersionDetail.State.
+type CatalogVersionDetailState string
+
+// CatalogVersionDetailTrigger defines model for CatalogVersionDetail.Trigger.
+type CatalogVersionDetailTrigger string
+
+// CatalogVersionPage defines model for CatalogVersionPage.
+type CatalogVersionPage struct {
+	Items      []CatalogVersionSummary `json:"items"`
+	NextCursor *string                 `json:"next_cursor,omitempty"`
+}
+
+// CatalogVersionReport defines model for CatalogVersionReport.
+type CatalogVersionReport struct {
+	// Drops Drops by rule, as counts. A name never appears here.
+	Drops        map[string]interface{} `json:"drops"`
+	Gate         []CatalogGateLine      `json:"gate"`
+	KeptServices []CatalogKeptService   `json:"kept_services"`
+	Truncated    *bool                  `json:"truncated,omitempty"`
+}
+
+// CatalogVersionSummary defines model for CatalogVersionSummary.
+type CatalogVersionSummary struct {
+	BuildMs    int                          `json:"build_ms"`
+	BuiltAt    *time.Time                   `json:"built_at"`
+	Changes    CatalogVersionChanges        `json:"changes"`
+	ReleasedAt *time.Time                   `json:"released_at"`
+	State      CatalogVersionSummaryState   `json:"state"`
+	Trigger    CatalogVersionSummaryTrigger `json:"trigger"`
+	Version    int64                        `json:"version"`
+}
+
+// CatalogVersionSummaryState defines model for CatalogVersionSummary.State.
+type CatalogVersionSummaryState string
+
+// CatalogVersionSummaryTrigger defines model for CatalogVersionSummary.Trigger.
+type CatalogVersionSummaryTrigger string
 
 // CertificateCreated defines model for CertificateCreated.
 type CertificateCreated struct {
@@ -2773,6 +4077,18 @@ type XrayReleases struct {
 // AcmeCa defines model for AcmeCa.
 type AcmeCa = AcmeAccountCa
 
+// CatalogListPath defines model for CatalogListPath.
+type CatalogListPath string
+
+// CatalogSlugPath defines model for CatalogSlugPath.
+type CatalogSlugPath = CatalogSlug
+
+// CatalogSourceIdPath defines model for CatalogSourceIdPath.
+type CatalogSourceIdPath = CatalogSourceId
+
+// CatalogVersionPath defines model for CatalogVersionPath.
+type CatalogVersionPath = int64
+
 // Cursor defines model for Cursor.
 type Cursor = string
 
@@ -2840,6 +4156,49 @@ type ListAuditParams struct {
 type ListBundlesParams struct {
 	Kind *BundleKind `form:"kind,omitempty" json:"kind,omitempty"`
 
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// LookupCatalogGeoipParams defines parameters for LookupCatalogGeoip.
+type LookupCatalogGeoipParams struct {
+	Addr string `form:"addr" json:"addr"`
+}
+
+// ListCatalogListRowsParams defines parameters for ListCatalogListRows.
+type ListCatalogListRowsParams struct {
+	Q      *string        `form:"q,omitempty" json:"q,omitempty"`
+	Origin *CatalogOrigin `form:"origin,omitempty" json:"origin,omitempty"`
+
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListCatalogListRowsParamsList defines parameters for ListCatalogListRows.
+type ListCatalogListRowsParamsList string
+
+// EditCatalogListParamsList defines parameters for EditCatalogList.
+type EditCatalogListParamsList string
+
+// ListCatalogServiceRowsParams defines parameters for ListCatalogServiceRows.
+type ListCatalogServiceRowsParams struct {
+	Q        *string                            `form:"q,omitempty" json:"q,omitempty"`
+	Category *string                            `form:"category,omitempty" json:"category,omitempty"`
+	State    *ListCatalogServiceRowsParamsState `form:"state,omitempty" json:"state,omitempty"`
+	Flag     *CatalogServiceFlag                `form:"flag,omitempty" json:"flag,omitempty"`
+
+	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
+	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListCatalogServiceRowsParamsState defines parameters for ListCatalogServiceRows.
+type ListCatalogServiceRowsParamsState string
+
+// ListCatalogVersionsParams defines parameters for ListCatalogVersions.
+type ListCatalogVersionsParams struct {
 	// Cursor Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`.
 	Cursor *Cursor `form:"cursor,omitempty" json:"cursor,omitempty"`
 	Limit  *Limit  `form:"limit,omitempty" json:"limit,omitempty"`
@@ -2988,6 +4347,36 @@ type AdminTotpFreshJSONRequestBody = AdminFreshRequest
 
 // StartBundleUploadJSONRequestBody defines body for StartBundleUpload for application/json ContentType.
 type StartBundleUploadJSONRequestBody = BundleUploadStart
+
+// EditCatalogListJSONRequestBody defines body for EditCatalogList for application/json ContentType.
+type EditCatalogListJSONRequestBody = CatalogListEdit
+
+// AcceptCatalogRevisionJSONRequestBody defines body for AcceptCatalogRevision for application/json ContentType.
+type AcceptCatalogRevisionJSONRequestBody = CatalogDecision
+
+// RejectCatalogRevisionJSONRequestBody defines body for RejectCatalogRevision for application/json ContentType.
+type RejectCatalogRevisionJSONRequestBody = CatalogDecision
+
+// ReopenCatalogRevisionJSONRequestBody defines body for ReopenCatalogRevision for application/json ContentType.
+type ReopenCatalogRevisionJSONRequestBody = CatalogDecision
+
+// CreateCatalogServiceJSONRequestBody defines body for CreateCatalogService for application/json ContentType.
+type CreateCatalogServiceJSONRequestBody = CatalogServiceCreate
+
+// PatchCatalogServiceJSONRequestBody defines body for PatchCatalogService for application/json ContentType.
+type PatchCatalogServiceJSONRequestBody = CatalogServicePatch
+
+// EditCatalogServiceDomainsJSONRequestBody defines body for EditCatalogServiceDomains for application/json ContentType.
+type EditCatalogServiceDomainsJSONRequestBody = CatalogDomainEdit
+
+// SetCatalogSourceEnabledJSONRequestBody defines body for SetCatalogSourceEnabled for application/json ContentType.
+type SetCatalogSourceEnabledJSONRequestBody = UpdateEnabledRequest
+
+// RebuildCatalogJSONRequestBody defines body for RebuildCatalog for application/json ContentType.
+type RebuildCatalogJSONRequestBody = CatalogRebuildRequest
+
+// RestoreCatalogJSONRequestBody defines body for RestoreCatalog for application/json ContentType.
+type RestoreCatalogJSONRequestBody = CatalogRestoreRequest
 
 // UploadCertificateJSONRequestBody defines body for UploadCertificate for application/json ContentType.
 type UploadCertificateJSONRequestBody = UploadCertificateRequest
@@ -3165,6 +4554,87 @@ type ServerInterface interface {
 	// RollbackBundle Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)
 	// (POST /bundles/{id}:rollback)
 	RollbackBundle(w http.ResponseWriter, r *http.Request, id Id)
+	// GetCatalogCoverage The gate lines, the services per category and those with one domain, of the current version (p6-catalog 8.7, 15.1)
+	// (GET /catalog/coverage)
+	GetCatalogCoverage(w http.ResponseWriter, r *http.Request)
+	// ListCatalogFilterRows The filters with their modes, entries and sources (p6-catalog 15.1)
+	// (GET /catalog/filters)
+	ListCatalogFilterRows(w http.ResponseWriter, r *http.Request)
+	// GetCatalogGeoip The GeoIP files of each kind (p6-catalog 10.1, 15.1)
+	// (GET /catalog/geoip)
+	GetCatalogGeoip(w http.ResponseWriter, r *http.Request)
+	// LookupCatalogGeoip What the files in use say about one address (p6-catalog 10.3, 15.1)
+	// (GET /catalog/geoip/lookup)
+	LookupCatalogGeoip(w http.ResponseWriter, r *http.Request, params LookupCatalogGeoipParams)
+	// ListCatalogListRows The rows of one of the three lists, one page (p6-catalog 9.1, 15.1)
+	// (GET /catalog/lists/{list})
+	ListCatalogListRows(w http.ResponseWriter, r *http.Request, list ListCatalogListRowsParamsList, params ListCatalogListRowsParams)
+	// EditCatalogList Add and remove rows of a list as overrides (p6-catalog 15.1)
+	// (POST /catalog/lists/{list})
+	EditCatalogList(w http.ResponseWriter, r *http.Request, list EditCatalogListParamsList)
+	// ListCatalogOverrides Every override, in the order the builder replays them (p6-catalog 15.1)
+	// (GET /catalog/overrides)
+	ListCatalogOverrides(w http.ResponseWriter, r *http.Request)
+	// DeleteCatalogOverride Remove an override (p6-catalog 15.1)
+	// (DELETE /catalog/overrides/{id})
+	DeleteCatalogOverride(w http.ResponseWriter, r *http.Request, id Id)
+	// GetCatalogRequest The state of a request the admin made (p6-catalog 15.1)
+	// (GET /catalog/requests/{id})
+	GetCatalogRequest(w http.ResponseWriter, r *http.Request, id Id)
+	// GetCatalogRevision One revision with its counts, sample and licence text (p6-catalog 15.1)
+	// (GET /catalog/revisions/{id})
+	GetCatalogRevision(w http.ResponseWriter, r *http.Request, id Id)
+	// AcceptCatalogRevision Ask the worker to accept a held revision (p6-catalog 6.3, 15.1)
+	// (POST /catalog/revisions/{id}:accept)
+	AcceptCatalogRevision(w http.ResponseWriter, r *http.Request, id Id)
+	// RejectCatalogRevision Ask the worker to reject a held revision (p6-catalog 6.3, 15.1)
+	// (POST /catalog/revisions/{id}:reject)
+	RejectCatalogRevision(w http.ResponseWriter, r *http.Request, id Id)
+	// ReopenCatalogRevision Ask the worker to reopen a rejected revision (p6-catalog 6.3, 15.1)
+	// (POST /catalog/revisions/{id}:reopen)
+	ReopenCatalogRevision(w http.ResponseWriter, r *http.Request, id Id)
+	// ListCatalogServiceRows The services of the catalogue, one page (p6-catalog 15.1)
+	// (GET /catalog/services)
+	ListCatalogServiceRows(w http.ResponseWriter, r *http.Request, params ListCatalogServiceRowsParams)
+	// CreateCatalogService Add a service as an override (p6-catalog 15.1)
+	// (POST /catalog/services)
+	CreateCatalogService(w http.ResponseWriter, r *http.Request)
+	// GetCatalogServiceRow One service with its domains by origin and check (p6-catalog 15.1)
+	// (GET /catalog/services/{slug})
+	GetCatalogServiceRow(w http.ResponseWriter, r *http.Request, slug CatalogSlugPath)
+	// PatchCatalogService Change a service as an override (p6-catalog 15.1)
+	// (PATCH /catalog/services/{slug})
+	PatchCatalogService(w http.ResponseWriter, r *http.Request, slug CatalogSlugPath)
+	// EditCatalogServiceDomains Add and remove domains of a service as overrides (p6-catalog 15.1)
+	// (POST /catalog/services/{slug}/domains)
+	EditCatalogServiceDomains(w http.ResponseWriter, r *http.Request, slug CatalogSlugPath)
+	// CheckCatalogServices Ask the worker to check the service domains now (p6-catalog 8.5, 15.1)
+	// (POST /catalog/services:check)
+	CheckCatalogServices(w http.ResponseWriter, r *http.Request)
+	// ListCatalogSources Every source of the registry with its state (p6-catalog 15.1)
+	// (GET /catalog/sources)
+	ListCatalogSources(w http.ResponseWriter, r *http.Request)
+	// SetCatalogSourceEnabled Switch a source on or off (p6-catalog 15.1)
+	// (PATCH /catalog/sources/{id})
+	SetCatalogSourceEnabled(w http.ResponseWriter, r *http.Request, id CatalogSourceIdPath)
+	// ListCatalogRevisions The newest revisions of a source (p6-catalog 15.1)
+	// (GET /catalog/sources/{id}/revisions)
+	ListCatalogRevisions(w http.ResponseWriter, r *http.Request, id CatalogSourceIdPath)
+	// GetCatalogStatus The current and previous catalogue version, what waits, and the version each node reports (p6-catalog 15.1)
+	// (GET /catalog/status)
+	GetCatalogStatus(w http.ResponseWriter, r *http.Request)
+	// ListCatalogVersions The catalogue versions, newest first (p6-catalog 15.1)
+	// (GET /catalog/versions)
+	ListCatalogVersions(w http.ResponseWriter, r *http.Request, params ListCatalogVersionsParams)
+	// GetCatalogVersion One version with its report (p6-catalog 15.1)
+	// (GET /catalog/versions/{v})
+	GetCatalogVersion(w http.ResponseWriter, r *http.Request, v CatalogVersionPath)
+	// RebuildCatalog Ask the worker to build a version now (p6-catalog 6.1, 15.1)
+	// (POST /catalog/versions:rebuild)
+	RebuildCatalog(w http.ResponseWriter, r *http.Request)
+	// RestoreCatalog Ask the worker to go back to the previous version or revision (p6-catalog 6.5, 15.1)
+	// (POST /catalog/versions:restore)
+	RestoreCatalog(w http.ResponseWriter, r *http.Request)
 	// ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
 	// (GET /certificates)
 	ListCertificates(w http.ResponseWriter, r *http.Request, params ListCertificatesParams)
@@ -3513,6 +4983,168 @@ func (_ Unimplemented) ActivateBundle(w http.ResponseWriter, r *http.Request, id
 // RollbackBundle Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)
 // (POST /bundles/{id}:rollback)
 func (_ Unimplemented) RollbackBundle(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCatalogCoverage The gate lines, the services per category and those with one domain, of the current version (p6-catalog 8.7, 15.1)
+// (GET /catalog/coverage)
+func (_ Unimplemented) GetCatalogCoverage(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCatalogFilterRows The filters with their modes, entries and sources (p6-catalog 15.1)
+// (GET /catalog/filters)
+func (_ Unimplemented) ListCatalogFilterRows(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCatalogGeoip The GeoIP files of each kind (p6-catalog 10.1, 15.1)
+// (GET /catalog/geoip)
+func (_ Unimplemented) GetCatalogGeoip(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// LookupCatalogGeoip What the files in use say about one address (p6-catalog 10.3, 15.1)
+// (GET /catalog/geoip/lookup)
+func (_ Unimplemented) LookupCatalogGeoip(w http.ResponseWriter, r *http.Request, params LookupCatalogGeoipParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCatalogListRows The rows of one of the three lists, one page (p6-catalog 9.1, 15.1)
+// (GET /catalog/lists/{list})
+func (_ Unimplemented) ListCatalogListRows(w http.ResponseWriter, r *http.Request, list ListCatalogListRowsParamsList, params ListCatalogListRowsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// EditCatalogList Add and remove rows of a list as overrides (p6-catalog 15.1)
+// (POST /catalog/lists/{list})
+func (_ Unimplemented) EditCatalogList(w http.ResponseWriter, r *http.Request, list EditCatalogListParamsList) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCatalogOverrides Every override, in the order the builder replays them (p6-catalog 15.1)
+// (GET /catalog/overrides)
+func (_ Unimplemented) ListCatalogOverrides(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteCatalogOverride Remove an override (p6-catalog 15.1)
+// (DELETE /catalog/overrides/{id})
+func (_ Unimplemented) DeleteCatalogOverride(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCatalogRequest The state of a request the admin made (p6-catalog 15.1)
+// (GET /catalog/requests/{id})
+func (_ Unimplemented) GetCatalogRequest(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCatalogRevision One revision with its counts, sample and licence text (p6-catalog 15.1)
+// (GET /catalog/revisions/{id})
+func (_ Unimplemented) GetCatalogRevision(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AcceptCatalogRevision Ask the worker to accept a held revision (p6-catalog 6.3, 15.1)
+// (POST /catalog/revisions/{id}:accept)
+func (_ Unimplemented) AcceptCatalogRevision(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RejectCatalogRevision Ask the worker to reject a held revision (p6-catalog 6.3, 15.1)
+// (POST /catalog/revisions/{id}:reject)
+func (_ Unimplemented) RejectCatalogRevision(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReopenCatalogRevision Ask the worker to reopen a rejected revision (p6-catalog 6.3, 15.1)
+// (POST /catalog/revisions/{id}:reopen)
+func (_ Unimplemented) ReopenCatalogRevision(w http.ResponseWriter, r *http.Request, id Id) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCatalogServiceRows The services of the catalogue, one page (p6-catalog 15.1)
+// (GET /catalog/services)
+func (_ Unimplemented) ListCatalogServiceRows(w http.ResponseWriter, r *http.Request, params ListCatalogServiceRowsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateCatalogService Add a service as an override (p6-catalog 15.1)
+// (POST /catalog/services)
+func (_ Unimplemented) CreateCatalogService(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCatalogServiceRow One service with its domains by origin and check (p6-catalog 15.1)
+// (GET /catalog/services/{slug})
+func (_ Unimplemented) GetCatalogServiceRow(w http.ResponseWriter, r *http.Request, slug CatalogSlugPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PatchCatalogService Change a service as an override (p6-catalog 15.1)
+// (PATCH /catalog/services/{slug})
+func (_ Unimplemented) PatchCatalogService(w http.ResponseWriter, r *http.Request, slug CatalogSlugPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// EditCatalogServiceDomains Add and remove domains of a service as overrides (p6-catalog 15.1)
+// (POST /catalog/services/{slug}/domains)
+func (_ Unimplemented) EditCatalogServiceDomains(w http.ResponseWriter, r *http.Request, slug CatalogSlugPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CheckCatalogServices Ask the worker to check the service domains now (p6-catalog 8.5, 15.1)
+// (POST /catalog/services:check)
+func (_ Unimplemented) CheckCatalogServices(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCatalogSources Every source of the registry with its state (p6-catalog 15.1)
+// (GET /catalog/sources)
+func (_ Unimplemented) ListCatalogSources(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetCatalogSourceEnabled Switch a source on or off (p6-catalog 15.1)
+// (PATCH /catalog/sources/{id})
+func (_ Unimplemented) SetCatalogSourceEnabled(w http.ResponseWriter, r *http.Request, id CatalogSourceIdPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCatalogRevisions The newest revisions of a source (p6-catalog 15.1)
+// (GET /catalog/sources/{id}/revisions)
+func (_ Unimplemented) ListCatalogRevisions(w http.ResponseWriter, r *http.Request, id CatalogSourceIdPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCatalogStatus The current and previous catalogue version, what waits, and the version each node reports (p6-catalog 15.1)
+// (GET /catalog/status)
+func (_ Unimplemented) GetCatalogStatus(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListCatalogVersions The catalogue versions, newest first (p6-catalog 15.1)
+// (GET /catalog/versions)
+func (_ Unimplemented) ListCatalogVersions(w http.ResponseWriter, r *http.Request, params ListCatalogVersionsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetCatalogVersion One version with its report (p6-catalog 15.1)
+// (GET /catalog/versions/{v})
+func (_ Unimplemented) GetCatalogVersion(w http.ResponseWriter, r *http.Request, v CatalogVersionPath) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RebuildCatalog Ask the worker to build a version now (p6-catalog 6.1, 15.1)
+// (POST /catalog/versions:rebuild)
+func (_ Unimplemented) RebuildCatalog(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RestoreCatalog Ask the worker to go back to the previous version or revision (p6-catalog 6.5, 15.1)
+// (POST /catalog/versions:restore)
+func (_ Unimplemented) RestoreCatalog(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -4499,6 +6131,742 @@ func (siw *ServerInterfaceWrapper) RollbackBundle(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.RollbackBundle(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalogCoverage operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalogCoverage(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalogCoverage(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCatalogFilterRows operation middleware
+func (siw *ServerInterfaceWrapper) ListCatalogFilterRows(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCatalogFilterRows(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalogGeoip operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalogGeoip(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalogGeoip(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// LookupCatalogGeoip operation middleware
+func (siw *ServerInterfaceWrapper) LookupCatalogGeoip(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params LookupCatalogGeoipParams
+
+	// ------------- Required query parameter "addr" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "addr", r.URL.Query(), &params.Addr, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "addr"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addr", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.LookupCatalogGeoip(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCatalogListRows operation middleware
+func (siw *ServerInterfaceWrapper) ListCatalogListRows(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "list" -------------
+	var list ListCatalogListRowsParamsList
+
+	err = runtime.BindStyledParameterWithOptions("simple", "list", chi.URLParam(r, "list"), &list, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "list", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCatalogListRowsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "origin" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "origin", r.URL.Query(), &params.Origin, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "origin"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "origin", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCatalogListRows(w, r, list, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EditCatalogList operation middleware
+func (siw *ServerInterfaceWrapper) EditCatalogList(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "list" -------------
+	var list EditCatalogListParamsList
+
+	err = runtime.BindStyledParameterWithOptions("simple", "list", chi.URLParam(r, "list"), &list, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "list", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EditCatalogList(w, r, list)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCatalogOverrides operation middleware
+func (siw *ServerInterfaceWrapper) ListCatalogOverrides(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCatalogOverrides(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteCatalogOverride operation middleware
+func (siw *ServerInterfaceWrapper) DeleteCatalogOverride(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteCatalogOverride(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalogRequest operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalogRequest(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalogRequest(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalogRevision operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalogRevision(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalogRevision(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AcceptCatalogRevision operation middleware
+func (siw *ServerInterfaceWrapper) AcceptCatalogRevision(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AcceptCatalogRevision(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RejectCatalogRevision operation middleware
+func (siw *ServerInterfaceWrapper) RejectCatalogRevision(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RejectCatalogRevision(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReopenCatalogRevision operation middleware
+func (siw *ServerInterfaceWrapper) ReopenCatalogRevision(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id Id
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReopenCatalogRevision(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCatalogServiceRows operation middleware
+func (siw *ServerInterfaceWrapper) ListCatalogServiceRows(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCatalogServiceRowsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "category" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "category", r.URL.Query(), &params.Category, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "category"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "category", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "flag" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "flag", r.URL.Query(), &params.Flag, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "flag"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "flag", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCatalogServiceRows(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateCatalogService operation middleware
+func (siw *ServerInterfaceWrapper) CreateCatalogService(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateCatalogService(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalogServiceRow operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalogServiceRow(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug CatalogSlugPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalogServiceRow(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PatchCatalogService operation middleware
+func (siw *ServerInterfaceWrapper) PatchCatalogService(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug CatalogSlugPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PatchCatalogService(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// EditCatalogServiceDomains operation middleware
+func (siw *ServerInterfaceWrapper) EditCatalogServiceDomains(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "slug" -------------
+	var slug CatalogSlugPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "slug", chi.URLParam(r, "slug"), &slug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "slug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.EditCatalogServiceDomains(w, r, slug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckCatalogServices operation middleware
+func (siw *ServerInterfaceWrapper) CheckCatalogServices(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckCatalogServices(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCatalogSources operation middleware
+func (siw *ServerInterfaceWrapper) ListCatalogSources(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCatalogSources(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetCatalogSourceEnabled operation middleware
+func (siw *ServerInterfaceWrapper) SetCatalogSourceEnabled(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CatalogSourceIdPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetCatalogSourceEnabled(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCatalogRevisions operation middleware
+func (siw *ServerInterfaceWrapper) ListCatalogRevisions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id CatalogSourceIdPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCatalogRevisions(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalogStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalogStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalogStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListCatalogVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListCatalogVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListCatalogVersionsParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCatalogVersions(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetCatalogVersion operation middleware
+func (siw *ServerInterfaceWrapper) GetCatalogVersion(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "v" -------------
+	var v CatalogVersionPath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "v", chi.URLParam(r, "v"), &v, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "v", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetCatalogVersion(w, r, v)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RebuildCatalog operation middleware
+func (siw *ServerInterfaceWrapper) RebuildCatalog(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RebuildCatalog(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RestoreCatalog operation middleware
+func (siw *ServerInterfaceWrapper) RestoreCatalog(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RestoreCatalog(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -7032,6 +9400,87 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/certificates/{id}:revoke", wrapper.RevokeCertificate)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/status", wrapper.GetCatalogStatus)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/sources", wrapper.ListCatalogSources)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/catalog/sources/{id}", wrapper.SetCatalogSourceEnabled)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/sources/{id}/revisions", wrapper.ListCatalogRevisions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/revisions/{id}", wrapper.GetCatalogRevision)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/catalog/revisions/{id}:accept", wrapper.AcceptCatalogRevision)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/catalog/revisions/{id}:reject", wrapper.RejectCatalogRevision)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/catalog/revisions/{id}:reopen", wrapper.ReopenCatalogRevision)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/versions", wrapper.ListCatalogVersions)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/versions/{v}", wrapper.GetCatalogVersion)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/catalog/versions:rebuild", wrapper.RebuildCatalog)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/catalog/versions:restore", wrapper.RestoreCatalog)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/requests/{id}", wrapper.GetCatalogRequest)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/filters", wrapper.ListCatalogFilterRows)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/services", wrapper.ListCatalogServiceRows)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/catalog/services", wrapper.CreateCatalogService)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/services/{slug}", wrapper.GetCatalogServiceRow)
+	})
+	r.Group(func(r chi.Router) {
+		r.Patch(options.BaseURL+"/catalog/services/{slug}", wrapper.PatchCatalogService)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/catalog/services/{slug}/domains", wrapper.EditCatalogServiceDomains)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/catalog/services:check", wrapper.CheckCatalogServices)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/lists/{list}", wrapper.ListCatalogListRows)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/catalog/lists/{list}", wrapper.EditCatalogList)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/overrides", wrapper.ListCatalogOverrides)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/catalog/overrides/{id}", wrapper.DeleteCatalogOverride)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/coverage", wrapper.GetCatalogCoverage)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/geoip", wrapper.GetCatalogGeoip)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/catalog/geoip/lookup", wrapper.LookupCatalogGeoip)
+	})
 
 	return r
 }
@@ -7823,6 +10272,1162 @@ type RollbackBundledefaultJSONResponse struct {
 }
 
 func (response RollbackBundledefaultJSONResponse) VisitRollbackBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogCoverageRequestObject struct {
+}
+
+type GetCatalogCoverageResponseObject interface {
+	VisitGetCatalogCoverageResponse(w http.ResponseWriter) error
+}
+
+type GetCatalogCoverage200JSONResponse CatalogCoverage
+
+func (response GetCatalogCoverage200JSONResponse) VisitGetCatalogCoverageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogCoveragedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetCatalogCoveragedefaultJSONResponse) VisitGetCatalogCoverageResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogFilterRowsRequestObject struct {
+}
+
+type ListCatalogFilterRowsResponseObject interface {
+	VisitListCatalogFilterRowsResponse(w http.ResponseWriter) error
+}
+
+type ListCatalogFilterRows200JSONResponse CatalogFilterRowList
+
+func (response ListCatalogFilterRows200JSONResponse) VisitListCatalogFilterRowsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogFilterRowsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListCatalogFilterRowsdefaultJSONResponse) VisitListCatalogFilterRowsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogGeoipRequestObject struct {
+}
+
+type GetCatalogGeoipResponseObject interface {
+	VisitGetCatalogGeoipResponse(w http.ResponseWriter) error
+}
+
+type GetCatalogGeoip200JSONResponse CatalogGeoip
+
+func (response GetCatalogGeoip200JSONResponse) VisitGetCatalogGeoipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogGeoipdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetCatalogGeoipdefaultJSONResponse) VisitGetCatalogGeoipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LookupCatalogGeoipRequestObject struct {
+	Params LookupCatalogGeoipParams
+}
+
+type LookupCatalogGeoipResponseObject interface {
+	VisitLookupCatalogGeoipResponse(w http.ResponseWriter) error
+}
+
+type LookupCatalogGeoip200JSONResponse CatalogGeoipLookup
+
+func (response LookupCatalogGeoip200JSONResponse) VisitLookupCatalogGeoipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type LookupCatalogGeoipdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response LookupCatalogGeoipdefaultJSONResponse) VisitLookupCatalogGeoipResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogListRowsRequestObject struct {
+	List   ListCatalogListRowsParamsList `json:"list"`
+	Params ListCatalogListRowsParams
+}
+
+type ListCatalogListRowsResponseObject interface {
+	VisitListCatalogListRowsResponse(w http.ResponseWriter) error
+}
+
+type ListCatalogListRows200JSONResponse CatalogListPage
+
+func (response ListCatalogListRows200JSONResponse) VisitListCatalogListRowsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogListRowsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListCatalogListRowsdefaultJSONResponse) VisitListCatalogListRowsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditCatalogListRequestObject struct {
+	List EditCatalogListParamsList `json:"list"`
+	Body *EditCatalogListJSONRequestBody
+}
+
+type EditCatalogListResponseObject interface {
+	VisitEditCatalogListResponse(w http.ResponseWriter) error
+}
+
+type EditCatalogList200JSONResponse CatalogOverrideList
+
+func (response EditCatalogList200JSONResponse) VisitEditCatalogListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditCatalogListdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response EditCatalogListdefaultJSONResponse) VisitEditCatalogListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogOverridesRequestObject struct {
+}
+
+type ListCatalogOverridesResponseObject interface {
+	VisitListCatalogOverridesResponse(w http.ResponseWriter) error
+}
+
+type ListCatalogOverrides200JSONResponse CatalogOverrideList
+
+func (response ListCatalogOverrides200JSONResponse) VisitListCatalogOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogOverridesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListCatalogOverridesdefaultJSONResponse) VisitListCatalogOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteCatalogOverrideRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type DeleteCatalogOverrideResponseObject interface {
+	VisitDeleteCatalogOverrideResponse(w http.ResponseWriter) error
+}
+
+type DeleteCatalogOverride204Response struct {
+}
+
+func (response DeleteCatalogOverride204Response) VisitDeleteCatalogOverrideResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteCatalogOverridedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response DeleteCatalogOverridedefaultJSONResponse) VisitDeleteCatalogOverrideResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogRequestRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetCatalogRequestResponseObject interface {
+	VisitGetCatalogRequestResponse(w http.ResponseWriter) error
+}
+
+type GetCatalogRequest200JSONResponse CatalogRequestRow
+
+func (response GetCatalogRequest200JSONResponse) VisitGetCatalogRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogRequestdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetCatalogRequestdefaultJSONResponse) VisitGetCatalogRequestResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogRevisionRequestObject struct {
+	Id Id `json:"id"`
+}
+
+type GetCatalogRevisionResponseObject interface {
+	VisitGetCatalogRevisionResponse(w http.ResponseWriter) error
+}
+
+type GetCatalogRevision200JSONResponse CatalogRevisionDetail
+
+func (response GetCatalogRevision200JSONResponse) VisitGetCatalogRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogRevisiondefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetCatalogRevisiondefaultJSONResponse) VisitGetCatalogRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptCatalogRevisionRequestObject struct {
+	Id   Id `json:"id"`
+	Body *AcceptCatalogRevisionJSONRequestBody
+}
+
+type AcceptCatalogRevisionResponseObject interface {
+	VisitAcceptCatalogRevisionResponse(w http.ResponseWriter) error
+}
+
+type AcceptCatalogRevision202JSONResponse CatalogAccepted
+
+func (response AcceptCatalogRevision202JSONResponse) VisitAcceptCatalogRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AcceptCatalogRevisiondefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response AcceptCatalogRevisiondefaultJSONResponse) VisitAcceptCatalogRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectCatalogRevisionRequestObject struct {
+	Id   Id `json:"id"`
+	Body *RejectCatalogRevisionJSONRequestBody
+}
+
+type RejectCatalogRevisionResponseObject interface {
+	VisitRejectCatalogRevisionResponse(w http.ResponseWriter) error
+}
+
+type RejectCatalogRevision202JSONResponse CatalogAccepted
+
+func (response RejectCatalogRevision202JSONResponse) VisitRejectCatalogRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RejectCatalogRevisiondefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RejectCatalogRevisiondefaultJSONResponse) VisitRejectCatalogRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReopenCatalogRevisionRequestObject struct {
+	Id   Id `json:"id"`
+	Body *ReopenCatalogRevisionJSONRequestBody
+}
+
+type ReopenCatalogRevisionResponseObject interface {
+	VisitReopenCatalogRevisionResponse(w http.ResponseWriter) error
+}
+
+type ReopenCatalogRevision202JSONResponse CatalogAccepted
+
+func (response ReopenCatalogRevision202JSONResponse) VisitReopenCatalogRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReopenCatalogRevisiondefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ReopenCatalogRevisiondefaultJSONResponse) VisitReopenCatalogRevisionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogServiceRowsRequestObject struct {
+	Params ListCatalogServiceRowsParams
+}
+
+type ListCatalogServiceRowsResponseObject interface {
+	VisitListCatalogServiceRowsResponse(w http.ResponseWriter) error
+}
+
+type ListCatalogServiceRows200JSONResponse CatalogServicePage
+
+func (response ListCatalogServiceRows200JSONResponse) VisitListCatalogServiceRowsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogServiceRowsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListCatalogServiceRowsdefaultJSONResponse) VisitListCatalogServiceRowsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateCatalogServiceRequestObject struct {
+	Body *CreateCatalogServiceJSONRequestBody
+}
+
+type CreateCatalogServiceResponseObject interface {
+	VisitCreateCatalogServiceResponse(w http.ResponseWriter) error
+}
+
+type CreateCatalogService201JSONResponse CatalogServiceDetail
+
+func (response CreateCatalogService201JSONResponse) VisitCreateCatalogServiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateCatalogServicedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CreateCatalogServicedefaultJSONResponse) VisitCreateCatalogServiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogServiceRowRequestObject struct {
+	Slug CatalogSlugPath `json:"slug"`
+}
+
+type GetCatalogServiceRowResponseObject interface {
+	VisitGetCatalogServiceRowResponse(w http.ResponseWriter) error
+}
+
+type GetCatalogServiceRow200JSONResponse CatalogServiceDetail
+
+func (response GetCatalogServiceRow200JSONResponse) VisitGetCatalogServiceRowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogServiceRowdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetCatalogServiceRowdefaultJSONResponse) VisitGetCatalogServiceRowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchCatalogServiceRequestObject struct {
+	Slug CatalogSlugPath `json:"slug"`
+	Body *PatchCatalogServiceJSONRequestBody
+}
+
+type PatchCatalogServiceResponseObject interface {
+	VisitPatchCatalogServiceResponse(w http.ResponseWriter) error
+}
+
+type PatchCatalogService200JSONResponse CatalogServiceDetail
+
+func (response PatchCatalogService200JSONResponse) VisitPatchCatalogServiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PatchCatalogServicedefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response PatchCatalogServicedefaultJSONResponse) VisitPatchCatalogServiceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditCatalogServiceDomainsRequestObject struct {
+	Slug CatalogSlugPath `json:"slug"`
+	Body *EditCatalogServiceDomainsJSONRequestBody
+}
+
+type EditCatalogServiceDomainsResponseObject interface {
+	VisitEditCatalogServiceDomainsResponse(w http.ResponseWriter) error
+}
+
+type EditCatalogServiceDomains200JSONResponse CatalogServiceDetail
+
+func (response EditCatalogServiceDomains200JSONResponse) VisitEditCatalogServiceDomainsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type EditCatalogServiceDomainsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response EditCatalogServiceDomainsdefaultJSONResponse) VisitEditCatalogServiceDomainsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckCatalogServicesRequestObject struct {
+}
+
+type CheckCatalogServicesResponseObject interface {
+	VisitCheckCatalogServicesResponse(w http.ResponseWriter) error
+}
+
+type CheckCatalogServices202JSONResponse CatalogAccepted
+
+func (response CheckCatalogServices202JSONResponse) VisitCheckCatalogServicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CheckCatalogServicesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response CheckCatalogServicesdefaultJSONResponse) VisitCheckCatalogServicesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogSourcesRequestObject struct {
+}
+
+type ListCatalogSourcesResponseObject interface {
+	VisitListCatalogSourcesResponse(w http.ResponseWriter) error
+}
+
+type ListCatalogSources200JSONResponse CatalogSourceList
+
+func (response ListCatalogSources200JSONResponse) VisitListCatalogSourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogSourcesdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListCatalogSourcesdefaultJSONResponse) VisitListCatalogSourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetCatalogSourceEnabledRequestObject struct {
+	Id   CatalogSourceIdPath `json:"id"`
+	Body *SetCatalogSourceEnabledJSONRequestBody
+}
+
+type SetCatalogSourceEnabledResponseObject interface {
+	VisitSetCatalogSourceEnabledResponse(w http.ResponseWriter) error
+}
+
+type SetCatalogSourceEnabled200JSONResponse CatalogSourceRow
+
+func (response SetCatalogSourceEnabled200JSONResponse) VisitSetCatalogSourceEnabledResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetCatalogSourceEnableddefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response SetCatalogSourceEnableddefaultJSONResponse) VisitSetCatalogSourceEnabledResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogRevisionsRequestObject struct {
+	Id CatalogSourceIdPath `json:"id"`
+}
+
+type ListCatalogRevisionsResponseObject interface {
+	VisitListCatalogRevisionsResponse(w http.ResponseWriter) error
+}
+
+type ListCatalogRevisions200JSONResponse CatalogRevisionList
+
+func (response ListCatalogRevisions200JSONResponse) VisitListCatalogRevisionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogRevisionsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListCatalogRevisionsdefaultJSONResponse) VisitListCatalogRevisionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogStatusRequestObject struct {
+}
+
+type GetCatalogStatusResponseObject interface {
+	VisitGetCatalogStatusResponse(w http.ResponseWriter) error
+}
+
+type GetCatalogStatus200JSONResponse CatalogStatus
+
+func (response GetCatalogStatus200JSONResponse) VisitGetCatalogStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogStatusdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetCatalogStatusdefaultJSONResponse) VisitGetCatalogStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogVersionsRequestObject struct {
+	Params ListCatalogVersionsParams
+}
+
+type ListCatalogVersionsResponseObject interface {
+	VisitListCatalogVersionsResponse(w http.ResponseWriter) error
+}
+
+type ListCatalogVersions200JSONResponse CatalogVersionPage
+
+func (response ListCatalogVersions200JSONResponse) VisitListCatalogVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCatalogVersionsdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response ListCatalogVersionsdefaultJSONResponse) VisitListCatalogVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogVersionRequestObject struct {
+	V CatalogVersionPath `json:"v"`
+}
+
+type GetCatalogVersionResponseObject interface {
+	VisitGetCatalogVersionResponse(w http.ResponseWriter) error
+}
+
+type GetCatalogVersion200JSONResponse CatalogVersionDetail
+
+func (response GetCatalogVersion200JSONResponse) VisitGetCatalogVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetCatalogVersiondefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response GetCatalogVersiondefaultJSONResponse) VisitGetCatalogVersionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RebuildCatalogRequestObject struct {
+	Body *RebuildCatalogJSONRequestBody
+}
+
+type RebuildCatalogResponseObject interface {
+	VisitRebuildCatalogResponse(w http.ResponseWriter) error
+}
+
+type RebuildCatalog202JSONResponse CatalogAccepted
+
+func (response RebuildCatalog202JSONResponse) VisitRebuildCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RebuildCatalogdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RebuildCatalogdefaultJSONResponse) VisitRebuildCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreCatalogRequestObject struct {
+	Body *RestoreCatalogJSONRequestBody
+}
+
+type RestoreCatalogResponseObject interface {
+	VisitRestoreCatalogResponse(w http.ResponseWriter) error
+}
+
+type RestoreCatalog202JSONResponse CatalogAccepted
+
+func (response RestoreCatalog202JSONResponse) VisitRestoreCatalogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RestoreCatalogdefaultJSONResponse struct {
+	Body       Error
+	Headers    ProblemResponseHeaders
+	StatusCode int
+}
+
+func (response RestoreCatalogdefaultJSONResponse) VisitRestoreCatalogResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -11343,6 +14948,87 @@ type StrictServerInterface interface {
 	// RollbackBundle Go back to the previous version of a catalogue kind (p6-ops 6.2 item 5, 10.1)
 	// (POST /bundles/{id}:rollback)
 	RollbackBundle(ctx context.Context, request RollbackBundleRequestObject) (RollbackBundleResponseObject, error)
+	// GetCatalogCoverage The gate lines, the services per category and those with one domain, of the current version (p6-catalog 8.7, 15.1)
+	// (GET /catalog/coverage)
+	GetCatalogCoverage(ctx context.Context, request GetCatalogCoverageRequestObject) (GetCatalogCoverageResponseObject, error)
+	// ListCatalogFilterRows The filters with their modes, entries and sources (p6-catalog 15.1)
+	// (GET /catalog/filters)
+	ListCatalogFilterRows(ctx context.Context, request ListCatalogFilterRowsRequestObject) (ListCatalogFilterRowsResponseObject, error)
+	// GetCatalogGeoip The GeoIP files of each kind (p6-catalog 10.1, 15.1)
+	// (GET /catalog/geoip)
+	GetCatalogGeoip(ctx context.Context, request GetCatalogGeoipRequestObject) (GetCatalogGeoipResponseObject, error)
+	// LookupCatalogGeoip What the files in use say about one address (p6-catalog 10.3, 15.1)
+	// (GET /catalog/geoip/lookup)
+	LookupCatalogGeoip(ctx context.Context, request LookupCatalogGeoipRequestObject) (LookupCatalogGeoipResponseObject, error)
+	// ListCatalogListRows The rows of one of the three lists, one page (p6-catalog 9.1, 15.1)
+	// (GET /catalog/lists/{list})
+	ListCatalogListRows(ctx context.Context, request ListCatalogListRowsRequestObject) (ListCatalogListRowsResponseObject, error)
+	// EditCatalogList Add and remove rows of a list as overrides (p6-catalog 15.1)
+	// (POST /catalog/lists/{list})
+	EditCatalogList(ctx context.Context, request EditCatalogListRequestObject) (EditCatalogListResponseObject, error)
+	// ListCatalogOverrides Every override, in the order the builder replays them (p6-catalog 15.1)
+	// (GET /catalog/overrides)
+	ListCatalogOverrides(ctx context.Context, request ListCatalogOverridesRequestObject) (ListCatalogOverridesResponseObject, error)
+	// DeleteCatalogOverride Remove an override (p6-catalog 15.1)
+	// (DELETE /catalog/overrides/{id})
+	DeleteCatalogOverride(ctx context.Context, request DeleteCatalogOverrideRequestObject) (DeleteCatalogOverrideResponseObject, error)
+	// GetCatalogRequest The state of a request the admin made (p6-catalog 15.1)
+	// (GET /catalog/requests/{id})
+	GetCatalogRequest(ctx context.Context, request GetCatalogRequestRequestObject) (GetCatalogRequestResponseObject, error)
+	// GetCatalogRevision One revision with its counts, sample and licence text (p6-catalog 15.1)
+	// (GET /catalog/revisions/{id})
+	GetCatalogRevision(ctx context.Context, request GetCatalogRevisionRequestObject) (GetCatalogRevisionResponseObject, error)
+	// AcceptCatalogRevision Ask the worker to accept a held revision (p6-catalog 6.3, 15.1)
+	// (POST /catalog/revisions/{id}:accept)
+	AcceptCatalogRevision(ctx context.Context, request AcceptCatalogRevisionRequestObject) (AcceptCatalogRevisionResponseObject, error)
+	// RejectCatalogRevision Ask the worker to reject a held revision (p6-catalog 6.3, 15.1)
+	// (POST /catalog/revisions/{id}:reject)
+	RejectCatalogRevision(ctx context.Context, request RejectCatalogRevisionRequestObject) (RejectCatalogRevisionResponseObject, error)
+	// ReopenCatalogRevision Ask the worker to reopen a rejected revision (p6-catalog 6.3, 15.1)
+	// (POST /catalog/revisions/{id}:reopen)
+	ReopenCatalogRevision(ctx context.Context, request ReopenCatalogRevisionRequestObject) (ReopenCatalogRevisionResponseObject, error)
+	// ListCatalogServiceRows The services of the catalogue, one page (p6-catalog 15.1)
+	// (GET /catalog/services)
+	ListCatalogServiceRows(ctx context.Context, request ListCatalogServiceRowsRequestObject) (ListCatalogServiceRowsResponseObject, error)
+	// CreateCatalogService Add a service as an override (p6-catalog 15.1)
+	// (POST /catalog/services)
+	CreateCatalogService(ctx context.Context, request CreateCatalogServiceRequestObject) (CreateCatalogServiceResponseObject, error)
+	// GetCatalogServiceRow One service with its domains by origin and check (p6-catalog 15.1)
+	// (GET /catalog/services/{slug})
+	GetCatalogServiceRow(ctx context.Context, request GetCatalogServiceRowRequestObject) (GetCatalogServiceRowResponseObject, error)
+	// PatchCatalogService Change a service as an override (p6-catalog 15.1)
+	// (PATCH /catalog/services/{slug})
+	PatchCatalogService(ctx context.Context, request PatchCatalogServiceRequestObject) (PatchCatalogServiceResponseObject, error)
+	// EditCatalogServiceDomains Add and remove domains of a service as overrides (p6-catalog 15.1)
+	// (POST /catalog/services/{slug}/domains)
+	EditCatalogServiceDomains(ctx context.Context, request EditCatalogServiceDomainsRequestObject) (EditCatalogServiceDomainsResponseObject, error)
+	// CheckCatalogServices Ask the worker to check the service domains now (p6-catalog 8.5, 15.1)
+	// (POST /catalog/services:check)
+	CheckCatalogServices(ctx context.Context, request CheckCatalogServicesRequestObject) (CheckCatalogServicesResponseObject, error)
+	// ListCatalogSources Every source of the registry with its state (p6-catalog 15.1)
+	// (GET /catalog/sources)
+	ListCatalogSources(ctx context.Context, request ListCatalogSourcesRequestObject) (ListCatalogSourcesResponseObject, error)
+	// SetCatalogSourceEnabled Switch a source on or off (p6-catalog 15.1)
+	// (PATCH /catalog/sources/{id})
+	SetCatalogSourceEnabled(ctx context.Context, request SetCatalogSourceEnabledRequestObject) (SetCatalogSourceEnabledResponseObject, error)
+	// ListCatalogRevisions The newest revisions of a source (p6-catalog 15.1)
+	// (GET /catalog/sources/{id}/revisions)
+	ListCatalogRevisions(ctx context.Context, request ListCatalogRevisionsRequestObject) (ListCatalogRevisionsResponseObject, error)
+	// GetCatalogStatus The current and previous catalogue version, what waits, and the version each node reports (p6-catalog 15.1)
+	// (GET /catalog/status)
+	GetCatalogStatus(ctx context.Context, request GetCatalogStatusRequestObject) (GetCatalogStatusResponseObject, error)
+	// ListCatalogVersions The catalogue versions, newest first (p6-catalog 15.1)
+	// (GET /catalog/versions)
+	ListCatalogVersions(ctx context.Context, request ListCatalogVersionsRequestObject) (ListCatalogVersionsResponseObject, error)
+	// GetCatalogVersion One version with its report (p6-catalog 15.1)
+	// (GET /catalog/versions/{v})
+	GetCatalogVersion(ctx context.Context, request GetCatalogVersionRequestObject) (GetCatalogVersionResponseObject, error)
+	// RebuildCatalog Ask the worker to build a version now (p6-catalog 6.1, 15.1)
+	// (POST /catalog/versions:rebuild)
+	RebuildCatalog(ctx context.Context, request RebuildCatalogRequestObject) (RebuildCatalogResponseObject, error)
+	// RestoreCatalog Ask the worker to go back to the previous version or revision (p6-catalog 6.5, 15.1)
+	// (POST /catalog/versions:restore)
+	RestoreCatalog(ctx context.Context, request RestoreCatalogRequestObject) (RestoreCatalogResponseObject, error)
 	// ListCertificates Certificate rows, newest first (p4-nodes 4.3, 9.2)
 	// (GET /certificates)
 	ListCertificates(ctx context.Context, request ListCertificatesRequestObject) (ListCertificatesResponseObject, error)
@@ -12083,6 +15769,774 @@ func (sh *strictHandler) RollbackBundle(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RollbackBundleResponseObject); ok {
 		if err := validResponse.VisitRollbackBundleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalogCoverage operation middleware
+func (sh *strictHandler) GetCatalogCoverage(w http.ResponseWriter, r *http.Request) {
+	var request GetCatalogCoverageRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCatalogCoverage(ctx, request.(GetCatalogCoverageRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalogCoverage")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogCoverageResponseObject); ok {
+		if err := validResponse.VisitGetCatalogCoverageResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCatalogFilterRows operation middleware
+func (sh *strictHandler) ListCatalogFilterRows(w http.ResponseWriter, r *http.Request) {
+	var request ListCatalogFilterRowsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCatalogFilterRows(ctx, request.(ListCatalogFilterRowsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCatalogFilterRows")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCatalogFilterRowsResponseObject); ok {
+		if err := validResponse.VisitListCatalogFilterRowsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalogGeoip operation middleware
+func (sh *strictHandler) GetCatalogGeoip(w http.ResponseWriter, r *http.Request) {
+	var request GetCatalogGeoipRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCatalogGeoip(ctx, request.(GetCatalogGeoipRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalogGeoip")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogGeoipResponseObject); ok {
+		if err := validResponse.VisitGetCatalogGeoipResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// LookupCatalogGeoip operation middleware
+func (sh *strictHandler) LookupCatalogGeoip(w http.ResponseWriter, r *http.Request, params LookupCatalogGeoipParams) {
+	var request LookupCatalogGeoipRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.LookupCatalogGeoip(ctx, request.(LookupCatalogGeoipRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "LookupCatalogGeoip")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(LookupCatalogGeoipResponseObject); ok {
+		if err := validResponse.VisitLookupCatalogGeoipResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCatalogListRows operation middleware
+func (sh *strictHandler) ListCatalogListRows(w http.ResponseWriter, r *http.Request, list ListCatalogListRowsParamsList, params ListCatalogListRowsParams) {
+	var request ListCatalogListRowsRequestObject
+
+	request.List = list
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCatalogListRows(ctx, request.(ListCatalogListRowsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCatalogListRows")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCatalogListRowsResponseObject); ok {
+		if err := validResponse.VisitListCatalogListRowsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EditCatalogList operation middleware
+func (sh *strictHandler) EditCatalogList(w http.ResponseWriter, r *http.Request, list EditCatalogListParamsList) {
+	var request EditCatalogListRequestObject
+
+	request.List = list
+
+	var body EditCatalogListJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EditCatalogList(ctx, request.(EditCatalogListRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EditCatalogList")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EditCatalogListResponseObject); ok {
+		if err := validResponse.VisitEditCatalogListResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCatalogOverrides operation middleware
+func (sh *strictHandler) ListCatalogOverrides(w http.ResponseWriter, r *http.Request) {
+	var request ListCatalogOverridesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCatalogOverrides(ctx, request.(ListCatalogOverridesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCatalogOverrides")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCatalogOverridesResponseObject); ok {
+		if err := validResponse.VisitListCatalogOverridesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteCatalogOverride operation middleware
+func (sh *strictHandler) DeleteCatalogOverride(w http.ResponseWriter, r *http.Request, id Id) {
+	var request DeleteCatalogOverrideRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteCatalogOverride(ctx, request.(DeleteCatalogOverrideRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteCatalogOverride")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteCatalogOverrideResponseObject); ok {
+		if err := validResponse.VisitDeleteCatalogOverrideResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalogRequest operation middleware
+func (sh *strictHandler) GetCatalogRequest(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetCatalogRequestRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCatalogRequest(ctx, request.(GetCatalogRequestRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalogRequest")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogRequestResponseObject); ok {
+		if err := validResponse.VisitGetCatalogRequestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalogRevision operation middleware
+func (sh *strictHandler) GetCatalogRevision(w http.ResponseWriter, r *http.Request, id Id) {
+	var request GetCatalogRevisionRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCatalogRevision(ctx, request.(GetCatalogRevisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalogRevision")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogRevisionResponseObject); ok {
+		if err := validResponse.VisitGetCatalogRevisionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AcceptCatalogRevision operation middleware
+func (sh *strictHandler) AcceptCatalogRevision(w http.ResponseWriter, r *http.Request, id Id) {
+	var request AcceptCatalogRevisionRequestObject
+
+	request.Id = id
+
+	var body AcceptCatalogRevisionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AcceptCatalogRevision(ctx, request.(AcceptCatalogRevisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AcceptCatalogRevision")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AcceptCatalogRevisionResponseObject); ok {
+		if err := validResponse.VisitAcceptCatalogRevisionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RejectCatalogRevision operation middleware
+func (sh *strictHandler) RejectCatalogRevision(w http.ResponseWriter, r *http.Request, id Id) {
+	var request RejectCatalogRevisionRequestObject
+
+	request.Id = id
+
+	var body RejectCatalogRevisionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RejectCatalogRevision(ctx, request.(RejectCatalogRevisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RejectCatalogRevision")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RejectCatalogRevisionResponseObject); ok {
+		if err := validResponse.VisitRejectCatalogRevisionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReopenCatalogRevision operation middleware
+func (sh *strictHandler) ReopenCatalogRevision(w http.ResponseWriter, r *http.Request, id Id) {
+	var request ReopenCatalogRevisionRequestObject
+
+	request.Id = id
+
+	var body ReopenCatalogRevisionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReopenCatalogRevision(ctx, request.(ReopenCatalogRevisionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReopenCatalogRevision")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReopenCatalogRevisionResponseObject); ok {
+		if err := validResponse.VisitReopenCatalogRevisionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCatalogServiceRows operation middleware
+func (sh *strictHandler) ListCatalogServiceRows(w http.ResponseWriter, r *http.Request, params ListCatalogServiceRowsParams) {
+	var request ListCatalogServiceRowsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCatalogServiceRows(ctx, request.(ListCatalogServiceRowsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCatalogServiceRows")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCatalogServiceRowsResponseObject); ok {
+		if err := validResponse.VisitListCatalogServiceRowsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateCatalogService operation middleware
+func (sh *strictHandler) CreateCatalogService(w http.ResponseWriter, r *http.Request) {
+	var request CreateCatalogServiceRequestObject
+
+	var body CreateCatalogServiceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateCatalogService(ctx, request.(CreateCatalogServiceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateCatalogService")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateCatalogServiceResponseObject); ok {
+		if err := validResponse.VisitCreateCatalogServiceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalogServiceRow operation middleware
+func (sh *strictHandler) GetCatalogServiceRow(w http.ResponseWriter, r *http.Request, slug CatalogSlugPath) {
+	var request GetCatalogServiceRowRequestObject
+
+	request.Slug = slug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCatalogServiceRow(ctx, request.(GetCatalogServiceRowRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalogServiceRow")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogServiceRowResponseObject); ok {
+		if err := validResponse.VisitGetCatalogServiceRowResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PatchCatalogService operation middleware
+func (sh *strictHandler) PatchCatalogService(w http.ResponseWriter, r *http.Request, slug CatalogSlugPath) {
+	var request PatchCatalogServiceRequestObject
+
+	request.Slug = slug
+
+	var body PatchCatalogServiceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PatchCatalogService(ctx, request.(PatchCatalogServiceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PatchCatalogService")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PatchCatalogServiceResponseObject); ok {
+		if err := validResponse.VisitPatchCatalogServiceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// EditCatalogServiceDomains operation middleware
+func (sh *strictHandler) EditCatalogServiceDomains(w http.ResponseWriter, r *http.Request, slug CatalogSlugPath) {
+	var request EditCatalogServiceDomainsRequestObject
+
+	request.Slug = slug
+
+	var body EditCatalogServiceDomainsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.EditCatalogServiceDomains(ctx, request.(EditCatalogServiceDomainsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "EditCatalogServiceDomains")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(EditCatalogServiceDomainsResponseObject); ok {
+		if err := validResponse.VisitEditCatalogServiceDomainsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CheckCatalogServices operation middleware
+func (sh *strictHandler) CheckCatalogServices(w http.ResponseWriter, r *http.Request) {
+	var request CheckCatalogServicesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CheckCatalogServices(ctx, request.(CheckCatalogServicesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CheckCatalogServices")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CheckCatalogServicesResponseObject); ok {
+		if err := validResponse.VisitCheckCatalogServicesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCatalogSources operation middleware
+func (sh *strictHandler) ListCatalogSources(w http.ResponseWriter, r *http.Request) {
+	var request ListCatalogSourcesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCatalogSources(ctx, request.(ListCatalogSourcesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCatalogSources")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCatalogSourcesResponseObject); ok {
+		if err := validResponse.VisitListCatalogSourcesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetCatalogSourceEnabled operation middleware
+func (sh *strictHandler) SetCatalogSourceEnabled(w http.ResponseWriter, r *http.Request, id CatalogSourceIdPath) {
+	var request SetCatalogSourceEnabledRequestObject
+
+	request.Id = id
+
+	var body SetCatalogSourceEnabledJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetCatalogSourceEnabled(ctx, request.(SetCatalogSourceEnabledRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetCatalogSourceEnabled")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetCatalogSourceEnabledResponseObject); ok {
+		if err := validResponse.VisitSetCatalogSourceEnabledResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCatalogRevisions operation middleware
+func (sh *strictHandler) ListCatalogRevisions(w http.ResponseWriter, r *http.Request, id CatalogSourceIdPath) {
+	var request ListCatalogRevisionsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCatalogRevisions(ctx, request.(ListCatalogRevisionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCatalogRevisions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCatalogRevisionsResponseObject); ok {
+		if err := validResponse.VisitListCatalogRevisionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalogStatus operation middleware
+func (sh *strictHandler) GetCatalogStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetCatalogStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCatalogStatus(ctx, request.(GetCatalogStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalogStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogStatusResponseObject); ok {
+		if err := validResponse.VisitGetCatalogStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCatalogVersions operation middleware
+func (sh *strictHandler) ListCatalogVersions(w http.ResponseWriter, r *http.Request, params ListCatalogVersionsParams) {
+	var request ListCatalogVersionsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListCatalogVersions(ctx, request.(ListCatalogVersionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCatalogVersions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCatalogVersionsResponseObject); ok {
+		if err := validResponse.VisitListCatalogVersionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetCatalogVersion operation middleware
+func (sh *strictHandler) GetCatalogVersion(w http.ResponseWriter, r *http.Request, v CatalogVersionPath) {
+	var request GetCatalogVersionRequestObject
+
+	request.V = v
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetCatalogVersion(ctx, request.(GetCatalogVersionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetCatalogVersion")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetCatalogVersionResponseObject); ok {
+		if err := validResponse.VisitGetCatalogVersionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RebuildCatalog operation middleware
+func (sh *strictHandler) RebuildCatalog(w http.ResponseWriter, r *http.Request) {
+	var request RebuildCatalogRequestObject
+
+	var body RebuildCatalogJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RebuildCatalog(ctx, request.(RebuildCatalogRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RebuildCatalog")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RebuildCatalogResponseObject); ok {
+		if err := validResponse.VisitRebuildCatalogResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RestoreCatalog operation middleware
+func (sh *strictHandler) RestoreCatalog(w http.ResponseWriter, r *http.Request) {
+	var request RestoreCatalogRequestObject
+
+	var body RestoreCatalogJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RestoreCatalog(ctx, request.(RestoreCatalogRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RestoreCatalog")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RestoreCatalogResponseObject); ok {
+		if err := validResponse.VisitRestoreCatalogResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

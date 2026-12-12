@@ -1803,6 +1803,480 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/catalog/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The current and previous catalogue version, what waits, and the version each node reports (p6-catalog 15.1) */
+        get: operations["getCatalogStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every source of the registry with its state (p6-catalog 15.1) */
+        get: operations["listCatalogSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Switch a source on or off (p6-catalog 15.1)
+         * @description The id of a source may hold a slash (`hagezi/pro`), which a client sends as `%2F`. Errors: `not_found`, `source_required` (`base` stays on).
+         */
+        patch: operations["setCatalogSourceEnabled"];
+        trace?: never;
+    };
+    "/catalog/sources/{id}/revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The newest revisions of a source (p6-catalog 15.1)
+         * @description Never the body of a revision. At most 50, newest first. Errors: `not_found`.
+         */
+        get: operations["listCatalogRevisions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/revisions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One revision with its counts, sample and licence text (p6-catalog 15.1)
+         * @description The licence text of the accepted revision of the same source stands beside it when the reason is `licence`. Errors: `not_found`.
+         */
+        get: operations["getCatalogRevision"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/revisions/{id}:accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to accept a held revision (p6-catalog 6.3, 15.1)
+         * @description Errors: `not_found`, `revision_state` (not held), `request_running`.
+         */
+        post: operations["acceptCatalogRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/revisions/{id}:reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to reject a held revision (p6-catalog 6.3, 15.1)
+         * @description Errors: `not_found`, `revision_state` (not held), `request_running`.
+         */
+        post: operations["rejectCatalogRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/revisions/{id}:reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to reopen a rejected revision (p6-catalog 6.3, 15.1)
+         * @description Errors: `not_found`, `revision_state` (not rejected), `request_running`.
+         */
+        post: operations["reopenCatalogRevision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The catalogue versions, newest first (p6-catalog 15.1) */
+        get: operations["listCatalogVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/versions/{v}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One version with its report (p6-catalog 15.1)
+         * @description Errors: `not_found`.
+         */
+        get: operations["getCatalogVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/versions:rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to build a version now (p6-catalog 6.1, 15.1)
+         * @description `accept_imports` names services whose new import rows the admin takes (8.2 item 5), each with the digest the report showed. A pair that
+         *     the current version's report does not list, or that is over the limit and cannot be taken, is `revision_state`. Errors: `revision_state`, `request_running`.
+         */
+        post: operations["rebuildCatalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/versions:restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to go back to the previous version or revision (p6-catalog 6.5, 15.1)
+         * @description With no `source` the previous version; with one, that source's newest previous revision. `base`, `bootmortis` and `geosite/category-ir`
+         *     go back only by a person, who names the revision the request replaces. Errors: `not_found`, `nothing_to_restore`, `revision_state`,
+         *     `request_running`.
+         */
+        post: operations["restoreCatalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/requests/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The state of a request the admin made (p6-catalog 15.1)
+         * @description Errors: `not_found`.
+         */
+        get: operations["getCatalogRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The filters with their modes, entries and sources (p6-catalog 15.1) */
+        get: operations["listCatalogFilterRows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The services of the catalogue, one page (p6-catalog 15.1) */
+        get: operations["listCatalogServiceRows"];
+        put?: never;
+        /**
+         * Add a service as an override (p6-catalog 15.1)
+         * @description The row is an `add` override that the next build replays; the answer is the service as the builder will see it. The slug and the wire id never
+         *     change and never come back (8.1). Errors: `slug_taken`, `iranian_name`, `domain_refused` (the first field names the reason), `logo_unknown`,
+         *     `validation_failed`.
+         */
+        post: operations["createCatalogService"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/services/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One service with its domains by origin and check (p6-catalog 15.1)
+         * @description Errors: `not_found`.
+         */
+        get: operations["getCatalogServiceRow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a service as an override (p6-catalog 15.1)
+         * @description Errors: `not_found`, `iranian_name`, `logo_unknown`, `validation_failed`.
+         */
+        patch: operations["patchCatalogService"];
+        trace?: never;
+    };
+    "/catalog/services/{slug}/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add and remove domains of a service as overrides (p6-catalog 15.1)
+         * @description At most 500 items. Errors: `not_found`, `domain_refused`, `iranian_name`, `validation_failed`.
+         */
+        post: operations["editCatalogServiceDomains"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/services:check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to check the service domains now (p6-catalog 8.5, 15.1)
+         * @description Errors: `request_running`.
+         */
+        post: operations["checkCatalogServices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/lists/{list}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The rows of one of the three lists, one page (p6-catalog 9.1, 15.1)
+         * @description The never-proxied list is for an admin's eyes only (9.1 item 6): no tenant route returns it. Errors: `not_found` (an unknown list).
+         */
+        get: operations["listCatalogListRows"];
+        put?: never;
+        /**
+         * Add and remove rows of a list as overrides (p6-catalog 15.1)
+         * @description At most 500 items. A removal of a row an admin added drops that add, and also writes a `remove` override whenever the table holds the row (another source may give it); a removal of any other row is a `remove` override. A `host` add of a never-proxied name is refused as `pattern_invalid` with the field code `scope_narrower` when the table holds the name at scope `domain` or a removal of it exists. Errors:
+         *     `not_found`, `pattern_invalid`, `tld_rule`, `covers_service`, `iranian_name`, `validation_failed`.
+         */
+        post: operations["editCatalogList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/overrides": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every override, in the order the builder replays them (p6-catalog 15.1) */
+        get: operations["listCatalogOverrides"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/overrides/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an override (p6-catalog 15.1)
+         * @description The `add` of a service the build has made stays, because a profile may hold the service (8.6): deprecate it instead. The `add` of a service the build has not made yet goes with the domains the admin gave it. Taking an override back can restore a state an edit refuses (a domain another service now holds, a service that is no longer Iranian with an Iranian domain, a list over its limit): the state is judged after the delete and the delete is refused. Taking back the removal of a never-proxied row that would cover a domain of a service that is not Iranian is refused as `covers_service`; a removal that a build has applied is judged as scope `domain`. Errors `not_found`, `service_permanent`, `domain_refused`, `iranian_name`, `covers_service`, `pattern_invalid`.
+         */
+        delete: operations["deleteCatalogOverride"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The gate lines, the services per category and those with one domain, of the current version (p6-catalog 8.7, 15.1) */
+        get: operations["getCatalogCoverage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/geoip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The GeoIP files of each kind (p6-catalog 10.1, 15.1) */
+        get: operations["getCatalogGeoip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/catalog/geoip/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the files in use say about one address (p6-catalog 10.3, 15.1)
+         * @description Errors: `validation_failed` (the text is not an address).
+         */
+        get: operations["lookupCatalogGeoip"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3033,6 +3507,394 @@ export interface components {
             done_at?: string;
             error_code?: string;
         };
+        CatalogSourceId: string;
+        CatalogSlug: string;
+        /** @enum {string} */
+        CatalogClass: "filters" | "services" | "geoip";
+        /** @enum {string} */
+        CatalogOrigin: "base" | "import" | "admin";
+        /** @enum {string} */
+        CatalogServiceFlag: "dead" | "registered_again" | "name_unreviewed" | "one_domain";
+        CatalogPattern: string;
+        CatalogPatternIn: string;
+        CatalogNote: string;
+        /** Format: date-time */
+        CatalogTime: string;
+        /** Format: int64 */
+        CatalogCount: number;
+        /** Format: int64 */
+        CatalogDelta: number;
+        CatalogAccepted: {
+            /** Format: uuid */
+            request_id: string;
+        };
+        CatalogDecision: {
+            note?: components["schemas"]["CatalogNote"];
+        };
+        CatalogRebuildRequest: {
+            accept_imports?: {
+                slug: components["schemas"]["CatalogSlug"];
+                rows_sha256: string;
+            }[];
+        };
+        CatalogRestoreRequest: {
+            source?: components["schemas"]["CatalogSourceId"];
+            /** Format: uuid */
+            replaces?: string;
+        };
+        CatalogRequestRow: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            kind: "rebuild" | "accept" | "reject" | "reopen" | "restore" | "check_domains";
+            /** @enum {string} */
+            state: "queued" | "running" | "done" | "failed";
+            error?: string;
+        };
+        CatalogVersionChanges: {
+            filter_entries_delta: components["schemas"]["CatalogDelta"];
+            services_delta: components["schemas"]["CatalogDelta"];
+            never_proxied_added: components["schemas"]["CatalogCount"];
+            never_proxied_removed: components["schemas"]["CatalogCount"];
+            sources_changed: components["schemas"]["CatalogSourceId"][];
+        };
+        CatalogVersionSummary: {
+            /** Format: int64 */
+            version: number;
+            /** @enum {string} */
+            trigger: "schedule" | "admin" | "bundle" | "fixture" | "restore";
+            /** @enum {string} */
+            state: "staged" | "current" | "previous" | "retired" | "failed";
+            /** Format: date-time */
+            built_at?: string;
+            /** Format: date-time */
+            released_at?: string;
+            build_ms: number;
+            changes: components["schemas"]["CatalogVersionChanges"];
+        };
+        CatalogGateLine: {
+            id: string;
+            required: boolean;
+            passed: boolean;
+            count?: components["schemas"]["CatalogCount"];
+        };
+        CatalogKeptService: {
+            slug: components["schemas"]["CatalogSlug"];
+            added: components["schemas"]["CatalogCount"];
+            removed: components["schemas"]["CatalogCount"];
+            added_sample: components["schemas"]["CatalogPattern"][];
+            removed_sample: components["schemas"]["CatalogPattern"][];
+            rows_sha256: string;
+            /** @enum {string} */
+            reason?: "churn" | "limit";
+        };
+        CatalogVersionReport: {
+            gate: components["schemas"]["CatalogGateLine"][];
+            kept_services: components["schemas"]["CatalogKeptService"][];
+            /** @description Drops by rule, as counts. A name never appears here. */
+            drops: {
+                [key: string]: number;
+            };
+            truncated?: boolean;
+        };
+        CatalogVersionDetail: components["schemas"]["CatalogVersionSummary"] & {
+            report: components["schemas"]["CatalogVersionReport"];
+        };
+        CatalogVersionPage: {
+            items: components["schemas"]["CatalogVersionSummary"][];
+            next_cursor?: string;
+        };
+        CatalogNodeVersion: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** Format: int64 */
+            catalog_version?: number;
+        };
+        CatalogRestoreSource: {
+            source: components["schemas"]["CatalogSourceId"];
+            /** Format: uuid */
+            replaces: string;
+            /** Format: int64 */
+            leaves?: number;
+            person_only: boolean;
+        };
+        CatalogStatus: {
+            current?: components["schemas"]["CatalogVersionSummary"];
+            previous?: components["schemas"]["CatalogVersionSummary"];
+            building: boolean;
+            failed?: {
+                /** Format: int64 */
+                version: number;
+                error: string;
+                /** Format: date-time */
+                at: string;
+            };
+            held_count: components["schemas"]["CatalogCount"];
+            restore_owed?: {
+                never_proxied_missing: components["schemas"]["CatalogCount"];
+            };
+            restore_sources: components["schemas"]["CatalogRestoreSource"][];
+            nodes: components["schemas"]["CatalogNodeVersion"][];
+        };
+        CatalogSourceRow: {
+            id: components["schemas"]["CatalogSourceId"];
+            class: components["schemas"]["CatalogClass"];
+            feeds: string[];
+            enabled: boolean;
+            required: boolean;
+            /** @enum {string} */
+            state: "ok" | "failing" | "stale" | "held" | "off";
+            failures: number;
+            /** Format: date-time */
+            last_checked_at?: string;
+            /** Format: date-time */
+            last_success_at?: string;
+            last_error?: string;
+            licence: string;
+            max_age_hours: number;
+            near_limit: boolean;
+            /** Format: int64 */
+            accepted_entries?: number;
+            /** Format: uuid */
+            held_revision_id?: string;
+            rejected_count: components["schemas"]["CatalogCount"];
+        };
+        CatalogSourceList: {
+            items: components["schemas"]["CatalogSourceRow"][];
+        };
+        CatalogRevisionCounts: {
+            entries: components["schemas"]["CatalogCount"];
+            modes?: {
+                [key: string]: number;
+            };
+        };
+        CatalogRevisionRow: {
+            /** Format: uuid */
+            id: string;
+            source_id: components["schemas"]["CatalogSourceId"];
+            /** @enum {string} */
+            state: "accepted" | "previous" | "held" | "rejected";
+            upstream_version?: string;
+            /** Format: date-time */
+            upstream_time?: string;
+            bytes: components["schemas"]["CatalogCount"];
+            counts: components["schemas"]["CatalogRevisionCounts"];
+            /** @enum {string} */
+            origin: "online" | "bundle";
+            reasons: ("size" | "churn" | "parse_rate" | "range" | "licence" | "uncompared" | "coverage" | "base")[];
+            fetched_at: components["schemas"]["CatalogTime"];
+            /** Format: date-time */
+            decided_at?: string;
+            decided_by_person: boolean;
+        };
+        CatalogRevisionList: {
+            items: components["schemas"]["CatalogRevisionRow"][];
+        };
+        CatalogRevisionDetail: components["schemas"]["CatalogRevisionRow"] & {
+            sample: {
+                added: components["schemas"]["CatalogPattern"][];
+                removed: components["schemas"]["CatalogPattern"][];
+            };
+            added_count: components["schemas"]["CatalogCount"];
+            removed_count: components["schemas"]["CatalogCount"];
+            /** Format: int64 */
+            never_proxied_leaving?: number;
+            licence_text?: string;
+            accepted_licence_text?: string;
+            accepted_counts?: {
+                entries: components["schemas"]["CatalogCount"];
+            };
+        };
+        CatalogFilterMode: {
+            id: string;
+            entries: components["schemas"]["CatalogCount"];
+            /** @enum {string} */
+            state: "ok" | "unavailable" | "stale";
+            sources: components["schemas"]["CatalogSourceId"][];
+        };
+        CatalogFilterRow: {
+            slug: string;
+            name: {
+                fa: string;
+                en: string;
+            };
+            category: string;
+            modes: components["schemas"]["CatalogFilterMode"][];
+        };
+        CatalogFilterRowList: {
+            items: components["schemas"]["CatalogFilterRow"][];
+        };
+        CatalogServiceRow: {
+            slug: components["schemas"]["CatalogSlug"];
+            category_id: string;
+            name_en: string;
+            name_fa: string;
+            logo?: string;
+            /** @enum {string} */
+            state: "available" | "deprecated";
+            iranian: boolean;
+            /** @enum {string} */
+            origin: "base" | "admin";
+            flags: components["schemas"]["CatalogServiceFlag"][];
+            domain_count: number;
+        };
+        CatalogServiceCategory: {
+            id: string;
+            name_fa: string;
+            name_en: string;
+        };
+        CatalogServicePage: {
+            items: components["schemas"]["CatalogServiceRow"][];
+            next_cursor?: string;
+            categories: components["schemas"]["CatalogServiceCategory"][];
+        };
+        /** @enum {string} */
+        CatalogDomainKind: "domain" | "full";
+        CatalogServiceDomain: {
+            pattern: components["schemas"]["CatalogPattern"];
+            kind: components["schemas"]["CatalogDomainKind"];
+            origin: components["schemas"]["CatalogOrigin"];
+            /** @enum {string} */
+            check: "unknown" | "alive" | "dead";
+            /** Format: date-time */
+            checked_at?: string;
+            /** Format: date-time */
+            dead_since?: string;
+            /** Format: date-time */
+            reregistered_at?: string;
+        };
+        CatalogServiceDetail: {
+            slug: components["schemas"]["CatalogSlug"];
+            category_id: string;
+            name_en: string;
+            name_fa: string;
+            logo?: string;
+            /** @enum {string} */
+            state: "available" | "deprecated";
+            iranian: boolean;
+            /** @enum {string} */
+            origin: "base" | "admin";
+            flags: components["schemas"]["CatalogServiceFlag"][];
+            /** Format: int64 */
+            wire_id: number;
+            name_fa_reviewed: boolean;
+            risk: boolean;
+            allowed_regions?: string[];
+            single_reviewed: boolean;
+            domains: components["schemas"]["CatalogServiceDomain"][];
+        };
+        CatalogDomainIn: {
+            pattern: components["schemas"]["CatalogPatternIn"];
+            kind: components["schemas"]["CatalogDomainKind"];
+        };
+        CatalogServiceCreate: {
+            slug: components["schemas"]["CatalogSlug"];
+            category: string;
+            name_en: string;
+            name_fa: string;
+            domains: components["schemas"]["CatalogDomainIn"][];
+            iranian: boolean;
+            risk: boolean;
+            allowed_regions?: string[];
+            logo?: string;
+        };
+        CatalogServicePatch: {
+            category?: string;
+            name_en?: string;
+            name_fa?: string;
+            iranian?: boolean;
+            risk?: boolean;
+            allowed_regions?: string[];
+            logo?: string;
+            /** @enum {string} */
+            state?: "available" | "deprecated";
+            name_fa_reviewed?: boolean;
+        };
+        CatalogDomainEdit: {
+            add?: components["schemas"]["CatalogDomainIn"][];
+            remove?: components["schemas"]["CatalogPatternIn"][];
+        };
+        CatalogListRow: {
+            pattern: components["schemas"]["CatalogPattern"];
+            /** @enum {string} */
+            scope?: "domain" | "host";
+            origin: components["schemas"]["CatalogOrigin"];
+            flags: string[];
+        };
+        CatalogListPage: {
+            items: components["schemas"]["CatalogListRow"][];
+            next_cursor?: string;
+        };
+        CatalogListEdit: {
+            add?: {
+                pattern: components["schemas"]["CatalogPatternIn"];
+                /** @enum {string} */
+                scope?: "domain" | "host";
+                note: components["schemas"]["CatalogNote"];
+            }[];
+            remove?: {
+                pattern: components["schemas"]["CatalogPatternIn"];
+                note: components["schemas"]["CatalogNote"];
+            }[];
+        };
+        CatalogOverrideRow: {
+            /** Format: uuid */
+            id: string;
+            /** @enum {string} */
+            target: "service" | "service_domain" | "alias" | "protected" | "no_redirect" | "infra_denylist";
+            key: string;
+            /** @enum {string} */
+            op: "add" | "remove" | "set";
+            note: string;
+            created_at: components["schemas"]["CatalogTime"];
+        };
+        CatalogOverrideList: {
+            items: components["schemas"]["CatalogOverrideRow"][];
+        };
+        CatalogCategoryCoverage: {
+            id: string;
+            services: components["schemas"]["CatalogCount"];
+            one_domain: components["schemas"]["CatalogCount"];
+            iranian: components["schemas"]["CatalogCount"];
+        };
+        CatalogCoverage: {
+            /** Format: int64 */
+            version?: number;
+            gate: components["schemas"]["CatalogGateLine"][];
+            categories: components["schemas"]["CatalogCategoryCoverage"][];
+            iranian: {
+                slug: components["schemas"]["CatalogSlug"];
+                name_fa: string;
+                name_en: string;
+                domains: components["schemas"]["CatalogCount"];
+            }[];
+            one_domain: {
+                slug: components["schemas"]["CatalogSlug"];
+                single_reviewed: boolean;
+            }[];
+        };
+        CatalogGeoipFile: {
+            /** @enum {string} */
+            kind: "city" | "country" | "asn";
+            version: string;
+            built_at: components["schemas"]["CatalogTime"];
+            size_bytes?: components["schemas"]["CatalogCount"];
+            active: boolean;
+        };
+        CatalogGeoip: {
+            files: components["schemas"]["CatalogGeoipFile"][];
+            /** Format: date-time */
+            next_try_at?: string;
+        };
+        CatalogGeoipLookup: {
+            addr: string;
+            country?: string;
+            city?: string;
+            /** Format: int64 */
+            asn?: number;
+            network?: string;
+        };
     };
     responses: {
         /** @description A step-up token for the one request named in `for`. The window is not opened or moved. */
@@ -3090,6 +3952,11 @@ export interface components {
         };
     };
     parameters: {
+        /** @description A source id of the registry. It may hold a slash, which a client sends as `%2F`. */
+        CatalogSourceIdPath: components["schemas"]["CatalogSourceId"];
+        CatalogSlugPath: components["schemas"]["CatalogSlug"];
+        CatalogListPath: "protected" | "no-redirect" | "infra-denylist";
+        CatalogVersionPath: number;
         UpdateClass: components["schemas"]["UpdateClassName"];
         AcmeCa: components["schemas"]["AcmeAccountCa"];
         Id: string;
@@ -5584,6 +6451,661 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevokeAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCatalogStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogStatus"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCatalogSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sources, by id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSourceList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setCatalogSourceEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source id of the registry. It may hold a slash, which a client sends as `%2F`. */
+                id: components["parameters"]["CatalogSourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateEnabledRequest"];
+            };
+        };
+        responses: {
+            /** @description The source after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogSourceRow"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCatalogRevisions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A source id of the registry. It may hold a slash, which a client sends as `%2F`. */
+                id: components["parameters"]["CatalogSourceIdPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revisions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogRevisionList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCatalogRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The revision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogRevisionDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    acceptCatalogRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CatalogDecision"];
+            };
+        };
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rejectCatalogRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CatalogDecision"];
+            };
+        };
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    reopenCatalogRevision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CatalogDecision"];
+            };
+        };
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCatalogVersions: {
+        parameters: {
+            query?: {
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogVersionPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCatalogVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                v: components["parameters"]["CatalogVersionPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogVersionDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    rebuildCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CatalogRebuildRequest"];
+            };
+        };
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    restoreCatalog: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CatalogRestoreRequest"];
+            };
+        };
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCatalogRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogRequestRow"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCatalogFilterRows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The filters. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogFilterRowList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCatalogServiceRows: {
+        parameters: {
+            query?: {
+                q?: string;
+                category?: string;
+                state?: "available" | "deprecated";
+                flag?: components["schemas"]["CatalogServiceFlag"];
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page, with the categories. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogServicePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createCatalogService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogServiceCreate"];
+            };
+        };
+        responses: {
+            /** @description Created. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogServiceDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCatalogServiceRow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["CatalogSlugPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The service. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogServiceDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    patchCatalogService: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["CatalogSlugPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogServicePatch"];
+            };
+        };
+        responses: {
+            /** @description The service after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogServiceDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    editCatalogServiceDomains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["CatalogSlugPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogDomainEdit"];
+            };
+        };
+        responses: {
+            /** @description The service after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogServiceDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    checkCatalogServices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asked. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogAccepted"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCatalogListRows: {
+        parameters: {
+            query?: {
+                q?: string;
+                origin?: components["schemas"]["CatalogOrigin"];
+                /** @description Opaque. Take it from `next_cursor`; a value that does not decode is `bad_request`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path: {
+                list: components["parameters"]["CatalogListPath"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogListPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    editCatalogList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list: components["parameters"]["CatalogListPath"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogListEdit"];
+            };
+        };
+        responses: {
+            /** @description The overrides after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogOverrideList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listCatalogOverrides: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The overrides. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogOverrideList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteCatalogOverride: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCatalogCoverage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The coverage. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogCoverage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getCatalogGeoip: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The files. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogGeoip"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    lookupCatalogGeoip: {
+        parameters: {
+            query: {
+                addr: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer; a field the files do not know is null. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogGeoipLookup"];
                 };
             };
             default: components["responses"]["Problem"];
