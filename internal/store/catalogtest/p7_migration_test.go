@@ -24,11 +24,13 @@ func TestP7StatusMoves(t *testing.T) {
 	old := append(append([]string{}, deleting...), `UPDATE ctrlz.tenants SET deleted_at = now() - interval '2 days' WHERE id = '`+b+`'`)
 	phones := fmt.Sprintf(`INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ('%s', '%s', '+989129990001')`, b, h.B.User)
 	suspended := `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = '` + b + `'`
+	// The seed gives every tenant a row in restore_phones, which is what 'unsettled' means; a case that expects an activation settles B first.
+	settled := `DELETE FROM ctrlz.restore_phones WHERE tenant_id = '` + b + `'`
 
 	// Active and suspended move both ways for the admin, in the tenant's own context.
 	_, code := h.p5Rows("admin", &b, nil, `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = $1`, b)
 	want(t, "the admin suspends an active account", code, "")
-	n, code := h.p5Rows("admin", &b, []string{suspended}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	n, code := h.p5Rows("admin", &b, []string{suspended, settled}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
 	if code != "" || n != 1 {
 		t.Errorf("the admin activates a suspended account: %d rows, SQLSTATE %q", n, code)
 	}
@@ -40,20 +42,27 @@ func TestP7StatusMoves(t *testing.T) {
 	_, code = h.p5Rows("admin", &b, deleting, `UPDATE ctrlz.tenants SET status = 'suspended' WHERE id = $1`, b)
 	want(t, "the admin moves a deleting account to suspended", code, "42501")
 	// A superuser session (a restore, 9.7 and 9.9) may.
-	n, code = h.p5Rows("", nil, old, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
-	if code != "" || n != 1 {
-		t.Errorf("a restore brings a deleting account back: %d rows, SQLSTATE %q", n, code)
+	// (p5Run, since the arrange and the statement stay the superuser's: the seeded row of restore_phones does not stop a restore.)
+	got, code := h.p5Run("", nil, old, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1 RETURNING id::text`, b)
+	if code != "" || got != b {
+		t.Errorf("a restore brings a deleting account back: row %q, SQLSTATE %q", got, code)
 	}
-	// 'active' is refused while the tenant has a number to settle, and passes without one.
+	// 'active' is refused while the tenant has a number to settle (the seeded row, and a second one), and passes without one (above).
 	_, code = h.p5Rows("admin", &b, []string{suspended, phones}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
 	want(t, "activation with a row in restore_phones", code, "23514")
-	// ... and in no other tenant's context: the check reads the tenant of the call, so a call that does not name this tenant is refused.
-	_, code = h.p5Rows("admin", &a, []string{suspended, phones}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
-	want(t, "activation of B in A's context", code, "42501")
-	_, code = h.p5Rows("admin", nil, []string{suspended}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
-	want(t, "activation with no tenant context", code, "42501")
+	// ... and in no other tenant's context: row level security shows the admin only the row of the tenant of the call, so a statement
+	// that names B under A's setting, or under none, changes no row and the trigger is never asked. (Its own test of the tenant of the call
+	// is for a definer function that names another tenant, which no function of this package does.)
+	n, code = h.p5Rows("admin", &a, []string{suspended, settled}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	if code != "" || n != 0 {
+		t.Errorf("activation of B in A's context: %d rows, SQLSTATE %q, want none", n, code)
+	}
+	n, code = h.p5Rows("admin", nil, []string{suspended, settled}, `UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
+	if code != "" || n != 0 {
+		t.Errorf("activation with no tenant context: %d rows, SQLSTATE %q, want none", n, code)
+	}
 	// A's phone row does not stop B.
-	n, code = h.p5Rows("admin", &b, []string{suspended, fmt.Sprintf(`INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ('%s', '%s', '+989129990002')`, a, h.A.User)},
+	n, code = h.p5Rows("admin", &b, []string{suspended, settled, fmt.Sprintf(`INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ('%s', '%s', '+989129990002')`, a, h.A.User)},
 		`UPDATE ctrlz.tenants SET status = 'active' WHERE id = $1`, b)
 	if code != "" || n != 1 {
 		t.Errorf("B is activated while only A has a row in restore_phones: %d rows, SQLSTATE %q", n, code)
@@ -105,17 +114,40 @@ func TestP7UserReset(t *testing.T) {
 	got, code = h.p5Run("admin", &b, []string{oneTime}, call("password"))
 	wantVal(t, "an admin-issued password with no second factor", got, code, "use_reissue", "")
 
-	// too_soon: a reset of another kind in the last day. The same kind again is not.
+	// too_soon: a reset of another kind in the last day (5.3 step 2). The same kind again is not, and the seeded row (a passkeys reset a month
+	// ago) is outside the day.
 	soon := fmt.Sprintf(`INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind) VALUES ('%s', '%s', 'password')`, b, bu)
 	got, code = h.p5Run("admin", &b, []string{totp, soon}, call("totp"))
-	wantVal(t, "a TOTP reset a few minutes after a password reset", got, code, "ok", "")
-	got, code = h.p5Run("admin", &b, []string{totp, soon, `UPDATE ctrlz.user_resets SET kind = 'passkeys'`}, call("totp"))
+	wantVal(t, "a TOTP reset a few minutes after a password reset", got, code, "too_soon", "")
+	got, code = h.p5Run("admin", &b, []string{totp, soon, `UPDATE ctrlz.user_resets SET kind = 'totp' WHERE at > now() - interval '1 hour'`}, call("totp"))
+	wantVal(t, "a TOTP reset a few minutes after a TOTP reset", got, code, "ok", "")
+	got, code = h.p5Run("admin", &b, []string{totp, soon, `UPDATE ctrlz.user_resets SET kind = 'passkeys' WHERE at > now() - interval '1 hour'`}, call("totp"))
 	wantVal(t, "a TOTP reset a few minutes after a passkeys reset", got, code, "too_soon", "")
+	got, code = h.p5Run("admin", &b, []string{totp}, call("totp"))
+	wantVal(t, "a TOTP reset with only an old passkeys reset in the log", got, code, "ok", "")
+
+	// An admin-issued password lives 72 hours, longer than the day of too_soon: the reset of the password that made it is old by then, and a
+	// TOTP or passkeys reset must still wait, or the admin who set the password would be the only party able to open the account (5.3 step 3,
+	// AUTH 10.7; P7B1-r1-8). The seed holds a passkey, so both second factors are there to take.
+	issued := func(expires string) []string {
+		return []string{totp, fmt.Sprintf(`UPDATE ctrlz.users SET must_reset = true, password_expires_at = %s WHERE id = '%s'`, expires, bu),
+			fmt.Sprintf(`INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind, at) VALUES ('%s', '%s', 'password', now() - interval '30 hours')`, b, bu)}
+	}
+	for _, kind := range []string{"totp", "passkeys"} {
+		got, code = h.p5Run("admin", &b, issued("now() + interval '42 hours'"), call(kind))
+		wantVal(t, "a "+kind+" reset while the admin-issued password is live", got, code, "too_soon", "")
+	}
+	got, code = h.p5Run("admin", &b, issued("now() + interval '42 hours'"), fmt.Sprintf(`SELECT (retry_at > now() + interval '41 hours')::text FROM ctrlz_fn.admin_user_reset('%s', 'totp', NULL)`, bu))
+	wantVal(t, "the retry time of that refusal is the end of the password", got, code, "true", "")
+	got, code = h.p5Then("admin", &b, call("totp"), fmt.Sprintf(`SELECT (SELECT count(*) FROM ctrlz.recovery_codes WHERE user_id = '%[1]s')::text || '/' || (SELECT (totp_enabled_at IS NOT NULL)::text FROM ctrlz.users WHERE id = '%[1]s')`, bu), issued("now() + interval '42 hours'")...)
+	wantVal(t, "the refused reset left the second factor and its codes (the seed's and the arranged one)", got, code, "2/true", "")
+	got, code = h.p5Run("admin", &b, issued("now() - interval '1 hour'"), call("totp"))
+	wantVal(t, "a totp reset once the admin-issued password has ended", got, code, "ok", "")
 
 	// daily_limit: the 51st of the day, and the whole body is undone (the seed is still there).
 	full := `INSERT INTO ctrlz.admin_action_days (day, kind, n) VALUES ((now() AT TIME ZONE 'UTC')::date, 'reset', 50)`
 	got, code = h.p5Then("admin", &b, call("totp"), fmt.Sprintf(`SELECT (SELECT totp_enabled_at IS NOT NULL FROM ctrlz.users WHERE id = '%s')::text || '/' ||
-		(SELECT count(*) FROM ctrlz.user_resets WHERE tenant_id = '%s')::text || '/' || (SELECT count(*) FROM ctrlz.notifications WHERE kind = 'admin_totp_reset')::text`, bu, b), totp, full)
+		(SELECT count(*) FROM ctrlz.user_resets WHERE tenant_id = '%s' AND kind = 'totp')::text || '/' || (SELECT count(*) FROM ctrlz.notifications WHERE kind = 'admin_totp_reset')::text`, bu, b), totp, full)
 	wantVal(t, "the 51st reset of a day (the reset is undone)", got, code, "true/0/0", "")
 	_ = a
 
@@ -148,8 +180,9 @@ func TestP7BeginAndUndoDelete(t *testing.T) {
 	wantVal(t, "the 21st deletion of a day (the account stays active)", got, code, "active", "")
 
 	// Undo: an erasure of an administrator under a day old goes back; a user's own, and an old one, do not.
+	// The seed leaves B a row in restore_phones, which would refuse the activation (9.7): the arrange settles it.
 	deletingBy := func(by, ago string) []string {
-		return []string{`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'`,
+		return []string{`DELETE FROM ctrlz.restore_phones WHERE tenant_id = '` + b + `'`, `UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = '` + b + `'`,
 			`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics, requested_at) VALUES ('` + b + `', '` + by + `', true, now() - interval '` + ago + `')`}
 	}
 	undo := `SELECT ctrlz_fn.admin_undo_delete()`
@@ -273,4 +306,25 @@ func TestP7DailyBoundHoldsUnderRace(t *testing.T) {
 	if counts["ok"] != 50 || counts["daily_limit"] != 10 {
 		t.Errorf("60 racing re-issues answered %v, want 50 ok and 10 daily_limit", counts)
 	}
+}
+
+// TestP7NoticeSMSOfAdminActs: tenant_notice_sms counts the notices of a kind from the last day in ctrlz.notifications, a column that
+// ctrlz_scoped had no privilege on until 0139 (P7B1-r1-1), so every reset or deletion of an account whose phone is verified raised 42501.
+// The seed's users have no verified phone, which is why no other case reached the count.
+func TestP7NoticeSMSOfAdminActs(t *testing.T) {
+	h := newHarness(t, testpg.Need(t, cluster))
+	b := h.B.Tenant.String()
+	bu := h.B.User.String()
+	verified := fmt.Sprintf(`UPDATE ctrlz.users SET phone_verified_at = now() WHERE id = '%s'`, bu)
+	totp := fmt.Sprintf(`UPDATE ctrlz.users SET totp_secret_ct = '\x01'::bytea, totp_enabled_at = now() WHERE id = '%s'`, bu)
+
+	got, code := h.p5Then("admin", &b, fmt.Sprintf(`SELECT outcome FROM ctrlz_fn.admin_user_reset('%s', 'totp', NULL)`, bu),
+		`SELECT (SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'notice' AND template_key = 'notice_admin_reset')::text || '/' ||
+			(SELECT severity FROM ctrlz.alerts WHERE kind = 'user_reset_by_admin')`, verified, totp)
+	wantVal(t, "a TOTP reset of a user with a verified phone queues one message", got, code, "1/warning", "")
+
+	got, code = h.p5Then("admin", &b, `SELECT ctrlz_fn.admin_begin_delete(true)`,
+		`SELECT (SELECT count(*) FROM ctrlz.sms_outbox WHERE kind = 'notice' AND template_key = 'notice_admin_delete')::text || '/' ||
+			(SELECT params ->> 'sms' FROM ctrlz.alerts WHERE kind = 'account_delete_by_admin')`, verified)
+	wantVal(t, "the deletion of an account whose first user has a verified phone queues one message", got, code, "1/true", "")
 }

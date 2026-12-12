@@ -543,7 +543,7 @@ func TestMeCarriesTheEndOfTheWindow(t *testing.T) {
 func TestARequestThePipelineTurnsAwayKeepsItsToken(t *testing.T) {
 	f := newFrig(t, frigOpts{})
 	A := f.env.A
-	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_api_tokens = 1000 WHERE tenant_id = $1`, A.Tenant)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_api_tokens = 100 WHERE tenant_id = $1`, A.Tenant)
 	c := f.client()
 	c.mustLogin(A.Phone, pwA)
 	for i := 0; i < 40; i++ {

@@ -106,10 +106,11 @@ named:
   - {table: auth_tickets, name: scoped_tenant, cmd: ALL, role: ctrlz_scoped, qual: "(subject_tenant = ctrlz.current_tenant_id())", with_check: "(subject_tenant = ctrlz.current_tenant_id())"}
   - {table: announcements, name: scoped_tenant, cmd: SELECT, role: ctrlz_scoped, qual: "((ctrlz.current_tenant_id() IS NOT NULL) AND ((audience = 'all'::text) OR (tenant_id = ctrlz.current_tenant_id()) OR ((audience = 'plan'::text) AND (plan_id = ctrlz.tenant_plan_id()))))", with_check: null}
   # P7 (migration 0139): the admin reads every tenant's caps and the events of an account; the worker deletes what names an erased tenant and sweeps feedback.
-  - {table: announcements, name: announcements_worker_delete, cmd: DELETE, role: ctrlz_worker, qual: "true", with_check: null}
+  - {table: announcements, name: announcements_worker_delete, cmd: DELETE, role: ctrlz_worker, qual: "(audience = 'tenant'::text)", with_check: null}
   - {table: tenant_entitlements, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
   - {table: tenant_admin_events, name: admin_read, cmd: SELECT, role: ctrlz_admin, qual: "true", with_check: null}
-  - {table: feedback_items, name: worker_feedback, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}
+  - {table: feedback_items, name: worker_feedback_read, cmd: SELECT, role: ctrlz_worker, qual: "true", with_check: null}
+  - {table: feedback_items, name: worker_feedback_sweep, cmd: DELETE, role: ctrlz_worker, qual: "(status = ANY (ARRAY['replied'::text, 'closed'::text]))", with_check: null}
   - {table: otp_challenges, name: scoped_tenant, cmd: SELECT, role: ctrlz_scoped, qual: "(tenant_id = ctrlz.current_tenant_id())", with_check: null}
   # P6 (0117). Rows a role deletes only when old, and the revocation of an active row: the database says which rows, a column grant cannot.
   - {table: acme_orders, name: worker_all, cmd: ALL, role: ctrlz_worker, qual: "true", with_check: "true"}

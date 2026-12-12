@@ -281,11 +281,8 @@ func (h *harness) fnFixtures() map[string]fnFix {
 			},
 			call: `SELECT outcome FROM ctrlz_fn.admin_user_reset($1, 'totp', NULL)`,
 			args: user, own: "(ok)", cross: "(not_found)", effect: fxChanges},
+		// The seed holds one live token of the user (as it holds one session for admin_revoke_user_sessions above).
 		"admin_revoke_user_tokens": {
-			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
-				f.exec(`INSERT INTO ctrlz.api_tokens (tenant_id, user_id, name, kind, token_hash, token_prefix, expires_at)
-					VALUES ($1, $2, 'p7', 'read', sha256(convert_to('p7-' || $2::text, 'UTF8')), 'abcdef', now() + interval '1 day')`, s.Tenant, s.User)
-			},
 			call: `SELECT ctrlz_fn.admin_revoke_user_tokens($1)`,
 			args: user, own: "(1)", cross: "(0)", effect: fxChanges},
 		// The count reads the caller's own tenant: with no setting every count is zero, so the answer differs from B's.
@@ -300,6 +297,8 @@ func (h *harness) fnFixtures() map[string]fnFix {
 		"admin_begin_delete": {call: `SELECT ctrlz_fn.admin_begin_delete(true)`, own: "(ok)", noCross: true, effect: fxChanges},
 		"admin_undo_delete": {
 			arrange: func(f *fnCtx, s catalogtest.SeedIDs) {
+				// The seed's row in restore_phones would refuse the move back to active (9.7).
+				f.exec(`DELETE FROM ctrlz.restore_phones WHERE tenant_id = $1`, s.Tenant)
 				f.exec(`UPDATE ctrlz.tenants SET status = 'deleting' WHERE id = $1`, s.Tenant)
 				f.exec(`INSERT INTO ctrlz.account_erasures (tenant_id, requested_by, keep_analytics) VALUES ($1, 'admin', true)`, s.Tenant)
 			},

@@ -28,7 +28,7 @@ func TestDDNSPassAgainstAClaimRequestAndAnAuthorizedDeleteOnTheSameEndpoint(t *t
 	f := newFx(t)
 	A := f.A.Tenant
 	ep := f.create(t, A, f.A.Profile, "ddns-busy")[0]
-	f.exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 1000, max_authorized_ips = 1000 WHERE tenant_id = $1`, A)
+	f.exec(t, `UPDATE ctrlz.tenant_entitlements SET max_ip_claims = 256, max_authorized_ips = 800 WHERE tenant_id = $1`, A)
 	f.exec(t, `UPDATE ctrlz.endpoints SET authorize_ddns = true WHERE id = $1`, ep.ID)
 	host, err := f.env.CreateDDNSHost(f.ctx, f.st, A, opts, ep.ID, "busy.example.org")
 	if err != nil {

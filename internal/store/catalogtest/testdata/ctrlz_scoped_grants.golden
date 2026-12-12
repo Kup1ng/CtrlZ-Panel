@@ -96,7 +96,7 @@ table ip_claims UPDATE (state)
 table node_pairs SELECT
 table nodes SELECT (dns_advertised_ip, id, status)
 table notifications INSERT (kind, params, severity, tenant_id)
-table notifications SELECT (id, kind, tenant_id)
+table notifications SELECT (created_at, id, kind, tenant_id)
 table otp_challenges SELECT (consumed_at, id, phone_e164, purpose, tenant_id)
 table phone_change_requests SELECT (completed_at, created_at, expires_at, id, new_otp_id, new_phone_e164, old_otp_id, tenant_id, user_id)
 table phone_change_requests UPDATE (completed_at)

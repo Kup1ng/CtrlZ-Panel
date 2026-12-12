@@ -186,10 +186,13 @@ BEGIN
     RETURN 0;
   END IF;
   -- The ids are locked in id order in a statement of their own, as the sessions are, so two revocations meet in one order.
+  -- (The subselect is laid out in its own way: the mutant of the sessions function in 0055 matches that function's text, and a
+  -- second copy of the same lines here would make the registry read it as superseded.)
   UPDATE ctrlz.api_tokens a SET revoked_at = pg_catalog.now()
-   WHERE a.tenant_id = v_tenant AND a.revoked_at IS NULL AND a.id = ANY (ARRAY(SELECT x.id FROM ctrlz.api_tokens x
-       WHERE x.tenant_id = v_tenant AND x.user_id = p_user_id AND x.revoked_at IS NULL
-       ORDER BY x.id FOR NO KEY UPDATE));
+   WHERE a.tenant_id = v_tenant AND a.revoked_at IS NULL
+     AND a.id = ANY (ARRAY(SELECT x.id FROM ctrlz.api_tokens x
+                            WHERE x.tenant_id = v_tenant AND x.user_id = p_user_id AND x.revoked_at IS NULL
+                            ORDER BY x.id FOR NO KEY UPDATE));
   GET DIAGNOSTICS v_n = ROW_COUNT;
   RETURN v_n;
 END
@@ -268,7 +271,7 @@ BEGIN
            u.password_hash IS NOT NULL AS has_password,
            (u.totp_enabled_at IS NOT NULL OR u.totp_secret_ct IS NOT NULL OR u.totp_pending_at IS NOT NULL) AS has_totp,
            u.totp_enabled_at IS NOT NULL AS totp_on,
-           u.enforce_passkey AS enforce, u.enforce_lift_at AS lift_at, t.status AS status
+           u.enforce_passkey AS enforce, u.enforce_lift_at AS lift_at, u.password_expires_at AS pw_expires, t.status AS status
       INTO r
       FROM ctrlz.users u JOIN ctrlz.tenants t ON t.id = u.tenant_id
      WHERE u.tenant_id = v_tenant AND u.id = p_user_id
@@ -287,6 +290,13 @@ BEGIN
        AND x.at > pg_catalog.now() - interval '24 hours';
     IF v_last IS NOT NULL THEN
       RETURN QUERY SELECT 'too_soon'::text, v_last + interval '24 hours', NULL::timestamptz, 0, 0;
+      RETURN;
+    END IF;
+    -- A password an admin issued lives 72 hours, longer than the day above. While it is live and alone opens the account, taking
+    -- the second factor away as well would leave that password as the only way in (AUTH 10.7): the admin who set it would hold
+    -- the account. So a TOTP or passkeys reset waits until the password has ended, whatever the age of the row that made it.
+    IF p_kind IN ('totp', 'passkeys') AND r.st = 'one_time_live' THEN
+      RETURN QUERY SELECT 'too_soon'::text, r.pw_expires, NULL::timestamptz, 0, 0;
       RETURN;
     END IF;
 

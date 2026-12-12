@@ -159,7 +159,7 @@ func TestAPITokenQuota(t *testing.T) {
 	// B's limit is its own.
 	r.make(r.b, map[string]any{"name": "b first", "kind": "read"})
 	// A day's creates are bounded by token-create (20 a day for a tenant), delete or not.
-	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_api_tokens = 1000 WHERE tenant_id = $1`, A.Tenant)
+	f.env.Exec(t, `UPDATE ctrlz.tenant_entitlements SET max_api_tokens = 100 WHERE tenant_id = $1`, A.Tenant)
 	refused := 0
 	for i := 0; i < 30; i++ {
 		f.ck.add(10 * time.Second) // sensitive is 10 a minute for a session

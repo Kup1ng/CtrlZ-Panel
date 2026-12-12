@@ -91,7 +91,8 @@ GRANT DELETE ON ctrlz.plans TO ctrlz_admin;
 GRANT SELECT (description) ON ctrlz.plans TO ctrlz_scoped;
 
 -- 3. The maxima of 7.3 --------------------------------------------------------------------------------------------------------
--- max_rules_per_profile has its maximum since 0074 (plans_rules_per_profile_max).
+-- max_rules_per_profile has its maximum since 0074 on plans (plans_rules_per_profile_max) and since 0070 on tenant_entitlements
+-- (tenant_entitlements_rules_per_profile_max, validated), so neither table gets it again here: the name is taken.
 
 ALTER TABLE ctrlz.plans
   ADD CONSTRAINT plans_profiles_max CHECK (max_profiles <= 1000) NOT VALID,
@@ -110,7 +111,6 @@ ALTER TABLE ctrlz.tenant_entitlements
   ADD CONSTRAINT tenant_entitlements_endpoints_max CHECK (max_endpoints <= 10000) NOT VALID,
   ADD CONSTRAINT tenant_entitlements_api_tokens_max CHECK (max_api_tokens <= 100) NOT VALID,
   ADD CONSTRAINT tenant_entitlements_rules_per_request_max CHECK (max_rules_per_request <= 10000) NOT VALID,
-  ADD CONSTRAINT tenant_entitlements_rules_per_profile_max CHECK (max_rules_per_profile <= 10000) NOT VALID,
   ADD CONSTRAINT tenant_entitlements_wildcards_per_profile_max CHECK (max_wildcards_per_profile <= 10000) NOT VALID,
   ADD CONSTRAINT tenant_entitlements_clients_per_endpoint_max CHECK (max_clients_per_endpoint <= 10000) NOT VALID,
   ADD CONSTRAINT tenant_entitlements_authorized_ips_max CHECK (max_authorized_ips <= 800) NOT VALID,
@@ -193,9 +193,31 @@ GRANT SELECT ON ctrlz.account_erasures TO ctrlz_auth;
 -- A tenant that is already 'deleting' when this migration runs has no row: the purge would wait for it forever. The row is made
 -- with the request time the tenant's own deleted_at holds, by the user (the only way an account has ended until now), and the
 -- analytics choice the tenant row holds.
+-- The migration role sees no tenants row (FORCE row level security, and no policy for it), so the statement would add nothing and
+-- say nothing. ctrlz_auth reads every tenant through auth_lookup, as 0107 does for its data steps. It holds no INSERT here and no
+-- SELECT on delete_analytics, so both are granted for these statements and taken back.
+GRANT INSERT ON ctrlz.account_erasures TO ctrlz_auth;
+GRANT SELECT (delete_analytics) ON ctrlz.tenants TO ctrlz_auth;
+SET ROLE ctrlz_auth;
 INSERT INTO ctrlz.account_erasures (tenant_id, requested_at, requested_by, keep_analytics)
 SELECT t.id, COALESCE(t.deleted_at, pg_catalog.now()), 'user', NOT COALESCE(t.delete_analytics, false)
 FROM ctrlz.tenants t WHERE t.status = 'deleting';
+-- Fails the migration when a deleting tenant is still without its open row: an account that is never purged is worse than a
+-- migration that does not apply.
+-- +goose StatementBegin
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM ctrlz.tenants t WHERE t.status = 'deleting'
+              AND NOT EXISTS (SELECT 1 FROM ctrlz.account_erasures a
+                               WHERE a.tenant_id = t.id AND a.undone_at IS NULL AND a.done_at IS NULL)) THEN
+    RAISE EXCEPTION 'a deleting tenant has no open account_erasures row';
+  END IF;
+END
+$$;
+-- +goose StatementEnd
+RESET ROLE;
+REVOKE INSERT ON ctrlz.account_erasures FROM ctrlz_auth;
+REVOKE SELECT (delete_analytics) ON ctrlz.tenants FROM ctrlz_auth;
 
 -- 9. announcements --------------------------------------------------------------------------------------------------------------
 
@@ -232,8 +254,9 @@ CREATE POLICY scoped_tenant ON ctrlz.announcements AS PERMISSIVE FOR SELECT TO c
   USING (ctrlz.current_tenant_id() IS NOT NULL AND (audience = 'all' OR tenant_id = ctrlz.current_tenant_id()
     OR (audience = 'plan' AND plan_id = ctrlz.tenant_plan_id())));
 
--- The worker deletes the announcements and used invites that name an erased tenant, in the transaction of its purge (5.5).
-CREATE POLICY announcements_worker_delete ON ctrlz.announcements AS PERMISSIVE FOR DELETE TO ctrlz_worker USING (true);
+-- The worker deletes the announcements that name an erased tenant, in the transaction of its purge (5.5). The policy is the rows
+-- that can name one: an announcement to all, or to a plan, is no erased tenant's and is not the worker's to delete.
+CREATE POLICY announcements_worker_delete ON ctrlz.announcements AS PERMISSIVE FOR DELETE TO ctrlz_worker USING (audience = 'tenant');
 GRANT DELETE ON ctrlz.announcements TO ctrlz_worker;
 
 -- 10. maintenance_settings --------------------------------------------------------------------------------------------------------
@@ -257,7 +280,10 @@ ALTER TABLE ctrlz.feedback_items
 CREATE INDEX feedback_items_status_created_idx ON ctrlz.feedback_items (status, created_at);
 -- The worker's sweep of old answered items (8.2) reads and deletes across tenants. The grant is the column list of its statement.
 GRANT SELECT (tenant_id, id, status, updated_at), DELETE ON ctrlz.feedback_items TO ctrlz_worker;
-CREATE POLICY worker_feedback ON ctrlz.feedback_items AS PERMISSIVE FOR ALL TO ctrlz_worker USING (true) WITH CHECK (true);
+-- Two policies, as there are two statements: the sweep reads every tenant's items and deletes only those that were answered or
+-- closed, so open feedback is not the worker's to delete.
+CREATE POLICY worker_feedback_read ON ctrlz.feedback_items AS PERMISSIVE FOR SELECT TO ctrlz_worker USING (true);
+CREATE POLICY worker_feedback_sweep ON ctrlz.feedback_items AS PERMISSIVE FOR DELETE TO ctrlz_worker USING (status IN ('replied', 'closed'));
 
 -- 12. ops_runs and ops_status -------------------------------------------------------------------------------------------------------
 
@@ -357,6 +383,9 @@ GRANT SELECT (tenant_id), DELETE ON ctrlz.setup_share_tokens TO ctrlz_scoped;
 GRANT SELECT (tenant_id), DELETE ON ctrlz.profile_download_tokens TO ctrlz_scoped;
 GRANT SELECT (tenant_id, id), INSERT (tenant_id, aggregate_type, aggregate_id, batch_id) ON ctrlz.policy_outbox TO ctrlz_scoped;
 GRANT INSERT (severity, kind, params) ON ctrlz.alerts TO ctrlz_scoped;
+-- tenant_notice_sms counts the notices of one kind from the last day (the audit row of an admin act names no user); a column
+-- privilege is checked when the statement runs, so the function needs this one.
+GRANT SELECT (created_at) ON ctrlz.notifications TO ctrlz_scoped;
 GRANT SELECT (tenant_id, id) ON ctrlz.profiles TO ctrlz_scoped;
 GRANT SELECT (tenant_id, id, endpoint_id, source) ON ctrlz.authorized_ips TO ctrlz_scoped;
 GRANT SELECT (tenant_id, id, endpoint_id, source) ON ctrlz.clients TO ctrlz_scoped;

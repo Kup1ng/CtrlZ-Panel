@@ -94,6 +94,11 @@ INSERT INTO ctrlz.idempotency_keys (tenant_id, key, route, request_hash, expires
   VALUES ('{{.Tenant}}', 'k{{.Index}}', '/x', '\x01', now() + interval '1 day');
 INSERT INTO ctrlz.tenant_assets (tenant_id, id, kind, sha256, mime, size, bytes)
   VALUES ('{{.Tenant}}', '00000000-0000-7000-8000-0000000{{.Index}}0a01', 'logo', decode(repeat('ab', 32), 'hex'), 'image/png', 4, '\x89504e47');
+INSERT INTO ctrlz.tenant_admin_events (tenant_id, action, reason) VALUES ('{{.Tenant}}', 'account.suspend', 'test');
+-- An old row of a kind no test of the 24-hour rule uses, so that it is a row to count and never a reset that is "too soon".
+INSERT INTO ctrlz.user_resets (tenant_id, user_id, kind, at) VALUES ('{{.Tenant}}', '{{.User}}', 'passkeys', now() - interval '30 days');
+-- A number to settle after a restore. Every seeded tenant is therefore "unsettled": a test that moves one to active deletes this row first.
+INSERT INTO ctrlz.restore_phones (tenant_id, user_id, phone_e164) VALUES ('{{.Tenant}}', '{{.User}}', '+98913200000{{.Index}}');
 
 INSERT INTO ctrlz.profiles (tenant_id, id, name, locked_by) VALUES ('{{.Tenant}}', '{{.Profile}}', 'one', '{{.User}}');
 INSERT INTO ctrlz.profiles (tenant_id, id, name) VALUES ('{{.Tenant}}', '{{.Profile2}}', 'two');
