@@ -20,7 +20,7 @@ Every Endpoint has a link, at the top of its Addresses tab. The proof is simply 
 
 </Steps>
 
-Opening the link from a phone that is on mobile data links the address of the mobile network, not your home. Open it from the network you want to use.
+Opening the link from a phone that is on mobile data links the address of the mobile network, not your home. Open it from the network you want to use, with VPN and proxy off. With one of them on, the address that is linked is the one of the VPN or the proxy, not your own.
 
 <Note>
   Only IPv4 addresses can be linked. A device's IPv6 address changes too often to identify it, so use DoH or DoT on a network that gives you IPv6.
@@ -28,24 +28,32 @@ Opening the link from a phone that is on mobile data links the address of the mo
 
 ## One address, one Endpoint \{#one-holder\}
 
-An address belongs to one Endpoint at a time. If you open the link of another Endpoint from the same network, the address moves to it, and the newest proof wins. Nobody has to approve the move and nothing is sent to the old holder.
+An address belongs to one Endpoint at a time. If you open the link of another Endpoint from the same network, the address moves to it, and the newest proof wins. Nobody has to approve the move. The account that lost the address gets a warning in the bell, with the name of its Endpoint, the address and the time. It names no other account.
+
+The owner of an Endpoint is also told, in the bell, of each new address linked to it. If you did not link that address, make a **New link**: a link that leaked is how a stranger gets in.
 
 Two people behind one address, such as a mobile carrier or a shared office, cannot be told apart by Plain DNS. The address then follows whoever opened a link last. If that is not what you want, use DoH or DoT.
 
-A Profile that is locked is never moved off its address by a link, because the link page has no way to ask for the lock password. Delete the address by hand with the password instead.
+A locked Profile does not stop this. The newest link wins on a locked Profile too, because the link page has no way to ask for the lock password. The lock asks for its password only when you delete the address yourself. If a device must stay filtered whatever the network does, use DoH or DoT for it.
 
 ## How an address ends \{#how-it-ends\}
 
 - You delete it, with the button beside the address.
 - You delete the Endpoint.
 - Another Endpoint takes it, as above.
-- It sees no query for 30 days, and Ctrl Z frees it.
+- You open the link from a new network while you are at the Linked networks limit, and this Endpoint holds an older address with no query for at least three hours. Ctrl Z frees the one that has been idle longest to make room. If there is none, the new address is refused. A range set by support is never freed this way.
 - Auto-delete is on for it, and it sees no query for 7 days. Auto-delete is off by default.
 - Support suspends it.
 
 Making a **New link** for the Endpoint stops the old link at once and keeps the addresses already linked. Do this when a link may have leaked or when you see an address you do not know.
 
 When the address of your home connection changes, open the link again from home.
+
+## A machine with no browser \{#no-browser\}
+
+A server, a VPS or a router cannot open a link. Under the link, the Addresses tab shows a **Command for a server or router (no browser)**. Copy it and run it on the machine whose IPv4 address should be linked, and it links that address at once. A router or server whose address changes can run it from its scheduler.
+
+Run it only on your own machine, with the link of your own Endpoint. Never run a line that someone else sent you.
 
 ## Where to go next \{#where-to-go-next\}
 

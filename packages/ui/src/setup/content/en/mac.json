@@ -6,7 +6,7 @@
       "steps": [
         {
           "title": "Allow this network",
-          "text": "Plain DNS only works for a network whose address you have claimed. Turn Plain DNS on for the Endpoint, then claim and prove this network's address on the Addresses page.",
+          "text": "Plain DNS only works for a network that is linked to the Endpoint. Turn Plain DNS on for the Endpoint, then open the Endpoint's link from this network, with VPN and proxy off. The link is at the top of the Addresses tab.",
           "link": "ips"
         },
         {
@@ -38,7 +38,7 @@
       "steps": [
         {
           "title": "Allow this network",
-          "text": "Plain DNS only works for a network whose address you have claimed. Turn Plain DNS on for the Endpoint, then claim and prove this network's address on the Addresses page.",
+          "text": "Plain DNS only works for a network that is linked to the Endpoint. Turn Plain DNS on for the Endpoint, then open the Endpoint's link from this network, with VPN and proxy off. The link is at the top of the Addresses tab.",
           "link": "ips"
         },
         {

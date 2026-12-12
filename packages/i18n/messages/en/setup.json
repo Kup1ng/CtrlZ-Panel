@@ -109,7 +109,7 @@
       "dns2": "DNS 2 (fallback)",
       "resolved_conf": "Config file text"
     },
-    "shareClaim": "Plain DNS only works for a network whose address the Endpoint’s owner has claimed. If it does not work, ask the owner to check that."
+    "shareClaim": "Plain DNS only works for a network that the Endpoint’s owner has linked to it. If it does not work, ask the owner to check that."
   },
   "verify": {
     "title": "Setup check",

@@ -19,7 +19,7 @@ While the Profile is locked, every control in it is off. Reading, exporting and 
 
 A change to an Endpoint that would take it away from a locked Profile asks for the lock password too. One change can ask for the passwords of up to 8 Profiles. If it needs more, make the change for fewer Endpoints at a time.
 
-An address linked to an Endpoint cannot be moved to another Endpoint by opening a link while the locked Profile needs a password to let go of it. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
+The lock does not guard the Plain DNS addresses of an Endpoint against a link. If someone opens the link of another Endpoint from the same network, the address moves to that Endpoint even when the Profile is locked, and the lock password is asked only when you delete an address yourself. For a device that must stay filtered, use DoH or DoT, which are not tied to an address. See [Plain DNS and how Ctrl Z knows it is you](/docs/guide/plain-dns-identity).
 
 ## Unlock \{#unlock\}
 

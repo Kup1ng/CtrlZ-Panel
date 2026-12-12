@@ -5,10 +5,336 @@ export type PageMeta = {title: string; headings: {depth: number; text: string; i
 
 export const PAGES: readonly ManifestPage[] = [
   {
+    "id": "a-site-is-blocked",
+    "set": "guide",
+    "section": "problems",
+    "order": 1
+  },
+  {
+    "id": "activity-log",
+    "set": "guide",
+    "section": "analytics",
+    "order": 1
+  },
+  {
+    "id": "addresses",
+    "set": "guide",
+    "section": "endpoints-and-clients",
+    "order": 1
+  },
+  {
+    "id": "analytics-levels",
+    "set": "guide",
+    "section": "analytics",
+    "order": 3
+  },
+  {
+    "id": "android",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "android",
+    "order": 5
+  },
+  {
+    "id": "android-tv",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "android-tv",
+    "order": 11
+  },
+  {
+    "id": "api-tokens",
+    "set": "guide",
+    "section": "account-and-security",
+    "order": 3
+  },
+  {
+    "id": "apple-tv",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "apple-tv",
+    "order": 10
+  },
+  {
+    "id": "block-page",
+    "set": "guide",
+    "section": "concepts",
+    "order": 9
+  },
+  {
+    "id": "brave",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "brave",
+    "order": 8
+  },
+  {
+    "id": "cannot-sign-in",
+    "set": "guide",
+    "section": "problems",
+    "order": 3
+  },
+  {
+    "id": "certificate-warning",
+    "set": "guide",
+    "section": "problems",
+    "order": 4
+  },
+  {
+    "id": "check-your-setup",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "order": 15
+  },
+  {
+    "id": "choose-a-setup",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "order": 0
+  },
+  {
+    "id": "chrome",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "chrome",
+    "order": 6
+  },
+  {
+    "id": "clients",
+    "set": "guide",
+    "section": "endpoints-and-clients",
+    "order": 2
+  },
+  {
+    "id": "custom-rules",
+    "set": "guide",
+    "section": "rules",
+    "order": 0
+  },
+  {
+    "id": "dnssec",
+    "set": "guide",
+    "section": "concepts",
+    "order": 3
+  },
+  {
+    "id": "domain-test",
+    "set": "guide",
+    "section": "analytics",
+    "order": 2
+  },
+  {
+    "id": "edge",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "edge",
+    "order": 7
+  },
+  {
+    "id": "endpoints",
+    "set": "guide",
+    "section": "endpoints-and-clients",
+    "order": 0
+  },
+  {
+    "id": "filters",
+    "set": "guide",
+    "section": "filters-and-services",
+    "order": 1
+  },
+  {
+    "id": "fire-tv",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "fire-tv",
+    "order": 12
+  },
+  {
+    "id": "firefox",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "firefox",
+    "order": 9
+  },
+  {
+    "id": "free-dns",
+    "set": "guide",
+    "section": "concepts",
+    "order": 7
+  },
+  {
+    "id": "how-it-works",
+    "set": "guide",
+    "section": "getting-started",
+    "order": 1
+  },
+  {
+    "id": "ios",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "ios",
+    "order": 4
+  },
+  {
+    "id": "linux",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "linux",
+    "order": 3
+  },
+  {
+    "id": "locations-and-redirect",
+    "set": "guide",
+    "section": "concepts",
+    "order": 4
+  },
+  {
+    "id": "mac",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "mac",
+    "order": 2
+  },
+  {
+    "id": "main-and-fallback",
+    "set": "guide",
+    "section": "concepts",
+    "order": 1
+  },
+  {
+    "id": "never-redirected",
+    "set": "guide",
+    "section": "concepts",
+    "order": 5
+  },
+  {
+    "id": "nothing-loads",
+    "set": "guide",
+    "section": "problems",
+    "order": 0
+  },
+  {
+    "id": "password-and-sessions",
+    "set": "guide",
+    "section": "account-and-security",
+    "order": 2
+  },
+  {
+    "id": "plain-dns-identity",
+    "set": "guide",
+    "section": "concepts",
+    "order": 0
+  },
+  {
+    "id": "plain-dns-no-answer",
+    "set": "guide",
+    "section": "problems",
+    "order": 2
+  },
+  {
+    "id": "plans-and-limits",
+    "set": "guide",
+    "section": "concepts",
+    "order": 6
+  },
+  {
+    "id": "profile-lock",
+    "set": "guide",
+    "section": "concepts",
+    "order": 8
+  },
+  {
+    "id": "profile-options",
+    "set": "guide",
+    "section": "filters-and-services",
+    "order": 3
+  },
+  {
+    "id": "profiles",
+    "set": "guide",
+    "section": "filters-and-services",
+    "order": 0
+  },
+  {
+    "id": "protocols",
+    "set": "guide",
+    "section": "concepts",
+    "order": 2
+  },
+  {
+    "id": "quick-start",
+    "set": "guide",
+    "section": "getting-started",
+    "order": 2
+  },
+  {
+    "id": "router",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "router",
+    "order": 14
+  },
+  {
+    "id": "samsung-tv",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "samsung-tv",
+    "order": 13
+  },
+  {
+    "id": "schedule",
+    "set": "guide",
+    "section": "endpoints-and-clients",
+    "order": 3
+  },
+  {
+    "id": "services",
+    "set": "guide",
+    "section": "filters-and-services",
+    "order": 2
+  },
+  {
+    "id": "sign-in",
+    "set": "guide",
+    "section": "account-and-security",
+    "order": 0
+  },
+  {
+    "id": "statistics",
+    "set": "guide",
+    "section": "analytics",
+    "order": 0
+  },
+  {
+    "id": "support",
+    "set": "guide",
+    "section": "account-and-security",
+    "order": 5
+  },
+  {
+    "id": "two-step-and-passkeys",
+    "set": "guide",
+    "section": "account-and-security",
+    "order": 1
+  },
+  {
     "id": "welcome",
     "set": "guide",
     "section": "getting-started",
     "order": 0
+  },
+  {
+    "id": "windows",
+    "set": "guide",
+    "section": "set-up-a-device",
+    "platform": "windows",
+    "order": 1
+  },
+  {
+    "id": "your-data",
+    "set": "guide",
+    "section": "account-and-security",
+    "order": 4
   },
   {
     "id": "overview",
@@ -77,6 +403,2996 @@ export const PAGE_META: Readonly<Record<string, PageMeta>> = {
         "depth": 2,
         "text": "Where to read next",
         "id": "where-to-read-next"
+      }
+    ]
+  },
+  "fa/guide/how-it-works": {
+    "title": "Ctrl Z چطور کار می‌کند",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Ctrl Z چطور کار می‌کند",
+        "id": "how-it-works"
+      },
+      {
+        "depth": 2,
+        "text": "چهار چیزی که باید بدانید",
+        "id": "four-things"
+      },
+      {
+        "depth": 2,
+        "text": "با یک پرسش چه می‌شود",
+        "id": "a-question"
+      },
+      {
+        "depth": 2,
+        "text": "چرا بیش از یک راه اتصال هست",
+        "id": "ways"
+      },
+      {
+        "depth": 2,
+        "text": "بعد کجا",
+        "id": "where-next"
+      }
+    ]
+  },
+  "en/guide/how-it-works": {
+    "title": "How Ctrl Z works",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "How Ctrl Z works",
+        "id": "how-it-works"
+      },
+      {
+        "depth": 2,
+        "text": "Four things to know",
+        "id": "four-things"
+      },
+      {
+        "depth": 2,
+        "text": "What happens to a question",
+        "id": "a-question"
+      },
+      {
+        "depth": 2,
+        "text": "Why more than one way to connect",
+        "id": "ways"
+      },
+      {
+        "depth": 2,
+        "text": "Where next",
+        "id": "where-next"
+      }
+    ]
+  },
+  "fa/guide/quick-start": {
+    "title": "شروع سریع",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "شروع سریع",
+        "id": "quick-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "چه می‌بینید",
+        "id": "what-you-see"
+      },
+      {
+        "depth": 2,
+        "text": "بعد",
+        "id": "next"
+      }
+    ]
+  },
+  "en/guide/quick-start": {
+    "title": "Quick start",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Quick start",
+        "id": "quick-start"
+      },
+      {
+        "depth": 2,
+        "text": "The steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "What you will see",
+        "id": "what-you-see"
+      },
+      {
+        "depth": 2,
+        "text": "Next",
+        "id": "next"
+      }
+    ]
+  },
+  "fa/guide/choose-a-setup": {
+    "title": "راه تنظیم دستگاه را انتخاب کنید",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "راه تنظیم دستگاه را انتخاب کنید",
+        "id": "choose-a-setup"
+      },
+      {
+        "depth": 2,
+        "text": "صفحهٔ دستگاه خودتان را انتخاب کنید",
+        "id": "pick-your-device"
+      },
+      {
+        "depth": 2,
+        "text": "کدام پروتکل",
+        "id": "which-protocol"
+      }
+    ]
+  },
+  "en/guide/choose-a-setup": {
+    "title": "Choose a way to set up a device",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Choose a way to set up a device",
+        "id": "choose-a-setup"
+      },
+      {
+        "depth": 2,
+        "text": "Pick the page for your device",
+        "id": "pick-your-device"
+      },
+      {
+        "depth": 2,
+        "text": "Which protocol",
+        "id": "which-protocol"
+      }
+    ]
+  },
+  "fa/guide/windows": {
+    "title": "ویندوز",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "ویندوز",
+        "id": "windows"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 3,
+        "text": "ویندوز ۱۱",
+        "id": "windows-11"
+      },
+      {
+        "depth": 3,
+        "text": "ویندوز ۱۰",
+        "id": "windows-10"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/windows": {
+    "title": "Windows",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Windows",
+        "id": "windows"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 3,
+        "text": "Windows 11",
+        "id": "windows-11"
+      },
+      {
+        "depth": 3,
+        "text": "Windows 10",
+        "id": "windows-10"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/mac": {
+    "title": "مک",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "مک",
+        "id": "mac"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 3,
+        "text": "macOS ۱۳ و بعد از آن",
+        "id": "macos-13"
+      },
+      {
+        "depth": 3,
+        "text": "macOS ۱۲ و قبل از آن",
+        "id": "macos-12"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/mac": {
+    "title": "Mac",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Mac",
+        "id": "mac"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 3,
+        "text": "macOS 13 and later",
+        "id": "macos-13"
+      },
+      {
+        "depth": 3,
+        "text": "macOS 12 and earlier",
+        "id": "macos-12"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/linux": {
+    "title": "لینوکس",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "لینوکس",
+        "id": "linux"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/linux": {
+    "title": "Linux",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Linux",
+        "id": "linux"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/ios": {
+    "title": "آیفون و آیپد",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "آیفون و آیپد",
+        "id": "ios"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/ios": {
+    "title": "iPhone and iPad",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "iPhone and iPad",
+        "id": "ios"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/android": {
+    "title": "اندروید",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "اندروید",
+        "id": "android"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/android": {
+    "title": "Android",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Android",
+        "id": "android"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/chrome": {
+    "title": "کروم",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "کروم",
+        "id": "chrome"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/chrome": {
+    "title": "Chrome",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Chrome",
+        "id": "chrome"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/edge": {
+    "title": "اج",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "اج",
+        "id": "edge"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/edge": {
+    "title": "Edge",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Edge",
+        "id": "edge"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/brave": {
+    "title": "بریو",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "بریو",
+        "id": "brave"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/brave": {
+    "title": "Brave",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Brave",
+        "id": "brave"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/firefox": {
+    "title": "فایرفاکس",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "فایرفاکس",
+        "id": "firefox"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/firefox": {
+    "title": "Firefox",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Firefox",
+        "id": "firefox"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/apple-tv": {
+    "title": "اپل‌تی‌وی",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "اپل‌تی‌وی",
+        "id": "apple-tv"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 3,
+        "text": "tvOS ۱۴ و بعد از آن",
+        "id": "tvos-14"
+      },
+      {
+        "depth": 3,
+        "text": "tvOS ۱۳ و قبل از آن",
+        "id": "tvos-13"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/apple-tv": {
+    "title": "Apple TV",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Apple TV",
+        "id": "apple-tv"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 3,
+        "text": "tvOS 14 and later",
+        "id": "tvos-14"
+      },
+      {
+        "depth": 3,
+        "text": "tvOS 13 and earlier",
+        "id": "tvos-13"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/android-tv": {
+    "title": "اندروید تی‌وی",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "اندروید تی‌وی",
+        "id": "android-tv"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/android-tv": {
+    "title": "Android TV",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Android TV",
+        "id": "android-tv"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/fire-tv": {
+    "title": "فایر تی‌وی",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "فایر تی‌وی",
+        "id": "fire-tv"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/fire-tv": {
+    "title": "Fire TV",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Fire TV",
+        "id": "fire-tv"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/samsung-tv": {
+    "title": "تلویزیون سامسونگ",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "تلویزیون سامسونگ",
+        "id": "samsung-tv"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/samsung-tv": {
+    "title": "Samsung TV",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Samsung TV",
+        "id": "samsung-tv"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/router": {
+    "title": "روتر",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "روتر",
+        "id": "router"
+      },
+      {
+        "depth": 2,
+        "text": "پیش از شروع",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "گام‌ها",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "بعد از تمام شدن",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "en/guide/router": {
+    "title": "Router",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Router",
+        "id": "router"
+      },
+      {
+        "depth": 2,
+        "text": "Before you start",
+        "id": "before-you-start"
+      },
+      {
+        "depth": 2,
+        "text": "Steps",
+        "id": "steps"
+      },
+      {
+        "depth": 2,
+        "text": "After you finish",
+        "id": "after-you-finish"
+      }
+    ]
+  },
+  "fa/guide/check-your-setup": {
+    "title": "راه‌اندازی را بررسی کنید",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "راه‌اندازی را بررسی کنید",
+        "id": "check-your-setup"
+      },
+      {
+        "depth": 2,
+        "text": "بررسی خودکار",
+        "id": "automatic"
+      },
+      {
+        "depth": 2,
+        "text": "وقتی بررسی خودکار نیست",
+        "id": "manual"
+      },
+      {
+        "depth": 2,
+        "text": "نشانه‌های دیگر",
+        "id": "other-signs"
+      }
+    ]
+  },
+  "en/guide/check-your-setup": {
+    "title": "Check your setup",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Check your setup",
+        "id": "check-your-setup"
+      },
+      {
+        "depth": 2,
+        "text": "The automatic check",
+        "id": "automatic"
+      },
+      {
+        "depth": 2,
+        "text": "When the automatic check is not offered",
+        "id": "manual"
+      },
+      {
+        "depth": 2,
+        "text": "Other signs",
+        "id": "other-signs"
+      }
+    ]
+  },
+  "fa/guide/profiles": {
+    "title": "پروفایل‌ها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "پروفایل‌ها",
+        "id": "profiles"
+      },
+      {
+        "depth": 2,
+        "text": "ساختن",
+        "id": "create"
+      },
+      {
+        "depth": 2,
+        "text": "دادنش به اندپوینت",
+        "id": "attach"
+      },
+      {
+        "depth": 2,
+        "text": "تغییر نام، کپی، خروجی، ورود، حذف",
+        "id": "manage"
+      },
+      {
+        "depth": 2,
+        "text": "موقتاً خاموش کردن",
+        "id": "pause"
+      }
+    ]
+  },
+  "en/guide/profiles": {
+    "title": "Profiles",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Profiles",
+        "id": "profiles"
+      },
+      {
+        "depth": 2,
+        "text": "Create one",
+        "id": "create"
+      },
+      {
+        "depth": 2,
+        "text": "Give it to an Endpoint",
+        "id": "attach"
+      },
+      {
+        "depth": 2,
+        "text": "Rename, duplicate, export, import, delete",
+        "id": "manage"
+      },
+      {
+        "depth": 2,
+        "text": "Pause one",
+        "id": "pause"
+      }
+    ]
+  },
+  "fa/guide/filters": {
+    "title": "فیلترها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "فیلترها",
+        "id": "filters"
+      },
+      {
+        "depth": 2,
+        "text": "فیلترهای بومی",
+        "id": "native"
+      },
+      {
+        "depth": 2,
+        "text": "حالت‌ها",
+        "id": "modes"
+      },
+      {
+        "depth": 2,
+        "text": "پیش‌نمایش یک حالت",
+        "id": "preview"
+      },
+      {
+        "depth": 2,
+        "text": "فهرست‌های بیرونی",
+        "id": "third-party"
+      }
+    ]
+  },
+  "en/guide/filters": {
+    "title": "Filters",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Filters",
+        "id": "filters"
+      },
+      {
+        "depth": 2,
+        "text": "Native filters",
+        "id": "native"
+      },
+      {
+        "depth": 2,
+        "text": "Modes",
+        "id": "modes"
+      },
+      {
+        "depth": 2,
+        "text": "Preview a mode",
+        "id": "preview"
+      },
+      {
+        "depth": 2,
+        "text": "3rd party lists",
+        "id": "third-party"
+      }
+    ]
+  },
+  "fa/guide/services": {
+    "title": "سرویس‌ها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "سرویس‌ها",
+        "id": "services"
+      },
+      {
+        "depth": 2,
+        "text": "افزودن سرویس",
+        "id": "add"
+      },
+      {
+        "depth": 2,
+        "text": "سه اکشن",
+        "id": "actions"
+      },
+      {
+        "depth": 2,
+        "text": "دسته‌ها",
+        "id": "categories"
+      },
+      {
+        "depth": 2,
+        "text": "خوب است بدانید",
+        "id": "good-to-know"
+      }
+    ]
+  },
+  "en/guide/services": {
+    "title": "Services",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Services",
+        "id": "services"
+      },
+      {
+        "depth": 2,
+        "text": "Add a service",
+        "id": "add"
+      },
+      {
+        "depth": 2,
+        "text": "The three actions",
+        "id": "actions"
+      },
+      {
+        "depth": 2,
+        "text": "Categories",
+        "id": "categories"
+      },
+      {
+        "depth": 2,
+        "text": "Good to know",
+        "id": "good-to-know"
+      }
+    ]
+  },
+  "fa/guide/profile-options": {
+    "title": "گزینه‌های پروفایل",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "گزینه‌های پروفایل",
+        "id": "profile-options"
+      },
+      {
+        "depth": 2,
+        "text": "هر نام چه رفتاری می‌بیند",
+        "id": "default-rule"
+      },
+      {
+        "depth": 2,
+        "text": "محافظت",
+        "id": "protection"
+      },
+      {
+        "depth": 2,
+        "text": "نام مسدود چه می‌گیرد",
+        "id": "block-response"
+      },
+      {
+        "depth": 2,
+        "text": "زمان‌ها و شبکه",
+        "id": "timing"
+      },
+      {
+        "depth": 2,
+        "text": "توقف و قفل",
+        "id": "pause-and-lock"
+      }
+    ]
+  },
+  "en/guide/profile-options": {
+    "title": "Profile options",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Profile options",
+        "id": "profile-options"
+      },
+      {
+        "depth": 2,
+        "text": "Which names get which treatment",
+        "id": "default-rule"
+      },
+      {
+        "depth": 2,
+        "text": "Protection",
+        "id": "protection"
+      },
+      {
+        "depth": 2,
+        "text": "What a blocked name gets",
+        "id": "block-response"
+      },
+      {
+        "depth": 2,
+        "text": "Timing and network",
+        "id": "timing"
+      },
+      {
+        "depth": 2,
+        "text": "Pause and lock",
+        "id": "pause-and-lock"
+      }
+    ]
+  },
+  "fa/guide/custom-rules": {
+    "title": "قانون‌های دلخواه",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "قانون‌های دلخواه",
+        "id": "custom-rules"
+      },
+      {
+        "depth": 2,
+        "text": "افزودن قانون",
+        "id": "add"
+      },
+      {
+        "depth": 2,
+        "text": "انقضا",
+        "id": "expiry"
+      },
+      {
+        "depth": 2,
+        "text": "قانون جغرافیایی",
+        "id": "geo"
+      },
+      {
+        "depth": 2,
+        "text": "پوشه‌ها",
+        "id": "folders"
+      },
+      {
+        "depth": 2,
+        "text": "پیدا کردن و تغییر",
+        "id": "find"
+      }
+    ]
+  },
+  "en/guide/custom-rules": {
+    "title": "Custom rules",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Custom rules",
+        "id": "custom-rules"
+      },
+      {
+        "depth": 2,
+        "text": "Add a rule",
+        "id": "add"
+      },
+      {
+        "depth": 2,
+        "text": "Expiry",
+        "id": "expiry"
+      },
+      {
+        "depth": 2,
+        "text": "Geo Rule",
+        "id": "geo"
+      },
+      {
+        "depth": 2,
+        "text": "Folders",
+        "id": "folders"
+      },
+      {
+        "depth": 2,
+        "text": "Find and change",
+        "id": "find"
+      }
+    ]
+  },
+  "fa/guide/endpoints": {
+    "title": "اندپوینت‌ها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "اندپوینت‌ها",
+        "id": "endpoints"
+      },
+      {
+        "depth": 2,
+        "text": "افزودن",
+        "id": "add"
+      },
+      {
+        "depth": 2,
+        "text": "وضعیت‌ها",
+        "id": "states"
+      },
+      {
+        "depth": 2,
+        "text": "گزینه‌های بیشتر",
+        "id": "more-options"
+      },
+      {
+        "depth": 2,
+        "text": "گروه‌ها و چندتا یک‌جا",
+        "id": "groups"
+      },
+      {
+        "depth": 2,
+        "text": "نشانی‌ها و لینک راه‌اندازی",
+        "id": "resolvers"
+      },
+      {
+        "depth": 2,
+        "text": "شناسهٔ تازه",
+        "id": "new-id"
+      },
+      {
+        "depth": 2,
+        "text": "حذف",
+        "id": "delete"
+      }
+    ]
+  },
+  "en/guide/endpoints": {
+    "title": "Endpoints",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Endpoints",
+        "id": "endpoints"
+      },
+      {
+        "depth": 2,
+        "text": "Add one",
+        "id": "add"
+      },
+      {
+        "depth": 2,
+        "text": "States",
+        "id": "states"
+      },
+      {
+        "depth": 2,
+        "text": "More options",
+        "id": "more-options"
+      },
+      {
+        "depth": 2,
+        "text": "Groups and many at once",
+        "id": "groups"
+      },
+      {
+        "depth": 2,
+        "text": "Resolvers and the setup link",
+        "id": "resolvers"
+      },
+      {
+        "depth": 2,
+        "text": "New ID",
+        "id": "new-id"
+      },
+      {
+        "depth": 2,
+        "text": "Delete",
+        "id": "delete"
+      }
+    ]
+  },
+  "fa/guide/addresses": {
+    "title": "نشانی‌ها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "نشانی‌ها",
+        "id": "addresses"
+      },
+      {
+        "depth": 2,
+        "text": "نشانی‌های Plain DNS",
+        "id": "plain-dns-addresses"
+      },
+      {
+        "depth": 2,
+        "text": "IPهای مجاز",
+        "id": "authorized-ips"
+      }
+    ]
+  },
+  "en/guide/addresses": {
+    "title": "Addresses",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Addresses",
+        "id": "addresses"
+      },
+      {
+        "depth": 2,
+        "text": "Plain DNS addresses",
+        "id": "plain-dns-addresses"
+      },
+      {
+        "depth": 2,
+        "text": "Authorized IPs",
+        "id": "authorized-ips"
+      }
+    ]
+  },
+  "fa/guide/clients": {
+    "title": "کلاینت‌ها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "کلاینت‌ها",
+        "id": "clients"
+      },
+      {
+        "depth": 2,
+        "text": "از کجا می‌آیند",
+        "id": "where-from"
+      },
+      {
+        "depth": 2,
+        "text": "ساختن دستی",
+        "id": "custom-client"
+      },
+      {
+        "depth": 2,
+        "text": "چرا کلاینت جدا",
+        "id": "why"
+      },
+      {
+        "depth": 2,
+        "text": "پاک‌سازی",
+        "id": "clean-up"
+      }
+    ]
+  },
+  "en/guide/clients": {
+    "title": "Clients",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Clients",
+        "id": "clients"
+      },
+      {
+        "depth": 2,
+        "text": "Where they come from",
+        "id": "where-from"
+      },
+      {
+        "depth": 2,
+        "text": "Make one by hand",
+        "id": "custom-client"
+      },
+      {
+        "depth": 2,
+        "text": "Why a client of its own",
+        "id": "why"
+      },
+      {
+        "depth": 2,
+        "text": "Clean up",
+        "id": "clean-up"
+      }
+    ]
+  },
+  "fa/guide/schedule": {
+    "title": "زمان‌بندی",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "زمان‌بندی",
+        "id": "schedule"
+      },
+      {
+        "depth": 2,
+        "text": "چطور کار می‌کند",
+        "id": "how-it-works"
+      },
+      {
+        "depth": 2,
+        "text": "ساختن پنجره",
+        "id": "make-a-window"
+      },
+      {
+        "depth": 2,
+        "text": "ویرایش",
+        "id": "edit"
+      },
+      {
+        "depth": 2,
+        "text": "خوب است بدانید",
+        "id": "good-to-know"
+      }
+    ]
+  },
+  "en/guide/schedule": {
+    "title": "Schedule",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Schedule",
+        "id": "schedule"
+      },
+      {
+        "depth": 2,
+        "text": "How it works",
+        "id": "how-it-works"
+      },
+      {
+        "depth": 2,
+        "text": "Make a window",
+        "id": "make-a-window"
+      },
+      {
+        "depth": 2,
+        "text": "Edit",
+        "id": "edit"
+      },
+      {
+        "depth": 2,
+        "text": "Good to know",
+        "id": "good-to-know"
+      }
+    ]
+  },
+  "fa/guide/statistics": {
+    "title": "آمار",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "آمار",
+        "id": "statistics"
+      },
+      {
+        "depth": 2,
+        "text": "انتخاب اینکه چه ببینید",
+        "id": "choose"
+      },
+      {
+        "depth": 2,
+        "text": "روی صفحه چیست",
+        "id": "what-is-on-it"
+      },
+      {
+        "depth": 2,
+        "text": "وقتی عددها کم به نظر می‌رسند",
+        "id": "short-numbers"
+      }
+    ]
+  },
+  "en/guide/statistics": {
+    "title": "Statistics",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Statistics",
+        "id": "statistics"
+      },
+      {
+        "depth": 2,
+        "text": "Choose what to look at",
+        "id": "choose"
+      },
+      {
+        "depth": 2,
+        "text": "What is on the page",
+        "id": "what-is-on-it"
+      },
+      {
+        "depth": 2,
+        "text": "When the numbers look short",
+        "id": "short-numbers"
+      }
+    ]
+  },
+  "fa/guide/activity-log": {
+    "title": "گزارش فعالیت",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "گزارش فعالیت",
+        "id": "activity-log"
+      },
+      {
+        "depth": 2,
+        "text": "خواندن یک ردیف",
+        "id": "read-a-row"
+      },
+      {
+        "depth": 2,
+        "text": "جستجو و پالایش",
+        "id": "search"
+      },
+      {
+        "depth": 2,
+        "text": "زنده",
+        "id": "real-time"
+      },
+      {
+        "depth": 2,
+        "text": "خروجی و آزمودن دوبارهٔ یک نام",
+        "id": "export"
+      }
+    ]
+  },
+  "en/guide/activity-log": {
+    "title": "Activity log",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Activity log",
+        "id": "activity-log"
+      },
+      {
+        "depth": 2,
+        "text": "Read a row",
+        "id": "read-a-row"
+      },
+      {
+        "depth": 2,
+        "text": "Search and filter",
+        "id": "search"
+      },
+      {
+        "depth": 2,
+        "text": "Real-Time",
+        "id": "real-time"
+      },
+      {
+        "depth": 2,
+        "text": "Export, and test a name again",
+        "id": "export"
+      }
+    ]
+  },
+  "fa/guide/domain-test": {
+    "title": "آزمون دامنه",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "آزمون دامنه",
+        "id": "domain-test"
+      },
+      {
+        "depth": 2,
+        "text": "اجرای آزمون",
+        "id": "run"
+      },
+      {
+        "depth": 2,
+        "text": "خواندن نتیجه",
+        "id": "read"
+      },
+      {
+        "depth": 2,
+        "text": "وقتی نمی‌تواند جواب بدهد",
+        "id": "errors"
+      }
+    ]
+  },
+  "en/guide/domain-test": {
+    "title": "Domain test",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Domain test",
+        "id": "domain-test"
+      },
+      {
+        "depth": 2,
+        "text": "Run a test",
+        "id": "run"
+      },
+      {
+        "depth": 2,
+        "text": "Read the result",
+        "id": "read"
+      },
+      {
+        "depth": 2,
+        "text": "When it cannot answer",
+        "id": "errors"
+      }
+    ]
+  },
+  "fa/guide/analytics-levels": {
+    "title": "سطح‌های آنالیتیکس",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "سطح‌های آنالیتیکس",
+        "id": "analytics-levels"
+      },
+      {
+        "depth": 2,
+        "text": "سه سطح",
+        "id": "the-levels"
+      },
+      {
+        "depth": 2,
+        "text": "هر صفحه چه می‌خواهد",
+        "id": "what-needs-what"
+      },
+      {
+        "depth": 2,
+        "text": "انتخاب",
+        "id": "choosing"
+      },
+      {
+        "depth": 2,
+        "text": "تا کی نگه داشته می‌شود",
+        "id": "how-long"
+      }
+    ]
+  },
+  "en/guide/analytics-levels": {
+    "title": "Analytics levels",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Analytics levels",
+        "id": "analytics-levels"
+      },
+      {
+        "depth": 2,
+        "text": "The three levels",
+        "id": "the-levels"
+      },
+      {
+        "depth": 2,
+        "text": "What each page needs",
+        "id": "what-needs-what"
+      },
+      {
+        "depth": 2,
+        "text": "Choosing",
+        "id": "choosing"
+      },
+      {
+        "depth": 2,
+        "text": "How long it is kept",
+        "id": "how-long"
+      }
+    ]
+  },
+  "fa/guide/sign-in": {
+    "title": "ساخت حساب و ورود",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "ساخت حساب و ورود",
+        "id": "sign-in"
+      },
+      {
+        "depth": 2,
+        "text": "ساخت حساب",
+        "id": "create-an-account"
+      },
+      {
+        "depth": 2,
+        "text": "ورود",
+        "id": "sign-in-methods"
+      },
+      {
+        "depth": 2,
+        "text": "اگر چیزی درست پیش نرفت",
+        "id": "if-something-goes-wrong"
+      }
+    ]
+  },
+  "en/guide/sign-in": {
+    "title": "Create an account and sign in",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Create an account and sign in",
+        "id": "sign-in"
+      },
+      {
+        "depth": 2,
+        "text": "Create an account",
+        "id": "create-an-account"
+      },
+      {
+        "depth": 2,
+        "text": "Sign in",
+        "id": "sign-in-methods"
+      },
+      {
+        "depth": 2,
+        "text": "If something goes wrong",
+        "id": "if-something-goes-wrong"
+      }
+    ]
+  },
+  "fa/guide/two-step-and-passkeys": {
+    "title": "تایید دومرحله‌ای و Passkey",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "تایید دومرحله‌ای و Passkey",
+        "id": "two-step-and-passkeys"
+      },
+      {
+        "depth": 2,
+        "text": "تایید دومرحله‌ای",
+        "id": "two-step"
+      },
+      {
+        "depth": 2,
+        "text": "کدهای بازیابی",
+        "id": "recovery-codes"
+      },
+      {
+        "depth": 2,
+        "text": "Passkey",
+        "id": "passkeys"
+      },
+      {
+        "depth": 2,
+        "text": "اجبار ورود با پاسکی",
+        "id": "enforce"
+      },
+      {
+        "depth": 2,
+        "text": "خاموش کردن تایید دومرحله‌ای",
+        "id": "turn-off"
+      }
+    ]
+  },
+  "en/guide/two-step-and-passkeys": {
+    "title": "Two-step verification and passkeys",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Two-step verification and passkeys",
+        "id": "two-step-and-passkeys"
+      },
+      {
+        "depth": 2,
+        "text": "Two-step verification",
+        "id": "two-step"
+      },
+      {
+        "depth": 2,
+        "text": "Recovery codes",
+        "id": "recovery-codes"
+      },
+      {
+        "depth": 2,
+        "text": "Passkeys",
+        "id": "passkeys"
+      },
+      {
+        "depth": 2,
+        "text": "Enforce passkey",
+        "id": "enforce"
+      },
+      {
+        "depth": 2,
+        "text": "Turn two-step off",
+        "id": "turn-off"
+      }
+    ]
+  },
+  "fa/guide/password-and-sessions": {
+    "title": "رمز عبور، شمارهٔ موبایل و نشست‌ها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "رمز عبور، شمارهٔ موبایل و نشست‌ها",
+        "id": "password-and-sessions"
+      },
+      {
+        "depth": 2,
+        "text": "تغییر یا گذاشتن رمز عبور",
+        "id": "password"
+      },
+      {
+        "depth": 2,
+        "text": "تغییر شمارهٔ موبایل",
+        "id": "phone"
+      },
+      {
+        "depth": 2,
+        "text": "نشست‌ها",
+        "id": "sessions"
+      },
+      {
+        "depth": 2,
+        "text": "اگر فکر می‌کنید کسی دیگر وارد شده",
+        "id": "compromised"
+      }
+    ]
+  },
+  "en/guide/password-and-sessions": {
+    "title": "Password, phone number and sessions",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Password, phone number and sessions",
+        "id": "password-and-sessions"
+      },
+      {
+        "depth": 2,
+        "text": "Change or set the password",
+        "id": "password"
+      },
+      {
+        "depth": 2,
+        "text": "Change the phone number",
+        "id": "phone"
+      },
+      {
+        "depth": 2,
+        "text": "Sessions",
+        "id": "sessions"
+      },
+      {
+        "depth": 2,
+        "text": "If you think someone else got in",
+        "id": "compromised"
+      }
+    ]
+  },
+  "fa/guide/api-tokens": {
+    "title": "توکن‌های API",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "توکن‌های API",
+        "id": "api-tokens"
+      },
+      {
+        "depth": 2,
+        "text": "ساختن توکن",
+        "id": "make"
+      },
+      {
+        "depth": 2,
+        "text": "استفاده",
+        "id": "use"
+      },
+      {
+        "depth": 2,
+        "text": "امن نگه داشتن",
+        "id": "safe"
+      }
+    ]
+  },
+  "en/guide/api-tokens": {
+    "title": "API tokens",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "API tokens",
+        "id": "api-tokens"
+      },
+      {
+        "depth": 2,
+        "text": "Make a token",
+        "id": "make"
+      },
+      {
+        "depth": 2,
+        "text": "Use it",
+        "id": "use"
+      },
+      {
+        "depth": 2,
+        "text": "Keep it safe",
+        "id": "safe"
+      }
+    ]
+  },
+  "fa/guide/your-data": {
+    "title": "داده‌های شما، مدت نگهداری و حذف حساب",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "داده‌های شما، مدت نگهداری و حذف حساب",
+        "id": "your-data"
+      },
+      {
+        "depth": 2,
+        "text": "Ctrl Z چه چیزی نگه می‌دارد",
+        "id": "what-is-kept"
+      },
+      {
+        "depth": 2,
+        "text": "مدت نگهداری",
+        "id": "retention"
+      },
+      {
+        "depth": 2,
+        "text": "پاک کردن آمار",
+        "id": "clear"
+      },
+      {
+        "depth": 2,
+        "text": "کشورهای خانگی و پاک‌سازی",
+        "id": "home-and-cleanup"
+      },
+      {
+        "depth": 2,
+        "text": "حذف حساب",
+        "id": "delete"
+      }
+    ]
+  },
+  "en/guide/your-data": {
+    "title": "Your data, retention and deleting the account",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Your data, retention and deleting the account",
+        "id": "your-data"
+      },
+      {
+        "depth": 2,
+        "text": "What Ctrl Z keeps",
+        "id": "what-is-kept"
+      },
+      {
+        "depth": 2,
+        "text": "Retention",
+        "id": "retention"
+      },
+      {
+        "depth": 2,
+        "text": "Clear analytics",
+        "id": "clear"
+      },
+      {
+        "depth": 2,
+        "text": "Home countries and cleanup",
+        "id": "home-and-cleanup"
+      },
+      {
+        "depth": 2,
+        "text": "Delete the account",
+        "id": "delete"
+      }
+    ]
+  },
+  "fa/guide/support": {
+    "title": "تماس با پشتیبانی",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "تماس با پشتیبانی",
+        "id": "support"
+      },
+      {
+        "depth": 2,
+        "text": "فرستادن پیام",
+        "id": "send"
+      },
+      {
+        "depth": 2,
+        "text": "چه بنویسم",
+        "id": "what-to-write"
+      },
+      {
+        "depth": 2,
+        "text": "پشتیبانی چه کاری می‌تواند بکند",
+        "id": "what-support-can-do"
+      }
+    ]
+  },
+  "en/guide/support": {
+    "title": "Contact support",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Contact support",
+        "id": "support"
+      },
+      {
+        "depth": 2,
+        "text": "Send a message",
+        "id": "send"
+      },
+      {
+        "depth": 2,
+        "text": "What to write",
+        "id": "what-to-write"
+      },
+      {
+        "depth": 2,
+        "text": "What support can do",
+        "id": "what-support-can-do"
+      }
+    ]
+  },
+  "fa/guide/nothing-loads": {
+    "title": "چیزی بارگیری نمی‌شود",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "چیزی بارگیری نمی‌شود",
+        "id": "nothing-loads"
+      },
+      {
+        "depth": 2,
+        "text": "۱. مشکل از اندپوینت است؟",
+        "id": "the-endpoint"
+      },
+      {
+        "depth": 2,
+        "text": "۲. دستگاه به آن اشاره می‌کند؟",
+        "id": "the-device"
+      },
+      {
+        "depth": 2,
+        "text": "۳. DNS ساده شبکهٔ وصل‌شده می‌خواهد",
+        "id": "plain"
+      },
+      {
+        "depth": 2,
+        "text": "۴. تنظیم رمزنگاری‌شده‌ای که قطع شده",
+        "id": "encrypted"
+      },
+      {
+        "depth": 2,
+        "text": "۵. هنوز گیر کرده‌اید",
+        "id": "still-stuck"
+      }
+    ]
+  },
+  "en/guide/nothing-loads": {
+    "title": "Nothing loads",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Nothing loads",
+        "id": "nothing-loads"
+      },
+      {
+        "depth": 2,
+        "text": "1. Is it the Endpoint?",
+        "id": "the-endpoint"
+      },
+      {
+        "depth": 2,
+        "text": "2. Is the device pointed at it?",
+        "id": "the-device"
+      },
+      {
+        "depth": 2,
+        "text": "3. Plain DNS needs a linked network",
+        "id": "plain"
+      },
+      {
+        "depth": 2,
+        "text": "4. An encrypted setup that is cut off",
+        "id": "encrypted"
+      },
+      {
+        "depth": 2,
+        "text": "5. Still stuck",
+        "id": "still-stuck"
+      }
+    ]
+  },
+  "fa/guide/a-site-is-blocked": {
+    "title": "یک سایت مسدود شده",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "یک سایت مسدود شده",
+        "id": "a-site-is-blocked"
+      },
+      {
+        "depth": 2,
+        "text": "بفهمید چه تصمیم گرفت",
+        "id": "find-out"
+      },
+      {
+        "depth": 2,
+        "text": "درست کردن",
+        "id": "fix-it"
+      },
+      {
+        "depth": 2,
+        "text": "کسانی که صفحهٔ مسدودسازی را می‌بینند",
+        "id": "block-page"
+      },
+      {
+        "depth": 2,
+        "text": "وقتی از فیلتر نیست",
+        "id": "not-the-filter"
+      }
+    ]
+  },
+  "en/guide/a-site-is-blocked": {
+    "title": "A site is blocked",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "A site is blocked",
+        "id": "a-site-is-blocked"
+      },
+      {
+        "depth": 2,
+        "text": "Find out what decided",
+        "id": "find-out"
+      },
+      {
+        "depth": 2,
+        "text": "Fix it",
+        "id": "fix-it"
+      },
+      {
+        "depth": 2,
+        "text": "People who use the block page",
+        "id": "block-page"
+      },
+      {
+        "depth": 2,
+        "text": "When it is not the filter",
+        "id": "not-the-filter"
+      }
+    ]
+  },
+  "fa/guide/plain-dns-no-answer": {
+    "title": "DNS ساده جواب نداد",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "DNS ساده جواب نداد",
+        "id": "plain-dns-no-answer"
+      },
+      {
+        "depth": 2,
+        "text": "به این ترتیب بررسی کنید",
+        "id": "check"
+      },
+      {
+        "depth": 2,
+        "text": "چیزهایی که شبیه این‌اند و نیستند",
+        "id": "look-alikes"
+      },
+      {
+        "depth": 2,
+        "text": "راه خروج",
+        "id": "way-out"
+      }
+    ]
+  },
+  "en/guide/plain-dns-no-answer": {
+    "title": "Plain DNS did not answer",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Plain DNS did not answer",
+        "id": "plain-dns-no-answer"
+      },
+      {
+        "depth": 2,
+        "text": "Check in this order",
+        "id": "check"
+      },
+      {
+        "depth": 2,
+        "text": "Things that look like this and are not",
+        "id": "look-alikes"
+      },
+      {
+        "depth": 2,
+        "text": "The way out",
+        "id": "way-out"
+      }
+    ]
+  },
+  "fa/guide/cannot-sign-in": {
+    "title": "نمی‌توانم وارد شوم",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "نمی‌توانم وارد شوم",
+        "id": "cannot-sign-in"
+      },
+      {
+        "depth": 2,
+        "text": "پیامک نمی‌رسد",
+        "id": "sms"
+      },
+      {
+        "depth": 2,
+        "text": "صفحه می‌گوید صبر کنید",
+        "id": "wait"
+      },
+      {
+        "depth": 2,
+        "text": "گذرواژه پذیرفته نمی‌شود",
+        "id": "password"
+      },
+      {
+        "depth": 2,
+        "text": "برنامهٔ احراز هویت گم شده",
+        "id": "authenticator"
+      },
+      {
+        "depth": 2,
+        "text": "فقط ورود با Passkey",
+        "id": "passkey-only"
+      },
+      {
+        "depth": 2,
+        "text": "شماره از دست رفته",
+        "id": "number-lost"
+      },
+      {
+        "depth": 2,
+        "text": "حساب معلق است",
+        "id": "suspended"
+      },
+      {
+        "depth": 2,
+        "text": "دعوت کار نمی‌کند",
+        "id": "invite"
+      }
+    ]
+  },
+  "en/guide/cannot-sign-in": {
+    "title": "I cannot sign in",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "I cannot sign in",
+        "id": "cannot-sign-in"
+      },
+      {
+        "depth": 2,
+        "text": "The text message does not arrive",
+        "id": "sms"
+      },
+      {
+        "depth": 2,
+        "text": "The page asks you to wait",
+        "id": "wait"
+      },
+      {
+        "depth": 2,
+        "text": "The password is not accepted",
+        "id": "password"
+      },
+      {
+        "depth": 2,
+        "text": "The authenticator app is lost",
+        "id": "authenticator"
+      },
+      {
+        "depth": 2,
+        "text": "Passkey sign-in only",
+        "id": "passkey-only"
+      },
+      {
+        "depth": 2,
+        "text": "The phone number is gone",
+        "id": "number-lost"
+      },
+      {
+        "depth": 2,
+        "text": "The account is suspended",
+        "id": "suspended"
+      },
+      {
+        "depth": 2,
+        "text": "An invite does not work",
+        "id": "invite"
+      }
+    ]
+  },
+  "fa/guide/certificate-warning": {
+    "title": "هشدار گواهی",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "هشدار گواهی",
+        "id": "certificate-warning"
+      },
+      {
+        "depth": 2,
+        "text": "روی یک سایت مسدود",
+        "id": "blocked-site"
+      },
+      {
+        "depth": 2,
+        "text": "روی تنظیم DNS رمزنگاری‌شده",
+        "id": "encrypted-dns"
+      },
+      {
+        "depth": 2,
+        "text": "هنوز کار نمی‌کند",
+        "id": "still-not-working"
+      }
+    ]
+  },
+  "en/guide/certificate-warning": {
+    "title": "Certificate warning",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Certificate warning",
+        "id": "certificate-warning"
+      },
+      {
+        "depth": 2,
+        "text": "On a blocked site",
+        "id": "blocked-site"
+      },
+      {
+        "depth": 2,
+        "text": "On an encrypted DNS setting",
+        "id": "encrypted-dns"
+      },
+      {
+        "depth": 2,
+        "text": "Still not working",
+        "id": "still-not-working"
+      }
+    ]
+  },
+  "fa/guide/plain-dns-identity": {
+    "title": "DNS ساده و اینکه Ctrl Z چطور شما را می‌شناسد",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "DNS ساده و اینکه Ctrl Z چطور شما را می‌شناسد",
+        "id": "plain-dns-identity"
+      },
+      {
+        "depth": 2,
+        "text": "چرا DNS ساده پیوند می‌خواهد",
+        "id": "why"
+      },
+      {
+        "depth": 2,
+        "text": "پیوند اندپوینت",
+        "id": "the-link"
+      },
+      {
+        "depth": 2,
+        "text": "یک نشانی، یک اندپوینت",
+        "id": "one-holder"
+      },
+      {
+        "depth": 2,
+        "text": "نشانی چطور تمام می‌شود",
+        "id": "how-it-ends"
+      },
+      {
+        "depth": 2,
+        "text": "دستگاه بدون مرورگر",
+        "id": "no-browser"
+      },
+      {
+        "depth": 2,
+        "text": "بعد کجا بروم",
+        "id": "where-to-go-next"
+      }
+    ]
+  },
+  "en/guide/plain-dns-identity": {
+    "title": "Plain DNS and how Ctrl Z knows it is you",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Plain DNS and how Ctrl Z knows it is you",
+        "id": "plain-dns-identity"
+      },
+      {
+        "depth": 2,
+        "text": "Why Plain DNS needs a link",
+        "id": "why"
+      },
+      {
+        "depth": 2,
+        "text": "The Endpoint link",
+        "id": "the-link"
+      },
+      {
+        "depth": 2,
+        "text": "One address, one Endpoint",
+        "id": "one-holder"
+      },
+      {
+        "depth": 2,
+        "text": "How an address ends",
+        "id": "how-it-ends"
+      },
+      {
+        "depth": 2,
+        "text": "A machine with no browser",
+        "id": "no-browser"
+      },
+      {
+        "depth": 2,
+        "text": "Where to go next",
+        "id": "where-to-go-next"
+      }
+    ]
+  },
+  "fa/guide/main-and-fallback": {
+    "title": "نشانی اصلی و نشانی جایگزین",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "نشانی اصلی و نشانی جایگزین",
+        "id": "main-and-fallback"
+      },
+      {
+        "depth": 2,
+        "text": "هرکدام برای چه است",
+        "id": "roles"
+      },
+      {
+        "depth": 2,
+        "text": "DNS رمزنگاری‌شده نشانی دوم ندارد",
+        "id": "encrypted"
+      },
+      {
+        "depth": 2,
+        "text": "حالت سخت‌گیر، بدون برگشت به متن ساده",
+        "id": "strict"
+      },
+      {
+        "depth": 2,
+        "text": "صفحه‌های مرتبط",
+        "id": "related"
+      }
+    ]
+  },
+  "en/guide/main-and-fallback": {
+    "title": "The main and the fallback address",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "The main and the fallback address",
+        "id": "main-and-fallback"
+      },
+      {
+        "depth": 2,
+        "text": "What each one is for",
+        "id": "roles"
+      },
+      {
+        "depth": 2,
+        "text": "Encrypted DNS has no second address",
+        "id": "encrypted"
+      },
+      {
+        "depth": 2,
+        "text": "Strict, never fallback to plain text",
+        "id": "strict"
+      },
+      {
+        "depth": 2,
+        "text": "Related pages",
+        "id": "related"
+      }
+    ]
+  },
+  "fa/guide/protocols": {
+    "title": "هر پروتکل چه چیزی را به شبکه نشان می‌دهد",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "هر پروتکل چه چیزی را به شبکه نشان می‌دهد",
+        "id": "protocols"
+      },
+      {
+        "depth": 2,
+        "text": "DNS ساده",
+        "id": "plain"
+      },
+      {
+        "depth": 2,
+        "text": "DoH، DoH3، DoT و DoQ",
+        "id": "encrypted"
+      },
+      {
+        "depth": 2,
+        "text": "کدام را انتخاب کنم",
+        "id": "which"
+      }
+    ]
+  },
+  "en/guide/protocols": {
+    "title": "What each protocol shows the network",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "What each protocol shows the network",
+        "id": "protocols"
+      },
+      {
+        "depth": 2,
+        "text": "Plain DNS",
+        "id": "plain"
+      },
+      {
+        "depth": 2,
+        "text": "DoH, DoH3, DoT and DoQ",
+        "id": "encrypted"
+      },
+      {
+        "depth": 2,
+        "text": "Which one to choose",
+        "id": "which"
+      }
+    ]
+  },
+  "fa/guide/dnssec": {
+    "title": "DNSSEC",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "DNSSEC",
+        "id": "dnssec"
+      },
+      {
+        "depth": 2,
+        "text": "Ctrl Z چه می‌کند",
+        "id": "what-it-does"
+      },
+      {
+        "depth": 2,
+        "text": "گزینه برای سایت خراب‌شدهٔ کمیاب",
+        "id": "the-option"
+      },
+      {
+        "depth": 2,
+        "text": "چه کاری نمی‌کند",
+        "id": "what-it-does-not"
+      }
+    ]
+  },
+  "en/guide/dnssec": {
+    "title": "DNSSEC",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "DNSSEC",
+        "id": "dnssec"
+      },
+      {
+        "depth": 2,
+        "text": "What Ctrl Z does",
+        "id": "what-it-does"
+      },
+      {
+        "depth": 2,
+        "text": "The Option for the rare broken site",
+        "id": "the-option"
+      },
+      {
+        "depth": 2,
+        "text": "What it does not do",
+        "id": "what-it-does-not"
+      }
+    ]
+  },
+  "fa/guide/locations-and-redirect": {
+    "title": "لوکیشن‌ها و ریدایرکت",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "لوکیشن‌ها و ریدایرکت",
+        "id": "locations-and-redirect"
+      },
+      {
+        "depth": 2,
+        "text": "لوکیشن چیست",
+        "id": "what-a-location-is"
+      },
+      {
+        "depth": 2,
+        "text": "کجا تنظیمش کنم",
+        "id": "where-to-set-it"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی نیست",
+        "id": "what-it-is-not"
+      }
+    ]
+  },
+  "en/guide/locations-and-redirect": {
+    "title": "Locations and Redirect",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Locations and Redirect",
+        "id": "locations-and-redirect"
+      },
+      {
+        "depth": 2,
+        "text": "What a location is",
+        "id": "what-a-location-is"
+      },
+      {
+        "depth": 2,
+        "text": "Where to set it",
+        "id": "where-to-set-it"
+      },
+      {
+        "depth": 2,
+        "text": "What it is not",
+        "id": "what-it-is-not"
+      }
+    ]
+  },
+  "fa/guide/never-redirected": {
+    "title": "نام‌هایی که هرگز ریدایرکت نمی‌شوند",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "نام‌هایی که هرگز ریدایرکت نمی‌شوند",
+        "id": "never-redirected"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی در فهرست است",
+        "id": "the-list"
+      },
+      {
+        "depth": 2,
+        "text": "چه می‌بینید",
+        "id": "what-you-see"
+      },
+      {
+        "depth": 2,
+        "text": "یک اثر روی نسخه‌برداری",
+        "id": "duplicate"
+      }
+    ]
+  },
+  "en/guide/never-redirected": {
+    "title": "Names that are never redirected",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Names that are never redirected",
+        "id": "never-redirected"
+      },
+      {
+        "depth": 2,
+        "text": "What is on the list",
+        "id": "the-list"
+      },
+      {
+        "depth": 2,
+        "text": "What you will see",
+        "id": "what-you-see"
+      },
+      {
+        "depth": 2,
+        "text": "One effect on copies",
+        "id": "duplicate"
+      }
+    ]
+  },
+  "fa/guide/plans-and-limits": {
+    "title": "پلن‌ها و محدودیت‌ها",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "پلن‌ها و محدودیت‌ها",
+        "id": "plans-and-limits"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزهایی محدود است",
+        "id": "what-is-limited"
+      },
+      {
+        "depth": 2,
+        "text": "مصرف خودتان را ببینید",
+        "id": "your-usage"
+      },
+      {
+        "depth": 2,
+        "text": "وقتی به محدودیت می‌رسید",
+        "id": "when-you-reach-it"
+      },
+      {
+        "depth": 2,
+        "text": "محدودیت بالاتر",
+        "id": "higher"
+      }
+    ]
+  },
+  "en/guide/plans-and-limits": {
+    "title": "Plans and limits",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Plans and limits",
+        "id": "plans-and-limits"
+      },
+      {
+        "depth": 2,
+        "text": "What is limited",
+        "id": "what-is-limited"
+      },
+      {
+        "depth": 2,
+        "text": "See your usage",
+        "id": "your-usage"
+      },
+      {
+        "depth": 2,
+        "text": "When you reach a limit",
+        "id": "when-you-reach-it"
+      },
+      {
+        "depth": 2,
+        "text": "A higher limit",
+        "id": "higher"
+      }
+    ]
+  },
+  "fa/guide/free-dns": {
+    "title": "DNS رایگان",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "DNS رایگان",
+        "id": "free-dns"
+      },
+      {
+        "depth": 2,
+        "text": "چیست",
+        "id": "what-it-is"
+      },
+      {
+        "depth": 2,
+        "text": "با اندپوینت چه فرقی دارد",
+        "id": "difference"
+      },
+      {
+        "depth": 2,
+        "text": "کی به کار می‌آید",
+        "id": "when"
+      }
+    ]
+  },
+  "en/guide/free-dns": {
+    "title": "Free DNS",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "Free DNS",
+        "id": "free-dns"
+      },
+      {
+        "depth": 2,
+        "text": "What it is",
+        "id": "what-it-is"
+      },
+      {
+        "depth": 2,
+        "text": "How it differs from an Endpoint",
+        "id": "difference"
+      },
+      {
+        "depth": 2,
+        "text": "When to use it",
+        "id": "when"
+      }
+    ]
+  },
+  "fa/guide/profile-lock": {
+    "title": "قفل پروفایل",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "قفل پروفایل",
+        "id": "profile-lock"
+      },
+      {
+        "depth": 2,
+        "text": "قفل کردن",
+        "id": "lock"
+      },
+      {
+        "depth": 2,
+        "text": "قفل چه می‌کند",
+        "id": "what-it-does"
+      },
+      {
+        "depth": 2,
+        "text": "باز کردن قفل",
+        "id": "unlock"
+      },
+      {
+        "depth": 2,
+        "text": "اگر گذرواژه را فراموش کردید",
+        "id": "forgot"
+      }
+    ]
+  },
+  "en/guide/profile-lock": {
+    "title": "The profile lock",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "The profile lock",
+        "id": "profile-lock"
+      },
+      {
+        "depth": 2,
+        "text": "Lock a profile",
+        "id": "lock"
+      },
+      {
+        "depth": 2,
+        "text": "What a lock does",
+        "id": "what-it-does"
+      },
+      {
+        "depth": 2,
+        "text": "Unlock",
+        "id": "unlock"
+      },
+      {
+        "depth": 2,
+        "text": "If you forget the password",
+        "id": "forgot"
+      }
+    ]
+  },
+  "fa/guide/block-page": {
+    "title": "صفحهٔ مسدودسازی و گواهی ریشهٔ آن",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "صفحهٔ مسدودسازی و گواهی ریشهٔ آن",
+        "id": "block-page"
+      },
+      {
+        "depth": 2,
+        "text": "روشن کردن",
+        "id": "turn-it-on"
+      },
+      {
+        "depth": 2,
+        "text": "HTTPS گواهی می‌خواهد",
+        "id": "https"
+      },
+      {
+        "depth": 2,
+        "text": "چه چیزی را عوض نمی‌کند",
+        "id": "what-it-does-not"
+      }
+    ]
+  },
+  "en/guide/block-page": {
+    "title": "The block page and its root certificate",
+    "headings": [
+      {
+        "depth": 1,
+        "text": "The block page and its root certificate",
+        "id": "block-page"
+      },
+      {
+        "depth": 2,
+        "text": "Turn it on",
+        "id": "turn-it-on"
+      },
+      {
+        "depth": 2,
+        "text": "HTTPS needs a certificate",
+        "id": "https"
+      },
+      {
+        "depth": 2,
+        "text": "What it does not change",
+        "id": "what-it-does-not"
       }
     ]
   },
