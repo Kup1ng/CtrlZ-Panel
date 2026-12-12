@@ -46,8 +46,9 @@ describe("the lanes' screens", () => {
     for (const route of routes) expect(PANEL_ROUTES as readonly string[], route).toContain(route);
   });
 
-  it("covers every page of the app that is a screen: a page with a route of P2 or P3 is in the list or is a frame redirect", () => {
-    const redirects = new Set(["/profiles/[id]", "/endpoints/[id]"]);
+  it("covers every page of the app that is a screen: a page with a route of P2 or P3 is in the list, is a frame redirect or is a page of the documentation package", () => {
+    // /docs/guide/[id] renders DocsPage of packages/docs (p7 A1), not a component of a lane here.
+    const redirects = new Set(["/profiles/[id]", "/endpoints/[id]", "/docs/guide/[id]"]);
     const listed = new Set(SCREENS.map((s) => s.route));
     const shown = listRoutes(app).map(withoutLocale);
     for (const route of shown) {

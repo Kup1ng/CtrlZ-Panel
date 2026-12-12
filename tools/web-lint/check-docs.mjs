@@ -78,33 +78,60 @@ export function textProblems(text, where) {
 
 /**
  * SC 8a.8 over what a page shows a person to type, paste or choose: the main address first wherever two are given, no certificate check
- * turned off, and no plain-text fallback beside an encrypted setting. A sample is judged line by line; `prose` judges a sentence, where a
- * fallback that merely comes after the main one in the wording ("the fallback follows the main address") is fine and only an instruction to
- * do the fallback first is not.
+ * turned off, and no plain-text fallback beside an encrypted setting. A sample is judged line by line; `prose` judges a sentence (a line
+ * break inside a paragraph is a space, so a sentence wrapped in the source is still one), where a fallback that merely comes after the main one
+ * in the wording ("the fallback follows the main address") is fine and only an instruction to do the fallback first is not, and where a
+ * warning that names a bad Private DNS mode ("do not set Private DNS to Off") is fine and only an instruction to choose it is not.
  */
 export function clientRuleProblems(text, where, {prose = false} = {}) {
   const problems = [];
-  if (/\b(?:curl\b[^\n]*\s(?:-k|--insecure)\b|--no-check-certificate|InsecureSkipVerify|verify\s*=\s*false|tls_verify\s*=\s*false)/i.test(text)) {
+  if (/(?:\bcurl\b[^\n]*\s(?:-k|--insecure)\b|--no-check-certificate|\bInsecureSkipVerify|\bverify\s*=\s*false|\btls_verify\s*=\s*false)/i.test(text)) {
     problems.push(`${where}: a sample turns the certificate check off (SC 8a.8)`);
   }
   if (/\bDNSOverTLS\s*=\s*(?:no|opportunistic)\b/i.test(text)) problems.push(`${where}: DNSOverTLS must be yes, never no or opportunistic (SC 8a.8)`);
-  // "Private DNS off" and "set Private DNS to opportunistic" (also the Persian "روی" and "به"): the modes of Android that fall back to plain text.
-  if (/\bprivate[ -]dns\s+(?:mode\s+)?(?:off|opportunistic)\b/i.test(text) || /\bprivate[ -]dns\b[^.\n]{0,30}?(?:\b(?:to|as)\s+|(?:روی|به)\s+|[=:]\s*)(?:off|opportunistic|automatic)\b/i.test(text)) {
-    problems.push(`${where}: a private DNS mode that falls back to plain text (SC 8a.8)`);
+  // A prose sentence is a run up to a full stop, with a line break read as a space.
+  const sentences = prose ? text.replace(/\s+/g, " ").split(/[.!?\u061f]+/) : text.split(/\r?\n/);
+  for (const sentence of sentences) {
+    if (privateModeProblem(sentence, prose)) {
+      problems.push(`${where}: a private DNS mode that falls back to plain text (SC 8a.8)`);
+      break;
+    }
   }
-  const fallbackWord = /\b(?:fallback|secondary|alternate|dns2)\b|پشتیبان/i;
-  const mainWord = /\b(?:main|primary|preferred|dns1)\b|اصلی/i;
+  // The Persian words are whole words: `پشتیبان` is the fallback, and `پشتیبانی` (support) is not. The ZWNJ and the plural ending belong to the word.
+  const fallbackWord = /\b(?:fallback|secondary|alternate|dns2)\b|(?<![\p{L}\u200c])پشتیبان(?:\u200c?ها)?(?![\p{L}\u200c])/iu;
+  const mainWord = /\b(?:main|primary|preferred|dns1)\b|(?<![\p{L}\u200c])اصلی(?![\p{L}\u200c])/iu;
+  // `اصلی` also means "home page" and "main menu", so in Persian prose a sentence counts only when it speaks of an address, a server or DNS.
+  const persianContext = /آدرس|نشانی|سرور|DNS|دی\u200c?ان\u200c?اس|resolver/i;
   // In prose the order of the words proves nothing ("the fallback follows the main address"), so the fallback must be put first by a word that says so.
   const sequencing = /\b(?:first|before|then|ahead of|followed by)\b|ابتدا|اول|سپس|قبل/i;
   // "Fallback before main": a line (a sentence, in prose) that names both, with the fallback first.
-  const units = prose ? (text.match(/[^.!?؟\n]+/g) ?? []) : text.split(/\r?\n/);
-  for (const unit of units) {
+  for (const unit of sentences) {
     const fallback = fallbackWord.exec(unit);
     const main = mainWord.exec(unit);
     if (!fallback || !main || fallback.index >= main.index) continue;
+    if (prose && /[\u0600-\u06ff]/.test(fallback[0] + main[0]) && !persianContext.test(unit)) continue;
     if (!prose || sequencing.test(unit.slice(fallback.index, main.index))) problems.push(`${where}: the fallback address is named before the main one (SC 8a.8)`);
   }
   return problems;
+}
+
+/**
+ * "Private DNS off" and "set Private DNS to opportunistic" (also the Persian `روی` and `به`): the modes of Android that fall back to plain text.
+ * A sample is refused whatever its words. In prose only the choosing is refused: a sentence with a negation or a condition before the mode
+ * ("do not set", "if Private DNS is Off") or a plain statement ("it is set to Off on some phones") warns, and a sentence that says "make
+ * sure" or "must" does not.
+ */
+function privateModeProblem(unit, prose) {
+  const found =
+    /\bprivate[ -]dns\s+(?:mode\s+)?(?:off|opportunistic)\b/i.exec(unit) ??
+    /\bprivate[ -]dns\b[^.\n]{0,30}?(?:\b(?:to|as)\s+|(?:روی|به)\s+|[=:]\s*)(?:off|opportunistic|automatic)\b/i.exec(unit);
+  if (!found) return false;
+  if (!prose) return true;
+  const before = unit.slice(0, found.index + found[0].length);
+  if (/\b(?:not|never|avoid|if|when|whenever|unless|while|because|since|without)\b|n't/i.test(before) || /هرگز|نباید|ن(?:گذار|کن)|اگر|وقتی|چنانچه/.test(unit)) return false;
+  const instructed = /\b(?:make sure|ensure|must|should|needs? to|be sure)\b|باید/i.test(unit);
+  if (!instructed && (/\b(?:is|are|was|were|has been|have been)\b/i.test(before) || /است|باشد|می\u200cشود/.test(unit))) return false;
+  return true;
 }
 
 /** The syntax tree of a source, or the message of the error that MDX gives. */
@@ -127,10 +154,10 @@ function textOf(node) {
 /**
  * Reads one page. Returns what is in it (for the parity of two languages) and what is wrong.
  * @param {string} source
- * @param {{file: string, routes: string[], images?: Set<string>, licences?: Record<string, unknown>}} options  `routes` are the paths a link may
- *   name besides the pages of a set, without a locale; `images` the names in content/images.
+ * @param {{file: string, images?: Set<string>, licences?: Record<string, unknown>}} options  `images` are the names in content/images; the links are judged
+ *   afterwards by `linkProblems`, which gets the routes.
  */
-export function checkSource(source, {file, routes, images, licences}) {
+export function checkSource(source, {file, images, licences}) {
   const problems = [];
   const info = {headings: [], steps: [], samples: 0, setup: [], figures: [], links: [], words: 0};
   const problem = (node, text) => problems.push(`${file}${node?.position ? `:${node.position.start.line}` : ""}: ${text}`);
@@ -389,7 +416,7 @@ export function checkDocs({root = ROOT} = {}) {
         continue;
       }
       const routes = (page.set === "guide" ? PANEL_ROUTES : ADMIN_ROUTES).filter((r) => r !== "/[...rest]");
-      const {problems: p, info} = checkSource(readFileSync(path, "utf8"), {file, routes, images, licences});
+      const {problems: p, info} = checkSource(readFileSync(path, "utf8"), {file, images, licences});
       problems.push(...p);
       infos.set(`${locale}/${page.set}/${page.id}`, {file, info, routes});
       shown.set(`${locale}/${page.set}/${page.id}`, info.setup);

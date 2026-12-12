@@ -12,7 +12,7 @@ const IMAGES = new Set(["dns-path"]);
 const LICENCES = {"dns-path": {licence: "own"}};
 
 const page = (...parts: string[]) => parts.join("\n\n") + "\n";
-const check = (source: string) => checkSource(source, {file: "p.mdx", routes: ROUTES, images: IMAGES, licences: LICENCES});
+const check = (source: string) => checkSource(source, {file: "p.mdx", images: IMAGES, licences: LICENCES});
 const GOOD = page(h(1, "Title", "title"), "Some words of the page.", h(2, "Part", "part"), "More words and a [link](/profiles).");
 
 describe("a page that follows every rule", () => {
@@ -127,6 +127,45 @@ describe("clientRuleProblems in prose", () => {
     for (const text of ["First enter the fallback address, then the main address.", "Fill the fallback before the main address."]) {
       expect(clientRuleProblems(text, "w", {prose: true}), text).not.toEqual([]);
     }
+  });
+});
+
+describe("clientRuleProblems in prose, round 2 of p7 A1", () => {
+  it("reads a sentence that is wrapped in the source as one sentence (P7A1-r2-1)", () => {
+    for (const text of ["Enter the fallback address first,\nthen the main address.", "Fill the fallback\nbefore the main address."]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).not.toEqual([]);
+    }
+    expect(clientRuleProblems("Enter the main address,\nthen the fallback address.", "w", {prose: true})).toEqual([]);
+    // A sample is still read line by line: two lines are two samples.
+    expect(clientRuleProblems("fallback\nmain", "w")).toEqual([]);
+  });
+
+  it("lets a warning name the Private DNS mode it forbids, and refuses the instruction to choose it (P7A1-r2-2)", () => {
+    for (const text of [
+      "Do not set Private DNS to Off or Automatic.",
+      "Never choose Private DNS as Off.",
+      "If Private DNS is set to Off, your queries are not encrypted.",
+      "Private DNS is set to Off on some phones.",
+      "\u0627\u06af\u0631 Private DNS \u0631\u0648\u06cc Off \u0628\u0627\u0634\u062f \u0631\u0645\u0632\u0646\u06af\u0627\u0631\u06cc \u0627\u0646\u062c\u0627\u0645 \u0646\u0645\u06cc\u200c\u0634\u0648\u062f.",
+    ]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).toEqual([]);
+    }
+    for (const text of ["Turn private DNS to off.", "Set Private DNS to Opportunistic", "Make sure Private DNS is set to Off.", "Set Private DNS mode off,\nthen continue."]) {
+      expect(clientRuleProblems(text, "w", {prose: true}), text).not.toEqual([]);
+    }
+    // A sample or an attribute is refused whatever its words.
+    expect(clientRuleProblems("Private DNS is set to Off", "w")).not.toEqual([]);
+  });
+
+  it("does not take support or the home page for the fallback and the main address in Persian (P7A1-r2-3)", () => {
+    const support = "\u067e\u0634\u062a\u06cc\u0628\u0627\u0646\u06cc \u0648\u06cc\u0646\u062f\u0648\u0632 \u06f1\u06f1 \u0642\u0628\u0644 \u0627\u0632 \u0646\u0633\u062e\u0647 \u0627\u0635\u0644\u06cc";
+    const home = "\u067e\u0634\u062a\u06cc\u0628\u0627\u0646 \u0631\u0627 \u0642\u0628\u0644 \u0627\u0632 \u0635\u0641\u062d\u0647 \u0627\u0635\u0644\u06cc \u0628\u0628\u06cc\u0646";
+    expect(clientRuleProblems(support, "w", {prose: true})).toEqual([]);
+    // The whole word and no address in the sentence: still not a statement about addresses.
+    expect(clientRuleProblems(home, "w", {prose: true})).toEqual([]);
+    // With an address in the sentence the rule applies, so the real mistake is still refused.
+    const wrong = "\u0627\u0628\u062a\u062f\u0627 \u0622\u062f\u0631\u0633 \u067e\u0634\u062a\u06cc\u0628\u0627\u0646 \u0631\u0627 \u0648\u0627\u0631\u062f \u06a9\u0646\u06cc\u062f \u0633\u067e\u0633 \u0622\u062f\u0631\u0633 \u0627\u0635\u0644\u06cc \u0631\u0627";
+    expect(clientRuleProblems(wrong, "w", {prose: true})).not.toEqual([]);
   });
 });
 

@@ -9,12 +9,12 @@ export type PageInfo = {
 };
 
 export function textProblems(text: string, where: string): string[];
-export function clientRuleProblems(text: string, where: string): string[];
+export function clientRuleProblems(text: string, where: string, options?: {prose?: boolean}): string[];
 export function checkSource(
   source: string,
-  options: {file: string; routes: string[]; images?: Set<string>; licences?: Record<string, unknown>},
+  options: {file: string; images?: Set<string>; licences?: Record<string, unknown>},
 ): {problems: string[]; info: PageInfo};
-export function linkProblems(file: string, info: PageInfo, ownIds: Set<string>, pages: Map<string, Set<string>>, routes: string[]): string[];
+export function linkProblems(file: string, info: PageInfo, ownIds: Set<string>, pages: Map<string, Set<string>>, routes: string[], ownSet: string): string[];
 export function checkSvg(file: string, text: string): string[];
 export function parityProblems(id: string, fa: PageInfo, en: PageInfo): string[];
 export function platformSyncProblems(options: {

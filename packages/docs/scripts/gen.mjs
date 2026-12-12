@@ -80,7 +80,7 @@ export function renderGenerated(contentDir) {
     return `  ${set}: {\n${byLocale.join("\n")}\n  },`;
   });
   const pagesFile =
-    `${HEADER}import type {MDXComponents} from "mdx/types";\nimport type {ReactNode} from "react";\n\n` +
+    `${HEADER}/// <reference path="../mdx.d.ts" />\nimport type {MDXComponents} from "mdx/types";\nimport type {ReactNode} from "react";\n\n` +
     `/** A compiled page: a component that takes the MDX components to use. */\nexport type PageModule = {default: (props: {components?: MDXComponents}) => ReactNode};\n\n` +
     `export const PAGE_LOADERS: Record<"guide" | "tech", Record<"fa" | "en", Record<string, () => Promise<PageModule>>>> = {\n${loaders.join("\n")}\n};\n`;
 

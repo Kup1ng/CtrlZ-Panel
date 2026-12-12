@@ -30,6 +30,15 @@ describe("the generated files", () => {
     expect(imports.sort()).toEqual(wanted.sort());
   });
 
+  // Without the declaration of the `.mdx` module every import of a page is a type error (run 48969998195, steps 3 and 6 of ci-web).
+  it("reach the declaration of the .mdx module, which names the file it is in", () => {
+    const reference = /^\/\/\/ <reference path="([^"]+)" \/>$/m.exec(files["pages.generated.ts"]!);
+    expect(reference?.[1]).toBe("../mdx.d.ts");
+    const declaration = path.join(generated, reference![1]!);
+    expect(existsSync(declaration)).toBe(true);
+    expect(readFileSync(declaration, "utf8")).toContain('declare module "*.mdx"');
+  });
+
   const dirs: string[] = [];
   afterEach(() => {
     for (const d of dirs.splice(0)) rmSync(d, {recursive: true, force: true});
