@@ -376,10 +376,11 @@ func (f *fakeCatalog) CatalogListRow(list, pattern string) (string, string, bool
 	return r.Scope, r.Origin, true, nil
 }
 
-// CatalogNoRedirectScope reads the table rows of the fake, which are all of scope domain.
+// CatalogNoRedirectScope reads the table rows of the fake: the plain rows are of scope domain, the rows of lists["no-redirect"] have their own.
 func (f *fakeCatalog) CatalogNoRedirectScope(pattern string) (string, bool, error) {
-	if slices.Contains(f.noRedir, pattern) {
-		return "domain", true, nil
+	_, table, _ := f.listTable("no-redirect")
+	if r, ok := table[pattern]; ok {
+		return r.Scope, true, nil
 	}
 	return "", false, nil
 }

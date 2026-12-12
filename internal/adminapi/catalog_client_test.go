@@ -1226,6 +1226,96 @@ func TestCatalogListEditRefusesAHostAddOverARemovedDomainRow(t *testing.T) {
 	r.post("/catalog/lists/no-redirect", host).want(200, "")
 }
 
+// The removal records the scope the table row had, so a removed host row (host in every source) takes the host add and a removed domain row, or a
+// removal that recorded nothing, does not (A1C2-r2-1, r2-3). The remove, the build and the add are the real sequence: the build drops the row.
+func TestCatalogListEditHostAddOverARemovedHostRow(t *testing.T) {
+	const name = "h.example.test"
+	host := map[string]any{"add": []map[string]string{{"pattern": name, "scope": "host", "note": "x"}}}
+	for _, origin := range []string{"base", "admin"} {
+		r := newCatRig(t)
+		r.seedServices()
+		r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "host", Origin: origin}}
+		r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": name, "note": "x"}}}).want(200, "")
+		if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "remove" || !strings.Contains(string(o.Value), `"host"`) {
+			t.Fatalf("%s: the removal did not record the scope: %+v %v", origin, o, found)
+		}
+		r.c.lists["no-redirect"] = nil // the build ran
+		r.post("/catalog/lists/no-redirect", host).want(200, "")
+		if o, found, _ := r.c.CatalogOverrideGet("no_redirect", name); !found || o.Op != "add" || !strings.Contains(string(o.Value), `"host"`) {
+			t.Fatalf("%s: the host add was not written: %+v %v", origin, o, found)
+		}
+	}
+	// A removal of a domain row records domain, and one written before the scope was recorded has no value and reads as domain: both refuse.
+	for _, val := range [][]byte{nil, []byte(`{"scope":"domain"}`)} {
+		r := newCatRig(t)
+		r.seedServices()
+		r.c.overrides = append(r.c.overrides, store.CatalogOverride{ID: uuid.New(), Target: "no_redirect", Key: name, Op: "remove", Value: val})
+		r.post("/catalog/lists/no-redirect", host).want(422, "pattern_invalid")
+	}
+	r := newCatRig(t)
+	r.seedServices()
+	r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: name, Scope: "domain", Origin: "admin"}}
+	r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": name, "note": "x"}}}).want(200, "")
+	if o, _, _ := r.c.CatalogOverrideGet("no_redirect", name); !strings.Contains(string(o.Value), `"domain"`) {
+		t.Fatalf("the removal of a domain row did not record domain: %s", o.Value)
+	}
+}
+
+// A build that applied a removal leaves the table without the row, so the delete of the removal reads nothing to judge. The scope the removal
+// recorded stands in for the table's, and a row that returns is judged as it would be if the build had not run yet (A1C2-r2-2).
+func TestCatalogDeletingABuiltNeverProxiedRemoveIsJudged(t *testing.T) {
+	setup := func(scope string) (*catRig, store.CatalogOverride) {
+		r := newCatRig(t)
+		r.seedServices()
+		r.c.lists["no-redirect"] = []store.CatalogAdminListRow{{Pattern: "foo.example.test", Scope: scope, Origin: "base"}}
+		r.post("/catalog/lists/no-redirect", map[string]any{"remove": []map[string]string{{"pattern": "foo.example.test", "note": "x"}}}).want(200, "")
+		r.c.lists["no-redirect"] = nil // the build ran: the removal dropped the row
+		rm, found, _ := r.c.CatalogOverrideGet("no_redirect", "foo.example.test")
+		if !found {
+			t.Fatal("the removal was not written")
+		}
+		return r, rm
+	}
+	// A row of scope domain covers a name under it.
+	r, rm := setup("domain")
+	r.c.domains["netflix"] = append(r.c.domains["netflix"], store.CatalogAdminDomain{Pattern: "cdn.foo.example.test", Kind: "domain", Origin: "admin"})
+	before := len(r.c.overrides)
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "covers_service")
+	if len(r.c.overrides) != before {
+		t.Fatalf("a refused delete moved: %d overrides, want %d", len(r.c.overrides), before)
+	}
+	// A removal that recorded nothing reads as domain, so the check fails closed.
+	r.c.overrides[len(r.c.overrides)-1].Value = nil
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "covers_service")
+	// A row of scope host covers the one name only.
+	r, rm = setup("host")
+	r.c.domains["netflix"] = append(r.c.domains["netflix"], store.CatalogAdminDomain{Pattern: "cdn.foo.example.test", Kind: "domain", Origin: "admin"})
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(204, "")
+	r, rm = setup("host")
+	r.c.domains["netflix"] = append(r.c.domains["netflix"], store.CatalogAdminDomain{Pattern: "foo.example.test", Kind: "domain", Origin: "admin"})
+	r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "covers_service")
+}
+
+// The sizes count the table less the pending removes, so a row that a build has already dropped is not in them: taking its removal back must add it
+// (A1C2-r2-2). A removal that no build has applied is still in the table and is counted once.
+func TestCatalogDeletingABuiltRemoveCountsTheReturningRow(t *testing.T) {
+	for _, list := range []string{"protected", "no-redirect", "infra-denylist"} {
+		target := map[string]string{"protected": "protected", "no-redirect": "no_redirect", "infra-denylist": "infra_denylist"}[list]
+		r := newCatRig(t)
+		r.seedServices()
+		r.c.lists[list] = []store.CatalogAdminListRow{{Pattern: "old.example.test", Origin: "base"}}
+		r.post("/catalog/lists/"+list, map[string]any{"remove": []map[string]string{{"pattern": "old.example.test", "note": "x"}}}).want(200, "")
+		rm, _, _ := r.c.CatalogOverrideGet(target, "old.example.test")
+		r.c.lists[list] = nil // the build ran
+		// The tables hold the limit: the dropped row is one more.
+		r.c.sizes = store.CatalogSizes{Protected: source.MaxProtected, NoRedirect: source.MaxNoRedirect, Denylist: int64(source.MaxDenylist)}
+		r.delete("/catalog/overrides/"+rm.ID.String()).want(422, "pattern_invalid")
+		// With a place free it goes through.
+		r.c.sizes = store.CatalogSizes{}
+		r.delete("/catalog/overrides/"+rm.ID.String()).want(204, "")
+	}
+}
+
 // The remove of a request frees the place of a held row, so a swap on a list at its limit is no growth, and an add alone is still refused (A1C2-r1-2).
 func TestCatalogListEditSwapAtTheLimit(t *testing.T) {
 	r := newCatRig(t)

@@ -905,11 +905,14 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 					// override per key, so a row of scope domain that a source other than this add gives cannot be narrowed to a host row: the 200
 					// would leave every name under it never-proxied (A1C-r2-1). The table's origin names only the first of base, admin and import, so
 					// it cannot say whether the add override alone made the domain scope (A1C-r3-2, r3-3, r3-4): any held row of scope domain is
-					// refused. A remove override of a row the table no longer holds hides what the base or the import gives, so the table cannot
-					// show their scope either: the host add would drop that remove (one override per key) and the next build would merge the
-					// returned domain row with it, with a 200 (A1C2-r1-1, r1-3). That is refused as well. The way to a narrower row is to delete
-					// the admin's own override of the name (its add, or its removal), wait for the next build, and add it again; a row that the
-					// base or an import gives as domain comes back at that build and is refused again, because only an admin's own add narrows.
+					// refused. A row the table no longer holds is judged by what its removal recorded: the scope the table row had when it was
+					// removed. A removed row of scope domain may be given as domain by the base or the import, and the host add would drop the
+					// removal (one override per key) and let the next build merge the returned domain row with it, with a 200 (A1C2-r1-1, r1-3), so
+					// that is refused; a removed row of scope host is host in every source and nothing is narrowed (A1C2-r2-3). A removal with no
+					// recorded scope reads as domain. A removed domain row that only the admin's own add gave is refused too, because the table
+					// cannot tell it from one the base gives (A1C2-r2-1). The way to a narrower row is to delete the admin's own override of the
+					// name (its add, or its removal) by its id, wait for the next build, and add it again; a row that the base or an import gives
+					// as domain comes back at that build and is refused again, because only an admin's own add narrows.
 					if scope == "host" {
 						rs, _, found, err := g.CatalogListRow(string(req.List), pat)
 						if err != nil {
@@ -921,7 +924,7 @@ func (s *Server) EditCatalogList(ctx context.Context, req gen.EditCatalogListReq
 							if err != nil {
 								return err
 							}
-							hidden = ovFound && ov.Op == string(audit.CatalogOpRemove)
+							hidden = ovFound && ov.Op == string(audit.CatalogOpRemove) && overrideScope("no-redirect", ov.Value) == "domain"
 						}
 						if (found && rs == "domain") || hidden {
 							return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "scope_narrower"})
@@ -1046,6 +1049,13 @@ func (s *Server) editListRow(g catalogTx, admin uuid.UUID, list string, target a
 		// origin `admin` may be given by the import or an Iranian service too, and the next build would bring it back after the add override is
 		// gone (A1C-r3-1, r3-4). A remove override of a row nothing else gives changes no build, and the next add drops it.
 		return nil
+	}
+	if op == audit.CatalogOpRemove && list == "no-redirect" {
+		// The removal keeps the scope the table row had, because once a build has applied it nothing else can say what it hid: the host add and the
+		// delete of the removal both need it (A1C2-r2-1, r2-2, r2-3). A removal written before this, with no value, reads as domain (overrideScope).
+		value = struct {
+			Scope string `json:"scope"`
+		}{rowScope}
 	}
 	var raw []byte
 	if value != nil {
@@ -1208,35 +1218,52 @@ func (s *Server) judgeAfterDelete(g catalogTx, o store.CatalogOverride) error {
 			return errUnprocessable(httpx.CodeIranianName, httpx.FieldError{Name: "remove", Code: "iranian"})
 		}
 	case o.Op == "remove":
+		// The row that the removal hid comes back at the next build, whether the table still holds it or a build has already dropped it. A dropped
+		// row leaves nothing to read, so neither check below may depend on the table holding it (A1C2-r2-2).
+		list := map[string]string{"no_redirect": "no-redirect", "protected": "protected", "infra_denylist": "infra-denylist"}[o.Target]
+		held := false
+		if list != "" {
+			var err error
+			if held, err = g.CatalogListHas(list, o.Key); err != nil {
+				return err
+			}
+		}
 		// A never-proxied row that comes back must not cover a base or admin domain of a service that is not Iranian: the edit route refuses to add such
 		// a row, and the admin may have added the domain while the removal hid the row. The build would otherwise drop the domain at the next release.
+		// The scope is the table row's while it is there, else the one the removal recorded, and domain when it recorded none, so the check fails closed.
 		if o.Target == "no_redirect" {
 			scope, found, err := g.CatalogNoRedirectScope(o.Key)
 			if err != nil {
 				return err
 			}
-			if found {
-				if _, covered, err := g.CatalogCoveredService(o.Key, scope); err != nil || covered {
-					if err != nil {
-						return err
-					}
-					return errUnprocessable(httpx.CodeCoversService, httpx.FieldError{Name: "add", Code: "covers_service"})
+			if !found {
+				scope = overrideScope("no-redirect", o.Value)
+			}
+			if _, covered, err := g.CatalogCoveredService(o.Key, scope); err != nil || covered {
+				if err != nil {
+					return err
 				}
+				return errUnprocessable(httpx.CodeCoversService, httpx.FieldError{Name: "add", Code: "covers_service"})
 			}
 		}
-		// A removed row is back: the list must still fit its limit.
+		// A removed row is back: the list must still fit its limit. The sizes count the table less the pending removes, so a row that a build has
+		// already dropped is in neither and is added here.
 		sz, err := g.CatalogSizes()
 		if err != nil {
 			return err
 		}
+		back := int64(0)
+		if list != "" && !held {
+			back = 1
+		}
 		over := false
 		switch o.Target {
 		case "no_redirect":
-			over = sz.NoRedirect > source.MaxNoRedirect
+			over = sz.NoRedirect+back > source.MaxNoRedirect
 		case "protected":
-			over = sz.Protected > int64(source.MaxProtected)
+			over = sz.Protected+back > int64(source.MaxProtected)
 		case "infra_denylist":
-			over = sz.Denylist > int64(source.MaxDenylist)
+			over = sz.Denylist+back > int64(source.MaxDenylist)
 		}
 		if over {
 			return errUnprocessable(httpx.CodePatternInvalid, httpx.FieldError{Name: "add", Code: "limit"})
