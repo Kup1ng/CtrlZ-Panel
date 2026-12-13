@@ -41,10 +41,11 @@ for (const {lang, dir} of LANGS) {
       await openAdmin(context, baseURL, {handlers: w.handlers});
       await gotoShell(page, lang as Lang, "/claims", P("claims.title"));
       await expect(page.getByTestId("claims-suspend")).toBeDisabled();
-      // The checkbox of a row has no label to click (its name is an aria-label), so it is ticked the way the keyboard does it.
+      // A row is ticked with a click on its checkbox. A script-made focus() on the first one would not do: while the grid holds no focused row it moves the focus of
+      // whatever enters it onto its first row (as for a Tab from outside), so the Space that follows reaches the row and ticks nothing.
       for (const claim of [wide, second]) {
-        await page.getByRole("checkbox", {name: P("claims.select", {cidr: claim.cidr})}).focus();
-        await page.keyboard.press("Space");
+        await page.getByTestId(`claim-select-${claim.id}`).click();
+        await expect(page.getByRole("checkbox", {name: P("claims.select", {cidr: claim.cidr})})).toBeChecked();
       }
       await page.getByTestId("claims-suspend").click();
       const dialog = dialogOf(page, P("claims.suspend.title"));
