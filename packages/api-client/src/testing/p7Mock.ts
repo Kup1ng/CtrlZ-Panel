@@ -97,7 +97,9 @@ export function p7MockState(over: Partial<P7MockState> = {}): P7MockState {
     writes: [],
     bodies: {},
     tenantReads: [],
-    ...over,
+    // A copy: the writes of the mock change the rows in place, and a spec that builds its fixtures once for the whole file (a describe-level `const`) would
+    // otherwise hand the next test of the same worker rows that an earlier test already approved, suspended or closed.
+    ...structuredClone(over),
   };
 }
 

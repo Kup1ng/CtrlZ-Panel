@@ -46,8 +46,11 @@ for (const {lang, dir} of LANGS) {
       await page.getByTestId(`feedback-open-${mine.id}`).click();
       await page.getByTestId("feedback-move-closed").click();
       await expect.poll(() => w.p7.state.feedback.find((f) => f.id === mine.id)!.status).toBe("closed");
-      // The dialog is locked while the write is in flight and has no Close button then; Escape counts only once the button is back, and the focus must be in the dialog.
-      await expect(page.getByRole("dialog").getByRole("button", {name: commonText(lang as Lang, "close")})).toBeVisible();
+      // The dialog is locked while the write is in flight and has no close trigger then; Escape counts only once the trigger is back, and the focus must be in the dialog.
+      // The trigger is named by its slot: the status button "Close" of a new message has the same accessible name and is on screen (disabled) during the write, so a
+      // lookup by name was satisfied while the dialog was still locked and Escape was refused.
+      await expect(page.getByRole("dialog").locator('[data-slot="modal-close-trigger"]')).toHaveAccessibleName(commonText(lang as Lang, "close"));
+      await expect(page.locator('[role="dialog"]:focus-within')).toHaveCount(1);
       await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await page.getByTestId("feedback-clear-tenant").click();
