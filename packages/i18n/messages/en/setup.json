@@ -56,7 +56,7 @@
     "resolverId": "Endpoint ID in DNS",
     "legacy": {
       "title": "Plain DNS (not encrypted)",
-      "hint": "For devices that only take a DNS address. It only works from a network whose address you have claimed.",
+      "hint": "For devices that only take a DNS address. It only works from a network that is linked to this Endpoint.",
       "off": "Plain DNS is off for this Endpoint. These addresses will not answer until you turn it on in the Endpoint's edit dialog.",
       "dns1": "DNS 1 (primary)",
       "dns2": "DNS 2 (fallback)"
@@ -138,9 +138,9 @@
     "manualHint": "The automatic check is not on in this installation, or the service uses a private certificate authority that a browser does not trust. Run one of these commands on the device. It asks over Plain DNS, so it does not test an encrypted setup.",
     "nslookup": "nslookup command",
     "dig": "dig command",
-    "manualResult": "If you get an address, some Endpoint of this service holds this network’s claim, and it may not be this one. A refusal means no Endpoint holds it. An empty answer means the check cannot tell.",
-    "manualClaims": "Networks this Endpoint holds",
-    "manualNoClaims": "This Endpoint holds no network that identifies devices now, so an address in the answer belongs to another Endpoint.",
+    "manualResult": "If you get an address, some Endpoint of this service has this network linked, and it may not be this one. A refusal means no Endpoint has it linked. An empty answer means the check cannot tell.",
+    "manualClaims": "Networks linked to this Endpoint",
+    "manualNoClaims": "This Endpoint has no linked network that identifies devices now, so an address in the answer belongs to another Endpoint.",
     "manualCompare": "If the answer is inside one of these networks, the device uses this Endpoint.",
     "unlinked": {
       "text": "This device reached us, but not from a network linked to this Endpoint, so it cannot be told apart from others. Open the Endpoint's link from this network, or on a server without a browser run the command shown under the link. Or use DoH or DoT.",

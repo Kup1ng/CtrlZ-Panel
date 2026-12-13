@@ -201,7 +201,7 @@
       "max_endpoint_groups": "groups",
       "max_ddns_hosts": "dynamic hosts",
       "max_authorized_ips": "authorized IPs",
-      "max_ip_claims": "IP claims",
+      "max_ip_claims": "linked networks",
       "max_share_links_per_endpoint": "share links of one endpoint",
       "max_download_links_per_tenant": "download links",
       "max_api_tokens": "API tokens",

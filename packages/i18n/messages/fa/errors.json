@@ -201,7 +201,7 @@
       "max_endpoint_groups": "گروه‌ها",
       "max_ddns_hosts": "میزبان‌های پویا",
       "max_authorized_ips": "IPهای مجاز",
-      "max_ip_claims": "ادعاهای IP",
+      "max_ip_claims": "شبکه‌های وصل‌شده",
       "max_share_links_per_endpoint": "لینک‌های اشتراک یک اندپوینت",
       "max_download_links_per_tenant": "لینک‌های دانلود",
       "max_api_tokens": "توکن‌های API",
