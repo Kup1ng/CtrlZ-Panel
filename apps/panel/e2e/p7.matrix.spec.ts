@@ -48,7 +48,9 @@ for (const screen of SCREENS) {
   test(`p7 ${screen.name}: language, direction, theme, no overflow, accessible`, async ({page, context, baseURL, matrix}) => {
     expect(matrix, "this spec runs only in the 12 matrix projects").not.toBeNull();
     const lang = matrix!.lang;
-    await open(context, baseURL, {handlers: screen.handlers});
+    // The theme controller writes the signed-in user's saved theme back to the cookie, so the mocked /me carries the project's theme (as
+    // account.matrix.spec.ts does): with the fixture's "system" the cookie the guard set is replaced by "system" once the page reads /me.
+    await open(context, baseURL, {me: {user: {theme: matrix!.theme}}, handlers: screen.handlers});
     const response = await page.goto(`/${lang}${screen.path}`);
     await screen.ready(page);
     await screen.after?.(page, lang);

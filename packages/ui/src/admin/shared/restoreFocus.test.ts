@@ -1,6 +1,6 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
 
-import {createButton, focusIsLost, keepFocus, keepRetry, modalityAfter, pickBannerTarget, focusTargetAfterWrite, rememberFocus, restoreFocusLater, supersedeRestores, whenGone, type FocusOrigin} from "./restoreFocus.ts";
+import {createButton, focusIsLost, keepFocus, keepRetry, modalityAfter, pickBannerTarget, focusTargetAfterWrite, rememberFocus, restoreFocusLater, supersedeRestores, trackModality, whenGone, type FocusOrigin} from "./restoreFocus.ts";
 
 // wp10-r7-1. The focus counts as lost on <body>, on nothing, and on a node that left the document; anywhere else it is
 // somebody's choice (React Aria's own restore, or the person) and is left alone.
@@ -204,6 +204,36 @@ describe("keepFocus and keepRetry", () => {
     keepFocus(() => undefined);
     paint(6);
     expect(save.focus).not.toHaveBeenCalled();
+  });
+
+  // After a click nothing is remembered (wp10-r20-1), but a pressed button of a modal dialog that disables itself leaves the focus on <body>, and then
+  // Escape reaches nothing: the dialog itself takes the focus, and a page outside any dialog is still left alone.
+  it("after a pointer press, a control of a dialog that goes disabled gives the focus to the dialog", () => {
+    let listener: (event: unknown) => void = () => undefined;
+    trackModality({addEventListener: (_type, handler) => void (listener = handler as typeof listener), removeEventListener: () => undefined});
+    listener({type: "pointerdown"});
+    try {
+      const dialog = node();
+      page.dialogs = [dialog];
+      const pressed = node({closest: (selector) => (selector.includes("dialog") ? dialog : null)});
+      page.activeElement = pressed;
+      keepFocus(() => {
+        page.activeElement = page.body;
+      });
+      paint(6);
+      expect(dialog.focus).toHaveBeenCalledTimes(1);
+
+      const outside = node();
+      page.activeElement = outside;
+      keepFocus(() => {
+        page.activeElement = page.body;
+      });
+      paint(6);
+      expect(outside.focus).not.toHaveBeenCalled();
+      expect(dialog.focus).toHaveBeenCalledTimes(1);
+    } finally {
+      listener({type: "keydown", key: "a"});
+    }
   });
 
   it("keepRetry cancels a restore scheduled earlier", () => {

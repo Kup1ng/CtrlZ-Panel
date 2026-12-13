@@ -236,6 +236,11 @@ export function fieldBefore(note: Element | null): HTMLElement | null {
   return null;
 }
 
+/** The modal dialog that holds `element`, if there is one. */
+function dialogHolding(element: Element | null): HTMLElement | null {
+  return element instanceof HTMLElement && element !== document.body ? element.closest<HTMLElement>(DIALOG) : null;
+}
+
 /**
  * Runs `action`, which removes the control that was pressed (a conflict note's answer, the Cancel of a draft, a Retry), and then
  * gives the focus back if it is lost: to the field `near` belongs to when there is one, else to the nearest container of the
@@ -245,6 +250,10 @@ export function fieldBefore(note: Element | null): HTMLElement | null {
 export function keepFocus(action: () => unknown, near?: Element | null, prefer?: () => HTMLElement | null | undefined): void {
   supersedeRestores();
   const origin = rememberFocus(focusedElement());
+  // After a pointer press there is no origin (wp10-r20-1: the page is not moved under a mouse), but a control inside a modal dialog that disables or removes
+  // itself still leaves the focus on <body>, and then Escape never reaches the dialog (it listens on its own element). The dialog itself takes the focus then:
+  // it is a container, so nothing scrolls and no soft keyboard opens.
+  const held = origin ? null : dialogHolding(document.activeElement);
   const field = near ? fieldBefore(near) : null;
   // The answer can re-render the field's form and give it a new element (a draft that moves its baseline), so the field is found again by its name
   // when the one remembered has left the page; without it the focus went to the first field of the form, which is not the one the note was under.
@@ -260,7 +269,7 @@ export function keepFocus(action: () => unknown, near?: Element | null, prefer?:
   // `prefer` is asked first, once the action has settled, for a control whose container leaves with it (the last alert of a
   // section that then renders nothing): the remembered scopes are gone, and the first field of the page's wrapper is not where
   // a keyboard user was going.
-  const done = () => restoreFocusAfter(origin, () => prefer?.() || again());
+  const done = () => (held ? restoreFocusLater(() => held, {staying: held}) : restoreFocusAfter(origin, () => prefer?.() || again()));
   const result = action();
   if (result && typeof (result as Promise<unknown>).then === "function") void (result as Promise<unknown>).finally(done);
   else done();

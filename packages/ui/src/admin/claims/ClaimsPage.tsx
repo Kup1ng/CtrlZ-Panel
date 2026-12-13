@@ -81,9 +81,12 @@ export function ClaimsPage() {
               onChange={() => setSelected((s) => toggleSelected(s, keyOf(c), SUSPEND_BATCH_MAX))}
               data-testid={`claim-select-${c.id}`}
             >
-              <Checkbox.Control>
-                <Checkbox.Indicator />
-              </Checkbox.Control>
+              {/* The input is drawn by Checkbox.Content: a Checkbox with only a Control has no input, so nothing is focusable or named. */}
+              <Checkbox.Content>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+              </Checkbox.Content>
             </Checkbox>
           ) : null,
       });

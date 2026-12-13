@@ -29,6 +29,9 @@ for (const {lang, dir} of LANGS) {
       await pickReason(page, lang as Lang, dialog, "support");
       await dialog.getByTestId("claim-approve-confirm").click();
       await expect.poll(() => w.p7.state.writes).toContain("POST /tenants/{tenant_id}/ip-claims/{claim_id}:approve");
+      // An approved claim leaves Waiting at once (the spec's own rule), so the take-back is in the All view.
+      await expect(page.getByTestId(`claim-approve-${wide.id}`)).toHaveCount(0);
+      await page.getByRole("tab", {name: P("claims.tabs.all")}).click();
       await expect(page.getByTestId(`claim-unapprove-${wide.id}`)).toBeVisible();
     });
 

@@ -1,7 +1,7 @@
 import {PLAN_PLUS, TENANT_A, TENANT_B, tenantFixture} from "@ctrlz/api-client/testing/p7Fixtures.ts";
 import {expect, test} from "@ctrlz/ui/testing/guard.ts";
 
-import {adm, allowAdminErrors, createTrigger, gotoShell, LANGS, openAdmin, p7Text, typeCode, type Lang} from "./admin-support.ts";
+import {adm, allowAdminErrors, commonText, createTrigger, gotoShell, LANGS, openAdmin, p7Text, typeCode, type Lang} from "./admin-support.ts";
 import {CODE, dialogOf, headerAction, p7World, pickReason} from "./p7-support.ts";
 
 // p7-admin-ops 13.7 `users-actions.spec`: the user page and its actions (suspend, activate, reset, logout, delete and its undo, the one-time password),
@@ -70,7 +70,9 @@ for (const {lang, dir} of LANGS) {
         await form.getByRole("button", {name: adm(lang as Lang, "users.create.submit"), exact: true}).click();
         const result = page.getByTestId("one-time-result");
         await expect(result).toBeVisible();
-        await result.getByRole("button").last().click();
+        // Done on a value that was never copied asks first, so "I have saved it" is ticked: the dialog then closes.
+        await page.getByRole("checkbox", {name: adm(lang as Lang, "result.saved")}).locator("xpath=ancestor::label").click();
+        await page.getByRole("button", {name: commonText(lang as Lang, "done")}).click();
         await expect(result).toHaveCount(0);
       };
       await create("09121110001");
@@ -107,7 +109,9 @@ for (const {lang, dir} of LANGS) {
       await dialog.getByRole("button", {name: P("tenant.reset.confirm")}).click();
       const result = page.getByRole("dialog", {name: P("tenant.secret.reset.title")});
       await expect(result.getByText("Fixture-One-Time-9")).toBeVisible();
-      await result.getByRole("button", {name: /./}).last().click();
+      // Done on a value that was never copied asks first, so "I have saved it" is ticked: the dialog then closes.
+      await result.getByRole("checkbox", {name: adm(lang as Lang, "result.saved")}).locator("xpath=ancestor::label").click();
+      await result.getByRole("button", {name: commonText(lang as Lang, "done")}).click();
       await expect(page.getByText("Fixture-One-Time-9")).toHaveCount(0);
     });
 
