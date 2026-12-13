@@ -297,6 +297,7 @@ func Bounds() []Bound {
 		{"maxContext", "length of one sealed-value context (keyring.RowContext): built in memory from the ids and parts in hand, nothing shared that racing actors could spend"},
 		{"persianMaxWord", "longest piece of a password looked up in the Persian word list (pwstrength): the work of one scan of one value in hand, nothing shared"},
 		{"finglishMaxCluster", "longest run of consonants in a Finglish spelling (pwstrength): a shape test on one piece of one password in hand, nothing shared that racing actors could spend"},
+		{"MaxIP", "how many distinct client addresses the test helper boundary.IP gives out (internal/authtest/boundary): a range of the case number in hand, which panics when passed; test support, nothing in the database or any store that racing actors could spend"},
 		{"maxFrames", "frames kept in the log line of one panic (logattr.Stack); built in memory per call, nothing shared that racing actors could spend"},
 		{"maxNameRunes", "length of one value shown on a device, checked on the value in hand (internal/mobileconfig); a size of one request, nothing shared that racing actors could spend"},
 		{"maxHostLen", "longest hostname DNS allows, checked on the one value in hand (internal/setup); a format limit, nothing shared that racing actors could spend"},
