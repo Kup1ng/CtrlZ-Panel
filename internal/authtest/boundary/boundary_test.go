@@ -359,8 +359,8 @@ func TestAPastedQueryReachesTheHandler(t *testing.T) {
 	}
 }
 
-// TestIPIsAlwaysAnAddress: a number past the range would give an address the pipeline refuses with 400, which Verdict accepts for a
-// baseline case, so a walk would check nothing (INT20 red-1). IP gives a valid address to the last number and panics beyond it.
+// TestIPIsAlwaysAnAddress: a number past the range would give an address the pipeline refuses with 400, which AbortVerdict accepts
+// (any status below 500), so an abort walk would check nothing (INT20 red-1). IP gives a valid address to the last number and panics beyond it.
 func TestIPIsAlwaysAnAddress(t *testing.T) {
 	for _, n := range []int{0, 1, 249, 250, 63500, boundary.MaxIP - 1} {
 		if a, err := netip.ParseAddr(boundary.IP(n)); err != nil || !a.Is4() {

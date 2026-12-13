@@ -909,8 +909,8 @@ const MaxIP = 255 * 250
 
 // IP is an address on its own /24 for case number n, so the network-keyed buckets of
 // one request never spend the budget of the next. A number past MaxIP would make an
-// address the pipeline refuses with 400, and Verdict lets a baseline case be refused
-// with 400, so the walk would go on and check nothing: it panics instead.
+// address the pipeline refuses with 400, and AbortVerdict accepts every status below
+// 500, so an abort walk would go on and check nothing: it panics instead.
 func IP(n int) string {
 	if n < 0 || n >= MaxIP {
 		panic(fmt.Sprintf("boundary.IP: %d is outside 0..%d, the address would not be one", n, MaxIP-1))
