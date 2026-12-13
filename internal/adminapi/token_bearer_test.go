@@ -15,6 +15,10 @@ import (
 // p3-D5-r1-2): the admin document has no API token, so a bearer, a well-formed one or junk, is 403 token_not_allowed on every one
 // of its operations, before any lookup, and with a session cookie too. Walking the document, not a list, means an operation added
 // tomorrow is covered, and a refactor of how the pipeline knows it has no token reader cannot silently open one.
+//
+// Each walked operation takes four addresses of its own, numbered by the operations walked and not by the case's place in the
+// document: an operation has many cases, so a number taken from the place ran past boundary.MaxIP once the document grew, the
+// pipeline answered 400 to the address, and no bearer was judged for the last 17 operations (INT20 red-1).
 func TestEveryAdminOperationRefusesABearer(t *testing.T) {
 	r := newRig(t)
 	cases, err := boundary.Cases(api.Admin())
@@ -22,7 +26,7 @@ func TestEveryAdminOperationRefusesABearer(t *testing.T) {
 		t.Fatal(err)
 	}
 	seen := 0
-	for i, c := range cases {
+	for _, c := range cases {
 		if !c.Baseline || c.Edge || !strings.HasSuffix(c.Name, "/baseline") {
 			continue
 		}
@@ -38,7 +42,7 @@ func TestEveryAdminOperationRefusesABearer(t *testing.T) {
 				if !cookie {
 					ck = nil
 				}
-				res := boundary.DoAs(context.Background(), r.h, adminHost, boundary.IP(i*8+j*2+k), withBearer, ck)
+				res := boundary.DoAs(context.Background(), r.h, adminHost, boundary.IP(seen*4+j*2+k), withBearer, ck)
 				if res.Status != 403 || !bytes.Contains(res.Body, []byte("token_not_allowed")) {
 					t.Errorf("%s with %q (cookie %v): %d %s", c.Name, value[:4], cookie, res.Status, res.Body)
 				}

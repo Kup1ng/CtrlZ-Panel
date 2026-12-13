@@ -190,7 +190,7 @@ const (
 
 	// P7 admin completion (p7-admin-ops 4). Every one is 409: each says that the state the route would change is not the state it needs, or that a
 	// bound (a day count, a spacing, a number of rows) is reached; none says anything about the request's own shape (that is 422). The list is the
-	// one of P7_ERROR_CODES in packages/api-client/src/errors.ts. `too_wide` and `mismatch` are field codes (FIELD_ERROR_CODES), not route errors.
+	// one that sits inline in ERROR_CODES of packages/api-client/src/errors.ts (there is no constant of its own). `too_wide` and `mismatch` are field codes (FIELD_ERROR_CODES), not route errors.
 	CodeTenantState         = "tenant_state"
 	CodePhoneUnsettled      = "phone_unsettled"
 	CodeResetTooSoon        = "reset_too_soon"
