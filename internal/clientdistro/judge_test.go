@@ -1,0 +1,234 @@
+package clientdistro
+
+import (
+	"encoding/base64"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// The verdicts of the distribution test are pure functions of text and counters, so each one is proved to fail on the
+// break it exists for (judge_selftest_test.go) without a container.
+
+// judgePrimaryFirst says whether a healthy pair of nodes was used the way the spec wants: the main address took every
+// query of the mode in use, the fallback none, and nothing went over the other encrypted transport.
+func judgePrimaryFirst(mode string, c labCounts) []string {
+	used, other := c.DoT, c.DoH
+	if mode == "doh" {
+		used, other = c.DoH, c.DoT
+	}
+	var p []string
+	if used[primaryNode] == 0 {
+		p = append(p, "the primary node got no query: the client never used the main address")
+	}
+	if used[fallbackNode] != 0 {
+		p = append(p, fmt.Sprintf("the fallback node got %d queries while the primary was healthy: the main address is not first", used[fallbackNode]))
+	}
+	if other[primaryNode]+other[fallbackNode] != 0 {
+		p = append(p, "a query went over the transport of the other mode")
+	}
+	if c.BadPath[primaryNode]+c.BadPath[fallbackNode] != 0 {
+		p = append(p, "a DNS over HTTPS request used a path that is not the one of the setup code")
+	}
+	return p
+}
+
+// judgeNoPlain says whether the plain servers stayed silent: a client that fell back to plain DNS, even once, even for a
+// probe, shows here.
+func judgeNoPlain(c labCounts) []string {
+	if n := c.Plain[primaryNode] + c.Plain[fallbackNode]; n != 0 {
+		return []string{fmt.Sprintf("%d queries reached a plain DNS server: the client fell back to plain text", n)}
+	}
+	return nil
+}
+
+// judgeNoEncryptedQuery says whether no query was ever sent to an encrypted service: with a wrong certificate the
+// handshake may reach the node, and a client that checks the certificate sends nothing after it.
+func judgeNoEncryptedQuery(c labCounts) []string {
+	if n := c.DoT[0] + c.DoT[1] + c.DoH[0] + c.DoH[1]; n != 0 {
+		return []string{fmt.Sprintf("%d queries reached an encrypted service whose certificate the client must refuse", n)}
+	}
+	return nil
+}
+
+// judgeSnapshots compares the footprint of the script before an install and after the uninstall (or the undo of a failed
+// one): any line on one side only is a leftover or a lost file.
+func judgeSnapshots(before, after string) []string {
+	if before == after {
+		return nil
+	}
+	b, a := lineSet(before), lineSet(after)
+	var p []string
+	for _, l := range sortedKeys(a) {
+		if !b[l] {
+			p = append(p, "left behind: "+l)
+		}
+	}
+	for _, l := range sortedKeys(b) {
+		if !a[l] {
+			p = append(p, "lost: "+l)
+		}
+	}
+	if len(p) == 0 {
+		p = append(p, "the snapshots differ in the number of equal lines")
+	}
+	return p
+}
+
+func lineSet(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, l := range strings.Split(strings.TrimSpace(s), "\n") {
+		m[l] = true
+	}
+	return m
+}
+
+func sortedKeys(m map[string]bool) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// judgeSecret says whether the secret of the setup code is in any of the texts a machine shows: the output of the
+// script, the process list, the unit as systemd shows it, the journal. The names are the places, never the secret.
+func judgeSecret(secret string, places map[string]string) []string {
+	var p []string
+	for _, name := range sortedStringKeys(places) {
+		if strings.Contains(places[name], secret) {
+			p = append(p, "the DoH path token is in "+name)
+		}
+	}
+	return p
+}
+
+func sortedStringKeys(m map[string]string) []string {
+	var out []string
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// listenerAllowed are the local addresses a machine with the script installed may listen on for port 53: the stub of
+// systemd-resolved and the DoH client of the script.
+var listenerAllowed = map[string]bool{"127.0.0.53": true, "127.0.0.53%lo": true, "127.0.53.53": true}
+
+// judgeListeners reads `ss -H -lntu` and fails for a listener on port 53 that is not allowed, so the DoH client is on its
+// loopback address and nowhere wider.
+func judgeListeners(ss string) []string {
+	var p []string
+	found := false
+	for _, line := range strings.Split(ss, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 5 {
+			continue
+		}
+		local := f[4]
+		i := strings.LastIndex(local, ":")
+		if i < 0 || local[i+1:] != "53" {
+			continue
+		}
+		addr := strings.Trim(local[:i], "[]")
+		if addr == "127.0.53.53" {
+			found = true
+		}
+		if !listenerAllowed[addr] {
+			p = append(p, "a listener on port 53 that the script must not open: "+local)
+		}
+	}
+	if !found {
+		p = append(p, "nothing listens on 127.0.53.53:53")
+	}
+	return p
+}
+
+// dohSupported is the rule of the script (check_doh_version): dnscrypt-proxy 2.1 or newer, and a version nobody can read
+// is let through, because the check at the end of the install decides then.
+func dohSupported(version string) bool {
+	v := strings.TrimSpace(version)
+	if i := strings.IndexAny(v, " \t\n"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) < 2 {
+		return true
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return true
+	}
+	return major > 2 || (major == 2 && minor >= 1)
+}
+
+var ipv4Token = regexp.MustCompile(`[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+`)
+
+// answerNode reads the output of `resolvectl query` and says which node's address it holds: the lab's nodes answer with
+// their own address, so the answer names the node. -1 is an output with neither.
+func answerNode(out string, addr [2]string) int {
+	for _, tok := range ipv4Token.FindAllString(out, -1) {
+		for i, a := range addr {
+			if tok == a {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// decodeCode reads a setup code the way the script does.
+func decodeCode(code string) (string, error) {
+	b, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(code, "="))
+	return string(b), err
+}
+
+// codeChars is the character set the script allows in a setup code's JSON (parse_code).
+var codeChars = regexp.MustCompile(`^[A-Za-z0-9 .:,"{}_/+=\\-]*$`)
+
+// checkCodeShape holds the lab to the format of O12 (p6-ops 9.9 as built): one line, only the known keys, each once, a
+// ca_pem whose only backslashes are the line ends. The script refuses anything else, so a lab that drifted would make
+// every install of the real run fail for a reason that is not the script's.
+func checkCodeShape(doc string, doh bool, cfg labConfig) error {
+	if strings.ContainsAny(doc, "\n\r") {
+		return fmt.Errorf("the code is not one line")
+	}
+	if !codeChars.MatchString(doc) {
+		return fmt.Errorf("the code has a character the script refuses")
+	}
+	want := []string{"v", "host", "primary", "fallback", "ca_pem"}
+	if doh {
+		want = append(want, "doh_path")
+	}
+	keys := regexp.MustCompile(`"([a-z_]+)":`).FindAllStringSubmatch(doc, -1)
+	var got []string
+	for _, k := range keys {
+		got = append(got, k[1])
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		return fmt.Errorf("keys %v, want %v", got, want)
+	}
+	m := regexp.MustCompile(`"ca_pem":"([^"]*)"`).FindStringSubmatch(doc)
+	if m == nil || strings.Contains(strings.ReplaceAll(m[1], `\n`, ""), `\`) {
+		return fmt.Errorf("ca_pem is not a PEM with backslash-n line ends")
+	}
+	if !strings.Contains(doc, `"host":"`+cfg.Host+`"`) {
+		return fmt.Errorf("the host is not the lab's")
+	}
+	return nil
+}
+
+// redactToken is a code with the token hidden, for a failure message.
+func redactToken(s, token string) string {
+	if token == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, token, "<token>")
+}

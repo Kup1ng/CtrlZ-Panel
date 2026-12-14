@@ -1,0 +1,861 @@
+{
+  "nav": {
+    "claims": "IP claims",
+    "plans": "Plans",
+    "announcements": "Announcements",
+    "feedback": "Feedback",
+    "backup": "Backup",
+    "upgrade": "Upgrade"
+  },
+  "reason": {
+    "label": "Reason",
+    "placeholder": "Choose a reason",
+    "note": "Note (optional)",
+    "noteHint": "Kept in the history of this account. Do not write secrets here.",
+    "user_request": "The user asked",
+    "support": "Support",
+    "abuse": "Abuse",
+    "payment": "Payment",
+    "security": "Security",
+    "legal": "Legal",
+    "test": "Test",
+    "other": "Other"
+  },
+  "time": {
+    "pick": "Pick date and time",
+    "clear": "Clear {label}",
+    "past": "Pick a time in the future.",
+    "tooFar": "Pick a time within {days, plural, one {# day} other {# days}}."
+  },
+  "limits": {
+    "max_profiles": "Profiles",
+    "max_endpoints": "Endpoints",
+    "max_clients_per_endpoint": "Clients in one endpoint",
+    "max_authorized_ips": "Authorized addresses",
+    "max_api_tokens": "API tokens",
+    "max_rules_per_request": "Rules in one request",
+    "max_rules_per_profile": "Rules in one profile",
+    "max_wildcards_per_profile": "Wildcard rules in one profile",
+    "max_realtime_sessions": "Real-time streams",
+    "max_publishes_per_hour": "Publishes an hour",
+    "max_ip_claims": "Address claims",
+    "of": "{used} of {limit}",
+    "custom": "set for this account",
+    "over": "Above the limit"
+  },
+  "events": {
+    "tenant_suspend": "Account suspended",
+    "tenant_activate": "Account activated",
+    "tenant_delete": "Deletion requested",
+    "tenant_undelete": "Deletion taken back",
+    "tenant_plan_change": "Plan changed",
+    "tenant_caps_change": "Limits changed for this account",
+    "user_reset": "Sign-in reset",
+    "user_logout": "Signed out everywhere",
+    "user_password_reissue": "One-time password issued again",
+    "profile_unlock_admin": "Profile unlocked",
+    "endpoint_hold": "Endpoint hold changed",
+    "claim_approve": "Address claim approved",
+    "claim_unapprove": "Approval taken back",
+    "claim_lift": "Suspension lifted",
+    "claim_suspend": "Address claim suspended"
+  },
+  "users": {
+    "status": {
+      "active": "Active",
+      "suspended": "Suspended",
+      "deleting": "Being deleted"
+    },
+    "sort": {
+      "created_desc": "Newest first",
+      "created_asc": "Oldest first",
+      "last_login_desc": "Last sign-in"
+    },
+    "held": "Held",
+    "columns": {
+      "plan": "Plan"
+    },
+    "filters": {
+      "label": "Filters",
+      "status": "Status",
+      "any": "Any",
+      "plan": "Plan",
+      "sort": "Order",
+      "held": "Held only",
+      "erasing": "Being deleted only"
+    },
+    "erasuresLink": "Erasures"
+  },
+  "invites": {
+    "user": "User",
+    "openUser": "Open the user",
+    "filter": "State",
+    "all": "All",
+    "renew": {
+      "row": "Make a new link for {phone}",
+      "action": "New link",
+      "title": "Make a new link",
+      "confirm": "Make a new link",
+      "intro": "This is the new link for {phone}. The old one no longer works.",
+      "text": "The old link of <tech>{phone}</tech> stops working and a new one is made for the same number. The new link is shown once."
+    }
+  },
+  "tenant": {
+    "back": "Back to users",
+    "loading": "Loading the user",
+    "notFound": {
+      "title": "User not found",
+      "text": "This user does not exist or was deleted."
+    },
+    "subtitle": "Account, security, plan and history",
+    "title": "User",
+    "tabs": {
+      "label": "Sections of the user",
+      "overview": "Overview",
+      "security": "Security",
+      "plan": "Plan and limits",
+      "endpoints": "Endpoints and addresses",
+      "history": "History"
+    },
+    "yes": "Yes",
+    "no": "No",
+    "never": "Never",
+    "status": {
+      "active": "Active",
+      "suspended": "Suspended",
+      "deleting": "Being deleted"
+    },
+    "banner": {
+      "suspended": "This account is suspended. The user cannot sign in or use the API, and their devices still get DNS answers.",
+      "held": "This account is suspended and held. Every Endpoint of it is stopped: its devices get no DNS answer."
+    },
+    "overview": {
+      "account": "Account",
+      "related": "Related",
+      "feedback": "{count, plural, one {# open message} other {# open messages}}",
+      "claims": "{count, plural, one {# address claim} other {# address claims}}"
+    },
+    "facts": {
+      "phone": "Phone number",
+      "status": "Status",
+      "hold": "Held by an admin",
+      "locale": "Language",
+      "created": "Created",
+      "lastLogin": "Last sign-in",
+      "plan": "Plan",
+      "id": "Account id"
+    },
+    "erasure": {
+      "title": "Deletion",
+      "text": "The steps of the deletion and when each ran.",
+      "by": "Asked by",
+      "by_user": "The user",
+      "by_admin": "An admin",
+      "requested": "Asked at",
+      "keep": "Keep the analytics",
+      "undo": "Undo",
+      "undoUntil": "Until {at}",
+      "noUndo": "Not possible",
+      "steps": {
+        "nodes": "Cleared from the nodes",
+        "purge": "Data removed",
+        "analytics": "Analytics masked",
+        "done": "Done"
+      },
+      "pending": "Waiting"
+    },
+    "security": {
+      "title": "Sign-in and sessions",
+      "text": "Facts and counts only. A secret is never shown here.",
+      "password": "Password set",
+      "oneTime": "One-time password",
+      "oneTimeUntil": "Valid until {at}",
+      "totp": "TOTP app",
+      "passkeys": "Passkeys",
+      "enforce": "Passkey required",
+      "sessions": "Signed-in sessions",
+      "tokens": "API tokens"
+    },
+    "actions": {
+      "reset": "Reset sign-in",
+      "reissue": "Issue the one-time password again",
+      "logout": "Sign out everywhere",
+      "suspend": "Suspend",
+      "activate": "Activate",
+      "delete": "Delete the account",
+      "undelete": "Take the deletion back"
+    },
+    "locked": {
+      "title": "Locked profiles",
+      "text": "The user locked these with a password. Unlocking removes the lock and not the profile.",
+      "none": "No profile is locked.",
+      "kind": {
+        "custom": "Custom",
+        "developer": "Developer",
+        "gaming": "Gaming",
+        "kids": "Kids",
+        "privacy": "Privacy",
+        "productivity": "Productivity",
+        "vpn_replacement": "VPN replacement"
+      },
+      "unlock": "Unlock"
+    },
+    "throttle": {
+      "title": "Sign-in throttle",
+      "text": "A throttle on this account is lifted on the server with this command.",
+      "copy": "Copy the command"
+    },
+    "endpoints": {
+      "title": "Endpoints",
+      "text": "Type, state and when a query was last seen. No query content.",
+      "none": "No endpoint.",
+      "state": {
+        "enabled": "Enabled",
+        "soft_disabled": "Paused",
+        "hard_disabled": "Disabled"
+      },
+      "held": "Held",
+      "first": "First query {at}",
+      "last": "last {at}",
+      "noQuery": "No query yet",
+      "release": "Release hold",
+      "hold": "Hold"
+    },
+    "claims": {
+      "title": "Address claims",
+      "text": "The addresses this account has claimed.",
+      "none": "No address claims."
+    },
+    "history": {
+      "title": "History",
+      "text": "What admins did to this account, newest first.",
+      "none": "Nothing yet."
+    },
+    "plan": {
+      "title": "Plan",
+      "text": "The plan decides the limits. A limit set for this account only overrides it.",
+      "current": "Plan",
+      "overrides": "Limits of its own",
+      "overridesOn": "Some limits are set for this account",
+      "overridesOff": "None, the plan decides",
+      "change": "Change the plan",
+      "edit": "Edit the limits",
+      "dialog": {
+        "title": "Change the plan",
+        "confirm": "Change the plan",
+        "text": "The user keeps what they have. A lower limit only refuses the next add.",
+        "plan": "New plan",
+        "placeholder": "Choose a plan"
+      }
+    },
+    "limits": {
+      "title": "Limits and use",
+      "text": "Counts only, no names."
+    },
+    "caps": {
+      "text": "Tick a limit to set it for this account only. An unticked limit follows the plan.",
+      "value": "Limit",
+      "invalid": "Enter a whole number within the maximum.",
+      "followsPlan": "Follows the plan",
+      "zero": "A limit of zero closes that feature for this account.",
+      "below": "A limit below what the user already uses deletes nothing. It only refuses the next add.",
+      "cancel": "Close",
+      "save": "Save the limits",
+      "dialog": {
+        "title": "Save the limits",
+        "confirm": "Save the limits",
+        "text": "The limits above replace the earlier ones for this account."
+      }
+    },
+    "suspend": {
+      "title": "Suspend the account",
+      "confirm": "Suspend",
+      "text": "The user cannot sign in until the account is activated. Their data stays.",
+      "stopDns": "Stop their filtered DNS too",
+      "stopOn": "Their devices get the free DNS answer or a refusal, as the node is set.",
+      "stopOff": "Their devices keep the filtered DNS. Only sign-in stops."
+    },
+    "activate": {
+      "title": "Activate the account",
+      "confirm": "Activate",
+      "text": "The user can sign in again."
+    },
+    "reset": {
+      "title": "Reset sign-in",
+      "confirm": "Reset",
+      "text": "Choose what to reset. The user is signed out everywhere.",
+      "kind": "What to reset",
+      "kinds": {
+        "password": {
+          "title": "Password",
+          "text": "A one-time password is made and shown once."
+        },
+        "totp": {
+          "title": "TOTP app",
+          "text": "The user sets it up again."
+        },
+        "passkeys": {
+          "title": "Passkeys",
+          "text": "Every passkey is removed."
+        }
+      },
+      "limits": "Another reset of the same kind within a day is refused, and at most fifty resets a day are allowed."
+    },
+    "reissue": {
+      "title": "Issue the one-time password again",
+      "confirm": "Issue again",
+      "text": "The user has not chosen their own password yet. The old one-time password stops working and a new one is shown once."
+    },
+    "logout": {
+      "title": "Sign out everywhere",
+      "confirm": "Sign out",
+      "text": "{sessions, plural, one {# signed-in session ends.} other {# signed-in sessions end.}}",
+      "tokens": "Also revoke the API tokens ({tokens})"
+    },
+    "delete": {
+      "title": "Delete the account",
+      "confirm": "Delete the account",
+      "text": "The account is deleted in steps. This is what happens:",
+      "ends": {
+        "holds": "Endpoint holds end",
+        "claims": "Address claims are released",
+        "sessions": "Every session ends",
+        "links": "Links stop working",
+        "data": "Profiles and data are removed"
+      },
+      "undo": "You can take the deletion back within 24 hours.",
+      "phone": "Type the phone number {phone} to confirm",
+      "phoneHint": "Any spelling of the number works.",
+      "keep": "Keep the analytics"
+    },
+    "undelete": {
+      "title": "Take the deletion back",
+      "confirm": "Take it back",
+      "text": "The account is active again. What the steps already removed does not come back."
+    },
+    "unlock": {
+      "title": "Unlock the profile",
+      "confirm": "Unlock",
+      "text": "The lock of <tech>{name}</tech> is removed. The profile stays."
+    },
+    "hold": {
+      "titleOn": "Hold the endpoint",
+      "titleOff": "Release the hold",
+      "confirmOn": "Hold",
+      "confirmOff": "Release",
+      "textOn": "The user cannot change or delete this endpoint while it is held.",
+      "textOff": "The user can change or delete this endpoint again."
+    },
+    "secret": {
+      "reset": {
+        "title": "New one-time password"
+      },
+      "reissue": {
+        "title": "One-time password"
+      },
+      "intro": "Give this to the owner of {phone}. It is shown once and is valid for a short time.",
+      "label": "One-time password",
+      "copy": "Copy the password"
+    }
+  },
+  "erasures": {
+    "title": "Erasures",
+    "subtitle": "Accounts being deleted or deleted, with the steps of each",
+    "filter": "State",
+    "all": "All",
+    "filterState": {
+      "open": "Open",
+      "done": "Done"
+    },
+    "gridLabel": "Erasures of accounts",
+    "columns": {
+      "tenant": "Account",
+      "state": "State",
+      "steps": "Steps",
+      "by": "Asked by",
+      "keep": "Analytics kept",
+      "requested": "Asked at"
+    },
+    "state": {
+      "open": "Open",
+      "overdue": "Overdue",
+      "done": "Done",
+      "undone": "Taken back"
+    },
+    "stepsOf": "{done} of {total} steps",
+    "empty": {
+      "title": "No erasures",
+      "text": "No account has been deleted yet."
+    }
+  },
+  "claims": {
+    "title": "IP claims",
+    "subtitle": "Claims wider than one address that wait for a person, and suspended ones",
+    "tabs": {
+      "label": "Claims",
+      "waiting": "Waiting",
+      "suspended": "Suspended",
+      "all": "All"
+    },
+    "gridLabel": "Address claims",
+    "columns": {
+      "select": "Select",
+      "tenant": "Account",
+      "cidr": "Range",
+      "state": "State",
+      "source": "Source",
+      "proven": "Proven",
+      "actions": "Actions"
+    },
+    "select": "Select {cidr}",
+    "state": {
+      "pending_proof": "Waiting for proof",
+      "grace": "Grace period",
+      "active": "Active",
+      "suspended": "Suspended",
+      "released": "Released"
+    },
+    "approved": "Approved",
+    "overlaps": "Overlaps another account",
+    "source": {
+      "link": "Link",
+      "admin": "Admin",
+      "manual": "Manual",
+      "browser": "Browser",
+      "secure_dns": "Secure DNS",
+      "ddns": "Dynamic DNS"
+    },
+    "unproven": "Not proven",
+    "approve": {
+      "row": "Approve {cidr}",
+      "action": "Approve",
+      "title": "Approve the claim",
+      "confirm": "Approve",
+      "text": "Approving <tech>{cidr}</tech> of <tech>{phone}</tech> proves nothing: the user still has to take the claim with evidence. It only lets a range this wide pass."
+    },
+    "unapprove": {
+      "row": "Take back the approval of {cidr}",
+      "action": "Take back",
+      "title": "Take back the approval",
+      "confirm": "Take back",
+      "text": "The approval of <tech>{cidr}</tech> of <tech>{phone}</tech> is cleared. A claim that is already proven cannot be cleared: suspend it instead."
+    },
+    "lift": {
+      "row": "Lift the suspension of {cidr}",
+      "action": "Lift",
+      "title": "Lift the suspension",
+      "confirm": "Lift",
+      "text": "<tech>{cidr}</tech> of <tech>{phone}</tech> goes back to waiting for proof, never straight to active: another account may hold the address now."
+    },
+    "suspend": {
+      "action": "Suspend {count, plural, one {# claim} other {# claims}}",
+      "max": "At most {max, plural, one {# claim} other {# claims}} in one go.",
+      "title": "Suspend the claims",
+      "confirm": "Suspend {count, plural, one {# claim} other {# claims}}",
+      "text": "{count, plural, one {# claim leaves} other {# claims leave}} the filtered set. The owners lose their filtered service on those addresses and are told.",
+      "result": "{done} of {total} suspended",
+      "resultFailed": "{state} were no longer live and {missing} were not found.",
+      "dismiss": "Dismiss"
+    },
+    "tenant": {
+      "label": "Account id",
+      "placeholder": "Show one account only",
+      "hint": "Paste the id from the user page. Empty shows every account.",
+      "invalid": "This is not an account id."
+    },
+    "empty": {
+      "waiting": {
+        "title": "No claim is waiting",
+        "text": "Wide claims that need a person appear here."
+      },
+      "suspended": {
+        "title": "No claim is suspended",
+        "text": "Suspended claims appear here."
+      },
+      "all": {
+        "title": "No claim yet",
+        "text": "Every address claim of every account appears here, and an approval can be taken back from here."
+      }
+    }
+  },
+  "plans": {
+    "title": "Plans",
+    "subtitle": "The limits of an account, and the plan new accounts get",
+    "create": "New plan",
+    "empty": {
+      "title": "No plans",
+      "text": "Make the first plan."
+    },
+    "full": "There are already {max} plans, the most there can be.",
+    "default": "Default",
+    "tenants": "{count, plural, one {# account} other {# accounts}}",
+    "edit": "Edit",
+    "copy": "Duplicate",
+    "makeDefault": "Make default",
+    "delete": "Delete",
+    "deleteBlock": {
+      "default": "The default plan cannot be deleted. Make another plan the default first.",
+      "in_use": "A plan with accounts cannot be deleted. Move the accounts first."
+    },
+    "copyName": "{name} (copy)",
+    "editor": {
+      "editTitle": "Edit the plan",
+      "createTitle": "New plan",
+      "save": "Save the plan",
+      "name": "Name",
+      "description": "Description",
+      "descriptionHint": "Shown to users in Account, under the name of the plan.",
+      "max": "Most: {max}",
+      "invalid": "Enter a whole number within the maximum.",
+      "zero": "A limit of zero closes that feature: {names}.",
+      "lowered": "{count, plural, one {# account is} other {# accounts are}} on this plan. A lower limit deletes nothing and only refuses the next add: {names}.",
+      "join": ", "
+    },
+    "defaultDialog": {
+      "title": "Make the plan the default",
+      "confirm": "Make default",
+      "text": "<b>{name}</b> becomes the plan of new accounts. No account that exists changes."
+    },
+    "deleteDialog": {
+      "title": "Delete the plan",
+      "confirm": "Delete",
+      "text": "<b>{name}</b> is deleted. This cannot be taken back."
+    }
+  },
+  "announcements": {
+    "title": "Announcements",
+    "subtitle": "Messages in the bell and the banner, and the analytics maintenance notice",
+    "create": "New announcement",
+    "tabs": {
+      "label": "Announcements",
+      "scheduled": "Scheduled",
+      "live": "Live",
+      "ended": "Ended",
+      "maintenance": "Maintenance"
+    },
+    "columns": {
+      "title": "Message",
+      "audience": "Audience",
+      "kind": "Kind",
+      "starts": "Starts",
+      "ends": "Ends",
+      "actions": "Actions"
+    },
+    "audience": {
+      "all": "Everyone",
+      "plan": "A plan",
+      "tenant": "One account"
+    },
+    "severity": {
+      "info": "Information",
+      "warning": "Warning"
+    },
+    "bannerChip": "Banner",
+    "noEnd": "No end",
+    "edit": "Edit",
+    "cancel": "Cancel",
+    "cancelled": "Cancelled",
+    "gridLabel": {
+      "scheduled": "Scheduled announcements",
+      "live": "Live announcements",
+      "ended": "Ended announcements"
+    },
+    "empty": {
+      "scheduled": {
+        "title": "Nothing is scheduled",
+        "text": "An announcement that starts later waits here."
+      },
+      "live": {
+        "title": "Nothing is live",
+        "text": "Users see announcements here while they run."
+      },
+      "ended": {
+        "title": "Nothing has ended",
+        "text": "Announcements that have run their time are listed here."
+      }
+    },
+    "cancelDialog": {
+      "title": "Cancel the announcement",
+      "confirm": "Cancel it",
+      "live": "Users stop seeing it at once. Those who read it have read it.",
+      "scheduled": "It will not start."
+    },
+    "form": {
+      "editTitle": "Edit the announcement",
+      "createTitle": "New announcement",
+      "save": "Save",
+      "started": "It has started. Only the texts and the end can change now.",
+      "audience": "Audience",
+      "severity": "Kind",
+      "plan": "Plan",
+      "planPlaceholder": "Choose a plan",
+      "tenant": "Account id",
+      "tenantHint": "The id from the user page.",
+      "banner": "Also show in the banner until read",
+      "title": "Title (Persian)",
+      "titleEn": "Title (English)",
+      "body": "Text (Persian)",
+      "bodyHint": "Plain text. No markup and no links are read.",
+      "bodyEn": "Text (English)",
+      "bodyEnHint": "Optional. Without it English users see the Persian text.",
+      "starts": "Starts",
+      "startsNow": "Now",
+      "ends": "Ends",
+      "endsNever": "No end",
+      "startFar": "It can start at most a year from now.",
+      "endBefore": "The end must come after the start.",
+      "reach": "{count, plural, one {Reaches # account.} other {Reaches # accounts.}}",
+      "reachWaiting": "Choose the audience to see who it reaches.",
+      "reachFailed": "The number of accounts could not be read.",
+      "reachLoading": "Counting the accounts"
+    },
+    "preview": {
+      "fa": "Persian",
+      "en": "English",
+      "noTitle": "(no title)"
+    }
+  },
+  "maintenance": {
+    "title": "Analytics maintenance",
+    "text": "A notice above Statistics, Activity Log and Domain Test. It announces and stops nothing.",
+    "state": {
+      "off": "Off",
+      "on": "On",
+      "ended": "Ended"
+    },
+    "until": "Until {at}",
+    "endedText": "The end has passed, so users no longer see it. Its texts are kept.",
+    "switch": "Show the notice",
+    "textFa": "Text (Persian)",
+    "textEn": "Text (English)",
+    "textHint": "Optional. Without it English users see the Persian text.",
+    "untilLabel": "Until",
+    "untilNone": "No end",
+    "needText": "Write a text before turning it on.",
+    "untilPast": "The end must be in the future.",
+    "untilFar": "The end can be at most {days, plural, one {# day} other {# days}} away.",
+    "saved": "Saved.",
+    "reuse": "Use the texts again",
+    "save": "Save",
+    "preview": "As users see it",
+    "previewText": "The notice in both languages, with the fixed line under it.",
+    "noText": "(no text)",
+    "fixed": "DNS filtering is not affected."
+  },
+  "feedback": {
+    "title": "Feedback",
+    "subtitle": "What users send: reports, requests and contact messages",
+    "filters": {
+      "label": "Filters",
+      "kind": "Kind",
+      "status": "Status",
+      "any": "Any",
+      "clearTenant": "Show every account"
+    },
+    "kind": {
+      "false_positive": "False positive",
+      "false_negative": "False negative",
+      "feature": "Feature request",
+      "contact": "Contact"
+    },
+    "status": {
+      "new": "New",
+      "read": "Read",
+      "replied": "Replied",
+      "closed": "Closed"
+    },
+    "gridLabel": "Messages from users",
+    "columns": {
+      "message": "Message",
+      "kind": "Kind",
+      "status": "Status",
+      "created": "Sent"
+    },
+    "empty": {
+      "title": "No messages",
+      "text": "Nothing matches these filters."
+    },
+    "action": {
+      "block": "Blocked",
+      "bypass": "Bypassed",
+      "redirect": "Redirected"
+    },
+    "item": {
+      "title": "Message",
+      "domain": "Reported domain",
+      "copyDomain": "Copy the domain",
+      "action": "Action",
+      "stage": "Stage",
+      "ref": "Reference",
+      "user": "Open the user",
+      "catalog": "Open the catalog",
+      "replied": "Reply sent {at}",
+      "move": {
+        "read": "Mark as read",
+        "closed": "Close",
+        "reopen": "Reopen"
+      },
+      "reply": "Reply",
+      "replyHint": "The user is told and reads it at the support page.",
+      "replyLong": "At most {max} characters.",
+      "conflict": "This message changed meanwhile. It was read again, so look at it and decide again.",
+      "sent": "The reply was sent.",
+      "send": "Send the reply"
+    }
+  },
+  "host": {
+    "notReported": "Not reported yet",
+    "commands": {
+      "title": "Commands",
+      "text": "Run these on the server as root. This page only reads and never runs them.",
+      "none": "No command is offered.",
+      "label": "Command {n}"
+    }
+  },
+  "backup": {
+    "title": "Backup",
+    "subtitle": "Read only: the state of the copies and how to restore",
+    "state": {
+      "title": "State",
+      "ok": "In order",
+      "never_run": "Never run",
+      "late": "Late",
+      "gap": "Gap in the window",
+      "failed": "Failed",
+      "no_recipient": "No recipient",
+      "no_off_site": "No off-site copy",
+      "audit_chain_broken": "Audit chain broken",
+      "reading_failed": "Could not read",
+      "okText": "Every kind of copy is recent and the window is whole.",
+      "never_runText": "No backup has run on this server yet.",
+      "lateText": "The newest copy is older than it should be.",
+      "gapText": "The recovery window has a hole. A restore may not reach every moment.",
+      "failedText": "The last run failed. Read the log on the server.",
+      "no_recipientText": "No key is set to open the copies. They cannot be restored.",
+      "no_off_siteText": "The copies are not leaving the server.",
+      "audit_chain_brokenText": "The audit chain does not verify. Treat the copies with care.",
+      "reading_failedText": "The status of the host could not be read."
+    },
+    "problems": "Problems found",
+    "readAt": "Read {when}",
+    "window": "Recovery window",
+    "windowRange": "{from} to {to}",
+    "completeSet": "Newest complete set",
+    "offSite": "Off-site copy",
+    "ackedAt": "Confirmed {when}",
+    "objects": {
+      "title": "Newest copies",
+      "text": "The newest object of each kind.",
+      "none": "No copy yet.",
+      "kind": "Kind",
+      "age": "Age",
+      "size": "Size",
+      "kinds": {
+        "base": "Database base",
+        "wal": "Database log",
+        "clickhouse": "Analytics",
+        "secrets": "Secrets"
+      }
+    },
+    "disk": "Disk",
+    "diskFree": "Free",
+    "security": {
+      "title": "Checks and keys",
+      "text": "Whether the copies verify, and who can open them."
+    },
+    "verify": "Last check",
+    "verifyOk": "Passed {when}",
+    "verifyFailed": "Failed {when}",
+    "chain": "Audit chain",
+    "chainOk": "Verifies",
+    "chainBroken": "Does not verify",
+    "recipientsChanged": "Keys last changed",
+    "noRecipient": "No recipient key is set.",
+    "recipients": "Fingerprints of the keys",
+    "rehearsal": {
+      "title": "Restore rehearsal",
+      "text": "A restore that was tried on a spare server.",
+      "last": "Last good rehearsal",
+      "never": "Never",
+      "due": "Due",
+      "late": "Late"
+    },
+    "oldVolume": "Old data volume kept until"
+  },
+  "upgrade": {
+    "title": "Upgrade",
+    "subtitle": "Read only: the release, the nodes and the last run",
+    "state": {
+      "title": "State",
+      "up_to_date": "Up to date",
+      "staged": "A release is staged",
+      "running": "Running",
+      "stopped_at_node": "Stopped at a node",
+      "failed_rolled_back": "Failed and rolled back",
+      "rollback_closed": "Rollback closed",
+      "up_to_dateText": "The panel and every node run the release in use.",
+      "stagedText": "A newer release is on the server and waiting for the upgrade command.",
+      "runningText": "An upgrade is going on. The page asks again every ten seconds.",
+      "stopped_at_nodeText": "The run stopped at a node. Read its error below.",
+      "failed_rolled_backText": "The run failed and the earlier release was put back.",
+      "rollback_closedText": "The step that made a rollback possible has passed. Only a restore goes back now."
+    },
+    "polling": "Updating every 10 seconds",
+    "release": "Release in use",
+    "staged": "Staged releases",
+    "noneStaged": "None",
+    "schema": "Schema number",
+    "minCode": "Oldest code that can run",
+    "rollback": {
+      "title": "Rollback",
+      "text": "Whether the earlier release can still be put back.",
+      "open": "A rollback is possible.",
+      "closed": "A rollback is closed."
+    },
+    "nodes": {
+      "title": "Nodes",
+      "text": "Version, target and the last result of each node.",
+      "none": "No node.",
+      "columns": {
+        "node": "Node",
+        "version": "Version",
+        "target": "Target",
+        "state": "State"
+      },
+      "behind": "not the release in use",
+      "state": {
+        "idle": "Idle",
+        "requested": "Requested",
+        "ok": "Done",
+        "rolled_back": "Rolled back",
+        "failed": "Failed",
+        "refused": "Refused"
+      }
+    },
+    "run": {
+      "title": "Last run",
+      "none": "No run yet.",
+      "kind": {
+        "upgrade": "Upgrade",
+        "rollback": "Rollback"
+      },
+      "state": "State",
+      "version": "Version",
+      "started": "Started",
+      "finished": "Finished",
+      "notFinished": "Not finished",
+      "states": {
+        "running": "Running",
+        "ok": "Done",
+        "failed": "Failed"
+      },
+      "stepsOf": "{done} of {total} steps done",
+      "stepState": {
+        "pending": "waiting",
+        "running": "running",
+        "ok": "done",
+        "failed": "failed"
+      }
+    }
+  }
+}
